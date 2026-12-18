@@ -1,7 +1,12 @@
 using System.Globalization;
 using AwA.Arc;
+using AwAUI.Platform;
+using AwAUI.Svg;
 using AwAUI.UI;
+using Octopus.App.AwAUI.Composition;
+using Octopus.App.AwAUI.Platform;
 using Octopus.App.AwAUI.Shell;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using ArcButton = AwA.Arc.Button;
 using UiInput = AwAUI.UI.Input;
@@ -11,23 +16,56 @@ namespace Octopus.App.AwAUI.Dialogs;
 /// <summary>
 /// Modal dialog host rendering the active request from <see cref="AwDialogCoordinator"/> with Arc styling:
 /// Confirm / Close-confirmation, Name Input, New Project, Create Branch Worktree, and SSH Host forms.
+/// Supports consistent Enter submit and Escape cancel keyboard handling across all 5 dialog kinds.
 /// </summary>
 public sealed class AwModalDialogHost : Component
 {
     public AwDialogCoordinator? Coordinator { get; set; }
 
+    /// <summary>Optional native folder picker override forwarded to <see cref="AwNewProjectDialogView"/>.</summary>
+    public Func<CancellationToken, Task<string?>>? OnPickFolder { get; set; }
+
+    /// <summary>Optional <see cref="IAppStoragePicker"/> override forwarded to <see cref="AwNewProjectDialogView"/>.</summary>
+    public IAppStoragePicker? StoragePicker { get; set; }
+
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
+        AwDialogStyles.EnsureRegistered();
         Coordinator?.Changed += OnCoordinatorChanged;
+        AppLangResources.LanguageChanged += OnLanguageChanged;
     }
 
     protected override void OnUnmount()
     {
         Coordinator?.Changed -= OnCoordinatorChanged;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+    }
+
+    /// <summary>Handles Escape key dismissal on the modal dialog host.</summary>
+    public bool HandleKeyDown(KeyEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        var coordinator = Coordinator;
+        if (coordinator is null || !coordinator.IsOpen)
+        {
+            return false;
+        }
+
+        if (AwDialogKeyHelper.IsEscape(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            coordinator.Cancel();
+            return true;
+        }
+
+        return false;
     }
 
     private void OnCoordinatorChanged(object? sender, EventArgs e) => Invalidate();
+
+    private void OnLanguageChanged(object? sender, string _) => Invalidate();
 
     protected override Node Build()
     {
@@ -36,6 +74,9 @@ public sealed class AwModalDialogHost : Component
         {
             return new Fragment([]);
         }
+
+        var folderPicker = OnPickFolder ?? coordinator.OnPickFolder;
+        var storagePicker = StoragePicker ?? coordinator.StoragePicker;
 
         Node dialogBody = kind switch
         {
@@ -57,6 +98,8 @@ public sealed class AwModalDialogHost : Component
                 new AwNewProjectDialogView
                 {
                     InitialPath = coordinator.ActivePayload as string ?? string.Empty,
+                    OnPickFolder = folderPicker,
+                    StoragePicker = storagePicker,
                     OnSubmit = result => coordinator.Complete(result),
                     OnCancel = coordinator.Cancel,
                 },
@@ -80,9 +123,10 @@ public sealed class AwModalDialogHost : Component
 
         var card = new Div
         {
-            Class = "octopus-modal-card",
-            Style = "width:480px;padding:16px;gap:12px;",
+            Class = "octopus-modal-card octo-dialog-card",
+            TabIndex = 0,
             OnPointerDown = e => e.StopPropagation(),
+            OnKeyDown = e => HandleKeyDown(e),
             Children = [dialogBody],
         };
         card.Attributes["data-slot"] = "modal-dialog-card";
@@ -91,7 +135,9 @@ public sealed class AwModalDialogHost : Component
         var scrim = new Div
         {
             Class = "octopus-modal-scrim centered",
+            TabIndex = 0,
             OnPointerDown = _ => coordinator.Cancel(),
+            OnKeyDown = e => HandleKeyDown(e),
             Children = [card],
         };
         scrim.Attributes["data-slot"] = "modal-dialog-host";
@@ -99,7 +145,10 @@ public sealed class AwModalDialogHost : Component
     }
 
     protected override bool PropsEqual(Component other) =>
-        other is AwModalDialogHost o && ReferenceEquals(o.Coordinator, Coordinator);
+        other is AwModalDialogHost o
+        && ReferenceEquals(o.Coordinator, Coordinator)
+        && ReferenceEquals(o.OnPickFolder, OnPickFolder)
+        && ReferenceEquals(o.StoragePicker, StoragePicker);
 
     protected override void AdoptProps(Component other)
     {
@@ -117,6 +166,9 @@ public sealed class AwModalDialogHost : Component
                 Coordinator?.Changed += OnCoordinatorChanged;
             }
         }
+
+        OnPickFolder = o.OnPickFolder;
+        StoragePicker = o.StoragePicker;
     }
 }
 
@@ -129,6 +181,25 @@ public sealed class AwConfirmDialogView : Component
 
     public Action? OnCancel { get; set; }
 
+    protected override void OnMount() => AwDialogStyles.EnsureRegistered();
+
+    public void HandleKeyDown(KeyEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (AwDialogKeyHelper.IsEscape(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            OnCancel?.Invoke();
+        }
+        else if (AwDialogKeyHelper.IsEnter(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            OnConfirm?.Invoke();
+        }
+    }
+
     protected override Node Build()
     {
         var req = Request;
@@ -137,38 +208,34 @@ public sealed class AwConfirmDialogView : Component
             return new Fragment([]);
         }
 
-        return new Div
+        var root = new Div
         {
-            Style = "display:flex;flex-direction:column;gap:12px;",
+            Class = "octo-dialog-body",
+            TabIndex = 0,
+            OnKeyDown = HandleKeyDown,
             Children =
             [
-                new Text(req.Title) { Style = "font-size:15px;font-weight:600;color:var(--arc-foreground);" },
-                new Text(req.Message) { Style = "font-size:12.5px;color:var(--arc-text-secondary);" },
-                new Div
+                AwDialogUiHelper.BuildHeader(
+                    req.IsDanger ? ArcIcons.TriangleAlert : ArcIcons.CircleHelp,
+                    req.Title,
+                    description: null,
+                    OnCancel,
+                    isDanger: req.IsDanger),
+                new Text(req.Message)
                 {
-                    Style = "display:flex;flex-direction:row;justify-content:flex-end;gap:8px;margin-top:4px;",
-                    Children =
-                    [
-                        new ArcButton
-                        {
-                            Variant = ButtonVariant.Ghost,
-                            Size = ControlSize.Small,
-                            OnClick = _ => OnCancel?.Invoke(),
-                            Rest = new AttributeDictionary { ["data-dialog-action"] = "cancel" },
-                            Children = [new Text(req.CancelLabel ?? AppLangResources.Get(AppLangResourceKind.Cancel))],
-                        },
-                        new ArcButton
-                        {
-                            Variant = req.IsDanger ? ButtonVariant.Danger : ButtonVariant.Primary,
-                            Size = ControlSize.Small,
-                            OnClick = _ => OnConfirm?.Invoke(),
-                            Rest = new AttributeDictionary { ["data-dialog-action"] = "confirm" },
-                            Children = [new Text(req.ConfirmLabel)],
-                        },
-                    ],
+                    Style = "font-size:13px;line-height:1.5;color:var(--arc-text-secondary);",
                 },
+                AwDialogUiHelper.BuildFooter(
+                    req.CancelLabel ?? AppLangResources.Get(AppLangResourceKind.Cancel),
+                    req.ConfirmLabel,
+                    req.IsDanger ? ButtonVariant.Danger : ButtonVariant.Primary,
+                    confirmDisabled: false,
+                    OnCancel,
+                    OnConfirm),
             ],
         };
+        root.Attributes["data-slot"] = "confirm-dialog-body";
+        return root;
     }
 
     protected override bool PropsEqual(Component other) =>
@@ -196,6 +263,55 @@ public sealed class AwNameInputDialogView : Component
 
     public Action? OnCancel { get; set; }
 
+    public string CurrentValue => _value;
+
+    public string? ValidationError => _error;
+
+    protected override void OnMount() => AwDialogStyles.EnsureRegistered();
+
+    public void SetValue(string value)
+    {
+        _value = value ?? string.Empty;
+        _error = Request?.Validate?.Invoke(_value);
+        Invalidate();
+    }
+
+    public bool TrySubmit()
+    {
+        var req = Request;
+        if (req is null)
+        {
+            return false;
+        }
+
+        _error = req.Validate?.Invoke(_value);
+        if (!string.IsNullOrWhiteSpace(_error))
+        {
+            Invalidate();
+            return false;
+        }
+
+        OnSubmit?.Invoke(_value.Trim());
+        return true;
+    }
+
+    public void HandleKeyDown(KeyEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (AwDialogKeyHelper.IsEscape(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            OnCancel?.Invoke();
+        }
+        else if (AwDialogKeyHelper.IsEnter(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            TrySubmit();
+        }
+    }
+
     protected override Node Build()
     {
         var req = Request;
@@ -210,64 +326,50 @@ public sealed class AwNameInputDialogView : Component
             _initialized = true;
         }
 
+        var input = new UiInput
+        {
+            Value = _value,
+            Placeholder = req.Placeholder,
+            Class = "octo-dialog-input",
+            OnInput = e =>
+            {
+                _value = e.Value;
+                _error = req.Validate?.Invoke(_value);
+                Invalidate();
+            },
+            OnSubmit = _ => TrySubmit(),
+            OnKeyDown = HandleKeyDown,
+        };
+        input.Attributes["data-dialog-input"] = "name";
+
         var children = new NodeList
         {
-            new Text(req.Title) { Style = "font-size:15px;font-weight:600;color:var(--arc-foreground);" },
-            new UiInput
-            {
-                Value = _value,
-                Placeholder = req.Placeholder,
-                Style = "padding:7px 10px;border-radius:6px;border:1px solid var(--arc-border);background-color:var(--arc-surface);color:var(--arc-foreground);",
-                OnInput = e =>
-                {
-                    _value = e.Value;
-                    _error = req.Validate?.Invoke(_value);
-                    Invalidate();
-                },
-                OnSubmit = _ => TrySubmit(req),
-            },
+            AwDialogUiHelper.BuildHeader(ArcIcons.Pencil, req.Title, description: null, OnCancel),
+            input,
         };
 
         if (!string.IsNullOrWhiteSpace(_error))
         {
-            children.Add(new Text(_error) { Style = "font-size:11.5px;color:var(--arc-danger);" });
+            children.Add(AwDialogUiHelper.BuildErrorBanner(_error));
         }
 
-        children.Add(new Div
+        children.Add(AwDialogUiHelper.BuildFooter(
+            AppLangResources.Get(AppLangResourceKind.Cancel),
+            req.ConfirmLabel ?? AppLangResources.Get(AppLangResourceKind.Save),
+            ButtonVariant.Primary,
+            confirmDisabled: false,
+            OnCancel,
+            () => TrySubmit()));
+
+        var root = new Div
         {
-            Style = "display:flex;flex-direction:row;justify-content:flex-end;gap:8px;margin-top:4px;",
-            Children =
-            [
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    OnClick = _ => OnCancel?.Invoke(),
-                    Children = [new Text(AppLangResources.Get(AppLangResourceKind.Cancel))],
-                },
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Primary,
-                    Size = ControlSize.Small,
-                    OnClick = _ => TrySubmit(req),
-                    Children = [new Text(req.ConfirmLabel ?? AppLangResources.Get(AppLangResourceKind.Save))],
-                },
-            ],
-        });
-
-        return new Div { Style = "display:flex;flex-direction:column;gap:10px;", Children = children };
-    }
-
-    private void TrySubmit(AwNameInputDialogRequest req)
-    {
-        _error = req.Validate?.Invoke(_value);
-        if (!string.IsNullOrWhiteSpace(_error))
-        {
-            Invalidate();
-            return;
-        }
-
-        OnSubmit?.Invoke(_value.Trim());
+            Class = "octo-dialog-body",
+            TabIndex = 0,
+            OnKeyDown = HandleKeyDown,
+            Children = children,
+        };
+        root.Attributes["data-slot"] = "name-input-dialog-body";
+        return root;
     }
 
     protected override bool PropsEqual(Component other) =>
@@ -288,20 +390,160 @@ public sealed class AwNameInputDialogView : Component
     }
 }
 
-/// <summary>New Project modal dialog (1:1 counterpart of <c>NewProjectView</c>).</summary>
+/// <summary>New Project modal dialog with native OS folder picker integration (1:1 counterpart of <c>NewProjectView</c>).</summary>
 public sealed class AwNewProjectDialogView : Component
 {
     private string _path = string.Empty;
     private string _name = string.Empty;
     private bool _enableSandbox;
+    private bool _isPickingFolder;
     private string? _error;
     private bool _initialized;
 
     public string InitialPath { get; set; } = string.Empty;
 
+    /// <summary>Optional native folder picker delegate; falls back to <see cref="StoragePicker"/> or <see cref="AwAppHost"/>.</summary>
+    public Func<CancellationToken, Task<string?>>? OnPickFolder { get; set; }
+
+    /// <summary>Optional <see cref="IAppStoragePicker"/> used when <see cref="OnPickFolder"/> is unset.</summary>
+    public IAppStoragePicker? StoragePicker { get; set; }
+
+    /// <summary>When true (default), validates that the chosen local directory exists before submitting.</summary>
+    public bool ValidateDirectoryExists { get; set; } = true;
+
     public Action<AwNewProjectDialogResult>? OnSubmit { get; set; }
 
     public Action? OnCancel { get; set; }
+
+    public string CurrentPath => _path;
+
+    public string CurrentName => _name;
+
+    public bool IsSandboxEnabled => _enableSandbox;
+
+    public bool IsPickingFolder => _isPickingFolder;
+
+    public string? ValidationError => _error;
+
+    protected override void OnMount() => AwDialogStyles.EnsureRegistered();
+
+    public void SetPath(string path)
+    {
+        _path = path ?? string.Empty;
+        _error = null;
+        Invalidate();
+    }
+
+    public void SetName(string name)
+    {
+        _name = name ?? string.Empty;
+        Invalidate();
+    }
+
+    /// <summary>
+    /// Opens the native OS folder picker asynchronously, populating the folder path and automatically filling
+    /// the project name from <see cref="System.IO.Path.GetFileName(string?)"/> when the name field is empty.
+    /// </summary>
+    public async Task<string?> BrowseFolderAsync(CancellationToken ct = default)
+    {
+        if (_isPickingFolder)
+        {
+            return null;
+        }
+
+        _isPickingFolder = true;
+        _error = null;
+        InvalidateOnUiThread();
+
+        try
+        {
+            var selected = await AwDialogCoordinator.ResolveFolderPickerAsync(
+                OnPickFolder,
+                StoragePicker,
+                title: AppLangResources.Get(AppLangResourceKind.ChooseProjectFolder),
+                startDirectory: string.IsNullOrWhiteSpace(_path) ? null : ExpandHomePath(_path.Trim()),
+                ct: ct).ConfigureAwait(false);
+
+            if (!string.IsNullOrWhiteSpace(selected))
+            {
+                var trimmed = selected.Trim();
+                _path = trimmed;
+                if (string.IsNullOrWhiteSpace(_name))
+                {
+                    var inferred = DeriveProjectName(trimmed);
+                    if (!string.IsNullOrWhiteSpace(inferred))
+                    {
+                        _name = inferred;
+                    }
+                }
+
+                _error = null;
+            }
+
+            return selected;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            _error = ex.Message;
+            return null;
+        }
+        finally
+        {
+            _isPickingFolder = false;
+            InvalidateOnUiThread();
+        }
+    }
+
+    public bool TrySubmit()
+    {
+        var trimmedPath = _path.Trim();
+        if (string.IsNullOrWhiteSpace(trimmedPath))
+        {
+            _error = AppLangResources.Get(AppLangResourceKind.NewProjectFolderRequired);
+            Invalidate();
+            return false;
+        }
+
+        var expandedPath = ExpandHomePath(trimmedPath);
+        if (ValidateDirectoryExists && !Directory.Exists(expandedPath))
+        {
+            _error = AppLangResources.Get(AppLangResourceKind.NewProjectFolderMissing);
+            Invalidate();
+            return false;
+        }
+
+        var resolvedName = string.IsNullOrWhiteSpace(_name)
+            ? DeriveProjectName(expandedPath)
+            : _name.Trim();
+        _error = null;
+        OnSubmit?.Invoke(new AwNewProjectDialogResult(
+            expandedPath,
+            string.IsNullOrWhiteSpace(resolvedName) ? expandedPath : resolvedName,
+            "local",
+            _enableSandbox));
+        return true;
+    }
+
+    public void HandleKeyDown(KeyEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (AwDialogKeyHelper.IsEscape(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            OnCancel?.Invoke();
+        }
+        else if (AwDialogKeyHelper.IsEnter(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            TrySubmit();
+        }
+    }
 
     protected override Node Build()
     {
@@ -311,105 +553,190 @@ public sealed class AwNewProjectDialogView : Component
             _initialized = true;
         }
 
+        var pathInput = new UiInput
+        {
+            Value = _path,
+            Placeholder = AppLangResources.Get(AppLangResourceKind.NewProjectFolderPlaceholder),
+            Class = "octo-dialog-input",
+            Style = "flex:1;min-width:0;",
+            OnInput = e =>
+            {
+                _path = e.Value;
+                _error = null;
+                Invalidate();
+            },
+            OnSubmit = _ => TrySubmit(),
+            OnKeyDown = HandleKeyDown,
+        };
+        pathInput.Attributes["data-dialog-input"] = "project-path";
+
+        var browseButton = new ArcButton
+        {
+            Variant = ButtonVariant.Secondary,
+            Size = ControlSize.Small,
+            IsLoading = _isPickingFolder,
+            Disabled = _isPickingFolder,
+            OnClick = e => _ = BrowseFolderAsync(),
+            Rest = new AttributeDictionary { ["data-dialog-action"] = "browse-folder" },
+            Children =
+            [
+                new Svg(ArcIcons.FolderOpen) { Style = "width:14px;height:14px;" },
+                new Text(AppLangResources.Get(AppLangResourceKind.NewProjectBrowse)),
+            ],
+        };
+
+        var nameInput = new UiInput
+        {
+            Value = _name,
+            Placeholder = AppLangResources.Get(AppLangResourceKind.NewProjectNameHint),
+            Class = "octo-dialog-input",
+            OnInput = e =>
+            {
+                _name = e.Value;
+                Invalidate();
+            },
+            OnSubmit = _ => TrySubmit(),
+            OnKeyDown = HandleKeyDown,
+        };
+        nameInput.Attributes["data-dialog-input"] = "project-name";
+
+        var sandboxToggle = new Div
+        {
+            Class = "octo-dialog-toggle",
+            OnClick = _ =>
+            {
+                _enableSandbox = !_enableSandbox;
+                Invalidate();
+            },
+            Children =
+            [
+                new Svg(_enableSandbox ? ArcIcons.CircleCheck : ArcIcons.Circle)
+                {
+                    Style = "width:15px;height:15px;color:var(--arc-accent-strong);flex-shrink:0;",
+                },
+                new Text(AppLangResources.Get(AppLangResourceKind.SettingsNavSandboxes))
+                {
+                    Style = "font-size:12.5px;color:var(--arc-foreground);",
+                },
+            ],
+        };
+        sandboxToggle.Attributes["data-dialog-toggle"] = "sandbox";
+
         var children = new NodeList
         {
-            new Text(AppLangResources.Get(AppLangResourceKind.NewProject)) { Style = "font-size:15px;font-weight:600;" },
-            new Text(AppLangResources.Get(AppLangResourceKind.NewProjectDescription)) { Style = "font-size:12px;color:var(--arc-text-secondary);" },
-            new Text(AppLangResources.Get(AppLangResourceKind.NewProjectFolder)) { Style = "font-size:11.5px;font-weight:600;color:var(--arc-text-muted);" },
-            new UiInput
+            AwDialogUiHelper.BuildHeader(
+                ArcIcons.FolderOpen,
+                AppLangResources.Get(AppLangResourceKind.NewProject),
+                AppLangResources.Get(AppLangResourceKind.NewProjectDescription),
+                OnCancel),
+            new Div
             {
-                Value = _path,
-                Placeholder = AppLangResources.Get(AppLangResourceKind.NewProjectFolderPlaceholder),
-                Style = "padding:7px 10px;border-radius:6px;border:1px solid var(--arc-border);background-color:var(--arc-surface);color:var(--arc-foreground);",
-                OnInput = e =>
-                {
-                    _path = e.Value;
-                    _error = null;
-                    Invalidate();
-                },
-            },
-            new Text(AppLangResources.Get(AppLangResourceKind.NewProjectName)) { Style = "font-size:11.5px;font-weight:600;color:var(--arc-text-muted);" },
-            new UiInput
-            {
-                Value = _name,
-                Placeholder = AppLangResources.Get(AppLangResourceKind.NewProjectNameHint),
-                Style = "padding:7px 10px;border-radius:6px;border:1px solid var(--arc-border);background-color:var(--arc-surface);color:var(--arc-foreground);",
-                OnInput = e =>
-                {
-                    _name = e.Value;
-                    Invalidate();
-                },
+                Class = "octo-dialog-field",
+                Children =
+                [
+                    new Text(AppLangResources.Get(AppLangResourceKind.NewProjectFolder)) { Class = "octo-dialog-label" },
+                    new Div
+                    {
+                        Class = "octo-dialog-input-row",
+                        Children = [pathInput, browseButton],
+                    },
+                ],
             },
             new Div
             {
-                Class = "octopus-row",
-                Style = "padding:5px 6px;gap:8px;",
-                OnClick = _ =>
-                {
-                    _enableSandbox = !_enableSandbox;
-                    Invalidate();
-                },
+                Class = "octo-dialog-field",
                 Children =
                 [
-                    new Svg(_enableSandbox ? ArcIcons.CircleCheck : ArcIcons.Circle) { Style = "width:14px;height:14px;color:var(--arc-accent-strong);" },
-                    new Text("Sandbox") { Style = "font-size:12px;color:var(--arc-foreground);" },
+                    new Text(AppLangResources.Get(AppLangResourceKind.NewProjectName)) { Class = "octo-dialog-label" },
+                    nameInput,
                 ],
             },
+            sandboxToggle,
         };
 
         if (!string.IsNullOrWhiteSpace(_error))
         {
-            children.Add(new Text(_error) { Style = "font-size:11.5px;color:var(--arc-danger);" });
+            children.Add(AwDialogUiHelper.BuildErrorBanner(_error));
         }
 
-        children.Add(new Div
-        {
-            Style = "display:flex;flex-direction:row;justify-content:flex-end;gap:8px;margin-top:4px;",
-            Children =
-            [
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    OnClick = _ => OnCancel?.Invoke(),
-                    Children = [new Text(AppLangResources.Get(AppLangResourceKind.Cancel))],
-                },
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Primary,
-                    Size = ControlSize.Small,
-                    OnClick = _ => Submit(),
-                    Children = [new Text(AppLangResources.Get(AppLangResourceKind.NewProjectAdd))],
-                },
-            ],
-        });
+        children.Add(AwDialogUiHelper.BuildFooter(
+            AppLangResources.Get(AppLangResourceKind.Cancel),
+            AppLangResources.Get(AppLangResourceKind.NewProjectAdd),
+            ButtonVariant.Primary,
+            confirmDisabled: _isPickingFolder,
+            OnCancel,
+            () => TrySubmit()));
 
-        return new Div { Style = "display:flex;flex-direction:column;gap:8px;", Children = children };
+        var root = new Div
+        {
+            Class = "octo-dialog-body",
+            TabIndex = 0,
+            OnKeyDown = HandleKeyDown,
+            Children = children,
+        };
+        root.Attributes["data-slot"] = "new-project-dialog-body";
+        return root;
     }
 
-    private void Submit()
+    private void InvalidateOnUiThread()
     {
-        var trimmedPath = _path.Trim();
-        if (string.IsNullOrWhiteSpace(trimmedPath))
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { } dispatcher } && !dispatcher.CheckAccess())
         {
-            _error = AppLangResources.Get(AppLangResourceKind.NewProjectFolderRequired);
-            Invalidate();
+            dispatcher.Post(Invalidate);
             return;
         }
 
-        var resolvedName = string.IsNullOrWhiteSpace(_name)
-            ? System.IO.Path.GetFileName(trimmedPath.TrimEnd('/', '\\'))
-            : _name.Trim();
-        OnSubmit?.Invoke(new AwNewProjectDialogResult(trimmedPath, string.IsNullOrWhiteSpace(resolvedName) ? trimmedPath : resolvedName, "local", _enableSandbox));
+        Invalidate();
+    }
+
+    internal static string DeriveProjectName(string path)
+    {
+        var trimmed = path.Trim().TrimEnd('/', '\\');
+        if (string.IsNullOrWhiteSpace(trimmed))
+        {
+            return string.Empty;
+        }
+
+        var name = System.IO.Path.GetFileName(trimmed);
+        return string.IsNullOrWhiteSpace(name) ? trimmed : name;
+    }
+
+    private static string ExpandHomePath(string path)
+    {
+        if (path == "~")
+        {
+            return Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        }
+
+        if (path.StartsWith("~/", StringComparison.Ordinal) || path.StartsWith("~\\", StringComparison.Ordinal))
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            return System.IO.Path.Combine(home, path[2..]);
+        }
+
+        return path;
     }
 
     protected override bool PropsEqual(Component other) =>
-        other is AwNewProjectDialogView o && string.Equals(o.InitialPath, InitialPath, StringComparison.Ordinal);
+        other is AwNewProjectDialogView o
+        && string.Equals(o.InitialPath, InitialPath, StringComparison.Ordinal)
+        && ReferenceEquals(o.OnPickFolder, OnPickFolder)
+        && ReferenceEquals(o.StoragePicker, StoragePicker)
+        && o.ValidateDirectoryExists == ValidateDirectoryExists;
 
     protected override void AdoptProps(Component other)
     {
         var o = (AwNewProjectDialogView)other;
+        if (!string.Equals(InitialPath, o.InitialPath, StringComparison.Ordinal))
+        {
+            _initialized = false;
+            _error = null;
+        }
+
         InitialPath = o.InitialPath;
+        OnPickFolder = o.OnPickFolder;
+        StoragePicker = o.StoragePicker;
+        ValidateDirectoryExists = o.ValidateDirectoryExists;
         OnSubmit = o.OnSubmit;
         OnCancel = o.OnCancel;
     }
@@ -421,6 +748,7 @@ public sealed class AwCreateWorkspaceDialogView : Component
     private string _branchName = string.Empty;
     private string _baseBranch = "main";
     private bool _useExisting;
+    private string? _error;
     private bool _initialized;
 
     public string ProjectRootPath { get; set; } = string.Empty;
@@ -430,6 +758,61 @@ public sealed class AwCreateWorkspaceDialogView : Component
     public Action<AwCreateWorkspaceDialogResult>? OnSubmit { get; set; }
 
     public Action? OnCancel { get; set; }
+
+    public string CurrentBranchName => _branchName;
+
+    public string CurrentBaseBranch => _baseBranch;
+
+    public string? ValidationError => _error;
+
+    protected override void OnMount() => AwDialogStyles.EnsureRegistered();
+
+    public void SetBranchName(string branchName)
+    {
+        _branchName = branchName ?? string.Empty;
+        _error = null;
+        Invalidate();
+    }
+
+    public void SetBaseBranch(string baseBranch)
+    {
+        _baseBranch = baseBranch ?? string.Empty;
+        Invalidate();
+    }
+
+    public bool TrySubmit()
+    {
+        var trimmedBranch = _branchName.Trim();
+        if (string.IsNullOrWhiteSpace(trimmedBranch))
+        {
+            _error = AppLangResources.Get(_useExisting
+                ? AppLangResourceKind.WorkspaceValidationExistingRequired
+                : AppLangResourceKind.WorkspaceValidationBranchRequired);
+            Invalidate();
+            return false;
+        }
+
+        _error = null;
+        OnSubmit?.Invoke(new AwCreateWorkspaceDialogResult(trimmedBranch, _baseBranch.Trim(), _useExisting));
+        return true;
+    }
+
+    public void HandleKeyDown(KeyEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (AwDialogKeyHelper.IsEscape(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            OnCancel?.Invoke();
+        }
+        else if (AwDialogKeyHelper.IsEnter(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            TrySubmit();
+        }
+    }
 
     protected override Node Build()
     {
@@ -446,98 +829,138 @@ public sealed class AwCreateWorkspaceDialogView : Component
             ? $"~/.octopus/workspaces/{sanitized}"
             : $"{ProjectRootPath}/.worktrees/{sanitized}";
 
-        return new Div
+        var projectLabel = string.IsNullOrWhiteSpace(ProjectRootPath)
+            ? "~/.octopus/workspaces"
+            : AwNewProjectDialogView.DeriveProjectName(ProjectRootPath);
+
+        var baseBranchInput = new UiInput
         {
-            Style = "display:flex;flex-direction:column;gap:10px;",
-            Children =
-            [
-                new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceNewBranch)) { Style = "font-size:15px;font-weight:600;" },
-                new Div
-                {
-                    Style = "display:flex;flex-direction:row;gap:6px;",
-                    Children =
-                    [
-                        new ArcButton
-                        {
-                            Variant = !_useExisting ? ButtonVariant.Primary : ButtonVariant.Secondary,
-                            Size = ControlSize.Small,
-                            OnClick = _ =>
-                            {
-                                _useExisting = false;
-                                Invalidate();
-                            },
-                            Children = [new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceBranchModeNew))],
-                        },
-                        new ArcButton
-                        {
-                            Variant = _useExisting ? ButtonVariant.Primary : ButtonVariant.Secondary,
-                            Size = ControlSize.Small,
-                            OnClick = _ =>
-                            {
-                                _useExisting = true;
-                                Invalidate();
-                            },
-                            Children = [new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceBranchModeExisting))],
-                        },
-                    ],
-                },
-                new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceBaseBranchLabel)) { Style = "font-size:11.5px;color:var(--arc-text-muted);" },
-                new UiInput
-                {
-                    Value = _baseBranch,
-                    Placeholder = "main",
-                    Style = "padding:7px 10px;border-radius:6px;border:1px solid var(--arc-border);background-color:var(--arc-surface);color:var(--arc-foreground);",
-                    OnInput = e =>
-                    {
-                        _baseBranch = e.Value;
-                        Invalidate();
-                    },
-                },
-                new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceBranchNameLabel)) { Style = "font-size:11.5px;color:var(--arc-text-muted);" },
-                new UiInput
-                {
-                    Value = _branchName,
-                    Placeholder = AppLangResources.Get(AppLangResourceKind.WorkspaceBranchNamePlaceholder),
-                    Style = "padding:7px 10px;border-radius:6px;border:1px solid var(--arc-border);background-color:var(--arc-surface);color:var(--arc-foreground);",
-                    OnInput = e =>
-                    {
-                        _branchName = e.Value;
-                        Invalidate();
-                    },
-                },
-                new Div
-                {
-                    Style = "padding:8px 10px;border-radius:6px;background-color:var(--arc-surface-muted);border:1px solid var(--arc-border-subtle);display:flex;flex-direction:column;gap:3px;",
-                    Children =
-                    [
-                        new Text(AppLangResources.Get(AppLangResourceKind.WorkspacePathPreviewLabel)) { Style = "font-size:11px;color:var(--arc-text-muted);" },
-                        new Text(previewPath) { Style = "font-size:11px;font-family:var(--arc-font-mono);color:var(--arc-foreground);" },
-                    ],
-                },
-                new Div
-                {
-                    Style = "display:flex;flex-direction:row;justify-content:flex-end;gap:8px;margin-top:4px;",
-                    Children =
-                    [
-                        new ArcButton
-                        {
-                            Variant = ButtonVariant.Ghost,
-                            Size = ControlSize.Small,
-                            OnClick = _ => OnCancel?.Invoke(),
-                            Children = [new Text(AppLangResources.Get(AppLangResourceKind.Cancel))],
-                        },
-                        new ArcButton
-                        {
-                            Variant = ButtonVariant.Primary,
-                            Size = ControlSize.Small,
-                            Disabled = string.IsNullOrWhiteSpace(_branchName),
-                            OnClick = _ => OnSubmit?.Invoke(new AwCreateWorkspaceDialogResult(_branchName.Trim(), _baseBranch.Trim(), _useExisting)),
-                            Children = [new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceNewBranch))],
-                        },
-                    ],
-                },
-            ],
+            Value = _baseBranch,
+            Placeholder = "main",
+            Class = "octo-dialog-input",
+            OnInput = e =>
+            {
+                _baseBranch = e.Value;
+                Invalidate();
+            },
+            OnSubmit = _ => TrySubmit(),
+            OnKeyDown = HandleKeyDown,
         };
+        baseBranchInput.Attributes["data-dialog-input"] = "base-branch";
+
+        var branchNameInput = new UiInput
+        {
+            Value = _branchName,
+            Placeholder = AppLangResources.Get(_useExisting
+                ? AppLangResourceKind.WorkspaceExistingBranchPlaceholder
+                : AppLangResourceKind.WorkspaceBranchNamePlaceholder),
+            Class = "octo-dialog-input",
+            OnInput = e =>
+            {
+                _branchName = e.Value;
+                _error = null;
+                Invalidate();
+            },
+            OnSubmit = _ => TrySubmit(),
+            OnKeyDown = HandleKeyDown,
+        };
+        branchNameInput.Attributes["data-dialog-input"] = "branch-name";
+
+        var children = new NodeList
+        {
+            AwDialogUiHelper.BuildHeader(
+                ArcIcons.GitBranch,
+                AppLangResources.Get(AppLangResourceKind.WorkspaceNewBranch),
+                AppLangResources.Format(AppLangResourceKind.WorkspaceDialogDescription, (object)projectLabel),
+                OnCancel),
+            new Div
+            {
+                Style = "display:flex;flex-direction:row;gap:6px;",
+                Children =
+                [
+                    new ArcButton
+                    {
+                        Variant = !_useExisting ? ButtonVariant.Primary : ButtonVariant.Secondary,
+                        Size = ControlSize.Small,
+                        OnClick = _ =>
+                        {
+                            _useExisting = false;
+                            _error = null;
+                            Invalidate();
+                        },
+                        Children = [new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceBranchModeNew))],
+                    },
+                    new ArcButton
+                    {
+                        Variant = _useExisting ? ButtonVariant.Primary : ButtonVariant.Secondary,
+                        Size = ControlSize.Small,
+                        OnClick = _ =>
+                        {
+                            _useExisting = true;
+                            _error = null;
+                            Invalidate();
+                        },
+                        Children = [new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceBranchModeExisting))],
+                    },
+                ],
+            },
+            new Div
+            {
+                Class = "octo-dialog-field",
+                Children =
+                [
+                    new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceBaseBranchLabel)) { Class = "octo-dialog-label" },
+                    baseBranchInput,
+                ],
+            },
+            new Div
+            {
+                Class = "octo-dialog-field",
+                Children =
+                [
+                    new Text(AppLangResources.Get(AppLangResourceKind.WorkspaceBranchNameLabel)) { Class = "octo-dialog-label" },
+                    branchNameInput,
+                ],
+            },
+            new Div
+            {
+                Class = "octo-dialog-preview",
+                Children =
+                [
+                    new Text(AppLangResources.Get(AppLangResourceKind.WorkspacePathPreviewLabel))
+                    {
+                        Style = "font-size:11px;color:var(--arc-text-muted);",
+                    },
+                    new Text(previewPath)
+                    {
+                        Style = "font-size:11.5px;font-family:var(--arc-font-mono);color:var(--arc-foreground);",
+                    },
+                ],
+            },
+        };
+
+        if (!string.IsNullOrWhiteSpace(_error))
+        {
+            children.Add(AwDialogUiHelper.BuildErrorBanner(_error));
+        }
+
+        children.Add(AwDialogUiHelper.BuildFooter(
+            AppLangResources.Get(AppLangResourceKind.Cancel),
+            AppLangResources.Get(AppLangResourceKind.WorkspaceDialogCreate),
+            ButtonVariant.Primary,
+            confirmDisabled: string.IsNullOrWhiteSpace(_branchName),
+            OnCancel,
+            () => TrySubmit()));
+
+        var root = new Div
+        {
+            Class = "octo-dialog-body",
+            TabIndex = 0,
+            OnKeyDown = HandleKeyDown,
+            Children = children,
+        };
+        root.Attributes["data-slot"] = "create-workspace-dialog-body";
+        return root;
     }
 
     protected override bool PropsEqual(Component other) =>
@@ -571,6 +994,67 @@ public sealed class AwSshHostFormDialogView : Component
 
     public Action? OnCancel { get; set; }
 
+    public string? ValidationError => _error;
+
+    protected override void OnMount() => AwDialogStyles.EnsureRegistered();
+
+    public void SetFields(string alias, string hostName, string user = "", string port = "22", string? identityFile = null, string? proxyJump = null)
+    {
+        _alias = alias ?? string.Empty;
+        _hostName = hostName ?? string.Empty;
+        _user = user ?? string.Empty;
+        _port = port ?? "22";
+        _identityFile = identityFile ?? string.Empty;
+        _proxyJump = proxyJump ?? string.Empty;
+        _error = null;
+        _initialized = true;
+        Invalidate();
+    }
+
+    public bool TrySubmit()
+    {
+        if (string.IsNullOrWhiteSpace(_alias) || string.IsNullOrWhiteSpace(_hostName))
+        {
+            _error = AppLangResources.Get(AppLangResourceKind.SettingsSshProblemRequired);
+            Invalidate();
+            return false;
+        }
+
+        if (!int.TryParse(_port, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedPort) || parsedPort is < 1 or > 65535)
+        {
+            _error = AppLangResources.Get(AppLangResourceKind.SettingsSshProblemPort);
+            Invalidate();
+            return false;
+        }
+
+        _error = null;
+        OnSubmit?.Invoke(new AwSshHostDialogResult(
+            _alias.Trim(),
+            _hostName.Trim(),
+            _user.Trim(),
+            parsedPort,
+            string.IsNullOrWhiteSpace(_identityFile) ? null : _identityFile.Trim(),
+            string.IsNullOrWhiteSpace(_proxyJump) ? null : _proxyJump.Trim()));
+        return true;
+    }
+
+    public void HandleKeyDown(KeyEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (AwDialogKeyHelper.IsEscape(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            OnCancel?.Invoke();
+        }
+        else if (AwDialogKeyHelper.IsEnter(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            TrySubmit();
+        }
+    }
+
     protected override Node Build()
     {
         if (!_initialized && Initial is not null)
@@ -586,93 +1070,73 @@ public sealed class AwSshHostFormDialogView : Component
 
         var children = new NodeList
         {
-            new Text(AppLangResources.Get(AppLangResourceKind.SettingsSshAddTitle)) { Style = "font-size:15px;font-weight:600;" },
-            BuildField(AppLangResources.Get(AppLangResourceKind.SettingsSshFieldAlias), "prod-web", _alias, v => { _alias = v; Invalidate(); }),
-            BuildField(AppLangResources.Get(AppLangResourceKind.SettingsSshFieldHostName), "10.0.0.5", _hostName, v => { _hostName = v; Invalidate(); }),
+            AwDialogUiHelper.BuildHeader(
+                ArcIcons.Server,
+                AppLangResources.Get(AppLangResourceKind.SettingsSshAddTitle),
+                AppLangResources.Get(AppLangResourceKind.SettingsSshAddDescription),
+                OnCancel),
+            BuildField("alias", AppLangResources.Get(AppLangResourceKind.SettingsSshFieldAlias), "prod-web", _alias, v => { _alias = v; _error = null; Invalidate(); }),
+            BuildField("hostname", AppLangResources.Get(AppLangResourceKind.SettingsSshFieldHostName), "10.0.0.5", _hostName, v => { _hostName = v; _error = null; Invalidate(); }),
             new Div
             {
                 Style = "display:flex;flex-direction:row;gap:8px;",
                 Children =
                 [
-                    new Div { Style = "flex:1;", Children = [BuildField(AppLangResources.Get(AppLangResourceKind.SettingsSshFieldUser), "root", _user, v => { _user = v; Invalidate(); })] },
-                    new Div { Style = "width:100px;", Children = [BuildField(AppLangResources.Get(AppLangResourceKind.SettingsSshFieldPort), "22", _port, v => { _port = v; Invalidate(); })] },
+                    new Div { Style = "flex:1;min-width:0;", Children = [BuildField("user", AppLangResources.Get(AppLangResourceKind.SettingsSshFieldUser), "root", _user, v => { _user = v; Invalidate(); })] },
+                    new Div { Style = "width:104px;flex-shrink:0;", Children = [BuildField("port", AppLangResources.Get(AppLangResourceKind.SettingsSshFieldPort), "22", _port, v => { _port = v; _error = null; Invalidate(); })] },
                 ],
             },
-            BuildField(AppLangResources.Get(AppLangResourceKind.SettingsSshFieldIdentityFile), "~/.ssh/id_ed25519", _identityFile, v => { _identityFile = v; Invalidate(); }),
-            BuildField(AppLangResources.Get(AppLangResourceKind.SettingsSshFieldProxyJump), "bastion", _proxyJump, v => { _proxyJump = v; Invalidate(); }),
+            BuildField("identity-file", AppLangResources.Get(AppLangResourceKind.SettingsSshFieldIdentityFile), "~/.ssh/id_ed25519", _identityFile, v => { _identityFile = v; Invalidate(); }),
+            BuildField("proxy-jump", AppLangResources.Get(AppLangResourceKind.SettingsSshFieldProxyJump), "bastion", _proxyJump, v => { _proxyJump = v; Invalidate(); }),
         };
 
         if (!string.IsNullOrWhiteSpace(_error))
         {
-            children.Add(new Text(_error) { Style = "font-size:11.5px;color:var(--arc-danger);" });
+            children.Add(AwDialogUiHelper.BuildErrorBanner(_error));
         }
 
-        children.Add(new Div
-        {
-            Style = "display:flex;flex-direction:row;justify-content:flex-end;gap:8px;margin-top:4px;",
-            Children =
-            [
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    OnClick = _ => OnCancel?.Invoke(),
-                    Children = [new Text(AppLangResources.Get(AppLangResourceKind.Cancel))],
-                },
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Primary,
-                    Size = ControlSize.Small,
-                    OnClick = _ => Submit(),
-                    Children = [new Text(AppLangResources.Get(AppLangResourceKind.SettingsSshAddConfirm))],
-                },
-            ],
-        });
+        children.Add(AwDialogUiHelper.BuildFooter(
+            AppLangResources.Get(AppLangResourceKind.Cancel),
+            AppLangResources.Get(AppLangResourceKind.SettingsSshAddConfirm),
+            ButtonVariant.Primary,
+            confirmDisabled: false,
+            OnCancel,
+            () => TrySubmit()));
 
-        return new Div { Style = "display:flex;flex-direction:column;gap:8px;", Children = children };
+        var root = new Div
+        {
+            Class = "octo-dialog-body",
+            TabIndex = 0,
+            OnKeyDown = HandleKeyDown,
+            Children = children,
+        };
+        root.Attributes["data-slot"] = "ssh-host-dialog-body";
+        return root;
     }
 
-    private void Submit()
+    private Div BuildField(string fieldId, string label, string placeholder, string value, Action<string> onChange)
     {
-        if (string.IsNullOrWhiteSpace(_alias) || string.IsNullOrWhiteSpace(_hostName))
+        var input = new UiInput
         {
-            _error = AppLangResources.Get(AppLangResourceKind.SettingsSshProblemRequired);
-            Invalidate();
-            return;
-        }
+            Value = value,
+            Placeholder = placeholder,
+            Class = "octo-dialog-input",
+            OnInput = e => onChange(e.Value),
+            OnSubmit = _ => TrySubmit(),
+            OnKeyDown = HandleKeyDown,
+        };
+        input.Attributes["data-dialog-input"] = fieldId;
 
-        if (!int.TryParse(_port, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedPort) || parsedPort is < 1 or > 65535)
+        return new Div
         {
-            _error = AppLangResources.Get(AppLangResourceKind.SettingsSshProblemPort);
-            Invalidate();
-            return;
-        }
-
-        OnSubmit?.Invoke(new AwSshHostDialogResult(
-            _alias.Trim(),
-            _hostName.Trim(),
-            _user.Trim(),
-            parsedPort,
-            string.IsNullOrWhiteSpace(_identityFile) ? null : _identityFile.Trim(),
-            string.IsNullOrWhiteSpace(_proxyJump) ? null : _proxyJump.Trim()));
-    }
-
-    private static Div BuildField(string label, string placeholder, string value, Action<string> onChange) =>
-        new()
-        {
-            Style = "display:flex;flex-direction:column;gap:3px;",
+            Class = "octo-dialog-field",
             Children =
             [
-                new Text(label) { Style = "font-size:11px;font-weight:600;color:var(--arc-text-muted);" },
-                new UiInput
-                {
-                    Value = value,
-                    Placeholder = placeholder,
-                    Style = "padding:6px 9px;border-radius:6px;border:1px solid var(--arc-border);background-color:var(--arc-surface);color:var(--arc-foreground);",
-                    OnInput = e => onChange(e.Value),
-                },
+                new Text(label) { Class = "octo-dialog-label" },
+                input,
             ],
         };
+    }
 
     protected override bool PropsEqual(Component other) =>
         other is AwSshHostFormDialogView o && Equals(o.Initial, Initial);
@@ -690,4 +1154,120 @@ public sealed class AwSshHostFormDialogView : Component
         OnSubmit = o.OnSubmit;
         OnCancel = o.OnCancel;
     }
+}
+
+internal static class AwDialogKeyHelper
+{
+    public static bool IsEscape(KeyEvent e) =>
+        e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase);
+
+    public static bool IsEnter(KeyEvent e) =>
+        e.PhysicalKey == PhysicalKey.Enter
+        || e.PhysicalKey == PhysicalKey.NumpadEnter
+        || string.Equals(e.Key, "Enter", StringComparison.OrdinalIgnoreCase);
+}
+
+internal static class AwDialogUiHelper
+{
+    public static Div BuildHeader(
+        SvgDocument icon,
+        string title,
+        string? description,
+        Action? onClose,
+        bool isDanger = false)
+    {
+        var titleChildren = new NodeList
+        {
+            new Text(title) { Class = "octo-dialog-title" },
+        };
+
+        if (!string.IsNullOrWhiteSpace(description))
+        {
+            titleChildren.Add(new Text(description) { Class = "octo-dialog-desc" });
+        }
+
+        return new Div
+        {
+            Class = "octo-dialog-header",
+            Children =
+            [
+                new Div
+                {
+                    Class = "octo-dialog-header-main",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = isDanger ? "octo-dialog-icon danger" : "octo-dialog-icon",
+                            Children = [new Svg(icon) { Style = "width:16px;height:16px;" }],
+                        },
+                        new Div
+                        {
+                            Class = "octo-dialog-title-stack",
+                            Children = titleChildren,
+                        },
+                    ],
+                },
+                new ArcButton
+                {
+                    Variant = ButtonVariant.Ghost,
+                    Size = ControlSize.Small,
+                    OnClick = _ => onClose?.Invoke(),
+                    Rest = new AttributeDictionary
+                    {
+                        ["data-dialog-action"] = "close",
+                        ["aria-label"] = AppLangResources.Get(AppLangResourceKind.UpdateClose),
+                    },
+                    Children = [new Svg(ArcIcons.X) { Style = "width:14px;height:14px;" }],
+                },
+            ],
+        };
+    }
+
+    public static Div BuildErrorBanner(string message)
+    {
+        var banner = new Div
+        {
+            Class = "octo-dialog-error",
+            Children =
+            [
+                new Svg(ArcIcons.CircleAlert) { Style = "width:14px;height:14px;flex-shrink:0;" },
+                new Text(message) { Style = "flex:1;min-width:0;" },
+            ],
+        };
+        banner.Attributes["data-slot"] = "dialog-error";
+        return banner;
+    }
+
+    public static Div BuildFooter(
+        string cancelLabel,
+        string confirmLabel,
+        ButtonVariant confirmVariant,
+        bool confirmDisabled,
+        Action? onCancel,
+        Action? onConfirm) =>
+        new()
+        {
+            Class = "octo-dialog-footer",
+            Children =
+            [
+                new ArcButton
+                {
+                    Variant = ButtonVariant.Ghost,
+                    Size = ControlSize.Small,
+                    OnClick = _ => onCancel?.Invoke(),
+                    Rest = new AttributeDictionary { ["data-dialog-action"] = "cancel" },
+                    Children = [new Text(cancelLabel)],
+                },
+                new ArcButton
+                {
+                    Variant = confirmVariant,
+                    Size = ControlSize.Small,
+                    Disabled = confirmDisabled,
+                    OnClick = _ => onConfirm?.Invoke(),
+                    Rest = new AttributeDictionary { ["data-dialog-action"] = "confirm" },
+                    Children = [new Text(confirmLabel)],
+                },
+            ],
+        };
 }

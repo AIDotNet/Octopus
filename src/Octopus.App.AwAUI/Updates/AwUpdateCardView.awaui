@@ -1,30 +1,37 @@
-<div class="octo-settings-card" style="width: 360px; max-width: 94vw;" data-slot="update-card-view" data-state="@State" data-lang="@LangVersion">
-    <div class="octo-row-between">
-        <div class="octo-row-inline">
-            <Icon Document="@(State == "ready" ? ArcIcons.CircleCheck : State == "failed" ? ArcIcons.CircleAlert : ArcIcons.ArrowUp)" Size="16px" />
-            <text style="font-weight: 600;">@TitleText</text>
+<div class="octo-update-card" data-slot="update-card-view" data-state="@State" data-lang="@LangVersion">
+    <div class="octo-row-between" style="align-items: flex-start;">
+        <div class="octo-row-inline" style="align-items: flex-start; gap: 10px; flex: 1; min-width: 0;">
+            <div class="@IconBadgeClass">
+                <Icon Document="@StatusIcon" Size="15px" />
+            </div>
+            <div class="octo-col" style="gap: 2px; flex: 1; min-width: 0;">
+                <text style="font-size: 13px; font-weight: 600; color: var(--arc-foreground);">@TitleText</text>
+                <text class="octo-settings-row-desc">@DetailText</text>
+            </div>
         </div>
         <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
             <Icon Document="@ArcIcons.X" Size="14px" />
         </AwA.Arc.Button>
     </div>
 
-    <text class="octo-settings-row-desc">@DetailText</text>
-
     @if (!string.IsNullOrWhiteSpace(ReleaseNotesMarkdown))
     {
-        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnOpenNotes?.Invoke())">
-            <span>@AppLangResources.Get(AppLangResourceKind.UpdateNotes)</span>
-            <Icon Document="@ArcIcons.ArrowUpRight" Size="12px" />
-        </AwA.Arc.Button>
+        <div style="display: flex; justify-content: flex-start;">
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnOpenNotes?.Invoke())">
+                <span>@AppLangResources.Get(AppLangResourceKind.UpdateNotes)</span>
+                <Icon Document="@ArcIcons.ArrowUpRight" Size="12px" />
+            </AwA.Arc.Button>
+        </div>
     }
 
     @if (State == "downloading")
     {
-        <AwA.Arc.Progress Value="@ProgressPercent" Max="100" ShowLabel="true" Label="@SpeedText" />
+        <div class="octo-col" style="gap: 4px;" data-slot="update-download-progress">
+            <AwA.Arc.Progress Value="@ProgressPercent" Max="100" ShowLabel="true" Label="@SpeedText" />
+        </div>
     }
 
-    <div class="octo-row-inline" style="justify-content: flex-end; flex-wrap: wrap;">
+    <div class="octo-update-footer" data-slot="update-card-actions">
         @if (State == "available")
         {
             <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnSkip?.Invoke())">
@@ -39,7 +46,7 @@
         }
         else if (State == "downloading")
         {
-            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => State = "available")">
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnCancelDownloadClick">
                 @AppLangResources.Get(AppLangResourceKind.Cancel)
             </AwA.Arc.Button>
         }
@@ -69,6 +76,7 @@
     public Action? OnSkip { get; set; }
     public Action<int>? OnDeferDays { get; set; }
     public Action? OnDownloadRequested { get; set; }
+    public Action? OnCancelDownload { get; set; }
     public Action? OnRestartAndInstall { get; set; }
     public Action? OnClose { get; set; }
 
@@ -83,6 +91,23 @@
 
     [State]
     private string _speedText = "8.4 MB/s";
+
+    public string CurrentState => State;
+    public double CurrentProgressPercent => ProgressPercent;
+
+    private string IconBadgeClass => State switch
+    {
+        "ready" => "octo-update-icon ready",
+        "failed" => "octo-update-icon failed",
+        _ => "octo-update-icon",
+    };
+
+    private global::AwAUI.Svg.SvgDocument StatusIcon => State switch
+    {
+        "ready" => ArcIcons.CircleCheck,
+        "failed" => ArcIcons.CircleAlert,
+        _ => ArcIcons.ArrowUp,
+    };
 
     private string TitleText => State switch
     {
@@ -100,6 +125,7 @@
 
     protected override void OnMount()
     {
+        AwUpdateStyles.EnsureRegistered();
         AwSettingsStyles.EnsureRegistered();
         if (!string.IsNullOrWhiteSpace(InitialState))
         {
@@ -111,11 +137,38 @@
 
     protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
 
-    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
-
-    private void OnStartDownload(global::AwAUI.UI.PointerEvent _)
+    public void StartDownload()
     {
         State = "downloading";
         OnDownloadRequested?.Invoke();
     }
+
+    public void CancelDownload()
+    {
+        State = "available";
+        OnCancelDownload?.Invoke();
+    }
+
+    public void SetDownloadProgress(double percent, string? speedText = null)
+    {
+        ProgressPercent = Math.Clamp(percent, 0, 100);
+        if (!string.IsNullOrWhiteSpace(speedText))
+        {
+            SpeedText = speedText;
+        }
+    }
+
+    public void SetCardState(string state)
+    {
+        if (!string.IsNullOrWhiteSpace(state))
+        {
+            State = state;
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnStartDownload(global::AwAUI.UI.PointerEvent _) => StartDownload();
+
+    private void OnCancelDownloadClick(global::AwAUI.UI.PointerEvent _) => CancelDownload();
 }

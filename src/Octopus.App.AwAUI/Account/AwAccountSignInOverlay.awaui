@@ -1,47 +1,124 @@
-<div class="octo-settings-modal-backdrop" data-slot="account-signin-overlay" data-lang="@LangVersion">
-    <div class="octo-account-card">
-        <div class="octo-row-between">
-            <div class="octo-col" style="gap: 2px;">
-                <text style="font-size: var(--arc-type-lg); font-weight: 600;">
-                    @AwSettingsText.Bi("登录 Octopus 账号", "Sign in to Octopus")
-                </text>
-                <text class="octo-settings-row-desc">
-                    @AwSettingsText.Bi("同步云主机、多设备端到端远程接入与插件市场。", "Sync cloud hosts, E2E remote access across devices, and marketplace.")
-                </text>
+@using global::AwAUI.Platform
+@using Octopus.App.AwAUI.Composition
+@using Octopus.App.AwAUI.Platform
+
+<div class="octo-settings-modal-backdrop"
+     data-slot="account-signin-overlay"
+     data-lang="@LangVersion"
+     tabindex="0"
+     @onpointerdown="OnBackdropPointerDown"
+     @onkeydown="HandleKeyDown">
+    <div class="octo-account-card"
+         data-slot="account-signin-card"
+         tabindex="0"
+         @onpointerdown="@(e => e.StopPropagation())"
+         @onkeydown="HandleKeyDown">
+        <div class="octo-row-between" style="align-items: flex-start;">
+            <div class="octo-row-inline" style="align-items: flex-start; gap: 10px; flex: 1; min-width: 0;">
+                <div class="octo-account-header-icon">
+                    <Icon Document="@ArcIcons.ShieldCheck" Size="18px" />
+                </div>
+                <div class="octo-col" style="gap: 3px; flex: 1; min-width: 0;">
+                    <text style="font-size: 15px; font-weight: 600; color: var(--arc-foreground);">
+                        @AppLangResources.Get(SessionEnded ? AppLangResourceKind.AccountDialogTitleEnded : AppLangResourceKind.AccountDialogTitle)
+                    </text>
+                    <text class="octo-settings-row-desc">
+                        @AppLangResources.Format(AppLangResourceKind.AccountDialogSubtitle, (object)TargetServerHost)
+                    </text>
+                </div>
             </div>
             <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
                 <Icon Document="@ArcIcons.X" Size="14px" />
             </AwA.Arc.Button>
         </div>
 
+        @if (SessionEnded)
+        {
+            <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayEnded)" />
+        }
+
         @if (!IsSigningIn)
         {
+            <!-- Auth method switcher: Browser OAuth / Email & Token -->
+            <div class="octo-account-mode-bar" data-slot="signin-mode-bar">
+                <div class="@(SignInMethod == AwAccountSignInMethod.BrowserOAuth ? "octo-account-mode-tab active" : "octo-account-mode-tab")"
+                     data-slot="signin-mode-browser"
+                     @onclick="@(_ => SelectMethod(AwAccountSignInMethod.BrowserOAuth))">
+                    <Icon Document="@ArcIcons.Globe" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.AccountSignIn)</span>
+                </div>
+                <div class="@(SignInMethod == AwAccountSignInMethod.EmailToken ? "octo-account-mode-tab active" : "octo-account-mode-tab")"
+                     data-slot="signin-mode-token"
+                     @onclick="@(_ => SelectMethod(AwAccountSignInMethod.EmailToken))">
+                    <Icon Document="@ArcIcons.Key" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccessKey)</span>
+                </div>
+            </div>
+
+            @if (SignInMethod == AwAccountSignInMethod.EmailToken)
+            {
+                <div class="octo-col" style="gap: 8px;" data-slot="signin-email-token-form">
+                    <div class="octo-col" style="gap: 4px;">
+                        <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccount)</text>
+                        <AwA.Arc.Input Value="@EmailAddress"
+                                       ValueChanged="@(v => { EmailAddress = v; ErrorMessage = string.Empty; })"
+                                       Placeholder="@EmailPlaceholder"
+                                       Size="ControlSize.Small" />
+                    </div>
+                    <div class="octo-col" style="gap: 4px;">
+                        <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccessKey)</text>
+                        <AwA.Arc.PasswordField Value="@AccessToken"
+                                               ValueChanged="@(v => { AccessToken = v; ErrorMessage = string.Empty; })"
+                                               Placeholder="@AppLangResources.Get(AppLangResourceKind.AccountCustomAccessKeyPlaceholder)"
+                                               Size="ControlSize.Small" />
+                    </div>
+                </div>
+            }
+
             <AwA.Arc.Checkbox Checked="@AutoEnableRelay"
                               CheckedChanged="@(v => AutoEnableRelay = v)"
                               Label="@AppLangResources.Get(AppLangResourceKind.AccountAutoEnableRelay)" />
 
             @if (ShowCustomServer)
             {
-                <div class="octo-settings-card-muted">
+                <div class="octo-settings-card-muted" data-slot="signin-custom-server-panel">
                     <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.AccountCustomServerLabel)</text>
-                    <AwA.Arc.Input Value="@CustomServerUrl" ValueChanged="@(v => CustomServerUrl = v)" Placeholder="https://octoterm.si" Size="ControlSize.Small" />
+                    <AwA.Arc.Input Value="@CustomServerUrl"
+                                   ValueChanged="@(v => { CustomServerUrl = v; ErrorMessage = string.Empty; })"
+                                   Placeholder="@DefaultServerUrl"
+                                   Size="ControlSize.Small" />
                     <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.AccountCustomAccessKeyLabel)</text>
-                    <AwA.Arc.PasswordField Value="@CustomAccessKey" ValueChanged="@(v => CustomAccessKey = v)" Placeholder="@AppLangResources.Get(AppLangResourceKind.AccountCustomAccessKeyPlaceholder)" Size="ControlSize.Small" />
+                    <AwA.Arc.PasswordField Value="@CustomAccessKey"
+                                           ValueChanged="@(v => CustomAccessKey = v)"
+                                           Placeholder="@AppLangResources.Get(AppLangResourceKind.AccountCustomAccessKeyPlaceholder)"
+                                           Size="ControlSize.Small" />
+                    <text class="octo-settings-row-desc">@AppLangResources.Format(AppLangResourceKind.AccountCustomServerHint, (object)DefaultServerHost)</text>
                 </div>
             }
 
-            @if (ShowCustomServer && CustomServerUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            @if (IsCustomServerInsecure)
             {
                 <AwA.Arc.Alert Tone="AlertTone.Warning" Title="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayInsecure)" />
             }
 
-            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Medium" OnClick="OnStartSignIn">
-                @AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelaySignIn)
+            @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+            {
+                <div data-slot="signin-error-alert">
+                    <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ErrorMessage" />
+                </div>
+            }
+
+            <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                            Size="ControlSize.Medium"
+                            IsLoading="@IsLoading"
+                            Disabled="@IsLoading"
+                            OnClick="OnStartSignIn">
+                @PrimaryActionLabel
             </AwA.Arc.Button>
 
             <div class="octo-row-between">
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ShowCustomServer = !ShowCustomServer)">
-                    @(ShowCustomServer ? AwSettingsText.Bi("使用官方服务 (octoterm.si)", "Use Official (octoterm.si)") : AwSettingsText.Bi("自建中继服务器…", "Self-hosted server…"))
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ToggleCustomServer())">
+                    @AppLangResources.Get(ShowCustomServer ? AppLangResourceKind.AccountHideCustomServer : AppLangResourceKind.AccountUseCustomServer)
                 </AwA.Arc.Button>
                 <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.AccountLanNoSignInHint)</text>
             </div>
@@ -49,16 +126,32 @@
         else
         {
             <div class="octo-account-code-box" data-slot="account-device-code">
-                <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.AccountCodeConfirmTitle)</text>
-                <text class="octo-account-code-digits">@DeviceCode</text>
-                <text class="octo-settings-row-desc">@AwSettingsText.Bi("请在浏览器中核对并确认上述 8 位设备确认码。", "Confirm this 8-character code in your browser.")</text>
+                <text style="font-weight: 600; color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.AccountCodeConfirmTitle)</text>
+                <text class="octo-account-code-digits" data-slot="account-device-code-value">@DeviceCode</text>
+                <text class="octo-settings-row-desc" style="text-align: center;">
+                    @AppLangResources.Format(AppLangResourceKind.AccountCodeConfirmHint, (object)TargetServerHost)
+                </text>
             </div>
 
-            <div class="octo-row-between">
-                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => CodeCopied = true)">
-                    @(CodeCopied ? AppLangResources.Get(AppLangResourceKind.AccountCodeCopied) : AppLangResources.Get(AppLangResourceKind.AccountCodeCopy))
-                </AwA.Arc.Button>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsSigningIn = false)">
+            @if (!string.IsNullOrWhiteSpace(ErrorMessage))
+            {
+                <div data-slot="signin-error-alert">
+                    <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ErrorMessage" />
+                </div>
+            }
+
+            <div class="octo-row-between" style="gap: 8px;">
+                <div class="octo-row-inline" style="gap: 6px;">
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnOpenBrowserClick">
+                        <Icon Document="@ArcIcons.ExternalLink" Size="13px" />
+                        <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayOpenBrowser)</span>
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnCopyCodeClick">
+                        <Icon Document="@(CodeCopied ? ArcIcons.Check : ArcIcons.Copy)" Size="13px" />
+                        <span>@AppLangResources.Get(CodeCopied ? AppLangResourceKind.AccountCodeCopied : AppLangResourceKind.AccountCodeCopy)</span>
+                    </AwA.Arc.Button>
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnCancelSignIn">
                     @AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayCancel)
                 </AwA.Arc.Button>
             </div>
@@ -67,11 +160,22 @@
 </div>
 
 @code {
+    private const string EmailPlaceholder = "name@example.com";
+
+    public string DefaultServerUrl { get; set; } = "https://octoterm.si";
+    public bool SessionEnded { get; set; }
     public Action<string>? OnSignInStarted { get; set; }
+    public Action<AwAccountSignInResult>? OnSignedIn { get; set; }
+    public Func<AwAccountSignInRequest, CancellationToken, Task<AwAccountSignInResult?>>? OnAuthenticateAsync { get; set; }
+    public Action<string>? OnOpenBrowser { get; set; }
+    public Action<string>? OnCopyCode { get; set; }
     public Action? OnClose { get; set; }
 
     [State]
     private int _langVersion;
+
+    [State]
+    private AwAccountSignInMethod _signInMethod = AwAccountSignInMethod.BrowserOAuth;
 
     [State]
     private bool _autoEnableRelay = true;
@@ -83,32 +187,296 @@
     private string _customServerUrl = "https://octoterm.si";
 
     [State]
-    private string _customAccessKey = "";
+    private string _customAccessKey = string.Empty;
+
+    [State]
+    private string _emailAddress = string.Empty;
+
+    [State]
+    private string _accessToken = string.Empty;
 
     [State]
     private bool _isSigningIn;
 
     [State]
-    private string _deviceCode = "W8KP-92TX";
+    private bool _isLoading;
+
+    [State]
+    private string _deviceCode = string.Empty;
 
     [State]
     private bool _codeCopied;
+
+    [State]
+    private string _errorMessage = string.Empty;
+
+    public AwAccountSignInMethod CurrentMethod => SignInMethod;
+    public bool IsAwaitingBrowserConfirmation => IsSigningIn;
+    public bool IsSubmitting => IsLoading;
+    public string CurrentDeviceCode => DeviceCode;
+    public string CurrentError => ErrorMessage;
+
+    private string TargetServerUrl =>
+        ShowCustomServer && !string.IsNullOrWhiteSpace(CustomServerUrl)
+            ? CustomServerUrl.Trim()
+            : DefaultServerUrl;
+
+    private string DefaultServerHost => ExtractHost(DefaultServerUrl);
+
+    private string TargetServerHost => ExtractHost(TargetServerUrl);
+
+    private bool IsCustomServerInsecure =>
+        ShowCustomServer && CustomServerUrl.Trim().StartsWith("http://", StringComparison.OrdinalIgnoreCase);
+
+    private string PrimaryActionLabel =>
+        SignInMethod == AwAccountSignInMethod.EmailToken
+            ? AppLangResources.Get(AppLangResourceKind.AccountSignIn)
+            : AppLangResources.Format(
+                ShowCustomServer ? AppLangResourceKind.AccountPrimarySignInCustom : AppLangResourceKind.AccountPrimarySignInOfficial,
+                (object)TargetServerHost);
 
     protected override void OnMount()
     {
         AwAccountStyles.EnsureRegistered();
         AwSettingsStyles.EnsureRegistered();
+        if (string.IsNullOrWhiteSpace(DeviceCode))
+        {
+            DeviceCode = GenerateDeviceCode();
+        }
+
         AppLangResources.LanguageChanged += OnLanguageChanged;
     }
 
     protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
 
+    public void SelectMethod(AwAccountSignInMethod method)
+    {
+        SignInMethod = method;
+        ErrorMessage = string.Empty;
+    }
+
+    public void ToggleCustomServer()
+    {
+        ShowCustomServer = !ShowCustomServer;
+        ErrorMessage = string.Empty;
+    }
+
+    public void SetEmailCredentials(string email, string token)
+    {
+        EmailAddress = email ?? string.Empty;
+        AccessToken = token ?? string.Empty;
+        ErrorMessage = string.Empty;
+    }
+
+    public void SetCustomServer(string serverUrl, string? accessKey = null)
+    {
+        ShowCustomServer = true;
+        CustomServerUrl = serverUrl ?? string.Empty;
+        CustomAccessKey = accessKey ?? string.Empty;
+        ErrorMessage = string.Empty;
+    }
+
+    public void CompleteSignIn(AwAccountSignInResult result)
+    {
+        ArgumentNullException.ThrowIfNull(result);
+        IsLoading = false;
+        IsSigningIn = false;
+        ErrorMessage = string.Empty;
+        OnSignedIn?.Invoke(result);
+    }
+
+    public void FailSignIn(string message)
+    {
+        IsLoading = false;
+        ErrorMessage = string.IsNullOrWhiteSpace(message)
+            ? AppLangResources.Format(AppLangResourceKind.SettingsRemoteRelaySignInFailed, (object)"Unknown error")
+            : message;
+    }
+
+    public async Task<AwAccountSignInResult?> SubmitAsync(CancellationToken ct = default)
+    {
+        if (IsLoading)
+        {
+            return null;
+        }
+
+        if (ShowCustomServer && string.IsNullOrWhiteSpace(CustomServerUrl))
+        {
+            ErrorMessage = AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayStateNoUrl);
+            return null;
+        }
+
+        var targetServer = TargetServerUrl;
+        if (!Uri.TryCreate(targetServer, UriKind.Absolute, out var parsedUri)
+            || (parsedUri.Scheme != Uri.UriSchemeHttps && parsedUri.Scheme != Uri.UriSchemeHttp))
+        {
+            ErrorMessage = AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayStateNoUrl);
+            return null;
+        }
+
+        if (SignInMethod == AwAccountSignInMethod.EmailToken)
+        {
+            var trimmedEmail = EmailAddress.Trim();
+            var trimmedToken = AccessToken.Trim();
+            if (string.IsNullOrWhiteSpace(trimmedEmail) || !trimmedEmail.Contains('@', StringComparison.Ordinal) || string.IsNullOrWhiteSpace(trimmedToken))
+            {
+                ErrorMessage = AppLangResources.Format(
+                    AppLangResourceKind.SettingsRemoteRelaySignInFailed,
+                    (object)AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccessKey));
+                return null;
+            }
+        }
+
+        ErrorMessage = string.Empty;
+        CodeCopied = false;
+
+        var request = new AwAccountSignInRequest(
+            SignInMethod,
+            targetServer,
+            AutoEnableRelay,
+            CustomAccessKey: string.IsNullOrWhiteSpace(CustomAccessKey) ? null : CustomAccessKey.Trim(),
+            Email: SignInMethod == AwAccountSignInMethod.EmailToken ? EmailAddress.Trim() : null,
+            Token: SignInMethod == AwAccountSignInMethod.EmailToken ? AccessToken.Trim() : null);
+
+        if (SignInMethod == AwAccountSignInMethod.BrowserOAuth)
+        {
+            DeviceCode = GenerateDeviceCode();
+            IsSigningIn = true;
+            OnSignInStarted?.Invoke(targetServer);
+        }
+
+        if (OnAuthenticateAsync is null)
+        {
+            if (SignInMethod == AwAccountSignInMethod.EmailToken)
+            {
+                var email = EmailAddress.Trim();
+                var display = email.Split('@', 2)[0];
+                var result = new AwAccountSignInResult(
+                    string.IsNullOrWhiteSpace(display) ? "Octopus" : display,
+                    email,
+                    targetServer,
+                    AutoEnableRelay);
+                CompleteSignIn(result);
+                return result;
+            }
+
+            return null;
+        }
+
+        IsLoading = true;
+        try
+        {
+            var result = await OnAuthenticateAsync(request, ct).ConfigureAwait(false);
+            if (result is not null)
+            {
+                RunOnUiThread(() => CompleteSignIn(result));
+            }
+            else
+            {
+                RunOnUiThread(() => IsLoading = false);
+            }
+
+            return result;
+        }
+        catch (OperationCanceledException)
+        {
+            RunOnUiThread(() =>
+            {
+                IsLoading = false;
+                IsSigningIn = false;
+            });
+            return null;
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or HttpRequestException or UnauthorizedAccessException)
+        {
+            var formatted = AppLangResources.Format(AppLangResourceKind.SettingsRemoteRelaySignInFailed, (object)ex.Message);
+            RunOnUiThread(() => FailSignIn(formatted));
+            return null;
+        }
+    }
+
+    public void HandleKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            OnClose?.Invoke();
+        }
+    }
+
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
-    private void OnStartSignIn(global::AwAUI.UI.PointerEvent _)
+    private void OnBackdropPointerDown(global::AwAUI.UI.PointerEvent _) => OnClose?.Invoke();
+
+    private void OnStartSignIn(global::AwAUI.UI.PointerEvent e) => _ = SubmitAsync();
+
+    private void OnCancelSignIn(global::AwAUI.UI.PointerEvent e)
     {
-        IsSigningIn = true;
-        CodeCopied = false;
-        OnSignInStarted?.Invoke(ShowCustomServer ? CustomServerUrl : "https://octoterm.si");
+        IsSigningIn = false;
+        IsLoading = false;
+        ErrorMessage = string.Empty;
+    }
+
+    private void OnOpenBrowserClick(global::AwAUI.UI.PointerEvent e)
+    {
+        var url = TargetServerUrl;
+        if (OnOpenBrowser is not null)
+        {
+            OnOpenBrowser.Invoke(url);
+            return;
+        }
+
+        if (Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            && AwAppHost.IsInitialized
+            && AwAppHost.TryGetExisting<AwPlatformServices>() is { Launcher.IsSupported: true } platform)
+        {
+            _ = platform.Launcher.LaunchUriAsync(uri);
+        }
+    }
+
+    private void OnCopyCodeClick(global::AwAUI.UI.PointerEvent e)
+    {
+        var code = DeviceCode;
+        CodeCopied = true;
+        if (OnCopyCode is not null)
+        {
+            OnCopyCode.Invoke(code);
+            return;
+        }
+
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<AwPlatformServices>() is { Clipboard.IsSupported: true } platform)
+        {
+            _ = platform.Clipboard.SetTextAsync(code);
+        }
+    }
+
+    private static void RunOnUiThread(Action action)
+    {
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { } dispatcher } && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(action);
+            return;
+        }
+
+        action();
+    }
+
+    private static string ExtractHost(string url) =>
+        Uri.TryCreate(url, UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(uri.Host)
+            ? uri.Host
+            : "octoterm.si";
+
+    private static string GenerateDeviceCode()
+    {
+        const string chars = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        var buf = new char[8];
+        for (var i = 0; i < buf.Length; i++)
+        {
+            buf[i] = chars[Random.Shared.Next(chars.Length)];
+        }
+
+        return $"{new string(buf, 0, 4)}-{new string(buf, 4, 4)}";
     }
 }

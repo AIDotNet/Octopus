@@ -1,12 +1,17 @@
+@using global::AwAUI.Platform
 @using global::Octopus.Core.Settings
 @using global::Octopus.Storage
 
 @if (IsOpen)
 {
-    <div class="octo-col" style="align-items: flex-end; gap: 6px;" data-slot="cowork-prompt-view" data-lang="@LangVersion">
+    <div class="octo-prompt-host"
+         data-slot="cowork-prompt-view"
+         data-lang="@LangVersion"
+         tabindex="0"
+         @onkeydown="HandleKeyDown">
         @if (IsCloseMenuOpen && !ShowOpenedNotice)
         {
-            <div class="octo-settings-card" style="flex-direction: row; padding: 4px 6px; gap: 4px; border-radius: 10px;">
+            <div class="octo-prompt-menu" data-slot="cowork-prompt-close-menu">
                 <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnSnooze">
                     @AppLangResources.Format(AppLangResourceKind.CoWorkPromptSnoozeDays, CoWorkPromptSettings.DefaultFirstSnoozeDays)
                 </AwA.Arc.Button>
@@ -18,10 +23,12 @@
 
         @if (!ShowOpenedNotice)
         {
-            <div class="octo-settings-card" style="flex-direction: row; align-items: center; padding: 7px 10px; gap: 10px; border-radius: 999px;">
-                <Icon Document="@ArcIcons.Link2" Size="15px" />
-                <div class="octo-col" style="gap: 1px;">
-                    <text style="font-size: 12px; font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.CoWorkPromptTitle)</text>
+            <div class="octo-prompt-pill" data-slot="cowork-prompt-pill">
+                <div class="octo-prompt-icon">
+                    <Icon Document="@ArcIcons.Link2" Size="14px" />
+                </div>
+                <div class="octo-col" style="gap: 1px; min-width: 0;">
+                    <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.CoWorkPromptTitle)</text>
                     <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.CoWorkPromptSubtitle)</text>
                 </div>
                 <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnLinkClicked">
@@ -35,12 +42,17 @@
         }
         else
         {
-            <div class="octo-settings-card" style="flex-direction: row; align-items: center; padding: 7px 14px; gap: 10px; border-radius: 999px;">
-                <Icon Document="@ArcIcons.Check" Size="14px" />
-                <div class="octo-col" style="gap: 1px;">
-                    <text style="font-size: 12px; font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.CoWorkPromptOpenedTitle)</text>
+            <div class="octo-prompt-pill notice" data-slot="cowork-prompt-opened-notice">
+                <div class="octo-prompt-icon success">
+                    <Icon Document="@ArcIcons.Check" Size="14px" />
+                </div>
+                <div class="octo-col" style="gap: 1px; min-width: 0;">
+                    <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.CoWorkPromptOpenedTitle)</text>
                     <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.CoWorkPromptOpenedDetail)</text>
                 </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnDismissNotice">
+                    <Icon Document="@ArcIcons.X" Size="13px" />
+                </AwA.Arc.Button>
             </div>
         }
     </div>
@@ -63,37 +75,74 @@
     [State]
     private bool _showOpenedNotice;
 
+    public bool IsVisible => IsOpen;
+    public bool HasOpenedNotice => ShowOpenedNotice;
+
     protected override void OnMount()
     {
+        AwPromptStyles.EnsureRegistered();
         AwSettingsStyles.EnsureRegistered();
         AppLangResources.LanguageChanged += OnLanguageChanged;
     }
 
     protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
 
-    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
-
-    private void OnLinkClicked(global::AwAUI.UI.PointerEvent _)
+    public void TriggerLink()
     {
         ShowOpenedNotice = true;
         IsCloseMenuOpen = false;
         OnLinkNow?.Invoke();
     }
 
-    private void OnSnooze(global::AwAUI.UI.PointerEvent _)
+    public void Snooze()
     {
         Settings?.Update(s =>
         {
             s.CoWorkPrompt.PromptCount++;
             s.CoWorkPrompt.SnoozeUntilUtc = DateTimeOffset.UtcNow.AddDays(CoWorkPromptSettings.DefaultFirstSnoozeDays);
         });
+        IsCloseMenuOpen = false;
         IsOpen = false;
         OnDismissed?.Invoke();
     }
 
-    private void OnDismissForever(global::AwAUI.UI.PointerEvent _)
+    public void DismissForever()
     {
         Settings?.Update(s => s.CoWorkPrompt.DismissedForever = true);
+        IsCloseMenuOpen = false;
+        IsOpen = false;
+        OnDismissed?.Invoke();
+    }
+
+    public void HandleKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            if (IsCloseMenuOpen)
+            {
+                IsCloseMenuOpen = false;
+            }
+            else
+            {
+                IsOpen = false;
+                OnDismissed?.Invoke();
+            }
+        }
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnLinkClicked(global::AwAUI.UI.PointerEvent _) => TriggerLink();
+
+    private void OnSnooze(global::AwAUI.UI.PointerEvent _) => Snooze();
+
+    private void OnDismissForever(global::AwAUI.UI.PointerEvent _) => DismissForever();
+
+    private void OnDismissNotice(global::AwAUI.UI.PointerEvent _)
+    {
         IsOpen = false;
         OnDismissed?.Invoke();
     }
