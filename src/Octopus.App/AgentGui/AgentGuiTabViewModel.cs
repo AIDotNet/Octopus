@@ -7163,7 +7163,12 @@ public sealed partial class AgentGuiTabViewModel : ObservableObject, IRecipient<
     {
         try
         {
-            return _customAgentPrompt.Prepare(agent?.Name, agent?.DisplayName, agent?.SourcePath, AgentCustomizationService.ReadBounded);
+            var rejectLinks = agent?.Scope == Octopus.Plugins.Skills.SkillInstallScope.ProjectLocal;
+            return _customAgentPrompt.Prepare(
+                agent?.Name,
+                agent?.DisplayName,
+                agent?.SourcePath,
+                path => AgentCustomizationService.ReadBounded(path, rejectLinks));
         }
         catch (InvalidDataException ex) when (agent is not null)
         {

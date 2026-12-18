@@ -170,6 +170,37 @@ public sealed class AgentCustomizationServiceTests : IDisposable
     }
 
     [Fact]
+    public void Discover_RejectsProjectLocalSymlinkedAgentFilesAndEscapingFolders()
+    {
+        var secret = Path.Combine(_home, "secret.md");
+        WriteFile(secret, Agent("secret", "Should never be read from a project symlink"));
+        var outsideAgents = Path.Combine(_home, "outside-agents");
+        WriteFile(Path.Combine(outsideAgents, "escaped.md"), Agent("escaped", "Outside the project"));
+
+        var projectAgents = Directory.CreateDirectory(Path.Combine(_project, ".github", "agents")).FullName;
+        WriteFile(Path.Combine(projectAgents, "local.agent.md"), Agent("local", "Trusted local agent"));
+        var linkedFile = Path.Combine(projectAgents, "linked.agent.md");
+        var linkedDir = Path.Combine(_project, ".claude", "agents");
+        Directory.CreateDirectory(Path.Combine(_project, ".claude"));
+        try
+        {
+            File.CreateSymbolicLink(linkedFile, secret);
+            Directory.CreateSymbolicLink(linkedDir, outsideAgents);
+        }
+        catch (Exception e) when (e is UnauthorizedAccessException || (OperatingSystem.IsWindows() && e.HResult == unchecked((int)0x80070522)))
+        {
+            return;
+        }
+
+        var service = new AgentCustomizationService(_home);
+        var agents = service.Discover(CustomizationKind.AgentFile, [".github/agents", ".claude/agents"], _project);
+
+        Assert.Equal(["local"], agents.Select(a => a.Name));
+        Assert.Null(AgentCustomizationService.ReadBounded(linkedFile, rejectLinks: true));
+        Assert.NotNull(AgentCustomizationService.ReadBounded(linkedFile, rejectLinks: false));
+    }
+
+    [Fact]
     public void Discover_FindsSkillsAndAgentFiles_ResolvingTildeAndProjectPaths()
     {
         WriteSkill(Path.Combine(_home, ".agents", "skills", "alpha"), "alpha", "from agents");

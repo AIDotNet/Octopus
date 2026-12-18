@@ -161,7 +161,7 @@ public sealed class AgentCustomizationService
         {
             return (new CustomizationLocationInfo(path, resolved, scope, false, 0), []);
         }
-        var items = ScanLocation(kind, resolved, scope).ToArray();
+        var items = ScanLocation(kind, resolved, scope, projectRoot).ToArray();
         return (new CustomizationLocationInfo(path, resolved, scope, true, items.Length), items);
     }
 
@@ -178,7 +178,7 @@ public sealed class AgentCustomizationService
         {
             var (resolved, scope) = ResolveLocation(raw, projectRoot);
             if (resolved is null || !Directory.Exists(resolved) || !roots.Add(TrimSeparators(resolved))) continue;
-            foreach (var item in ScanLocation(kind, resolved, scope))
+            foreach (var item in ScanLocation(kind, resolved, scope, projectRoot))
             {
                 if (names.Add(item.Name)) found.Add(item);
             }
@@ -383,8 +383,18 @@ public sealed class AgentCustomizationService
         }
     }
 
-    private IEnumerable<DiscoveredCustomization> ScanLocation(CustomizationKind kind, string root, SkillInstallScope scope)
+    private IEnumerable<DiscoveredCustomization> ScanLocation(
+        CustomizationKind kind,
+        string root,
+        SkillInstallScope scope,
+        string? projectRoot)
     {
+        // Project-local agent files are injected into prompts; never follow a directory link that escapes the repo.
+        if (kind == CustomizationKind.AgentFile && scope == SkillInstallScope.ProjectLocal && !IsWithinProjectRoot(root, projectRoot))
+        {
+            return [];
+        }
+
         // Copies Octopus synced into this folder are outputs; reading them back as sources would keep them alive forever.
         var managed = ReadManifest(root);
         return kind == CustomizationKind.Skill
@@ -408,11 +418,12 @@ public sealed class AgentCustomizationService
 
     private static IEnumerable<DiscoveredCustomization> ScanAgentFiles(string root, SkillInstallScope scope, Dictionary<string, string> managed)
     {
+        var rejectLinks = scope == SkillInstallScope.ProjectLocal;
         foreach (var file in SafeEnumerate(() => Directory.GetFiles(root, "*.md")))
         {
             var fileName = Path.GetFileName(file);
             if (managed.ContainsKey(fileName) || fileName.Equals("README.md", StringComparison.OrdinalIgnoreCase)) continue;
-            var content = ReadBounded(file);
+            var content = ReadBounded(file, rejectLinks);
             if (content is null) continue;
             var baseName = fileName.EndsWith(".agent.md", StringComparison.OrdinalIgnoreCase)
                 ? fileName[..^".agent.md".Length]
@@ -440,12 +451,19 @@ public sealed class AgentCustomizationService
         }
     }
 
-    public static string? ReadBounded(string path)
+    public static string? ReadBounded(string path) => ReadBounded(path, rejectLinks: false);
+
+    public static string? ReadBounded(string path, bool rejectLinks)
     {
         try
         {
             var info = new FileInfo(path);
-            if (!info.Exists || info.Length > MaxFileBytes) return null;
+            if (!info.Exists) return null;
+            if (rejectLinks && (info.LinkTarget is not null || (info.Attributes & FileAttributes.ReparsePoint) != 0))
+            {
+                return null;
+            }
+            if (info.Length > MaxFileBytes) return null;
             return File.ReadAllText(path, Encoding.UTF8);
         }
         catch (Exception e) when (e is IOException or UnauthorizedAccessException)
@@ -557,6 +575,33 @@ public sealed class AgentCustomizationService
     // Case-insensitive on every OS: a false match only skips copying into a folder whose name differs just by case.
     private static bool IsSamePath(string a, string b) =>
         string.Equals(ResolveDirectory(a), ResolveDirectory(b), StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsWithinProjectRoot(string folder, string? projectRoot)
+    {
+        if (string.IsNullOrWhiteSpace(projectRoot))
+        {
+            return false;
+        }
+
+        try
+        {
+            var resolvedBase = TrimSeparators(ResolveDirectory(projectRoot));
+            var resolvedFolder = TrimSeparators(ResolveDirectory(folder));
+            if (string.Equals(resolvedFolder, resolvedBase, StringComparison.OrdinalIgnoreCase))
+            {
+                return true;
+            }
+
+            var prefix = resolvedBase.EndsWith(Path.DirectorySeparatorChar)
+                ? resolvedBase
+                : resolvedBase + Path.DirectorySeparatorChar;
+            return resolvedFolder.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return false;
+        }
+    }
 
     // Same bound as the common SYMLOOP_MAX: deeper than this is a loop, not a real layout.
     private const int MaxLinkHops = 40;
