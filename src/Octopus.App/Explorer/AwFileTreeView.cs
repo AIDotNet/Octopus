@@ -25,6 +25,10 @@ public sealed class AwFileTreeView : Component
 
     public bool IsGitRepository { get; set; }
 
+    public bool IsLoading { get; set; }
+
+    public bool IsSearching { get; set; }
+
     public bool ShowGitStatus { get; set; } = true;
 
     public bool ShowHiddenFiles { get; set; } = true;
@@ -136,6 +140,7 @@ public sealed class AwFileTreeView : Component
             {
                 ["data-slot"] = "file-tree-view",
                 ["data-search-mode"] = isContentMode ? "content" : "name",
+                ["data-loading"] = IsLoading ? "true" : "false",
             },
             Style = "display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0;",
             Children =
@@ -156,6 +161,8 @@ public sealed class AwFileTreeView : Component
         ProjectName = o.ProjectName;
         ProjectPath = o.ProjectPath;
         IsGitRepository = o.IsGitRepository;
+        IsLoading = o.IsLoading;
+        IsSearching = o.IsSearching;
         ShowGitStatus = o.ShowGitStatus;
         ShowHiddenFiles = o.ShowHiddenFiles;
         CanLocateActiveFile = o.CanLocateActiveFile;
@@ -289,17 +296,27 @@ public sealed class AwFileTreeView : Component
             Children = [new Icon { Document = AwExplorerIcons.ListCollapse, Size = "14px" }],
         });
 
+        var isRefreshingTree = IsLoading && RootNodes.Count > 0;
         actions.Add(new Div
         {
-            Class = "octopus-explorer-icon-btn",
-            OnClick = _ => OnRefresh?.Invoke(),
+            Class = isRefreshingTree ? "octopus-explorer-icon-btn busy" : "octopus-explorer-icon-btn",
+            OnClick = _ =>
+            {
+                if (!IsLoading)
+                {
+                    OnRefresh?.Invoke();
+                }
+            },
             Attributes =
             {
                 ["data-slot"] = "file-tree-refresh",
+                ["data-loading"] = isRefreshingTree ? "true" : "false",
                 ["title"] = refreshTip,
                 ["aria-label"] = refreshTip,
             },
-            Children = [new Icon { Document = ArcIcons.RefreshCw, Size = "14px" }],
+            Children = isRefreshingTree
+                ? [new ProgressRing { Indeterminate = true, Size = 12f }]
+                : [new Icon { Document = ArcIcons.RefreshCw, Size = "14px" }],
         });
 
         var moreItems = new List<ArcMenuItem>
@@ -630,6 +647,7 @@ public sealed class AwFileTreeView : Component
     private Node BuildInlineContentResults() => new AwSearchPanelView
     {
         ResultsOnly = true,
+        IsSearching = IsSearching,
         Query = ContentQuery,
         IncludeGlob = ContentIncludeGlob,
         ExcludeGlob = ContentExcludeGlob,
@@ -645,6 +663,31 @@ public sealed class AwFileTreeView : Component
 
     private Node BuildTreeOrNameSearchResults(bool isNameSearchActive)
     {
+        if (IsLoading && RootNodes.Count == 0)
+        {
+            return new Div
+            {
+                Style = "display: flex; align-items: flex-start; justify-content: center; flex: 1;",
+                Children =
+                {
+                    new Div
+                    {
+                        Class = "octopus-ex-loading-wrap",
+                        Attributes = { ["data-slot"] = "explorer-files-loading" },
+                        Children =
+                        {
+                            new ProgressRing { Indeterminate = true, Size = 16f },
+                            new Span
+                            {
+                                Class = "octopus-explorer-hint",
+                                Children = { new Text(AppLangResources.Get(AppLangResourceKind.FolderBrowserLoading)) },
+                            },
+                        },
+                    },
+                },
+            };
+        }
+
         var flatRows = new List<AwFileTreeNode>();
         CollectVisibleNodes(RootNodes, isNameSearchActive ? FilterText.Trim() : string.Empty, ShowHiddenFiles, flatRows);
 

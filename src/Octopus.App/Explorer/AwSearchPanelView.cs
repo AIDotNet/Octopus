@@ -44,6 +44,8 @@ public sealed class AwSearchPanelView : Component
     /// </summary>
     public bool ResultsOnly { get; set; }
 
+    public bool IsSearching { get; set; }
+
     public IReadOnlyList<AwSearchResultGroup> Results { get; set; } = [];
 
     public Action<string>? OnQueryChanged { get; set; }
@@ -251,7 +253,25 @@ public sealed class AwSearchPanelView : Component
             }
         }
 
-        if (Results.Count > 0)
+        if (IsSearching)
+        {
+            rootChildren.Add(new Div
+            {
+                Class = "octopus-ex-inline-loading",
+                Style = ResultsOnly ? "padding: 4px 10px;" : "padding: 4px 2px;",
+                Attributes = { ["data-slot"] = "explorer-search-loading" },
+                Children =
+                {
+                    new ProgressRing { Indeterminate = true, Size = 12f },
+                    new Span
+                    {
+                        Class = "octopus-explorer-hint",
+                        Children = { new Text(AppLangResources.Get(AppLangResourceKind.ExplorerSearching)) },
+                    },
+                },
+            });
+        }
+        else if (Results.Count > 0)
         {
             var summary = isZh
                 ? string.Create(CultureInfo.InvariantCulture, $"{Results.Count} 个文件中共 {totalMatches} 处匹配")
@@ -273,23 +293,25 @@ public sealed class AwSearchPanelView : Component
             Children = new NodeList
             {
                 resultNodes.Count == 0
-                    ? new Div
-                    {
-                        Style = "padding: 12px 10px;",
-                        Children =
+                    ? IsSearching
+                        ? new Div()
+                        : new Div
                         {
-                            new Span
+                            Style = "padding: 12px 10px;",
+                            Children =
                             {
-                                Class = "octopus-explorer-hint",
-                                Children =
+                                new Span
                                 {
-                                    new Text(string.IsNullOrWhiteSpace(Query)
-                                        ? AppLangResources.Get(AppLangResourceKind.ExplorerSearchContentPlaceholder)
-                                        : AppLangResources.Get(AppLangResourceKind.ExplorerNoMatches)),
+                                    Class = "octopus-explorer-hint",
+                                    Children =
+                                    {
+                                        new Text(string.IsNullOrWhiteSpace(Query)
+                                            ? AppLangResources.Get(AppLangResourceKind.ExplorerSearchContentPlaceholder)
+                                            : AppLangResources.Get(AppLangResourceKind.ExplorerNoMatches)),
+                                    },
                                 },
                             },
-                        },
-                    }
+                        }
                     : new Div
                     {
                         Style = ResultsOnly
@@ -306,6 +328,7 @@ public sealed class AwSearchPanelView : Component
             {
                 ["data-slot"] = "search-panel-view",
                 ["data-match-count"] = totalMatches.ToString(CultureInfo.InvariantCulture),
+                ["data-searching"] = IsSearching ? "true" : "false",
             },
             Style = ResultsOnly
                 ? "display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0;"
@@ -499,6 +522,7 @@ public sealed class AwSearchPanelView : Component
         WholeWord = o.WholeWord;
         UseRegex = o.UseRegex;
         ResultsOnly = o.ResultsOnly;
+        IsSearching = o.IsSearching;
         Results = o.Results;
         OnQueryChanged = o.OnQueryChanged;
         OnIncludeGlobChanged = o.OnIncludeGlobChanged;

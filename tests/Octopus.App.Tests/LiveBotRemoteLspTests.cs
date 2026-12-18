@@ -612,7 +612,7 @@ public sealed class LiveBotRemoteLspTests
             Assert.Null(tabStateB.LanguageClient);
 
             var shutdownDeadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
-            while (DateTime.UtcNow < shutdownDeadline && lspBridge.RunningServerCount > 0)
+            while (DateTime.UtcNow < shutdownDeadline && (lspBridge.RunningServerCount > 0 || handleA.Client.IsRunning))
             {
                 session.PumpFrames(1);
                 Thread.Sleep(20);

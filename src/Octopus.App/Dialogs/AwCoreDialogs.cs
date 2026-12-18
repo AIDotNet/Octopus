@@ -128,13 +128,68 @@ public sealed class AwModalDialogHost : Component
                     OnSubmit = result => coordinator.Complete(result),
                     OnCancel = coordinator.Cancel,
                 },
+            AwDialogKind.FanOutDispatch when coordinator.ActivePayload is AwFanOutDispatchRequest req =>
+                new AwFanOutDispatchDialogView
+                {
+                    Request = req,
+                    OnSubmit = result => coordinator.Complete(result),
+                    OnCancel = coordinator.Cancel,
+                },
+            AwDialogKind.WorktreeConvergence when coordinator.ActivePayload is AwWorktreeConvergenceRequest req =>
+                new AwWorktreeConvergenceDialogView
+                {
+                    Request = req,
+                    OnSubmit = result => coordinator.Complete(result),
+                    OnCancel = coordinator.Cancel,
+                },
+            AwDialogKind.CreatePullRequest when coordinator.ActivePayload is AwCreatePullRequestRequest req =>
+                new AwCreatePullRequestDialogView
+                {
+                    Request = req,
+                    OnSubmit = result => coordinator.Complete(result),
+                    OnCancel = coordinator.Cancel,
+                },
+            AwDialogKind.RelocateProject when coordinator.ActivePayload is AwRelocateProjectRequest req =>
+                new AwRelocateProjectDialogView
+                {
+                    Request = req,
+                    OnBrowseFolder = folderPicker is not null
+                        ? () => folderPicker(CancellationToken.None)
+                        : (storagePicker is not null ? () => storagePicker.PickFolderAsync() : null),
+                    OnSubmit = result => coordinator.Complete(result),
+                    OnCancel = coordinator.Cancel,
+                },
+            AwDialogKind.ProjectSandbox when coordinator.ActivePayload is AwProjectSandboxRequest req =>
+                new AwProjectSandboxDialogView
+                {
+                    Request = req,
+                    OnSubmit = result => coordinator.Complete(result),
+                    OnCancel = coordinator.Cancel,
+                },
+            AwDialogKind.TunnelForm when coordinator.ActivePayload is AwTunnelFormRequest req =>
+                new AwTunnelFormDialogView
+                {
+                    Request = req,
+                    OnSubmit = result => coordinator.Complete(result),
+                    OnCancel = coordinator.Cancel,
+                },
+            AwDialogKind.InspectWorkspaces when coordinator.ActivePayload is AwInspectWorkspacesRequest req =>
+                new AwInspectWorkspacesDialogView
+                {
+                    Request = req,
+                    OnClose = () => coordinator.Complete(true),
+                },
             _ => new Fragment([]),
         };
 
         var cardClass = kind switch
         {
             AwDialogKind.Confirm or AwDialogKind.NameInput => "octopus-modal-card octo-dialog-card compact",
-            AwDialogKind.CreateWorkspace => "octopus-modal-card octo-dialog-card wide",
+            AwDialogKind.CreateWorkspace
+                or AwDialogKind.FanOutDispatch
+                or AwDialogKind.WorktreeConvergence
+                or AwDialogKind.CreatePullRequest
+                or AwDialogKind.InspectWorkspaces => "octopus-modal-card octo-dialog-card wide",
             _ => "octopus-modal-card octo-dialog-card",
         };
 

@@ -242,6 +242,18 @@ public sealed partial class AwActivityTrayState : ObservableObject
 
     public int FailedBackgroundCount => BackgroundActivities.Count(static a => a.IsFailed);
 
+    public int WorkflowCompletedCount => WorkflowTasks.Count(static t => t.IsCompleted);
+
+    public int WorkflowTotalCount => WorkflowTasks.Count;
+
+    public double WorkflowProgressFraction =>
+        WorkflowTasks.Count > 0 ? Math.Clamp((double)WorkflowCompletedCount / WorkflowTasks.Count, 0.0, 1.0) : 0.0;
+
+    public string WorkflowProgressBadgeText =>
+        WorkflowTasks.Count > 0
+            ? $"{WorkflowCompletedCount.ToString(CultureInfo.InvariantCulture)}/{WorkflowTasks.Count.ToString(CultureInfo.InvariantCulture)}"
+            : string.Empty;
+
     public bool HasRunning =>
         Subagents.Any(static s => s.IsRunning)
         || BackgroundShells.Any(static s => s.IsRunning)
@@ -403,6 +415,11 @@ public sealed partial class AwActivityTrayState : ObservableObject
         OnPropertyChanged(nameof(HasFailed));
         OnPropertyChanged(nameof(IsMuted));
         OnPropertyChanged(nameof(HasBackgroundActivities));
+        OnPropertyChanged(nameof(HasWorkflowTasks));
+        OnPropertyChanged(nameof(WorkflowCompletedCount));
+        OnPropertyChanged(nameof(WorkflowTotalCount));
+        OnPropertyChanged(nameof(WorkflowProgressFraction));
+        OnPropertyChanged(nameof(WorkflowProgressBadgeText));
         OnPropertyChanged(nameof(Title));
         OnPropertyChanged(nameof(SummaryText));
     }
@@ -784,9 +801,29 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
     [ObservableProperty]
     private AwApprovalCardState? _approval;
 
+    [ObservableProperty]
+    private string? _compactionNotice;
+
+    [ObservableProperty]
+    private string? _sessionNotice;
+
     public ObservableCollection<AwAttachmentChip> Attachments { get; } = [];
 
     public ObservableCollection<AwToolCallStep> ToolCalls { get; } = [];
+
+    public bool HasCompactionNotice => !string.IsNullOrWhiteSpace(CompactionNotice);
+
+    public bool HasSessionNotice => !string.IsNullOrWhiteSpace(SessionNotice);
+
+    partial void OnCompactionNoticeChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasCompactionNotice));
+    }
+
+    partial void OnSessionNoticeChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasSessionNotice));
+    }
 
     public bool HasThinking => !string.IsNullOrWhiteSpace(ThinkingText);
 
@@ -1210,6 +1247,13 @@ public sealed record AwEngineTabItem(
     string AgentId,
     bool IsRunning = false);
 
+public sealed record AwEngineBackendOption(
+    string BackendRef,
+    string Label,
+    string? Meta = null,
+    bool IsAccount = false,
+    bool IsTunnel = false);
+
 public sealed record AwEngineModelItem(
     string Id,
     string EngineId,
@@ -1229,10 +1273,22 @@ public sealed partial class AwEnginePickerState : ObservableObject
     private string _selectedEngineId = "claude";
 
     [ObservableProperty]
+    private string _selectedBackendRef = string.Empty;
+
+    [ObservableProperty]
     private string _selectedModelId = string.Empty;
 
     [ObservableProperty]
     private bool _isFavoritesMode;
+
+    [ObservableProperty]
+    private bool _isLoadingModels;
+
+    [ObservableProperty]
+    private string _previewEffortModelLabel = string.Empty;
+
+    [ObservableProperty]
+    private string _previewEffortModelIconKey = string.Empty;
 
     [ObservableProperty]
     private int _effortIndex = 1;
@@ -1253,6 +1309,8 @@ public sealed partial class AwEnginePickerState : ObservableObject
     private int _highlightedIndex = -1;
 
     public ObservableCollection<AwEngineTabItem> Engines { get; } = [];
+
+    public ObservableCollection<AwEngineBackendOption> Backends { get; } = [];
 
     public ObservableCollection<AwEngineModelItem> Models { get; } = [];
 
@@ -1879,6 +1937,17 @@ public sealed record AwComposerSendPayload(
 /// </summary>
 public sealed partial class AwAgentGuiTabState : ObservableObject
 {
+    public const int MaxDiagnosticsChars = 16 * 1024;
+
+    public AwAgentGuiTabState()
+    {
+        Messages.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(IsEmpty));
+            OnPropertyChanged(nameof(ShowLoadingPlaceholder));
+        };
+    }
+
     [ObservableProperty]
     private string _agentId = "claude";
 
@@ -1899,6 +1968,24 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
 
     [ObservableProperty]
     private bool _isBusy;
+
+    [ObservableProperty]
+    private bool _isLoadingHistory;
+
+    [ObservableProperty]
+    private string _loadingStatusText = string.Empty;
+
+    [ObservableProperty]
+    private string? _errorBanner;
+
+    [ObservableProperty]
+    private bool _isAuthRequired;
+
+    [ObservableProperty]
+    private bool _showDiagnostics;
+
+    [ObservableProperty]
+    private string _diagnosticsText = string.Empty;
 
     [ObservableProperty]
     private bool _hasCollabParent;
@@ -1933,6 +2020,37 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
     public AwScriptPreviewState ScriptPreview { get; } = new();
 
     public bool IsEmpty => Messages.Count == 0;
+
+    public bool HasErrorBanner => !string.IsNullOrWhiteSpace(ErrorBanner);
+
+    public bool HasDiagnostics => !string.IsNullOrWhiteSpace(DiagnosticsText);
+
+    public bool ShowLoadingPlaceholder => IsEmpty && (IsLoadingHistory || IsBusy);
+
+    public void AppendDiagnosticLine(string? line)
+    {
+        if (string.IsNullOrWhiteSpace(line))
+        {
+            return;
+        }
+
+        var trimmed = line.TrimEnd('\r', '\n');
+        var next = string.IsNullOrEmpty(DiagnosticsText)
+            ? trimmed
+            : DiagnosticsText + "\n" + trimmed;
+
+        if (next.Length > MaxDiagnosticsChars)
+        {
+            next = next[^MaxDiagnosticsChars..];
+            var nl = next.IndexOf('\n');
+            if (nl >= 0 && nl + 1 < next.Length)
+            {
+                next = next[(nl + 1)..];
+            }
+        }
+
+        DiagnosticsText = next;
+    }
 
     public string WorkingDirectoryName =>
         string.IsNullOrWhiteSpace(WorkingDirectory)
@@ -2056,6 +2174,26 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
     {
         Composer.AgentName = value;
         OnPropertyChanged(nameof(EmptyTitle));
+    }
+
+    partial void OnIsBusyChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowLoadingPlaceholder));
+    }
+
+    partial void OnIsLoadingHistoryChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowLoadingPlaceholder));
+    }
+
+    partial void OnErrorBannerChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasErrorBanner));
+    }
+
+    partial void OnDiagnosticsTextChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasDiagnostics));
     }
 }
 

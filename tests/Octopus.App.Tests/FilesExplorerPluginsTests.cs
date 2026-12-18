@@ -2,6 +2,7 @@ using System.Text.Json.Nodes;
 using AwA.Arc;
 using AwAUI;
 using AwAUI.Media;
+using AwAUI.Platform;
 using AwAUI.UI;
 using AwAUI.WebView;
 using Octopus.App.Explorer;
@@ -531,6 +532,182 @@ public sealed class FilesExplorerPluginsTests
             Assert.NotNull(FindByAttribute(customHandle.Root.RootElement, "data-slot", "plugin-custom-editor"));
             Assert.NotNull(FindByAttribute(customHandle.Root.RootElement, "data-slot", "file-unsaved-badge"));
         }
+    }
+
+    [Fact]
+    public void AwGitRepositoriesView_renders_loading_busy_spinners_and_dismissible_status_banner()
+    {
+        using var session = AwTestApp.Fresh();
+
+        // 1. Initial empty loading state shows centered Git loading spinner.
+        var explorerState = new AwExplorerPanelState("/workspace/git-demo")
+        {
+            ActiveTab = AwExplorerTabKind.Git,
+            IsLoadingGit = true,
+        };
+        var explorerView = new AwExplorerPanelView { State = explorerState };
+        using var handle = session.MountNode(explorerView, new Size(340, 640));
+
+        var gitView = FindByAttribute(handle.Root.RootElement, "data-slot", "git-repositories-view");
+        Assert.NotNull(gitView);
+        Assert.Equal("true", gitView!.GetAttribute("data-loading"));
+        Assert.NotNull(FindByAttribute(handle.Root.RootElement, "data-slot", "explorer-git-loading"));
+
+        // 2. Populate repository and verify busy spinners for commit, pull, and push actions.
+        var repo = new AwGitRepositoryGroup("repo-main", "git-demo", "/workspace/git-demo", "main");
+        repo.StagedChanges.Add(new GitChange("Program.cs", "/workspace/git-demo/Program.cs", GitChangeKind.Modified, IsStaged: true));
+        repo.CommitMessage = "feat: spinner check";
+        explorerState.GitRepositories.Add(repo);
+        explorerState.IsLoadingGit = false;
+        session.PumpFrames(2);
+
+        Assert.Null(FindByAttribute(handle.Root.RootElement, "data-slot", "explorer-git-loading"));
+
+        repo.IsBusy = true;
+        repo.BusyAction = "commit";
+        session.PumpFrames(2);
+        var commitBtn = FindByAttribute(handle.Root.RootElement, "data-slot", "git-commit-btn");
+        Assert.NotNull(commitBtn);
+        Assert.Equal("commit", commitBtn!.GetAttribute("data-busy-action"));
+
+        repo.BusyAction = "pull";
+        session.PumpFrames(2);
+        var pullBtn = FindByAttribute(handle.Root.RootElement, "data-slot", "git-pull-btn");
+        Assert.NotNull(pullBtn);
+        Assert.Equal("pull", pullBtn!.GetAttribute("data-busy-action"));
+
+        repo.BusyAction = "push";
+        session.PumpFrames(2);
+        var pushBtn = FindByAttribute(handle.Root.RootElement, "data-slot", "git-push-btn");
+        Assert.NotNull(pushBtn);
+        Assert.Equal("push", pushBtn!.GetAttribute("data-busy-action"));
+
+        // 3. Inline success banner renders with success tone.
+        repo.IsBusy = false;
+        repo.BusyAction = null;
+        repo.StatusIsError = false;
+        repo.StatusMessage = "Commit · abc1234";
+        session.PumpFrames(2);
+
+        var statusBanner = FindByAttribute(handle.Root.RootElement, "data-slot", "git-repo-status");
+        Assert.NotNull(statusBanner);
+        Assert.Equal("success", statusBanner!.GetAttribute("data-status-tone"));
+
+        // 4. Inline error banner renders with error tone and dismiss button clears it.
+        repo.StatusIsError = true;
+        repo.StatusMessage = "Authentication failed";
+        session.PumpFrames(2);
+
+        statusBanner = FindByAttribute(handle.Root.RootElement, "data-slot", "git-repo-status");
+        Assert.NotNull(statusBanner);
+        Assert.Equal("error", statusBanner!.GetAttribute("data-status-tone"));
+
+        var dismissBtn = FindByAttribute(handle.Root.RootElement, "data-slot", "git-repo-status-dismiss");
+        Assert.NotNull(dismissBtn);
+        ClickElement(handle, dismissBtn!);
+
+        Assert.Null(repo.StatusMessage);
+        Assert.False(repo.StatusIsError);
+        Assert.Null(FindByAttribute(handle.Root.RootElement, "data-slot", "git-repo-status"));
+    }
+
+    [Fact]
+    public void AwSessionsPanelView_renders_loading_spinner_when_loading()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var sessionsState = new AwSessionsPanelState { IsLoading = true };
+        var view = new AwSessionsPanelView { State = sessionsState };
+        using var handle = session.MountNode(view, new Size(340, 560));
+
+        Assert.NotNull(FindByAttribute(handle.Root.RootElement, "data-slot", "sessions-loading"));
+        var refreshBtn = FindByAttribute(handle.Root.RootElement, "data-slot", "sessions-refresh-btn");
+        Assert.NotNull(refreshBtn);
+        Assert.Equal("true", refreshBtn!.GetAttribute("data-loading"));
+        Assert.Null(FindByAttribute(handle.Root.RootElement, "data-slot", "sessions-empty-state"));
+
+        sessionsState.IsLoading = false;
+        session.PumpFrames(2);
+
+        Assert.Null(FindByAttribute(handle.Root.RootElement, "data-slot", "sessions-loading"));
+        refreshBtn = FindByAttribute(handle.Root.RootElement, "data-slot", "sessions-refresh-btn");
+        Assert.NotNull(refreshBtn);
+        Assert.Equal("false", refreshBtn!.GetAttribute("data-loading"));
+        Assert.NotNull(FindByAttribute(handle.Root.RootElement, "data-slot", "sessions-empty-state"));
+    }
+
+    [Fact]
+    public void AwFileTreeView_and_AwSearchPanelView_render_loading_spinners()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var explorerState = new AwExplorerPanelState("/workspace/loading-demo")
+        {
+            ActiveTab = AwExplorerTabKind.Files,
+            IsLoadingFiles = true,
+        };
+        var explorerView = new AwExplorerPanelView { State = explorerState };
+        using var handle = session.MountNode(explorerView, new Size(340, 600));
+
+        // 1. Empty Files tree with IsLoading = true renders explorer-files-loading spinner.
+        Assert.NotNull(FindByAttribute(handle.Root.RootElement, "data-slot", "explorer-files-loading"));
+
+        // 2. Non-empty Files tree with IsLoading = true spins the refresh button instead.
+        explorerState.RootFiles.Add(new AwFileTreeNode("/workspace/loading-demo/README.md", "README.md", "README.md", isDirectory: false));
+        session.PumpFrames(2);
+
+        Assert.Null(FindByAttribute(handle.Root.RootElement, "data-slot", "explorer-files-loading"));
+        var refreshBtn = FindByAttribute(handle.Root.RootElement, "data-slot", "file-tree-refresh");
+        Assert.NotNull(refreshBtn);
+        Assert.Equal("true", refreshBtn!.GetAttribute("data-loading"));
+
+        explorerState.IsLoadingFiles = false;
+        session.PumpFrames(2);
+        refreshBtn = FindByAttribute(handle.Root.RootElement, "data-slot", "file-tree-refresh");
+        Assert.Equal("false", refreshBtn!.GetAttribute("data-loading"));
+
+        // 3. Search tab with IsSearching = true renders explorer-search-loading spinner.
+        explorerState.SelectBuiltInTab(AwExplorerTabKind.Search);
+        explorerState.SearchQuery = "ProgressRing";
+        explorerState.IsSearching = true;
+        session.PumpFrames(2);
+
+        var searchView = FindByAttribute(handle.Root.RootElement, "data-slot", "search-panel-view");
+        Assert.NotNull(searchView);
+        Assert.Equal("true", searchView!.GetAttribute("data-searching"));
+        Assert.NotNull(FindByAttribute(handle.Root.RootElement, "data-slot", "explorer-search-loading"));
+
+        explorerState.IsSearching = false;
+        session.PumpFrames(2);
+        Assert.Null(FindByAttribute(handle.Root.RootElement, "data-slot", "explorer-search-loading"));
+    }
+
+    private static void ClickElement(AwMountedNodeHandle handle, Element element)
+    {
+        var rect = element.GetBoundingRect();
+        Assert.True(rect.Width > 0 && rect.Height > 0, $"Expected clickable element to have positive bounds, got {rect.Width}x{rect.Height}.");
+        var center = new Point((float)(rect.X + (rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
+        var down = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 1,
+            center,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(10));
+        var up = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 1,
+            center,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(20));
+        handle.Window.SendPointer(in down);
+        handle.Window.SendPointer(in up);
+        handle.Session.PumpFrames(2);
     }
 
     private static Element? FindByAttribute(Element root, string name, string expectedValue)

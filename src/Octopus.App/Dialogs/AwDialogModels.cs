@@ -14,6 +14,13 @@ public enum AwDialogKind
     CreateWorkspace,
     SshHost,
     Appearance,
+    FanOutDispatch,
+    WorktreeConvergence,
+    CreatePullRequest,
+    RelocateProject,
+    ProjectSandbox,
+    TunnelForm,
+    InspectWorkspaces,
 }
 
 public sealed record AwConfirmDialogRequest(
@@ -63,6 +70,130 @@ public sealed record AwAppearanceDialogResult(
     string? Color,
     string? Icon,
     string? ImagePath);
+
+public sealed record AwFanOutAgentOption(
+    string AgentId,
+    string DisplayName,
+    string? ModelPreview = null,
+    string? BranchPreview = null,
+    bool Preselected = false);
+
+public sealed record AwFanOutDispatchRequest(
+    IReadOnlyList<AwFanOutAgentOption> Agents,
+    string InitialPrompt = "",
+    bool DefaultCreateWorktrees = true,
+    string? ProjectName = null);
+
+public sealed record AwFanOutDispatchResult(
+    string Prompt,
+    IReadOnlyList<string> AgentIds,
+    bool CreateWorktrees);
+
+public sealed record AwWorktreeBranchItem(
+    string WorkspaceId,
+    string BranchName,
+    int AheadCount = 0,
+    int BehindCount = 0,
+    int DirtyFileCount = 0,
+    string? AgentName = null,
+    string? Summary = null);
+
+public sealed record AwWorktreeConvergenceRequest(
+    IReadOnlyList<AwWorktreeBranchItem> Worktrees,
+    IReadOnlyList<string>? TargetBranches = null,
+    string DefaultTargetBranch = "main",
+    string DefaultStrategy = "Merge",
+    bool DefaultDeleteAfterMerge = true,
+    string? ProjectName = null);
+
+public sealed record AwWorktreeConvergenceResult(
+    string WorkspaceId,
+    string TargetBranch,
+    string Strategy,
+    bool DeleteAfterMerge);
+
+public sealed record AwCreatePullRequestRequest(
+    string HeadBranch,
+    string BaseBranch = "main",
+    IReadOnlyList<string>? BaseBranches = null,
+    string InitialTitle = "",
+    string InitialBody = "",
+    bool InitialIsDraft = false);
+
+public sealed record AwCreatePullRequestResult(
+    string Title,
+    string Body,
+    string BaseBranch,
+    string HeadBranch,
+    bool IsDraft);
+
+public sealed record AwRelocateProjectRequest(
+    string ProjectId,
+    string ProjectName,
+    string CurrentFolderPath,
+    string? InitialNewFolderPath = null,
+    IReadOnlyDictionary<string, string>? ExistingProjectFolders = null);
+
+public sealed record AwRelocateProjectResult(
+    string ProjectId,
+    string NewFolderPath);
+
+public sealed record AwProjectSandboxRequest(
+    string ProjectId,
+    string ProjectName,
+    bool Enabled = false,
+    string Backend = "Docker",
+    string Image = "",
+    string NetworkPolicy = "Allow",
+    bool ReadOnlyMount = false);
+
+public sealed record AwProjectSandboxResult(
+    string ProjectId,
+    bool Enabled,
+    string Backend,
+    string Image,
+    string NetworkPolicy,
+    bool ReadOnlyMount);
+
+public sealed record AwTunnelFormRequest(
+    bool IsEdit = false,
+    string? HostAlias = null,
+    string InitialName = "",
+    int? InitialLocalPort = null,
+    string InitialRemoteHost = "127.0.0.1",
+    int? InitialRemotePort = null,
+    bool InitialAutoStart = false);
+
+public sealed record AwTunnelFormResult(
+    string Name,
+    int LocalPort,
+    string RemoteHost,
+    int RemotePort,
+    bool AutoStart);
+
+public enum AwWorkspaceInspectStatus
+{
+    Clean,
+    Dirty,
+    Orphaned,
+    Missing,
+}
+
+public sealed record AwInspectWorkspaceItem(
+    string WorkspaceId,
+    string ProjectName,
+    string BranchName,
+    string FolderPath,
+    AwWorkspaceInspectStatus Status = AwWorkspaceInspectStatus.Clean,
+    string? DiskUsageHint = null,
+    string? AgeHint = null,
+    bool IsPinned = false,
+    bool CanOpenFolder = true,
+    bool CanRemove = true);
+
+public sealed record AwInspectWorkspacesRequest(
+    IReadOnlyList<AwInspectWorkspaceItem> Workspaces,
+    bool IsLoading = false);
 
 /// <summary>Adapts <see cref="AwStoragePicker"/> to the UI-agnostic <see cref="IAppStoragePicker"/> contract.</summary>
 public sealed class AwStoragePickerAdapter : IAppStoragePicker
@@ -146,6 +277,27 @@ public interface IAwDialogService
 
     Task<AwAppearanceDialogResult?> ShowAppearanceAsync(AwAppearanceDialogRequest request, CancellationToken ct = default) =>
         Task.FromResult<AwAppearanceDialogResult?>(null);
+
+    Task<AwFanOutDispatchResult?> ShowFanOutDispatchAsync(AwFanOutDispatchRequest request, CancellationToken ct = default) =>
+        Task.FromResult<AwFanOutDispatchResult?>(null);
+
+    Task<AwWorktreeConvergenceResult?> ShowWorktreeConvergenceAsync(AwWorktreeConvergenceRequest request, CancellationToken ct = default) =>
+        Task.FromResult<AwWorktreeConvergenceResult?>(null);
+
+    Task<AwCreatePullRequestResult?> ShowCreatePullRequestAsync(AwCreatePullRequestRequest request, CancellationToken ct = default) =>
+        Task.FromResult<AwCreatePullRequestResult?>(null);
+
+    Task<AwRelocateProjectResult?> ShowRelocateProjectAsync(AwRelocateProjectRequest request, CancellationToken ct = default) =>
+        Task.FromResult<AwRelocateProjectResult?>(null);
+
+    Task<AwProjectSandboxResult?> ShowProjectSandboxAsync(AwProjectSandboxRequest request, CancellationToken ct = default) =>
+        Task.FromResult<AwProjectSandboxResult?>(null);
+
+    Task<AwTunnelFormResult?> ShowTunnelFormAsync(AwTunnelFormRequest request, CancellationToken ct = default) =>
+        Task.FromResult<AwTunnelFormResult?>(null);
+
+    Task ShowInspectWorkspacesAsync(AwInspectWorkspacesRequest request, CancellationToken ct = default) =>
+        Task.CompletedTask;
 }
 
 /// <summary>
@@ -201,6 +353,48 @@ public sealed class AwDialogCoordinator : IAwDialogService
     {
         ArgumentNullException.ThrowIfNull(request);
         return EnqueueAsync<AwAppearanceDialogResult?>(AwDialogKind.Appearance, request, fallbackOnCancel: null, ct);
+    }
+
+    public Task<AwFanOutDispatchResult?> ShowFanOutDispatchAsync(AwFanOutDispatchRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return EnqueueAsync<AwFanOutDispatchResult?>(AwDialogKind.FanOutDispatch, request, fallbackOnCancel: null, ct);
+    }
+
+    public Task<AwWorktreeConvergenceResult?> ShowWorktreeConvergenceAsync(AwWorktreeConvergenceRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return EnqueueAsync<AwWorktreeConvergenceResult?>(AwDialogKind.WorktreeConvergence, request, fallbackOnCancel: null, ct);
+    }
+
+    public Task<AwCreatePullRequestResult?> ShowCreatePullRequestAsync(AwCreatePullRequestRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return EnqueueAsync<AwCreatePullRequestResult?>(AwDialogKind.CreatePullRequest, request, fallbackOnCancel: null, ct);
+    }
+
+    public Task<AwRelocateProjectResult?> ShowRelocateProjectAsync(AwRelocateProjectRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return EnqueueAsync<AwRelocateProjectResult?>(AwDialogKind.RelocateProject, request, fallbackOnCancel: null, ct);
+    }
+
+    public Task<AwProjectSandboxResult?> ShowProjectSandboxAsync(AwProjectSandboxRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return EnqueueAsync<AwProjectSandboxResult?>(AwDialogKind.ProjectSandbox, request, fallbackOnCancel: null, ct);
+    }
+
+    public Task<AwTunnelFormResult?> ShowTunnelFormAsync(AwTunnelFormRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return EnqueueAsync<AwTunnelFormResult?>(AwDialogKind.TunnelForm, request, fallbackOnCancel: null, ct);
+    }
+
+    public Task ShowInspectWorkspacesAsync(AwInspectWorkspacesRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return EnqueueAsync<bool>(AwDialogKind.InspectWorkspaces, request, fallbackOnCancel: false, ct);
     }
 
     /// <summary>

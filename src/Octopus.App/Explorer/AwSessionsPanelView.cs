@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using System.Globalization;
 using AwA.Arc;
 using AwAUI.UI;
@@ -14,6 +15,8 @@ namespace Octopus.App.Explorer;
 /// </summary>
 public sealed class AwSessionsPanelView : Component
 {
+    private AwSessionsPanelState? _subscribedState;
+
     public AwSessionsPanelState State { get; set; } = new();
 
     public Action? OnRefresh { get; set; }
@@ -23,11 +26,18 @@ public sealed class AwSessionsPanelView : Component
     protected override void OnMount()
     {
         AwExplorerStyles.EnsureRegistered();
+        SubscribeState(State);
+    }
+
+    protected override void OnUnmount()
+    {
+        UnsubscribeState();
     }
 
     protected override Node Build()
     {
         AwExplorerStyles.EnsureRegistered();
+        SubscribeState(State);
 
         if (!string.IsNullOrWhiteSpace(State.SelectedAgentId))
         {
@@ -50,6 +60,32 @@ public sealed class AwSessionsPanelView : Component
         State = o.State;
         OnRefresh = o.OnRefresh;
         OnContinueSession = o.OnContinueSession;
+        SubscribeState(State);
+    }
+
+    private void HandleStateChanged(object? sender, PropertyChangedEventArgs e) => Invalidate();
+
+    private void SubscribeState(AwSessionsPanelState target)
+    {
+        if (ReferenceEquals(_subscribedState, target))
+        {
+            return;
+        }
+
+        UnsubscribeState();
+        _subscribedState = target;
+        _subscribedState.PropertyChanged += HandleStateChanged;
+    }
+
+    private void UnsubscribeState()
+    {
+        if (_subscribedState is null)
+        {
+            return;
+        }
+
+        _subscribedState.PropertyChanged -= HandleStateChanged;
+        _subscribedState = null;
     }
 
     private Node BuildAgentsPage()
@@ -86,10 +122,24 @@ public sealed class AwSessionsPanelView : Component
                         },
                         new Div
                         {
-                            Class = "octopus-explorer-icon-btn",
-                            Attributes = { ["title"] = refreshTip, ["aria-label"] = refreshTip },
-                            OnClick = _ => OnRefresh?.Invoke(),
-                            Children = [new Icon { Document = ArcIcons.RefreshCw, Size = "13px" }],
+                            Class = State.IsLoading ? "octopus-explorer-icon-btn busy" : "octopus-explorer-icon-btn",
+                            Attributes =
+                            {
+                                ["data-slot"] = "sessions-refresh-btn",
+                                ["data-loading"] = State.IsLoading ? "true" : "false",
+                                ["title"] = refreshTip,
+                                ["aria-label"] = refreshTip,
+                            },
+                            OnClick = _ =>
+                            {
+                                if (!State.IsLoading)
+                                {
+                                    OnRefresh?.Invoke();
+                                }
+                            },
+                            Children = State.IsLoading
+                                ? [new ProgressRing { Indeterminate = true, Size = 12f }]
+                                : [new Icon { Document = ArcIcons.RefreshCw, Size = "13px" }],
                         },
                     },
                 },
@@ -101,9 +151,11 @@ public sealed class AwSessionsPanelView : Component
         {
             bodyItems.Add(new Div
             {
-                Style = "display: flex; flex-direction: row; align-items: center; gap: 6px; padding: 8px 10px;",
+                Class = "octopus-ex-inline-loading",
+                Attributes = { ["data-slot"] = "sessions-loading" },
                 Children =
                 {
+                    new ProgressRing { Indeterminate = true, Size = 12f },
                     new Span
                     {
                         Class = "octopus-explorer-hint",
@@ -406,10 +458,24 @@ public sealed class AwSessionsPanelView : Component
                         },
                         new Div
                         {
-                            Class = "octopus-explorer-icon-btn",
-                            Attributes = { ["title"] = refreshTip, ["aria-label"] = refreshTip },
-                            OnClick = _ => OnRefresh?.Invoke(),
-                            Children = [new Icon { Document = ArcIcons.RefreshCw, Size = "13px" }],
+                            Class = State.IsLoading ? "octopus-explorer-icon-btn busy" : "octopus-explorer-icon-btn",
+                            Attributes =
+                            {
+                                ["data-slot"] = "sessions-refresh-btn",
+                                ["data-loading"] = State.IsLoading ? "true" : "false",
+                                ["title"] = refreshTip,
+                                ["aria-label"] = refreshTip,
+                            },
+                            OnClick = _ =>
+                            {
+                                if (!State.IsLoading)
+                                {
+                                    OnRefresh?.Invoke();
+                                }
+                            },
+                            Children = State.IsLoading
+                                ? [new ProgressRing { Indeterminate = true, Size = 12f }]
+                                : [new Icon { Document = ArcIcons.RefreshCw, Size = "13px" }],
                         },
                     },
                 },
@@ -439,12 +505,27 @@ public sealed class AwSessionsPanelView : Component
                     Children = new NodeList
                     {
                         rows.Count == 0
-                            ? new Span
-                            {
-                                Class = "octopus-explorer-hint",
-                                Style = "padding: 10px 12px; display: block;",
-                                Children = { new Text(AppLangResources.Get(AppLangResourceKind.SessionsNoMatch)) },
-                            }
+                            ? State.IsLoading
+                                ? new Div
+                                {
+                                    Class = "octopus-ex-inline-loading",
+                                    Attributes = { ["data-slot"] = "sessions-loading" },
+                                    Children =
+                                    {
+                                        new ProgressRing { Indeterminate = true, Size = 12f },
+                                        new Span
+                                        {
+                                            Class = "octopus-explorer-hint",
+                                            Children = { new Text(AppLangResources.Get(AppLangResourceKind.SessionsLoading)) },
+                                        },
+                                    },
+                                }
+                                : new Span
+                                {
+                                    Class = "octopus-explorer-hint",
+                                    Style = "padding: 10px 12px; display: block;",
+                                    Children = { new Text(AppLangResources.Get(AppLangResourceKind.SessionsNoMatch)) },
+                                }
                             : new Div
                             {
                                 Style = "display: flex; flex-direction: column; padding: 0 6px 12px 6px; gap: 2px;",

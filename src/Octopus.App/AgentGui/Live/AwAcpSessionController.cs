@@ -4,6 +4,7 @@ using System.Text;
 using System.Text.Json;
 using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
+using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.Agents.Sessions;
 using Octopus.App.Collab;
@@ -47,6 +48,7 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
     private bool _manualCancelRequested;
     private bool _syncingComposerFromController;
     private IReadOnlyList<string>? _customAgentLocationsOverride;
+    private int _historyLoadDepth;
     private bool _disposed;
 
     public AwAcpSessionController(
@@ -293,33 +295,41 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
             await CancelTurnAsync(cancellationToken).ConfigureAwait(false);
         }
 
-        Bridge.ResetTimeline();
-        ConfiguredResumeSessionId = sessionId;
-
+        BeginHistoryLoading();
         try
         {
-            await StartAsync(resumeSessionId: sessionId, cancellationToken: cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception)
-        {
-            // Even when the live CLI cannot connect, try hydrating the local transcript from disk so history is visible.
-        }
+            Bridge.ResetTimeline();
+            ConfiguredResumeSessionId = sessionId;
 
-        if (State.Messages.Count == 0)
-        {
-            await TryHydrateLocalTranscriptFallbackAsync(
-                sessionId,
-                _transport?.LaunchEnvironment,
-                replaceExisting: false,
-                sessionService: sessionService,
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-        }
+            try
+            {
+                await StartAsync(resumeSessionId: sessionId, cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception)
+            {
+                // Even when the live CLI cannot connect, try hydrating the local transcript from disk so history is visible.
+            }
 
-        return State.Messages.Count > 0 || IsConnected;
+            if (State.Messages.Count == 0)
+            {
+                await TryHydrateLocalTranscriptFallbackAsync(
+                    sessionId,
+                    _transport?.LaunchEnvironment,
+                    replaceExisting: false,
+                    sessionService: sessionService,
+                    cancellationToken: cancellationToken).ConfigureAwait(false);
+            }
+
+            return State.Messages.Count > 0 || IsConnected;
+        }
+        finally
+        {
+            EndHistoryLoading();
+        }
     }
 
     /// <summary>
@@ -394,26 +404,34 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
             return 0;
         }
 
-        IReadOnlyList<SessionTurn>? turns = null;
+        BeginHistoryLoading();
         try
         {
-            turns = await ReadLocalTranscriptTurnsAsync(sessionId, environment, sessionService, cancellationToken).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
-        {
-            return 0;
-        }
+            IReadOnlyList<SessionTurn>? turns = null;
+            try
+            {
+                turns = await ReadLocalTranscriptTurnsAsync(sessionId, environment, sessionService, cancellationToken).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+            {
+                throw;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or InvalidOperationException)
+            {
+                return 0;
+            }
 
-        if (turns is null || turns.Count == 0 || _disposed)
-        {
-            return 0;
-        }
+            if (turns is null || turns.Count == 0 || _disposed)
+            {
+                return 0;
+            }
 
-        return Bridge.HydrateSessionTurns(turns, replaceExisting);
+            return Bridge.HydrateSessionTurns(turns, replaceExisting);
+        }
+        finally
+        {
+            EndHistoryLoading();
+        }
     }
 
     private async Task<AcpSessionStartResult> StartAndTrackAsync(
@@ -452,7 +470,12 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         var definition = _catalog?.Find(State.AgentId);
         Bridge.SetAgentDefinition(definition);
         UpdateAgentMetadataOnUi(State.AgentId);
-        RunOnUi(() => State.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting));
+        RunOnUi(() =>
+        {
+            State.ErrorBanner = null;
+            State.IsAuthRequired = false;
+            State.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting);
+        });
 
         var transport = _transportFactory.Create(State.AgentId);
         var generation = Bridge.BeginSession(transport.ProtocolVersion);
@@ -501,11 +524,29 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         {
             started = await transport.StartAsync(request, callbacks, cancellationToken).ConfigureAwait(false);
         }
+        catch (AcpAuthRequiredException ex)
+        {
+            Bridge.FinishHistoryReplay(generation, discard: true);
+            await DisposeTransportAsync().ConfigureAwait(false);
+            RunOnUi(() =>
+            {
+                State.IsAuthRequired = true;
+                State.ErrorBanner = ex.Message;
+                State.AppendDiagnosticLine(ex.Message);
+                State.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiAuthRequiredTitle);
+            });
+            throw;
+        }
         catch (Exception ex)
         {
             Bridge.FinishHistoryReplay(generation, discard: true);
             await DisposeTransportAsync().ConfigureAwait(false);
-            RunOnUi(() => State.StatusText = $"{AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError)}: {ex.Message}");
+            RunOnUi(() =>
+            {
+                State.ErrorBanner = ex.Message;
+                State.AppendDiagnosticLine(ex.Message);
+                State.StatusText = $"{AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError)}: {ex.Message}";
+            });
             throw;
         }
 
@@ -970,6 +1011,7 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         tabView.OnStop = () => _ = CancelTurnAsync();
         tabView.OnDismissBackgroundActivity = id => DismissBackgroundActivity(id);
         tabView.OnClearBackgroundActivities = ClearBackgroundActivities;
+        tabView.OnReconnect = () => _ = RefreshModelsAsync();
     }
 
     Task<bool> ICollabSessionBridge.DeliverCollabPromptAsync(
@@ -1533,6 +1575,34 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         }
 
         await transport.DisposeAsync().ConfigureAwait(false);
+    }
+
+    private void BeginHistoryLoading()
+    {
+        if (Interlocked.Increment(ref _historyLoadDepth) == 1 && !_disposed)
+        {
+            RunOnUi(() =>
+            {
+                State.IsLoadingHistory = true;
+                State.LoadingStatusText = AppLangResources.Get(AppLangResourceKind.SessionsLoading);
+            });
+        }
+    }
+
+    private void EndHistoryLoading()
+    {
+        if (Interlocked.Decrement(ref _historyLoadDepth) <= 0)
+        {
+            Interlocked.Exchange(ref _historyLoadDepth, 0);
+            if (!_disposed)
+            {
+                RunOnUi(() =>
+                {
+                    State.IsLoadingHistory = false;
+                    State.LoadingStatusText = string.Empty;
+                });
+            }
+        }
     }
 
     private void RunOnUi(Action action)

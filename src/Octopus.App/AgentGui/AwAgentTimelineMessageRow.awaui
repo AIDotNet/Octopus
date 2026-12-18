@@ -352,6 +352,21 @@
                     </div>
                 }
 
+                @if (Item.HasCompactionNotice)
+                {
+                    <div class="aw-notice-strip subtle" data-slot="timeline-compaction-notice">
+                        <text class="aw-notice-strip-title">@AppLangResources.Get(AppLangResourceKind.AgentGuiCompactionNotice)</text>
+                        <text class="aw-notice-strip-body">@Item.CompactionNotice</text>
+                    </div>
+                }
+
+                @if (Item.HasSessionNotice)
+                {
+                    <div class="aw-notice-strip info" data-slot="timeline-session-notice">
+                        <text class="aw-notice-strip-body">@Item.SessionNotice</text>
+                    </div>
+                }
+
                 @if (Item.IsStreaming)
                 {
                     <div class="aw-live-status-pill" data-slot="timeline-live-status">

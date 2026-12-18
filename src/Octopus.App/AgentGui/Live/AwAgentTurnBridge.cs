@@ -232,6 +232,8 @@ public sealed class AwAgentTurnBridge : IDisposable
 
             _state.IsBusy = false;
             _state.Composer.IsTurnActive = false;
+            _state.ErrorBanner = null;
+            _state.IsAuthRequired = false;
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
         });
 
@@ -692,6 +694,8 @@ public sealed class AwAgentTurnBridge : IDisposable
                 _state.HasMcpIssues = start.McpAttachments.Any(static m => m.State != AcpMcpAttachmentState.Loaded);
             }
 
+            _state.ErrorBanner = null;
+            _state.IsAuthRequired = false;
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
         });
     }
@@ -751,6 +755,8 @@ public sealed class AwAgentTurnBridge : IDisposable
             _activeMarkdownBuffer = new StringBuilder();
             _activeThinkingBuffer = new StringBuilder();
             _uiActiveTurnEpoch = epoch;
+            _state.ErrorBanner = null;
+            _state.IsAuthRequired = false;
             _state.IsBusy = true;
             _state.Composer.IsTurnActive = true;
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusThinking);
@@ -867,6 +873,8 @@ public sealed class AwAgentTurnBridge : IDisposable
                 TimestampText = FormatTimestamp(),
             });
 
+            _state.ErrorBanner = errorMessage;
+            _state.AppendDiagnosticLine(errorMessage);
             _state.IsBusy = false;
             _state.Composer.IsTurnActive = false;
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError);
@@ -1832,6 +1840,10 @@ public sealed class AwAgentTurnBridge : IDisposable
 
                 break;
 
+            case AcpDiagnosticEvent diagnosticEvt:
+                _state.AppendDiagnosticLine(diagnosticEvt.Message);
+                break;
+
             case AcpClosedEvent closedEvt:
                 _v2AutonomousTurnActive = false;
                 _autonomousTurnTaskIds.Clear();
@@ -1844,6 +1856,12 @@ public sealed class AwAgentTurnBridge : IDisposable
                 _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusDisconnected);
                 if (!string.IsNullOrWhiteSpace(closedEvt.Reason.Message))
                 {
+                    _state.AppendDiagnosticLine(closedEvt.Reason.Message);
+                    if (string.IsNullOrWhiteSpace(_state.ErrorBanner))
+                    {
+                        _state.ErrorBanner = closedEvt.Reason.Message;
+                    }
+
                     _state.Messages.Add(new AwTimelineMessageItem
                     {
                         Id = NextId("msg-closed"),

@@ -600,6 +600,520 @@ public sealed class DialogsAccountTests
         }
     }
 
+    [Fact]
+    public void FanOutDispatchDialog_renders_validates_and_emits_selected_agents_and_worktree_toggle()
+    {
+        using var session = AwTestApp.Fresh();
+        AwFanOutDispatchResult? submitted = null;
+        var cancelled = false;
+
+        var dialog = new AwFanOutDispatchDialogView
+        {
+            Request = new AwFanOutDispatchRequest(
+                Agents:
+                [
+                    new AwFanOutAgentOption("claude", "Claude Code", "sonnet-4", "fanout/claude", Preselected: true),
+                    new AwFanOutAgentOption("codex", "Codex CLI", "o3", "fanout/codex", Preselected: false),
+                    new AwFanOutAgentOption("gemini", "Gemini CLI", "2.5-pro", "fanout/gemini", Preselected: false),
+                ],
+                DefaultCreateWorktrees: true,
+                ProjectName: "Octopus"),
+            OnSubmit = r => submitted = r,
+            OnCancel = () => cancelled = true,
+        };
+
+        using var h = session.MountNode(dialog, new Size(580, 620));
+        var root = h.Root.RootElement;
+        Assert.NotNull(FindBySlot(root, "fanout-dispatch-dialog-body"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-input", "fanout-prompt"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-agent", "claude"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-agent", "codex"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-toggle", "create-worktrees"));
+        Assert.Contains("Claude Code", CollectText(root), StringComparison.Ordinal);
+
+        // Empty prompt fails validation.
+        Assert.False(dialog.TrySubmit());
+        session.PumpFrames(2);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.CollabFanOutNeedPrompt), dialog.ValidationError);
+        Assert.NotNull(FindBySlot(h.Root.RootElement, "dialog-error"));
+        Assert.Null(submitted);
+
+        // Prompt present but zero selected agents fails validation.
+        dialog.SetPrompt("Refactor dialog tests");
+        dialog.SetAgentSelected("claude", false);
+        Assert.False(dialog.TrySubmit());
+        session.PumpFrames(2);
+        Assert.False(string.IsNullOrWhiteSpace(dialog.ValidationError));
+        Assert.Null(submitted);
+
+        // Select two agents, toggle worktree isolation off, and submit.
+        dialog.ToggleAgent("claude");
+        dialog.ToggleAgent("gemini");
+        dialog.SetCreateWorktrees(false);
+        session.PumpFrames(2);
+
+        Assert.True(dialog.TrySubmit());
+        Assert.NotNull(submitted);
+        Assert.Equal("Refactor dialog tests", submitted!.Prompt);
+        Assert.Equal<string>(["claude", "gemini"], submitted.AgentIds);
+        Assert.False(submitted.CreateWorktrees);
+
+        SendKey(h, "fanout-dispatch-dialog-body", PhysicalKey.Escape);
+        Assert.True(cancelled);
+    }
+
+    [Fact]
+    public void WorktreeConvergenceDialog_renders_badges_validates_and_emits_convergence_result()
+    {
+        using var session = AwTestApp.Fresh();
+        AwWorktreeConvergenceResult? submitted = null;
+        var cancelled = false;
+
+        var dialog = new AwWorktreeConvergenceDialogView
+        {
+            Request = new AwWorktreeConvergenceRequest(
+                Worktrees:
+                [
+                    new AwWorktreeBranchItem("ws-1", "feat/fanout-claude", AheadCount: 3, BehindCount: 1, DirtyFileCount: 2, AgentName: "Claude"),
+                    new AwWorktreeBranchItem("ws-2", "feat/fanout-codex", AheadCount: 4, BehindCount: 0, DirtyFileCount: 0, AgentName: "Codex"),
+                ],
+                TargetBranches: ["main", "develop"],
+                DefaultTargetBranch: "main",
+                DefaultStrategy: "Merge",
+                DefaultDeleteAfterMerge: true,
+                ProjectName: "Octopus"),
+            OnSubmit = r => submitted = r,
+            OnCancel = () => cancelled = true,
+        };
+
+        using var h = session.MountNode(dialog, new Size(600, 620));
+        var root = h.Root.RootElement;
+        Assert.NotNull(FindBySlot(root, "worktree-convergence-dialog-body"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-worktree", "ws-1"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-worktree", "ws-2"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-strategy", "Merge"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-strategy", "Squash"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-strategy", "Rebase"));
+        var text = CollectText(root);
+        Assert.Contains("+3 ahead", text, StringComparison.Ordinal);
+        Assert.Contains("-1 behind", text, StringComparison.Ordinal);
+
+        // Blank target branch fails validation.
+        dialog.SetTargetBranch("   ");
+        Assert.False(dialog.TrySubmit());
+        session.PumpFrames(2);
+        Assert.NotNull(FindBySlot(h.Root.RootElement, "dialog-error"));
+        Assert.Null(submitted);
+
+        // Select second worktree, target develop, Squash strategy, keep branch after merge.
+        dialog.SelectWorkspace("ws-2");
+        dialog.SetTargetBranch("develop");
+        dialog.SetStrategy("Squash");
+        dialog.SetDeleteAfterMerge(false);
+        session.PumpFrames(2);
+
+        SendKey(h, "worktree-convergence-dialog-body", PhysicalKey.Enter);
+        Assert.NotNull(submitted);
+        Assert.Equal("ws-2", submitted!.WorkspaceId);
+        Assert.Equal("develop", submitted.TargetBranch);
+        Assert.Equal("Squash", submitted.Strategy);
+        Assert.False(submitted.DeleteAfterMerge);
+
+        SendKey(h, "worktree-convergence-dialog-body", PhysicalKey.Escape);
+        Assert.True(cancelled);
+    }
+
+    [Fact]
+    public async Task CreatePullRequestDialog_validates_supports_draft_and_submitting_state()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        AwCreatePullRequestResult? submitted = null;
+        var cancelled = false;
+        var gate = new TaskCompletionSource();
+
+        var dialog = new AwCreatePullRequestDialogView
+        {
+            Request = new AwCreatePullRequestRequest(
+                HeadBranch: "feat/workflow-dialogs",
+                BaseBranch: "main",
+                BaseBranches: ["main", "release/2.0"],
+                InitialTitle: "",
+                InitialBody: "## Summary\n- Port 7 workflow dialogs"),
+            OnSubmitAsync = async (_, token) => await gate.Task.WaitAsync(token),
+            OnSubmit = r => submitted = r,
+            OnCancel = () => cancelled = true,
+        };
+
+        using var h = session.MountNode(dialog, new Size(580, 620));
+        var root = h.Root.RootElement;
+        Assert.NotNull(FindBySlot(root, "create-pr-dialog-body"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-input", "pr-title"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-input", "pr-head-branch"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-input", "pr-base-branch"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-input", "pr-body"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-toggle", "pr-draft"));
+
+        // Empty title fails validation.
+        Assert.False(await dialog.TrySubmitAsync(ct));
+        session.PumpFrames(2);
+        Assert.NotNull(FindBySlot(h.Root.RootElement, "dialog-error"));
+
+        // Identical head and base branches fail validation.
+        dialog.SetTitle("feat(dialogs): add workflow dialogs");
+        dialog.SetBaseBranch("feat/workflow-dialogs");
+        Assert.False(await dialog.TrySubmitAsync(ct));
+        session.PumpFrames(2);
+        Assert.False(string.IsNullOrWhiteSpace(dialog.ValidationError));
+
+        // Valid async submit enters submitting state and blocks concurrent submits until complete.
+        dialog.SetBaseBranch("main");
+        dialog.SetDraft(true);
+        var submitTask = dialog.TrySubmitAsync(ct);
+        session.PumpFrames(2);
+        Assert.True(dialog.IsBusy);
+        Assert.Equal("true", FindBySlot(h.Root.RootElement, "create-pr-dialog-body")?.GetAttribute("data-submitting"));
+        Assert.False(dialog.TrySubmit());
+
+        gate.SetResult();
+        Assert.True(await submitTask);
+        session.PumpFrames(2);
+        Assert.False(dialog.IsBusy);
+        Assert.NotNull(submitted);
+        Assert.Equal("feat(dialogs): add workflow dialogs", submitted!.Title);
+        Assert.Equal("## Summary\n- Port 7 workflow dialogs", submitted.Body);
+        Assert.Equal("main", submitted.BaseBranch);
+        Assert.Equal("feat/workflow-dialogs", submitted.HeadBranch);
+        Assert.True(submitted.IsDraft);
+
+        SendKey(h, "create-pr-dialog-body", PhysicalKey.Escape);
+        Assert.True(cancelled);
+    }
+
+    [Fact]
+    public async Task RelocateProjectDialog_validates_live_paths_and_supports_browse_callback()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var currentDir = Path.Combine(session.Paths.Root, "old-repo");
+        var duplicateDir = Path.Combine(session.Paths.Root, "existing-other-repo");
+        var targetDir = Path.Combine(session.Paths.Root, "relocated-repo");
+        var dummyFile = Path.Combine(session.Paths.Root, "not-a-folder.txt");
+        Directory.CreateDirectory(currentDir);
+        Directory.CreateDirectory(duplicateDir);
+        Directory.CreateDirectory(targetDir);
+        File.WriteAllText(dummyFile, "hello");
+
+        AwRelocateProjectResult? submitted = null;
+        var cancelled = false;
+
+        var dialog = new AwRelocateProjectDialogView
+        {
+            Request = new AwRelocateProjectRequest(
+                ProjectId: "proj-42",
+                ProjectName: "Octopus",
+                CurrentFolderPath: currentDir,
+                ExistingProjectFolders: new Dictionary<string, string>
+                {
+                    [duplicateDir] = "OtherApp",
+                }),
+            OnBrowseFolder = () => Task.FromResult<string?>(targetDir),
+            OnSubmit = r => submitted = r,
+            OnCancel = () => cancelled = true,
+        };
+
+        using var h = session.MountNode(dialog, new Size(560, 440));
+        var root = h.Root.RootElement;
+        Assert.NotNull(FindBySlot(root, "relocate-project-dialog-body"));
+        Assert.NotNull(FindBySlot(root, "relocate-current-folder"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-input", "relocate-new-folder"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-action", "browse-folder"));
+        Assert.Contains(currentDir, CollectText(root), StringComparison.Ordinal);
+
+        // Relative path fails live validation.
+        dialog.SetNewFolderPath("relative/path");
+        session.PumpFrames(2);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.RelocateProjectErrorInvalidPath), dialog.ValidationError);
+        Assert.False(dialog.TrySubmit());
+
+        // Existing file path fails live validation.
+        dialog.SetNewFolderPath(dummyFile);
+        session.PumpFrames(2);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.RelocateProjectErrorNotDirectory), dialog.ValidationError);
+        Assert.False(dialog.TrySubmit());
+
+        // Duplicate project folder fails live validation.
+        dialog.SetNewFolderPath(duplicateDir);
+        session.PumpFrames(2);
+        Assert.Equal(
+            AppLangResources.Format(AppLangResourceKind.RelocateProjectErrorDuplicate, (object)"OtherApp"),
+            dialog.ValidationError);
+        Assert.False(dialog.TrySubmit());
+
+        // Native browse callback populates valid folder and clears error.
+        var picked = await dialog.BrowseFolderAsync(ct);
+        session.PumpFrames(2);
+        Assert.Equal(targetDir, picked);
+        Assert.Null(dialog.ValidationError);
+
+        SendKey(h, "relocate-project-dialog-body", PhysicalKey.Enter);
+        Assert.NotNull(submitted);
+        Assert.Equal("proj-42", submitted!.ProjectId);
+        Assert.Equal(Path.TrimEndingDirectorySeparator(Path.GetFullPath(targetDir)), submitted.NewFolderPath);
+
+        SendKey(h, "relocate-project-dialog-body", PhysicalKey.Escape);
+        Assert.True(cancelled);
+    }
+
+    [Fact]
+    public void ProjectSandboxDialog_toggles_and_emits_sandbox_configuration()
+    {
+        using var session = AwTestApp.Fresh();
+        AwProjectSandboxResult? submitted = null;
+        var cancelled = false;
+
+        var dialog = new AwProjectSandboxDialogView
+        {
+            Request = new AwProjectSandboxRequest(
+                ProjectId: "proj-sb",
+                ProjectName: "OpenSandbox",
+                Enabled: false,
+                Backend: "Docker",
+                Image: "",
+                NetworkPolicy: "Allow",
+                ReadOnlyMount: false),
+            OnSubmit = r => submitted = r,
+            OnCancel = () => cancelled = true,
+        };
+
+        using var h = session.MountNode(dialog, new Size(560, 520));
+        Assert.Equal("false", FindBySlot(h.Root.RootElement, "project-sandbox-dialog-body")?.GetAttribute("data-sandbox-enabled"));
+        Assert.NotNull(FindByAttr(h.Root.RootElement, "data-dialog-toggle", "sandbox-enabled"));
+
+        dialog.SetEnabled(true);
+        dialog.SetBackend("OpenSandbox");
+        dialog.SetImage("dotnet-11-sdk");
+        dialog.SetNetworkPolicy("Internal");
+        dialog.SetReadOnlyMount(true);
+        session.PumpFrames(2);
+
+        var root = h.Root.RootElement;
+        Assert.Equal("true", FindBySlot(root, "project-sandbox-dialog-body")?.GetAttribute("data-sandbox-enabled"));
+        Assert.Equal("true", FindByAttr(root, "data-dialog-backend", "OpenSandbox")?.GetAttribute("data-selected"));
+        Assert.Equal("true", FindByAttr(root, "data-dialog-network", "Internal")?.GetAttribute("data-selected"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-input", "sandbox-image"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-toggle", "sandbox-readonly"));
+
+        SendKey(h, "project-sandbox-dialog-body", PhysicalKey.Enter);
+        Assert.NotNull(submitted);
+        Assert.Equal("proj-sb", submitted!.ProjectId);
+        Assert.True(submitted.Enabled);
+        Assert.Equal("OpenSandbox", submitted.Backend);
+        Assert.Equal("dotnet-11-sdk", submitted.Image);
+        Assert.Equal("Internal", submitted.NetworkPolicy);
+        Assert.True(submitted.ReadOnlyMount);
+
+        SendKey(h, "project-sandbox-dialog-body", PhysicalKey.Escape);
+        Assert.True(cancelled);
+    }
+
+    [Fact]
+    public void TunnelFormDialog_validates_ports_and_supports_new_and_edit_modes()
+    {
+        using var session = AwTestApp.Fresh();
+        AwTunnelFormResult? submitted = null;
+        var cancelled = false;
+
+        // 1. New tunnel mode with port & host validation.
+        var newDialog = new AwTunnelFormDialogView
+        {
+            Request = new AwTunnelFormRequest(IsEdit: false, HostAlias: "prod-web"),
+            OnSubmit = r => submitted = r,
+            OnCancel = () => cancelled = true,
+        };
+
+        using (var h = session.MountNode(newDialog, new Size(520, 540)))
+        {
+            var root = h.Root.RootElement;
+            Assert.Equal("new", FindBySlot(root, "tunnel-form-dialog-body")?.GetAttribute("data-mode"));
+            Assert.Equal("127.0.0.1", newDialog.CurrentRemoteHost);
+
+            // Out-of-range local port fails validation.
+            newDialog.SetFields("Dev Server", "70000", "127.0.0.1", "5173", autoStart: true);
+            Assert.False(newDialog.TrySubmit());
+            session.PumpFrames(2);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.SettingsSshProblemPort), newDialog.ValidationError);
+            Assert.NotNull(FindBySlot(h.Root.RootElement, "dialog-error"));
+
+            // Invalid host with spaces fails validation.
+            newDialog.SetFields("Dev Server", "5173", "bad host", "5173", autoStart: true);
+            Assert.False(newDialog.TrySubmit());
+            session.PumpFrames(2);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.TunnelProblemAddress), newDialog.ValidationError);
+
+            // Zero remote port fails validation.
+            newDialog.SetFields("Dev Server", "5173", "127.0.0.1", "0", autoStart: true);
+            Assert.False(newDialog.TrySubmit());
+            session.PumpFrames(2);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.SettingsSshProblemPort), newDialog.ValidationError);
+
+            // Valid fields emit AwTunnelFormResult.
+            newDialog.SetFields("Dev Server", "8080", "127.0.0.1", "5173", autoStart: true);
+            session.PumpFrames(2);
+            SendKey(h, "tunnel-form-dialog-body", PhysicalKey.Enter);
+            Assert.NotNull(submitted);
+            Assert.Equal("Dev Server", submitted!.Name);
+            Assert.Equal(8080, submitted.LocalPort);
+            Assert.Equal("127.0.0.1", submitted.RemoteHost);
+            Assert.Equal(5173, submitted.RemotePort);
+            Assert.True(submitted.AutoStart);
+
+            SendKey(h, "tunnel-form-dialog-body", PhysicalKey.Escape);
+            Assert.True(cancelled);
+        }
+
+        // 2. Edit tunnel mode prefills fields and renders edit title.
+        AwTunnelFormResult? edited = null;
+        var editDialog = new AwTunnelFormDialogView
+        {
+            Request = new AwTunnelFormRequest(
+                IsEdit: true,
+                HostAlias: "prod-web",
+                InitialName: "Postgres",
+                InitialLocalPort: 15432,
+                InitialRemoteHost: "localhost",
+                InitialRemotePort: 5432,
+                InitialAutoStart: false),
+            OnSubmit = r => edited = r,
+        };
+
+        using (var h = session.MountNode(editDialog, new Size(520, 540)))
+        {
+            var root = h.Root.RootElement;
+            Assert.Equal("edit", FindBySlot(root, "tunnel-form-dialog-body")?.GetAttribute("data-mode"));
+            Assert.Contains(AppLangResources.Get(AppLangResourceKind.TunnelFormTitleEdit), CollectText(root), StringComparison.Ordinal);
+            Assert.True(editDialog.TrySubmit());
+            Assert.NotNull(edited);
+            Assert.Equal("Postgres", edited!.Name);
+            Assert.Equal(15432, edited.LocalPort);
+            Assert.Equal("localhost", edited.RemoteHost);
+            Assert.Equal(5432, edited.RemotePort);
+            Assert.False(edited.AutoStart);
+        }
+    }
+
+    [Fact]
+    public async Task InspectWorkspacesDialog_lists_filters_refreshes_and_invokes_row_actions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var initialItems = new List<AwInspectWorkspaceItem>
+        {
+            new("ws-clean", "Octopus", "feat/clean", "/repo/.worktrees/clean", AwWorkspaceInspectStatus.Clean, "42 MB", "2h ago"),
+            new("ws-dirty", "Octopus", "feat/dirty", "/repo/.worktrees/dirty", AwWorkspaceInspectStatus.Dirty, "68 MB", "1d ago", IsPinned: true),
+            new("ws-orphan", "Server", "exp/old", "/repo/.worktrees/orphan", AwWorkspaceInspectStatus.Orphaned, "12 MB", "9d ago"),
+            new("ws-missing", "Server", "exp/gone", "/repo/.worktrees/gone", AwWorkspaceInspectStatus.Missing, null, "14d ago"),
+        };
+
+        AwInspectWorkspaceItem? opened = null;
+        AwInspectWorkspaceItem? removed = null;
+        var closed = false;
+
+        var dialog = new AwInspectWorkspacesDialogView
+        {
+            Request = new AwInspectWorkspacesRequest(initialItems),
+            OnOpenFolder = item => opened = item,
+            OnRemoveWorkspace = item => removed = item,
+            OnRefreshAsync = _ => Task.FromResult<IReadOnlyList<AwInspectWorkspaceItem>>([initialItems[0]]),
+            OnClose = () => closed = true,
+        };
+
+        using var h = session.MountNode(dialog, new Size(640, 580));
+        var root = h.Root.RootElement;
+        Assert.NotNull(FindBySlot(root, "inspect-workspaces-dialog-body"));
+        Assert.NotNull(FindBySlot(root, "inspect-workspaces-list"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-workspace", "ws-clean"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-workspace", "ws-dirty"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-workspace", "ws-orphan"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-workspace", "ws-missing"));
+
+        // Filter to dirty only.
+        dialog.SetFilter("dirty");
+        session.PumpFrames(2);
+        Assert.Null(FindByAttr(h.Root.RootElement, "data-dialog-workspace", "ws-clean"));
+        Assert.NotNull(FindByAttr(h.Root.RootElement, "data-dialog-workspace", "ws-dirty"));
+
+        // Open folder works for existing worktree, blocked for Missing worktree.
+        Assert.True(dialog.OpenFolder("ws-clean"));
+        Assert.Equal("ws-clean", opened?.WorkspaceId);
+        Assert.False(dialog.OpenFolder("ws-missing"));
+
+        // Remove action invokes callback.
+        Assert.True(dialog.RemoveWorkspace("ws-orphan"));
+        Assert.Equal("ws-orphan", removed?.WorkspaceId);
+
+        // Refresh replaces workspace list.
+        dialog.SetFilter("all");
+        await dialog.RefreshAsync(ct);
+        session.PumpFrames(2);
+        var only = Assert.Single(dialog.CurrentWorkspaces);
+        Assert.Equal("ws-clean", only.WorkspaceId);
+
+        // Escape closes dialog.
+        SendKey(h, "inspect-workspaces-dialog-body", PhysicalKey.Escape);
+        Assert.True(closed);
+    }
+
+    [Fact]
+    public async Task DialogCoordinator_enqueues_and_completes_all_seven_workflow_dialog_kinds()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var coordinator = new AwDialogCoordinator();
+
+        var fanOutTask = coordinator.ShowFanOutDispatchAsync(new AwFanOutDispatchRequest([]), ct);
+        Assert.Equal(AwDialogKind.FanOutDispatch, coordinator.ActiveKind);
+        var fanOutExpected = new AwFanOutDispatchResult("hello", ["claude"], true);
+        coordinator.Complete(fanOutExpected);
+        Assert.Equal(fanOutExpected, await fanOutTask);
+
+        var convTask = coordinator.ShowWorktreeConvergenceAsync(new AwWorktreeConvergenceRequest([]), ct);
+        Assert.Equal(AwDialogKind.WorktreeConvergence, coordinator.ActiveKind);
+        coordinator.Cancel();
+        Assert.Null(await convTask);
+
+        var prTask = coordinator.ShowCreatePullRequestAsync(new AwCreatePullRequestRequest("feat/x"), ct);
+        Assert.Equal(AwDialogKind.CreatePullRequest, coordinator.ActiveKind);
+        var prExpected = new AwCreatePullRequestResult("Title", "Body", "main", "feat/x", false);
+        coordinator.Complete(prExpected);
+        Assert.Equal(prExpected, await prTask);
+
+        var relocateTask = coordinator.ShowRelocateProjectAsync(new AwRelocateProjectRequest("p1", "App", "/a"), ct);
+        Assert.Equal(AwDialogKind.RelocateProject, coordinator.ActiveKind);
+        var relocateExpected = new AwRelocateProjectResult("p1", "/b");
+        coordinator.Complete(relocateExpected);
+        Assert.Equal(relocateExpected, await relocateTask);
+
+        var sandboxTask = coordinator.ShowProjectSandboxAsync(new AwProjectSandboxRequest("p1", "App"), ct);
+        Assert.Equal(AwDialogKind.ProjectSandbox, coordinator.ActiveKind);
+        var sandboxExpected = new AwProjectSandboxResult("p1", true, "Docker", "node:22", "Deny", true);
+        coordinator.Complete(sandboxExpected);
+        Assert.Equal(sandboxExpected, await sandboxTask);
+
+        var tunnelTask = coordinator.ShowTunnelFormAsync(new AwTunnelFormRequest(), ct);
+        Assert.Equal(AwDialogKind.TunnelForm, coordinator.ActiveKind);
+        var tunnelExpected = new AwTunnelFormResult("web", 5173, "127.0.0.1", 5173, true);
+        coordinator.Complete(tunnelExpected);
+        Assert.Equal(tunnelExpected, await tunnelTask);
+
+        var inspectTask = coordinator.ShowInspectWorkspacesAsync(new AwInspectWorkspacesRequest([]), ct);
+        Assert.Equal(AwDialogKind.InspectWorkspaces, coordinator.ActiveKind);
+        coordinator.Complete(true);
+        await inspectTask;
+        Assert.False(coordinator.IsOpen);
+    }
+
     private static void SendKey(AwMountedNodeHandle handle, string slot, PhysicalKey key)
     {
         var target = FindBySlot(handle.Root.RootElement, slot);

@@ -1,10 +1,10 @@
+using System.ComponentModel;
 using System.Globalization;
 using AwA.Arc;
 using AwAUI.UI;
 using Octopus.App.Common.Icons;
 using Octopus.App.Localization;
 using Octopus.Git;
-using ArcButton = AwA.Arc.Button;
 using Component = AwAUI.UI.Component;
 
 namespace Octopus.App.Explorer;
@@ -18,8 +18,11 @@ namespace Octopus.App.Explorer;
 public sealed class AwGitRepositoriesView : Component
 {
     private readonly HashSet<string> _collapsedSections = new(StringComparer.Ordinal);
+    private readonly List<AwGitRepositoryGroup> _subscribedRepos = [];
 
     public IReadOnlyList<AwGitRepositoryGroup> Repositories { get; set; } = [];
+
+    public bool IsLoading { get; set; }
 
     public Action<AwGitRepositoryGroup, GitChange>? OnOpenDiff { get; set; }
 
@@ -48,13 +51,51 @@ public sealed class AwGitRepositoriesView : Component
     protected override void OnMount()
     {
         AwExplorerStyles.EnsureRegistered();
+        SyncRepoSubscriptions();
+    }
+
+    protected override void OnUnmount()
+    {
+        UnsubscribeRepos();
     }
 
     protected override Node Build()
     {
         AwExplorerStyles.EnsureRegistered();
+        SyncRepoSubscriptions();
         if (Repositories.Count == 0)
         {
+            if (IsLoading)
+            {
+                return new Div
+                {
+                    Attributes =
+                    {
+                        ["data-slot"] = "git-repositories-view",
+                        ["data-repo-count"] = "0",
+                        ["data-loading"] = "true",
+                    },
+                    Style = "display: flex; align-items: flex-start; justify-content: center; flex: 1;",
+                    Children =
+                    {
+                        new Div
+                        {
+                            Class = "octopus-ex-loading-wrap",
+                            Attributes = { ["data-slot"] = "explorer-git-loading" },
+                            Children =
+                            {
+                                new ProgressRing { Indeterminate = true, Size = 18f },
+                                new Span
+                                {
+                                    Class = "octopus-explorer-hint",
+                                    Children = { new Text(AppLangResources.Get(AppLangResourceKind.ExplorerBusy)) },
+                                },
+                            },
+                        },
+                    },
+                };
+            }
+
             return new Div
             {
                 Attributes = { ["data-slot"] = "git-repositories-view", ["data-repo-count"] = "0" },
@@ -128,6 +169,7 @@ public sealed class AwGitRepositoriesView : Component
     {
         var o = (AwGitRepositoriesView)other;
         Repositories = o.Repositories;
+        IsLoading = o.IsLoading;
         OnOpenDiff = o.OnOpenDiff;
         OnStageChange = o.OnStageChange;
         OnUnstageChange = o.OnUnstageChange;
@@ -140,6 +182,47 @@ public sealed class AwGitRepositoriesView : Component
         OnPushRepository = o.OnPushRepository;
         OnSwitchBranch = o.OnSwitchBranch;
         OnCommitted = o.OnCommitted;
+        SyncRepoSubscriptions();
+    }
+
+    private void HandleRepoPropertyChanged(object? sender, PropertyChangedEventArgs e) => Invalidate();
+
+    private void SyncRepoSubscriptions()
+    {
+        if (_subscribedRepos.Count == Repositories.Count)
+        {
+            var same = true;
+            for (var i = 0; i < Repositories.Count; i++)
+            {
+                if (!ReferenceEquals(_subscribedRepos[i], Repositories[i]))
+                {
+                    same = false;
+                    break;
+                }
+            }
+
+            if (same)
+            {
+                return;
+            }
+        }
+
+        UnsubscribeRepos();
+        foreach (var repo in Repositories)
+        {
+            repo.PropertyChanged += HandleRepoPropertyChanged;
+            _subscribedRepos.Add(repo);
+        }
+    }
+
+    private void UnsubscribeRepos()
+    {
+        foreach (var repo in _subscribedRepos)
+        {
+            repo.PropertyChanged -= HandleRepoPropertyChanged;
+        }
+
+        _subscribedRepos.Clear();
     }
 
     private Node BuildRepositoryGroup(AwGitRepositoryGroup repo, bool isMulti)
@@ -222,29 +305,97 @@ public sealed class AwGitRepositoriesView : Component
         var refreshTip = AppLangResources.Get(AppLangResourceKind.ExplorerRefresh);
         var moreTip = AppLangResources.Get(AppLangResourceKind.ExplorerMoreGit);
 
-        rightChildren.Add(new Div
-        {
-            Class = "octopus-explorer-icon-btn",
-            Attributes = { ["title"] = pullTip, ["aria-label"] = pullTip },
-            OnClick = _ => OnPullRepository?.Invoke(repo),
-            Children = [new Icon { Document = AwExplorerIcons.ArrowDownToLine, Size = "13px" }],
-        });
+        var isBusy = repo.IsBusy;
+        var isPulling = isBusy && string.Equals(repo.BusyAction, "pull", StringComparison.Ordinal);
+        var isPushing = isBusy && string.Equals(repo.BusyAction, "push", StringComparison.Ordinal);
+        var isRefreshing = isBusy && string.Equals(repo.BusyAction, "refresh", StringComparison.Ordinal);
 
-        rightChildren.Add(new Div
+        var pullDiv = new Div
         {
-            Class = "octopus-explorer-icon-btn",
-            Attributes = { ["title"] = pushTip, ["aria-label"] = pushTip },
-            OnClick = _ => OnPushRepository?.Invoke(repo),
-            Children = [new Icon { Document = ArcIcons.ArrowUpFromLine, Size = "13px" }],
-        });
+            Class = isPulling
+                ? "octopus-explorer-icon-btn busy"
+                : isBusy ? "octopus-explorer-icon-btn disabled" : "octopus-explorer-icon-btn",
+            Attributes =
+            {
+                ["data-slot"] = "git-pull-btn",
+                ["title"] = isPulling ? AppLangResources.Get(AppLangResourceKind.ExplorerBusyPull) : pullTip,
+                ["aria-label"] = isPulling ? AppLangResources.Get(AppLangResourceKind.ExplorerBusyPull) : pullTip,
+            },
+            OnClick = _ =>
+            {
+                if (!repo.IsBusy)
+                {
+                    OnPullRepository?.Invoke(repo);
+                }
+            },
+            Children = isPulling
+                ? [new ProgressRing { Indeterminate = true, Size = 12f }]
+                : [new Icon { Document = AwExplorerIcons.ArrowDownToLine, Size = "13px" }],
+        };
+        if (isPulling)
+        {
+            pullDiv.Attributes["data-busy-action"] = "pull";
+        }
 
-        rightChildren.Add(new Div
+        rightChildren.Add(pullDiv);
+
+        var pushDiv = new Div
         {
-            Class = "octopus-explorer-icon-btn",
-            Attributes = { ["title"] = refreshTip, ["aria-label"] = refreshTip },
-            OnClick = _ => OnRefreshRepository?.Invoke(repo),
-            Children = [new Icon { Document = ArcIcons.RefreshCw, Size = "13px" }],
-        });
+            Class = isPushing
+                ? "octopus-explorer-icon-btn busy"
+                : isBusy ? "octopus-explorer-icon-btn disabled" : "octopus-explorer-icon-btn",
+            Attributes =
+            {
+                ["data-slot"] = "git-push-btn",
+                ["title"] = isPushing ? AppLangResources.Get(AppLangResourceKind.ExplorerBusyPush) : pushTip,
+                ["aria-label"] = isPushing ? AppLangResources.Get(AppLangResourceKind.ExplorerBusyPush) : pushTip,
+            },
+            OnClick = _ =>
+            {
+                if (!repo.IsBusy)
+                {
+                    OnPushRepository?.Invoke(repo);
+                }
+            },
+            Children = isPushing
+                ? [new ProgressRing { Indeterminate = true, Size = 12f }]
+                : [new Icon { Document = ArcIcons.ArrowUpFromLine, Size = "13px" }],
+        };
+        if (isPushing)
+        {
+            pushDiv.Attributes["data-busy-action"] = "push";
+        }
+
+        rightChildren.Add(pushDiv);
+
+        var refreshDiv = new Div
+        {
+            Class = isRefreshing
+                ? "octopus-explorer-icon-btn busy"
+                : isBusy ? "octopus-explorer-icon-btn disabled" : "octopus-explorer-icon-btn",
+            Attributes =
+            {
+                ["data-slot"] = "git-refresh-btn",
+                ["title"] = refreshTip,
+                ["aria-label"] = refreshTip,
+            },
+            OnClick = _ =>
+            {
+                if (!repo.IsBusy)
+                {
+                    OnRefreshRepository?.Invoke(repo);
+                }
+            },
+            Children = isRefreshing
+                ? [new ProgressRing { Indeterminate = true, Size = 12f }]
+                : [new Icon { Document = ArcIcons.RefreshCw, Size = "13px" }],
+        };
+        if (isRefreshing)
+        {
+            refreshDiv.Attributes["data-busy-action"] = "refresh";
+        }
+
+        rightChildren.Add(refreshDiv);
 
         var moreItems = new List<ArcMenuItem>
         {
@@ -254,6 +405,11 @@ public sealed class AwGitRepositoriesView : Component
                 Icon: ArcIcons.Plus,
                 OnClick: () =>
                 {
+                    if (repo.IsBusy)
+                    {
+                        return;
+                    }
+
                     if (OnStageAll is not null)
                     {
                         OnStageAll(repo);
@@ -271,6 +427,11 @@ public sealed class AwGitRepositoriesView : Component
                 Icon: ArcIcons.Minus,
                 OnClick: () =>
                 {
+                    if (repo.IsBusy)
+                    {
+                        return;
+                    }
+
                     if (OnUnstageAll is not null)
                     {
                         OnUnstageAll(repo);
@@ -286,7 +447,13 @@ public sealed class AwGitRepositoriesView : Component
                 Id: "refresh",
                 Label: refreshTip,
                 Icon: ArcIcons.RefreshCw,
-                OnClick: () => OnRefreshRepository?.Invoke(repo)),
+                OnClick: () =>
+                {
+                    if (!repo.IsBusy)
+                    {
+                        OnRefreshRepository?.Invoke(repo);
+                    }
+                }),
         };
 
         rightChildren.Add(new DropdownMenu
@@ -389,6 +556,7 @@ public sealed class AwGitRepositoriesView : Component
             {
                 ["data-slot"] = "git-repo-group",
                 ["data-repo-id"] = repo.RepoId,
+                ["data-busy"] = repo.IsBusy ? "true" : "false",
             },
             Children = { body },
         };
@@ -396,7 +564,66 @@ public sealed class AwGitRepositoriesView : Component
 
     private Node BuildCommitBox(AwGitRepositoryGroup repo)
     {
-        var canCommit = repo.StagedChanges.Count > 0 && !string.IsNullOrWhiteSpace(repo.CommitMessage);
+        var isCommitting = repo.IsBusy && string.Equals(repo.BusyAction, "commit", StringComparison.Ordinal);
+        var canCommit = !repo.IsBusy && repo.StagedChanges.Count > 0 && !string.IsNullOrWhiteSpace(repo.CommitMessage);
+
+        var commitBtnChildren = isCommitting
+            ? new NodeList
+            {
+                new Div
+                {
+                    Style = "display: inline-flex; flex-direction: row; align-items: center; justify-content: center; gap: 6px;",
+                    Children =
+                    {
+                        new ProgressRing { Indeterminate = true, Size = 12f },
+                        new Text(AppLangResources.Get(AppLangResourceKind.ExplorerBusyCommit)),
+                    },
+                },
+            }
+            : new NodeList { new Text(AppLangResources.Get(AppLangResourceKind.ExplorerCommit)) };
+
+        var commitBtn = new Div
+        {
+            Style = "display: flex; flex-direction: row; align-items: center; justify-content: center; width: 100%; box-sizing: border-box; cursor: pointer; user-select: none;",
+            Attributes =
+            {
+                ["role"] = "button",
+                ["data-slot"] = "git-commit-btn",
+                ["data-repo-id"] = repo.RepoId,
+                ["data-disabled"] = !canCommit ? "true" : "false",
+            },
+            OnClick = _ =>
+            {
+                if (!canCommit)
+                {
+                    return;
+                }
+
+                var message = repo.CommitMessage.Trim();
+                if (message.Length == 0 || repo.StagedChanges.Count == 0)
+                {
+                    return;
+                }
+
+                if (OnCommitRequested is not null)
+                {
+                    repo.CommitMessage = string.Empty;
+                    OnCommitRequested(repo, message);
+                    Invalidate();
+                }
+                else if (repo.CommitStaged() is { } commit)
+                {
+                    OnCommitted?.Invoke(repo, commit);
+                    Invalidate();
+                }
+            },
+            Children = commitBtnChildren,
+        };
+        if (isCommitting)
+        {
+            commitBtn.Attributes["data-busy-action"] = "commit";
+        }
+
         var commitChildren = new NodeList
         {
             new Textarea
@@ -411,44 +638,59 @@ public sealed class AwGitRepositoriesView : Component
                 },
                 Rest = new AttributeDictionary { ["data-slot"] = "git-commit-input" },
             },
-            new ArcButton
-            {
-                Variant = canCommit ? ButtonVariant.Primary : ButtonVariant.Secondary,
-                Size = ControlSize.Small,
-                Class = "w-full",
-                Disabled = !canCommit,
-                OnClick = _ =>
-                {
-                    var message = repo.CommitMessage.Trim();
-                    if (message.Length == 0 || repo.StagedChanges.Count == 0)
-                    {
-                        return;
-                    }
-
-                    if (OnCommitRequested is not null)
-                    {
-                        repo.CommitMessage = string.Empty;
-                        OnCommitRequested(repo, message);
-                        Invalidate();
-                    }
-                    else if (repo.CommitStaged() is { } commit)
-                    {
-                        OnCommitted?.Invoke(repo, commit);
-                        Invalidate();
-                    }
-                },
-                Rest = new AttributeDictionary { ["data-slot"] = "git-commit-btn", ["data-repo-id"] = repo.RepoId },
-                Children = new NodeList { new Text(AppLangResources.Get(AppLangResourceKind.ExplorerCommit)) },
-            },
+            commitBtn,
         };
 
-        if (!string.IsNullOrWhiteSpace(repo.LastStatusMessage))
+        if (!string.IsNullOrWhiteSpace(repo.StatusMessage))
         {
-            commitChildren.Add(new Span
+            var closeLabel = AppLangResources.Get(AppLangResourceKind.CloseItem);
+            commitChildren.Add(new Div
             {
-                Class = "octopus-explorer-hint",
-                Style = "padding: 0 2px;",
-                Children = { new Text(repo.LastStatusMessage!) },
+                Class = repo.StatusIsError ? "octopus-git-status-strip error" : "octopus-git-status-strip success",
+                Attributes =
+                {
+                    ["data-slot"] = "git-repo-status",
+                    ["data-status-tone"] = repo.StatusIsError ? "error" : "success",
+                    ["data-repo-id"] = repo.RepoId,
+                },
+                Children =
+                {
+                    new Span
+                    {
+                        Class = "octopus-git-status-icon",
+                        Children =
+                        {
+                            new Icon
+                            {
+                                Document = repo.StatusIsError ? ArcIcons.CircleAlert : ArcIcons.Check,
+                                Size = "12px",
+                            },
+                        },
+                    },
+                    new Span
+                    {
+                        Class = "octopus-git-status-text",
+                        Children = { new Text(repo.StatusMessage!) },
+                    },
+                    new Div
+                    {
+                        Class = "octopus-git-status-dismiss",
+                        Attributes =
+                        {
+                            ["data-slot"] = "git-repo-status-dismiss",
+                            ["title"] = closeLabel,
+                            ["aria-label"] = closeLabel,
+                        },
+                        OnClick = e =>
+                        {
+                            e.StopPropagation();
+                            repo.StatusMessage = null;
+                            repo.StatusIsError = false;
+                            Invalidate();
+                        },
+                        Children = [new Icon { Document = ArcIcons.X, Size = "11px" }],
+                    },
+                },
             });
         }
 
@@ -480,6 +722,11 @@ public sealed class AwGitRepositoriesView : Component
                 OnClick = e =>
                 {
                     e.StopPropagation();
+                    if (repo.IsBusy)
+                    {
+                        return;
+                    }
+
                     if (isStaged)
                     {
                         if (OnUnstageAll is not null)
@@ -618,6 +865,11 @@ public sealed class AwGitRepositoriesView : Component
                     OnClick = e =>
                     {
                         e.StopPropagation();
+                        if (repo.IsBusy)
+                        {
+                            return;
+                        }
+
                         if (OnDiscardChange is not null)
                         {
                             OnDiscardChange(repo, captured);
@@ -640,6 +892,11 @@ public sealed class AwGitRepositoriesView : Component
                 OnClick = e =>
                 {
                     e.StopPropagation();
+                    if (repo.IsBusy)
+                    {
+                        return;
+                    }
+
                     if (isStaged)
                     {
                         if (OnUnstageChange is not null)

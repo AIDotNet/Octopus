@@ -613,6 +613,8 @@ public sealed class AwExplorerPanelView : Component
                 ProjectName = State.ResolvedProjectName,
                 ProjectPath = State.ProjectPath,
                 IsGitRepository = State.HasGitRepositories,
+                IsLoading = State.IsLoadingFiles,
+                IsSearching = State.IsSearching,
                 ShowGitStatus = State.ShowGitStatus,
                 ShowHiddenFiles = State.ShowHiddenFiles,
                 CanLocateActiveFile = !string.IsNullOrWhiteSpace(State.SelectedFilePath) || OnLocateActiveFile is not null,
@@ -664,6 +666,7 @@ public sealed class AwExplorerPanelView : Component
             AwExplorerTabKind.Git => new AwGitRepositoriesView
             {
                 Repositories = State.GitRepositories,
+                IsLoading = State.IsLoadingGit,
                 OnOpenDiff = OnOpenGitDiff,
                 OnStageChange = OnStageGitChange,
                 OnUnstageChange = OnUnstageGitChange,
@@ -703,6 +706,7 @@ public sealed class AwExplorerPanelView : Component
                 CaseSensitive = State.SearchCaseSensitive,
                 WholeWord = State.SearchWholeWord,
                 UseRegex = State.SearchUseRegex,
+                IsSearching = State.IsSearching,
                 Results = State.SearchResults,
                 OnQueryChanged = v => State.SearchQuery = v,
                 OnIncludeGlobChanged = v => State.SearchIncludeGlob = v,

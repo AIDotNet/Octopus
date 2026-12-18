@@ -1,5 +1,6 @@
 @using System.Collections.Specialized
 @using System.ComponentModel
+@using ArcButton = global::AwA.Arc.Button
 @using Octopus.App.Localization
 @using Octopus.Core.Common
 @using StreamMark.AwAUI.Extensions
@@ -16,7 +17,135 @@
                                    OnContinueInTerminal="@OnContinueInTerminal" />
 
     <div class="aw-agent-body" data-slot="agent-gui-body">
-        @if (State.IsEmpty)
+        @if (State.IsAuthRequired || State.HasErrorBanner || (State.HasDiagnostics && State.ShowDiagnostics))
+        {
+            <div class="aw-agent-banners" data-slot="agent-gui-banners">
+                @if (State.IsAuthRequired)
+                {
+                    <div class="aw-agent-banner warning" data-slot="agent-auth-banner">
+                        <div class="aw-agent-banner-main">
+                            <span class="aw-agent-banner-icon warning">
+                                <Icon Document="@ArcIcons.TriangleAlert" Size="14px" />
+                            </span>
+                            <div class="aw-agent-banner-copy">
+                                <text class="aw-agent-banner-title">@AppLangResources.Get(AppLangResourceKind.AgentGuiAuthRequiredTitle)</text>
+                                <text class="aw-agent-banner-desc">@AppLangResources.Get(AppLangResourceKind.AgentGuiAuthRequiredHint)</text>
+                            </div>
+                        </div>
+                        <div class="aw-agent-banner-actions">
+                            @if (OnContinueInTerminal is not null)
+                            {
+                                <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnContinueInTerminal?.Invoke())">
+                                    <Icon Document="@ArcIcons.Terminal" Size="11.5px" />
+                                    <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal)</text>
+                                </ArcButton>
+                            }
+                            @if (OnReconnect is not null)
+                            {
+                                <ArcButton Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnReconnect?.Invoke())">
+                                    <Icon Document="@ArcIcons.RefreshCw" Size="11.5px" />
+                                    <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiReconnect)</text>
+                                </ArcButton>
+                            }
+                        </div>
+                    </div>
+                }
+
+                @if (State.HasErrorBanner)
+                {
+                    <div class="aw-agent-banner danger" data-slot="agent-error-banner">
+                        <div class="aw-agent-banner-main">
+                            <span class="aw-agent-banner-icon danger">
+                                <Icon Document="@ArcIcons.CircleAlert" Size="14px" />
+                            </span>
+                            <div class="aw-agent-banner-copy">
+                                <text class="aw-agent-banner-desc" data-slot="agent-error-banner-text">@State.ErrorBanner</text>
+                            </div>
+                        </div>
+                        <div class="aw-agent-banner-actions">
+                            @if (OnReconnect is not null)
+                            {
+                                <div data-slot="agent-error-reconnect">
+                                    <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnReconnect?.Invoke())">
+                                        <Icon Document="@ArcIcons.RefreshCw" Size="11px" />
+                                        <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiReconnect)</text>
+                                    </ArcButton>
+                                </div>
+                            }
+                            @if (OnContinueInTerminal is not null)
+                            {
+                                <div data-slot="agent-error-terminal">
+                                    <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnContinueInTerminal?.Invoke())">
+                                        <Icon Document="@ArcIcons.Terminal" Size="11px" />
+                                        <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal)</text>
+                                    </ArcButton>
+                                </div>
+                            }
+                            @if (State.HasDiagnostics)
+                            {
+                                <div data-slot="agent-error-diagnostics-toggle">
+                                    <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleToggleDiagnostics">
+                                        <text style="font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiStderrToggle)</text>
+                                    </ArcButton>
+                                </div>
+                            }
+                            <span class="aw-agent-banner-dismiss"
+                                  data-slot="agent-error-dismiss"
+                                  title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
+                                  @onclick="HandleDismissErrorBanner">
+                                <Icon Document="@ArcIcons.X" Size="12px" />
+                            </span>
+                        </div>
+                    </div>
+                }
+
+                @if (State.HasDiagnostics)
+                {
+                    <AwCollapsibleSection IsExpanded="@State.ShowDiagnostics"
+                                          LazyMount="true"
+                                          DataSlot="agent-diagnostics-collapse">
+                        <div class="aw-agent-diagnostics-drawer" data-slot="agent-diagnostics-drawer">
+                            <div class="aw-agent-diagnostics-header">
+                                <text style="font-size: 11px; font-weight: 600; color: var(--arc-text-secondary);">
+                                    @AppLangResources.Get(AppLangResourceKind.AgentGuiStderrToggle)
+                                </text>
+                                <div style="display: flex; flex-direction: row; align-items: center; gap: 4px;">
+                                    <CopyButton Text="@State.DiagnosticsText" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
+                                    <span class="aw-agent-banner-dismiss"
+                                          title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
+                                          @onclick="HandleToggleDiagnostics">
+                                        <Icon Document="@ArcIcons.X" Size="11.5px" />
+                                    </span>
+                                </div>
+                            </div>
+                            <div class="aw-agent-diagnostics-body" data-slot="agent-diagnostics-text">
+                                <text class="aw-agent-diagnostics-mono">@State.DiagnosticsText</text>
+                            </div>
+                        </div>
+                    </AwCollapsibleSection>
+                }
+            </div>
+        }
+
+        @if (State.ShowLoadingPlaceholder)
+        {
+            <div class="aw-agent-loading-placeholder" data-slot="agent-loading-placeholder">
+                <div class="aw-agent-loading-header">
+                    <ProgressRing Indeterminate="true" Size="20f" />
+                    <AgentIcon AgentId="@State.AgentId" AgentName="@State.AgentName" Size="20" />
+                    <text class="aw-agent-loading-name">@State.AgentName</text>
+                </div>
+                <text class="aw-agent-loading-status" data-slot="agent-loading-status">
+                    @EffectiveLoadingStatusText
+                </text>
+                <div class="aw-skeleton-bars" data-slot="agent-loading-skeleton">
+                    <div class="aw-skeleton-bar" style="width: 84%;"></div>
+                    <div class="aw-skeleton-bar delay-1" style="width: 66%;"></div>
+                    <div class="aw-skeleton-bar delay-2" style="width: 48%;"></div>
+                </div>
+            </div>
+        }
+        else if (State.IsEmpty)
         {
             <AwAgentConversationEmptyView State="@State" OnQuickPromptSelected="HandleQuickPromptSelected" />
         }
@@ -62,6 +191,8 @@
                              OnVoiceRecordingChanged="@OnVoiceRecordingChanged"
                              OnOpenSettings="@OnOpenSettings"
                              OnRefreshModels="@OnRefreshModels"
+                             OnEngineTabSelected="@OnEngineTabSelected"
+                             OnBackendSelected="@OnBackendSelected"
                              OnSwitchAgent="@OnSwitchAgent" />
     </div>
 
@@ -123,6 +254,12 @@
 
     public Action? OnRefreshModels { get; set; }
 
+    public Action<string>? OnEngineTabSelected { get; set; }
+
+    public Action<string, string>? OnBackendSelected { get; set; }
+
+    public Action? OnReconnect { get; set; }
+
     public Action<string, string?>? OnSwitchAgent { get; set; }
 
     public Action<string>? OnQuickPromptSelected { get; set; }
@@ -171,6 +308,24 @@
 
     private AwAgentGuiTabState? _subscribedState;
     private AwAttachmentChip? _previewImageChip;
+
+    private string EffectiveLoadingStatusText
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(State.LoadingStatusText))
+            {
+                return State.LoadingStatusText;
+            }
+
+            if (!string.IsNullOrWhiteSpace(State.StatusText))
+            {
+                return State.StatusText;
+            }
+
+            return AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting);
+        }
+    }
 
     public bool IsImageLightboxOpen => _previewImageChip is not null;
 
@@ -223,6 +378,9 @@
         OnOpenPlan = next.OnOpenPlan;
         OnOpenSettings = next.OnOpenSettings;
         OnRefreshModels = next.OnRefreshModels;
+        OnEngineTabSelected = next.OnEngineTabSelected;
+        OnBackendSelected = next.OnBackendSelected;
+        OnReconnect = next.OnReconnect;
         OnSwitchAgent = next.OnSwitchAgent;
         OnQuickPromptSelected = next.OnQuickPromptSelected;
         OnLinkClicked = next.OnLinkClicked;
@@ -291,6 +449,18 @@
     {
         State.Composer.InputText = prompt;
         OnQuickPromptSelected?.Invoke(prompt);
+        Invalidate();
+    }
+
+    private void HandleToggleDiagnostics(PointerEvent e)
+    {
+        State.ShowDiagnostics = !State.ShowDiagnostics;
+        Invalidate();
+    }
+
+    private void HandleDismissErrorBanner(PointerEvent e)
+    {
+        State.ErrorBanner = null;
         Invalidate();
     }
 

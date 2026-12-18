@@ -1,5 +1,6 @@
 @using System.Collections.Specialized
 @using System.ComponentModel
+@using System.Globalization
 @using ArcButton = global::AwA.Arc.Button
 @using Octopus.App.Localization
 
@@ -18,7 +19,9 @@
                  @onclick="HandleToggleExpanded">
                 @if (State.HasRunning)
                 {
-                    <span class="aw-activity-dot"></span>
+                    <span class="aw-activity-spinner" data-slot="activity-tray-spinner">
+                        <ProgressRing Indeterminate="true" Size="11f" />
+                    </span>
                 }
                 else if (State.HasFailed)
                 {
@@ -36,6 +39,13 @@
                 <text style="font-size: var(--arc-type-xs); font-weight: 600; white-space: nowrap; flex-shrink: 0;" data-slot="activity-tray-title">
                     @State.Title
                 </text>
+
+                @if (State.HasWorkflowTasks)
+                {
+                    <span class="aw-activity-ratio-badge" data-slot="activity-tray-progress-badge">
+                        <text>@State.WorkflowProgressBadgeText</text>
+                    </span>
+                }
 
                 @if (!string.IsNullOrEmpty(State.SummaryText))
                 {
@@ -68,6 +78,15 @@
                     </span>
                 </div>
             </div>
+
+            @if (State.HasWorkflowTasks)
+            {
+                <div class="aw-activity-progress-track" data-slot="activity-tray-progress-bar">
+                    <div class="@(State.HasFailed ? "aw-activity-progress-fill failed" : "aw-activity-progress-fill")"
+                         data-slot="activity-tray-progress-fill"
+                         style="@($"width: {WorkflowProgressPercentStyle};")"></div>
+                </div>
+            }
         </div>
 
         <!-- Expanded unified list (smoothly glides open/closed and stays bounded above Composer) -->
@@ -224,6 +243,9 @@
     public Action<string>? OnCopyDetail { get; set; }
 
     public Action<string>? OnFocusTaskOwner { get; set; }
+
+    private string WorkflowProgressPercentStyle =>
+        (State.WorkflowProgressFraction * 100.0).ToString("0.#", CultureInfo.InvariantCulture) + "%";
 
     private string TrayClass
     {

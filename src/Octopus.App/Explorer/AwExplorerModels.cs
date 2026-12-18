@@ -108,7 +108,24 @@ public sealed partial class AwGitRepositoryGroup : ObservableObject
     public partial string CommitMessage { get; set; } = string.Empty;
 
     [ObservableProperty]
-    public partial string? LastStatusMessage { get; set; }
+    public partial bool IsBusy { get; set; }
+
+    [ObservableProperty]
+    public partial string? BusyAction { get; set; }
+
+    [ObservableProperty]
+    public partial string? StatusMessage { get; set; }
+
+    [ObservableProperty]
+    public partial bool StatusIsError { get; set; }
+
+    public string? LastStatusMessage
+    {
+        get => StatusMessage;
+        set => StatusMessage = value;
+    }
+
+    partial void OnStatusMessageChanged(string? value) => OnPropertyChanged(nameof(LastStatusMessage));
 
     public ObservableCollection<GitChange> StagedChanges { get; } = [];
 
@@ -199,7 +216,8 @@ public sealed partial class AwGitRepositoryGroup : ObservableObject
         StagedChanges.Clear();
         CommitMessage = string.Empty;
         Ahead++;
-        LastStatusMessage = $"Committed {commit.ShortHash}";
+        StatusIsError = false;
+        StatusMessage = $"Committed {commit.ShortHash}";
         OnPropertyChanged(nameof(TotalChangeCount));
         return commit;
     }
@@ -604,6 +622,15 @@ public sealed partial class AwExplorerPanelState : ObservableObject
 
     [ObservableProperty]
     public partial bool SearchUseRegex { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsSearching { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsLoadingFiles { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsLoadingGit { get; set; }
 
     [ObservableProperty]
     public partial bool ShowTunnelsTab { get; set; }

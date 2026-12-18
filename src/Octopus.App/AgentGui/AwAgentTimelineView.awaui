@@ -20,7 +20,7 @@
                        Style="@("flex: 1; width: 100%; height: 100%; padding: 12px 18px 24px 18px;")" />
     </div>
 
-    @if (ShowJumpToBottom)
+    @if (ShowJumpToBottom || _isScrolledUp)
     {
         <div class="aw-jump-bottom" data-slot="agent-timeline-jump-bottom">
             <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="HandleJumpToBottom">
@@ -62,25 +62,44 @@
 
     private readonly global::AwAUI.UI.ScrollController _scrollController = new();
     private AwAgentGuiTabState? _subscribedState;
+    private AwTimelineMessageItem? _subscribedStreamingMessage;
     private bool _hasScrolledInitialHistory;
+    private bool _pinnedToBottom = true;
+    private bool _isScrolledUp;
+    private bool _programmaticScrollInProgress;
+    private bool _scrollScheduled;
 
     public void ScrollToBottom()
     {
-        _scrollController.ScrollTo(0, float.MaxValue);
+        _pinnedToBottom = true;
+        var hadScrolledUp = _isScrolledUp;
+        _isScrolledUp = false;
+        _programmaticScrollInProgress = true;
+        _ = _scrollController.ScrollTo(0, float.MaxValue);
+        if (hadScrolledUp)
+        {
+            Invalidate();
+        }
     }
 
     protected override void OnMount()
     {
         AwAgentGuiStyles.EnsureRegistered();
+        _scrollController.Scrolled += HandleScrolled;
+        _scrollController.ScrollEnd += HandleScrollEnd;
         SyncStateSubscription();
+        SyncStreamingMessageSubscription();
         if (State.Messages.Count > 0)
         {
-            ScheduleInitialScrollToBottom();
+            ScheduleAutoFollowScrollToBottom();
         }
     }
 
     protected override void OnUnmount()
     {
+        _scrollController.Scrolled -= HandleScrolled;
+        _scrollController.ScrollEnd -= HandleScrollEnd;
+        UnsubscribeStreamingMessage();
         UnsubscribeState();
     }
 
@@ -104,12 +123,15 @@
         if (IsMounted)
         {
             SyncStateSubscription();
+            SyncStreamingMessageSubscription();
             if (stateChanged)
             {
                 _hasScrolledInitialHistory = false;
+                _pinnedToBottom = true;
+                _isScrolledUp = false;
                 if (State.Messages.Count > 0)
                 {
-                    ScheduleInitialScrollToBottom();
+                    ScheduleAutoFollowScrollToBottom();
                 }
             }
         }
@@ -140,6 +162,35 @@
         _subscribedState = null;
     }
 
+    private void SyncStreamingMessageSubscription()
+    {
+        var latest = State.Messages.Count > 0 ? State.Messages[^1] : null;
+        if (ReferenceEquals(_subscribedStreamingMessage, latest))
+        {
+            return;
+        }
+
+        UnsubscribeStreamingMessage();
+        if (latest is not null)
+        {
+            _subscribedStreamingMessage = latest;
+            _subscribedStreamingMessage.PropertyChanged += HandleStreamingMessageChanged;
+            _subscribedStreamingMessage.ToolCalls.CollectionChanged += HandleStreamingCollectionChanged;
+        }
+    }
+
+    private void UnsubscribeStreamingMessage()
+    {
+        if (_subscribedStreamingMessage is null)
+        {
+            return;
+        }
+
+        _subscribedStreamingMessage.PropertyChanged -= HandleStreamingMessageChanged;
+        _subscribedStreamingMessage.ToolCalls.CollectionChanged -= HandleStreamingCollectionChanged;
+        _subscribedStreamingMessage = null;
+    }
+
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
     {
         Invalidate();
@@ -147,26 +198,100 @@
 
     private void HandleMessagesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        SyncStreamingMessageSubscription();
         Invalidate();
-        if (!_hasScrolledInitialHistory && State.Messages.Count > 0)
+        if ((!_hasScrolledInitialHistory || _pinnedToBottom) && State.Messages.Count > 0)
         {
-            ScheduleInitialScrollToBottom();
+            ScheduleAutoFollowScrollToBottom();
         }
     }
 
-    private void ScheduleInitialScrollToBottom()
+    private void HandleStreamingMessageChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!_pinnedToBottom)
+        {
+            return;
+        }
+
+        if (e.PropertyName is nameof(AwTimelineMessageItem.MarkdownText)
+            or nameof(AwTimelineMessageItem.ThinkingText)
+            or nameof(AwTimelineMessageItem.LiveStatusText)
+            or nameof(AwTimelineMessageItem.IsStreaming)
+            or nameof(AwTimelineMessageItem.CompactionNotice)
+            or nameof(AwTimelineMessageItem.SessionNotice))
+        {
+            ScheduleAutoFollowScrollToBottom();
+        }
+    }
+
+    private void HandleStreamingCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_pinnedToBottom)
+        {
+            ScheduleAutoFollowScrollToBottom();
+        }
+    }
+
+    private void HandleScrolled(global::AwAUI.UI.ScrollEvent e)
+    {
+        var maxY = _scrollController.MaxOffset.Y;
+        var atBottom = maxY <= 1.0 || (maxY - e.Offset.Y) <= 48.0;
+        if (_programmaticScrollInProgress)
+        {
+            if (atBottom)
+            {
+                _programmaticScrollInProgress = false;
+            }
+            else if (e.Delta.Y >= -4.0)
+            {
+                return;
+            }
+            else
+            {
+                _programmaticScrollInProgress = false;
+            }
+        }
+
+        _pinnedToBottom = atBottom;
+        var nextScrolledUp = !atBottom && maxY > 48.0;
+        if (nextScrolledUp != _isScrolledUp)
+        {
+            _isScrolledUp = nextScrolledUp;
+            Invalidate();
+        }
+    }
+
+    private void HandleScrollEnd()
+    {
+        _programmaticScrollInProgress = false;
+        var maxY = _scrollController.MaxOffset.Y;
+        var atBottom = maxY <= 1.0 || (maxY - _scrollController.OffsetY) <= 48.0;
+        _pinnedToBottom = atBottom;
+        var nextScrolledUp = !atBottom && maxY > 48.0;
+        if (nextScrolledUp != _isScrolledUp)
+        {
+            _isScrolledUp = nextScrolledUp;
+            Invalidate();
+        }
+    }
+
+    private void ScheduleAutoFollowScrollToBottom()
     {
         _hasScrolledInitialHistory = true;
-        if (Root is { } root)
+        if (_scrollScheduled || Root is not { } root)
         {
-            root.RequestAfterLayout(() =>
-            {
-                if (IsMounted && State.Messages.Count > 0)
-                {
-                    ScrollToBottom();
-                }
-            });
+            return;
         }
+
+        _scrollScheduled = true;
+        root.RequestAfterLayout(() =>
+        {
+            _scrollScheduled = false;
+            if (IsMounted && _pinnedToBottom && State.Messages.Count > 0)
+            {
+                ScrollToBottom();
+            }
+        });
     }
 
     private void HandleJumpToBottom(global::AwAUI.UI.PointerEvent e)

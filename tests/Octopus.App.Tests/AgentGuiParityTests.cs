@@ -890,6 +890,236 @@ public sealed class AgentGuiParityTests
         Assert.True(shortBubbleRect.Width < 160f, $"Expected short '继续' bubble to remain compact, got width {shortBubbleRect.Width}px.");
     }
 
+    [Fact]
+    public void EnginePicker_switches_engine_tabs_renders_backends_loading_row_and_updates_effort_header()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var pickerState = new AwEnginePickerState
+        {
+            SelectedEngineId = "devin",
+            SelectedModelId = "swe-2.1",
+            SelectedBackendRef = "official",
+        };
+        pickerState.Engines.Add(new AwEngineTabItem("devin", "Devin", "devin", IsRunning: true));
+        pickerState.Engines.Add(new AwEngineTabItem("claude", "Claude Code", "claude"));
+        pickerState.Models.Add(new AwEngineModelItem("swe-2.1", "devin", "SWE-2.1", IsSelected: true));
+
+        string? selectedEngineTab = null;
+        string? selectedBackendEngine = null;
+        string? selectedBackendRef = null;
+
+        var view = new AwEnginePickerView
+        {
+            State = pickerState,
+            OnEngineTabSelected = id =>
+            {
+                selectedEngineTab = id;
+                pickerState.IsLoadingModels = true;
+            },
+            OnBackendSelected = (eng, backend) =>
+            {
+                selectedBackendEngine = eng;
+                selectedBackendRef = backend;
+            },
+        };
+
+        using var mounted = session.MountNode(view, new Size(440, 560));
+        var root = mounted.Root.RootElement;
+
+        // Initially < 2 backends -> backend strip hidden, effort header shows Devin's SWE-2.1
+        Assert.Null(FindByAttr(root, "data-slot", "engine-picker-backends"));
+        Assert.Equal("SWE-2.1", ExtractText(FindByAttr(root, "data-slot", "engine-picker-effort-label")));
+
+        // Click Claude tab -> invokes OnEngineTabSelected, shows loading spinner instead of "no models",
+        // and EffortHeaderLabel does NOT leak Devin's SWE-2.1
+        var claudeTab = FindByAttr(root, "data-engine-id", "claude");
+        Assert.NotNull(claudeTab);
+        ClickElement(mounted, claudeTab!);
+        session.PumpFrames(2);
+
+        Assert.Equal("claude", selectedEngineTab);
+        Assert.NotNull(FindByAttr(root, "data-slot", "engine-picker-loading"));
+        Assert.Null(FindByAttr(root, "data-slot", "engine-picker-empty"));
+        Assert.DoesNotContain("SWE-2.1", ExtractText(FindByAttr(root, "data-slot", "engine-picker-effort-label")), StringComparison.Ordinal);
+
+        // Runtime finishes loading Claude models + >= 2 backends + preview effort label
+        pickerState.IsLoadingModels = false;
+        pickerState.Backends.Add(new AwEngineBackendOption("acct-1", "Personal", "Pro", IsAccount: true));
+        pickerState.Backends.Add(new AwEngineBackendOption("prov-2", "OpenRouter", "API"));
+        pickerState.SelectedBackendRef = "acct-1";
+        pickerState.Models.Add(new AwEngineModelItem("claude-opus-4-6", "claude", "Claude Opus 4.6"));
+        pickerState.PreviewEffortModelLabel = "Claude Opus 4.6";
+        session.PumpFrames(2);
+
+        Assert.Null(FindByAttr(root, "data-slot", "engine-picker-loading"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "engine-picker-backends"));
+        var backendPills = FindAllByAttr(root, "data-slot", "engine-picker-backend-pill");
+        Assert.Equal(2, backendPills.Count);
+        Assert.Equal("true", backendPills[0].GetAttribute("data-selected"));
+        Assert.Equal("Claude Opus 4.6", ExtractText(FindByAttr(root, "data-slot", "engine-picker-effort-label")));
+
+        // Clicking second backend pill updates SelectedBackendRef and fires OnBackendSelected
+        ClickElement(mounted, backendPills[1]);
+        session.PumpFrames(2);
+        Assert.Equal("claude", selectedBackendEngine);
+        Assert.Equal("prov-2", selectedBackendRef);
+        Assert.Equal("prov-2", pickerState.SelectedBackendRef);
+    }
+
+    [Fact]
+    public void AgentGuiTabView_renders_loading_placeholder_error_banner_and_collapsible_diagnostics()
+    {
+        using var session = AwTestApp.Fresh();
+        ArcThemeManager.Apply(b => b.Motion(ArcMotionLevel.Reduced));
+        try
+        {
+            var tabState = new AwAgentGuiTabState
+            {
+                AgentId = "claude",
+                AgentName = "Claude Code",
+                IsLoadingHistory = true,
+                LoadingStatusText = "Reading sessions…",
+            };
+
+            var view = new AwAgentGuiTabView
+            {
+                State = tabState,
+                OnReconnect = static () => { },
+                OnContinueInTerminal = static () => { },
+            };
+
+            using var mounted = session.MountNode(view, new Size(960, 680));
+            session.PumpFrames(2);
+            var root = mounted.Root.RootElement;
+
+            // Empty + IsLoadingHistory renders loading placeholder instead of empty view
+            Assert.True(tabState.ShowLoadingPlaceholder);
+            Assert.NotNull(FindByAttr(root, "data-slot", "agent-loading-placeholder"));
+            Assert.Null(FindByAttr(root, "data-slot", "agent-conversation-empty"));
+
+            // Finish loading -> flips back to empty view
+            tabState.IsLoadingHistory = false;
+            session.PumpFrames(2);
+            Assert.Null(FindByAttr(root, "data-slot", "agent-loading-placeholder"));
+            Assert.NotNull(FindByAttr(root, "data-slot", "agent-conversation-empty"));
+
+            // Error banner + diagnostics drawer
+            tabState.ErrorBanner = "ACP process exited unexpectedly";
+            tabState.AppendDiagnosticLine("[stderr] ECONNREFUSED 127.0.0.1");
+            session.PumpFrames(2);
+
+            Assert.NotNull(FindByAttr(root, "data-slot", "agent-error-banner"));
+            Assert.Contains("ACP process exited unexpectedly", ExtractText(FindByAttr(root, "data-slot", "agent-error-banner-text")), StringComparison.Ordinal);
+            Assert.NotNull(FindByAttr(root, "data-slot", "agent-error-diagnostics-toggle"));
+            Assert.Null(FindByAttr(root, "data-slot", "agent-diagnostics-drawer"));
+
+            tabState.ShowDiagnostics = true;
+            session.PumpFrames(2);
+            Assert.NotNull(FindByAttr(root, "data-slot", "agent-diagnostics-drawer"));
+            Assert.Contains("ECONNREFUSED", ExtractText(FindByAttr(root, "data-slot", "agent-diagnostics-text")), StringComparison.Ordinal);
+
+            // Cap diagnostics at 16 KB
+            tabState.AppendDiagnosticLine(new string('x', AwAgentGuiTabState.MaxDiagnosticsChars + 512));
+            Assert.True(tabState.DiagnosticsText.Length <= AwAgentGuiTabState.MaxDiagnosticsChars);
+        }
+        finally
+        {
+            ArcThemeManager.Apply(b => b.Motion(ArcMotionLevel.Full));
+        }
+    }
+
+    [Fact]
+    public void Composer_renders_loading_ring_and_hover_stop_icon_when_turn_active()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwComposerState
+        {
+            AgentId = "claude",
+            AgentName = "Claude Code",
+            IsTurnActive = false,
+        };
+
+        var view = new AwAgentComposerView { State = state };
+        using var mounted = session.MountNode(view, new Size(880, 220));
+        var root = mounted.Root.RootElement;
+
+        var sendBtn = FindByAttr(root, "data-slot", "composer-send-btn");
+        Assert.NotNull(sendBtn);
+        Assert.Equal("false", sendBtn!.GetAttribute("data-loading"));
+        Assert.Null(FindByAttr(root, "data-slot", "composer-send-loading-ring"));
+        Assert.Null(FindByAttr(root, "data-slot", "composer-send-stop-icon"));
+
+        state.IsTurnActive = true;
+        session.PumpFrames(2);
+
+        sendBtn = FindByAttr(root, "data-slot", "composer-send-btn");
+        Assert.NotNull(sendBtn);
+        Assert.Equal("true", sendBtn!.GetAttribute("data-loading"));
+        Assert.Contains("loading", sendBtn.Classes);
+        Assert.Contains("can-stop", sendBtn.Classes);
+        Assert.NotNull(FindByAttr(root, "data-slot", "composer-send-loading-ring"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "composer-send-stop-icon"));
+    }
+
+    [Fact]
+    public void ActivityTray_renders_header_spinner_ratio_badge_and_hairline_progress_bar_for_workflow_tasks()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwActivityTrayState();
+        state.WorkflowTasks.Add(new AwWorkflowTaskItem("t1", "#1", "Inspect models", "completed"));
+        state.WorkflowTasks.Add(new AwWorkflowTaskItem("t2", "#2", "Patch views", "in_progress"));
+        state.WorkflowTasks.Add(new AwWorkflowTaskItem("t3", "#3", "Run tests", "pending"));
+        state.NotifyDerivedChanged();
+
+        var view = new AwActivityTrayView { State = state };
+        using var mounted = session.MountNode(view, new Size(760, 120));
+        session.PumpFrames(2);
+        var root = mounted.Root.RootElement;
+
+        Assert.NotNull(FindByAttr(root, "data-slot", "activity-tray-spinner"));
+        var ratioBadge = FindByAttr(root, "data-slot", "activity-tray-progress-badge");
+        Assert.NotNull(ratioBadge);
+        Assert.Equal("1/3", ExtractText(ratioBadge));
+
+        var progressBar = FindByAttr(root, "data-slot", "activity-tray-progress-bar");
+        var progressFill = FindByAttr(root, "data-slot", "activity-tray-progress-fill");
+        Assert.NotNull(progressBar);
+        Assert.NotNull(progressFill);
+        Assert.Contains("33.3%", progressFill!.InlineStyle ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    private static string ExtractText(Element? element)
+    {
+        if (element is null)
+        {
+            return string.Empty;
+        }
+
+        var parts = new List<string>();
+        CollectText(element, parts);
+        return string.Concat(parts).Trim();
+
+        static void CollectText(Element node, List<string> list)
+        {
+            if (node is TextElement text && !string.IsNullOrEmpty(text.Content))
+            {
+                list.Add(text.Content);
+            }
+            else if (node.Children.Count == 0 && !string.IsNullOrEmpty(node.TextContent))
+            {
+                list.Add(node.TextContent);
+            }
+
+            foreach (var child in node.Children)
+            {
+                CollectText(child, list);
+            }
+        }
+    }
+
     private static T? FindFirstElementOfType<T>(Element root) where T : Element
     {
         if (root is T match)

@@ -4,11 +4,12 @@
 @using Octopus.App.Services
 @using Octopus.App.Shell
 @using Octopus.Core.Agents
+@using Octopus.Core.Mcp
 @using Octopus.Core.Settings
 @using Octopus.Storage
 
 <div class="octopus-launcher-popover" data-slot="launcher-menu-view">
-    <div class="octopus-launcher-first" style="width: 248px; min-width: 248px;" data-slot="launcher-first-level">
+    <div class="octopus-launcher-first" data-slot="launcher-first-level">
         @if (!string.IsNullOrWhiteSpace(WorkspaceScopeText))
         {
             <div class="octopus-launcher-scope-banner">
@@ -44,6 +45,44 @@
         </div>
 
         <div class="octopus-menu-divider"></div>
+
+        @if (PinnedPresets is { Count: > 0 } presets)
+        {
+            <text class="octopus-launcher-section-heading">@AppLangResources.Get(AppLangResourceKind.ProvidersPinnedHeading)</text>
+            @foreach (var preset in presets)
+            {
+                var capturedPreset = preset;
+                <div @key="@($"preset:{capturedPreset.Id}")"
+                     class="octopus-launcher-row"
+                     style="height: auto; min-height: var(--octopus-launcher-row-height, 26px); padding: 3px 4px 3px 8px; gap: 6px;"
+                     data-slot="launcher-pinned-preset"
+                     data-preset-id="@capturedPreset.Id"
+                     @onpointerenter="CollapseSubPanel"
+                     @onclick="@(() => HandleLaunchPinnedPreset(capturedPreset))">
+                    <AgentIcon AgentId="@capturedPreset.AgentId" AgentName="@capturedPreset.AgentName" Size="15" />
+                    <div style="display: flex; flex-direction: column; flex: 1; min-width: 0;">
+                        <text class="octopus-launcher-row-label">@capturedPreset.Title</text>
+                        @if (!string.IsNullOrWhiteSpace(capturedPreset.Subtitle))
+                        {
+                            <text style="font-size: 10px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@capturedPreset.Subtitle</text>
+                        }
+                    </div>
+                    @if (OnUnpinPreset is not null)
+                    {
+                        <div class="octopus-launcher-chevron"
+                             data-action="launcher-unpin-preset"
+                             data-preset-id="@capturedPreset.Id"
+                             aria-label="@AppLangResources.Get(AppLangResourceKind.AccountRemove)"
+                             @onpointerdown="@(e => e.StopPropagation())"
+                             @onclick="@(e => { e.StopPropagation(); OnUnpinPreset?.Invoke(capturedPreset.Id); })">
+                            <Icon Document="@ArcIcons.X" Size="11px" />
+                        </div>
+                    }
+                </div>
+            }
+            <div class="octopus-menu-divider"></div>
+            <text class="octopus-launcher-section-heading">@AppLangResources.Get(AppLangResourceKind.SettingsNavAgents)</text>
+        }
 
         @if (EffectiveAgents.Count == 0)
         {
@@ -118,11 +157,12 @@
         @if (CanCreateBranchWorkspace)
         {
             <div class="octopus-launcher-row"
+                 style="color: var(--arc-accent-strong);"
                  data-action="launcher-new-branch"
                  @onpointerenter="CollapseSubPanel"
                  @onclick="@(() => OnNewBranchWorkspace?.Invoke())">
                 <Icon Document="@ArcIcons.GitBranch" Size="14px" />
-                <text class="octopus-launcher-row-label">@AppLangResources.Get(AppLangResourceKind.WorkspaceNewBranchMenu)</text>
+                <text class="octopus-launcher-row-label" style="color: var(--arc-accent-strong);">@AppLangResources.Get(AppLangResourceKind.WorkspaceNewBranchMenu)</text>
             </div>
         }
 
@@ -153,16 +193,22 @@
 
     @if (ExpandedAgent is { } activeSubAgent)
     {
-        <div class="octopus-launcher-sub" style="width: 348px; max-height: 520px;" data-slot="launcher-sub-panel">
+        <div class="octopus-launcher-sub" data-slot="launcher-sub-panel">
             <AwAgentLaunchPanel @key="@activeSubAgent.Id"
                                 SelectedAgentId="@activeSubAgent.Id"
                                 SelectedAgentName="@activeSubAgent.Name"
+                                IsSandboxActive="@IsSandboxActive"
+                                SandboxNotice="@SandboxNotice"
                                 Embedded="true"
                                 AgentCatalog="@AgentCatalog"
                                 AccountStore="@AccountStore"
                                 ProviderStore="@ProviderStore"
                                 SettingsStore="@SettingsStore"
                                 ProjectService="@ProjectService"
+                                AvailableMcpServers="@AvailableMcpServers"
+                                OnOpenProviderSettings="@OnOpenProviderSettings"
+                                OnOpenMcpSettings="@OnOpenMcpSettings"
+                                OnPinPreset="@OnPinPreset"
                                 OnLaunchSpecRequested="@HandleSubPanelLaunchSpec" />
         </div>
     }
@@ -170,6 +216,8 @@
 
 @code {
     public IReadOnlyList<AwLauncherAgentItem>? Agents { get; set; }
+
+    public IReadOnlyList<AwLauncherPinnedPresetItem>? PinnedPresets { get; set; }
 
     public IReadOnlyList<AwLauncherPluginViewItem>? PluginViews { get; set; }
 
@@ -182,6 +230,12 @@
     public ISettingsStore? SettingsStore { get; set; }
 
     public IProjectService? ProjectService { get; set; }
+
+    public IReadOnlyList<McpServerRecord>? AvailableMcpServers { get; set; }
+
+    public bool IsSandboxActive { get; set; }
+
+    public string? SandboxNotice { get; set; }
 
     public string? WorkspaceScopeText { get; set; }
 
@@ -201,6 +255,12 @@
 
     public Action<AwAgentLaunchSpec>? OnLaunchAgentSpec { get; set; }
 
+    public Action<AwLauncherPinnedPresetItem>? OnLaunchPinnedPreset { get; set; }
+
+    public Action<string>? OnUnpinPreset { get; set; }
+
+    public Action<PinnedLaunchPreset>? OnPinPreset { get; set; }
+
     public Action<string, string>? OnOpenPluginView { get; set; }
 
     public Action? OnNewBranchWorkspace { get; set; }
@@ -209,21 +269,18 @@
 
     public Action? OnOpenProviderSettings { get; set; }
 
+    public Action? OnOpenMcpSettings { get; set; }
+
     public Action? OnOpenAgentSettings { get; set; }
+
+    public Action<bool>? OnExpandedChanged { get; set; }
 
     [State]
     private string _expandedAgentId = "";
 
     public string CurrentExpandedAgentId => ExpandedAgentId;
 
-    public void ExpandAgentById(string? agentId)
-    {
-        var normalized = string.IsNullOrWhiteSpace(agentId) ? "" : agentId.Trim();
-        if (!string.Equals(ExpandedAgentId, normalized, StringComparison.Ordinal))
-        {
-            ExpandedAgentId = normalized;
-        }
-    }
+    public void ExpandAgentById(string? agentId) => SetExpandedAgentId(agentId ?? "");
 
     private static readonly IReadOnlyList<AwLauncherAgentItem> FallbackAgents =
     [
@@ -250,27 +307,56 @@
         AwSettingsStyles.EnsureRegistered();
     }
 
-    private void ExpandAgent(AwLauncherAgentItem agent)
+    private void SetExpandedAgentId(string nextId)
     {
-        if (!string.Equals(ExpandedAgentId, agent.Id, StringComparison.Ordinal))
+        var normalized = string.IsNullOrWhiteSpace(nextId) ? "" : nextId.Trim();
+        if (string.Equals(ExpandedAgentId, normalized, StringComparison.Ordinal))
         {
-            ExpandedAgentId = agent.Id;
+            return;
+        }
+
+        var wasExpanded = !string.IsNullOrEmpty(ExpandedAgentId);
+        ExpandedAgentId = normalized;
+        var isExpanded = !string.IsNullOrEmpty(normalized);
+        if (wasExpanded != isExpanded)
+        {
+            OnExpandedChanged?.Invoke(isExpanded);
         }
     }
 
-    private void ToggleExpandAgent(AwLauncherAgentItem agent)
-    {
-        ExpandedAgentId = string.Equals(ExpandedAgentId, agent.Id, StringComparison.Ordinal)
-            ? ""
-            : agent.Id;
-    }
+    private void ExpandAgent(AwLauncherAgentItem agent) => SetExpandedAgentId(agent.Id);
 
-    private void CollapseSubPanel()
+    private void ToggleExpandAgent(AwLauncherAgentItem agent) =>
+        SetExpandedAgentId(string.Equals(ExpandedAgentId, agent.Id, StringComparison.Ordinal) ? "" : agent.Id);
+
+    private void CollapseSubPanel() => SetExpandedAgentId("");
+
+    private void HandleLaunchPinnedPreset(AwLauncherPinnedPresetItem preset)
     {
-        if (!string.IsNullOrEmpty(ExpandedAgentId))
+        if (OnLaunchPinnedPreset is not null)
         {
-            ExpandedAgentId = "";
+            OnLaunchPinnedPreset(preset);
+            return;
         }
+
+        string? accountId = null;
+        if (!string.IsNullOrWhiteSpace(preset.BackendRef)
+            && AgentBackendRefs.TryParseAccount(preset.BackendRef, out var parsedAcc))
+        {
+            accountId = parsedAcc;
+        }
+
+        HandleSubPanelLaunchSpec(new AwAgentLaunchSpec(
+            ProjectId: ProjectService?.Current?.Id ?? "default-project",
+            AgentId: preset.AgentId,
+            ModelId: preset.ModelId,
+            Effort: preset.Effort,
+            Fast: null,
+            Permission: null,
+            BackendRef: string.IsNullOrWhiteSpace(preset.BackendRef) ? null : preset.BackendRef,
+            AccountId: accountId,
+            Prompt: null,
+            Surface: AgentSurface.Gui));
     }
 
     private void HandleSubPanelLaunchSpec(AwAgentLaunchSpec spec)

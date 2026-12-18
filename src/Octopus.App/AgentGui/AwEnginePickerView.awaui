@@ -64,11 +64,49 @@
         </span>
     </div>
 
+    <!-- Section 2b: Compact horizontal backend selector strip when >= 2 accounts / providers exist -->
+    @if (!State.IsFavoritesMode && State.Backends.Count >= 2)
+    {
+        <div class="aw-engine-backends-bar" data-slot="engine-picker-backends">
+            @foreach (var backend in State.Backends)
+            {
+                var capturedBackend = backend;
+                var isBackendSel = string.Equals(capturedBackend.BackendRef, State.SelectedBackendRef, StringComparison.Ordinal);
+                var backendIcon = capturedBackend.IsAccount
+                    ? ArcIcons.User
+                    : (capturedBackend.IsTunnel ? ArcIcons.Cloud : ArcIcons.Server);
+                <div @key="@capturedBackend.BackendRef"
+                     class="@(isBackendSel ? "aw-engine-backend-pill selected" : "aw-engine-backend-pill")"
+                     data-slot="engine-picker-backend-pill"
+                     data-backend-ref="@capturedBackend.BackendRef"
+                     data-selected="@(isBackendSel ? "true" : "false")"
+                     title="@capturedBackend.Label"
+                     @onclick="@(_ => HandleSelectBackend(capturedBackend.BackendRef))">
+                    <Icon Document="@backendIcon" Size="11.5px" />
+                    <text class="aw-engine-backend-label">@capturedBackend.Label</text>
+                    @if (!string.IsNullOrWhiteSpace(capturedBackend.Meta))
+                    {
+                        <text class="aw-engine-backend-meta">@capturedBackend.Meta</text>
+                    }
+                </div>
+            }
+        </div>
+    }
+
     <!-- Section 3: Model list with hover-revealed inline effort bars, pin star, checkmark & keyboard highlight -->
     @{
         var models = FilteredModels;
     }
-    @if (models.Count == 0)
+    @if (State.IsLoadingModels && models.Count == 0)
+    {
+        <div class="aw-engine-loading-row" data-slot="engine-picker-loading">
+            <ProgressRing Indeterminate="true" Size="13f" />
+            <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">
+                @AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting)
+            </text>
+        </div>
+    }
+    else if (models.Count == 0)
     {
         <div style="padding: 18px 14px; display: flex; flex-direction: column; align-items: center; gap: 6px;" data-slot="engine-picker-empty">
             <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">
@@ -186,7 +224,8 @@
                 <span style="display: inline-flex; opacity: 0.85;">
                     <ModelIconView IconKey="@EffortHeaderIconKey" Size="15" />
                 </span>
-                <text style="font-size: 12.5px; font-weight: 500; color: var(--arc-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                <text style="font-size: 12.5px; font-weight: 500; color: var(--arc-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;"
+                      data-slot="engine-picker-effort-label">
                     @EffortHeaderLabel
                 </text>
             </div>
@@ -266,6 +305,10 @@
 
     public string SelectedPermissionId { get; set; } = "default";
 
+    public Action<string>? OnEngineTabSelected { get; set; }
+
+    public Action<string, string>? OnBackendSelected { get; set; }
+
     public Action<AwEngineModelItem>? OnModelSelected { get; set; }
 
     public Action<string>? OnCustomModelSelected { get; set; }
@@ -285,6 +328,7 @@
     [State]
     private bool _isPermissionsOpen;
 
+    private AwEnginePickerState? _subscribedState;
     private string? _hoveredInlineModelId;
     private int _hoveredInlineEffortIndex = -1;
 
@@ -337,8 +381,35 @@
     {
         get
         {
-            var sel = State.Models.FirstOrDefault(m => m.IsSelected || string.Equals(m.Id, State.SelectedModelId, StringComparison.Ordinal));
-            return sel?.Label ?? AppLangResources.Get(AppLangResourceKind.AgentGuiEffortLabel);
+            if (!string.IsNullOrWhiteSpace(State.PreviewEffortModelLabel))
+            {
+                return State.PreviewEffortModelLabel;
+            }
+
+            var engineModels = !string.IsNullOrWhiteSpace(State.SelectedEngineId)
+                ? State.Models.Where(m => string.Equals(m.EngineId, State.SelectedEngineId, StringComparison.OrdinalIgnoreCase)).ToList()
+                : State.Models.ToList();
+
+            var sel = engineModels.FirstOrDefault(m => m.IsSelected)
+                ?? engineModels.FirstOrDefault(m => string.Equals(m.Id, State.SelectedModelId, StringComparison.Ordinal))
+                ?? engineModels.FirstOrDefault();
+
+            if (sel is not null)
+            {
+                return sel.Label;
+            }
+
+            if (string.IsNullOrWhiteSpace(State.SelectedEngineId))
+            {
+                var fallback = State.Models.FirstOrDefault(m => m.IsSelected || string.Equals(m.Id, State.SelectedModelId, StringComparison.Ordinal));
+                if (fallback is not null)
+                {
+                    return fallback.Label;
+                }
+            }
+
+            var engineTab = State.Engines.FirstOrDefault(e => string.Equals(e.Id, State.SelectedEngineId, StringComparison.OrdinalIgnoreCase));
+            return engineTab?.Name ?? AppLangResources.Get(AppLangResourceKind.AgentGuiEffortLabel);
         }
     }
 
@@ -346,8 +417,27 @@
     {
         get
         {
-            var sel = State.Models.FirstOrDefault(m => m.IsSelected || string.Equals(m.Id, State.SelectedModelId, StringComparison.Ordinal));
-            return sel?.ModelIconKey ?? ModelIcons.KeyFor(State.SelectedModelId) ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(State.PreviewEffortModelIconKey))
+            {
+                return State.PreviewEffortModelIconKey;
+            }
+
+            var engineModels = !string.IsNullOrWhiteSpace(State.SelectedEngineId)
+                ? State.Models.Where(m => string.Equals(m.EngineId, State.SelectedEngineId, StringComparison.OrdinalIgnoreCase)).ToList()
+                : State.Models.ToList();
+
+            var sel = engineModels.FirstOrDefault(m => m.IsSelected)
+                ?? engineModels.FirstOrDefault(m => string.Equals(m.Id, State.SelectedModelId, StringComparison.Ordinal))
+                ?? engineModels.FirstOrDefault();
+
+            if (sel is not null)
+            {
+                return sel.ModelIconKey ?? ModelIcons.KeyFor(sel.Id) ?? string.Empty;
+            }
+
+            return !string.IsNullOrWhiteSpace(State.SelectedEngineId)
+                ? ModelIcons.KeyFor(State.SelectedEngineId) ?? string.Empty
+                : ModelIcons.KeyFor(State.SelectedModelId) ?? string.Empty;
         }
     }
 
@@ -391,18 +481,69 @@
     protected override void OnMount()
     {
         AwAgentGuiStyles.EnsureRegistered();
-        State.PropertyChanged += HandleStateChanged;
-        State.Engines.CollectionChanged += HandleCollectionChanged;
-        State.Models.CollectionChanged += HandleCollectionChanged;
-        State.EffortLabels.CollectionChanged += HandleCollectionChanged;
+        SyncStateSubscription();
     }
 
     protected override void OnUnmount()
     {
-        State.PropertyChanged -= HandleStateChanged;
-        State.Engines.CollectionChanged -= HandleCollectionChanged;
-        State.Models.CollectionChanged -= HandleCollectionChanged;
-        State.EffortLabels.CollectionChanged -= HandleCollectionChanged;
+        UnsubscribeState();
+    }
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwEnginePickerView)other;
+        State = next.State;
+        ShowEffortSlider = next.ShowEffortSlider;
+        ShowFastToggle = next.ShowFastToggle;
+        ShowThinkingToggle = next.ShowThinkingToggle;
+        ShowPermissionSelector = next.ShowPermissionSelector;
+        PermissionStops = next.PermissionStops;
+        SelectedPermissionId = next.SelectedPermissionId;
+        OnEngineTabSelected = next.OnEngineTabSelected;
+        OnBackendSelected = next.OnBackendSelected;
+        OnModelSelected = next.OnModelSelected;
+        OnCustomModelSelected = next.OnCustomModelSelected;
+        OnEffortChanged = next.OnEffortChanged;
+        OnFastModeChanged = next.OnFastModeChanged;
+        OnThinkingChanged = next.OnThinkingChanged;
+        OnPermissionSelected = next.OnPermissionSelected;
+        OnRefreshModels = next.OnRefreshModels;
+        OnAddProviderRequested = next.OnAddProviderRequested;
+        if (IsMounted)
+        {
+            SyncStateSubscription();
+        }
+    }
+
+    private void SyncStateSubscription()
+    {
+        if (ReferenceEquals(_subscribedState, State))
+        {
+            return;
+        }
+
+        UnsubscribeState();
+        _subscribedState = State;
+        _subscribedState.PropertyChanged += HandleStateChanged;
+        _subscribedState.Engines.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.Backends.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.Models.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.EffortLabels.CollectionChanged += HandleCollectionChanged;
+    }
+
+    private void UnsubscribeState()
+    {
+        if (_subscribedState is null)
+        {
+            return;
+        }
+
+        _subscribedState.PropertyChanged -= HandleStateChanged;
+        _subscribedState.Engines.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.Backends.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.Models.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.EffortLabels.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState = null;
     }
 
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
@@ -497,6 +638,14 @@
         State.SearchQuery = string.Empty;
         State.SelectedEngineId = engineId;
         State.HighlightedIndex = -1;
+        OnEngineTabSelected?.Invoke(engineId);
+        Invalidate();
+    }
+
+    private void HandleSelectBackend(string backendRef)
+    {
+        State.SelectedBackendRef = backendRef;
+        OnBackendSelected?.Invoke(State.SelectedEngineId, backendRef);
         Invalidate();
     }
 

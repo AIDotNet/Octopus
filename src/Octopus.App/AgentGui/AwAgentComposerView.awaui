@@ -146,6 +146,8 @@
                                                 ShowPermissionSelector="@State.ShowPermissionSelector"
                                                 PermissionStops="@State.PermissionStops"
                                                 SelectedPermissionId="@State.SelectedPermissionId"
+                                                OnEngineTabSelected="HandleEngineTabSelected"
+                                                OnBackendSelected="HandleBackendSelected"
                                                 OnModelSelected="HandleModelSelected"
                                                 OnCustomModelSelected="HandleCustomModelSelected"
                                                 OnEffortChanged="HandleEffortSelected"
@@ -336,16 +338,24 @@
 
                 <div class="@SendButtonClass"
                      data-slot="composer-send-btn"
+                     data-loading="@(State.IsTurnActive ? "true" : "false")"
                      title="@AppLangResources.Get(State.IsTurnActive ? AppLangResourceKind.AgentGuiStop : AppLangResourceKind.AgentGuiSend)"
                      @onclick="HandleSendOrStop">
-                    @if (State.IsTurnActive)
-                    {
-                        <Icon Document="@ArcIcons.Square" Size="11px" />
-                    }
-                    else
-                    {
-                        <Icon Document="@ArcIcons.ArrowUp" Size="13px" />
-                    }
+                    <div class="aw-send-btn-visual">
+                        @if (State.IsTurnActive)
+                        {
+                            <span class="aw-send-loading-ring" data-slot="composer-send-loading-ring">
+                                <ProgressRing Indeterminate="true" Size="13f" />
+                            </span>
+                            <span class="aw-send-stop-icon" data-slot="composer-send-stop-icon">
+                                <Icon Document="@ArcIcons.Square" Size="10px" />
+                            </span>
+                        }
+                        else
+                        {
+                            <Icon Document="@ArcIcons.ArrowUp" Size="13px" />
+                        }
+                    </div>
                 </div>
             </div>
         </div>
@@ -404,6 +414,10 @@
 
     public Action? OnRefreshModels { get; set; }
 
+    public Action<string>? OnEngineTabSelected { get; set; }
+
+    public Action<string, string>? OnBackendSelected { get; set; }
+
     public Action<string, string?>? OnSwitchAgent { get; set; }
 
     [State]
@@ -415,13 +429,17 @@
     [State]
     private bool _isCustomOptionsOpen;
 
+    private AwComposerState? _subscribedState;
+    private string _initialBackendRefOnOpen = string.Empty;
+    private bool _backendChangedDuringPicker;
+
     private string SendButtonClass
     {
         get
         {
             if (State.IsTurnActive)
             {
-                return "aw-composer-send-btn stopping";
+                return "aw-composer-send-btn active loading can-stop";
             }
 
             return State.CanSend ? "aw-composer-send-btn" : "aw-composer-send-btn disabled";
@@ -488,18 +506,69 @@
     protected override void OnMount()
     {
         AwAgentGuiStyles.EnsureRegistered();
-        State.PropertyChanged += HandleStateChanged;
-        State.Attachments.CollectionChanged += HandleCollectionChanged;
-        State.ModeChoices.CollectionChanged += HandleCollectionChanged;
-        State.CustomAgentChoices.CollectionChanged += HandleCollectionChanged;
+        SyncStateSubscription();
     }
 
     protected override void OnUnmount()
     {
-        State.PropertyChanged -= HandleStateChanged;
-        State.Attachments.CollectionChanged -= HandleCollectionChanged;
-        State.ModeChoices.CollectionChanged -= HandleCollectionChanged;
-        State.CustomAgentChoices.CollectionChanged -= HandleCollectionChanged;
+        UnsubscribeState();
+    }
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwAgentComposerView)other;
+        State = next.State;
+        EffectsState = next.EffectsState;
+        OnSend = next.OnSend;
+        OnStop = next.OnStop;
+        OnPickAttachment = next.OnPickAttachment;
+        OnOpenFanOutDispatch = next.OnOpenFanOutDispatch;
+        OnEditCustomAgent = next.OnEditCustomAgent;
+        OnCreateCustomAgent = next.OnCreateCustomAgent;
+        OnConfigureCustomAgents = next.OnConfigureCustomAgents;
+        OnVoiceRecordingChanged = next.OnVoiceRecordingChanged;
+        OnOpenSettings = next.OnOpenSettings;
+        OnRefreshModels = next.OnRefreshModels;
+        OnEngineTabSelected = next.OnEngineTabSelected;
+        OnBackendSelected = next.OnBackendSelected;
+        OnSwitchAgent = next.OnSwitchAgent;
+        if (IsMounted)
+        {
+            SyncStateSubscription();
+        }
+    }
+
+    private void SyncStateSubscription()
+    {
+        if (ReferenceEquals(_subscribedState, State))
+        {
+            return;
+        }
+
+        UnsubscribeState();
+        _subscribedState = State;
+        _subscribedState.PropertyChanged += HandleStateChanged;
+        _subscribedState.Attachments.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.ModeChoices.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.CustomAgentChoices.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.CustomConfigOptions.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.EffortLabels.CollectionChanged += HandleCollectionChanged;
+    }
+
+    private void UnsubscribeState()
+    {
+        if (_subscribedState is null)
+        {
+            return;
+        }
+
+        _subscribedState.PropertyChanged -= HandleStateChanged;
+        _subscribedState.Attachments.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.ModeChoices.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.CustomAgentChoices.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.CustomConfigOptions.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.EffortLabels.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState = null;
     }
 
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
@@ -577,10 +646,26 @@
     private void HandleEnginePickerOpenChanged(bool open)
     {
         IsEnginePickerOpen = open;
-        if (open && string.IsNullOrWhiteSpace(State.EnginePicker.SelectedEngineId) && !string.IsNullOrWhiteSpace(State.AgentId))
+        if (open)
         {
-            State.EnginePicker.SelectedEngineId = State.AgentId;
+            _initialBackendRefOnOpen = State.EnginePicker.SelectedBackendRef;
+            _backendChangedDuringPicker = false;
+            if (string.IsNullOrWhiteSpace(State.EnginePicker.SelectedEngineId) && !string.IsNullOrWhiteSpace(State.AgentId))
+            {
+                State.EnginePicker.SelectedEngineId = State.AgentId;
+            }
         }
+    }
+
+    private void HandleEngineTabSelected(string engineId)
+    {
+        OnEngineTabSelected?.Invoke(engineId);
+    }
+
+    private void HandleBackendSelected(string engineId, string backendRef)
+    {
+        _backendChangedDuringPicker = true;
+        OnBackendSelected?.Invoke(engineId, backendRef);
     }
 
     private void HandleCustomOptionsOpenChanged(bool open) => IsCustomOptionsOpen = open;
@@ -619,16 +704,23 @@
 
     private void HandleModelSelected(AwEngineModelItem model)
     {
-        var switchedEngine = !string.IsNullOrWhiteSpace(model.EngineId)
-            && !string.Equals(model.EngineId, State.AgentId, StringComparison.OrdinalIgnoreCase);
+        var targetEngineId = !string.IsNullOrWhiteSpace(model.EngineId)
+            ? model.EngineId
+            : State.EnginePicker.SelectedEngineId;
+        var switchedEngine = !string.IsNullOrWhiteSpace(targetEngineId)
+            && !string.Equals(targetEngineId, State.AgentId, StringComparison.OrdinalIgnoreCase);
+        var switchedBackend = _backendChangedDuringPicker
+            || !string.Equals(_initialBackendRefOnOpen, State.EnginePicker.SelectedBackendRef, StringComparison.Ordinal);
 
         State.SelectedModelId = model.Id;
         State.SelectedModelLabel = model.Label;
         State.SelectedModelIconKey = model.ModelIconKey ?? ModelIcons.KeyFor(model.Id) ?? string.Empty;
         IsEnginePickerOpen = false;
-        if (switchedEngine)
+        _backendChangedDuringPicker = false;
+        _initialBackendRefOnOpen = State.EnginePicker.SelectedBackendRef;
+        if ((switchedEngine || switchedBackend) && !string.IsNullOrWhiteSpace(targetEngineId))
         {
-            OnSwitchAgent?.Invoke(model.EngineId, model.Id);
+            OnSwitchAgent?.Invoke(targetEngineId, model.Id);
         }
 
         Invalidate();
@@ -639,12 +731,16 @@
         var targetEngineId = State.EnginePicker.SelectedEngineId;
         var switchedEngine = !string.IsNullOrWhiteSpace(targetEngineId)
             && !string.Equals(targetEngineId, State.AgentId, StringComparison.OrdinalIgnoreCase);
+        var switchedBackend = _backendChangedDuringPicker
+            || !string.Equals(_initialBackendRefOnOpen, State.EnginePicker.SelectedBackendRef, StringComparison.Ordinal);
 
         State.SelectedModelId = customId;
         State.SelectedModelLabel = customId;
         State.SelectedModelIconKey = ModelIcons.KeyFor(customId) ?? string.Empty;
         IsEnginePickerOpen = false;
-        if (switchedEngine)
+        _backendChangedDuringPicker = false;
+        _initialBackendRefOnOpen = State.EnginePicker.SelectedBackendRef;
+        if ((switchedEngine || switchedBackend) && !string.IsNullOrWhiteSpace(targetEngineId))
         {
             OnSwitchAgent?.Invoke(targetEngineId, customId);
         }

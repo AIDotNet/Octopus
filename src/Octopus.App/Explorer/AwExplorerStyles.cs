@@ -280,6 +280,16 @@ public static class AwExplorerStyles
             color: var(--arc-text-secondary);
         }
 
+        .octopus-explorer-icon-btn.busy {
+            cursor: default;
+            color: var(--arc-foreground);
+        }
+
+        .octopus-explorer-icon-btn.busy:hover {
+            background-color: transparent;
+            color: var(--arc-foreground);
+        }
+
         /* Name / Content segmented control directly below project title row */
         .octopus-explorer-search-stack {
             display: flex;
@@ -620,6 +630,83 @@ public static class AwExplorerStyles
             cursor: default;
         }
 
+        [data-slot="git-repositories-view"] button[data-slot="git-commit-btn"][data-busy-action="commit"]:disabled,
+        [data-slot="git-repositories-view"] [data-slot="git-commit-btn"][data-busy-action="commit"] {
+            background-color: var(--arc-accent-subtle);
+            border: 1px solid var(--arc-border-subtle);
+            color: var(--arc-foreground);
+            opacity: 1;
+            cursor: default;
+        }
+
+        .octopus-git-status-strip {
+            display: flex;
+            flex-direction: row;
+            align-items: flex-start;
+            gap: 6px;
+            padding: 5px 6px 5px 7px;
+            border-radius: var(--arc-radius-control, 6px);
+            border: 1px solid var(--arc-border-subtle);
+            background-color: var(--arc-surface);
+            font-size: 11px;
+            line-height: 1.35;
+            box-sizing: border-box;
+        }
+
+        .octopus-git-status-strip.success {
+            background-color: var(--octopus-success-tint-background, var(--arc-surface));
+            border-color: var(--arc-success);
+        }
+
+        .octopus-git-status-strip.error {
+            background-color: var(--octopus-danger-tint-background, var(--arc-surface));
+            border-color: var(--arc-danger);
+        }
+
+        .octopus-git-status-icon {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            flex-shrink: 0;
+            margin-top: 1px;
+        }
+
+        .octopus-git-status-strip.success .octopus-git-status-icon {
+            color: var(--arc-success);
+        }
+
+        .octopus-git-status-strip.error .octopus-git-status-icon {
+            color: var(--arc-danger);
+        }
+
+        .octopus-git-status-text {
+            flex: 1;
+            min-width: 0;
+            color: var(--arc-foreground);
+            white-space: normal;
+            word-break: break-word;
+        }
+
+        .octopus-git-status-dismiss {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 16px;
+            height: 16px;
+            min-width: 16px;
+            min-height: 16px;
+            border-radius: 4px;
+            color: var(--arc-text-muted);
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: background-color 120ms ease, color 120ms ease;
+        }
+
+        .octopus-git-status-dismiss:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+            color: var(--arc-foreground);
+        }
+
         .octopus-git-row-actions {
             display: inline-flex;
             flex-direction: row;
@@ -806,6 +893,25 @@ public static class AwExplorerStyles
             line-height: 1.5;
             color: var(--arc-text-muted);
             max-width: 220px;
+        }
+
+        .octopus-ex-loading-wrap {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            padding: 36px 20px 20px 20px;
+            gap: 8px;
+        }
+
+        .octopus-ex-inline-loading {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 6px;
+            padding: 8px 10px;
+            flex-shrink: 0;
         }
 
         .octopus-collab-metrics {
