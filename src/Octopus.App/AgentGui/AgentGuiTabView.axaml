@@ -12,336 +12,7 @@
              x:Class="Octopus.App.AgentGui.AgentGuiTabView"
              x:DataType="gui:AgentGuiTabViewModel">
     <UserControl.Styles>
-        <StyleInclude Source="/AgentGui/AgentGuiStyles.axaml" />
-
-        <Style Selector="Button.promptSuggestionBadge">
-            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
-            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="{arc:ArcDesignTokenResource RadiusControl}" />
-            <Setter Property="MinWidth" Value="28" />
-            <Setter Property="Padding" Value="8,2" />
-            <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
-            <Setter Property="FontSize" Value="{arc:ArcDesignTokenResource TypeXS}" />
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="FocusAdorner" Value="{x:Null}" />
-            <Setter Property="Template">
-                <ControlTemplate TargetType="Button">
-                    <Border Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="{TemplateBinding CornerRadius}"
-                            Padding="{TemplateBinding Padding}">
-                        <ContentPresenter Content="{TemplateBinding Content}"
-                                          HorizontalContentAlignment="Center"
-                                          VerticalContentAlignment="Center" />
-                    </Border>
-                </ControlTemplate>
-            </Setter>
-        </Style>
-        <Style Selector="Button.promptSuggestionBadge:pointerover">
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
-            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
-        </Style>
-
-        <!-- Tahoe slim concentric glass capsule groups in the session header -->
-        <Style Selector="Border.headerCapsule">
-            <Setter Property="Height" Value="26" />
-            <Setter Property="Padding" Value="2" />
-            <Setter Property="CornerRadius" Value="999" />
-            <Setter Property="Background" Value="{DynamicResource OctopusThemeCapsuleBackground}" />
-            <Setter Property="BorderBrush" Value="{DynamicResource OctopusThemeCapsuleBorder}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-        </Style>
-        <Style Selector="Border.headerCapsuleSep">
-            <Setter Property="Width" Value="1" />
-            <Setter Property="Height" Value="12" />
-            <Setter Property="Margin" Value="2,0" />
-            <Setter Property="Background" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-        </Style>
-        <Style Selector="Border.headerCapsule Button.composerChip">
-            <Setter Property="Height" Value="20" />
-            <Setter Property="Padding" Value="7,0" />
-            <Setter Property="BorderThickness" Value="0" />
-        </Style>
-        <Style Selector="Border.headerCapsule arc|Button.icon">
-            <Setter Property="Width" Value="20" />
-            <Setter Property="Height" Value="20" />
-            <Setter Property="CornerRadius" Value="999" />
-        </Style>
-
-        <Style Selector="Button.parentCrumb">
-            <Setter Property="Height" Value="22" />
-            <Setter Property="MinHeight" Value="0" />
-            <Setter Property="Padding" Value="7,0" />
-            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
-            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="6" />
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="FocusAdorner" Value="{x:Null}" />
-            <Setter Property="Template">
-                <ControlTemplate>
-                    <Border Background="{TemplateBinding Background}"
-                            BorderBrush="{TemplateBinding BorderBrush}"
-                            BorderThickness="{TemplateBinding BorderThickness}"
-                            CornerRadius="{TemplateBinding CornerRadius}"
-                            Padding="{TemplateBinding Padding}">
-                        <ContentPresenter Content="{TemplateBinding Content}"
-                                          VerticalContentAlignment="Center" />
-                    </Border>
-                </ControlTemplate>
-            </Setter>
-            <Style Selector="^:pointerover">
-                <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
-                <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource AccentStrong}" />
-                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
-            </Style>
-        </Style>
-        <Style Selector="Border.composerFooterMetric">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="CornerRadius" Value="4" />
-            <Setter Property="Padding" Value="4,1" />
-            <Setter Property="Margin" Value="-4,-1,0,-1" />
-            <Setter Property="Cursor" Value="Hand" />
-        </Style>
-        <Style Selector="Border.composerFooterMetric:pointerover">
-            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
-        </Style>
-        <Style Selector="Border.composerFooterMetric TextBlock">
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
-        </Style>
-        <Style Selector="Border.composerFooterMetric lucide|LucideIcon">
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
-        </Style>
-        <Style Selector="Border.composerFooterMetric:pointerover TextBlock">
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
-        </Style>
-        <Style Selector="Border.composerFooterMetric.streaming TextBlock">
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
-        </Style>
-        <Style Selector="Border.composerFooterMetric.streaming lucide|LucideIcon">
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
-        </Style>
-        <Style Selector="arc|Button.composerFooterAction">
-            <Setter Property="Width" Value="20" />
-            <Setter Property="Height" Value="20" />
-            <Setter Property="MinWidth" Value="0" />
-            <Setter Property="MinHeight" Value="0" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="CornerRadius" Value="4" />
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
-            <Setter Property="Opacity" Value="0.65" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="IsPressScaleEnabled" Value="False" />
-        </Style>
-        <Style Selector="arc|Button.composerFooterAction:pointerover">
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
-            <Setter Property="Opacity" Value="1" />
-        </Style>
-        <Style Selector="arc|Button.composerFooterAction.open">
-            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
-            <Setter Property="Opacity" Value="1" />
-        </Style>
-        <Style Selector="Border.telemetryStatusBadge">
-            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
-            <Setter Property="CornerRadius" Value="999" />
-            <Setter Property="Padding" Value="6,1" />
-        </Style>
-        <Style Selector="Border.telemetryStatusBadge > TextBlock">
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
-        </Style>
-        <Style Selector="Border.telemetryStatusBadge.streaming">
-            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
-        </Style>
-        <Style Selector="Border.telemetryStatusBadge.streaming > TextBlock">
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
-        </Style>
-        <Style Selector="TextBlock.telemetryValue">
-            <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
-            <Setter Property="FontSize" Value="10.5" />
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
-            <Setter Property="HorizontalAlignment" Value="Right" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-        </Style>
-        <Style Selector="TextBlock.telemetryValue.accent">
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
-        </Style>
-        <Style Selector="TextBlock.telemetryValue.success">
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
-        </Style>
-
-        <!-- Impacted files status badges (#51) -->
-        <Style Selector="Border.impactBadge">
-            <Setter Property="Width" Value="18" />
-            <Setter Property="Height" Value="18" />
-            <Setter Property="CornerRadius" Value="4" />
-            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-        </Style>
-        <Style Selector="Border.impactBadge > TextBlock">
-            <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
-            <Setter Property="FontSize" Value="10" />
-            <Setter Property="FontWeight" Value="Bold" />
-            <Setter Property="HorizontalAlignment" Value="Center" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
-        </Style>
-        <Style Selector="Border.impactBadge.add">
-            <Setter Property="Background" Value="{DynamicResource OctopusSuccessTintBackground}" />
-        </Style>
-        <Style Selector="Border.impactBadge.add > TextBlock">
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
-        </Style>
-        <Style Selector="Border.impactBadge.mod">
-            <Setter Property="Background" Value="{DynamicResource OctopusWarningTintBackground}" />
-        </Style>
-        <Style Selector="Border.impactBadge.mod > TextBlock">
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Warning}" />
-        </Style>
-        <Style Selector="Border.impactBadge.del">
-            <Setter Property="Background" Value="{DynamicResource OctopusDangerTintBackground}" />
-        </Style>
-        <Style Selector="Border.impactBadge.del > TextBlock">
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
-        </Style>
-        <!-- Upgraded ACP Session History popover styles (#213) -->
-        <Style Selector="Border.historyScopeSegment">
-            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
-            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="7" />
-            <Setter Property="Padding" Value="2" />
-        </Style>
-        <Style Selector="Button.historyScopeBtn">
-            <Setter Property="Height" Value="22" />
-            <Setter Property="MinHeight" Value="0" />
-            <Setter Property="Padding" Value="8,0" />
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderBrush" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="CornerRadius" Value="5" />
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
-            <Setter Property="FontSize" Value="11" />
-            <Setter Property="FontWeight" Value="Medium" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="FocusAdorner" Value="{x:Null}" />
-            <Setter Property="Template">
-                <ControlTemplate>
-                    <Border Background="{TemplateBinding Background}"
-                            CornerRadius="{TemplateBinding CornerRadius}"
-                            Padding="{TemplateBinding Padding}">
-                        <ContentPresenter Content="{TemplateBinding Content}"
-                                          HorizontalContentAlignment="Center"
-                                          VerticalContentAlignment="Center" />
-                    </Border>
-                </ControlTemplate>
-            </Setter>
-            <Style Selector="^:pointerover">
-                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
-            </Style>
-            <Style Selector="^.selected">
-                <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
-                <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
-                <Setter Property="FontWeight" Value="SemiBold" />
-            </Style>
-        </Style>
-        <Style Selector="Button.historyGroupHeader">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Padding" Value="6,4" />
-            <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="CornerRadius" Value="6" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="FocusAdorner" Value="{x:Null}" />
-            <Setter Property="Template">
-                <ControlTemplate>
-                    <Border Background="{TemplateBinding Background}"
-                            CornerRadius="{TemplateBinding CornerRadius}"
-                            Padding="{TemplateBinding Padding}">
-                        <ContentPresenter Content="{TemplateBinding Content}" />
-                    </Border>
-                </ControlTemplate>
-            </Setter>
-            <Style Selector="^:pointerover">
-                <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
-            </Style>
-        </Style>
-        <Style Selector="Border.historySessionCard">
-            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
-            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="8" />
-            <Setter Property="Padding" Value="0" />
-            <Setter Property="Margin" Value="2,2" />
-            <Setter Property="Transitions">
-                <Transitions>
-                    <BrushTransition Property="Background" Duration="0:0:0.12" />
-                    <BrushTransition Property="BorderBrush" Duration="0:0:0.12" />
-                </Transitions>
-            </Setter>
-        </Style>
-        <Style Selector="Border.historySessionCard:pointerover">
-            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
-            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
-        </Style>
-        <Style Selector="Border.historySessionCard.current">
-            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
-            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource AccentStrong}" />
-        </Style>
-        <Style Selector="Button.historyCardMain">
-            <Setter Property="Background" Value="Transparent" />
-            <Setter Property="BorderThickness" Value="0" />
-            <Setter Property="Padding" Value="10,8,4,8" />
-            <Setter Property="HorizontalAlignment" Value="Stretch" />
-            <Setter Property="HorizontalContentAlignment" Value="Stretch" />
-            <Setter Property="Cursor" Value="Hand" />
-            <Setter Property="FocusAdorner" Value="{x:Null}" />
-            <Setter Property="Template">
-                <ControlTemplate>
-                    <Border Background="Transparent" Padding="{TemplateBinding Padding}">
-                        <ContentPresenter Content="{TemplateBinding Content}" />
-                    </Border>
-                </ControlTemplate>
-            </Setter>
-        </Style>
-        <Style Selector="Border.historySessionCard StackPanel.historyCardActions">
-            <Setter Property="Opacity" Value="0.55" />
-            <Setter Property="Transitions">
-                <Transitions>
-                    <DoubleTransition Property="Opacity" Duration="0:0:0.12" />
-                </Transitions>
-            </Setter>
-        </Style>
-        <Style Selector="Border.historySessionCard:pointerover StackPanel.historyCardActions, Border.historySessionCard:focus-within StackPanel.historyCardActions">
-            <Setter Property="Opacity" Value="1" />
-        </Style>
-        <Style Selector="TextBlock.historyTitle.fallback">
-            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
-            <Setter Property="FontStyle" Value="Italic" />
-        </Style>
-        <Style Selector="Border.historyMetaPill">
-            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
-            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="4" />
-            <Setter Property="Padding" Value="5,1" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-        </Style>
-        <Style Selector="Border.historyCurrentPill">
-            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
-            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource AccentStrong}" />
-            <Setter Property="BorderThickness" Value="1" />
-            <Setter Property="CornerRadius" Value="999" />
-            <Setter Property="Padding" Value="6,0" />
-            <Setter Property="VerticalAlignment" Value="Center" />
-        </Style>
+        <StyleInclude Source="/AgentGui/AgentGuiCommonStyles.axaml" />
     </UserControl.Styles>
 
     <Grid RowDefinitions="Auto,Auto,*,Auto" Background="{arc:ArcDesignTokenResource Background}">
@@ -350,6 +21,9 @@
 
         <!-- Slim Compact IDE Header Bar -->
         <gui:AgentConversationHeaderView Grid.Row="0">
+            <gui:AgentConversationHeaderView.Styles>
+                <StyleInclude Source="/AgentGui/AgentGuiHeaderStyles.axaml" />
+            </gui:AgentConversationHeaderView.Styles>
             <gui:AgentConversationHeaderView.Actions>
                 <StackPanel Orientation="Horizontal" Spacing="6" VerticalAlignment="Center">
                     <!-- Capsule 1: Live Impacted Files + Context Telemetry -->
@@ -1618,6 +1292,9 @@
                             Classes.muted="{Binding IsActivityTrayMuted}"
                             Classes.failed="{Binding IsActivityTrayFailedAlert}"
                             Margin="0,5,0,0">
+                        <Border.Styles>
+                            <StyleInclude Source="/AgentGui/AgentGuiActivityTrayStyles.axaml" />
+                        </Border.Styles>
                         <StackPanel Spacing="0">
                             <!-- Tray Header -->
                             <Border Background="{arc:ArcDesignTokenResource SurfaceMuted}"
@@ -2327,6 +2004,9 @@
 
                 <!-- Sleek Unified Floating Composer Card (frameless input + dynamic popover pills + optional theme border glow) -->
                 <Panel ClipToBounds="False" Margin="0,4,0,0">
+                    <Panel.Styles>
+                        <StyleInclude Source="/AgentGui/AgentGuiComposerStyles.axaml" />
+                    </Panel.Styles>
                 <appearance:ThemeGlassBackdrop CornerRadius="{DynamicResource OctopusThemeComposerRadiusValue}"
                                                BlurSigma="18"
                                                SheenOpacity="1.0" />
@@ -3016,6 +2696,9 @@
                       ColumnSpacing="8"
                       Margin="{DynamicResource OctopusAgentGuiComposerFooterMargin}"
                       MinHeight="16">
+                    <Grid.Styles>
+                        <StyleInclude Source="/AgentGui/AgentGuiFooterStyles.axaml" />
+                    </Grid.Styles>
                     <arc:HoverCard x:Name="ComposerFooterTelemetryHoverCard"
                                    Grid.Column="0"
                                    HorizontalAlignment="Left"

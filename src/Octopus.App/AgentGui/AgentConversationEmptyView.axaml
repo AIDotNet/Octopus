@@ -7,7 +7,7 @@
              xmlns:gui="using:Octopus.App.AgentGui"
              x:Class="Octopus.App.AgentGui.AgentConversationEmptyView"
              x:DataType="gui:IAgentConversationContext">
-    <UserControl.Styles><StyleInclude Source="/AgentGui/AgentGuiStyles.axaml" /></UserControl.Styles>
+    <UserControl.Styles><StyleInclude Source="/AgentGui/AgentGuiComposerStyles.axaml" /></UserControl.Styles>
                 <arc:ScrollArea Orientation="Vertical" FadeLength="0">
                     <StackPanel MaxWidth="860"
                                 Margin="14,28,14,12"

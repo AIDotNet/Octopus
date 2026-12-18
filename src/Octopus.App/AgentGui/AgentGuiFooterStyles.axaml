@@ -1,0 +1,84 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+        xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide">
+    <Style Selector="Border.composerFooterMetric">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="Padding" Value="4,1" />
+        <Setter Property="Margin" Value="-4,-1,0,-1" />
+        <Setter Property="Cursor" Value="Hand" />
+    </Style>
+    <Style Selector="Border.composerFooterMetric:pointerover">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+    </Style>
+    <Style Selector="Border.composerFooterMetric TextBlock">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+    </Style>
+    <Style Selector="Border.composerFooterMetric lucide|LucideIcon">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+    </Style>
+    <Style Selector="Border.composerFooterMetric:pointerover TextBlock">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+    </Style>
+    <Style Selector="Border.composerFooterMetric.streaming TextBlock">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+    </Style>
+    <Style Selector="Border.composerFooterMetric.streaming lucide|LucideIcon">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+    </Style>
+    <Style Selector="arc|Button.composerFooterAction">
+        <Setter Property="Width" Value="20" />
+        <Setter Property="Height" Value="20" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="Padding" Value="0" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+        <Setter Property="Opacity" Value="0.65" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+        <Setter Property="IsPressScaleEnabled" Value="False" />
+    </Style>
+    <Style Selector="arc|Button.composerFooterAction:pointerover">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+        <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="arc|Button.composerFooterAction.open">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+        <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Border.telemetryStatusBadge">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        <Setter Property="CornerRadius" Value="999" />
+        <Setter Property="Padding" Value="6,1" />
+    </Style>
+    <Style Selector="Border.telemetryStatusBadge > TextBlock">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+    </Style>
+    <Style Selector="Border.telemetryStatusBadge.streaming">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+    </Style>
+    <Style Selector="Border.telemetryStatusBadge.streaming > TextBlock">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+    </Style>
+    <Style Selector="TextBlock.telemetryValue">
+        <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
+        <Setter Property="FontSize" Value="10.5" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+        <Setter Property="HorizontalAlignment" Value="Right" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="TextBlock.telemetryValue.accent">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+    </Style>
+    <Style Selector="TextBlock.telemetryValue.success">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
+    </Style>
+    <Style Selector="Grid.composerFooter.narrow.hasTelemetry TextBlock.composerFooterShortcut">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+    <Style Selector="Grid.composerFooter.ultraNarrow TextBlock.composerFooterShortcut">
+        <Setter Property="IsVisible" Value="False" />
+    </Style>
+</Styles>

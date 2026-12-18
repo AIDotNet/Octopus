@@ -1,0 +1,190 @@
+<Styles xmlns="https://github.com/avaloniaui"
+        xmlns:x="http://schemas.microsoft.com/winfx/2006/xaml"
+        xmlns:arc="https://github.com/AIDotNet/TKCode.Arc"
+        xmlns:lucide="https://github.com/AIDotNet/TKCode.Arc/lucide">
+    <!-- Docked Live Activity Tray (Scheme A: unified SubAgents, Background Bash, Async Tasks & Workflow Tasks above composer) -->
+    <Style Selector="Border.activityTray">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="9" />
+        <Setter Property="ClipToBounds" Value="True" />
+        <Setter Property="Transitions">
+            <Transitions>
+                <DoubleTransition Property="Opacity" Duration="0:0:0.15" />
+            </Transitions>
+        </Setter>
+    </Style>
+    <Style Selector="Border.activityTray.muted">
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+        <Setter Property="Opacity" Value="0.78" />
+    </Style>
+    <Style Selector="Border.activityTray.muted:pointerover">
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+        <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Border.activityTray.failed">
+        <Setter Property="BorderBrush" Value="{DynamicResource OctopusDangerTintBorder}" />
+    </Style>
+    <Style Selector="Border.activityRow">
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+        <Setter Property="BorderThickness" Value="0,0,0,1" />
+    </Style>
+    <Style Selector="Border.activityRow:pointerover">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+    </Style>
+    <Style Selector="Border.activityRow.failed">
+        <Setter Property="Background" Value="{DynamicResource OctopusDangerTintBackground}" />
+    </Style>
+    <Style Selector="Border.activityRow.muted">
+        <Setter Property="Opacity" Value="0.82" />
+    </Style>
+    <Style Selector="Border.activityRow.muted:pointerover">
+        <Setter Property="Opacity" Value="1" />
+    </Style>
+    <Style Selector="Border.bgActivityBadge">
+        <Setter Property="Padding" Value="5,1" />
+        <Setter Property="CornerRadius" Value="4" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.bgActivityBadge > TextBlock">
+        <Setter Property="FontSize" Value="10" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+    </Style>
+    <Style Selector="Border.bgActivityBadge.failed">
+        <Setter Property="Background" Value="{DynamicResource OctopusDangerTintBackground}" />
+        <Setter Property="BorderBrush" Value="{DynamicResource OctopusDangerTintBorder}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Border.bgActivityBadge.failed > TextBlock">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
+    </Style>
+    <Style Selector="Border.bgActivityBadge.completed">
+        <Setter Property="Background" Value="{DynamicResource OctopusSuccessTintBackground}" />
+    </Style>
+    <Style Selector="Border.bgActivityBadge.completed > TextBlock">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
+    </Style>
+    <Style Selector="Border.bgActivityBadge.stopped">
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Surface}" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+        <Setter Property="BorderThickness" Value="1" />
+    </Style>
+    <Style Selector="Border.bgActivityBadge.stopped > TextBlock">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+    </Style>
+    <Style Selector="TextBlock.bgActivityDetail">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+    </Style>
+    <Style Selector="TextBlock.bgActivityDetail.muted">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+    </Style>
+    <Style Selector="SelectableTextBlock.bgActivityDetail">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+    </Style>
+    <Style Selector="SelectableTextBlock.bgActivityDetail.muted">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+    </Style>
+    <Style Selector="Button.activityChip">
+        <Setter Property="Height" Value="21" />
+        <Setter Property="MinHeight" Value="0" />
+        <Setter Property="Padding" Value="7,0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource BorderSubtle}" />
+        <Setter Property="BorderThickness" Value="1" />
+        <Setter Property="CornerRadius" Value="5" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+        <Setter Property="Cursor" Value="Hand" />
+        <Setter Property="FocusAdorner" Value="{x:Null}" />
+        <Setter Property="Template">
+            <ControlTemplate>
+                <Border Background="{TemplateBinding Background}"
+                        BorderBrush="{TemplateBinding BorderBrush}"
+                        BorderThickness="{TemplateBinding BorderThickness}"
+                        CornerRadius="{TemplateBinding CornerRadius}"
+                        Padding="{TemplateBinding Padding}">
+                    <ContentPresenter Content="{TemplateBinding Content}"
+                                      VerticalContentAlignment="Center" />
+                </Border>
+            </ControlTemplate>
+        </Setter>
+        <Style Selector="^:pointerover">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource Border}" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+        </Style>
+        <Style Selector="^.accent">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
+        <Style Selector="^.accent:pointerover">
+            <Setter Property="BorderBrush" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
+        <Style Selector="^.danger">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="Foreground" Value="{DynamicResource OctopusConsoleDanger}" />
+        </Style>
+        <Style Selector="^.danger:pointerover">
+            <Setter Property="Background" Value="{DynamicResource OctopusDangerTintBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OctopusDangerTintBorder}" />
+        </Style>
+    </Style>
+    <Style Selector="SelectableTextBlock.bgLogLine">
+        <Setter Property="Foreground" Value="{DynamicResource OctopusConsoleForeground}" />
+    </Style>
+    <Style Selector="SelectableTextBlock.bgLogLine.err">
+        <Setter Property="Foreground" Value="{DynamicResource OctopusConsoleDanger}" />
+    </Style>
+    <Style Selector="SelectableTextBlock.bgLogLine.ok">
+        <Setter Property="Foreground" Value="{DynamicResource OctopusConsoleSuccess}" />
+    </Style>
+    <Style Selector="SelectableTextBlock.bgLogLine.info">
+        <Setter Property="Foreground" Value="{DynamicResource OctopusConsoleInfo}" />
+    </Style>
+    <Style Selector="ProgressBar.taskProgress">
+        <Setter Property="Height" Value="4" />
+        <Setter Property="MinWidth" Value="48" />
+        <Setter Property="Width" Value="54" />
+        <Setter Property="CornerRadius" Value="2" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource Border}" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="ProgressBar.taskProgress.done">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
+    </Style>
+    <Style Selector="ProgressBar.trayHairlineProgress">
+        <Setter Property="Height" Value="2" />
+        <Setter Property="MinWidth" Value="0" />
+        <Setter Property="CornerRadius" Value="0" />
+        <Setter Property="Background" Value="Transparent" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        <Setter Property="HorizontalAlignment" Value="Stretch" />
+    </Style>
+    <Style Selector="ProgressBar.trayHairlineProgress.done">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
+    </Style>
+    <Style Selector="Border.taskRatioBadge">
+        <Setter Property="Padding" Value="6,1" />
+        <Setter Property="CornerRadius" Value="999" />
+        <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentSubtle}" />
+        <Setter Property="VerticalAlignment" Value="Center" />
+    </Style>
+    <Style Selector="Border.taskRatioBadge.done">
+        <Setter Property="Background" Value="{DynamicResource OctopusSuccessTintBackground}" />
+    </Style>
+    <Style Selector="Border.taskRatioBadge TextBlock">
+        <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
+        <Setter Property="FontSize" Value="10.5" />
+        <Setter Property="FontWeight" Value="SemiBold" />
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+    </Style>
+    <Style Selector="Border.taskRatioBadge.done TextBlock">
+        <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Success}" />
+    </Style>
+</Styles>
