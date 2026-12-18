@@ -90,12 +90,21 @@
         <PackageVersion Include="AwAUI.Charts" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.Icons.Lucide" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.Desktop" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Desktop.macOS" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Desktop.Windows" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Desktop.Linux" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.DevTools" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.Headless" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.WebView" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.WebView.Desktop" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.WebView.MacOS" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.WebView.Win32" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.WebView.Linux" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.Media" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.Media.Desktop" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Media.MacOS" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Media.Win32" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Media.Linux" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.Android" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.iOS" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.HarmonyOS" Version="$(AwAUIVersion)" />

@@ -51,13 +51,13 @@ public sealed class TerminalControlHeadlessTests
         }
     }
 
-    private static async Task PumpUntilAsync(HeadlessPlatform platform, UIHost host, Func<bool> condition, int maxIterations = 80)
+    private static void PumpUntil(HeadlessPlatform platform, UIHost host, Func<bool> condition, int maxIterations = 80)
     {
         for (var i = 0; i < maxIterations && !condition(); i++)
         {
             platform.RunFrame();
             host.RunFrame();
-            await Task.Delay(10, TestContext.Current.CancellationToken);
+            Thread.Sleep(10);
         }
         platform.RunFrame();
         host.RunFrame();
@@ -90,7 +90,7 @@ public sealed class TerminalControlHeadlessTests
         Assert.True(control.PaintCount >= 1);
 
         control.Start(spec, pty);
-        await PumpUntilAsync(platform, host, () => control.IsRunning);
+        PumpUntil(platform, host, () => control.IsRunning);
 
         // Snapshot build count after mount/start — high-frequency PTY output must NEVER rebuild VDOM!
         var buildsAfterStart = control.BuildCount;
@@ -100,8 +100,8 @@ public sealed class TerminalControlHeadlessTests
         pty.Feed("\u001b]133;A\a\u001b[38;2;99;179;237m⏺ Claude\u001b[0m \u001b]8;;https://octoterm.si\aOctopus\u001b]8;;\a\r\n");
         pty.Feed("\u001b]133;C\ahello awaui terminal\r\n\u001b]133;D;0\a");
 
-        await PumpUntilAsync(platform, host, () => control.ReadScreenText().Contains("hello awaui terminal"));
-        await PumpUntilAsync(platform, host, () => control.PaintCount > paintsBeforeOutput);
+        PumpUntil(platform, host, () => control.ReadScreenText().Contains("hello awaui terminal"));
+        PumpUntil(platform, host, () => control.PaintCount > paintsBeforeOutput);
 
         Assert.Equal(buildsAfterStart, control.BuildCount);
         Assert.Contains("https://octoterm.si", control.ExtractVisibleWebUrls());
@@ -110,7 +110,7 @@ public sealed class TerminalControlHeadlessTests
         // Keyboard input & file drop reach PTY
         control.SendKey(TerminalKey.ArrowUp);
         Assert.True(control.DropPaths(["/tmp/my file.txt"], isWindows: false));
-        await PumpUntilAsync(platform, host, () => pty.Written.Contains("'/tmp/my file.txt'"));
+        PumpUntil(platform, host, () => pty.Written.Contains("'/tmp/my file.txt'"));
         Assert.Contains("\u001b[A", pty.Written);
 
         // CJK IME composition & commit via DrawingSurface.TextInputClient (zero VDOM rebuild!)
@@ -128,7 +128,7 @@ public sealed class TerminalControlHeadlessTests
         Assert.True(ime.GetCaretRect().Height > 0f);
 
         ime.Commit("你好世界");
-        await PumpUntilAsync(platform, host, () => pty.Written.Contains("你好世界"));
+        PumpUntil(platform, host, () => pty.Written.Contains("你好世界"));
         Assert.Equal(buildsAfterStart, control.BuildCount);
 
         // Capture real software-rendered bitmap snapshot to verify zero paint exceptions.

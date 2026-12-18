@@ -1,4 +1,7 @@
 using AwA.Arc;
+using AwA.Arc.Dock;
+using AwA.Arc.Terminal;
+using AwA.Arc.Video;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
@@ -51,6 +54,10 @@ public sealed class OctopusAwApplication : Application
     public override void Initialize()
     {
         ArcBundleControls.Register();
+        ArcEditorControls.Register();
+        ArcDockControls.Register();
+        ArcTerminalControls.Register();
+        ArcVideoControls.Register();
         ArcTheme.Register();
         OctopusThemeStyles.Register();
 
