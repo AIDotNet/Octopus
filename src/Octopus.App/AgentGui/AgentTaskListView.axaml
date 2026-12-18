@@ -6,7 +6,71 @@
              xmlns:gui="using:Octopus.App.AgentGui"
              x:Class="Octopus.App.AgentGui.AgentTaskListView">
     <UserControl.Styles>
-        <StyleInclude Source="/AgentGui/AgentGuiStyles.axaml" />
+        <!-- Refined Task List rows & progress bar -->
+        <Style Selector="Border.taskRow">
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="BorderBrush" Value="Transparent" />
+            <Setter Property="BorderThickness" Value="1" />
+            <Setter Property="CornerRadius" Value="7" />
+            <Setter Property="Padding" Value="8,6" />
+        </Style>
+        <Style Selector="Border.taskRow:pointerover">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource SurfaceMuted}" />
+        </Style>
+        <Style Selector="Border.taskRow.active">
+            <Setter Property="Background" Value="{DynamicResource OctopusPeerTintBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OctopusPeerTintBorder}" />
+        </Style>
+        <Style Selector="Border.taskRow.failed">
+            <Setter Property="Background" Value="{DynamicResource OctopusDangerTintBackground}" />
+            <Setter Property="BorderBrush" Value="{DynamicResource OctopusDangerTintBorder}" />
+        </Style>
+        <Style Selector="Border.taskRail">
+            <Setter Property="Width" Value="2.5" />
+            <Setter Property="Height" Value="14" />
+            <Setter Property="CornerRadius" Value="2" />
+            <Setter Property="Background" Value="Transparent" />
+            <Setter Property="VerticalAlignment" Value="Center" />
+        </Style>
+        <Style Selector="Border.taskRail.active">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+        </Style>
+        <Style Selector="Border.taskRail.done">
+            <Setter Property="Background" Value="{DynamicResource OctopusSuccessStrongBackground}" />
+        </Style>
+        <Style Selector="Border.taskRail.failed">
+            <Setter Property="Background" Value="{arc:ArcDesignTokenResource Danger}" />
+        </Style>
+        <Style Selector="TextBlock.taskIndex">
+            <Setter Property="FontFamily" Value="{arc:ArcDesignTokenResource MonoFontFamily}" />
+            <Setter Property="FontSize" Value="11" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+            <Setter Property="Opacity" Value="0.72" />
+        </Style>
+        <Style Selector="TextBlock.taskIndex.active">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource AccentStrong}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+            <Setter Property="Opacity" Value="1" />
+        </Style>
+        <Style Selector="TextBlock.taskIndex.done">
+            <Setter Property="Opacity" Value="0.5" />
+        </Style>
+        <Style Selector="TextBlock.taskTitle">
+            <Setter Property="FontSize" Value="12" />
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextSecondary}" />
+        </Style>
+        <Style Selector="TextBlock.taskTitle.active">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Foreground}" />
+            <Setter Property="FontWeight" Value="SemiBold" />
+        </Style>
+        <Style Selector="TextBlock.taskTitle.done">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource TextMuted}" />
+            <Setter Property="Opacity" Value="0.78" />
+        </Style>
+        <Style Selector="TextBlock.taskTitle.failed">
+            <Setter Property="Foreground" Value="{arc:ArcDesignTokenResource Danger}" />
+            <Setter Property="FontWeight" Value="Medium" />
+        </Style>
     </UserControl.Styles>
     <ItemsControl x:Name="TaskItemsControl" Margin="6,5,6,6">
         <ItemsControl.ItemsPanel>

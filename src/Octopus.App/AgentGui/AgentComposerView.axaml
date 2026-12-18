@@ -11,7 +11,8 @@
              x:Class="Octopus.App.AgentGui.AgentComposerView"
              x:DataType="gui:IAgentComposerContext">
     <UserControl.Styles>
-        <StyleInclude Source="/AgentGui/AgentGuiStyles.axaml" />
+        <StyleInclude Source="/AgentGui/AgentGuiCommonStyles.axaml" />
+        <StyleInclude Source="/AgentGui/AgentGuiComposerStyles.axaml" />
     </UserControl.Styles>
                 <Panel ClipToBounds="False">
                 <Border x:Name="ComposerCard"
