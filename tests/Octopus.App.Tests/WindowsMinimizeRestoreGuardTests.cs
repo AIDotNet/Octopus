@@ -93,6 +93,66 @@ public sealed class WindowsMinimizeRestoreGuardTests
         Assert.Equal(MinimizedTaskbarRestorePolicy.Action.None, hidden);
     }
 
+    [Theory]
+    [InlineData(1)] // WA_ACTIVE
+    [InlineData(2)] // WA_CLICKACTIVE
+    public void MultiScreen_Activate_after_taskbar_restore_syncs_state_without_touching_system_menu(int activation)
+    {
+        var action = MinimizedTaskbarRestorePolicy.Decide(
+            MinimizedTaskbarRestorePolicy.WmActivate, activation, isIconic: false);
+
+        Assert.Equal(MinimizedTaskbarRestorePolicy.Action.SyncMinimizedStatePassThrough, action);
+        Assert.False(MinimizedTaskbarRestorePolicy.RepairsSystemMenu(action));
+    }
+
+    [Theory]
+    [InlineData(0, false)]
+    [InlineData(3, false)]
+    [InlineData(0x00010001, false)]
+    [InlineData(0x00020002, false)]
+    [InlineData(1, true)]
+    [InlineData(2, true)]
+    public void Activate_ignores_inactive_unknown_and_still_minimized_windows(int wParam, bool isIconic)
+    {
+        var action = MinimizedTaskbarRestorePolicy.Decide(MinimizedTaskbarRestorePolicy.WmActivate, wParam, isIconic);
+
+        Assert.Equal(MinimizedTaskbarRestorePolicy.Action.None, action);
+    }
+
+    [AvaloniaFact]
+    public void Foreground_request_without_native_handle_restores_minimized_window()
+    {
+        var window = new Window();
+        window.Show();
+        try
+        {
+            window.WindowState = WindowState.Minimized;
+            WindowsMinimizeRestoreGuard.EnsureRestoredAndForeground(window);
+            Assert.Equal(WindowState.Normal, window.WindowState);
+        }
+        finally
+        {
+            window.Close();
+        }
+    }
+
+    [Theory]
+    [InlineData(true, false, false, MinimizedTaskbarRestorePolicy.SwRestore)]
+    [InlineData(true, true, false, MinimizedTaskbarRestorePolicy.SwRestore)]
+    [InlineData(true, false, true, MinimizedTaskbarRestorePolicy.SwRestore)]
+    [InlineData(false, true, false, MinimizedTaskbarRestorePolicy.SwShow)]
+    [InlineData(false, true, true, MinimizedTaskbarRestorePolicy.SwShowMaximized)]
+    [InlineData(false, false, false, null)]
+    [InlineData(false, false, true, null)]
+    public void MultiScreen_ShowCommand_restores_iconic_and_preserves_zoomed_when_only_cloaked(
+        bool isIconic,
+        bool isCloaked,
+        bool isZoomed,
+        int? expectedCommand)
+    {
+        Assert.Equal(expectedCommand, MinimizedTaskbarRestorePolicy.ResolveNativeShowCommand(isIconic, isCloaked, isZoomed));
+    }
+
     [Fact]
     public void Issue291_SizeRestored_while_still_iconic_returns_none()
     {

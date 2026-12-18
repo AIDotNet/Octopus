@@ -149,10 +149,6 @@ public partial class DetachedSessionWindow : ArcWindow
         {
             Model.ExpandFromCapsuleCommand.Execute(null);
         }
-        if (WindowState == WindowState.Minimized)
-        {
-            WindowState = WindowState.Normal;
-        }
         if (!IsVisible)
         {
             Show();
@@ -191,7 +187,6 @@ public partial class DetachedSessionWindow : ArcWindow
     private void RaiseAndActivate()
     {
         Shell.WindowsMinimizeRestoreGuard.EnsureRestoredAndForeground(this);
-        Activate();
         if (!OperatingSystem.IsMacOS() && !Topmost)
         {
             Topmost = true;

@@ -9,11 +9,15 @@ namespace Octopus.App.Shell;
 /// </summary>
 internal static class MinimizedTaskbarRestorePolicy
 {
+    internal const uint WmActivate = 0x0006;
     internal const uint WmSize = 0x0005;
     internal const uint WmShowWindow = 0x0018;
     internal const uint WmSysCommand = 0x0112;
     internal const uint WmInitMenu = 0x0116;
     internal const uint WmInitMenuPopup = 0x0117;
+
+    internal const uint WaActive = 1;
+    internal const uint WaClickActive = 2;
 
     internal const int SizeRestored = 0;
     internal const int SizeMinimized = 1;
@@ -24,6 +28,10 @@ internal static class MinimizedTaskbarRestorePolicy
     internal const uint ScMinimize = 0xF020;
     internal const uint ScMaximize = 0xF030;
     internal const uint ScRestore = 0xF120;
+
+    internal const int SwShowMaximized = 3;
+    internal const int SwShow = 5;
+    internal const int SwRestore = 9;
 
     internal enum Action
     {
@@ -61,6 +69,12 @@ internal static class MinimizedTaskbarRestorePolicy
             case WmShowWindow when !isIconic && wParam != 0:
                 return Action.SyncMinimizedStatePassThrough;
 
+            // Multi-monitor taskbar / Show Desktop restores do not always deliver WM_SIZE or WM_SHOWWINDOW, but the
+            // window is activated. The sync path below is a no-op for an ordinary activation of a non-minimized window.
+            case WmActivate when !isIconic && (uint)(wParam & 0xFFFF) is WaActive or WaClickActive
+                && (((nuint)wParam >> 16) & 0xFFFF) == 0:
+                return Action.SyncMinimizedStatePassThrough;
+
             case WmSysCommand when isIconic && ((uint)(wParam & 0xFFF0)) == ScRestore:
                 return Action.RestoreIconicWindowAndHandle;
 
@@ -81,6 +95,15 @@ internal static class MinimizedTaskbarRestorePolicy
     /// <summary>Maps the native Win32 zoomed state to the matching restored Avalonia <see cref="WindowState"/>.</summary>
     internal static WindowState ResolveRestoredWindowState(bool isZoomed) =>
         isZoomed ? WindowState.Maximized : WindowState.Normal;
+
+    /// <summary>
+    /// Picks the Win32 <c>ShowWindow</c> command needed to un-minimize or un-cloak a window without un-maximizing a
+    /// maximized window that is only DWM-cloaked (for example after Show Desktop or on another virtual desktop).
+    /// </summary>
+    internal static int? ResolveNativeShowCommand(bool isIconic, bool isCloaked, bool isZoomed) =>
+        isIconic ? SwRestore
+        : isCloaked ? (isZoomed ? SwShowMaximized : SwShow)
+        : null;
 }
 
 /// <summary>
@@ -94,7 +117,7 @@ internal static partial class WindowsMinimizeRestoreGuard
     private const uint MfByCommand = 0x0000;
     private const uint MfEnabled = 0x0000;
     private const uint MfGrayed = 0x0001;
-    private const int SwRestore = 9;
+    private const int DwmwaCloaked = 14;
 
     public static void Attach(Window window)
     {
@@ -145,7 +168,7 @@ internal static partial class WindowsMinimizeRestoreGuard
 
             if (action == MinimizedTaskbarRestorePolicy.Action.RestoreIconicWindowAndHandle)
             {
-                _ = ShowWindow(hWnd, SwRestore);
+                _ = ShowWindow(hWnd, MinimizedTaskbarRestorePolicy.SwRestore);
                 _ = SetForegroundWindow(hWnd);
                 SyncManagedRestore(window, hWnd);
                 handled = true;
@@ -160,46 +183,45 @@ internal static partial class WindowsMinimizeRestoreGuard
         window.Closed += (_, _) => Win32Properties.RemoveWndProcHookCallback(window, callback);
     }
 
-    /// <summary>
-    /// Ensures a native Win32 window is restored if minimized (even when Avalonia 12.2.x misreads its state as Normal)
-    /// and requests foreground activation. No-op on non-Windows platforms.
-    /// </summary>
     public static void EnsureRestoredAndForeground(Window window)
     {
-        if (!OperatingSystem.IsWindows())
-        {
-            return;
-        }
-        var hWnd = window.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero;
+        var hWnd = OperatingSystem.IsWindows() ? window.TryGetPlatformHandle()?.Handle ?? IntPtr.Zero : IntPtr.Zero;
         if (hWnd == IntPtr.Zero)
         {
+            if (window.WindowState == WindowState.Minimized) window.WindowState = WindowState.Normal;
+            window.Activate();
             return;
         }
-        if (IsIconic(hWnd) != 0)
+
+        var isIconic = IsIconic(hWnd) != 0;
+        var isCloaked = !isIconic && IsCloaked(hWnd);
+        var isZoomed = isCloaked && IsZoomed(hWnd) != 0;
+        if (MinimizedTaskbarRestorePolicy.ResolveNativeShowCommand(isIconic, isCloaked, isZoomed) is { } showCommand)
         {
-            _ = ShowWindow(hWnd, SwRestore);
+            _ = ShowWindow(hWnd, showCommand);
         }
         _ = SetForegroundWindow(hWnd);
-        if (window.WindowState == WindowState.Minimized)
-        {
-            SyncManagedRestore(window, hWnd);
-        }
+        SyncManagedRestore(window, hWnd, explicitRequest: true);
     }
 
-    /// <summary>
-    /// Reconciles Avalonia's managed <see cref="Window.WindowState"/> after a native Win32 restore so the window
-    /// leaves its minimized render/spin state on the first taskbar click (#291), preserving Maximized when zoomed.
-    /// </summary>
-    private static void SyncManagedRestore(Window window, IntPtr hWnd) =>
+    // ShowWindow may also trigger several restore messages. Reconcile state only: a queued activation could
+    // steal focus back from another window after the original foreground request.
+    private static void SyncManagedRestore(Window window, IntPtr hWnd, bool explicitRequest = false) =>
         Dispatcher.UIThread.Post(
             () =>
             {
-                if (window.WindowState != WindowState.Minimized || IsIconic(hWnd) != 0)
+                if (!window.IsVisible || window.TryGetPlatformHandle()?.Handle != hWnd
+                    || (!explicitRequest && window.WindowState != WindowState.Minimized)
+                    || window.WindowState == WindowState.FullScreen
+                    || IsIconic(hWnd) != 0 || IsCloaked(hWnd))
                 {
                     return;
                 }
-                window.WindowState = MinimizedTaskbarRestorePolicy.ResolveRestoredWindowState(IsZoomed(hWnd) != 0);
-                window.Activate();
+                var target = MinimizedTaskbarRestorePolicy.ResolveRestoredWindowState(IsZoomed(hWnd) != 0);
+                if (window.WindowState != target)
+                {
+                    window.WindowState = target;
+                }
             },
             DispatcherPriority.Send);
 
@@ -246,4 +268,11 @@ internal static partial class WindowsMinimizeRestoreGuard
     [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
     [return: MarshalAs(UnmanagedType.Bool)]
     private static partial bool SetForegroundWindow(IntPtr hWnd);
+
+    [LibraryImport("dwmapi.dll")]
+    [DefaultDllImportSearchPaths(DllImportSearchPath.System32)]
+    private static partial int DwmGetWindowAttribute(IntPtr hWnd, int dwAttribute, out int pvAttribute, int cbAttribute);
+
+    private static bool IsCloaked(IntPtr hWnd) =>
+        DwmGetWindowAttribute(hWnd, DwmwaCloaked, out var cloaked, sizeof(int)) == 0 && cloaked != 0;
 }
