@@ -2,7 +2,6 @@ using System.Reflection;
 using System.Runtime.ExceptionServices;
 using System.Security.Cryptography;
 using System.Text;
-using Avalonia.Threading;
 using Octopus.Agents;
 using Octopus.Agents.Accounts;
 using Octopus.Agents.Providers;
@@ -11,6 +10,7 @@ using Octopus.App.Bots;
 using Octopus.App.Bots.Channels;
 using Octopus.App.Bots.Groups;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
 using Octopus.App.Workspace;
@@ -84,6 +84,7 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRes
     private readonly ISubagentService? _subagents;
     private readonly Func<BotChannelRuntime?>? _channelRuntime;
     private readonly IBotChannelStore? _channelStore;
+    private readonly IAppWindowService? _windowService;
     private BotChannelRuntime? _subscribedChannelRuntime;
     private readonly HostConversations _conversations;
     private readonly HostReadablePaths _readablePaths = new([ClipboardImages.DefaultFolder]);
@@ -115,7 +116,8 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRes
         IConfigBackupService? configBackup = null, ITeamConfigService? teamConfig = null,
         ISubagentService? subagents = null,
         Func<BotChannelRuntime?>? channelRuntime = null,
-        IBotChannelStore? channelStore = null)
+        IBotChannelStore? channelStore = null,
+        IAppWindowService? windowService = null)
     {
         _files = files;
         _git = git;
@@ -149,6 +151,7 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRes
         _subagents = subagents;
         _channelRuntime = channelRuntime;
         _channelStore = channelStore;
+        _windowService = windowService;
         _projects = projects;
         _launcher = launcher;
         _factory = factory;
@@ -3855,7 +3858,7 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRes
     }
 
     private static Task<T> OnUi<T>(Func<T> action) =>
-        Dispatcher.UIThread.CheckAccess() ? Run(action) : Dispatcher.UIThread.InvokeAsync(action).GetTask();
+        UiDispatcher.Current.CheckAccess() ? Run(action) : UiDispatcher.Current.InvokeAsync(action);
 
     private static Task<T> Run<T>(Func<T> action)
     {
@@ -3863,11 +3866,9 @@ public sealed partial class HostWorkspace : IHostWorkspaceRuntime, IHostAgentRes
         catch (Exception e) { return Task.FromException<T>(e); }
     }
 
-    private static Task OnUiAsync(Func<Task> action) =>
-        Dispatcher.UIThread.CheckAccess() ? action() : Dispatcher.UIThread.InvokeAsync(action);
+    private static Task OnUiAsync(Func<Task> action) => UiDispatcher.Current.InvokeAsync(action);
 
-    private static Task<T> OnUiAsync<T>(Func<Task<T>> action) =>
-        Dispatcher.UIThread.CheckAccess() ? action() : Dispatcher.UIThread.InvokeAsync(action);
+    private static Task<T> OnUiAsync<T>(Func<Task<T>> action) => UiDispatcher.Current.InvokeAsync(action);
 
     /// <summary>One device's view of one session: the session's output and events go to the sink, the device's input and size requests come in.</summary>
     private sealed class SessionAttachment : ISessionAttachment, ITerminalTap

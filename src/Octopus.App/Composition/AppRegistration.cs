@@ -3,6 +3,8 @@ using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.App.Appearance;
 using Octopus.App.Bots;
 using Octopus.App.Collab;
+using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Explorer;
 using Octopus.App.Plugins;
 using Octopus.App.Settings;
@@ -19,6 +21,13 @@ internal static class AppRegistration
     /// <summary>The app's own services and view models, one module per feature area.</summary>
     public static IServiceCollection AddOctopusApp(this IServiceCollection services)
     {
+        services.AddSingleton<IUiDispatcher>(AvaloniaUiDispatcher.Instance);
+        services.AddSingleton<IAppClipboard, AvaloniaAppClipboard>();
+        services.AddSingleton<IAppStoragePicker, AvaloniaAppStoragePicker>();
+        services.AddSingleton<IAppLauncher, AvaloniaAppLauncher>();
+        services.AddSingleton<IAppNotificationService, AvaloniaAppNotificationService>();
+        services.AddSingleton<IAppTrayService, AvaloniaAppTrayService>();
+        services.AddSingleton<IAppWindowService, AvaloniaAppWindowService>();
         services.AddSingleton<ThemeService>();
         services.AddSingleton<SystemConnectivityMonitor>();
         services.AddSingleton<ISystemFontCatalog, SystemFontCatalog>();

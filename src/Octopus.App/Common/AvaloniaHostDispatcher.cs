@@ -1,63 +1,31 @@
-using Avalonia;
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.Runtime;
 
 namespace Octopus.App.Common;
 
-/// <summary>Wires <see cref="HostDispatcher"/> to Avalonia's UI thread when running inside <c>Octopus.App</c>.</summary>
+/// <summary>Wires <see cref="HostDispatcher"/> to the active <see cref="IUiDispatcher"/> when running inside <c>Octopus.App</c>.</summary>
 internal sealed class AvaloniaHostDispatcher : IHostDispatcherBackend
 {
-    public static readonly AvaloniaHostDispatcher Instance = new();
+    public static readonly AvaloniaHostDispatcher Instance = new(AvaloniaUiDispatcher.Instance);
 
-    private AvaloniaHostDispatcher() { }
+    private readonly IUiDispatcher _dispatcher;
 
-    public bool CheckAccess() => Application.Current is null || Dispatcher.UIThread.CheckAccess();
-
-    public void Post(Action action)
+    public AvaloniaHostDispatcher(IUiDispatcher dispatcher)
     {
-        if (Application.Current is null)
-        {
-            action();
-            return;
-        }
-        Dispatcher.UIThread.Post(action);
+        ArgumentNullException.ThrowIfNull(dispatcher);
+        _dispatcher = dispatcher;
     }
 
-    public Task InvokeAsync(Action action, CancellationToken cancellationToken = default)
-    {
-        cancellationToken.ThrowIfCancellationRequested();
-        if (Application.Current is null || Dispatcher.UIThread.CheckAccess())
-        {
-            action();
-            return Task.CompletedTask;
-        }
-        return Dispatcher.UIThread.InvokeAsync(action, DispatcherPriority.Normal, cancellationToken).GetTask();
-    }
+    public bool CheckAccess() => _dispatcher.CheckAccess();
 
-    public Task<T> InvokeAsync<T>(Func<T> func)
-    {
-        if (Application.Current is null || Dispatcher.UIThread.CheckAccess())
-        {
-            return Task.FromResult(func());
-        }
-        return Dispatcher.UIThread.InvokeAsync(func).GetTask();
-    }
+    public void Post(Action action) => _dispatcher.Post(action);
 
-    public Task InvokeAsync(Func<Task> func)
-    {
-        if (Application.Current is null || Dispatcher.UIThread.CheckAccess())
-        {
-            return func();
-        }
-        return Dispatcher.UIThread.InvokeAsync(func);
-    }
+    public Task InvokeAsync(Action action, CancellationToken cancellationToken = default) =>
+        _dispatcher.InvokeAsync(action, cancellationToken);
 
-    public Task<T> InvokeAsync<T>(Func<Task<T>> func)
-    {
-        if (Application.Current is null || Dispatcher.UIThread.CheckAccess())
-        {
-            return func();
-        }
-        return Dispatcher.UIThread.InvokeAsync(func);
-    }
+    public Task<T> InvokeAsync<T>(Func<T> func) => _dispatcher.InvokeAsync(func);
+
+    public Task InvokeAsync(Func<Task> func) => _dispatcher.InvokeAsync(func);
+
+    public Task<T> InvokeAsync<T>(Func<Task<T>> func) => _dispatcher.InvokeAsync(func);
 }

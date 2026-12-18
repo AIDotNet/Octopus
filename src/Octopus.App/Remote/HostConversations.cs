@@ -3,8 +3,8 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Runtime.CompilerServices;
 using System.Text.Json;
-using Avalonia.Threading;
 using Octopus.App.AgentGui;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Common.Mentions;
 using Octopus.App.Localization;
 using Octopus.App.Workspace;
@@ -81,8 +81,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
     public void NotifyAgentsChanged()
     {
         if (_conversations.IsEmpty) return;
-        if (Dispatcher.UIThread.CheckAccess()) MarkAllSwitchableAgentsDirty();
-        else Dispatcher.UIThread.Post(MarkAllSwitchableAgentsDirty);
+        UiDispatcher.Run(MarkAllSwitchableAgentsDirty);
     }
 
     private void MarkAllSwitchableAgentsDirty()
@@ -492,11 +491,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
         return model;
     }
 
-    public void Dispose()
-    {
-        if (Dispatcher.UIThread.CheckAccess()) StopAll();
-        else Dispatcher.UIThread.Post(StopAll);
-    }
+    public void Dispose() => UiDispatcher.Run(StopAll);
 
     private void StopAll()
     {
@@ -1076,7 +1071,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             if (_scheduled || _attachments.Count == 0) return;
             _scheduled = true;
             var generation = _generation;
-            _ = Task.Delay(CoalesceDelay).ContinueWith(_ => Dispatcher.UIThread.Post(() =>
+            _ = Task.Delay(CoalesceDelay).ContinueWith(_ => UiDispatcher.Current.Post(() =>
             {
                 if (generation == _generation) Flush();
             }), TaskScheduler.Default);
@@ -1551,8 +1546,7 @@ internal sealed class HostConversations(ITabContentRegistry tabs)
             {
                 if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
                 // From the connection's thread: the conversation itself is only touched on the UI thread.
-                if (Dispatcher.UIThread.CheckAccess()) owner.Remove(this);
-                else Dispatcher.UIThread.Post(() => owner.Remove(this));
+                UiDispatcher.Run(() => owner.Remove(this));
             }
         }
     }

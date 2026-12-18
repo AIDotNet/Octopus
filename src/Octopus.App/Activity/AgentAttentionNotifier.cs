@@ -1,6 +1,6 @@
 using Avalonia.Controls;
-using Avalonia.Threading;
 using Octopus.App.Bots;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.Core.Bots;
@@ -226,15 +226,8 @@ internal sealed class AgentAttentionNotifier(
         systemNotifications.Send(title, body, prefs.PlaySound, actionId);
     }
 
-    private void OnSystemNotificationActivated(object? sender, string? actionId)
-    {
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            HandleSystemNotificationActivated(actionId);
-            return;
-        }
-        Dispatcher.UIThread.Post(() => HandleSystemNotificationActivated(actionId));
-    }
+    private void OnSystemNotificationActivated(object? sender, string? actionId) =>
+        UiDispatcher.Run(() => HandleSystemNotificationActivated(actionId));
 
     private void HandleSystemNotificationActivated(string? actionId)
     {

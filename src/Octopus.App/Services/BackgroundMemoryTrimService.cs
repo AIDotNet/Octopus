@@ -1,6 +1,6 @@
 using System.Diagnostics;
 using System.Runtime;
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Shell;
 using Octopus.App.Workspace;
 using Octopus.FileSystem;
@@ -44,9 +44,9 @@ public sealed class BackgroundMemoryTrimService : IDisposable
     private readonly Action _collectBackground;
 
     private ShellView? _shellView;
-    private DispatcherTimer? _timer;
+    private IUiTimer? _timer;
     private TrimStage? _pendingStage;
-    private DispatcherTimer? _inactiveTimer;
+    private IUiTimer? _inactiveTimer;
     private volatile bool _isWindowVisible = true;
     private volatile bool _isWindowActive = true;
     private int _visibilityGeneration;
@@ -313,8 +313,7 @@ public sealed class BackgroundMemoryTrimService : IDisposable
         }
         if (_inactiveTimer is null)
         {
-            _inactiveTimer = new DispatcherTimer();
-            _inactiveTimer.Tick += OnInactiveTimerTick;
+            _inactiveTimer = UiDispatcher.Current.CreateTimer(delay, OnInactiveTimerTick);
         }
         _inactiveTimer.Stop();
         _inactiveTimer.Interval = delay;
@@ -324,12 +323,11 @@ public sealed class BackgroundMemoryTrimService : IDisposable
     private void StopInactiveTimer()
     {
         if (_inactiveTimer is null) return;
-        _inactiveTimer.Stop();
-        _inactiveTimer.Tick -= OnInactiveTimerTick;
+        _inactiveTimer.Dispose();
         _inactiveTimer = null;
     }
 
-    private void OnInactiveTimerTick(object? sender, EventArgs e)
+    private void OnInactiveTimerTick()
     {
         StopInactiveTimer();
         if (_disposed || !_isWindowVisible || _isWindowActive) return;
@@ -342,13 +340,12 @@ public sealed class BackgroundMemoryTrimService : IDisposable
         _pendingStage = stage;
         if (delay <= TimeSpan.Zero)
         {
-            OnTimerTick(null, EventArgs.Empty);
+            OnTimerTick();
             return;
         }
         if (_timer is null)
         {
-            _timer = new DispatcherTimer();
-            _timer.Tick += OnTimerTick;
+            _timer = UiDispatcher.Current.CreateTimer(delay, OnTimerTick);
         }
         _timer.Stop();
         _timer.Interval = delay;
@@ -359,12 +356,11 @@ public sealed class BackgroundMemoryTrimService : IDisposable
     {
         _pendingStage = null;
         if (_timer is null) return;
-        _timer.Stop();
-        _timer.Tick -= OnTimerTick;
+        _timer.Dispose();
         _timer = null;
     }
 
-    private void OnTimerTick(object? sender, EventArgs e)
+    private void OnTimerTick()
     {
         var stage = _pendingStage;
         StopTimer();
@@ -448,7 +444,7 @@ public sealed class BackgroundMemoryTrimService : IDisposable
             if (!_disposed && _isWindowVisible && !_isWindowActive
                 && Volatile.Read(ref _activeGeneration) == expectedGeneration)
             {
-                Dispatcher.UIThread.Post(() =>
+                UiDispatcher.Current.Post(() =>
                 {
                     if (!_disposed && _isWindowVisible && !_isWindowActive
                         && Volatile.Read(ref _activeGeneration) == expectedGeneration)

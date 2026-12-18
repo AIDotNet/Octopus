@@ -1,5 +1,5 @@
-using Avalonia.Threading;
 using Octopus.App.Activity;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using Octopus.App.Workspace;
 using Octopus.Core.Projects;
@@ -948,7 +948,7 @@ public sealed class WorkspaceCleanupService : IWorkspaceCleanupService
 
     private void NotifyAutoCleanupToast(int removedCount)
     {
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (_windows?.Window is not { } window) return;
             Toast.Show(
@@ -1010,23 +1010,9 @@ public sealed class WorkspaceCleanupService : IWorkspaceCleanupService
     // symlink in the chain (on macOS /var and /tmp are links), not just the final component.
     private static string NormalizeRealPath(string path) => Common.RealPath.Resolve(path);
 
-    private static Task<T> RunOnUiAsync<T>(Func<T> func)
-    {
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            return Task.FromResult(func());
-        }
-        return Dispatcher.UIThread.InvokeAsync(func).GetTask();
-    }
+    private static Task<T> RunOnUiAsync<T>(Func<T> func) => UiDispatcher.Current.InvokeAsync(func);
 
-    private static Task<T> RunOnUiAsync<T>(Func<Task<T>> func)
-    {
-        if (Dispatcher.UIThread.CheckAccess())
-        {
-            return func();
-        }
-        return Dispatcher.UIThread.InvokeAsync(func);
-    }
+    private static Task<T> RunOnUiAsync<T>(Func<Task<T>> func) => UiDispatcher.Current.InvokeAsync(func);
 
     public void Dispose()
     {
