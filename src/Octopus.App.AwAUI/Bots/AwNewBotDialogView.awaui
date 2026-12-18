@@ -1,0 +1,141 @@
+@using global::Octopus.Core.Bots
+
+<div class="octo-bot-dialog-card" data-slot="new-bot-dialog">
+    <div class="octo-row-between">
+        <text style="font-weight: 600; font-size: var(--arc-type-lg);">@AwSettingsText.Bi("创建新 Bot", "Create New Bot")</text>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    <div class="octo-col" style="gap: 4px;">
+        <text class="octo-settings-group-header">@AwSettingsText.Bi("起始模板", "Starter Template")</text>
+        <AwA.Arc.SegmentedControl Value="@TemplateId" ValueChanged="OnTemplateChanged" Options="@TemplateOptions" Size="ControlSize.Small" />
+    </div>
+
+    <AwSettingsGroup>
+        <AwSettingsRow Header="@AwSettingsText.Bi("Bot 名称", "Bot Name")">
+            <AwA.Arc.Input Value="@BotName" ValueChanged="@(v => BotName = v)" Placeholder="PR Guardian" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("默认智能体", "Agent")">
+            <AwA.Arc.Select Value="@AgentId" ValueChanged="@(v => AgentId = v)" Options="@AgentOptions" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("运行位置", "Host Location")">
+            <AwA.Arc.SegmentedControl Value="@HostDeviceKey" ValueChanged="@(v => HostDeviceKey = v)" Options="@HostOptions" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("工作目录", "Working Directory")">
+            <AwA.Arc.Input Value="@WorkingDir" ValueChanged="@(v => WorkingDir = v)" Placeholder="~/code/project" Size="ControlSize.Small" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwBotAvatarPickerView Initial="@(string.IsNullOrWhiteSpace(BotName) ? "B" : BotName.Trim()[..1].ToUpperInvariant())"
+                           InitialColor="@AvatarColor"
+                           OnColorChanged="@(c => AvatarColor = c)" />
+
+    <div class="octo-col" style="gap: 4px;">
+        <text class="octo-settings-group-header">SOUL.md</text>
+        <AwA.Arc.Textarea Value="@Soul" ValueChanged="@(v => Soul = v)" Rows="3" Placeholder="@AwSettingsText.Bi("定义该 Bot 的角色定位与职责…", "Define this Bot's persona and responsibilities…")" />
+    </div>
+
+    <div class="octo-row-between">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            @AppLangResources.Get(AppLangResourceKind.Cancel)
+        </AwA.Arc.Button>
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnCreate">
+            @AwSettingsText.Bi("创建 Bot", "Create Bot")
+        </AwA.Arc.Button>
+    </div>
+</div>
+
+@code {
+    public Action<BotDefinition>? OnCreated { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private string _templateId = "blank";
+
+    [State]
+    private string _botName = "";
+
+    [State]
+    private string _agentId = "claude";
+
+    [State]
+    private string _hostDeviceKey = "local";
+
+    [State]
+    private string _workingDir = "";
+
+    [State]
+    private string _avatarColor = "#5B5BD6";
+
+    [State]
+    private string _soul = "";
+
+    private IReadOnlyList<SegmentedOption> TemplateOptions =>
+    [
+        new("blank", AwSettingsText.Bi("空白", "Blank")),
+        new("pr", AwSettingsText.Bi("PR 审查", "PR Reviewer")),
+        new("ci", AwSettingsText.Bi("CI 守望", "CI Watcher")),
+        new("daily", AwSettingsText.Bi("每日简报", "Daily Digest")),
+    ];
+
+    private static readonly IReadOnlyList<SelectOption> AgentOptions =
+    [
+        new("claude", "Claude Code"),
+        new("codex", "Codex CLI"),
+        new("gemini", "Gemini CLI"),
+        new("agy", "Antigravity CLI"),
+    ];
+
+    private IReadOnlyList<SegmentedOption> HostOptions =>
+    [
+        new("local", AwSettingsText.Bi("本机", "Local")),
+        new("remote:cloud-hk-01", AwSettingsText.Bi("云主机", "Cloud")),
+        new("remote:peer-workstation", AwSettingsText.Bi("远端设备", "Remote")),
+    ];
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+    }
+
+    private void OnTemplateChanged(string id)
+    {
+        TemplateId = id;
+        switch (id)
+        {
+            case "pr":
+                BotName = "PR Reviewer";
+                Soul = "Review open pull requests for bugs, style violations, and missing tests.";
+                break;
+            case "ci":
+                BotName = "CI Watcher";
+                Soul = "Monitor CI pipelines, diagnose flaky failures, and open fix suggestions.";
+                break;
+            case "daily":
+                BotName = "Daily Digest";
+                Soul = "Summarize commits, issues, and open tasks every weekday morning.";
+                break;
+        }
+    }
+
+    private void OnCreate(global::AwAUI.UI.PointerEvent _)
+    {
+        var name = string.IsNullOrWhiteSpace(BotName) ? "New Bot" : BotName.Trim();
+        var bot = new BotDefinition
+        {
+            Name = name,
+            Slug = name.ToLowerInvariant().Replace(' ', '-'),
+            AgentId = AgentId,
+            HostDeviceKey = HostDeviceKey,
+            WorkingDirectory = string.IsNullOrWhiteSpace(WorkingDir) ? null : WorkingDir.Trim(),
+            Color = AvatarColor,
+            Soul = Soul,
+            TemplateId = TemplateId,
+            Chats = [new BotChat { Kind = BotChatKind.Home, Title = "Home", Status = BotChatStatus.Idle }],
+        };
+        OnCreated?.Invoke(bot);
+    }
+}

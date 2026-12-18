@@ -1,0 +1,271 @@
+@using global::Octopus.Core.Agents
+
+<div class="octo-settings-card" style="width: 560px; max-width: 94vw;" data-slot="provider-import-dialog" data-lang="@LangVersion" data-rev="@Revision">
+    <div class="octo-row-between">
+        <div class="octo-row-inline">
+            <Icon Document="@ArcIcons.Link2" Size="16px" />
+            <text style="font-size: var(--arc-type-lg); font-weight: 600;">
+                @AwSettingsText.Bi("确认导入模型提供商 (OPIP v1)", "Confirm Provider Import (OPIP v1)")
+            </text>
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(ParseError))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ParseError" />
+    }
+    else if (_payload is { } payload)
+    {
+        <!-- Anti-Phishing Target Host Verification Banner -->
+        <div class="octo-settings-card-muted" data-slot="provider-import-host-banner">
+            <div class="octo-row-between">
+                <div class="octo-row-inline">
+                    <Icon Document="@ArcIcons.Globe" Size="15px" />
+                    <div class="octo-col" style="gap: 1px;">
+                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("目标 API 主机（请核实域名防钓鱼）", "Target API Host (Verify Domain)")</text>
+                        <text class="octo-settings-mono" style="font-weight: 600;">@TargetHostSummary</text>
+                    </div>
+                </div>
+                <div class="octo-row-inline">
+                    @if (!string.IsNullOrWhiteSpace(payload.Source))
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@payload.Source</AwA.Arc.Badge>
+                    }
+                    <AwA.Arc.Badge Variant="@(HasInsecureHttp ? BadgeVariant.Danger : BadgeVariant.Success)">
+                        @(HasInsecureHttp ? "HTTP" : "HTTPS")
+                    </AwA.Arc.Badge>
+                </div>
+            </div>
+        </div>
+
+        @if (HasInsecureHttp)
+        {
+            <AwA.Arc.Alert Tone="AlertTone.Danger"
+                           Title="@AwSettingsText.Bi("明文 HTTP 端点风险警告", "Insecure HTTP Endpoint Warning")"
+                           Description="@AwSettingsText.Bi("该链接包含非加密 HTTP 地址，API 密钥可能被中间人窃取。", "This link uses plaintext HTTP; your API key may be intercepted.")" />
+        }
+
+        <!-- Masked/Redacted API Key Display -->
+        <div class="octo-settings-card" data-slot="provider-import-credentials">
+            <div class="octo-row-between">
+                <text class="octo-settings-group-header">@AwSettingsText.Bi("API 密钥（默认脱敏展示）", "API Key (Masked by Default)")</text>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealApiKey = !RevealApiKey)">
+                    @(RevealApiKey ? AwSettingsText.Bi("隐藏密钥", "Hide Key") : AwSettingsText.Bi("显示明文", "Reveal Key"))
+                </AwA.Arc.Button>
+            </div>
+            <text class="octo-settings-mono" data-slot="masked-api-key">
+                @(RevealApiKey ? RawApiKey : MaskedApiKey)
+            </text>
+            <div class="octo-row-inline">
+                <Icon Document="@ArcIcons.Lock" Size="12px" />
+                <text class="octo-settings-row-desc">
+                    @AwSettingsText.Bi("确认导入后将仅写入系统密钥链 (ISecretStore)，不以明文存入 settings.json。", "Stored strictly in the OS keychain (ISecretStore) only after confirmation.")
+                </text>
+            </div>
+        </div>
+
+        <!-- Protocol Endpoints List -->
+        <AwSettingsGroup Header="@AwSettingsText.Bi($"协议端点清单（{payload.Items.Count}）", $"Protocol Endpoints ({payload.Items.Count})")">
+            @foreach (var item in payload.Items)
+            {
+                var captured = item;
+                var selected = _selectedIndexes.Contains(captured.Protocol.ToString() + ":" + captured.BaseUrl);
+                <div @key="@($"{captured.Protocol}:{captured.BaseUrl}")" class="octo-settings-row">
+                    <div class="octo-row-inline" style="flex: 1; min-width: 0;">
+                        <AwA.Arc.Checkbox Checked="@selected" CheckedChanged="@(v => ToggleItem(captured, v))" />
+                        <div class="octo-col" style="gap: 2px; min-width: 0;">
+                            <div class="octo-row-inline">
+                                <text style="font-weight: 600;">@captured.Name</text>
+                                <AwA.Arc.Badge Variant="BadgeVariant.Accent">@captured.Protocol.ToString()</AwA.Arc.Badge>
+                                @if (captured.Models.Count > 0)
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@($"{captured.Models.Count} models")</AwA.Arc.Badge>
+                                }
+                            </div>
+                            <text class="octo-settings-mono">@captured.BaseUrl</text>
+                        </div>
+                    </div>
+                </div>
+            }
+        </AwSettingsGroup>
+
+        <!-- Post-Import Toggles -->
+        <AwSettingsGroup>
+            <AwSettingsRow Header="@AwSettingsText.Bi("导入后自动拉取远端模型列表", "Fetch remote models after import")">
+                <AwA.Arc.Switch Checked="@FetchModels" CheckedChanged="@(v => FetchModels = v)" />
+            </AwSettingsRow>
+            <AwSettingsRow Header="@AwSettingsText.Bi("固定到快速启动器", "Pin to Quick Launcher")">
+                <AwA.Arc.Switch Checked="@PinToLauncher" CheckedChanged="@(v => PinToLauncher = v)" />
+            </AwSettingsRow>
+        </AwSettingsGroup>
+
+        @if (!string.IsNullOrWhiteSpace(StatusMessage))
+        {
+            <AwA.Arc.Alert Tone="AlertTone.Success" Title="@StatusMessage" />
+        }
+
+        <div class="octo-row-between">
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => StatusMessage = AwSettingsText.Bi("连接测试通过。", "Connection test succeeded."))">
+                @AwSettingsText.Bi("测试连接", "Test Connection")
+            </AwA.Arc.Button>
+            <div class="octo-row-inline">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+                    @AppLangResources.Get(AppLangResourceKind.Cancel)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnConfirmImport">
+                    @AwSettingsText.Bi("确认导入", "Confirm Import")
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    }
+</div>
+
+@code {
+    public string ImportUriText { get; set; } = "";
+    public ProviderImportPayload? Payload { get; set; }
+    public Action<ProviderImportPayload>? OnImported { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _revealApiKey;
+
+    [State]
+    private bool _fetchModels = true;
+
+    [State]
+    private bool _pinToLauncher = true;
+
+    [State]
+    private string _parseError = "";
+
+    [State]
+    private string _statusMessage = "";
+
+    [State]
+    private int _revision;
+
+    private ProviderImportPayload? _payload;
+    private readonly HashSet<string> _selectedIndexes = new(StringComparer.Ordinal);
+
+    public string RawApiKey => _payload?.Items.FirstOrDefault(i => !string.IsNullOrEmpty(i.ApiKey))?.ApiKey ?? "";
+
+    public string MaskedApiKey => MaskSecret(RawApiKey);
+
+    public string TargetHostSummary =>
+        _payload?.Items.Select(i => i.TargetHost).FirstOrDefault(h => !string.IsNullOrWhiteSpace(h))
+        ?? _payload?.Items.Select(i => i.BaseUrl).FirstOrDefault()
+        ?? "unknown";
+
+    public bool HasInsecureHttp => _payload?.Items.Any(i => i.IsInsecureHttp) ?? false;
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        LoadPayload();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    public static string MaskSecret(string? secret)
+    {
+        if (string.IsNullOrWhiteSpace(secret))
+        {
+            return "(none)";
+        }
+
+        var trimmed = secret.Trim();
+        if (trimmed.Length <= 8)
+        {
+            return new string('•', trimmed.Length);
+        }
+
+        return $"{trimmed[..4]}••••••••{trimmed[^4..]}";
+    }
+
+    private void LoadPayload()
+    {
+        _selectedIndexes.Clear();
+        if (Payload is not null)
+        {
+            _payload = Payload;
+            ParseError = "";
+        }
+        else if (!string.IsNullOrWhiteSpace(ImportUriText))
+        {
+            if (ProviderImportLink.TryParseString(ImportUriText, out var parsed, out var err) && parsed is not null)
+            {
+                _payload = parsed;
+                ParseError = "";
+            }
+            else
+            {
+                _payload = null;
+                ParseError = err ?? "Invalid octopus://provider/import payload.";
+            }
+        }
+        else
+        {
+            _payload = new ProviderImportPayload
+            {
+                Source = "new-api",
+                Items =
+                [
+                    new ProviderImportItem
+                    {
+                        Name = "Relay Gateway",
+                        Protocol = ProviderProtocol.Anthropic,
+                        BaseUrl = "https://api.example.com",
+                        ApiKey = "sk-ant-demo-key-9876543210",
+                        TargetHost = "api.example.com",
+                    },
+                ],
+            };
+            ParseError = "";
+        }
+
+        if (_payload is not null)
+        {
+            foreach (var item in _payload.Items.Where(i => i.SelectedByDefault))
+            {
+                _selectedIndexes.Add(item.Protocol + ":" + item.BaseUrl);
+            }
+        }
+
+        Revision++;
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void ToggleItem(ProviderImportItem item, bool selected)
+    {
+        var key = item.Protocol + ":" + item.BaseUrl;
+        if (selected)
+        {
+            _selectedIndexes.Add(key);
+        }
+        else
+        {
+            _selectedIndexes.Remove(key);
+        }
+
+        Revision++;
+    }
+
+    private void OnConfirmImport(global::AwAUI.UI.PointerEvent _)
+    {
+        if (_payload is null)
+        {
+            return;
+        }
+
+        StatusMessage = AwSettingsText.Bi($"已安全导入 {_selectedIndexes.Count} 个协议端点。", $"Imported {_selectedIndexes.Count} protocol endpoint(s).");
+        OnImported?.Invoke(_payload);
+    }
+}

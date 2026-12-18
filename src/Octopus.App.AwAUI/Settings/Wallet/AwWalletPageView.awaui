@@ -1,0 +1,48 @@
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-wallet-page" data-lang="@LangVersion">
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AwSettingsText.Bi("钱包与额度", "Wallet & Credits")</text>
+        <AwSettingHelpTip Tip="@AwSettingsText.Bi("查看账号余额、云主机流量配额与模型调用账单。", "View account balance, cloud traffic quotas, and model billing ledger.")" />
+    </div>
+
+    <div class="octo-settings-option-grid">
+        <AwA.Arc.MetricCard Label="@AwSettingsText.Bi("可用余额", "Available Balance")" Value="$12.50" Subtext="octoterm.si" />
+        <AwA.Arc.MetricCard Label="@AwSettingsText.Bi("本月云流量", "Cloud Traffic")" Value="1.4 GB" Subtext="@AwSettingsText.Bi("剩余 8.6 GB", "8.6 GB remaining")" />
+    </div>
+
+    <AwSettingsGroup Header="@AwSettingsText.Bi("计费与充值", "Billing")">
+        <AwSettingsRow Header="@AwSettingsText.Bi("在线充值", "Top Up Credits")"
+                       Description="@AwSettingsText.Bi("前往 octoterm.si 账户中心管理余额与发票。", "Manage credits and invoices at octoterm.si.")">
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => Notice = AwSettingsText.Bi("已打开 octoterm.si 钱包页面。", "Opened octoterm.si wallet."))">
+                <Icon Document="@ArcIcons.ExternalLink" Size="13px" />
+                <span>@AwSettingsText.Bi("前往充值", "Top Up")</span>
+            </AwA.Arc.Button>
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    @if (!string.IsNullOrWhiteSpace(Notice))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Info" Title="@Notice" Dismissible="true" OnDismiss="@(() => Notice = "")" />
+    }
+</div>
+
+@code {
+    public ISettingsStore? Settings { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _notice = "";
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+}

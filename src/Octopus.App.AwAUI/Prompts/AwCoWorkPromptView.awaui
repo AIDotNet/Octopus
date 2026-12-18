@@ -1,0 +1,100 @@
+@using global::Octopus.Core.Settings
+@using global::Octopus.Storage
+
+@if (IsOpen)
+{
+    <div class="octo-col" style="align-items: flex-end; gap: 6px;" data-slot="cowork-prompt-view" data-lang="@LangVersion">
+        @if (IsCloseMenuOpen && !ShowOpenedNotice)
+        {
+            <div class="octo-settings-card" style="flex-direction: row; padding: 4px 6px; gap: 4px; border-radius: 10px;">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnSnooze">
+                    @AppLangResources.Format(AppLangResourceKind.CoWorkPromptSnoozeDays, CoWorkPromptSettings.DefaultFirstSnoozeDays)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnDismissForever">
+                    @AppLangResources.Get(AppLangResourceKind.CoWorkPromptDismissForever)
+                </AwA.Arc.Button>
+            </div>
+        }
+
+        @if (!ShowOpenedNotice)
+        {
+            <div class="octo-settings-card" style="flex-direction: row; align-items: center; padding: 7px 10px; gap: 10px; border-radius: 999px;">
+                <Icon Document="@ArcIcons.Link2" Size="15px" />
+                <div class="octo-col" style="gap: 1px;">
+                    <text style="font-size: 12px; font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.CoWorkPromptTitle)</text>
+                    <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.CoWorkPromptSubtitle)</text>
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnLinkClicked">
+                    <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.CoWorkPromptLink)</span>
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsCloseMenuOpen = !IsCloseMenuOpen)">
+                    <Icon Document="@ArcIcons.X" Size="13px" />
+                </AwA.Arc.Button>
+            </div>
+        }
+        else
+        {
+            <div class="octo-settings-card" style="flex-direction: row; align-items: center; padding: 7px 14px; gap: 10px; border-radius: 999px;">
+                <Icon Document="@ArcIcons.Check" Size="14px" />
+                <div class="octo-col" style="gap: 1px;">
+                    <text style="font-size: 12px; font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.CoWorkPromptOpenedTitle)</text>
+                    <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.CoWorkPromptOpenedDetail)</text>
+                </div>
+            </div>
+        }
+    </div>
+}
+
+@code {
+    public ISettingsStore? Settings { get; set; }
+    public Action? OnLinkNow { get; set; }
+    public Action? OnDismissed { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _isOpen = true;
+
+    [State]
+    private bool _isCloseMenuOpen;
+
+    [State]
+    private bool _showOpenedNotice;
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnLinkClicked(global::AwAUI.UI.PointerEvent _)
+    {
+        ShowOpenedNotice = true;
+        IsCloseMenuOpen = false;
+        OnLinkNow?.Invoke();
+    }
+
+    private void OnSnooze(global::AwAUI.UI.PointerEvent _)
+    {
+        Settings?.Update(s =>
+        {
+            s.CoWorkPrompt.PromptCount++;
+            s.CoWorkPrompt.SnoozeUntilUtc = DateTimeOffset.UtcNow.AddDays(CoWorkPromptSettings.DefaultFirstSnoozeDays);
+        });
+        IsOpen = false;
+        OnDismissed?.Invoke();
+    }
+
+    private void OnDismissForever(global::AwAUI.UI.PointerEvent _)
+    {
+        Settings?.Update(s => s.CoWorkPrompt.DismissedForever = true);
+        IsOpen = false;
+        OnDismissed?.Invoke();
+    }
+}

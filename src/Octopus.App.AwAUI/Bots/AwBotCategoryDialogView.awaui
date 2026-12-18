@@ -1,0 +1,35 @@
+<div class="octo-bot-dialog-card" data-slot="bot-category-dialog">
+    <div class="octo-row-between">
+        <text style="font-weight: 600; font-size: var(--arc-type-lg);">@AwSettingsText.Bi("管理 Bot 分类", "Bot Category")</text>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+    <AwA.Arc.Input Value="@CategoryName"
+                   ValueChanged="@(v => CategoryName = v)"
+                   Placeholder="@AwSettingsText.Bi("例如 Engineering / Cloud / Personal", "e.g. Engineering / Cloud / Personal")"
+                   Size="ControlSize.Small" />
+    <div class="octo-row-between">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            @AppLangResources.Get(AppLangResourceKind.Cancel)
+        </AwA.Arc.Button>
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnConfirm?.Invoke(CategoryName.Trim()))">
+            @AwSettingsText.Bi("保存分类", "Save Category")
+        </AwA.Arc.Button>
+    </div>
+</div>
+
+@code {
+    public string InitialCategory { get; set; } = "";
+    public Action<string>? OnConfirm { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private string _categoryName = "";
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        CategoryName = InitialCategory;
+    }
+}

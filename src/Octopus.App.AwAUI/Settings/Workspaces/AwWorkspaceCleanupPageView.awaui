@@ -1,0 +1,130 @@
+@using global::Octopus.Core.Settings
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-workspaces-page" data-lang="@LangVersion">
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsNavWorkspaces)</text>
+        <AwSettingHelpTip Tip="@AwSettingsText.Bi("配置 Git Worktree 分支工作区根目录与自动清理规则。", "Configure Git worktree workspace root directory and automatic cleanup rules.")" />
+    </div>
+
+    <AwSettingsGroup Header="@AwSettingsText.Bi("工作区路径", "Workspace Location")">
+        <AwSettingsRow Header="@AwSettingsText.Bi("分支工作区根目录", "Workspaces Root Directory")"
+                       Description="@AwSettingsText.Bi("留空使用默认目录 ~/.octopus/workspaces。", "Leave blank to use ~/.octopus/workspaces.")">
+            <AwA.Arc.Input Value="@RootDirectory" ValueChanged="OnRootDirectoryChanged" Placeholder="~/.octopus/workspaces" Size="ControlSize.Small" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Header="@AwSettingsText.Bi("自动清理策略", "Automatic Cleanup")">
+        <AwSettingsRow Header="@AwSettingsText.Bi("清理已合并的分支工作区", "Delete merged workspaces")">
+            <AwA.Arc.Switch Checked="@DeleteMerged" CheckedChanged="OnDeleteMergedChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("同时删除已合并的本地分支", "Delete merged local branch")">
+            <AwA.Arc.Switch Checked="@DeleteMergedBranch" CheckedChanged="OnDeleteMergedBranchChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("清理无改动的空白工作区", "Delete unchanged workspaces")">
+            <AwA.Arc.Switch Checked="@DeleteUnchanged" CheckedChanged="OnDeleteUnchangedChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("清理长期不活跃工作区", "Delete inactive workspaces")">
+            <AwA.Arc.Switch Checked="@DeleteInactive" CheckedChanged="OnDeleteInactiveChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("不活跃天数阈值", "Inactive threshold (days)")">
+            <AwA.Arc.NumberField Value="@InactiveDays" ValueChanged="OnInactiveDaysChanged" Min="1" Max="365" Step="1" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("检查前执行 git fetch --prune", "Fetch before checking")">
+            <AwA.Arc.Switch Checked="@FetchBeforeCheck" CheckedChanged="OnFetchBeforeCheckChanged" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+</div>
+
+@code {
+    public ISettingsStore? Settings { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _rootDirectory = "";
+
+    [State]
+    private bool _deleteMerged;
+
+    [State]
+    private bool _deleteMergedBranch = true;
+
+    [State]
+    private bool _deleteUnchanged;
+
+    [State]
+    private bool _deleteInactive;
+
+    [State]
+    private double _inactiveDays = WorkspaceCleanupSettings.DefaultInactiveDays;
+
+    [State]
+    private bool _fetchBeforeCheck;
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        if (Settings is not null)
+        {
+            var cur = Settings.Current;
+            RootDirectory = cur.Workspaces.RootDirectory ?? "";
+            DeleteMerged = cur.WorkspaceCleanup.DeleteMerged;
+            DeleteMergedBranch = cur.WorkspaceCleanup.DeleteMergedBranch;
+            DeleteUnchanged = cur.WorkspaceCleanup.DeleteUnchanged;
+            DeleteInactive = cur.WorkspaceCleanup.DeleteInactive;
+            InactiveDays = cur.WorkspaceCleanup.InactiveDays;
+            FetchBeforeCheck = cur.WorkspaceCleanup.FetchBeforeCheck;
+        }
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnRootDirectoryChanged(string value)
+    {
+        RootDirectory = value;
+        Settings?.Update(s => s.Workspaces.RootDirectory = string.IsNullOrWhiteSpace(value) ? null : value.Trim());
+    }
+
+    private void OnDeleteMergedChanged(bool v)
+    {
+        DeleteMerged = v;
+        Settings?.Update(s => s.WorkspaceCleanup.DeleteMerged = v);
+    }
+
+    private void OnDeleteMergedBranchChanged(bool v)
+    {
+        DeleteMergedBranch = v;
+        Settings?.Update(s => s.WorkspaceCleanup.DeleteMergedBranch = v);
+    }
+
+    private void OnDeleteUnchangedChanged(bool v)
+    {
+        DeleteUnchanged = v;
+        Settings?.Update(s => s.WorkspaceCleanup.DeleteUnchanged = v);
+    }
+
+    private void OnDeleteInactiveChanged(bool v)
+    {
+        DeleteInactive = v;
+        Settings?.Update(s => s.WorkspaceCleanup.DeleteInactive = v);
+    }
+
+    private void OnInactiveDaysChanged(double v)
+    {
+        var days = Math.Clamp((int)Math.Round(v), WorkspaceCleanupSettings.MinInactiveDays, WorkspaceCleanupSettings.MaxInactiveDays);
+        InactiveDays = days;
+        Settings?.Update(s => s.WorkspaceCleanup.InactiveDays = days);
+    }
+
+    private void OnFetchBeforeCheckChanged(bool v)
+    {
+        FetchBeforeCheck = v;
+        Settings?.Update(s => s.WorkspaceCleanup.FetchBeforeCheck = v);
+    }
+}

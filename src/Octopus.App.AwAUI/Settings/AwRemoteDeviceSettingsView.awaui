@@ -1,0 +1,54 @@
+<div class="octo-settings-page" data-slot="settings-remote-device-view" data-lang="@LangVersion">
+    <div class="octo-settings-card">
+        <div class="octo-row-between">
+            <div class="octo-row-inline">
+                <Icon Document="@ArcIcons.Cloud" Size="18px" />
+                <text style="font-weight: 600; font-size: var(--arc-type-lg);">@DeviceName</text>
+                <AwA.Arc.Badge Variant="@(IsOnline ? BadgeVariant.Success : BadgeVariant.Outline)">
+                    @(IsOnline ? AwSettingsText.Bi("实时远程同步", "Live RPC") : AwSettingsText.Bi("离线", "Offline"))
+                </AwA.Arc.Badge>
+            </div>
+            <div class="octo-row-inline">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnPushFromLocal?.Invoke())">
+                    @AwSettingsText.Bi("从本机同步配置", "Push from Local")
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnSwitchToLocal?.Invoke())">
+                    @AwSettingsText.Bi("切回本机", "Back to Local")
+                </AwA.Arc.Button>
+            </div>
+        </div>
+        <text class="octo-settings-row-desc">
+            @AwSettingsText.Bi($"当前正在配置远端主机「{DeviceName}」的「{SectionKey}」模块。", $"Configuring '{SectionKey}' on remote host '{DeviceName}'.")
+        </text>
+    </div>
+
+    <AwSettingsGroup Header="@AwSettingsText.Bi("远端主机运行状态", "Remote Host Status")">
+        <AwSettingsRow Header="@AwSettingsText.Bi("模型提供商与密钥", "Providers & Secrets")">
+            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwSettingsText.Bi("端到端加密同步", "E2E Synced")</AwA.Arc.Badge>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("远端 MCP 服务", "Remote MCP Servers")">
+            <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi("已启用", "Enabled")</AwA.Arc.Badge>
+        </AwSettingsRow>
+    </AwSettingsGroup>
+</div>
+
+@code {
+    public string DeviceName { get; set; } = "Remote Host";
+    public string SectionKey { get; set; } = "agents";
+    public bool IsOnline { get; set; } = true;
+    public Action? OnPushFromLocal { get; set; }
+    public Action? OnSwitchToLocal { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+}

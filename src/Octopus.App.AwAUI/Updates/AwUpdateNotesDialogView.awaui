@@ -1,0 +1,40 @@
+<div class="octo-settings-card" style="width: 560px; max-width: 94vw;" data-slot="update-notes-dialog" data-lang="@LangVersion">
+    <div class="octo-row-between">
+        <div class="octo-row-inline">
+            <text style="font-size: var(--arc-type-lg); font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.UpdateNotesTitle)</text>
+            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@($"v{Version}")</AwA.Arc.Badge>
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    <div style="max-height: 380px; overflow-y: auto; padding: 4px 2px;">
+        <AwA.Arc.Markdown Text="@NotesMarkdown" />
+    </div>
+
+    <div class="octo-row-inline" style="justify-content: flex-end;">
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            @AppLangResources.Get(AppLangResourceKind.UpdateClose)
+        </AwA.Arc.Button>
+    </div>
+</div>
+
+@code {
+    public string Version { get; set; } = "2.1.0";
+    public string NotesMarkdown { get; set; } = "## Release Notes\n- Migrated Settings Center & Bots Ecosystem to AwAUI + Arc.";
+    public Action? OnClose { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+}

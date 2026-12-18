@@ -1,0 +1,121 @@
+<div class="octo-settings-card" style="width: 360px; max-width: 94vw;" data-slot="update-card-view" data-state="@State" data-lang="@LangVersion">
+    <div class="octo-row-between">
+        <div class="octo-row-inline">
+            <Icon Document="@(State == "ready" ? ArcIcons.CircleCheck : State == "failed" ? ArcIcons.CircleAlert : ArcIcons.ArrowUp)" Size="16px" />
+            <text style="font-weight: 600;">@TitleText</text>
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+
+    <text class="octo-settings-row-desc">@DetailText</text>
+
+    @if (!string.IsNullOrWhiteSpace(ReleaseNotesMarkdown))
+    {
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnOpenNotes?.Invoke())">
+            <span>@AppLangResources.Get(AppLangResourceKind.UpdateNotes)</span>
+            <Icon Document="@ArcIcons.ArrowUpRight" Size="12px" />
+        </AwA.Arc.Button>
+    }
+
+    @if (State == "downloading")
+    {
+        <AwA.Arc.Progress Value="@ProgressPercent" Max="100" ShowLabel="true" Label="@SpeedText" />
+    }
+
+    <div class="octo-row-inline" style="justify-content: flex-end; flex-wrap: wrap;">
+        @if (State == "available")
+        {
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnSkip?.Invoke())">
+                @AppLangResources.Get(AppLangResourceKind.UpdateSkip)
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnDeferDays?.Invoke(3))">
+                @AppLangResources.Get(AppLangResourceKind.UpdateDefer3Days)
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnStartDownload">
+                @AppLangResources.Get(AppLangResourceKind.UpdateDownload)
+            </AwA.Arc.Button>
+        }
+        else if (State == "downloading")
+        {
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => State = "available")">
+                @AppLangResources.Get(AppLangResourceKind.Cancel)
+            </AwA.Arc.Button>
+        }
+        else if (State == "ready")
+        {
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+                @AppLangResources.Get(AppLangResourceKind.UpdateLater)
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnRestartAndInstall?.Invoke())">
+                @AppLangResources.Get(AppLangResourceKind.UpdateRestart)
+            </AwA.Arc.Button>
+        }
+        else
+        {
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnStartDownload">
+                @AppLangResources.Get(AppLangResourceKind.UpdateRetry)
+            </AwA.Arc.Button>
+        }
+    </div>
+</div>
+
+@code {
+    public string Version { get; set; } = "2.1.0";
+    public string InitialState { get; set; } = "available";
+    public string ReleaseNotesMarkdown { get; set; } = "## What's New\n- Full AwAUI + Arc desktop migration.\n- Native QR code pairing.";
+    public Action? OnOpenNotes { get; set; }
+    public Action? OnSkip { get; set; }
+    public Action<int>? OnDeferDays { get; set; }
+    public Action? OnDownloadRequested { get; set; }
+    public Action? OnRestartAndInstall { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _state = "available";
+
+    [State]
+    private double _progressPercent = 42;
+
+    [State]
+    private string _speedText = "8.4 MB/s";
+
+    private string TitleText => State switch
+    {
+        "downloading" => AppLangResources.Get(AppLangResourceKind.UpdateDownloadingTitle),
+        "ready" => AppLangResources.Get(AppLangResourceKind.UpdateReadyTitle),
+        "failed" => AppLangResources.Get(AppLangResourceKind.UpdateFailedTitle),
+        _ => AppLangResources.Get(AppLangResourceKind.UpdateAvailableTitle),
+    };
+
+    private string DetailText => State switch
+    {
+        "ready" => AppLangResources.Get(AppLangResourceKind.UpdateReadyDetail),
+        _ => $"Octopus v{Version}",
+    };
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        if (!string.IsNullOrWhiteSpace(InitialState))
+        {
+            State = InitialState;
+        }
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnStartDownload(global::AwAUI.UI.PointerEvent _)
+    {
+        State = "downloading";
+        OnDownloadRequested?.Invoke();
+    }
+}

@@ -1,0 +1,147 @@
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-plugins-page" data-lang="@LangVersion">
+    <div class="octo-settings-page-header">
+        <div class="octo-settings-title-row">
+            <text class="octo-settings-title">@AwSettingsText.Bi("插件市场与权限", "Plugins & Permissions")</text>
+            <AwSettingHelpTip Tip="@AwSettingsText.Bi("管理内置与市场插件、运行状态与声明式权限授权。", "Manage built-in and marketplace plugins, runtime state, and declarative permission grants.")" />
+        </div>
+        <AwA.Arc.SegmentedControl Value="@ActiveTab" ValueChanged="@(v => ActiveTab = v)" Options="@TabOptions" Size="ControlSize.Small" />
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(Notice))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Success" Title="@Notice" Dismissible="true" OnDismiss="@(() => Notice = "")" />
+    }
+
+    @if (ActiveTab == "installed")
+    {
+        <AwSettingsGroup Header="@AwSettingsText.Bi($"已安装插件（{_plugins.Count}）", $"Installed Plugins ({_plugins.Count})")">
+            @foreach (var plugin in _plugins)
+            {
+                var captured = plugin;
+                <div @key="@captured.Id" class="octo-settings-row">
+                    <div class="octo-settings-row-info">
+                        <div class="octo-row-inline">
+                            <text style="font-weight: 600;">@captured.Name</text>
+                            <text class="octo-settings-mono">@captured.Version</text>
+                            <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.PermissionsSummary</AwA.Arc.Badge>
+                        </div>
+                        <text class="octo-settings-row-desc">@captured.Description</text>
+                    </div>
+                    <div class="octo-settings-row-control">
+                        <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => TogglePlugin(captured.Id, v))" />
+                    </div>
+                </div>
+            }
+        </AwSettingsGroup>
+    }
+    else if (ActiveTab == "marketplace")
+    {
+        <div class="octo-settings-card">
+            <AwA.Arc.SearchField Value="@MarketQuery" ValueChanged="@(v => MarketQuery = v)" Placeholder="@AwSettingsText.Bi("搜索 octoterm.si 插件市场…", "Search octoterm.si marketplace…")" Size="ControlSize.Small" />
+            <div class="octo-settings-group-body">
+                @foreach (var item in _marketItems)
+                {
+                    var captured = item;
+                    <div @key="@captured.Id" class="octo-settings-row">
+                        <div class="octo-settings-row-info">
+                            <div class="octo-row-inline">
+                                <text style="font-weight: 600;">@captured.Name</text>
+                                <AwA.Arc.Badge Variant="BadgeVariant.Accent">@captured.Version</AwA.Arc.Badge>
+                            </div>
+                            <text class="octo-settings-row-desc">@captured.Description</text>
+                        </div>
+                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => InstallMarketPlugin(captured))">
+                            @AwSettingsText.Bi("安装", "Install")
+                        </AwA.Arc.Button>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+    else
+    {
+        <AwSettingsGroup Header="@AwSettingsText.Bi("权限声明审计", "Permission Grants")">
+            <AwSettingsRow Header="network:outbound" Description="channel-telegram, channel-feishu">
+                <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AwSettingsText.Bi("已授权", "Granted")</AwA.Arc.Badge>
+            </AwSettingsRow>
+            <AwSettingsRow Header="storage:plugin-kv" Description="agent-usage, session-telemetry">
+                <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwSettingsText.Bi("沙盒隔离", "Sandboxed")</AwA.Arc.Badge>
+            </AwSettingsRow>
+        </AwSettingsGroup>
+    }
+</div>
+
+@code {
+    private sealed record PluginRow(string Id, string Name, string Version, string Description, string PermissionsSummary, bool Enabled);
+
+    public ISettingsStore? Settings { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _activeTab = "installed";
+
+    [State]
+    private string _marketQuery = "";
+
+    [State]
+    private string _notice = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<PluginRow> _plugins =
+    [
+        new("octopus.agent-usage", "Agent Usage Analytics", "2.1.0", "Tracks local token & session usage across agents", "storage:kv", true),
+        new("octopus.channel-telegram", "Telegram Bot Bridge", "2.0.4", "Connects Octopus Bots to Telegram groups & DMs", "network, bot:channel", true),
+        new("octopus.channel-feishu", "Feishu / Lark Bridge", "2.0.2", "Connects Octopus Bots to Feishu IM threads", "network, bot:channel", true),
+    ];
+
+    private readonly List<PluginRow> _marketItems =
+    [
+        new("octopus.theme-apple-glass", "Apple Glass Theme", "2.2.0", "Translucent floating-islands glass workbench theme", "theme:register", false),
+        new("octopus.channel-discord", "Discord Bot Bridge", "2.0.1", "Discord slash commands and thread relay for Bots", "network, bot:channel", false),
+    ];
+
+    private IReadOnlyList<SegmentedOption> TabOptions =>
+    [
+        new("installed", AwSettingsText.Bi("已安装", "Installed")),
+        new("marketplace", AwSettingsText.Bi("插件市场", "Marketplace")),
+        new("permissions", AwSettingsText.Bi("权限管理", "Permissions")),
+    ];
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void TogglePlugin(string id, bool enabled)
+    {
+        var idx = _plugins.FindIndex(p => p.Id == id);
+        if (idx >= 0)
+        {
+            _plugins[idx] = _plugins[idx] with { Enabled = enabled };
+            Revision++;
+        }
+    }
+
+    private void InstallMarketPlugin(PluginRow item)
+    {
+        if (_plugins.All(p => p.Id != item.Id))
+        {
+            _plugins.Add(item with { Enabled = true });
+        }
+
+        Notice = AwSettingsText.Bi($"已安装插件「{item.Name}」。", $"Installed plugin '{item.Name}'.");
+        ActiveTab = "installed";
+        Revision++;
+    }
+}

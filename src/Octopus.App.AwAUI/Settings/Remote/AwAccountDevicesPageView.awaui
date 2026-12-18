@@ -1,0 +1,131 @@
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-account-devices-page" data-lang="@LangVersion">
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.AccountDevicesTitle)</text>
+        <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.AccountDevicesSubtitle)" />
+    </div>
+
+    <AwSettingsGroup>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccount)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.AccountDevicesAccountHint)">
+            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AccountLabel</AwA.Arc.Badge>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.AccountCloudAutoStart)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.AccountCloudAutoStartHint)">
+            <AwA.Arc.Switch Checked="@AutoStartCloud" CheckedChanged="OnAutoStartCloudChanged" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.AccountDevicesPasswordGroup)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.AccountDevicesPasswordAccess)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.AccountDevicesPasswordAccessHint)">
+            <AwA.Arc.Switch Checked="@PasswordAccessEnabled" CheckedChanged="OnPasswordAccessChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.AccountDevicesPassword)">
+            <div class="octo-row-inline">
+                <text class="octo-settings-mono" style="font-size: var(--arc-type-base); font-weight: 700; letter-spacing: 2px;">
+                    @(RevealPassword ? AccessPassword : "••••••••")
+                </text>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealPassword = !RevealPassword)">
+                    @(RevealPassword
+                        ? AppLangResources.Get(AppLangResourceKind.AccountDevicesHide)
+                        : AppLangResources.Get(AppLangResourceKind.AccountDevicesShow))
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnRegeneratePassword">
+                    @AppLangResources.Get(AppLangResourceKind.AccountDevicesRegenerate)
+                </AwA.Arc.Button>
+            </div>
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.AccountDevicesList)">
+        @foreach (var dev in _devices)
+        {
+            <div @key="@dev.Name" class="octo-settings-row">
+                <div class="octo-settings-row-info">
+                    <div class="octo-row-inline">
+                        <text style="font-weight: 600;">@dev.Name</text>
+                        <AwA.Arc.Badge Variant="@(dev.Online ? BadgeVariant.Success : BadgeVariant.Outline)">
+                            @(dev.Online ? AppLangResources.Get(AppLangResourceKind.AccountDevicesOnline) : AwSettingsText.Bi("离线", "Offline"))
+                        </AwA.Arc.Badge>
+                    </div>
+                    <text class="octo-settings-mono">@dev.Platform</text>
+                </div>
+                <div class="octo-settings-row-control">
+                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@dev.RoleLabel</AwA.Arc.Badge>
+                </div>
+            </div>
+        }
+    </AwSettingsGroup>
+</div>
+
+@code {
+    private sealed record DeviceEntry(string Name, string Platform, string RoleLabel, bool Online);
+
+    public ISettingsStore? Settings { get; set; }
+
+    public string AccountLabel { get; set; } = "octoterm.si";
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _autoStartCloud = true;
+
+    [State]
+    private bool _passwordAccessEnabled = true;
+
+    [State]
+    private bool _revealPassword;
+
+    [State]
+    private string _accessPassword = "A7K9-M2P4";
+
+    private readonly List<DeviceEntry> _devices =
+    [
+        new(Environment.MachineName, "macOS · Desktop", "This Computer", Online: true),
+        new("Octopus Cloud (hk-free)", "Linux · Cloud Host", "Cloud", Online: true),
+    ];
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        if (Settings is not null)
+        {
+            AutoStartCloud = Settings.Current.Remote.AutoStartCloud;
+            PasswordAccessEnabled = Settings.Current.Remote.PasswordAccessEnabled;
+        }
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnAutoStartCloudChanged(bool v)
+    {
+        AutoStartCloud = v;
+        Settings?.Update(s => s.Remote.AutoStartCloud = v);
+    }
+
+    private void OnPasswordAccessChanged(bool v)
+    {
+        PasswordAccessEnabled = v;
+        Settings?.Update(s => s.Remote.PasswordAccessEnabled = v);
+    }
+
+    private void OnRegeneratePassword(global::AwAUI.UI.PointerEvent _)
+    {
+        const string alphabet = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+        var chars = new char[8];
+        for (var i = 0; i < chars.Length; i++)
+        {
+            chars[i] = alphabet[Random.Shared.Next(alphabet.Length)];
+        }
+
+        AccessPassword = $"{new string(chars, 0, 4)}-{new string(chars, 4, 4)}";
+        RevealPassword = true;
+    }
+}

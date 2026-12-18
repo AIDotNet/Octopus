@@ -1,0 +1,72 @@
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-voice-page" data-lang="@LangVersion">
+    <div class="octo-settings-title-row">
+        <text class="octo-settings-title">@AwSettingsText.Bi("语音输入", "Voice Input")</text>
+        <AwSettingHelpTip Tip="@AwSettingsText.Bi("配置按键说话快捷键、语音转文字引擎与麦克风设备。", "Configure push-to-talk shortcut, speech-to-text engine, and microphone device.")" />
+    </div>
+
+    <AwSettingsGroup Header="@AwSettingsText.Bi("听写与语音转文字", "Dictation & Speech-to-Text")">
+        <AwSettingsRow Header="@AwSettingsText.Bi("启用语音输入", "Enable Voice Input")">
+            <AwA.Arc.Switch Checked="@VoiceEnabled" CheckedChanged="@(v => VoiceEnabled = v)" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("识别引擎", "Recognition Engine")">
+            <AwA.Arc.Select Value="@Engine" ValueChanged="@(v => Engine = v)" Options="@EngineOptions" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("识别语言", "Spoken Language")">
+            <AwA.Arc.Select Value="@SpokenLanguage" ValueChanged="@(v => SpokenLanguage = v)" Options="@SpokenLanguageOptions" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("触发快捷键", "Push-to-Talk Shortcut")">
+            <AwA.Arc.ShortcutRecorder Shortcut="@Shortcut" ShortcutChanged="@(v => Shortcut = v)" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("识别完成后自动发送", "Auto-send after transcription")">
+            <AwA.Arc.Switch Checked="@AutoSend" CheckedChanged="@(v => AutoSend = v)" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+</div>
+
+@code {
+    public ISettingsStore? Settings { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _voiceEnabled = true;
+
+    [State]
+    private string _engine = "whisper-local";
+
+    [State]
+    private string _spokenLanguage = "auto";
+
+    [State]
+    private string _shortcut = "Alt+Space";
+
+    [State]
+    private bool _autoSend;
+
+    private IReadOnlyList<SelectOption> EngineOptions =>
+    [
+        new("whisper-local", AwSettingsText.Bi("本地 Whisper（隐私优先）", "Local Whisper (Privacy-first)")),
+        new("openai-stt", "OpenAI Whisper API"),
+        new("system-dictation", AwSettingsText.Bi("系统原生听写", "OS Native Dictation")),
+    ];
+
+    private IReadOnlyList<SelectOption> SpokenLanguageOptions =>
+    [
+        new("auto", AwSettingsText.Bi("自动检测（中/英混合）", "Auto Detect (ZH / EN)")),
+        new("zh-CN", "中文"),
+        new("en-US", "English"),
+    ];
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+}

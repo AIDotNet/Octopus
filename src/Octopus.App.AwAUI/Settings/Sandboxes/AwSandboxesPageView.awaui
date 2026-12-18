@@ -1,0 +1,62 @@
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-sandboxes-page" data-lang="@LangVersion">
+    <div class="octo-settings-page-header">
+        <div class="octo-settings-title-row">
+            <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsNavSandboxes)</text>
+            <AwSettingHelpTip Tip="@AwSettingsText.Bi("配置 Docker / OpenSandbox 容器化隔离环境、默认镜像与网络策略。", "Configure Docker / OpenSandbox container isolation profiles, base images, and network policies.")" />
+        </div>
+        <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwSettingsText.Bi("OpenSandbox 就绪", "OpenSandbox Ready")</AwA.Arc.Badge>
+    </div>
+
+    <AwSettingsGroup Header="@AwSettingsText.Bi("默认沙盒策略", "Default Sandbox Policy")">
+        <AwSettingsRow Header="@AwSettingsText.Bi("默认基础镜像", "Default Base Image")">
+            <AwA.Arc.Input Value="@DefaultImage" ValueChanged="@(v => DefaultImage = v)" Placeholder="ghcr.io/octopus-ide/sandbox:latest" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("网络访问策略", "Network Policy")">
+            <AwA.Arc.SegmentedControl Value="@NetworkPolicy" ValueChanged="@(v => NetworkPolicy = v)" Options="@NetworkOptions" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("内存上限 (GB)", "Memory Limit (GB)")">
+            <AwA.Arc.NumberField Value="@MemoryLimitGb" ValueChanged="@(v => MemoryLimitGb = v)" Min="1" Max="64" Step="1" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("只读挂载宿主凭证", "Read-only credential mount")">
+            <AwA.Arc.Switch Checked="@ReadOnlyMounts" CheckedChanged="@(v => ReadOnlyMounts = v)" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+</div>
+
+@code {
+    public ISettingsStore? Settings { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _defaultImage = "ghcr.io/octopus-ide/sandbox:latest";
+
+    [State]
+    private string _networkPolicy = "Allow";
+
+    [State]
+    private double _memoryLimitGb = 4;
+
+    [State]
+    private bool _readOnlyMounts = true;
+
+    private IReadOnlyList<SegmentedOption> NetworkOptions =>
+    [
+        new("Allow", AwSettingsText.Bi("允许出网", "Allow")),
+        new("Internal", AwSettingsText.Bi("仅内网", "Internal")),
+        new("Deny", AwSettingsText.Bi("完全断网", "Deny")),
+    ];
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+}

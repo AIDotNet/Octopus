@@ -1,0 +1,45 @@
+<div class="octo-settings-row" data-slot="agent-row" data-agent-id="@AgentId">
+    <div class="octo-row-inline" style="flex: 1; min-width: 0;">
+        <AgentIcon AgentId="@AgentId" AgentName="@DisplayName" Size="20" />
+        <div class="octo-col" style="gap: 2px; min-width: 0;">
+            <div class="octo-row-inline">
+                <text style="font-weight: 600;">@DisplayName</text>
+                @if (IsInstalled)
+                {
+                    <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwSettingsText.Bi("已安装", "Installed")</AwA.Arc.Badge>
+                }
+                else
+                {
+                    <AwA.Arc.Badge Variant="BadgeVariant.Outline">@AwSettingsText.Bi("未安装", "Not Installed")</AwA.Arc.Badge>
+                }
+                @if (SupportsAcp)
+                {
+                    <AwA.Arc.Badge Variant="BadgeVariant.Accent">ACP</AwA.Arc.Badge>
+                }
+                @if (AccountCount > 1)
+                {
+                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi($"{AccountCount} 账户", $"{AccountCount} accounts")</AwA.Arc.Badge>
+                }
+            </div>
+            <text class="octo-settings-mono">@CommandSummary</text>
+        </div>
+    </div>
+    <div class="octo-settings-row-control">
+        <AwA.Arc.Switch Checked="@IsEnabled" CheckedChanged="@(v => OnEnabledChanged?.Invoke(v))" />
+        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnConfigure?.Invoke())">
+            @AwSettingsText.Bi("配置", "Configure")
+        </AwA.Arc.Button>
+    </div>
+</div>
+
+@code {
+    public string AgentId { get; set; } = "";
+    public string DisplayName { get; set; } = "";
+    public string CommandSummary { get; set; } = "";
+    public bool IsInstalled { get; set; }
+    public bool SupportsAcp { get; set; }
+    public bool IsEnabled { get; set; } = true;
+    public int AccountCount { get; set; } = 1;
+    public Action<bool>? OnEnabledChanged { get; set; }
+    public Action? OnConfigure { get; set; }
+}

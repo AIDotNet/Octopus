@@ -1,0 +1,138 @@
+@using global::Octopus.Core.Bots
+
+<div class="octo-bots-sidebar" data-slot="bot-panel-view">
+    <div class="octo-bots-sidebar-header">
+        <div class="octo-row-between">
+            <text style="font-weight: 700;">@AwSettingsText.Bi("Bots 生态", "Bots")</text>
+            <div class="octo-row-inline" style="gap: 4px;">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnNewGroupRequested?.Invoke())">
+                    <Icon Document="@ArcIcons.Users" Size="14px" />
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnNewBotRequested?.Invoke())">
+                    <Icon Document="@ArcIcons.Plus" Size="13px" />
+                    <span>@AwSettingsText.Bi("新建", "New")</span>
+                </AwA.Arc.Button>
+            </div>
+        </div>
+
+        <!-- Local / Remote / Cloud Host Filter -->
+        <AwA.Arc.SegmentedControl Value="@HostFilter"
+                                  ValueChanged="@(v => HostFilter = v)"
+                                  Options="@HostFilterOptions"
+                                  Size="ControlSize.Small" />
+
+        <AwA.Arc.SearchField Value="@SearchQuery"
+                             ValueChanged="@(v => SearchQuery = v)"
+                             Placeholder="@AwSettingsText.Bi("搜索 Bot 或群组…", "Search bots or groups…")"
+                             Size="ControlSize.Small" />
+    </div>
+
+    <div class="octo-bots-tree">
+        <!-- Quick Views: Calendar, Connectors, Authorized Roots -->
+        <div class="@(ActiveMode == "calendar" ? "octo-bot-row selected" : "octo-bot-row")"
+             data-bot-nav="calendar"
+             @onclick="@(() => OnOpenCalendar?.Invoke())">
+            <Icon Document="@ArcIcons.Calendar" Size="15px" />
+            <text style="flex: 1;">@AwSettingsText.Bi("Bot 日历与排期", "Bot Calendar")</text>
+        </div>
+        <div class="@(ActiveMode == "connectors" ? "octo-bot-row selected" : "octo-bot-row")"
+             data-bot-nav="connectors"
+             @onclick="@(() => OnOpenConnectors?.Invoke())">
+            <Icon Document="@ArcIcons.Link2" Size="15px" />
+            <text style="flex: 1;">@AwSettingsText.Bi("连接器目录", "Connectors")</text>
+        </div>
+        <div class="@(ActiveMode == "roots" ? "octo-bot-row selected" : "octo-bot-row")"
+             data-bot-nav="roots"
+             @onclick="@(() => OnOpenAuthorizedRoots?.Invoke())">
+            <Icon Document="@ArcIcons.Folder" Size="15px" />
+            <text style="flex: 1;">@AwSettingsText.Bi("授权根目录", "Authorized Roots")</text>
+        </div>
+
+        <!-- Bot Groups -->
+        @if (Groups.Count > 0)
+        {
+            <text class="octo-settings-nav-group-header" style="margin-top: 6px;">@AwSettingsText.Bi("Bot 群组", "Bot Groups")</text>
+            @foreach (var grp in Groups)
+            {
+                var captured = grp;
+                var selected = ActiveMode == "group" && SelectedGroupId == captured.Id;
+                <div @key="@captured.Id"
+                     class="@(selected ? "octo-bot-row selected" : "octo-bot-row")"
+                     @onclick="@(() => OnSelectGroup?.Invoke(captured.Id))">
+                    <Icon Document="@ArcIcons.Users" Size="15px" />
+                    <text style="flex: 1;">@captured.Name</text>
+                    @if (captured.PendingApprovals > 0)
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Warning">@($"{captured.PendingApprovals}")</AwA.Arc.Badge>
+                    }
+                </div>
+            }
+        }
+
+        <!-- Bots List -->
+        <text class="octo-settings-nav-group-header" style="margin-top: 6px;">@AwSettingsText.Bi($"智能体 Bot（{FilteredBots.Count}）", $"Bots ({FilteredBots.Count})")</text>
+        @foreach (var bot in FilteredBots)
+        {
+            var captured = bot;
+            var selected = ActiveMode == "bot" && SelectedBotId == captured.Id;
+            <div @key="@captured.Id"
+                 class="@(selected ? "octo-bot-row selected" : "octo-bot-row")"
+                 data-bot-id="@captured.Id"
+                 @onclick="@(() => OnSelectBot?.Invoke(captured.Id))">
+                <div class="octo-bot-avatar" style="@($"background-color:{captured.Color};")">@captured.Name[..1].ToUpperInvariant()</div>
+                <div class="octo-col" style="flex: 1; min-width: 0; gap: 1px;">
+                    <text style="font-size: var(--arc-type-sm);">@captured.Name</text>
+                    <text class="octo-settings-mono">@(captured.HostDeviceKey == "local" ? "local" : "cloud/remote")</text>
+                </div>
+                @if (captured.IsPaused)
+                {
+                    <AwA.Arc.Badge Variant="BadgeVariant.Outline">Paused</AwA.Arc.Badge>
+                }
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    public IReadOnlyList<BotDefinition> Bots { get; set; } = [];
+    public IReadOnlyList<AwBotGroupEntry> Groups { get; set; } = [];
+    public string ActiveMode { get; set; } = "bot";
+    public string SelectedBotId { get; set; } = "";
+    public string SelectedGroupId { get; set; } = "";
+    public Action<string>? OnSelectBot { get; set; }
+    public Action<string>? OnSelectGroup { get; set; }
+    public Action? OnOpenCalendar { get; set; }
+    public Action? OnOpenConnectors { get; set; }
+    public Action? OnOpenAuthorizedRoots { get; set; }
+    public Action? OnNewBotRequested { get; set; }
+    public Action? OnNewGroupRequested { get; set; }
+
+    [State]
+    private string _hostFilter = "all";
+
+    [State]
+    private string _searchQuery = "";
+
+    private IReadOnlyList<SegmentedOption> HostFilterOptions =>
+    [
+        new("all", AwSettingsText.Bi("全部", "All")),
+        new("local", AwSettingsText.Bi("本机", "Local")),
+        new("remote", AwSettingsText.Bi("云/远端", "Cloud")),
+    ];
+
+    private IReadOnlyList<BotDefinition> FilteredBots =>
+    [
+        .. Bots.Where(b =>
+            (HostFilter == "all"
+                || (HostFilter == "local" && b.HostDeviceKey == "local")
+                || (HostFilter == "remote" && b.HostDeviceKey != "local"))
+            && (string.IsNullOrWhiteSpace(SearchQuery)
+                || b.Name.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase))),
+    ];
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+    }
+}

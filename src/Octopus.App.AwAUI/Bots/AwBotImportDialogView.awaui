@@ -1,0 +1,23 @@
+<div class="octo-bot-dialog-card" data-slot="bot-import-dialog">
+    <div class="octo-row-between">
+        <text style="font-weight: 600; font-size: var(--arc-type-lg);">@AwSettingsText.Bi("导入 Bot 模板包", "Import Bot Bundle")</text>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.X" Size="14px" />
+        </AwA.Arc.Button>
+    </div>
+    <AwA.Arc.Input Value="@BundlePath" ValueChanged="@(v => BundlePath = v)" Placeholder="path/to/bot.octobot" Size="ControlSize.Small" />
+    <div class="octo-row-between">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">@AppLangResources.Get(AppLangResourceKind.Cancel)</AwA.Arc.Button>
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnImport?.Invoke(BundlePath.Trim()))">@AwSettingsText.Bi("导入 Bot", "Import Bot")</AwA.Arc.Button>
+    </div>
+</div>
+
+@code {
+    public Action<string>? OnImport { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private string _bundlePath = "";
+
+    protected override void OnMount() => AwBotsStyles.EnsureRegistered();
+}

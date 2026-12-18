@@ -1,0 +1,249 @@
+@using global::Octopus.Core.Settings
+@using global::Octopus.Storage
+
+<div class="octo-onboarding-root" data-slot="onboarding-view" data-step="@StepIndex" data-lang="@LangVersion">
+    <!-- Top Chrome: Brand + 4-Step Stepper + Language / Theme / Skip -->
+    <div class="octo-onboarding-header">
+        <div class="octo-row-inline">
+            <AgentIcon AgentId="claude" AgentName="Octopus" Size="20" />
+            <text style="font-weight: 700; font-size: var(--arc-type-lg);">Octopus</text>
+            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AppLangResources.Get(AppLangResourceKind.OnboardingWelcomeBadge)</AwA.Arc.Badge>
+        </div>
+
+        <AwA.Arc.Stepper Steps="@WizardSteps"
+                         ActiveIndex="@StepIndex"
+                         OnStepClick="@(idx => GoToStep(idx))" />
+
+        <div class="octo-row-inline">
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnToggleLanguage">
+                @(AwSettingsText.IsChinese ? "EN" : "中文")
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnSkip">
+                @AppLangResources.Get(AppLangResourceKind.OnboardingWelcomeQuickEnter)
+            </AwA.Arc.Button>
+        </div>
+    </div>
+
+    <!-- Step Content -->
+    <div class="octo-onboarding-body">
+        <div class="octo-onboarding-card">
+            @if (StepIndex == 0)
+            {
+                <!-- Step 1: Add Project -->
+                <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.OnboardingStepProject)</text>
+                <text class="octo-settings-subtitle">@AppLangResources.Get(AppLangResourceKind.NewProjectDescription)</text>
+                <AwSettingsGroup>
+                    <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.NewProjectFolder)">
+                        <AwA.Arc.Input Value="@ProjectPath"
+                                       ValueChanged="@(v => ProjectPath = v)"
+                                       Placeholder="@AppLangResources.Get(AppLangResourceKind.NewProjectFolderPlaceholder)"
+                                       Size="ControlSize.Small" />
+                    </AwSettingsRow>
+                    <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.NewProjectName)">
+                        <AwA.Arc.Input Value="@ProjectName"
+                                       ValueChanged="@(v => ProjectName = v)"
+                                       Placeholder="my-workspace"
+                                       Size="ControlSize.Small" />
+                    </AwSettingsRow>
+                </AwSettingsGroup>
+            }
+            else if (StepIndex == 1)
+            {
+                <!-- Step 2: Detect / Install Agent -->
+                <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.OnboardingStepAgent)</text>
+                <text class="octo-settings-subtitle">
+                    @AwSettingsText.Bi("选择一个本地已安装或待安装的编码智能体作为默认助手。", "Pick a detected or installable coding agent to power your first session.")
+                </text>
+                <div class="octo-settings-option-grid">
+                    @foreach (var agent in StarterAgents)
+                    {
+                        var captured = agent;
+                        var selected = SelectedAgentId == captured.Id;
+                        <div @key="@captured.Id"
+                             class="@(selected ? "octo-settings-option-card selected" : "octo-settings-option-card")"
+                             @onclick="@(() => SelectedAgentId = captured.Id)">
+                            <AgentIcon AgentId="@captured.Id" AgentName="@captured.Name" Size="22" />
+                            <div class="octo-col" style="gap: 2px;">
+                                <div class="octo-row-inline">
+                                    <text style="font-weight: 600;">@captured.Name</text>
+                                    <AwA.Arc.Badge Variant="@(captured.Installed ? BadgeVariant.Success : BadgeVariant.Outline)">
+                                        @(captured.Installed ? AwSettingsText.Bi("已检测到", "Detected") : AwSettingsText.Bi("可安装", "Installable"))
+                                    </AwA.Arc.Badge>
+                                </div>
+                                <text class="octo-settings-mono">@captured.Command</text>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+            else if (StepIndex == 2)
+            {
+                <!-- Step 3: Optional Provider -->
+                <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.OnboardingStepBackend)</text>
+                <text class="octo-settings-subtitle">
+                    @AwSettingsText.Bi("可直接使用智能体自带登录，或绑定托管 API 提供商 / 聚合网关（可选）。", "Use the agent's native sign-in, or optionally attach a managed API provider / aggregator.")
+                </text>
+                <AwA.Arc.SegmentedControl Value="@BackendChoice"
+                                          ValueChanged="@(v => BackendChoice = v)"
+                                          Options="@BackendChoiceOptions"
+                                          Size="ControlSize.Small" />
+                @if (BackendChoice == "provider")
+                {
+                    <AwSettingsGroup>
+                        <AwSettingsRow Header="Base URL">
+                            <AwA.Arc.Input Value="@ProviderBaseUrl" ValueChanged="@(v => ProviderBaseUrl = v)" Placeholder="https://api.anthropic.com" Size="ControlSize.Small" />
+                        </AwSettingsRow>
+                        <AwSettingsRow Header="API Key">
+                            <AwA.Arc.PasswordField Value="@ProviderApiKey" ValueChanged="@(v => ProviderApiKey = v)" Placeholder="sk-..." Size="ControlSize.Small" />
+                        </AwSettingsRow>
+                    </AwSettingsGroup>
+                }
+            }
+            else
+            {
+                <!-- Step 4: Launch First Session -->
+                <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.OnboardingStepLaunch)</text>
+                <text class="octo-settings-subtitle">@AppLangResources.Get(AppLangResourceKind.OnboardingWelcomeSubtitle)</text>
+                <AwSettingsGroup>
+                    <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.OnboardingStepProject)">
+                        <text class="octo-settings-mono">@(string.IsNullOrWhiteSpace(ProjectPath) ? "~/code/Octopus" : ProjectPath)</text>
+                    </AwSettingsRow>
+                    <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.OnboardingStepAgent)">
+                        <div class="octo-row-inline">
+                            <AgentIcon AgentId="@SelectedAgentId" AgentName="@SelectedAgentId" Size="16" />
+                            <text style="font-weight: 600;">@SelectedAgentId</text>
+                        </div>
+                    </AwSettingsRow>
+                    <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.OnboardingStepBackend)">
+                        <AwA.Arc.Badge Variant="BadgeVariant.Accent">@BackendChoice</AwA.Arc.Badge>
+                    </AwSettingsRow>
+                </AwSettingsGroup>
+            }
+        </div>
+    </div>
+
+    <!-- Footer Controls -->
+    <div class="octo-onboarding-footer">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@(StepIndex == 0)" OnClick="OnBack">
+            @AwSettingsText.Bi("上一步", "Back")
+        </AwA.Arc.Button>
+
+        @if (StepIndex < 3)
+        {
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnNext">
+                <span>@AwSettingsText.Bi("下一步", "Next")</span>
+                <Icon Document="@ArcIcons.ArrowRight" Size="14px" />
+            </AwA.Arc.Button>
+        }
+        else
+        {
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Medium" OnClick="OnLaunchFirstSession">
+                <Icon Document="@ArcIcons.Play" Size="14px" />
+                <span>@AppLangResources.Get(AppLangResourceKind.OnboardingWelcomeStart)</span>
+            </AwA.Arc.Button>
+        }
+    </div>
+</div>
+
+@code {
+    private sealed record StarterAgent(string Id, string Name, string Command, bool Installed);
+
+    public ISettingsStore? Settings { get; set; }
+
+    public AwThemeService? ThemeService { get; set; }
+
+    public Action? OnCompleted { get; set; }
+
+    public Action? OnSkipped { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private int _stepIndex;
+
+    [State]
+    private string _projectPath = "~/code/Octopus";
+
+    [State]
+    private string _projectName = "Octopus";
+
+    [State]
+    private string _selectedAgentId = "claude";
+
+    [State]
+    private string _backendChoice = "native";
+
+    [State]
+    private string _providerBaseUrl = "https://api.anthropic.com";
+
+    [State]
+    private string _providerApiKey = "";
+
+    private static readonly IReadOnlyList<StarterAgent> StarterAgents =
+    [
+        new("claude", "Claude Code", "claude", true),
+        new("codex", "Codex CLI", "codex", true),
+        new("gemini", "Gemini CLI", "gemini", true),
+        new("agy", "Antigravity CLI", "agy", false),
+    ];
+
+    private IReadOnlyList<StepItem> WizardSteps =>
+    [
+        new(AppLangResources.Get(AppLangResourceKind.OnboardingStepProject)),
+        new(AppLangResources.Get(AppLangResourceKind.OnboardingStepAgent)),
+        new(AppLangResources.Get(AppLangResourceKind.OnboardingStepBackend)),
+        new(AppLangResources.Get(AppLangResourceKind.OnboardingStepLaunch)),
+    ];
+
+    private IReadOnlyList<SegmentedOption> BackendChoiceOptions =>
+    [
+        new("native", AwSettingsText.Bi("使用 Agent 原生登录", "Agent Native Sign-In")),
+        new("provider", AwSettingsText.Bi("配置托管提供商", "Managed API Provider")),
+    ];
+
+    public int CurrentStepIndex => StepIndex;
+
+    protected override void OnMount()
+    {
+        AwOnboardingStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    public void GoToStep(int index)
+    {
+        StepIndex = Math.Clamp(index, 0, 3);
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnToggleLanguage(global::AwAUI.UI.PointerEvent _)
+    {
+        AppLangResources.SetLanguage(AwSettingsText.IsChinese ? "en-US" : "zh-CN");
+        LangVersion++;
+    }
+
+    private void OnBack(global::AwAUI.UI.PointerEvent _) => GoToStep(StepIndex - 1);
+
+    private void OnNext(global::AwAUI.UI.PointerEvent _) => GoToStep(StepIndex + 1);
+
+    private void OnSkip(global::AwAUI.UI.PointerEvent _)
+    {
+        Settings?.Update(s => s.Onboarding.Status = OnboardingStatus.Skipped);
+        OnSkipped?.Invoke();
+    }
+
+    private void OnLaunchFirstSession(global::AwAUI.UI.PointerEvent _)
+    {
+        Settings?.Update(s =>
+        {
+            s.Onboarding.Status = OnboardingStatus.Completed;
+            s.Onboarding.AgentId = SelectedAgentId;
+            s.Onboarding.BackendRef = BackendChoice == "provider" ? "provider:custom" : null;
+        });
+        OnCompleted?.Invoke();
+    }
+}

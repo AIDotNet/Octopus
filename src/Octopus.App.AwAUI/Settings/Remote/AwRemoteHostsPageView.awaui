@@ -1,0 +1,104 @@
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-remote-hosts-page" data-lang="@LangVersion">
+    <div class="octo-settings-page-header">
+        <div class="octo-settings-title-row">
+            <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsNavRemoteHosts)</text>
+            <AwSettingHelpTip Tip="@AwSettingsText.Bi("配对并管理远端 Octopus 宿主与云主机（端到端加密通道）。", "Pair and manage remote Octopus hosts and cloud machines over E2E encrypted channels.")" />
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => IsPairingOpen = !IsPairingOpen)">
+            <Icon Document="@ArcIcons.Plus" Size="13px" />
+            <span>@AwSettingsText.Bi("配对远端主机", "Pair Remote Host")</span>
+        </AwA.Arc.Button>
+    </div>
+
+    @if (IsPairingOpen)
+    {
+        <div class="octo-settings-card-muted">
+            <div class="octo-row-inline">
+                <div style="flex: 1;">
+                    <AwA.Arc.Input Value="@PairingUriInput"
+                           ValueChanged="@(v => PairingUriInput = v)"
+                           Placeholder="octopus://pair?..."
+                           Size="ControlSize.Small" />
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnPairHost">
+                    @AwSettingsText.Bi("连接并配对", "Connect & Pair")
+                </AwA.Arc.Button>
+            </div>
+        </div>
+    }
+
+    <AwSettingsGroup Header="@AwSettingsText.Bi($"已配对主机（{_hosts.Count}）", $"Paired Hosts ({_hosts.Count})")">
+        @foreach (var h in _hosts)
+        {
+            var captured = h;
+            <div @key="@captured.Id" class="octo-settings-row">
+                <div class="octo-settings-row-info">
+                    <div class="octo-row-inline">
+                        <Icon Document="@(captured.IsCloud ? ArcIcons.Cloud : ArcIcons.Monitor)" Size="14px" />
+                        <text style="font-weight: 600;">@captured.Name</text>
+                        <AwA.Arc.Badge Variant="@(captured.Online ? BadgeVariant.Success : BadgeVariant.Outline)">
+                            @(captured.Online ? AwSettingsText.Bi("在线", "Online") : AwSettingsText.Bi("离线", "Offline"))
+                        </AwA.Arc.Badge>
+                    </div>
+                    <text class="octo-settings-mono">@captured.RouteSummary</text>
+                </div>
+                <div class="octo-settings-row-control">
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnConfigureHost?.Invoke(captured.Id))">
+                        @AwSettingsText.Bi("配置主机", "Configure")
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        }
+    </AwSettingsGroup>
+</div>
+
+@code {
+    private sealed record RemoteHostRow(string Id, string Name, string RouteSummary, bool IsCloud, bool Online);
+
+    public ISettingsStore? Settings { get; set; }
+
+    public Action<string>? OnConfigureHost { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _isPairingOpen;
+
+    [State]
+    private string _pairingUriInput = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<RemoteHostRow> _hosts =
+    [
+        new("cloud-hk-01", "Octopus Cloud · hk-free-01", "E2E Relay · https://octoterm.si", IsCloud: true, Online: true),
+        new("peer-workstation", "Linux Workstation", "LAN Direct · 192.168.1.48:47600", IsCloud: false, Online: false),
+    ];
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnPairHost(global::AwAUI.UI.PointerEvent _)
+    {
+        if (string.IsNullOrWhiteSpace(PairingUriInput))
+        {
+            return;
+        }
+
+        _hosts.Add(new RemoteHostRow($"peer-{_hosts.Count + 1}", $"Paired Host {_hosts.Count + 1}", PairingUriInput.Trim(), IsCloud: false, Online: true));
+        PairingUriInput = "";
+        IsPairingOpen = false;
+        Revision++;
+    }
+}

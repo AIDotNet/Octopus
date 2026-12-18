@@ -1,0 +1,114 @@
+<div class="octo-settings-modal-backdrop" data-slot="account-signin-overlay" data-lang="@LangVersion">
+    <div class="octo-account-card">
+        <div class="octo-row-between">
+            <div class="octo-col" style="gap: 2px;">
+                <text style="font-size: var(--arc-type-lg); font-weight: 600;">
+                    @AwSettingsText.Bi("登录 Octopus 账号", "Sign in to Octopus")
+                </text>
+                <text class="octo-settings-row-desc">
+                    @AwSettingsText.Bi("同步云主机、多设备端到端远程接入与插件市场。", "Sync cloud hosts, E2E remote access across devices, and marketplace.")
+                </text>
+            </div>
+            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+                <Icon Document="@ArcIcons.X" Size="14px" />
+            </AwA.Arc.Button>
+        </div>
+
+        @if (!IsSigningIn)
+        {
+            <AwA.Arc.Checkbox Checked="@AutoEnableRelay"
+                              CheckedChanged="@(v => AutoEnableRelay = v)"
+                              Label="@AppLangResources.Get(AppLangResourceKind.AccountAutoEnableRelay)" />
+
+            @if (ShowCustomServer)
+            {
+                <div class="octo-settings-card-muted">
+                    <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.AccountCustomServerLabel)</text>
+                    <AwA.Arc.Input Value="@CustomServerUrl" ValueChanged="@(v => CustomServerUrl = v)" Placeholder="https://octoterm.si" Size="ControlSize.Small" />
+                    <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.AccountCustomAccessKeyLabel)</text>
+                    <AwA.Arc.PasswordField Value="@CustomAccessKey" ValueChanged="@(v => CustomAccessKey = v)" Placeholder="@AppLangResources.Get(AppLangResourceKind.AccountCustomAccessKeyPlaceholder)" Size="ControlSize.Small" />
+                </div>
+            }
+
+            @if (ShowCustomServer && CustomServerUrl.StartsWith("http://", StringComparison.OrdinalIgnoreCase))
+            {
+                <AwA.Arc.Alert Tone="AlertTone.Warning" Title="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayInsecure)" />
+            }
+
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Medium" OnClick="OnStartSignIn">
+                @AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelaySignIn)
+            </AwA.Arc.Button>
+
+            <div class="octo-row-between">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ShowCustomServer = !ShowCustomServer)">
+                    @(ShowCustomServer ? AwSettingsText.Bi("使用官方服务 (octoterm.si)", "Use Official (octoterm.si)") : AwSettingsText.Bi("自建中继服务器…", "Self-hosted server…"))
+                </AwA.Arc.Button>
+                <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.AccountLanNoSignInHint)</text>
+            </div>
+        }
+        else
+        {
+            <div class="octo-account-code-box" data-slot="account-device-code">
+                <text style="font-weight: 600;">@AppLangResources.Get(AppLangResourceKind.AccountCodeConfirmTitle)</text>
+                <text class="octo-account-code-digits">@DeviceCode</text>
+                <text class="octo-settings-row-desc">@AwSettingsText.Bi("请在浏览器中核对并确认上述 8 位设备确认码。", "Confirm this 8-character code in your browser.")</text>
+            </div>
+
+            <div class="octo-row-between">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => CodeCopied = true)">
+                    @(CodeCopied ? AppLangResources.Get(AppLangResourceKind.AccountCodeCopied) : AppLangResources.Get(AppLangResourceKind.AccountCodeCopy))
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsSigningIn = false)">
+                    @AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayCancel)
+                </AwA.Arc.Button>
+            </div>
+        }
+    </div>
+</div>
+
+@code {
+    public Action<string>? OnSignInStarted { get; set; }
+    public Action? OnClose { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _autoEnableRelay = true;
+
+    [State]
+    private bool _showCustomServer;
+
+    [State]
+    private string _customServerUrl = "https://octoterm.si";
+
+    [State]
+    private string _customAccessKey = "";
+
+    [State]
+    private bool _isSigningIn;
+
+    [State]
+    private string _deviceCode = "W8KP-92TX";
+
+    [State]
+    private bool _codeCopied;
+
+    protected override void OnMount()
+    {
+        AwAccountStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnStartSignIn(global::AwAUI.UI.PointerEvent _)
+    {
+        IsSigningIn = true;
+        CodeCopied = false;
+        OnSignInStarted?.Invoke(ShowCustomServer ? CustomServerUrl : "https://octoterm.si");
+    }
+}

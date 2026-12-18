@@ -1,0 +1,105 @@
+<div class="octo-settings-card" data-slot="bot-authorized-roots" data-rev="@Revision">
+    <div class="octo-row-between">
+        <div class="octo-col" style="gap: 2px;">
+            <text style="font-weight: 600;">@AwSettingsText.Bi("授权根目录管理", "Authorized Root Directories")</text>
+            <text class="octo-settings-row-desc">
+                @AwSettingsText.Bi("限定 Bot 可访问的本地或远端文件系统根目录边界，防止越权读写。", "Restrict the local or remote filesystem root directories a Bot is allowed to access.")
+            </text>
+        </div>
+        <AwA.Arc.Badge Variant="BadgeVariant.Accent">@($"{_roots.Count}")</AwA.Arc.Badge>
+    </div>
+
+    <div class="octo-settings-group-body">
+        @foreach (var root in _roots)
+        {
+            var captured = root;
+            <div @key="@captured.Path" class="octo-settings-row">
+                <div class="octo-settings-row-info">
+                    <div class="octo-row-inline">
+                        <Icon Document="@ArcIcons.Folder" Size="14px" />
+                        <text class="octo-settings-mono">@captured.Path</text>
+                    </div>
+                    <div class="octo-row-inline">
+                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.Scope</AwA.Arc.Badge>
+                        <AwA.Arc.Badge Variant="@(captured.ReadOnly ? BadgeVariant.Outline : BadgeVariant.Success)">
+                            @(captured.ReadOnly ? AwSettingsText.Bi("只读", "Read-Only") : AwSettingsText.Bi("读写", "Read/Write"))
+                        </AwA.Arc.Badge>
+                    </div>
+                </div>
+                <div class="octo-settings-row-control">
+                    <AwA.Arc.Switch Checked="@(!captured.ReadOnly)" CheckedChanged="@(rw => SetWritable(captured.Path, rw))" />
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RemoveRoot(captured.Path))">
+                        <Icon Document="@ArcIcons.Trash2" Size="13px" />
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        }
+        <div class="octo-settings-row">
+            <div style="flex: 1;">
+                <AwA.Arc.Input Value="@NewRootPath"
+                               ValueChanged="@(v => NewRootPath = v)"
+                               Placeholder="@AwSettingsText.Bi("输入授权目录路径，如 ~/projects/api", "Enter authorized root path, e.g. ~/projects/api")"
+                               Size="ControlSize.Small" />
+            </div>
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnAddRoot">
+                <Icon Document="@ArcIcons.Plus" Size="13px" />
+                <span>@AwSettingsText.Bi("授权目录", "Add Root")</span>
+            </AwA.Arc.Button>
+        </div>
+    </div>
+</div>
+
+@code {
+    public IReadOnlyList<AwBotAuthorizedRoot>? InitialRoots { get; set; }
+
+    public Action<IReadOnlyList<AwBotAuthorizedRoot>>? OnRootsChanged { get; set; }
+
+    [State]
+    private string _newRootPath = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<AwBotAuthorizedRoot> _roots = [];
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        _roots.Clear();
+        _roots.AddRange(InitialRoots ?? AwBotSampleData.CreateDefaultAuthorizedRoots());
+        Revision++;
+    }
+
+    private void OnAddRoot(global::AwAUI.UI.PointerEvent _)
+    {
+        var path = NewRootPath.Trim();
+        if (path.Length == 0 || _roots.Any(r => string.Equals(r.Path, path, StringComparison.Ordinal)))
+        {
+            return;
+        }
+
+        _roots.Add(new AwBotAuthorizedRoot(path, "Local", ReadOnly: false, Exists: true));
+        NewRootPath = "";
+        Revision++;
+        OnRootsChanged?.Invoke(_roots);
+    }
+
+    private void SetWritable(string path, bool writable)
+    {
+        var idx = _roots.FindIndex(r => string.Equals(r.Path, path, StringComparison.Ordinal));
+        if (idx >= 0)
+        {
+            _roots[idx] = _roots[idx] with { ReadOnly = !writable };
+            Revision++;
+            OnRootsChanged?.Invoke(_roots);
+        }
+    }
+
+    private void RemoveRoot(string path)
+    {
+        _roots.RemoveAll(r => string.Equals(r.Path, path, StringComparison.Ordinal));
+        Revision++;
+        OnRootsChanged?.Invoke(_roots);
+    }
+}

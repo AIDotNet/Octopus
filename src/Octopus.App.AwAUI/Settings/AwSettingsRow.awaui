@@ -1,0 +1,28 @@
+<div class="octo-settings-row" data-slot="settings-row">
+    <div class="octo-settings-row-info">
+        <div class="octo-settings-row-title">
+            <text>@Header</text>
+            @if (!string.IsNullOrWhiteSpace(Tip))
+            {
+                <AwSettingHelpTip Tip="@Tip" />
+            }
+        </div>
+        @if (!string.IsNullOrWhiteSpace(Description))
+        {
+            <text class="octo-settings-row-desc">@Description</text>
+        }
+    </div>
+    <div class="octo-settings-row-control">
+        @Children
+    </div>
+</div>
+
+@code {
+    public string Header { get; set; } = "";
+
+    public string? Description { get; set; }
+
+    public string? Tip { get; set; }
+
+    public global::AwAUI.UI.NodeList? Children { get; set; }
+}

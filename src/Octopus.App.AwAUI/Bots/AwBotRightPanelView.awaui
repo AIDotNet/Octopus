@@ -1,0 +1,124 @@
+@using global::Octopus.Core.Bots
+
+<div class="octo-bots-right-panel" data-slot="bot-right-panel" data-tab="@ActiveTab">
+    <AwA.Arc.SegmentedControl Value="@ActiveTab" ValueChanged="@(v => ActiveTab = v)" Options="@TabOptions" Size="ControlSize.Small" />
+
+    @if (ActiveTab == "home")
+    {
+        <div class="octo-col" style="gap: 8px;">
+            <div class="octo-row-between">
+                <text style="font-weight: 600;">@AwSettingsText.Bi("任务列表", "Work Items")</text>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnAddWorkItem?.Invoke())">
+                    <Icon Document="@ArcIcons.Plus" Size="13px" />
+                </AwA.Arc.Button>
+            </div>
+            @foreach (var item in Bot.Items)
+            {
+                <div @key="@item.Id" class="octo-settings-card" style="padding: 9px 10px; gap: 4px;">
+                    <div class="octo-row-between">
+                        <text style="font-weight: 500; font-size: var(--arc-type-sm);">@item.Title</text>
+                        <AwA.Arc.Badge Variant="@(item.Status == BotWorkItemStatus.NeedsYou ? BadgeVariant.Warning : BadgeVariant.Secondary)">@item.Status.ToString()</AwA.Arc.Badge>
+                    </div>
+                    @if (item.Progress is { } pct)
+                    {
+                        <AwA.Arc.Progress Value="@pct" Max="100" />
+                    }
+                </div>
+            }
+
+            <text style="font-weight: 600; margin-top: 4px;">@AwSettingsText.Bi("定时巡视", "Schedules")</text>
+            @foreach (var sch in Bot.Schedules)
+            {
+                <div @key="@sch.Id" class="octo-settings-card-muted" style="padding: 8px 10px;">
+                    <div class="octo-row-between">
+                        <text style="font-weight: 500; font-size: var(--arc-type-sm);">@(sch.Title ?? sch.Prompt)</text>
+                        <AwA.Arc.Badge Variant="@(sch.Enabled ? BadgeVariant.Success : BadgeVariant.Outline)">@sch.Cron</AwA.Arc.Badge>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+    else if (ActiveTab == "channels")
+    {
+        <div class="octo-col" style="gap: 8px;">
+            <div class="octo-row-between">
+                <text style="font-weight: 600;">@AwSettingsText.Bi("IM 消息频道", "IM Channels")</text>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnAddChannel?.Invoke())">
+                    <Icon Document="@ArcIcons.Plus" Size="13px" />
+                    <span>@AwSettingsText.Bi("接入频道", "Add")</span>
+                </AwA.Arc.Button>
+            </div>
+            @if (!string.Equals(Bot.HostDeviceKey, "local", StringComparison.Ordinal))
+            {
+                <AwA.Arc.Alert Tone="AlertTone.Info" Title="@AwSettingsText.Bi("远端 Bot 渠道将部署在目标宿主运行 (#406)。", "Remote Bot channels run directly on the target host (#406).")" />
+            }
+            @foreach (var ch in Channels)
+            {
+                var captured = ch;
+                <div @key="@captured.Id" class="octo-settings-card" style="padding: 9px 10px; cursor: pointer;" @onclick="@(() => OnSelectChannel?.Invoke(captured))">
+                    <div class="octo-row-between">
+                        <text style="font-weight: 500; font-size: var(--arc-type-sm);">@captured.DisplayName</text>
+                        <AwA.Arc.Badge Variant="@(captured.IsConnected ? BadgeVariant.Success : BadgeVariant.Danger)">@captured.Platform</AwA.Arc.Badge>
+                    </div>
+                    <text class="octo-settings-row-desc">@captured.StatusText</text>
+                </div>
+            }
+        </div>
+    }
+    else if (ActiveTab == "roots")
+    {
+        <AwBotAuthorizedRootsView />
+    }
+    else
+    {
+        <div class="octo-col" style="gap: 8px;">
+            <text style="font-weight: 600;">SOUL.md</text>
+            <div class="octo-settings-card-muted">
+                <text class="octo-settings-row-desc">@(string.IsNullOrWhiteSpace(Bot.Soul) ? "No SOUL.md defined." : Bot.Soul)</text>
+            </div>
+            <AwSettingsGroup>
+                <AwSettingsRow Header="@AwSettingsText.Bi("暂停自动巡视", "Pause Bot")">
+                    <AwA.Arc.Switch Checked="@IsPaused" CheckedChanged="OnPausedChanged" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("允许本地 Bot 委派", "Allow Delegation")">
+                    <AwA.Arc.Switch Checked="@Bot.AllowLocalBotDelegation" CheckedChanged="@(v => Bot.AllowLocalBotDelegation = v)" />
+                </AwSettingsRow>
+            </AwSettingsGroup>
+        </div>
+    }
+</div>
+
+@code {
+    public BotDefinition Bot { get; set; } = new() { Name = "Bot" };
+    public IReadOnlyList<AwBotChannelEntry> Channels { get; set; } = [];
+    public Action? OnAddWorkItem { get; set; }
+    public Action? OnAddChannel { get; set; }
+    public Action<AwBotChannelEntry>? OnSelectChannel { get; set; }
+
+    [State]
+    private string _activeTab = "home";
+
+    [State]
+    private bool _isPaused;
+
+    private IReadOnlyList<SegmentedOption> TabOptions =>
+    [
+        new("home", AwSettingsText.Bi("任务", "Home")),
+        new("channels", AwSettingsText.Bi("频道", "IM")),
+        new("roots", AwSettingsText.Bi("目录", "Roots")),
+        new("settings", AwSettingsText.Bi("设定", "Soul")),
+    ];
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        IsPaused = Bot.IsPaused;
+    }
+
+    private void OnPausedChanged(bool v)
+    {
+        IsPaused = v;
+        Bot.IsPaused = v;
+    }
+}

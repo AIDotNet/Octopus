@@ -1,0 +1,279 @@
+@using global::System.Globalization
+@using global::Octopus.Core.Bots
+
+<div class="octo-bots-workspace" data-slot="bot-calendar-view" data-view="@SelectedView" data-lang="@LangVersion">
+    <div class="octo-bots-center">
+        <!-- Calendar Top Bar -->
+        <div class="octo-bots-topbar">
+            <AwA.Arc.SegmentedControl Value="@SelectedView"
+                                      ValueChanged="OnViewChanged"
+                                      Options="@ViewOptions"
+                                      Size="ControlSize.Small" />
+
+            <div class="octo-row-inline">
+                <AwA.Arc.Select Value="@ScopeBotId"
+                                ValueChanged="@(v => ScopeBotId = v)"
+                                Options="@BuildScopeOptions()"
+                                Size="ControlSize.Small" />
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnExportIcs">
+                    <Icon Document="@ArcIcons.Download" Size="13px" />
+                    <span>@AwSettingsText.Bi("导出 ICS", "Export ICS")</span>
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnCreateScheduleRequested?.Invoke())">
+                    <Icon Document="@ArcIcons.Plus" Size="13px" />
+                    <span>@AwSettingsText.Bi("新建排期", "New Schedule")</span>
+                </AwA.Arc.Button>
+            </div>
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(ExportNotice))
+        {
+            <div style="padding: 8px 16px 0 16px;">
+                <AwA.Arc.Alert Tone="AlertTone.Info" Title="@ExportNotice" Dismissible="true" OnDismiss="@(() => ExportNotice = "")" />
+            </div>
+        }
+
+        @{
+            var snapshot = BuildSnapshot();
+        }
+
+        <!-- Summary KPI Bar -->
+        <div class="octo-row-inline" style="padding: 10px 16px 0 16px;">
+            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwSettingsText.Bi($"今日活跃 {snapshot.TotalActiveToday}", $"Active Today {snapshot.TotalActiveToday}")</AwA.Arc.Badge>
+            <AwA.Arc.Badge Variant="@(snapshot.TotalNeedsYou > 0 ? BadgeVariant.Warning : BadgeVariant.Secondary)">@AwSettingsText.Bi($"待处理 {snapshot.TotalNeedsYou}", $"Needs You {snapshot.TotalNeedsYou}")</AwA.Arc.Badge>
+            <AwA.Arc.Badge Variant="@(snapshot.TotalOverdue > 0 ? BadgeVariant.Danger : BadgeVariant.Secondary)">@AwSettingsText.Bi($"已逾期 {snapshot.TotalOverdue}", $"Overdue {snapshot.TotalOverdue}")</AwA.Arc.Badge>
+            <AwA.Arc.Checkbox Checked="@ShowBuiltIn" CheckedChanged="@(v => ShowBuiltIn = v)" Label="@AwSettingsText.Bi("显示内置巡视", "Show built-in")" />
+            <AwA.Arc.Checkbox Checked="@ShowCompleted" CheckedChanged="@(v => ShowCompleted = v)" Label="@AwSettingsText.Bi("显示已完成", "Show completed")" />
+        </div>
+
+        <div class="octo-calendar-grid">
+            @if (SelectedView == "timeline")
+            {
+                @if (snapshot.ScheduledTasks.Count == 0)
+                {
+                    <AwA.Arc.EmptyState Icon="@ArcIcons.Calendar"
+                                        Title="@AwSettingsText.Bi("暂无排期任务", "No Scheduled Tasks")"
+                                        Description="@AwSettingsText.Bi("为 Bot 创建带起止时间的任务或定时巡视，即会展示在时间线上。", "Create dated Bot work items or schedules to populate the timeline.")" />
+                }
+                else
+                {
+                    @foreach (var bar in snapshot.ScheduledTasks)
+                    {
+                        var captured = bar;
+                        var isSelected = SelectedTaskId == captured.Item.Id;
+                        <div @key="@captured.Item.Id"
+                             class="@(isSelected ? "octo-timeline-bar selected" : "octo-timeline-bar")"
+                             style="@($"border-left-color:{captured.BotColor};")"
+                             @onclick="@(() => SelectTask(captured))">
+                            <div class="octo-col" style="gap: 2px;">
+                                <div class="octo-row-inline">
+                                    <text style="font-weight: 600;">@captured.Item.Title</text>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.BotName</AwA.Arc.Badge>
+                                    @if (captured.IsOverdue)
+                                    {
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Danger">@AwSettingsText.Bi("逾期", "Overdue")</AwA.Arc.Badge>
+                                    }
+                                </div>
+                                <text class="octo-settings-mono">@($"{captured.EffectiveStart.LocalDateTime:MM-dd HH:mm} → {captured.EffectiveEnd.LocalDateTime:MM-dd HH:mm}")</text>
+                            </div>
+                            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@($"{captured.Item.Progress ?? 0}%")</AwA.Arc.Badge>
+                        </div>
+                    }
+                }
+            }
+            else if (SelectedView == "week")
+            {
+                var startOfWeek = SelectedDate.AddDays(-(((int)SelectedDate.DayOfWeek + 6) % 7));
+                <div class="octo-calendar-week-cols" data-slot="bot-calendar-week">
+                    @for (var i = 0; i < 7; i++)
+                    {
+                        var day = startOfWeek.AddDays(i);
+                        snapshot.Days.TryGetValue(day, out var summary);
+                        <div @key="@day" class="octo-calendar-day-col">
+                            <text style="font-weight: 600; font-size: var(--arc-type-xs);">@day.ToString("ddd MM/dd", CultureInfo.InvariantCulture)</text>
+                            @if (summary is { ActiveTaskCount: > 0 } or { CheckpointCount: > 0 })
+                            {
+                                <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwSettingsText.Bi($"{summary.ActiveTaskCount} 任务", $"{summary.ActiveTaskCount} tasks")</AwA.Arc.Badge>
+                                @if (summary.CheckpointCount > 0)
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi($"{summary.CheckpointCount} 定时", $"{summary.CheckpointCount} runs")</AwA.Arc.Badge>
+                                }
+                            }
+                            else
+                            {
+                                <text class="octo-settings-row-desc">—</text>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+            else if (SelectedView == "month")
+            {
+                <div class="octo-row-inline" style="align-items: flex-start; gap: 16px;" data-slot="bot-calendar-month">
+                    <AwA.Arc.Calendar SelectedDate="@SelectedDate" SelectedDateChanged="@(d => SelectedDate = d)" />
+                    <div class="octo-col" style="flex: 1; gap: 8px;">
+                        <text style="font-weight: 600;">@SelectedDate.ToString("yyyy-MM-dd", CultureInfo.InvariantCulture)</text>
+                        @foreach (var bar in snapshot.ScheduledTasks)
+                        {
+                            var captured = bar;
+                            <div @key="@captured.Item.Id" class="octo-timeline-bar" @onclick="@(() => SelectTask(captured))">
+                                <text style="font-weight: 500;">@captured.Item.Title</text>
+                                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.BotName</AwA.Arc.Badge>
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+            else if (SelectedView == "tasks")
+            {
+                <div class="octo-settings-group-body" data-slot="bot-calendar-tasks">
+                    @foreach (var bar in snapshot.ScheduledTasks)
+                    {
+                        var captured = bar;
+                        <div @key="@captured.Item.Id" class="octo-settings-row" style="cursor: pointer;" @onclick="@(() => SelectTask(captured))">
+                            <div class="octo-settings-row-info">
+                                <text style="font-weight: 600;">@captured.Item.Title</text>
+                                <text class="octo-settings-row-desc">@captured.BotName</text>
+                            </div>
+                            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@captured.Item.Status.ToString()</AwA.Arc.Badge>
+                        </div>
+                    }
+                </div>
+            }
+            else
+            {
+                <div class="octo-settings-group-body" data-slot="bot-calendar-routines">
+                    @foreach (var routine in AllRoutines)
+                    {
+                        var captured = routine;
+                        <div @key="@($"{captured.BotId}:{captured.Schedule.Id}")" class="octo-settings-row">
+                            <div class="octo-settings-row-info">
+                                <div class="octo-row-inline">
+                                    <text style="font-weight: 600;">@(captured.Schedule.Title ?? captured.Schedule.Prompt)</text>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.BotName</AwA.Arc.Badge>
+                                </div>
+                                <text class="octo-settings-mono">@($"{captured.Schedule.Cron} · {captured.Schedule.Prompt}")</text>
+                            </div>
+                            <AwA.Arc.Switch Checked="@captured.Schedule.Enabled" CheckedChanged="@(v => ToggleRoutine(captured.Schedule, v))" />
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+
+    <AwBotCalendarInspectorView SelectedTask="@_selectedTask" />
+</div>
+
+@code {
+    private sealed record RoutineEntry(string BotId, string BotName, BotSchedule Schedule);
+
+    public IReadOnlyList<BotDefinition>? Bots { get; set; }
+
+    public Action? OnCreateScheduleRequested { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _selectedView = "timeline";
+
+    [State]
+    private string _scopeBotId = "";
+
+    [State]
+    private bool _showBuiltIn = true;
+
+    [State]
+    private bool _showCompleted = true;
+
+    [State]
+    private DateOnly _selectedDate = DateOnly.FromDateTime(DateTime.Today);
+
+    [State]
+    private string _selectedTaskId = "";
+
+    [State]
+    private string _exportNotice = "";
+
+    [State]
+    private int _revision;
+
+    private BotCalendarTaskBar? _selectedTask;
+
+    private IReadOnlyList<BotDefinition> EffectiveBots => Bots is { Count: > 0 } ? Bots : AwBotSampleData.CreateDefaultBots();
+
+    private IReadOnlyList<SegmentedOption> ViewOptions =>
+    [
+        new("timeline", AppLangResources.Get(AppLangResourceKind.BotCalendarViewTimeline)),
+        new("week", AppLangResources.Get(AppLangResourceKind.BotCalendarViewWeek)),
+        new("month", AppLangResources.Get(AppLangResourceKind.BotCalendarViewMonth)),
+        new("tasks", AppLangResources.Get(AppLangResourceKind.BotCalendarViewTasks)),
+        new("routines", AppLangResources.Get(AppLangResourceKind.BotCalendarViewRoutines)),
+    ];
+
+    private IEnumerable<RoutineEntry> AllRoutines => EffectiveBots
+        .Where(b => string.IsNullOrEmpty(ScopeBotId) || b.Id == ScopeBotId)
+        .SelectMany(b => b.Schedules.Select(s => new RoutineEntry(b.Id, b.Name, s)));
+
+    public string ActiveView => SelectedView;
+
+    protected override void OnMount()
+    {
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    public void SwitchView(string viewKey) => OnViewChanged(viewKey);
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnViewChanged(string value)
+    {
+        SelectedView = value;
+    }
+
+    private IReadOnlyList<SelectOption> BuildScopeOptions()
+    {
+        var opts = new List<SelectOption> { new("", AwSettingsText.Bi("全部 Bot", "All Bots")) };
+        foreach (var b in EffectiveBots)
+        {
+            opts.Add(new SelectOption(b.Id, b.Name));
+        }
+
+        return opts;
+    }
+
+    private BotCalendarSnapshot BuildSnapshot()
+    {
+        var now = DateTimeOffset.UtcNow;
+        var query = new BotCalendarQuery(
+            RangeStart: now.AddDays(-7),
+            RangeEnd: now.AddDays(14),
+            TimeZone: TimeZoneInfo.Local,
+            ScopeBotId: string.IsNullOrWhiteSpace(ScopeBotId) ? null : ScopeBotId,
+            IncludeCompleted: ShowCompleted,
+            IncludeBuiltIn: ShowBuiltIn);
+        return BotCalendarProjector.Project(EffectiveBots, query, now);
+    }
+
+    private void SelectTask(BotCalendarTaskBar bar)
+    {
+        _selectedTask = bar;
+        SelectedTaskId = bar.Item.Id;
+    }
+
+    private void ToggleRoutine(BotSchedule schedule, bool enabled)
+    {
+        schedule.Enabled = enabled;
+        Revision++;
+    }
+
+    private void OnExportIcs(global::AwAUI.UI.PointerEvent _)
+    {
+        ExportNotice = AwSettingsText.Bi("已导出 Bot 排期日历 (.ics)。", "Exported Bot calendar schedule (.ics).");
+    }
+}

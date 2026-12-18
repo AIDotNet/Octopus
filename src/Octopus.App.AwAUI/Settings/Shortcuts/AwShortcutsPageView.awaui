@@ -1,0 +1,124 @@
+@using global::Octopus.Core.Settings
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-shortcuts-page" data-lang="@LangVersion">
+    <div class="octo-settings-page-header">
+        <div class="octo-settings-title-row">
+            <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsNavShortcuts)</text>
+            <AwSettingHelpTip Tip="@AwSettingsText.Bi("自定义全局快捷键与输入框发送方式。", "Customize keyboard shortcuts and chat composer send behavior.")" />
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnResetAll">
+            @AwSettingsText.Bi("恢复全部默认", "Reset All")
+        </AwA.Arc.Button>
+    </div>
+
+    <AwSettingsGroup Header="@AwSettingsText.Bi("对话框发送键", "Composer Send Key")">
+        <AwSettingsRow Header="@AwSettingsText.Bi("发送消息方式", "Send Message Shortcut")">
+            <AwA.Arc.SegmentedControl Value="@ComposerSendMode" ValueChanged="OnComposerSendModeChanged" Options="@ComposerModeOptions" Size="ControlSize.Small" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <AwA.Arc.SearchField Value="@Query" ValueChanged="@(v => Query = v)" Placeholder="@AwSettingsText.Bi("搜索快捷键…", "Search shortcuts…")" Size="ControlSize.Small" />
+
+    <AwSettingsGroup Header="@AwSettingsText.Bi("工作台快捷键", "Workbench Shortcuts")">
+        @foreach (var item in FilteredBindings)
+        {
+            var captured = item;
+            <AwSettingsRow @key="@captured.CommandId" Header="@captured.Title" Description="@captured.CommandId">
+                <AwA.Arc.ShortcutRecorder Shortcut="@captured.Gesture"
+                                  ResetShortcut="@captured.DefaultGesture"
+                                  ShortcutChanged="@(g => UpdateBinding(captured.CommandId, g))" />
+            </AwSettingsRow>
+        }
+    </AwSettingsGroup>
+</div>
+
+@code {
+    private sealed record ShortcutRow(string CommandId, string Title, string DefaultGesture, string Gesture);
+
+    public ISettingsStore? Settings { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private string _query = "";
+
+    [State]
+    private string _composerSendMode = ComposerSendShortcuts.Enter;
+
+    [State]
+    private int _revision;
+
+    private readonly List<ShortcutRow> _bindings =
+    [
+        new("NewTerminal", "New Terminal", "Cmd+T", "Cmd+T"),
+        new("LaunchDefaultAgent", "Launch Default Agent", "Cmd+Shift+A", "Cmd+Shift+A"),
+        new("SplitRight", "Split Right", "Cmd+D", "Cmd+D"),
+        new("CommandPalette", "Command Palette", "Cmd+K", "Cmd+K"),
+        new("OpenSettings", "Open Settings", "Cmd+,", "Cmd+,"),
+    ];
+
+    private IReadOnlyList<SegmentedOption> ComposerModeOptions =>
+    [
+        new(ComposerSendShortcuts.Enter, "Enter"),
+        new(ComposerSendShortcuts.ModEnter, "Cmd/Ctrl+Enter"),
+    ];
+
+    private IEnumerable<ShortcutRow> FilteredBindings => _bindings.Where(b =>
+        string.IsNullOrWhiteSpace(Query)
+        || b.Title.Contains(Query, StringComparison.OrdinalIgnoreCase)
+        || b.CommandId.Contains(Query, StringComparison.OrdinalIgnoreCase)
+        || b.Gesture.Contains(Query, StringComparison.OrdinalIgnoreCase));
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        if (Settings is not null)
+        {
+            ComposerSendMode = ComposerSendShortcuts.Normalize(Settings.Current.ComposerSendShortcut);
+            for (var i = 0; i < _bindings.Count; i++)
+            {
+                if (Settings.Current.ShortcutOverrides.TryGetValue(_bindings[i].CommandId, out var custom))
+                {
+                    _bindings[i] = _bindings[i] with { Gesture = custom };
+                }
+            }
+        }
+
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnComposerSendModeChanged(string value)
+    {
+        var normalized = ComposerSendShortcuts.Normalize(value);
+        ComposerSendMode = normalized;
+        Settings?.Update(s => s.ComposerSendShortcut = normalized);
+    }
+
+    private void UpdateBinding(string commandId, string gesture)
+    {
+        var idx = _bindings.FindIndex(b => b.CommandId == commandId);
+        if (idx >= 0)
+        {
+            _bindings[idx] = _bindings[idx] with { Gesture = gesture };
+            Settings?.Update(s => s.ShortcutOverrides[commandId] = gesture);
+            Revision++;
+        }
+    }
+
+    private void OnResetAll(global::AwAUI.UI.PointerEvent _)
+    {
+        for (var i = 0; i < _bindings.Count; i++)
+        {
+            _bindings[i] = _bindings[i] with { Gesture = _bindings[i].DefaultGesture };
+        }
+
+        Settings?.Update(s => s.ShortcutOverrides.Clear());
+        Revision++;
+    }
+}

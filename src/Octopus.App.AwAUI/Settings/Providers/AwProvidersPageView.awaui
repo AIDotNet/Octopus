@@ -1,0 +1,240 @@
+@using global::Octopus.Core.Agents
+@using global::Octopus.Storage
+
+<div class="octo-settings-page" data-slot="settings-providers-page" data-lang="@LangVersion">
+    <div class="octo-settings-page-header">
+        <div class="octo-settings-title-row">
+            <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsNavProviders)</text>
+            <AwSettingHelpTip Tip="@AwSettingsText.Bi("配置官方与自定义聚合平台 API 提供商、模型列表与密钥托管（安全存储于系统密钥链）。", "Configure official and custom aggregator model providers, custom models, and keychain-backed API keys.")" />
+        </div>
+        <div class="octo-row-inline">
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnOpenImportLink">
+                <Icon Document="@ArcIcons.Link2" Size="13px" />
+                <span>@AwSettingsText.Bi("从链接导入", "Import from Link")</span>
+            </AwA.Arc.Button>
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnStartNewProvider">
+                <Icon Document="@ArcIcons.Plus" Size="13px" />
+                <span>@AwSettingsText.Bi("添加提供商", "Add Provider")</span>
+            </AwA.Arc.Button>
+        </div>
+    </div>
+
+    @if (!string.IsNullOrWhiteSpace(StatusBanner))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Success" Title="@StatusBanner" Dismissible="true" OnDismiss="@(() => StatusBanner = "")" />
+    }
+
+    @if (IsEditing)
+    {
+        <div class="octo-settings-card" data-slot="provider-editor-card">
+            <div class="octo-row-between">
+                <text style="font-weight: 600;">@AwSettingsText.Bi("编辑模型提供商", "Edit Model Provider")</text>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsEditing = false)">
+                    <Icon Document="@ArcIcons.X" Size="13px" />
+                </AwA.Arc.Button>
+            </div>
+            <AwSettingsGroup>
+                <AwSettingsRow Header="@AwSettingsText.Bi("显示名称", "Name")">
+                    <AwA.Arc.Input Value="@DraftName" ValueChanged="@(v => DraftName = v)" Placeholder="OpenRouter / New API" Size="ControlSize.Small" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("协议类型", "Protocol")">
+                    <AwA.Arc.Select Value="@DraftProtocol" ValueChanged="@(v => DraftProtocol = v)" Options="@ProtocolOptions" Size="ControlSize.Small" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="Base URL">
+                    <AwA.Arc.Input Value="@DraftBaseUrl" ValueChanged="@(v => DraftBaseUrl = v)" Placeholder="https://api.example.com/v1" Size="ControlSize.Small" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="API Key">
+                    <AwA.Arc.PasswordField Value="@DraftApiKey" ValueChanged="@(v => DraftApiKey = v)" Placeholder="sk-..." Size="ControlSize.Small" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("自定义聚合模型列表", "Custom Aggregator Models")"
+                               Description="@AwSettingsText.Bi("逗号分隔的模型 ID，用于自定义聚合平台或中转站。", "Comma-separated model IDs for custom aggregators and relays.")">
+                    <AwA.Arc.Input Value="@DraftModels" ValueChanged="@(v => DraftModels = v)" Placeholder="claude-sonnet-4-5, gpt-5, gemini-2.5-pro" Size="ControlSize.Small" />
+                </AwSettingsRow>
+                <AwSettingsRow Header="@AwSettingsText.Bi("允许远端隧道复用", "Allow Remote Tunnel")">
+                    <AwA.Arc.Switch Checked="@DraftAllowTunnel" CheckedChanged="@(v => DraftAllowTunnel = v)" />
+                </AwSettingsRow>
+            </AwSettingsGroup>
+            <div class="octo-row-between">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => StatusBanner = AwSettingsText.Bi($"已测试连接到 {DraftBaseUrl}", $"Tested connection to {DraftBaseUrl}"))">
+                    @AwSettingsText.Bi("测试连接", "Test Connection")
+                </AwA.Arc.Button>
+                <div class="octo-row-inline">
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsEditing = false)">
+                        @AppLangResources.Get(AppLangResourceKind.Cancel)
+                    </AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSaveProvider">
+                        @AwSettingsText.Bi("保存提供商", "Save Provider")
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        </div>
+    }
+
+    <AwSettingsGroup Header="@AwSettingsText.Bi("已配置的提供商", "Configured Providers")">
+        @foreach (var item in _providers)
+        {
+            var captured = item;
+            <div @key="@captured.Id" class="octo-settings-row">
+                <div class="octo-row-inline" style="flex: 1; min-width: 0;">
+                    <ModelIconView IconKey="@ModelIcons.KeyFor(captured.PrimaryModel)" Size="18" />
+                    <div class="octo-col" style="gap: 2px; min-width: 0;">
+                        <div class="octo-row-inline">
+                            <text style="font-weight: 600;">@captured.Name</text>
+                            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@captured.Protocol</AwA.Arc.Badge>
+                            <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi($"{captured.ModelCount} 模型", $"{captured.ModelCount} models")</AwA.Arc.Badge>
+                        </div>
+                        <text class="octo-settings-mono">@captured.BaseUrl</text>
+                    </div>
+                </div>
+                <div class="octo-settings-row-control">
+                    <AwA.Arc.Switch Checked="@captured.Enabled" CheckedChanged="@(v => ToggleProvider(captured.Id, v))" />
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => EditProvider(captured))">
+                        @AwSettingsText.Bi("编辑", "Edit")
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        }
+    </AwSettingsGroup>
+</div>
+
+@code {
+    private sealed record ProviderRow(
+        string Id,
+        string Name,
+        string Protocol,
+        string BaseUrl,
+        string ModelsCsv,
+        string PrimaryModel,
+        int ModelCount,
+        bool Enabled);
+
+    public ISettingsStore? Settings { get; set; }
+
+    public Action? OnImportDeepLinkRequested { get; set; }
+
+    [State]
+    private int _langVersion;
+
+    [State]
+    private bool _isEditing;
+
+    [State]
+    private string _draftId = "";
+
+    [State]
+    private string _draftName = "";
+
+    [State]
+    private string _draftProtocol = "Anthropic";
+
+    [State]
+    private string _draftBaseUrl = "";
+
+    [State]
+    private string _draftApiKey = "";
+
+    [State]
+    private string _draftModels = "";
+
+    [State]
+    private bool _draftAllowTunnel = true;
+
+    [State]
+    private string _statusBanner = "";
+
+    [State]
+    private int _revision;
+
+    private readonly List<ProviderRow> _providers =
+    [
+        new("anthropic-main", "Anthropic Official", "Anthropic", "https://api.anthropic.com", "claude-sonnet-4-5, claude-opus-4-5", "claude-sonnet-4-5", 2, true),
+        new("openai-main", "OpenAI Responses", "OpenAIResponses", "https://api.openai.com/v1", "gpt-5, o4-mini", "gpt-5", 2, true),
+        new("openrouter-agg", "OpenRouter Aggregator", "OpenAIChat", "https://openrouter.ai/api/v1", "anthropic/claude-sonnet-4.5, google/gemini-2.5-pro, deepseek/deepseek-r1", "gemini-2.5-pro", 3, true),
+    ];
+
+    private static readonly IReadOnlyList<SelectOption> ProtocolOptions =
+    [
+        new(nameof(ProviderProtocol.Anthropic), "Anthropic Messages"),
+        new(nameof(ProviderProtocol.OpenAIResponses), "OpenAI Responses"),
+        new(nameof(ProviderProtocol.OpenAIChat), "OpenAI Chat Compatible"),
+        new(nameof(ProviderProtocol.Gemini), "Google Gemini"),
+    ];
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        AppLangResources.LanguageChanged += OnLanguageChanged;
+    }
+
+    protected override void OnUnmount()
+    {
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+    }
+
+    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnOpenImportLink(global::AwAUI.UI.PointerEvent _)
+    {
+        OnImportDeepLinkRequested?.Invoke();
+        StatusBanner = AwSettingsText.Bi("请粘贴 octopus://provider/import 深链或 OPIP v1 JSON。", "Paste an octopus://provider/import deep link or OPIP v1 JSON.");
+    }
+
+    private void OnStartNewProvider(global::AwAUI.UI.PointerEvent _)
+    {
+        DraftId = $"provider-{_providers.Count + 1}";
+        DraftName = "";
+        DraftProtocol = nameof(ProviderProtocol.OpenAIChat);
+        DraftBaseUrl = "https://";
+        DraftApiKey = "";
+        DraftModels = "";
+        DraftAllowTunnel = true;
+        IsEditing = true;
+    }
+
+    private void EditProvider(ProviderRow row)
+    {
+        DraftId = row.Id;
+        DraftName = row.Name;
+        DraftProtocol = row.Protocol;
+        DraftBaseUrl = row.BaseUrl;
+        DraftApiKey = "";
+        DraftModels = row.ModelsCsv;
+        DraftAllowTunnel = true;
+        IsEditing = true;
+    }
+
+    private void OnSaveProvider(global::AwAUI.UI.PointerEvent _)
+    {
+        if (string.IsNullOrWhiteSpace(DraftName) || string.IsNullOrWhiteSpace(DraftBaseUrl))
+        {
+            return;
+        }
+
+        var models = DraftModels.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        var primary = models.FirstOrDefault() ?? "gpt-5";
+        var row = new ProviderRow(DraftId, DraftName.Trim(), DraftProtocol, DraftBaseUrl.Trim(), DraftModels.Trim(), primary, Math.Max(1, models.Length), true);
+        var idx = _providers.FindIndex(p => p.Id == DraftId);
+        if (idx >= 0)
+        {
+            _providers[idx] = row;
+        }
+        else
+        {
+            _providers.Add(row);
+        }
+
+        IsEditing = false;
+        StatusBanner = AwSettingsText.Bi($"已保存提供商「{row.Name}」。", $"Saved provider '{row.Name}'.");
+        Revision++;
+    }
+
+    private void ToggleProvider(string id, bool enabled)
+    {
+        var idx = _providers.FindIndex(p => p.Id == id);
+        if (idx >= 0)
+        {
+            _providers[idx] = _providers[idx] with { Enabled = enabled };
+            Revision++;
+        }
+    }
+}

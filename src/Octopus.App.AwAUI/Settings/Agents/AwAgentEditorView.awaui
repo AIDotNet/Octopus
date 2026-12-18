@@ -1,0 +1,177 @@
+<div class="octo-settings-card" data-slot="agent-editor">
+    <div class="octo-row-between">
+        <div class="octo-row-inline">
+            <AgentIcon AgentId="@AgentId" AgentName="@DisplayName" Size="22" />
+            <text style="font-weight: 600; font-size: var(--arc-type-lg);">@DisplayName</text>
+            <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AgentId</AwA.Arc.Badge>
+        </div>
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            <Icon Document="@ArcIcons.ArrowLeft" Size="13px" />
+            <span>@AwSettingsText.Bi("返回列表", "Back")</span>
+        </AwA.Arc.Button>
+    </div>
+
+    <AwSettingsGroup Header="@AwSettingsText.Bi("启动与运行配置", "Launch & Runtime")">
+        <AwSettingsRow Header="@AwSettingsText.Bi("可执行命令", "Command")">
+            <AwA.Arc.Input Value="@Command" ValueChanged="@(v => Command = v)" Placeholder="claude" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("附加参数", "Arguments")">
+            <AwA.Arc.Input Value="@Args" ValueChanged="@(v => Args = v)" Placeholder="--verbose" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("默认打开方式", "Default Surface")">
+            <AwA.Arc.SegmentedControl Value="@Surface" ValueChanged="@(v => Surface = v)" Options="@SurfaceOptions" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("默认权限模式", "Permission Mode")">
+            <AwA.Arc.Select Value="@PermissionMode" ValueChanged="@(v => PermissionMode = v)" Options="@PermissionOptions" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("默认模型", "Default Model")">
+            <AwA.Arc.Input Value="@DefaultModel" ValueChanged="@(v => DefaultModel = v)" Placeholder="claude-sonnet-4-5" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("环境变量", "Environment Variables")">
+            <AwA.Arc.Input Value="@EnvVars" ValueChanged="@(v => EnvVars = v)" Placeholder="KEY=VALUE" Size="ControlSize.Small" />
+        </AwSettingsRow>
+    </AwSettingsGroup>
+
+    <!-- Multi-account switcher section -->
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.AccountSectionLabel)">
+        @foreach (var acct in _accounts)
+        {
+            var captured = acct;
+            var active = string.Equals(ActiveAccountId, captured.Id, StringComparison.Ordinal);
+            <div @key="@captured.Id" class="octo-settings-row">
+                <div class="octo-settings-row-info">
+                    <div class="octo-row-inline">
+                        <text style="font-weight: 500;">@captured.Label</text>
+                        @if (active)
+                        {
+                            <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.AccountActiveBadge)</AwA.Arc.Badge>
+                        }
+                        @if (captured.IsDefault)
+                        {
+                            <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AppLangResources.Get(AppLangResourceKind.AccountDefaultBadge)</AwA.Arc.Badge>
+                        }
+                    </div>
+                    <text class="octo-settings-mono">@captured.ConfigDir</text>
+                </div>
+                <div class="octo-settings-row-control">
+                    @if (!active)
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => ActiveAccountId = captured.Id)">
+                            @AwSettingsText.Bi("设为当前", "Switch")
+                        </AwA.Arc.Button>
+                    }
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => Status = AwSettingsText.Bi($"正在登录账户 {captured.Label}…", $"Signing into {captured.Label}…"))">
+                        @AppLangResources.Get(AppLangResourceKind.AccountLogin)
+                    </AwA.Arc.Button>
+                </div>
+            </div>
+        }
+        <div class="octo-settings-row">
+            <div style="flex: 1;">
+                <AwA.Arc.Input Value="@NewAccountLabel"
+                       ValueChanged="@(v => NewAccountLabel = v)"
+                       Placeholder="@AppLangResources.Get(AppLangResourceKind.AccountAddDefaultLabel)"
+                       Size="ControlSize.Small" />
+            </div>
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnAddAccount">
+                <Icon Document="@ArcIcons.Plus" Size="13px" />
+                <span>@AppLangResources.Get(AppLangResourceKind.AccountAdd)</span>
+            </AwA.Arc.Button>
+        </div>
+    </AwSettingsGroup>
+
+    @if (!string.IsNullOrWhiteSpace(Status))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Info" Title="@Status" Dismissible="true" OnDismiss="@(() => Status = "")" />
+    }
+
+    <div class="octo-row-between">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+            @AppLangResources.Get(AppLangResourceKind.Cancel)
+        </AwA.Arc.Button>
+        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnSave">
+            @AwSettingsText.Bi("保存配置", "Save Agent")
+        </AwA.Arc.Button>
+    </div>
+</div>
+
+@code {
+    private sealed record AgentAccountRow(string Id, string Label, string ConfigDir, bool IsDefault);
+
+    public string AgentId { get; set; } = "claude";
+    public string DisplayName { get; set; } = "Claude Code";
+    public string InitialCommand { get; set; } = "claude";
+    public Action? OnClose { get; set; }
+    public Action<string, string, string>? OnSaved { get; set; }
+
+    [State]
+    private string _command = "";
+
+    [State]
+    private string _args = "";
+
+    [State]
+    private string _surface = "gui";
+
+    [State]
+    private string _permissionMode = "ask";
+
+    [State]
+    private string _defaultModel = "";
+
+    [State]
+    private string _envVars = "";
+
+    [State]
+    private string _activeAccountId = "default";
+
+    [State]
+    private string _newAccountLabel = "";
+
+    [State]
+    private string _status = "";
+
+    private readonly List<AgentAccountRow> _accounts =
+    [
+        new("default", "Default Account", "~/.claude", IsDefault: true),
+        new("work", "Work Subscription", "~/.octopus/accounts/claude-work", IsDefault: false),
+    ];
+
+    private IReadOnlyList<SegmentedOption> SurfaceOptions =>
+    [
+        new("gui", AwSettingsText.Bi("GUI 对话", "Agent GUI")),
+        new("terminal", AwSettingsText.Bi("终端 PTY", "Terminal")),
+    ];
+
+    private IReadOnlyList<SelectOption> PermissionOptions =>
+    [
+        new("ask", AwSettingsText.Bi("每次询问", "Ask")),
+        new("accept-edits", AwSettingsText.Bi("自动允许编辑", "Accept Edits")),
+        new("auto", AwSettingsText.Bi("全自动", "Auto")),
+        new("read-only", AwSettingsText.Bi("仅只读", "Read Only")),
+    ];
+
+    protected override void OnMount()
+    {
+        AwSettingsStyles.EnsureRegistered();
+        Command = string.IsNullOrWhiteSpace(InitialCommand) ? AgentId : InitialCommand;
+    }
+
+    private void OnAddAccount(global::AwAUI.UI.PointerEvent _)
+    {
+        var label = string.IsNullOrWhiteSpace(NewAccountLabel)
+            ? $"Account {_accounts.Count + 1}"
+            : NewAccountLabel.Trim();
+        var id = $"acct-{_accounts.Count + 1}";
+        _accounts.Add(new AgentAccountRow(id, label, $"~/.octopus/accounts/{AgentId}-{id}", IsDefault: false));
+        ActiveAccountId = id;
+        NewAccountLabel = "";
+        Status = AwSettingsText.Bi($"已添加并切换至账户「{label}」。", $"Added and switched to account '{label}'.");
+    }
+
+    private void OnSave(global::AwAUI.UI.PointerEvent _)
+    {
+        OnSaved?.Invoke(AgentId, Command, DefaultModel);
+        Status = AwSettingsText.Bi("智能体配置已保存。", "Agent configuration saved.");
+    }
+}
