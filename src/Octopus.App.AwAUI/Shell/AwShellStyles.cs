@@ -298,7 +298,6 @@ public static class AwShellStyles
         .octopus-primary-panel-slot {
             display: flex;
             flex-direction: column;
-            width: 248px;
             min-width: 196px;
             height: 100%;
             flex: 1;
@@ -463,8 +462,7 @@ public static class AwShellStyles
         .octopus-right-host {
             display: flex;
             flex-direction: column;
-            width: 268px;
-            min-width: 210px;
+            min-width: 220px;
             height: 100%;
             flex-shrink: 0;
             background-color: var(--octopus-theme-panel-background, var(--arc-surface-muted));
@@ -472,32 +470,32 @@ public static class AwShellStyles
             overflow: hidden;
         }
 
+        .octopus-pane-splitter {
+            width: 4px;
+            min-width: 4px;
+            height: 100%;
+            flex-shrink: 0;
+            cursor: col-resize;
+            background-color: transparent;
+            transition: background-color 120ms ease;
+            z-index: 12;
+        }
+
+        .octopus-pane-splitter:hover,
+        .octopus-pane-splitter.dragging {
+            background-color: var(--arc-accent);
+        }
+
         .octopus-sidebar-panel {
             display: flex;
             flex-direction: column;
-            width: 248px;
+            width: 100%;
             min-width: 196px;
             height: 100%;
             padding: 8px;
             gap: 6px;
             background-color: var(--octopus-theme-side-bar-background, var(--arc-surface-muted));
             overflow: hidden;
-        }
-
-        .octopus-rail-column {
-            display: flex;
-            flex-direction: column;
-            align-items: center;
-            width: var(--octopus-rail-width, 48px);
-            min-width: 48px;
-            max-width: 48px;
-            height: 100%;
-            padding: 8px 0;
-            gap: 6px;
-            background-color: var(--octopus-theme-activity-bar-background, var(--arc-surface-muted));
-            border-right: 1px solid var(--octopus-theme-activity-bar-border, var(--arc-border-subtle));
-            flex-shrink: 0;
-            box-sizing: border-box;
         }
 
         .octopus-rail-chip {
@@ -542,7 +540,6 @@ public static class AwShellStyles
         }
 
         .octopus-status-dot.online { background-color: var(--arc-success); }
-        .octopus-status-dot.working { background-color: var(--arc-accent); }
         .octopus-status-dot.waiting { background-color: var(--arc-warning); }
         .octopus-status-dot.danger { background-color: var(--arc-danger); }
         .octopus-status-dot.offline { background-color: var(--arc-text-muted); }

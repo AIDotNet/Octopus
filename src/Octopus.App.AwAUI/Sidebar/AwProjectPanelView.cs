@@ -203,7 +203,7 @@ public sealed class AwProjectPanelView : Component
                 [
                     new Text(workspaces.Count > 0
                         ? AppLangResources.Get(AppLangResourceKind.WorkspaceBranchSection)
-                        : AppLangResources.Get(AppLangResourceKind.NewTab))
+                        : AppLangResources.Get(AppLangResourceKind.ExplorerTabSessions))
                     {
                         Style = "font-size:11px;font-weight:600;color:var(--arc-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
                     },

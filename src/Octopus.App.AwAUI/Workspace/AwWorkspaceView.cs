@@ -24,6 +24,8 @@ public sealed class AwWorkspaceView : Component
 
     public bool HasProject { get; set; } = true;
 
+    public bool ShowTopStrip { get; set; } = true;
+
     public Action? OnNewProject { get; set; }
 
     public Action? OnNewTerminal { get; set; }
@@ -201,10 +203,18 @@ public sealed class AwWorkspaceView : Component
             };
         }
 
+        var workspaceChildren = new NodeList();
+        if (ShowTopStrip)
+        {
+            workspaceChildren.Add(topStrip);
+        }
+
+        workspaceChildren.Add(bodyNode);
+
         var workspaceRoot = new Div
         {
             Class = "octopus-workspace-host",
-            Children = [topStrip, bodyNode],
+            Children = workspaceChildren,
         };
         workspaceRoot.Attributes["data-slot"] = "octopus-workspace";
         return workspaceRoot;
@@ -215,7 +225,8 @@ public sealed class AwWorkspaceView : Component
         && ReferenceEquals(o.ProjectDock, ProjectDock)
         && ReferenceEquals(o.BotDock, BotDock)
         && o.IsBotMode == IsBotMode
-        && o.HasProject == HasProject;
+        && o.HasProject == HasProject
+        && o.ShowTopStrip == ShowTopStrip;
 
     protected override void AdoptProps(Component other)
     {
@@ -250,6 +261,7 @@ public sealed class AwWorkspaceView : Component
 
         IsBotMode = o.IsBotMode;
         HasProject = o.HasProject;
+        ShowTopStrip = o.ShowTopStrip;
         OnNewProject = o.OnNewProject;
         OnNewTerminal = o.OnNewTerminal;
         OnNewAgent = o.OnNewAgent;

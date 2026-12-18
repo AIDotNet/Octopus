@@ -1,7 +1,7 @@
 using AwA.Arc;
 using AwAUI.Svg;
 using AwAUI.UI;
-using Octopus.App.AwAUI.Common.Icons;
+using Octopus.App.AwAUI.Shell;
 using Octopus.App.Localization;
 using ArcButton = AwA.Arc.Button;
 
@@ -33,7 +33,7 @@ public sealed class AwEmptyProjectView : Component
             Style = "display:flex;flex-direction:column;align-items:center;justify-content:center;width:100%;height:100%;padding:24px;gap:12px;",
             Children =
             [
-                new AgentIcon { AgentId = "claude", AgentName = "Octopus", Size = 56 },
+                new AwBrandLogoIcon { Alt = "Octopus", Size = 56 },
                 new Text(AppLangResources.Get(AppLangResourceKind.EmptyProjectTitle))
                 {
                     Style = "font-size:var(--arc-type-lg);font-weight:600;color:var(--arc-foreground);",

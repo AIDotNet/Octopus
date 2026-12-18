@@ -11,6 +11,7 @@
 @using Octopus.App.AwAUI.Dialogs
 @using Octopus.App.AwAUI.Explorer
 @using Octopus.App.AwAUI.Onboarding
+@using Octopus.App.AwAUI.Plugins
 @using Octopus.App.AwAUI.Runtime
 @using Octopus.App.AwAUI.Settings
 @using Octopus.App.AwAUI.Sidebar
@@ -80,10 +81,14 @@
     }
     else
     {
-        <div class="octopus-workbench" data-slot="octopus-workbench" style="position: relative;">
+        <div class="octopus-workbench"
+             data-slot="octopus-workbench"
+             style="position: relative;"
+             @onpointermove="HandleWorkbenchPointerMove"
+             @onpointerup="HandleWorkbenchPointerUp">
             @if (!IsSidebarHidden)
             {
-                <div class="octopus-sidebar-island octopus-chrome-island" data-slot="octopus-sidebar-island">
+                <div class="octopus-sidebar-island octopus-chrome-island" data-slot="octopus-sidebar-island" style="@SidebarIslandStyle">
                     <AwThemeGlassBackdrop CornerRadius="12" BlurSigma="0" SheenOpacity="0.82" EffectsState="@EffectsState" />
 
                     <AwWindowDragStrip Chrome="@ChromeController" Class="octopus-sidebar-lead" DataSlot="octopus-sidebar-lead">
@@ -180,11 +185,20 @@
 
                     <AwThemeGlassRimOverlay CornerRadius="12" IntensityScale="0.92" EffectsState="@EffectsState" />
                 </div>
+
+                @if (ShowPrimarySidebar)
+                {
+                    <div class="@(ActiveResizeHandle == "left" ? "octopus-pane-splitter dragging" : "octopus-pane-splitter")"
+                         data-slot="octopus-left-splitter"
+                         @onpointerdown="StartLeftSplitterDrag"></div>
+                }
             }
 
             <div class="octopus-workspace-island octopus-chrome-island" data-slot="octopus-workspace-island">
                 <AwWindowDragStrip Chrome="@ChromeController" Class="octopus-workspace-toprow" DataSlot="octopus-topbar">
-                    <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0; height: 100%;">
+                    <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0; height: 100%;"
+                         data-window-region="client"
+                         @onpointerdown="@(e => e.StopPropagation())">
                         @if (IsSidebarHidden)
                         {
                             @if (LeftTrafficLightInset > 0)
@@ -214,11 +228,41 @@
                                 }
                             </div>
                         }
+
+                        @if (HasCurrentProject || IsBotMode)
+                        {
+                            <div class="octopus-titlebar-icon-btn"
+                                 data-action="topbar-new-tab"
+                                 data-window-region="client"
+                                 aria-label="@AppLangResources.Get(AppLangResourceKind.NewTab)"
+                                 @onclick="@(() => { if (IsBotMode) CreateNewBotChatTab(); else CreateNewAgentTab(); })">
+                                <Icon Document="@ArcIcons.Plus" Size="14px" />
+                            </div>
+                        }
+
+                        @if (!IsBotMode && HasActiveBranchBanner)
+                        {
+                            <div style="display: inline-flex; flex-direction: row; align-items: center; gap: 4px; height: 22px; padding: 0 7px; border-radius: 5px; background-color: var(--arc-surface); border: 1px solid var(--arc-border-subtle); font-size: 11px; color: var(--arc-text-secondary); flex-shrink: 0;">
+                                <Icon Document="@ArcIcons.GitBranch" Size="11px" />
+                                <text style="font-size: 11px; font-weight: 500; white-space: nowrap;">@ActiveBranchLabel</text>
+                            </div>
+                        }
                     </div>
 
                     <div style="flex: 1; height: 100%;" data-slot="octopus-titlebar-drag" data-window-region="caption"></div>
 
                     <div class="octopus-titlebar-actions" data-window-region="client" @onpointerdown="@(e => e.StopPropagation())">
+                        @if (HasActiveWorkspacePanes)
+                        {
+                            <div class="octopus-titlebar-icon-btn"
+                                 data-action="workspace-split-right"
+                                 data-window-region="client"
+                                 aria-label="@AppLangResources.Get(AppLangResourceKind.SplitRight)"
+                                 @onclick="HandleSplitActiveWorkspaceRight">
+                                <Icon Document="@ArcIcons.Columns2" Size="13px" />
+                            </div>
+                        }
+
                         <div class="octopus-titlebar-search"
                              data-action="open-quick-jump"
                              data-window-region="client"
@@ -285,6 +329,7 @@
                                                  BotDock="@EffectiveBotDock"
                                                  IsBotMode="true"
                                                  HasProject="@HasCurrentProject"
+                                                 ShowTopStrip="false"
                                                  OnNewProject="OpenNewProjectDialog"
                                                  OnNewTerminal="CreateNewTerminalTab"
                                                  OnNewAgent="CreateNewBotChatTab"
@@ -298,6 +343,7 @@
                                          BotDock="@EffectiveBotDock"
                                          IsBotMode="false"
                                          HasProject="@HasCurrentProject"
+                                         ShowTopStrip="false"
                                          OnNewProject="OpenNewProjectDialog"
                                          OnNewTerminal="CreateNewTerminalTab"
                                          OnNewAgent="CreateNewAgentTab"
@@ -310,55 +356,18 @@
 
             @if (ShowSecondarySidebar)
             {
-                <div class="octopus-right-host octopus-chrome-island" data-slot="octopus-right-panel">
-                    <AwWindowDragStrip Chrome="@ChromeController" Class="octopus-right-toprow" DataSlot="octopus-right-topbar">
-                        <text style="font-size: 12px; font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; flex: 1;">@RightPanelHeaderTitle</text>
-                        <div class="octopus-titlebar-actions" data-window-region="client" @onpointerdown="@(e => e.StopPropagation())">
-                            <div class="octopus-titlebar-icon-btn"
-                                 data-action="close-right-panel"
-                                 data-window-region="client"
-                                 aria-label="@AppLangResources.Get(AppLangResourceKind.ToggleRightPanel)"
-                                 @onclick="ToggleRightPanel">
-                                <Icon Document="@ArcIcons.PanelRightClose" Size="14px" />
-                            </div>
-                            @if (ShowWindowsCustomCaptions)
-                            {
-                                <AwWindowCaptionHost Chrome="@ChromeController" />
-                            }
-                        </div>
-                    </AwWindowDragStrip>
+                <div class="@(ActiveResizeHandle == "right" ? "octopus-pane-splitter dragging" : "octopus-pane-splitter")"
+                     data-slot="octopus-right-splitter"
+                     @onpointerdown="StartRightSplitterDrag"></div>
 
-                    <div class="octopus-right-content">
-                        @if (IsBotMode)
-                        {
-                            @if (BotSubMode == "group")
-                            {
-                                <AwBotGroupRightPanelView Group="@ActiveBotGroup" Members="@(ActiveBotGroup is { } rightGroup ? ResolveBotGroupMembers(rightGroup) : [])" />
-                            }
-                            else if (BotSubMode == "calendar")
-                            {
-                                <AwBotCalendarInspectorView />
-                            }
-                            else
-                            {
-                                <AwBotRightPanelView Bridge="@Runtime?.BotBridge"
-                                                     Bot="@SelectedBot"
-                                                     Channels="@EffectiveBotChannels"
-                                                     OnAddWorkItem="HandleOpenWorkItemModal"
-                                                     OnAddChannel="HandleOpenChannelModal"
-                                                     OnOpenConnectorCatalog="HandleOpenBotConnectors"
-                                                     OnOpenAuthorizedRoots="HandleOpenBotRoots"
-                                                     OnOpenCalendar="HandleOpenBotCalendar"
-                                                     OnSelectChat="HandleSelectBotChat"
-                                                     OnNewChat="HandleNewBotChat"
-                                                     OnCloseChat="HandleCloseBotChat"
-                                                     OnDeleteBot="HandleDeleteBot"
-                                                     OnOpenFile="HandleOpenBotFile" />
-                            }
-                        }
-                        else if (Runtime is { } explorerRuntime)
-                        {
+                <div class="octopus-right-host octopus-chrome-island" data-slot="octopus-right-panel" style="@RightPanelHostStyle">
+                    @if (!IsBotMode && Runtime is { } explorerRuntime)
+                    {
+                        <div class="octopus-right-content">
                             <AwExplorerPanelView State="@explorerRuntime.ExplorerState"
+                                                 TopBarTrailing="@BuildRightPanelTopTrailing()"
+                                                 OnTopBarDragStart="BeginWindowDragMove"
+                                                 OnTopBarDoubleClick="ToggleWindowMaximize"
                                                  OnOpenFile="HandleExplorerOpenFile"
                                                  OnPreviewHtml="HandleExplorerPreviewHtml"
                                                  OnCopyFilePath="HandleExplorerCopyPath"
@@ -366,15 +375,64 @@
                                                  OnOpenGitDiff="HandleExplorerOpenGitDiff"
                                                  OnSearchSubmitted="HandleExplorerSearch"
                                                  OnOpenSearchMatch="HandleExplorerOpenSearchMatch" />
-                        }
-                        else
-                        {
-                            <div style="display: flex; flex-direction: column; padding: 10px 12px; gap: 6px;">
-                                <text style="font-size: 12px; font-weight: 600; color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.ToggleRightPanel)</text>
-                                <text style="font-size: 11px; color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.ExplorerNoProject)</text>
+                        </div>
+                    }
+                    else
+                    {
+                        <AwWindowDragStrip Chrome="@ChromeController" Class="octopus-right-toprow" DataSlot="octopus-right-topbar">
+                            <text style="font-size: 12px; font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; flex: 1;">@RightPanelHeaderTitle</text>
+                            <div class="octopus-titlebar-actions" data-window-region="client" @onpointerdown="@(e => e.StopPropagation())">
+                                <div class="octopus-titlebar-icon-btn"
+                                     data-action="close-right-panel"
+                                     data-window-region="client"
+                                     aria-label="@AppLangResources.Get(AppLangResourceKind.ToggleRightPanel)"
+                                     @onclick="ToggleRightPanel">
+                                    <Icon Document="@ArcIcons.PanelRightClose" Size="14px" />
+                                </div>
+                                @if (ShowWindowsCustomCaptions)
+                                {
+                                    <AwWindowCaptionHost Chrome="@ChromeController" />
+                                }
                             </div>
-                        }
-                    </div>
+                        </AwWindowDragStrip>
+
+                        <div class="octopus-right-content">
+                            @if (IsBotMode)
+                            {
+                                @if (BotSubMode == "group")
+                                {
+                                    <AwBotGroupRightPanelView Group="@ActiveBotGroup" Members="@(ActiveBotGroup is { } rightGroup ? ResolveBotGroupMembers(rightGroup) : [])" />
+                                }
+                                else if (BotSubMode == "calendar")
+                                {
+                                    <AwBotCalendarInspectorView />
+                                }
+                                else
+                                {
+                                    <AwBotRightPanelView Bridge="@Runtime?.BotBridge"
+                                                         Bot="@SelectedBot"
+                                                         Channels="@EffectiveBotChannels"
+                                                         OnAddWorkItem="HandleOpenWorkItemModal"
+                                                         OnAddChannel="HandleOpenChannelModal"
+                                                         OnOpenConnectorCatalog="HandleOpenBotConnectors"
+                                                         OnOpenAuthorizedRoots="HandleOpenBotRoots"
+                                                         OnOpenCalendar="HandleOpenBotCalendar"
+                                                         OnSelectChat="HandleSelectBotChat"
+                                                         OnNewChat="HandleNewBotChat"
+                                                         OnCloseChat="HandleCloseBotChat"
+                                                         OnDeleteBot="HandleDeleteBot"
+                                                         OnOpenFile="HandleOpenBotFile" />
+                                }
+                            }
+                            else
+                            {
+                                <div style="display: flex; flex-direction: column; padding: 14px 12px; gap: 6px;">
+                                    <text style="font-size: 12px; font-weight: 600; color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.ExplorerTabFiles)</text>
+                                    <text style="font-size: 11px; color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.ExplorerNoProject)</text>
+                                </div>
+                            }
+                        </div>
+                    }
 
                     <AwThemeGlassRimOverlay CornerRadius="12" IntensityScale="0.8" EffectsState="@EffectsState" />
                 </div>
@@ -519,10 +577,34 @@
     @if (ShowStatusBar && !IsSettingsOpen)
     {
         <div class="octopus-statusbar" data-slot="octopus-statusbar">
-            <text>@ActiveDeviceLabel</text>
-            <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; cursor: pointer;" @onclick="@(() => OpenSettings())">
-                <Icon Document="@ArcIcons.Settings" Size="11px" />
-                <text>@AppLangResources.Get(AppLangResourceKind.Settings)</text>
+            <div style="display: flex; flex-direction: row; align-items: center; gap: 10px; min-width: 0;">
+                <div style="display: inline-flex; flex-direction: row; align-items: center; gap: 5px; cursor: pointer;"
+                     @onclick="@(() => EffectiveSidebarState.ToggleDeviceSwitcher())">
+                    <div class="octopus-status-dot online"></div>
+                    <text style="white-space: nowrap;">@ActiveDeviceLabel</text>
+                </div>
+                @if (!IsBotMode && HasActiveBranchBanner)
+                {
+                    <div style="display: inline-flex; flex-direction: row; align-items: center; gap: 4px; color: var(--arc-text-secondary);">
+                        <Icon Document="@ArcIcons.GitBranch" Size="11px" />
+                        <text style="white-space: nowrap;">@ActiveBranchLabel</text>
+                    </div>
+                }
+                @if (ActiveSessionCount > 0)
+                {
+                    <text style="color: var(--arc-text-muted); white-space: nowrap;">@($"{ActiveSessionCount} {AppLangResources.Get(AppLangResourceKind.ExplorerTabSessions)}")</text>
+                }
+            </div>
+
+            <div style="display: flex; flex-direction: row; align-items: center; gap: 10px; flex-shrink: 0;">
+                @if (PluginStatusBarItems.Count > 0)
+                {
+                    <AwPluginStatusBar Items="@PluginStatusBarItems" OnItemClicked="HandlePluginStatusBarItemClicked" />
+                }
+                <div style="display: flex; flex-direction: row; align-items: center; gap: 5px; cursor: pointer;" @onclick="@(() => OpenSettings())">
+                    <Icon Document="@ArcIcons.Settings" Size="11px" />
+                    <text>@AppLangResources.Get(AppLangResourceKind.Settings)</text>
+                </div>
             </div>
         </div>
     }
@@ -572,6 +654,18 @@
 
     [State]
     private bool _botChannelWizardIsRemote;
+
+    [State]
+    private double _sidebarPanelWidth = 248.0;
+
+    [State]
+    private double _rightPanelWidth = 280.0;
+
+    [State]
+    private string _activeResizeHandle = "";
+
+    private double _resizeStartX;
+    private double _resizeStartWidth;
 
     private readonly List<BotDefinition> _localBots = AwBotSampleData.CreateDefaultBots();
     private readonly List<AwBotGroupEntry> _botGroups = AwBotSampleData.CreateDefaultGroups();
@@ -772,7 +866,7 @@
         {
             if (!IsBotMode)
             {
-                return AppLangResources.Get(AppLangResourceKind.ToggleRightPanel);
+                return AppLangResources.Get(AppLangResourceKind.ExplorerTabFiles);
             }
 
             if (BotSubMode == "group" && ActiveBotGroup is { } grp)
@@ -789,12 +883,152 @@
         }
     }
 
+    private string SidebarIslandStyle
+    {
+        get
+        {
+            var railWidth = ShowActivityBar ? 48.0 : 0.0;
+            var total = ShowPrimarySidebar ? railWidth + SidebarPanelWidth : railWidth;
+            return FormattableString.Invariant($"width: {total:0}px;");
+        }
+    }
+
+    private string RightPanelHostStyle =>
+        FormattableString.Invariant($"width: {RightPanelWidth:0}px;");
+
+    private bool HasActiveWorkspacePanes =>
+        IsBotMode ? (EffectiveBotDock?.PaneCount ?? 0) > 0 : (EffectiveProjectDock?.PaneCount ?? 0) > 0;
+
+    private string ActiveBranchLabel =>
+        Runtime?.ExplorerState.WorkspaceBranchBanner ?? string.Empty;
+
+    private bool HasActiveBranchBanner =>
+        !string.IsNullOrWhiteSpace(ActiveBranchLabel);
+
+    private int ActiveSessionCount =>
+        EffectiveSidebarState.CurrentProject is { } proj
+            ? EffectiveSidebarState.GetAllSessions(proj.Id).Count
+            : 0;
+
+    private IReadOnlyList<AwPluginStatusBarItem> PluginStatusBarItems =>
+        Runtime?.PluginHost?.StatusBar.VisibleItems ?? [];
+
     private string ActiveDeviceLabel =>
         EffectiveSidebarState.CurrentDevice?.Name ?? "Local";
+
+    private void BeginWindowDragMove() => ChromeController.BeginDragMove();
+
+    private void ToggleWindowMaximize() => ChromeController.ToggleMaximize();
+
+    private void HandleSplitActiveWorkspaceRight()
+    {
+        if (IsBotMode)
+        {
+            EffectiveBotDock?.SplitRight();
+        }
+        else
+        {
+            EffectiveProjectDock?.SplitRight();
+        }
+
+        BumpRender();
+    }
+
+    private void HandlePluginStatusBarItemClicked(AwPluginStatusBarItem item)
+    {
+        if (Runtime?.PluginHost is { } host)
+        {
+            _ = host.StatusBar.ClickStatusBarItemAsync(item.Id);
+        }
+
+        BumpRender();
+    }
+
+    private Node BuildRightPanelTopTrailing()
+    {
+        var closeBtn = new Div
+        {
+            Class = "octopus-titlebar-icon-btn",
+            OnClick = _ => ToggleRightPanel(),
+            Attributes =
+            {
+                ["data-action"] = "close-right-panel",
+                ["data-window-region"] = "client",
+                ["aria-label"] = AppLangResources.Get(AppLangResourceKind.ToggleRightPanel),
+            },
+            Children = [new Icon { Document = ArcIcons.PanelRightClose, Size = "14px" }],
+        };
+
+        var items = new NodeList { closeBtn };
+        if (ShowWindowsCustomCaptions)
+        {
+            items.Add(new AwWindowCaptionHost { Chrome = ChromeController });
+        }
+
+        return new Div
+        {
+            Class = "octopus-titlebar-actions",
+            Attributes = { ["data-window-region"] = "client" },
+            Children = items,
+        };
+    }
+
+    private void StartLeftSplitterDrag(global::AwAUI.UI.PointerEvent e)
+    {
+        if (e.Button != PointerButtons.Left)
+        {
+            return;
+        }
+
+        e.StopPropagation();
+        _resizeStartX = e.Position.X;
+        _resizeStartWidth = SidebarPanelWidth;
+        ActiveResizeHandle = "left";
+    }
+
+    private void StartRightSplitterDrag(global::AwAUI.UI.PointerEvent e)
+    {
+        if (e.Button != PointerButtons.Left)
+        {
+            return;
+        }
+
+        e.StopPropagation();
+        _resizeStartX = e.Position.X;
+        _resizeStartWidth = RightPanelWidth;
+        ActiveResizeHandle = "right";
+    }
+
+    private void HandleWorkbenchPointerMove(global::AwAUI.UI.PointerEvent e)
+    {
+        if (string.IsNullOrEmpty(ActiveResizeHandle))
+        {
+            return;
+        }
+
+        var delta = e.Position.X - _resizeStartX;
+        if (ActiveResizeHandle == "left")
+        {
+            SidebarPanelWidth = Math.Clamp(_resizeStartWidth + delta, 196.0, 420.0);
+        }
+        else if (ActiveResizeHandle == "right")
+        {
+            RightPanelWidth = Math.Clamp(_resizeStartWidth - delta, 220.0, 520.0);
+        }
+    }
+
+    private void HandleWorkbenchPointerUp(global::AwAUI.UI.PointerEvent _)
+    {
+        if (!string.IsNullOrEmpty(ActiveResizeHandle))
+        {
+            ActiveResizeHandle = "";
+        }
+    }
 
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
+        AwSidebarStyles.EnsureRegistered();
 
         if (Runtime is null)
         {

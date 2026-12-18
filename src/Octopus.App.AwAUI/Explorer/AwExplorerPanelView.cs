@@ -2,6 +2,7 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
 using AwA.Arc;
+using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
 using Octopus.App.AwAUI.RunConfigs;
@@ -45,6 +46,12 @@ public sealed class AwExplorerPanelView : Component
     public Action<AwTunnelRow>? OnToggleTunnel { get; set; }
 
     public Action<string>? OnOpenTunnelPreview { get; set; }
+
+    public Node? TopBarTrailing { get; set; }
+
+    public Action? OnTopBarDragStart { get; set; }
+
+    public Action? OnTopBarDoubleClick { get; set; }
 
     protected override void OnMount()
     {
@@ -108,6 +115,9 @@ public sealed class AwExplorerPanelView : Component
         OnSearchSubmitted = o.OnSearchSubmitted;
         OnToggleTunnel = o.OnToggleTunnel;
         OnOpenTunnelPreview = o.OnOpenTunnelPreview;
+        TopBarTrailing = o.TopBarTrailing;
+        OnTopBarDragStart = o.OnTopBarDragStart;
+        OnTopBarDoubleClick = o.OnTopBarDoubleClick;
         SubscribeState(State);
     }
 
@@ -232,16 +242,52 @@ public sealed class AwExplorerPanelView : Component
             });
         }
 
+        var tabBarChildren = new NodeList
+        {
+            new Div
+            {
+                Style = "display: flex; flex-direction: row; align-items: center; gap: 3px; min-width: 0; overflow: hidden;",
+                Attributes = { ["data-window-region"] = "client" },
+                OnPointerDown = e => e.StopPropagation(),
+                Children = tabs,
+            },
+            new Div
+            {
+                Style = "flex: 1; height: 100%; min-width: 8px;",
+                Attributes = { ["data-window-region"] = "caption" },
+            },
+        };
+
+        if (TopBarTrailing is not null)
+        {
+            tabBarChildren.Add(new Div
+            {
+                Style = "display: flex; flex-direction: row; align-items: center; gap: 3px; flex-shrink: 0;",
+                Attributes = { ["data-window-region"] = "client" },
+                OnPointerDown = e => e.StopPropagation(),
+                Children = { TopBarTrailing },
+            });
+        }
+
         return new Div
         {
             Class = "octopus-explorer-tabbar",
             Attributes =
             {
                 ["data-slot"] = "explorer-tab-bar",
+                ["data-window-region"] = "caption",
                 ["data-inline-plugin-count"] = inlinePlugins.Count.ToString(CultureInfo.InvariantCulture),
                 ["data-overflow-plugin-count"] = overflowPlugins.Count.ToString(CultureInfo.InvariantCulture),
             },
-            Children = tabs,
+            OnPointerDown = e =>
+            {
+                if (e.Button == PointerButtons.Left)
+                {
+                    OnTopBarDragStart?.Invoke();
+                }
+            },
+            OnDoubleTap = _ => OnTopBarDoubleClick?.Invoke(),
+            Children = tabBarChildren,
         };
     }
 

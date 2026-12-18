@@ -70,7 +70,7 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
     public partial bool WordWrap { get; set; }
 
     [ObservableProperty]
-    public partial bool ShowMinimap { get; set; } = true;
+    public partial bool ShowMinimap { get; set; }
 
     [ObservableProperty]
     public partial double FontSize { get; set; } = 13.5;
