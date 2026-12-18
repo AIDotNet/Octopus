@@ -341,7 +341,11 @@ public sealed class AgentGuiAwTests
         Assert.False(composerState.MentionPicker.IsOpen);
 
         // 2. Attachments (thumbnail card + chip) render and can be removed
-        composerState.AddAttachment(new AwAttachmentChip("img-1", "shot.png", "/tmp/shot.png", IsImage: true));
+        Directory.CreateDirectory(session.Paths.DataDirectory);
+        var shotPath = Path.Combine(session.Paths.DataDirectory, "shot.png");
+        File.WriteAllBytes(shotPath, Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mP8z8BQDwAEhQGAhKmMIQAAAABJRU5ErkJggg=="));
+        composerState.AddAttachment(new AwAttachmentChip("img-1", "shot.png", shotPath, IsImage: true));
         composerState.AddAttachment(new AwAttachmentChip("doc-1", "spec.md", "/tmp/spec.md", IsImage: false));
         session.PumpFrames(2);
 

@@ -1,5 +1,6 @@
 @using System.Collections.Specialized
 @using System.ComponentModel
+@using Octopus.App.Localization
 @using Octopus.Core.Common
 @using StreamMark.AwAUI.Extensions
 
@@ -27,6 +28,8 @@
                                  OnLinkClicked="@OnLinkClicked"
                                  OnReusePrompt="HandleReusePrompt"
                                  OnOpenDiff="@OnOpenDiff"
+                                 OnOpenScriptPreview="HandleOpenScriptPreview"
+                                 OnPreviewImage="HandleOpenImagePreview"
                                  OnCopyMessageText="@OnCopyMessageText"
                                  OnCopyFilePath="@OnCopyFilePath"
                                  OnRevealFilePath="@OnRevealFilePath"
@@ -57,10 +60,40 @@
                              OnCreateCustomAgent="@OnCreateCustomAgent"
                              OnConfigureCustomAgents="@OnConfigureCustomAgents"
                              OnVoiceRecordingChanged="@OnVoiceRecordingChanged"
-                             OnOpenSettings="@OnOpenSettings" />
+                             OnOpenSettings="@OnOpenSettings"
+                             OnRefreshModels="@OnRefreshModels"
+                             OnSwitchAgent="@OnSwitchAgent" />
     </div>
 
     <AwAgentScriptPreviewView State="@State.ScriptPreview" />
+
+    @if (_previewImageChip is { } previewChip && AwAgentGuiStyles.TryLoadAttachmentImage(previewChip.FullPath) is { } previewSource)
+    {
+        <div class="aw-image-lightbox-scrim"
+             data-slot="image-lightbox"
+             tabindex="0"
+             @onclick="HandleCloseImagePreview"
+             @onkeydown="HandleImageLightboxKeyDown">
+            <div class="aw-image-lightbox-dialog"
+                 data-slot="image-lightbox-dialog"
+                 @onclick="@(e => e.StopPropagation())">
+                <div class="aw-image-lightbox-header">
+                    <text class="aw-image-lightbox-title">@previewChip.Label</text>
+                    <span class="aw-image-lightbox-close"
+                          data-slot="image-lightbox-close"
+                          title="@AppLangResources.Get(AppLangResourceKind.CloseItem)"
+                          @onclick="HandleCloseImagePreview">
+                        <Icon Document="@ArcIcons.X" Size="14px" />
+                    </span>
+                </div>
+                <div class="aw-image-lightbox-body">
+                    <Image Source="@previewSource"
+                           Alt="@previewChip.Label"
+                           Class="@("aw-image-lightbox-img")" />
+                </div>
+            </div>
+        </div>
+    }
 </div>
 
 @code {
@@ -87,6 +120,10 @@
     public Action? OnOpenPlan { get; set; }
 
     public Action? OnOpenSettings { get; set; }
+
+    public Action? OnRefreshModels { get; set; }
+
+    public Action<string, string?>? OnSwitchAgent { get; set; }
 
     public Action<string>? OnQuickPromptSelected { get; set; }
 
@@ -132,17 +169,112 @@
 
     public Action<bool>? OnVoiceRecordingChanged { get; set; }
 
+    private AwAgentGuiTabState? _subscribedState;
+    private AwAttachmentChip? _previewImageChip;
+
+    public bool IsImageLightboxOpen => _previewImageChip is not null;
+
+    public void OpenImagePreview(AwAttachmentChip chip)
+    {
+        if (chip is null || !chip.HasThumbnail)
+        {
+            return;
+        }
+
+        _previewImageChip = chip;
+        Invalidate();
+    }
+
+    public void CloseImagePreview()
+    {
+        if (_previewImageChip is null)
+        {
+            return;
+        }
+
+        _previewImageChip = null;
+        Invalidate();
+    }
+
     protected override void OnMount()
     {
         AwAgentGuiStyles.EnsureRegistered();
-        State.PropertyChanged += HandleStateChanged;
-        State.Messages.CollectionChanged += HandleMessagesChanged;
+        SyncStateSubscription();
     }
 
     protected override void OnUnmount()
     {
-        State.PropertyChanged -= HandleStateChanged;
-        State.Messages.CollectionChanged -= HandleMessagesChanged;
+        UnsubscribeState();
+    }
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwAgentGuiTabView)other;
+        State = next.State;
+        MarkdownServices = next.MarkdownServices;
+        HeaderActions = next.HeaderActions;
+        PathExistsCheck = next.PathExistsCheck;
+        OnActivateCollabParent = next.OnActivateCollabParent;
+        OnNewSession = next.OnNewSession;
+        OnContinueInTerminal = next.OnContinueInTerminal;
+        OnOpenHistory = next.OnOpenHistory;
+        OnExportConversation = next.OnExportConversation;
+        OnOpenCollab = next.OnOpenCollab;
+        OnOpenPlan = next.OnOpenPlan;
+        OnOpenSettings = next.OnOpenSettings;
+        OnRefreshModels = next.OnRefreshModels;
+        OnSwitchAgent = next.OnSwitchAgent;
+        OnQuickPromptSelected = next.OnQuickPromptSelected;
+        OnLinkClicked = next.OnLinkClicked;
+        OnOpenDiff = next.OnOpenDiff;
+        OnCopyMessageText = next.OnCopyMessageText;
+        OnCopyFilePath = next.OnCopyFilePath;
+        OnRevealFilePath = next.OnRevealFilePath;
+        OnOpenFilePath = next.OnOpenFilePath;
+        OnDismissBackgroundActivity = next.OnDismissBackgroundActivity;
+        OnClearBackgroundActivities = next.OnClearBackgroundActivities;
+        OnFocusTaskOwner = next.OnFocusTaskOwner;
+        OnResumeQueue = next.OnResumeQueue;
+        OnClearQueue = next.OnClearQueue;
+        OnSendQueuedNow = next.OnSendQueuedNow;
+        OnRemoveQueuedItem = next.OnRemoveQueuedItem;
+        OnSend = next.OnSend;
+        OnStop = next.OnStop;
+        OnPickAttachment = next.OnPickAttachment;
+        OnOpenFanOutDispatch = next.OnOpenFanOutDispatch;
+        OnEditCustomAgent = next.OnEditCustomAgent;
+        OnCreateCustomAgent = next.OnCreateCustomAgent;
+        OnConfigureCustomAgents = next.OnConfigureCustomAgents;
+        OnVoiceRecordingChanged = next.OnVoiceRecordingChanged;
+        if (IsMounted)
+        {
+            SyncStateSubscription();
+        }
+    }
+
+    private void SyncStateSubscription()
+    {
+        if (ReferenceEquals(_subscribedState, State))
+        {
+            return;
+        }
+
+        UnsubscribeState();
+        _subscribedState = State;
+        _subscribedState.PropertyChanged += HandleStateChanged;
+        _subscribedState.Messages.CollectionChanged += HandleMessagesChanged;
+    }
+
+    private void UnsubscribeState()
+    {
+        if (_subscribedState is null)
+        {
+            return;
+        }
+
+        _subscribedState.PropertyChanged -= HandleStateChanged;
+        _subscribedState.Messages.CollectionChanged -= HandleMessagesChanged;
+        _subscribedState = null;
     }
 
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
@@ -173,5 +305,40 @@
         State.QueuedPrompts.Remove(item.Id);
         State.Composer.InputText = item.PreviewText;
         Invalidate();
+    }
+
+    private void HandleOpenScriptPreview(AwToolCallStep tool)
+    {
+        var script = !string.IsNullOrWhiteSpace(tool.CommandPreview)
+            ? tool.CommandPreview
+            : tool.TerminalOutput;
+        if (string.IsNullOrWhiteSpace(script))
+        {
+            return;
+        }
+
+        var title = string.IsNullOrWhiteSpace(tool.Target) ? tool.Title : $"{tool.Title} — {tool.Target}";
+        State.ScriptPreview.Open(title, script, "bash");
+        Invalidate();
+    }
+
+    private void HandleOpenImagePreview(AwAttachmentChip chip)
+    {
+        OpenImagePreview(chip);
+    }
+
+    private void HandleCloseImagePreview(PointerEvent e)
+    {
+        e.StopPropagation();
+        CloseImagePreview();
+    }
+
+    private void HandleImageLightboxKeyDown(KeyEvent e)
+    {
+        if (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal))
+        {
+            e.PreventDefault();
+            CloseImagePreview();
+        }
     }
 }

@@ -16,6 +16,12 @@ public interface IAwTabContent
 
     Node View { get; }
 
+    /// <summary>
+    /// Creates a fresh AwAUI <see cref="Node"/> bound to the same live underlying tab state/controller
+    /// when a factory was supplied, avoiding cross-window mounted-component reuse crashes on detach/reattach.
+    /// </summary>
+    Node CreateView() => View;
+
     bool IsHostVisible { get; }
 
     void SetHostVisible(bool visible);
@@ -32,6 +38,7 @@ public interface IAwTabContent
 /// <summary>Default live tab content wrapper used for workspace panes and tests.</summary>
 public sealed class AwTabContentHandle : IAwTabContent
 {
+    private readonly Func<Node>? _viewFactory;
     private readonly Func<Task>? _onRelease;
 
     public AwTabContentHandle(
@@ -40,11 +47,13 @@ public sealed class AwTabContentHandle : IAwTabContent
         Node view,
         Func<Task<bool>>? hasUnsavedChanges = null,
         Func<Task<bool>>? hasRunningChild = null,
-        Func<Task>? onRelease = null)
+        Func<Task>? onRelease = null,
+        Func<Node>? viewFactory = null)
     {
         ItemId = itemId;
         Kind = kind;
         View = view;
+        _viewFactory = viewFactory;
         HasUnsavedChangesCallback = hasUnsavedChanges;
         HasRunningChildCallback = hasRunningChild;
         _onRelease = onRelease;
@@ -55,6 +64,8 @@ public sealed class AwTabContentHandle : IAwTabContent
     public ProjectItemKind Kind { get; }
 
     public Node View { get; }
+
+    public Node CreateView() => _viewFactory is not null ? _viewFactory() : View;
 
     public bool IsHostVisible { get; private set; } = true;
 

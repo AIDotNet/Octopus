@@ -70,9 +70,10 @@
             </div>
         </div>
 
-        <!-- Expanded unified list (bounded scrollable container so it never overlaps Composer) -->
-        @if (State.IsExpanded)
-        {
+        <!-- Expanded unified list (smoothly glides open/closed and stays bounded above Composer) -->
+        <AwCollapsibleSection IsExpanded="@State.IsExpanded"
+                              LazyMount="true"
+                              DataSlot="activity-tray-collapse">
             <div class="aw-activity-tray-body" data-slot="activity-tray-body">
                 @if (State.HasBackgroundActivities)
                 {
@@ -209,7 +210,7 @@
                     </div>
                 }
             </div>
-        }
+        </AwCollapsibleSection>
     </div>
 }
 
@@ -237,25 +238,64 @@
         }
     }
 
+    private AwActivityTrayState? _subscribedState;
+
     protected override void OnMount()
     {
         AwAgentGuiStyles.EnsureRegistered();
-        State.PropertyChanged += HandleStateChanged;
-        State.BackgroundActivities.CollectionChanged += HandleCollectionChanged;
-        State.Subagents.CollectionChanged += HandleCollectionChanged;
-        State.BackgroundShells.CollectionChanged += HandleCollectionChanged;
-        State.CollabSessions.CollectionChanged += HandleCollectionChanged;
-        State.WorkflowTasks.CollectionChanged += HandleCollectionChanged;
+        SyncStateSubscription();
     }
 
     protected override void OnUnmount()
     {
-        State.PropertyChanged -= HandleStateChanged;
-        State.BackgroundActivities.CollectionChanged -= HandleCollectionChanged;
-        State.Subagents.CollectionChanged -= HandleCollectionChanged;
-        State.BackgroundShells.CollectionChanged -= HandleCollectionChanged;
-        State.CollabSessions.CollectionChanged -= HandleCollectionChanged;
-        State.WorkflowTasks.CollectionChanged -= HandleCollectionChanged;
+        UnsubscribeState();
+    }
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwActivityTrayView)other;
+        State = next.State;
+        OnDismissBackgroundActivity = next.OnDismissBackgroundActivity;
+        OnClearBackgroundActivities = next.OnClearBackgroundActivities;
+        OnCopyDetail = next.OnCopyDetail;
+        OnFocusTaskOwner = next.OnFocusTaskOwner;
+        if (IsMounted)
+        {
+            SyncStateSubscription();
+        }
+    }
+
+    private void SyncStateSubscription()
+    {
+        if (ReferenceEquals(_subscribedState, State))
+        {
+            return;
+        }
+
+        UnsubscribeState();
+        _subscribedState = State;
+        _subscribedState.PropertyChanged += HandleStateChanged;
+        _subscribedState.BackgroundActivities.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.Subagents.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.BackgroundShells.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.CollabSessions.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.WorkflowTasks.CollectionChanged += HandleCollectionChanged;
+    }
+
+    private void UnsubscribeState()
+    {
+        if (_subscribedState is null)
+        {
+            return;
+        }
+
+        _subscribedState.PropertyChanged -= HandleStateChanged;
+        _subscribedState.BackgroundActivities.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.Subagents.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.BackgroundShells.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.CollabSessions.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.WorkflowTasks.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState = null;
     }
 
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)

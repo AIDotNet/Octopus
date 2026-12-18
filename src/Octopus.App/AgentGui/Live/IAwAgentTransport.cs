@@ -1,6 +1,7 @@
 using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Agents;
+using Octopus.Core.Agents;
 using Octopus.Storage;
 
 namespace Octopus.App.AgentGui.Live;
@@ -13,7 +14,10 @@ public sealed record AwAgentTransportStartRequest(
     string PermissionMode = "default",
     string? InitialModelId = null,
     string? InitialEffortId = null,
-    IReadOnlyList<string>? AdditionalDirectories = null);
+    IReadOnlyList<string>? AdditionalDirectories = null,
+    IReadOnlyDictionary<string, string>? AccountEnvironment = null,
+    IReadOnlyList<string>? UnsetEnvironment = null,
+    IReadOnlyDictionary<string, string>? LaunchEnvironment = null);
 
 /// <summary>
 /// Injectable agent conversation transport consumed by <see cref="AwAcpSessionController"/>.
@@ -39,6 +43,16 @@ public interface IAwAgentTransport : IAsyncDisposable
     IReadOnlyList<AcpSessionConfigOption> ConfigOptions { get; }
 
     IReadOnlyList<AcpAvailableCommand> AvailableCommands { get; }
+
+    AcpInitializeResult? Initialized => null;
+
+    IReadOnlyDictionary<string, string>? LaunchEnvironment => null;
+
+    Task<AcpSessionListResult> ListSessionsAsync(
+        string? workingDirectory = null,
+        string? cursor = null,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(new AcpSessionListResult());
 
     Task<AcpSessionStartResult> StartAsync(
         AwAgentTransportStartRequest request,
@@ -113,6 +127,7 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
 
     private IAcpSession? _session;
     private Action<AcpRuntimeEvent>? _eventForwarder;
+    private IReadOnlyDictionary<string, string>? _launchEnvironment;
     private bool _disposed;
 
     public AwAcpAgentTransport(
@@ -153,6 +168,17 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
 
     public IReadOnlyList<AcpAvailableCommand> AvailableCommands => _session?.AvailableCommands ?? [];
 
+    public AcpInitializeResult? Initialized => _session?.Initialized;
+
+    public IReadOnlyDictionary<string, string>? LaunchEnvironment => _launchEnvironment;
+
+    public Task<AcpSessionListResult> ListSessionsAsync(
+        string? workingDirectory = null,
+        string? cursor = null,
+        CancellationToken cancellationToken = default) =>
+        _session?.ListSessionsAsync(workingDirectory, cursor, cancellationToken)
+        ?? Task.FromResult(new AcpSessionListResult());
+
     public async Task<AcpSessionStartResult> StartAsync(
         AwAgentTransportStartRequest request,
         AcpSessionCallbacks callbacks,
@@ -178,16 +204,27 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
             var definition = catalog.Find(request.AgentId)
                 ?? throw new InvalidOperationException($"Unknown agent '{request.AgentId}'.");
             var installation = scanner.Find(definition.Id);
+            if (installation is null && scanner.Current.Installations.Count == 0)
+            {
+                await scanner.LoadCacheAsync(cancellationToken).ConfigureAwait(false);
+                installation = scanner.Find(definition.Id);
+            }
+
+            var normalizedPermission = NormalizePermissionModeForResolver(request.PermissionMode);
             var plan = await launchResolver.ResolveAsync(
                 definition,
                 installation,
                 settings.Current.Agents,
                 request.WorkingDirectory,
-                request.PermissionMode,
+                normalizedPermission,
+                accountEnv: request.AccountEnvironment,
+                unsetEnv: request.UnsetEnvironment,
                 cancellationToken: cancellationToken,
+                launchEnv: request.LaunchEnvironment,
                 initialModelId: request.InitialModelId,
                 initialEffortId: request.InitialEffortId).ConfigureAwait(false);
 
+            _launchEnvironment = plan.Environment;
             session = sessionFactory.Create(plan, callbacks);
         }
         else
@@ -257,6 +294,7 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
 
     private async Task DisposeCurrentSessionAsync()
     {
+        _launchEnvironment = null;
         var session = Interlocked.Exchange(ref _session, null);
         var forwarder = Interlocked.Exchange(ref _eventForwarder, null);
         if (session is null)
@@ -271,4 +309,15 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
 
         await session.DisposeAsync().ConfigureAwait(false);
     }
+
+    private static string NormalizePermissionModeForResolver(string? permissionMode) =>
+        permissionMode?.Trim() switch
+        {
+            "bypassPermissions" or "full" => PermissionModes.Full,
+            "acceptEdits" => PermissionModes.AcceptEdits,
+            "dontAsk" => PermissionModes.DontAsk,
+            "plan" => PermissionModes.Plan,
+            "auto" => PermissionModes.Auto,
+            _ => PermissionModes.Default,
+        };
 }

@@ -31,8 +31,8 @@ public static class AwExplorerStyles
             display: flex;
             flex-direction: row;
             align-items: center;
-            height: var(--octopus-top-row-height, 34px);
-            min-height: var(--octopus-top-row-height, 34px);
+            height: var(--octopus-top-row-height, 36px);
+            min-height: var(--octopus-top-row-height, 36px);
             padding: 0 6px 0 8px;
             gap: 4px;
             flex-wrap: nowrap;
@@ -40,6 +40,7 @@ public static class AwExplorerStyles
             flex-shrink: 0;
             box-sizing: border-box;
             background-color: transparent;
+            border-bottom: 0;
         }
 
         .octopus-explorer-tab-track {
@@ -48,7 +49,6 @@ public static class AwExplorerStyles
             align-items: center;
             height: 28px;
             padding: 2px;
-            gap: 2px;
             border-radius: 6px;
             background-color: var(--arc-background);
             border: 1px solid var(--arc-border-subtle);
@@ -58,16 +58,42 @@ public static class AwExplorerStyles
             flex-shrink: 1;
         }
 
+        .octopus-explorer-tab-inner {
+            position: relative;
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 2px;
+            height: 100%;
+            min-width: 0;
+        }
+
+        .octopus-explorer-tab-pill {
+            position: absolute;
+            top: 0;
+            left: 0;
+            height: 22px;
+            border-radius: 5px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border-subtle);
+            box-sizing: border-box;
+            pointer-events: none;
+            z-index: 0;
+            opacity: 0;
+        }
+
         .octopus-explorer-tab-btn {
+            position: relative;
+            z-index: 1;
             display: inline-flex;
             flex-direction: row;
             align-items: center;
             justify-content: center;
-            gap: 4px;
-            height: 24px;
-            min-height: 24px;
+            gap: 0;
+            height: 22px;
+            min-height: 22px;
             min-width: 24px;
-            padding: 0 6px;
+            padding: 0 7px;
             border-radius: 5px;
             border: 1px solid transparent;
             background-color: transparent;
@@ -78,7 +104,7 @@ public static class AwExplorerStyles
             cursor: pointer;
             flex-shrink: 0;
             box-sizing: border-box;
-            transition: background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+            transition: background-color 120ms ease, color 120ms ease;
         }
 
         .octopus-explorer-tab-btn:hover {
@@ -87,34 +113,45 @@ public static class AwExplorerStyles
         }
 
         .octopus-explorer-tab-btn.active {
-            padding: 0 8px;
-            background-color: var(--arc-surface);
-            border-color: var(--arc-border-subtle);
+            background-color: transparent;
+            border-color: transparent;
             color: var(--arc-foreground);
             font-weight: 600;
         }
 
+        .octopus-explorer-tab-btn.active:hover {
+            background-color: transparent;
+        }
+
+        .octopus-explorer-tab-label-clip {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            overflow: hidden;
+            white-space: nowrap;
+            flex-shrink: 0;
+            box-sizing: border-box;
+        }
+
+        .octopus-explorer-tab-label-text {
+            display: inline-block;
+            padding-left: 5px;
+            white-space: nowrap;
+            flex-shrink: 0;
+            box-sizing: border-box;
+        }
+
         .octopus-explorer-tab-count {
+            margin-left: 5px;
             font-size: 11px;
             font-weight: 600;
             line-height: 1;
             color: var(--arc-text-secondary);
+            flex-shrink: 0;
         }
 
         .octopus-explorer-tab-btn.active .octopus-explorer-tab-count {
             color: var(--arc-foreground);
-        }
-
-        /* Subtle opacity + slide reveal on tab switches */
-        @keyframes octopus-explorer-tab-enter {
-            from {
-                opacity: 0;
-                transform: translateY(3px);
-            }
-            to {
-                opacity: 1;
-                transform: translateY(0);
-            }
         }
 
         .octopus-explorer-stage {
@@ -126,13 +163,20 @@ public static class AwExplorerStyles
             overflow: hidden;
         }
 
+        .octopus-explorer-stage-motion {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-height: 0;
+            width: 100%;
+        }
+
         .octopus-explorer-stage-pane {
             display: flex;
             flex-direction: column;
             flex: 1;
             min-height: 0;
             width: 100%;
-            animation: octopus-explorer-tab-enter 160ms cubic-bezier(0.2, 0, 0, 1);
         }
 
         /* Workspace banner (only shown for worktrees or remote/cloud workspaces) */
@@ -492,6 +536,10 @@ public static class AwExplorerStyles
             display: flex;
             flex-direction: row;
             align-items: center;
+            width: 100%;
+            min-width: 0;
+            overflow: hidden;
+            box-sizing: border-box;
             height: var(--octopus-git-row-height, 22px);
             min-height: var(--octopus-git-row-height, 22px);
             padding: 0 6px 0 8px;
@@ -508,6 +556,7 @@ public static class AwExplorerStyles
 
         .octopus-git-change-row .octopus-tree-name {
             flex: 0 1 auto;
+            min-width: 0;
             max-width: 72%;
         }
 
@@ -515,6 +564,60 @@ public static class AwExplorerStyles
             flex: 1 1 0;
             min-width: 0;
             max-width: none;
+        }
+
+        /* Recent commits rows: full-width single-line ellipsis truncation without mid-letter hard clip */
+        [data-slot="git-commits-section"] {
+            min-width: 0;
+            width: 100%;
+            overflow: hidden;
+        }
+
+        [data-slot="git-commits-section"] .octopus-git-change-row {
+            width: 100%;
+            min-width: 0;
+            overflow: hidden;
+            align-items: center;
+            box-sizing: border-box;
+        }
+
+        [data-slot="git-commits-section"] .octopus-git-change-row .octopus-tree-name {
+            flex: 1 1 0;
+            min-width: 0;
+            max-width: none;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        /* Compact Arc-styled Git Commit button matching Avalonia GitTabView (never a glaring flat grey slab) */
+        [data-slot="git-repositories-view"] button[data-slot="git-commit-btn"],
+        [data-slot="git-repositories-view"] [data-slot="git-commit-btn"] {
+            height: 26px;
+            min-height: 26px;
+            padding: 0 10px;
+            border-radius: var(--arc-radius-control, 6px);
+            font-size: 12px;
+            font-weight: 500;
+            background-color: var(--arc-accent);
+            border: 1px solid transparent;
+            color: #FFFFFF;
+            box-shadow: none;
+            transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease, opacity 120ms ease;
+        }
+
+        [data-slot="git-repositories-view"] button[data-slot="git-commit-btn"]:hover:not(:disabled),
+        [data-slot="git-repositories-view"] [data-slot="git-commit-btn"]:hover:not([data-disabled="true"]) {
+            background-color: var(--arc-accent-strong);
+        }
+
+        [data-slot="git-repositories-view"] button[data-slot="git-commit-btn"]:disabled,
+        [data-slot="git-repositories-view"] [data-slot="git-commit-btn"][data-disabled="true"] {
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border-subtle);
+            color: var(--arc-text-muted);
+            opacity: 0.78;
+            cursor: default;
         }
 
         .octopus-git-row-actions {

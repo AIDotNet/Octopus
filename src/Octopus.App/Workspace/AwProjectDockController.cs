@@ -328,8 +328,10 @@ public sealed class AwProjectDockController : IDisposable
             : Task.FromResult(false);
 
     /// <summary>
-    /// Hands <paramref name="itemId"/>'s live view node to a standalone detached window and swaps
-    /// <paramref name="placeholder"/> into the dock pane without losing the live node instance.
+    /// Hands a live view node for <paramref name="itemId"/> to a standalone detached window and swaps
+    /// <paramref name="placeholder"/> into the dock pane. Prefers <see cref="IAwTabContent.CreateView"/>
+    /// when a factory is registered so the detached window mounts a fresh <see cref="Component"/> bound
+    /// to the same live state/controller without colliding with the still-mounted main dock node.
     /// </summary>
     public Node? DetachToWindow(string itemId, Node placeholder)
     {
@@ -339,13 +341,25 @@ public sealed class AwProjectDockController : IDisposable
             return null;
         }
 
-        var live = WarmDocking.TryGetWarm(itemId, out var warm) && warm is not null
-            ? warm
-            : pane.Content;
+        var handle = _registry.Find(itemId);
+        Node? live;
+        if (handle is not null)
+        {
+            var created = handle.CreateView();
+            live = !ReferenceEquals(created, handle.View)
+                ? created
+                : (WarmDocking.TryGetWarm(itemId, out var warm) && warm is not null ? warm : pane.Content ?? created);
+        }
+        else
+        {
+            live = WarmDocking.TryGetWarm(itemId, out var warm) && warm is not null
+                ? warm
+                : pane.Content;
+        }
 
         _detachedPlaceholders[itemId] = placeholder;
         pane.Content = placeholder;
-        _registry.Find(itemId)?.SetHostVisible(true);
+        handle?.SetHostVisible(true);
         Changed?.Invoke(this, EventArgs.Empty);
         return live;
     }
@@ -359,10 +373,29 @@ public sealed class AwProjectDockController : IDisposable
         }
 
         var item = _project.Items.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.Ordinal));
-        var restored = content ?? (item is not null ? ResolveOrCreateContentNode(item) : pane.Content);
+        var handle = _registry.Find(itemId);
+        Node? restored = null;
+        if (handle is not null)
+        {
+            var created = handle.CreateView();
+            if (!ReferenceEquals(created, content) && !ReferenceEquals(created, handle.View))
+            {
+                restored = created;
+            }
+            else if (content is null)
+            {
+                restored = created;
+            }
+            else if (!ReferenceEquals(created, content) && created is not Component { IsMounted: true })
+            {
+                restored = created;
+            }
+        }
+
+        restored ??= content ?? (item is not null ? ResolveOrCreateContentNode(item) : pane.Content);
         if (restored is not null)
         {
-            if (item?.Kind == ProjectItemKind.Agent)
+            if (item?.Kind == ProjectItemKind.Agent || WarmDocking.Contains(itemId))
             {
                 WarmDocking.Register(itemId, restored);
             }

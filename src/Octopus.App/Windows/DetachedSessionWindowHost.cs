@@ -558,6 +558,7 @@ public sealed class DetachedSessionWindowHost : Component
 
         var topChrome = new Div
         {
+            Key = "detached-normal-chrome",
             Class = "octopus-titlebar",
             Children =
             [
@@ -568,22 +569,38 @@ public sealed class DetachedSessionWindowHost : Component
         topChrome.Attributes["data-slot"] = "detached-normal-chrome";
         topChrome.Attributes["data-window-region"] = "caption";
 
+        Node? resolvedSessionContent = null;
+        if (SessionContent is not null)
+        {
+            var mountedRoot = FindMountedRoot(SessionContent);
+            if (mountedRoot is null || ReferenceEquals(mountedRoot, Root))
+            {
+                resolvedSessionContent = SessionContent;
+            }
+        }
+
         var bodyChildren = new NodeList
         {
             new Div
             {
+                Key = "detached-session-content",
                 Style = "flex:1;min-width:0;min-height:0;background-color:var(--octopus-theme-workspace-background,var(--arc-background));",
-                Children = SessionContent is not null ? [SessionContent] : [],
+                Children = resolvedSessionContent is not null ? [resolvedSessionContent] : [],
             },
         };
 
         if (model.HasRightPanel && model.IsRightPanelOpen && RightDrawerContent is not null)
         {
-            bodyChildren.Add(new Div
+            var drawerMountedRoot = FindMountedRoot(RightDrawerContent);
+            if (drawerMountedRoot is null || ReferenceEquals(drawerMountedRoot, Root))
             {
-                Style = "width:280px;flex-shrink:0;border-left:1px solid var(--arc-border-subtle);background-color:var(--octopus-theme-panel-background,var(--arc-surface-muted));",
-                Children = [RightDrawerContent],
-            });
+                bodyChildren.Add(new Div
+                {
+                    Key = "detached-right-drawer",
+                    Style = "width:280px;flex-shrink:0;border-left:1px solid var(--arc-border-subtle);background-color:var(--octopus-theme-panel-background,var(--arc-surface-muted));",
+                    Children = [RightDrawerContent],
+                });
+            }
         }
 
         var rootChildren = new NodeList
@@ -592,6 +609,7 @@ public sealed class DetachedSessionWindowHost : Component
             topChrome,
             new Div
             {
+                Key = "detached-normal-body",
                 Style = "display:flex;flex-direction:row;flex:1;min-height:0;",
                 Children = bodyChildren,
             },
@@ -604,6 +622,7 @@ public sealed class DetachedSessionWindowHost : Component
 
         var normalRoot = new Div
         {
+            Key = "detached-normal",
             Class = "octopus-shell-root",
             Children = rootChildren,
         };
@@ -731,6 +750,7 @@ public sealed class DetachedSessionWindowHost : Component
 
         var capsule = new Div
         {
+            Key = "detached-capsule",
             Class = capsuleClass,
             OnPointerDown = e =>
             {
@@ -743,6 +763,42 @@ public sealed class DetachedSessionWindowHost : Component
         };
         capsule.Attributes["data-slot"] = "detached-capsule";
         return capsule;
+    }
+
+    internal static UIRoot? FindMountedRoot(Node? node)
+    {
+        if (node is null)
+        {
+            return null;
+        }
+
+        if (node is Component component)
+        {
+            return component.IsMounted ? component.Root : null;
+        }
+
+        var children = node switch
+        {
+            ElementNode element => element.Children,
+            Fragment fragment => fragment.Children,
+            Portal portal => portal.Children,
+            _ => null,
+        };
+
+        if (children is null)
+        {
+            return null;
+        }
+
+        for (var i = 0; i < children.Count; i++)
+        {
+            if (FindMountedRoot(children[i]) is { } mountedRoot)
+            {
+                return mountedRoot;
+            }
+        }
+
+        return null;
     }
 
     private static void AppendStatusDot(NodeList target, DetachedSessionWindowModel model)

@@ -2,6 +2,7 @@ using AwA.Arc;
 using AwA.Arc.Dock;
 using AwAUI.Platform;
 using AwAUI.UI;
+using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Shell;
 using ArcButton = AwA.Arc.Button;
@@ -18,6 +19,10 @@ namespace Octopus.App.Workspace;
 /// </summary>
 public sealed class AwWorkspaceView : Component
 {
+    private readonly Ref<Element> _motionHostRef = new();
+    private AwProjectSwitchMotion.ContentEntranceTransition? _switchMotion;
+    private string? _lastContextKey;
+    private bool _lastIsBotMode;
     private long _lastCaptionDownMs;
 
     public AwProjectDockController? ProjectDock { get; set; }
@@ -29,6 +34,18 @@ public sealed class AwWorkspaceView : Component
     public bool HasProject { get; set; } = true;
 
     public bool ShowTopStrip { get; set; } = true;
+
+    /// <summary>Optional vertical switch direction (<c>+1</c> down rail, <c>-1</c> up rail, <c>0</c> default).</summary>
+    public int SwitchDirection { get; set; }
+
+    /// <summary>Optional test clock override for deterministic headless animation tests.</summary>
+    public UIClock? ClockOverride { get; set; }
+
+    /// <summary>Optional motion level override for deterministic tests.</summary>
+    public Func<ArcMotionLevel>? MotionLevelOverride { get; set; }
+
+    /// <summary>True while the workspace project/bot switch entrance transition is running.</summary>
+    public bool IsSwitchAnimating => _switchMotion?.IsAnimating == true;
 
     public Node? TopLeading { get; set; }
 
@@ -57,6 +74,13 @@ public sealed class AwWorkspaceView : Component
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
+        _switchMotion = new AwProjectSwitchMotion.ContentEntranceTransition(
+            () => _motionHostRef.Current,
+            () => Root,
+            () => ClockOverride,
+            () => AwProjectSwitchMotion.ResolveEffectiveMotionLevel(Root, MotionLevelOverride, ClockOverride));
+        _lastContextKey = ResolveContextKey();
+        _lastIsBotMode = IsBotMode;
         ProjectDock?.Changed += OnDockChanged;
         BotDock?.Changed += OnDockChanged;
     }
@@ -65,6 +89,8 @@ public sealed class AwWorkspaceView : Component
     {
         ProjectDock?.Changed -= OnDockChanged;
         BotDock?.Changed -= OnDockChanged;
+        _switchMotion?.Dispose();
+        _switchMotion = null;
     }
 
     private void OnDockChanged(object? sender, EventArgs e) => Invalidate();
@@ -72,27 +98,19 @@ public sealed class AwWorkspaceView : Component
     protected override Node Build()
     {
         var activeWorkspace = ActiveWorkspace;
+        NodeList motionChildren;
 
         if (!IsBotMode && !HasProject)
         {
-            var noProjChildren = new NodeList();
+            motionChildren = new NodeList();
             if (ShowTopStrip)
             {
-                noProjChildren.Add(BuildNonDockTopStrip(showAddButton: false));
+                motionChildren.Add(BuildNonDockTopStrip(showAddButton: false));
             }
 
-            noProjChildren.Add(new AwNoProjectView { OnNewProject = OnNewProject });
-
-            var noProjHost = new Div
-            {
-                Class = "octopus-workspace-host",
-                Children = noProjChildren,
-            };
-            noProjHost.Attributes["data-slot"] = "octopus-workspace";
-            return noProjHost;
+            motionChildren.Add(new AwNoProjectView { OnNewProject = OnNewProject });
         }
-
-        if (activeWorkspace is not null && ActivePaneCount > 0)
+        else if (activeWorkspace is not null && ActivePaneCount > 0)
         {
             var dockView = new AwDockLayoutView
             {
@@ -116,37 +134,41 @@ public sealed class AwWorkspaceView : Component
                 OnTitleDoubleClick = OnTitleDoubleClick,
             };
 
-            var workspaceRoot = new Div
-            {
-                Class = "octopus-workspace-host",
-                Children = [dockView],
-            };
-            workspaceRoot.Attributes["data-slot"] = "octopus-workspace";
-            return workspaceRoot;
+            motionChildren = [dockView];
         }
-
-        // Empty project or empty bot workspace: keep the unified 34px top row flush at the top edge.
-        var emptyBody = IsBotMode
-            ? BuildEmptyBotBody()
-            : new AwEmptyProjectView
-            {
-                OnNewTerminal = OnNewTerminal,
-                OnNewAgent = OnNewAgent,
-                OnOpenFile = OnOpenFile,
-            };
-
-        var children = new NodeList();
-        if (ShowTopStrip)
+        else
         {
-            children.Add(BuildNonDockTopStrip(showAddButton: true));
+            // Empty project or empty bot workspace: keep the unified 34px top row flush at the top edge.
+            var emptyBody = IsBotMode
+                ? BuildEmptyBotBody()
+                : new AwEmptyProjectView
+                {
+                    OnNewTerminal = OnNewTerminal,
+                    OnNewAgent = OnNewAgent,
+                    OnOpenFile = OnOpenFile,
+                };
+
+            motionChildren = new NodeList();
+            if (ShowTopStrip)
+            {
+                motionChildren.Add(BuildNonDockTopStrip(showAddButton: true));
+            }
+
+            motionChildren.Add(emptyBody);
         }
 
-        children.Add(emptyBody);
+        var motionHost = new Div
+        {
+            Key = "workspace-motion-host",
+            Ref = _motionHostRef,
+            Style = "display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;",
+            Children = motionChildren,
+        };
 
         var root = new Div
         {
             Class = "octopus-workspace-host",
-            Children = children,
+            Children = [motionHost],
         };
         root.Attributes["data-slot"] = "octopus-workspace";
         return root;
@@ -369,9 +391,15 @@ public sealed class AwWorkspaceView : Component
             }
         }
 
+        var prevContextKey = _lastContextKey;
+        var prevIsBotMode = _lastIsBotMode;
+
         IsBotMode = o.IsBotMode;
         HasProject = o.HasProject;
         ShowTopStrip = o.ShowTopStrip;
+        SwitchDirection = o.SwitchDirection;
+        ClockOverride = o.ClockOverride;
+        MotionLevelOverride = o.MotionLevelOverride;
         TopLeading = o.TopLeading;
         TopTrailing = o.TopTrailing;
         OnNewProject = o.OnNewProject;
@@ -382,5 +410,43 @@ public sealed class AwWorkspaceView : Component
         OnDragStart = o.OnDragStart;
         OnTitleDoubleClick = o.OnTitleDoubleClick;
         OnActivePaneChanged = o.OnActivePaneChanged;
+
+        var nextContextKey = ResolveContextKey();
+        _lastContextKey = nextContextKey;
+        _lastIsBotMode = IsBotMode;
+
+        if (!IsMounted)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrEmpty(prevContextKey)
+            && !string.IsNullOrEmpty(nextContextKey)
+            && !string.Equals(prevContextKey, nextContextKey, StringComparison.Ordinal))
+        {
+            var direction = SwitchDirection != 0
+                ? SwitchDirection
+                : (prevIsBotMode != IsBotMode ? (IsBotMode ? -1 : 1) : 1);
+            _switchMotion?.Play(direction, AwProjectSwitchMotion.WorkspaceEnterOffset, horizontal: false);
+        }
+        else if (string.IsNullOrEmpty(nextContextKey))
+        {
+            _switchMotion?.CancelAndReset();
+        }
+    }
+
+    private string? ResolveContextKey()
+    {
+        if (IsBotMode)
+        {
+            return BotDock is not null ? $"bot:{BotDock.BotId}" : "bot:none";
+        }
+
+        if (!HasProject)
+        {
+            return null;
+        }
+
+        return ProjectDock is not null ? $"project:{ProjectDock.Project.Id}" : null;
     }
 }

@@ -1,13 +1,83 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
 using AwA.Arc;
+using AwAUI.UI;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.Acp.Protocol;
+using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.Core.Common;
 using StreamMark.AwAUI;
 
 namespace Octopus.App.AgentGui;
+
+/// <summary>
+/// Markup-friendly wrapper around <see cref="AwSmoothCollapse"/> accepting <see cref="NodeList"/> <see cref="Children"/>
+/// so <c>.awaui</c> components can wrap collapsible subtrees naturally while delegating height/opacity animation to
+/// <see cref="AwSmoothCollapse"/>.
+/// </summary>
+public sealed class AwCollapsibleSection : Component
+{
+    public bool IsExpanded { get; set; }
+
+    public bool LazyMount { get; set; } = true;
+
+    public TimeSpan Duration { get; set; } = AwSmoothCollapse.DefaultDuration;
+
+    public string? Class { get; set; }
+
+    public string? Style { get; set; }
+
+    public string? DataSlot { get; set; }
+
+    public NodeList Children { get; set; } = new();
+
+    protected override bool PropsEqual(Component other) => false;
+
+    protected override void AdoptProps(Component other)
+    {
+        var next = (AwCollapsibleSection)other;
+        IsExpanded = next.IsExpanded;
+        LazyMount = next.LazyMount;
+        Duration = next.Duration;
+        Class = next.Class;
+        Style = next.Style;
+        DataSlot = next.DataSlot;
+        Children = next.Children;
+    }
+
+    protected override Node Build()
+    {
+        var content = Children.Count switch
+        {
+            0 => null,
+            1 => Children[0],
+            _ => BuildColumnWrapper(),
+        };
+
+        return new AwSmoothCollapse
+        {
+            IsExpanded = IsExpanded,
+            LazyMount = LazyMount,
+            Duration = Duration,
+            Class = Class,
+            Style = Style,
+            DataSlot = DataSlot,
+            Child = content,
+        };
+    }
+
+    private Div BuildColumnWrapper()
+    {
+        var div = new Div { Style = "display:flex;flex-direction:column;width:100%;" };
+        foreach (var child in Children)
+        {
+            div.Children.Add(child);
+        }
+
+        return div;
+    }
+}
 
 /// <summary>
 /// 1:1 AwAUI model mirroring <c>Octopus.App.AgentGui.BackgroundActivity</c> (commit 314d7392).
@@ -406,6 +476,9 @@ public sealed partial class AwToolCallStep : ObservableObject
     [ObservableProperty]
     private string _durationText = string.Empty;
 
+    [ObservableProperty]
+    private int? _exitCode;
+
     public ObservableCollection<AwDiffLine> DiffLines { get; } = [];
 
     public bool IsRunning => string.Equals(Status, "running", StringComparison.OrdinalIgnoreCase);
@@ -418,6 +491,51 @@ public sealed partial class AwToolCallStep : ObservableObject
     public bool HasTerminalOutput => !string.IsNullOrEmpty(TerminalOutput);
 
     public bool HasStderrOutput => !string.IsNullOrEmpty(StderrOutput);
+
+    public bool HasExitCode => ExitCode.HasValue;
+
+    public string ExitCodeText => ExitCode.HasValue ? $"exit {ExitCode.Value}" : string.Empty;
+
+    public int OutputLineCount
+    {
+        get
+        {
+            if (string.IsNullOrEmpty(TerminalOutput))
+            {
+                return 0;
+            }
+
+            var lines = 1;
+            foreach (var ch in TerminalOutput)
+            {
+                if (ch == '\n')
+                {
+                    lines++;
+                }
+            }
+
+            return lines;
+        }
+    }
+
+    public bool HasOutputLineCount => OutputLineCount > 0;
+
+    public string OutputLineCountText => OutputLineCount == 1 ? "1 line" : $"{OutputLineCount} lines";
+
+    public bool CanOpenScriptPreview =>
+        !string.IsNullOrWhiteSpace(CommandPreview)
+        && (CommandPreview.Length > 100 || CommandPreview.Contains('\n'));
+
+    public bool HasDetails =>
+        !string.IsNullOrWhiteSpace(CommandPreview)
+        || HasTerminalOutput
+        || HasStderrOutput
+        || HasDiff;
+
+    public string CopyableOutput =>
+        HasTerminalOutput
+            ? TerminalOutput
+            : (HasStderrOutput ? StderrOutput : CommandPreview);
 
     public bool HasDiff =>
         DiffLines.Count > 0
@@ -764,7 +882,12 @@ public sealed record AwAttachmentChip(
     string? ThumbnailTooltip = null,
     bool CanRemove = true)
 {
-    public bool HasThumbnail => IsImage;
+    public bool HasThumbnail =>
+        IsImage
+        && !string.IsNullOrWhiteSpace(FullPath)
+        && AwAgentGuiStyles.TryLoadAttachmentImage(FullPath) is not null;
+
+    public bool ShowPlainChip => !HasThumbnail;
 
     public string Tooltip => ThumbnailTooltip ?? FullPath ?? Label;
 }
@@ -985,6 +1108,15 @@ public sealed partial class AwEnginePickerState : ObservableObject
     [ObservableProperty]
     private bool _thinkingEnabled;
 
+    [ObservableProperty]
+    private bool _supportsFastMode;
+
+    [ObservableProperty]
+    private bool _supportsThinkingToggle;
+
+    [ObservableProperty]
+    private int _highlightedIndex = -1;
+
     public ObservableCollection<AwEngineTabItem> Engines { get; } = [];
 
     public ObservableCollection<AwEngineModelItem> Models { get; } = [];
@@ -1192,6 +1324,20 @@ public sealed partial class AwScriptPreviewState : ObservableObject
 
 public sealed partial class AwComposerState : ObservableObject
 {
+    public AwComposerState()
+    {
+        ModeChoices.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(ShowAgentPicker));
+            OnPropertyChanged(nameof(HasMultipleModes));
+        };
+        CustomAgentChoices.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasCustomAgents));
+            OnPropertyChanged(nameof(ShowAgentPicker));
+        };
+    }
+
     [ObservableProperty]
     private string _agentId = "claude";
 
@@ -1200,6 +1346,9 @@ public sealed partial class AwComposerState : ObservableObject
 
     [ObservableProperty]
     private string _runningBackendLabel = string.Empty;
+
+    [ObservableProperty]
+    private string _accountBadgeLabel = string.Empty;
 
     [ObservableProperty]
     private string _inputText = string.Empty;
@@ -1289,6 +1438,9 @@ public sealed partial class AwComposerState : ObservableObject
     private string _contextUsageText = string.Empty;
 
     [ObservableProperty]
+    private double _contextUsagePercent;
+
+    [ObservableProperty]
     private string _cacheUsageText = string.Empty;
 
     [ObservableProperty]
@@ -1297,6 +1449,9 @@ public sealed partial class AwComposerState : ObservableObject
     public ObservableCollection<AwAttachmentChip> Attachments { get; } = [];
 
     public ObservableCollection<AwChoiceItem> ModeChoices { get; } = [];
+
+    /// <summary>Alias for <see cref="ModeChoices"/>.</summary>
+    public ObservableCollection<AwChoiceItem> Modes => ModeChoices;
 
     public ObservableCollection<AwChoiceItem> CustomAgentChoices { get; } = [];
 
@@ -1323,9 +1478,20 @@ public sealed partial class AwComposerState : ObservableObject
 
     public bool HasCustomAgents => CustomAgentChoices.Count > 0;
 
-    public bool ShowAgentPicker => ShowModeSelector || HasCustomAgents;
+    public bool HasMultipleModes => ModeChoices.Count > 1;
+
+    public bool ShowAgentPicker => (ShowModeSelector && ModeChoices.Count > 1) || HasCustomAgents;
 
     public bool ShowCustomOptionsButton => CustomConfigOptions.Count > 0;
+
+    public bool HasAccountBadge => !string.IsNullOrWhiteSpace(AccountBadgeLabel);
+
+    public string EffectiveCapsuleBadgeLabel =>
+        !string.IsNullOrWhiteSpace(AccountBadgeLabel) ? AccountBadgeLabel : RunningBackendLabel;
+
+    public bool HasEffectiveCapsuleBadge => !string.IsNullOrWhiteSpace(EffectiveCapsuleBadgeLabel);
+
+    public bool HasContextUsagePercent => ContextUsagePercent > 0.0;
 
     public AwPermissionStop SelectedPermissionStop =>
         PermissionStops.FirstOrDefault(p => string.Equals(p.Id, SelectedPermissionId, StringComparison.Ordinal))
@@ -1423,6 +1589,36 @@ public sealed partial class AwComposerState : ObservableObject
     partial void OnAgentNameChanged(string value)
     {
         OnPropertyChanged(nameof(ComposerPlaceholder));
+    }
+
+    partial void OnShowModeSelectorChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowAgentPicker));
+    }
+
+    partial void OnAccountBadgeLabelChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasAccountBadge));
+        OnPropertyChanged(nameof(EffectiveCapsuleBadgeLabel));
+        OnPropertyChanged(nameof(HasEffectiveCapsuleBadge));
+    }
+
+    partial void OnRunningBackendLabelChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasRunningBackend));
+        OnPropertyChanged(nameof(EffectiveCapsuleBadgeLabel));
+        OnPropertyChanged(nameof(HasEffectiveCapsuleBadge));
+    }
+
+    partial void OnSelectedPermissionIdChanged(string value)
+    {
+        OnPropertyChanged(nameof(SelectedPermissionStop));
+        OnPropertyChanged(nameof(IsPermissionDanger));
+    }
+
+    partial void OnContextUsagePercentChanged(double value)
+    {
+        OnPropertyChanged(nameof(HasContextUsagePercent));
     }
 
     partial void OnSelectedEffortIndexChanged(int value)
@@ -1617,6 +1813,65 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
     [ObservableProperty]
     private int _impactedRemoved;
 
+    [ObservableProperty]
+    private int _mcpServerCount;
+
+    [ObservableProperty]
+    private bool _hasMcpIssues;
+
+    public int EditedFileCount
+    {
+        get => ImpactedFilesCount;
+        set => ImpactedFilesCount = value;
+    }
+
+    public int AddedLines
+    {
+        get => ImpactedAdded;
+        set => ImpactedAdded = value;
+    }
+
+    public int RemovedLines
+    {
+        get => ImpactedRemoved;
+        set => ImpactedRemoved = value;
+    }
+
+    public string ContextUsageLabel
+    {
+        get => Composer.ContextUsageText;
+        set
+        {
+            var next = value ?? string.Empty;
+            if (string.Equals(Composer.ContextUsageText, next, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            Composer.ContextUsageText = next;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(HasHeaderTelemetry));
+        }
+    }
+
+    public double ContextUsagePercent
+    {
+        get => Composer.ContextUsagePercent;
+        set
+        {
+            var clamped = Math.Clamp(value, 0.0, 100.0);
+            if (Composer.ContextUsagePercent.Equals(clamped))
+            {
+                return;
+            }
+
+            Composer.ContextUsagePercent = clamped;
+            OnPropertyChanged();
+        }
+    }
+
+    public bool ShowMcpCountBadge => McpServerCount > 0;
+
     public bool HasImpactedFiles => ImpactedFilesCount > 0;
 
     public bool HasHeaderTelemetry => HasImpactedFiles || !string.IsNullOrWhiteSpace(Composer.ContextUsageText);
@@ -1631,6 +1886,31 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
 
     public string EmptyTitle =>
         AppLangResources.Format(AppLangResourceKind.AgentGuiEmptyTitle, (object?)AgentName);
+
+    partial void OnImpactedFilesCountChanged(int value)
+    {
+        OnPropertyChanged(nameof(EditedFileCount));
+        OnPropertyChanged(nameof(HasImpactedFiles));
+        OnPropertyChanged(nameof(HasHeaderTelemetry));
+        OnPropertyChanged(nameof(ImpactedFilesCountText));
+    }
+
+    partial void OnImpactedAddedChanged(int value)
+    {
+        OnPropertyChanged(nameof(AddedLines));
+        OnPropertyChanged(nameof(ImpactedAddedText));
+    }
+
+    partial void OnImpactedRemovedChanged(int value)
+    {
+        OnPropertyChanged(nameof(RemovedLines));
+        OnPropertyChanged(nameof(ImpactedRemovedText));
+    }
+
+    partial void OnMcpServerCountChanged(int value)
+    {
+        OnPropertyChanged(nameof(ShowMcpCountBadge));
+    }
 
     partial void OnAgentIdChanged(string value)
     {

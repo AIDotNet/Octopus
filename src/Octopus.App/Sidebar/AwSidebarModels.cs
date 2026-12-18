@@ -272,6 +272,8 @@ public sealed partial class AwSidebarState : ObservableObject
     [ObservableProperty]
     private string? _activeSessionId;
 
+    partial void OnActiveSessionIdChanged(string? value) => NotifyChanged();
+
     [ObservableProperty]
     private string _filterQuery = string.Empty;
 
@@ -378,6 +380,16 @@ public sealed partial class AwSidebarState : ObservableObject
     public event EventHandler? WorktreeConvergenceRequested;
 
     public event EventHandler<(string ProjectId, string NewName)>? ProjectRenamed;
+
+    public event EventHandler<(string SourceProjectId, string TargetProjectId, bool InsertAfter)>? ProjectReordered;
+
+    public event EventHandler<(string SourceProjectId, string TargetProjectId)>? ProjectGrouped;
+
+    public event EventHandler<(string ProjectId, string GroupId, int? InsertIndex)>? ProjectMovedToGroup;
+
+    public event EventHandler<(string ProjectId, string? BeforeProjectId)>? ProjectUngrouped;
+
+    public event EventHandler<(string ProjectId, string SourceSessionId, string TargetSessionId, bool InsertAfter)>? SessionReordered;
 
     public event EventHandler? SettingsRequested;
 
@@ -588,6 +600,298 @@ public sealed partial class AwSidebarState : ObservableObject
 
         _groups[idx] = _groups[idx] with { IsExpanded = !_groups[idx].IsExpanded };
         NotifyChanged();
+    }
+
+    public bool ReorderProject(string sourceProjectId, string targetProjectId, bool insertAfter)
+    {
+        if (string.IsNullOrWhiteSpace(sourceProjectId)
+            || string.IsNullOrWhiteSpace(targetProjectId)
+            || string.Equals(sourceProjectId, targetProjectId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var sourceIndex = _projects.FindIndex(p => string.Equals(p.Id, sourceProjectId, StringComparison.Ordinal));
+        var targetIndex = _projects.FindIndex(p => string.Equals(p.Id, targetProjectId, StringComparison.Ordinal));
+        if (sourceIndex < 0 || targetIndex < 0)
+        {
+            return false;
+        }
+
+        var source = _projects[sourceIndex];
+        var target = _projects[targetIndex];
+        if (!string.Equals(source.DeviceId, target.DeviceId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var previousGroupId = source.GroupId;
+        var targetGroupId = target.GroupId;
+        var updatedSource = source with { GroupId = targetGroupId, IsHidden = false };
+
+        _projects.RemoveAt(sourceIndex);
+        var newTargetIndex = _projects.FindIndex(p => string.Equals(p.Id, targetProjectId, StringComparison.Ordinal));
+        var insertAt = insertAfter ? newTargetIndex + 1 : newTargetIndex;
+        _projects.Insert(Math.Clamp(insertAt, 0, _projects.Count), updatedSource);
+
+        RemoveEmptyGroups();
+        NotifyChanged();
+        ProjectReordered?.Invoke(this, (sourceProjectId, targetProjectId, insertAfter));
+
+        if (!string.IsNullOrEmpty(previousGroupId) && string.IsNullOrEmpty(targetGroupId))
+        {
+            string? beforeProjectId = null;
+            if (!insertAfter)
+            {
+                beforeProjectId = targetProjectId;
+            }
+            else
+            {
+                var ungrouped = _projects
+                    .Where(p => !p.IsHidden
+                        && string.Equals(p.DeviceId, updatedSource.DeviceId, StringComparison.Ordinal)
+                        && string.IsNullOrEmpty(p.GroupId))
+                    .ToList();
+                var pos = ungrouped.FindIndex(p => string.Equals(p.Id, sourceProjectId, StringComparison.Ordinal));
+                if (pos >= 0 && pos + 1 < ungrouped.Count)
+                {
+                    beforeProjectId = ungrouped[pos + 1].Id;
+                }
+            }
+
+            ProjectUngrouped?.Invoke(this, (sourceProjectId, beforeProjectId));
+        }
+        else if (!string.IsNullOrEmpty(targetGroupId)
+                 && !string.Equals(previousGroupId, targetGroupId, StringComparison.Ordinal))
+        {
+            var groupMembers = _projects
+                .Where(p => !p.IsHidden
+                    && string.Equals(p.DeviceId, updatedSource.DeviceId, StringComparison.Ordinal)
+                    && string.Equals(p.GroupId, targetGroupId, StringComparison.Ordinal))
+                .ToList();
+            var idxInGroup = groupMembers.FindIndex(p => string.Equals(p.Id, sourceProjectId, StringComparison.Ordinal));
+            ProjectMovedToGroup?.Invoke(this, (sourceProjectId, targetGroupId, idxInGroup >= 0 ? idxInGroup : null));
+        }
+
+        return true;
+    }
+
+    public bool GroupProjects(string sourceProjectId, string targetProjectId, string? groupName = null)
+    {
+        if (string.IsNullOrWhiteSpace(sourceProjectId)
+            || string.IsNullOrWhiteSpace(targetProjectId)
+            || string.Equals(sourceProjectId, targetProjectId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var sourceIndex = _projects.FindIndex(p => string.Equals(p.Id, sourceProjectId, StringComparison.Ordinal));
+        var targetIndex = _projects.FindIndex(p => string.Equals(p.Id, targetProjectId, StringComparison.Ordinal));
+        if (sourceIndex < 0 || targetIndex < 0)
+        {
+            return false;
+        }
+
+        var source = _projects[sourceIndex];
+        var target = _projects[targetIndex];
+        if (!string.Equals(source.DeviceId, target.DeviceId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (!string.IsNullOrEmpty(target.GroupId)
+            && _groups.Any(g => string.Equals(g.Id, target.GroupId, StringComparison.Ordinal)))
+        {
+            return MoveProjectToGroup(sourceProjectId, target.GroupId);
+        }
+
+        var newGroupId = "group-" + Guid.NewGuid().ToString("N")[..8];
+        var resolvedName = string.IsNullOrWhiteSpace(groupName) ? target.Name : groupName.Trim();
+        var tint = string.IsNullOrWhiteSpace(target.BackgroundHex) ? "#6366F1" : target.BackgroundHex;
+        _groups.Add(new AwProjectGroupItem(newGroupId, resolvedName, tint, IsExpanded: true));
+
+        _projects[targetIndex] = target with { GroupId = newGroupId, IsHidden = false };
+        var updatedSource = source with { GroupId = newGroupId, IsHidden = false };
+        _projects.RemoveAt(sourceIndex);
+        var updatedTargetIndex = _projects.FindIndex(p => string.Equals(p.Id, targetProjectId, StringComparison.Ordinal));
+        _projects.Insert(Math.Clamp(updatedTargetIndex + 1, 0, _projects.Count), updatedSource);
+
+        RemoveEmptyGroups();
+        NotifyChanged();
+        ProjectGrouped?.Invoke(this, (sourceProjectId, targetProjectId));
+        return true;
+    }
+
+    public bool MoveProjectToGroup(string projectId, string groupId, int? insertIndex = null)
+    {
+        if (string.IsNullOrWhiteSpace(projectId) || string.IsNullOrWhiteSpace(groupId))
+        {
+            return false;
+        }
+
+        var sourceIndex = _projects.FindIndex(p => string.Equals(p.Id, projectId, StringComparison.Ordinal));
+        if (sourceIndex < 0 || _groups.All(g => !string.Equals(g.Id, groupId, StringComparison.Ordinal)))
+        {
+            return false;
+        }
+
+        var source = _projects[sourceIndex];
+        var updated = source with { GroupId = groupId, IsHidden = false };
+        _projects.RemoveAt(sourceIndex);
+
+        var memberIndices = new List<int>();
+        for (var i = 0; i < _projects.Count; i++)
+        {
+            if (string.Equals(_projects[i].DeviceId, updated.DeviceId, StringComparison.Ordinal)
+                && string.Equals(_projects[i].GroupId, groupId, StringComparison.Ordinal))
+            {
+                memberIndices.Add(i);
+            }
+        }
+
+        if (memberIndices.Count == 0)
+        {
+            _projects.Add(updated);
+        }
+        else if (insertIndex is null || insertIndex.Value >= memberIndices.Count)
+        {
+            _projects.Insert(memberIndices[^1] + 1, updated);
+        }
+        else
+        {
+            var clamped = Math.Clamp(insertIndex.Value, 0, memberIndices.Count - 1);
+            _projects.Insert(memberIndices[clamped], updated);
+        }
+
+        RemoveEmptyGroups();
+        NotifyChanged();
+        ProjectMovedToGroup?.Invoke(this, (projectId, groupId, insertIndex));
+        return true;
+    }
+
+    public bool UngroupProject(string projectId, string? beforeProjectId = null)
+    {
+        if (string.IsNullOrWhiteSpace(projectId))
+        {
+            return false;
+        }
+
+        var sourceIndex = _projects.FindIndex(p => string.Equals(p.Id, projectId, StringComparison.Ordinal));
+        if (sourceIndex < 0)
+        {
+            return false;
+        }
+
+        var source = _projects[sourceIndex];
+        if (string.IsNullOrEmpty(source.GroupId) && string.IsNullOrWhiteSpace(beforeProjectId))
+        {
+            return false;
+        }
+
+        if (string.Equals(projectId, beforeProjectId, StringComparison.Ordinal))
+        {
+            beforeProjectId = null;
+        }
+
+        var updated = source with { GroupId = null, IsHidden = false };
+        _projects.RemoveAt(sourceIndex);
+
+        var insertAt = -1;
+        if (!string.IsNullOrWhiteSpace(beforeProjectId))
+        {
+            insertAt = _projects.FindIndex(p => string.Equals(p.Id, beforeProjectId, StringComparison.Ordinal));
+        }
+
+        if (insertAt < 0)
+        {
+            var lastUngrouped = -1;
+            for (var i = 0; i < _projects.Count; i++)
+            {
+                if (!_projects[i].IsHidden
+                    && string.Equals(_projects[i].DeviceId, updated.DeviceId, StringComparison.Ordinal)
+                    && string.IsNullOrEmpty(_projects[i].GroupId))
+                {
+                    lastUngrouped = i;
+                }
+            }
+
+            insertAt = lastUngrouped >= 0 ? lastUngrouped + 1 : 0;
+        }
+
+        _projects.Insert(Math.Clamp(insertAt, 0, _projects.Count), updated);
+        RemoveEmptyGroups();
+        NotifyChanged();
+        ProjectUngrouped?.Invoke(this, (projectId, beforeProjectId));
+        return true;
+    }
+
+    public bool ReorderGroup(string sourceGroupId, string targetGroupId, bool insertAfter)
+    {
+        if (string.IsNullOrWhiteSpace(sourceGroupId)
+            || string.IsNullOrWhiteSpace(targetGroupId)
+            || string.Equals(sourceGroupId, targetGroupId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        var sourceIndex = _groups.FindIndex(g => string.Equals(g.Id, sourceGroupId, StringComparison.Ordinal));
+        var targetIndex = _groups.FindIndex(g => string.Equals(g.Id, targetGroupId, StringComparison.Ordinal));
+        if (sourceIndex < 0 || targetIndex < 0)
+        {
+            return false;
+        }
+
+        var group = _groups[sourceIndex];
+        _groups.RemoveAt(sourceIndex);
+        var newTargetIndex = _groups.FindIndex(g => string.Equals(g.Id, targetGroupId, StringComparison.Ordinal));
+        var insertAt = insertAfter ? newTargetIndex + 1 : newTargetIndex;
+        _groups.Insert(Math.Clamp(insertAt, 0, _groups.Count), group);
+        NotifyChanged();
+        return true;
+    }
+
+    public bool ReorderSession(string projectId, string sourceSessionId, string targetSessionId, bool insertAfter)
+    {
+        if (string.IsNullOrWhiteSpace(projectId)
+            || string.IsNullOrWhiteSpace(sourceSessionId)
+            || string.IsNullOrWhiteSpace(targetSessionId)
+            || string.Equals(sourceSessionId, targetSessionId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (!_sessionsByProject.TryGetValue(projectId, out var list) || list.Count < 2)
+        {
+            return false;
+        }
+
+        var sourceIndex = list.FindIndex(s => string.Equals(s.Id, sourceSessionId, StringComparison.Ordinal));
+        var targetIndex = list.FindIndex(s => string.Equals(s.Id, targetSessionId, StringComparison.Ordinal));
+        if (sourceIndex < 0 || targetIndex < 0)
+        {
+            return false;
+        }
+
+        var source = list[sourceIndex];
+        var target = list[targetIndex];
+        if (!string.Equals(source.WorkspaceId ?? string.Empty, target.WorkspaceId ?? string.Empty, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        list.RemoveAt(sourceIndex);
+        var newTargetIndex = list.FindIndex(s => string.Equals(s.Id, targetSessionId, StringComparison.Ordinal));
+        var insertAt = insertAfter ? newTargetIndex + 1 : newTargetIndex;
+        list.Insert(Math.Clamp(insertAt, 0, list.Count), source);
+
+        NotifyChanged();
+        SessionReordered?.Invoke(this, (projectId, sourceSessionId, targetSessionId, insertAfter));
+        return true;
+    }
+
+    private void RemoveEmptyGroups()
+    {
+        _groups.RemoveAll(group => !_projects.Any(p => string.Equals(p.GroupId, group.Id, StringComparison.Ordinal)));
     }
 
     public void EnterBotMode()

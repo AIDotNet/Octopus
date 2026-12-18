@@ -1,5 +1,7 @@
 using AwA.Arc;
+using AwA.Arc.Fonts;
 using AwAUI;
+using AwAUI.Desktop;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.App.AgentGui;
@@ -1053,6 +1055,380 @@ public sealed class ShellWorkspaceTests
         Assert.NotNull(session.Settings.Current.Window);
         Assert.Equal(1220, session.Settings.Current.Window!.Width, precision: 0);
         Assert.Equal(790, session.Settings.Current.Window!.Height, precision: 0);
+    }
+
+    [Fact]
+    public void Detaching_mounted_agent_tab_creates_fresh_view_reflects_live_state_and_reattaches_cleanly()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+            StatusText = "Ready",
+        };
+
+        AwAgentGuiTabView CreateAgentView() => new()
+        {
+            State = state,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+        };
+
+        var registry = new AwTabContentRegistry((_, item) =>
+            new AwTabContentHandle(
+                item.Id,
+                item.Kind,
+                CreateAgentView(),
+                viewFactory: CreateAgentView));
+
+        var project = new Project { Id = "proj-detach", Name = "Octopus", Path = session.Paths.Root };
+        using var dock = new AwProjectDockController(project, registry);
+        var agentItem = new ProjectItem
+        {
+            Id = "agent-detach-1",
+            Kind = ProjectItemKind.Agent,
+            Title = "Claude Session",
+            AgentId = "claude",
+        };
+        var pane = dock.OpenItem(agentItem, activate: true);
+        var initialView = Assert.IsType<AwAgentGuiTabView>(pane.Content);
+
+        var workspaceView = new AwWorkspaceView
+        {
+            ProjectDock = dock,
+            HasProject = true,
+        };
+        using var mainMounted = session.MountNode(workspaceView, new Size(1000, 680));
+        Assert.True(initialView.IsMounted);
+        Assert.NotNull(FindByAttr(mainMounted.Root.RootElement, "data-slot", "agent-gui-tab-view"));
+        Assert.NotNull(FindByAttr(mainMounted.Root.RootElement, "data-slot", "agent-conversation-empty"));
+
+        // Detach while the main host has NOT yet reconciled the placeholder frame:
+        // DetachToWindow must return a fresh AwAgentGuiTabView so mounting into a second UIRoot never throws.
+        var placeholder = new DetachedSessionPlaceholderView { SessionTitle = "Claude Session" };
+        var detachedNode = dock.DetachToWindow(agentItem.Id, placeholder);
+        var detachedView = Assert.IsType<AwAgentGuiTabView>(detachedNode);
+        Assert.NotSame(initialView, detachedView);
+        Assert.False(detachedView.IsMounted);
+
+        var detachedModel = new DetachedSessionWindowModel(
+            agentItem.Id,
+            DetachedSessionKind.ProjectAgent,
+            "Claude Session",
+            "Octopus",
+            agentId: "claude");
+        var detachedHost = new DetachedSessionWindowHost
+        {
+            Model = detachedModel,
+            SessionContent = detachedView,
+        };
+
+        using var detachedMounted = session.MountNode(detachedHost, new Size(960, 680));
+        Assert.NotNull(FindByAttr(detachedMounted.Root.RootElement, "data-slot", "detached-normal"));
+        Assert.NotNull(FindByAttr(detachedMounted.Root.RootElement, "data-slot", "agent-gui-tab-view"));
+        Assert.NotNull(FindByAttr(detachedMounted.Root.RootElement, "data-slot", "agent-conversation-empty"));
+
+        // Pumping frames reconciles placeholder into main host and unmounts the original view instance.
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(mainMounted.Root.RootElement, "data-slot", "detached-placeholder"));
+        Assert.False(initialView.IsMounted);
+        Assert.True(detachedView.IsMounted);
+
+        // Live state mutations reflect inside the detached AwAgentGuiTabView.
+        state.Messages.Add(new AwTimelineMessageItem
+        {
+            Id = "msg-live-1",
+            Kind = AwTimelineItemKind.User,
+            AuthorName = "Token",
+            Text = "Live detached prompt",
+        });
+        session.PumpFrames(2);
+        Assert.Null(FindByAttr(detachedMounted.Root.RootElement, "data-slot", "agent-conversation-empty"));
+        Assert.NotNull(FindByAttr(detachedMounted.Root.RootElement, "data-slot", "agent-timeline-view"));
+
+        // Re-rendering DetachedSessionWindowHost (pin + capsule collapse/expand) must not throw on SessionContent.
+        detachedModel.TogglePin();
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(detachedMounted.Root.RootElement, "data-slot", "agent-timeline-view"));
+
+        detachedModel.ToggleMiniCapsule();
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(detachedMounted.Root.RootElement, "data-slot", "detached-capsule"));
+        Assert.False(detachedView.IsMounted);
+
+        detachedModel.ExpandFromCapsule();
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(detachedMounted.Root.RootElement, "data-slot", "detached-normal"));
+        Assert.NotNull(FindByAttr(detachedMounted.Root.RootElement, "data-slot", "agent-timeline-view"));
+        Assert.True(detachedView.IsMounted);
+
+        // Reattach back into the main dock even while detachedView is still mounted in detachedMounted:
+        // ReattachFromWindow prefers CreateView(), updates WarmDocking, and main host mounts cleanly.
+        dock.ReattachFromWindow(agentItem.Id, detachedView);
+        var restoredView = Assert.IsType<AwAgentGuiTabView>(pane.Content);
+        Assert.NotSame(detachedView, restoredView);
+        Assert.True(dock.WarmDocking.TryGetWarm(agentItem.Id, out var warmNode));
+        Assert.Same(restoredView, warmNode);
+
+        session.PumpFrames(2);
+        Assert.Null(FindByAttr(mainMounted.Root.RootElement, "data-slot", "detached-placeholder"));
+        Assert.NotNull(FindByAttr(mainMounted.Root.RootElement, "data-slot", "agent-gui-tab-view"));
+        Assert.NotNull(FindByAttr(mainMounted.Root.RootElement, "data-slot", "agent-timeline-view"));
+        Assert.True(restoredView.IsMounted);
+    }
+
+    [Fact]
+    public void DetachedSessionWindowManager_shows_reattaches_and_closes_real_window_with_viewFactory()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        AwAgentGuiTabView CreateFactoryView() => new()
+        {
+            State = state,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+        };
+
+        var registry = new AwTabContentRegistry((_, item) =>
+            new AwTabContentHandle(item.Id, item.Kind, CreateFactoryView(), viewFactory: CreateFactoryView));
+
+        var project = new Project { Id = "proj-win-factory", Name = "Octopus", Path = session.Paths.Root };
+        using var dock = new AwProjectDockController(project, registry);
+        var agentItem = new ProjectItem { Id = "agent-with-factory", Kind = ProjectItemKind.Agent, Title = "Claude", AgentId = "claude" };
+        dock.OpenItem(agentItem, activate: true);
+
+        var application = new OctopusAwApplication(
+            settings: session.Settings,
+            platform: session.Platform,
+            shellFactory: _ => new AwWorkspaceView
+            {
+                ProjectDock = dock,
+                HasProject = true,
+            },
+            shutdownMode: ShutdownMode.OnExplicitShutdown);
+
+        Exception? captured = null;
+        var verified = false;
+        var started = false;
+
+        using var builder = AwAppBuilder.Create()
+            .UsePlatform(session.Platform)
+            .UseRenderer(session.Renderer)
+            .UseTextEngine(session.TextEngine)
+            .UseShutdownMode(ShutdownMode.OnExplicitShutdown)
+            .ConfigureHost(host =>
+            {
+                host.Root.UseArcFonts();
+                application.ThemeService?.Attach(host.Root);
+
+                if (started)
+                {
+                    return;
+                }
+
+                started = true;
+                session.Platform.Dispatcher.Post(() =>
+                {
+                    try
+                    {
+                        session.PumpFrames(2);
+                        var desktop = Assert.IsType<DesktopApplicationLifetime>(application.Lifetime);
+                        var mainWindow = desktop.MainWindow!;
+                        var manager = application.DetachedWindows!;
+
+                        var initialView = Assert.IsType<AwAgentGuiTabView>(dock.Panes[agentItem.Id].Content);
+                        Assert.True(initialView.IsMounted);
+
+                        // 1. Detach tab WITH viewFactory -> real Window.Show() succeeds immediately with zero InvalidOperationException.
+                        var model1 = new DetachedSessionWindowModel(agentItem.Id, DetachedSessionKind.ProjectAgent, "Claude", "Octopus", "claude");
+                        Assert.True(manager.Detach(
+                            model1,
+                            placeholder => dock.DetachToWindow(agentItem.Id, placeholder),
+                            content => dock.ReattachFromWindow(agentItem.Id, content),
+                            owner: mainWindow));
+
+                        var detachedWin1 = manager.FindWindow(agentItem.Id);
+                        Assert.NotNull(detachedWin1);
+                        Assert.True(detachedWin1!.IsShown);
+                        session.PumpFrames(2);
+                        Assert.NotNull(FindByAttr(detachedWin1.Host!.Root.RootElement, "data-slot", "agent-gui-tab-view"));
+                        Assert.NotNull(FindByAttr(mainWindow.Host!.Root.RootElement, "data-slot", "detached-placeholder"));
+
+                        // Programmatic Reattach() while shown must close cleanly without throwing on Window.Content.
+                        Assert.True(manager.Reattach(agentItem.Id));
+                        session.PumpFrames(2);
+                        Assert.True(detachedWin1.IsClosed);
+                        Assert.False(manager.IsDetached(agentItem.Id));
+                        Assert.Null(FindByAttr(mainWindow.Host.Root.RootElement, "data-slot", "detached-placeholder"));
+                        Assert.NotNull(FindByAttr(mainWindow.Host.Root.RootElement, "data-slot", "agent-gui-tab-view"));
+
+                        // 2. Detach a second time and close the standalone window directly (Window.Closed -> CompleteReattach).
+                        var model2 = new DetachedSessionWindowModel(agentItem.Id, DetachedSessionKind.ProjectAgent, "Claude", "Octopus", "claude");
+                        Assert.True(manager.Detach(
+                            model2,
+                            placeholder => dock.DetachToWindow(agentItem.Id, placeholder),
+                            content => dock.ReattachFromWindow(agentItem.Id, content),
+                            owner: mainWindow));
+
+                        var detachedWin2 = manager.FindWindow(agentItem.Id);
+                        Assert.NotNull(detachedWin2);
+                        Assert.True(detachedWin2!.IsShown);
+                        session.PumpFrames(2);
+
+                        detachedWin2.Close();
+                        session.PumpFrames(2);
+                        Assert.False(manager.IsDetached(agentItem.Id));
+                        Assert.Null(FindByAttr(mainWindow.Host.Root.RootElement, "data-slot", "detached-placeholder"));
+                        Assert.NotNull(FindByAttr(mainWindow.Host.Root.RootElement, "data-slot", "agent-gui-tab-view"));
+
+                        verified = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        captured = ex;
+                    }
+                    finally
+                    {
+                        application.Lifetime?.Shutdown(0);
+                    }
+                });
+            });
+
+        var exitCode = builder.RunApplication(application);
+        if (captured is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(captured).Throw();
+        }
+
+        Assert.Equal(0, exitCode);
+        Assert.True(verified);
+    }
+
+    [Fact]
+    public void DetachedSessionWindowManager_guards_mounted_component_fallback_without_viewFactory()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "codex",
+            AgentName = "Codex",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        var registry = new AwTabContentRegistry((_, item) =>
+            new AwTabContentHandle(
+                item.Id,
+                item.Kind,
+                new AwAgentGuiTabView
+                {
+                    State = state,
+                    MarkdownServices = AwMarkdownServicesFactory.Shared,
+                }));
+
+        var project = new Project { Id = "proj-win-fallback", Name = "Octopus", Path = session.Paths.Root };
+        using var dock = new AwProjectDockController(project, registry);
+        var agentItem = new ProjectItem { Id = "agent-no-factory", Kind = ProjectItemKind.Agent, Title = "Codex", AgentId = "codex" };
+        dock.OpenItem(agentItem, activate: true);
+
+        var application = new OctopusAwApplication(
+            settings: session.Settings,
+            platform: session.Platform,
+            shellFactory: _ => new AwWorkspaceView
+            {
+                ProjectDock = dock,
+                HasProject = true,
+            },
+            shutdownMode: ShutdownMode.OnExplicitShutdown);
+
+        Exception? captured = null;
+        var verified = false;
+        var started = false;
+
+        using var builder = AwAppBuilder.Create()
+            .UsePlatform(session.Platform)
+            .UseRenderer(session.Renderer)
+            .UseTextEngine(session.TextEngine)
+            .UseShutdownMode(ShutdownMode.OnExplicitShutdown)
+            .ConfigureHost(host =>
+            {
+                host.Root.UseArcFonts();
+                application.ThemeService?.Attach(host.Root);
+
+                if (started)
+                {
+                    return;
+                }
+
+                started = true;
+                session.Platform.Dispatcher.Post(() =>
+                {
+                    try
+                    {
+                        session.PumpFrames(2);
+                        var desktop = Assert.IsType<DesktopApplicationLifetime>(application.Lifetime);
+                        var mainWindow = desktop.MainWindow!;
+                        var manager = application.DetachedWindows!;
+
+                        // Without viewFactory, DetachToWindow returns the exact AwAgentGuiTabView instance
+                        // that is STILL mounted in mainWindow's UIRoot.
+                        var fallbackView = Assert.IsType<AwAgentGuiTabView>(dock.Panes[agentItem.Id].Content);
+                        Assert.True(fallbackView.IsMounted);
+
+                        var model = new DetachedSessionWindowModel(agentItem.Id, DetachedSessionKind.ProjectAgent, "Codex", "Octopus", "codex");
+                        Assert.True(manager.Detach(
+                            model,
+                            placeholder => dock.DetachToWindow(agentItem.Id, placeholder),
+                            content => dock.ReattachFromWindow(agentItem.Id, content),
+                            owner: mainWindow));
+
+                        session.PumpFrames(3);
+                        var detachedWin = manager.FindWindow(agentItem.Id);
+                        Assert.NotNull(detachedWin);
+                        Assert.True(detachedWin!.IsShown);
+                        Assert.True(fallbackView.IsMounted);
+                        Assert.Same(detachedWin.Host!.Root, fallbackView.Root);
+                        Assert.NotNull(FindByAttr(detachedWin.Host.Root.RootElement, "data-slot", "agent-gui-tab-view"));
+                        Assert.NotNull(FindByAttr(mainWindow.Host!.Root.RootElement, "data-slot", "detached-placeholder"));
+
+                        // Closing the standalone window directly must unmount fallbackView before re-docking into mainWindow.
+                        detachedWin.Close();
+                        session.PumpFrames(3);
+                        Assert.False(manager.IsDetached(agentItem.Id));
+                        Assert.Null(FindByAttr(mainWindow.Host.Root.RootElement, "data-slot", "detached-placeholder"));
+                        Assert.NotNull(FindByAttr(mainWindow.Host.Root.RootElement, "data-slot", "agent-gui-tab-view"));
+                        Assert.True(fallbackView.IsMounted);
+                        Assert.Same(mainWindow.Host.Root, fallbackView.Root);
+
+                        verified = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        captured = ex;
+                    }
+                    finally
+                    {
+                        application.Lifetime?.Shutdown(0);
+                    }
+                });
+            });
+
+        var exitCode = builder.RunApplication(application);
+        if (captured is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(captured).Throw();
+        }
+
+        Assert.Equal(0, exitCode);
+        Assert.True(verified);
     }
 
     private static Element? FindByAttr(Element root, string name, string expected)

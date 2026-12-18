@@ -161,9 +161,11 @@ public static class AwBotsStyles
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            width: 24px;
-            height: 24px;
-            border-radius: 6px;
+            width: var(--octopus-icon-button-size, 24px);
+            height: var(--octopus-icon-button-size, 24px);
+            min-width: var(--octopus-icon-button-size, 24px);
+            min-height: var(--octopus-icon-button-size, 24px);
+            border-radius: var(--arc-radius-control, 6px);
             color: var(--arc-text-secondary);
             background-color: transparent;
             cursor: pointer;
@@ -535,6 +537,11 @@ public static class AwBotsStyles
             background-color: var(--arc-text-muted);
         }
 
+        .octo-bot-pip.canceled {
+            background-color: var(--arc-text-muted);
+            opacity: 0.55;
+        }
+
         .octo-bot-inline-tag {
             font-size: 10px;
             padding: 1px 5px;
@@ -678,10 +685,33 @@ public static class AwBotsStyles
             flex-direction: row;
             align-items: center;
             justify-content: space-between;
-            height: var(--octopus-top-row-height, 36px);
-            min-height: 34px;
-            padding: 0 8px;
+            height: var(--octopus-top-row-height, 34px);
+            min-height: var(--octopus-top-row-height, 34px);
+            padding: 0 6px 0 8px;
+            gap: 4px;
+            flex-wrap: nowrap;
+            overflow: hidden;
             flex-shrink: 0;
+            box-sizing: border-box;
+            background-color: transparent;
+            border-bottom: 0;
+        }
+
+        .octo-bots-right-stage {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-height: 0;
+            width: 100%;
+            overflow: hidden;
+        }
+
+        .octo-bots-right-stage-motion {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-height: 0;
+            width: 100%;
         }
 
         /* Exact ExplorerTabGroup icon-only inactive / icon+label active pill strip (07b & 07c PNGs) */
@@ -739,7 +769,7 @@ public static class AwBotsStyles
             flex: 1;
             min-height: 0;
             overflow-y: auto;
-            padding: 10px 12px 20px 12px;
+            padding: 8px 12px 20px 12px;
             gap: 16px;
         }
 
@@ -760,6 +790,11 @@ public static class AwBotsStyles
             cursor: pointer;
         }
 
+        .octo-bot-avatar-lg-wrap.sm {
+            width: 38px;
+            height: 38px;
+        }
+
         .octo-bot-avatar-lg {
             display: flex;
             align-items: center;
@@ -772,6 +807,20 @@ public static class AwBotsStyles
             font-size: 18px;
             overflow: hidden;
             position: relative;
+        }
+
+        .octo-bot-avatar-lg.sm {
+            width: 38px;
+            height: 38px;
+            border-radius: 10px;
+            font-size: 16px;
+        }
+
+        .octo-bot-avatar-img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
         }
 
         .octo-avatar-edit-overlay {
@@ -787,6 +836,10 @@ public static class AwBotsStyles
             transition: opacity 120ms ease;
         }
 
+        .octo-bot-avatar-lg.sm .octo-avatar-edit-overlay {
+            border-radius: 10px;
+        }
+
         .octo-bot-avatar-lg-wrap:hover .octo-avatar-edit-overlay {
             opacity: 1;
         }
@@ -798,28 +851,29 @@ public static class AwBotsStyles
             width: 11px;
             height: 11px;
             border-radius: 999px;
-            border: 2px solid var(--octopus-theme-panel-background, var(--arc-surface-muted));
+            border: 2px solid var(--arc-surface-muted);
             background-color: var(--arc-success, #22C55E);
+            box-sizing: border-box;
         }
 
-        .octo-bot-status-dot-lg.running {
-            background-color: var(--arc-success, #22C55E);
-        }
-
-        .octo-bot-status-dot-lg.paused {
-            background-color: var(--arc-warning, #D97706);
-        }
-
+        .octo-bot-status-dot-lg.running,
+        .octo-bot-status-dot-lg.idle,
+        .octo-bot-status-dot-lg.online,
         .octo-bot-status-dot-lg.remote {
-            background-color: var(--arc-accent, #3B82F6);
+            background-color: var(--arc-success, #22C55E);
+        }
+
+        .octo-bot-status-dot-lg.paused,
+        .octo-bot-status-dot-lg.offline {
+            background-color: var(--arc-text-muted);
         }
 
         .octo-bot-card {
             display: flex;
             flex-direction: column;
-            gap: 8px;
-            padding: 10px 11px;
-            border-radius: 10px;
+            gap: 6px;
+            padding: 10px;
+            border-radius: var(--arc-radius-panel, 8px);
             background-color: var(--arc-surface);
             border: 1px solid var(--arc-border-subtle);
         }
@@ -829,7 +883,7 @@ public static class AwBotsStyles
             flex-direction: column;
             gap: 8px;
             padding: 10px 11px;
-            border-radius: 10px;
+            border-radius: var(--arc-radius-panel, 8px);
             background-color: var(--arc-surface);
             border: 1px solid var(--arc-border-subtle);
         }
@@ -838,10 +892,21 @@ public static class AwBotsStyles
         .octo-bot-group-box {
             display: flex;
             flex-direction: column;
-            border-radius: 10px;
+            border-radius: var(--arc-radius-panel, 8px);
             background-color: var(--arc-surface);
             border: 1px solid var(--arc-border-subtle);
             overflow: hidden;
+        }
+
+        .octo-bot-group-box.inset-seps .octo-bot-group-row {
+            border-bottom-width: 0;
+        }
+
+        .octo-bot-group-sep {
+            height: 1px;
+            background-color: var(--arc-border-subtle);
+            margin: 0 12px;
+            flex-shrink: 0;
         }
 
         .octo-bot-group-row {
@@ -850,7 +915,7 @@ public static class AwBotsStyles
             align-items: center;
             justify-content: space-between;
             gap: 10px;
-            padding: 9px 12px;
+            padding: 8px 12px;
             border-bottom: 1px solid var(--arc-border-subtle);
             font-size: 12.5px;
         }
@@ -875,11 +940,31 @@ public static class AwBotsStyles
             gap: 4px;
             padding: 2px 7px;
             border-radius: 999px;
-            font-size: 10.5px;
-            color: var(--arc-text-secondary);
+            font-size: 10px;
+            color: var(--arc-text-muted);
             background-color: var(--arc-surface-muted);
             border: 1px solid var(--arc-border-subtle);
+            cursor: pointer;
             flex-shrink: 0;
+            transition: border-color 120ms ease;
+        }
+
+        .octo-bot-status-pill:hover {
+            border-color: var(--arc-border);
+        }
+
+        .octo-workitem-title {
+            font-size: 12.5px;
+            font-weight: 600;
+            color: var(--arc-foreground);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .octo-workitem-title.closed {
+            text-decoration: line-through;
+            color: var(--arc-text-muted);
         }
 
         .octo-bot-file-row {
@@ -1158,5 +1243,46 @@ public static class AwBotsStyles
         {
             AppStyleSheets.Register(Css, SourceName);
         }
+    }
+}
+
+/// <summary>Lightweight stage wrapper binding a <see cref="Ref{Element}"/> for horizontal tab-switch entrance motion.</summary>
+internal sealed class AwBotStageMotionHost : Component
+{
+    public Ref<Element>? MotionRef { get; set; }
+
+    public string? Class { get; set; }
+
+    public string? DataSlot { get; set; }
+
+    public NodeList? Children { get; set; }
+
+    protected override Node Build()
+    {
+        var div = new Div
+        {
+            Key = "bot-stage-motion",
+            Ref = MotionRef,
+            Class = Class,
+            Children = Children ?? [],
+        };
+
+        if (!string.IsNullOrEmpty(DataSlot))
+        {
+            div.Attributes["data-slot"] = DataSlot;
+        }
+
+        return div;
+    }
+
+    protected override bool PropsEqual(Component other) => false;
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (AwBotStageMotionHost)other;
+        MotionRef = o.MotionRef;
+        Class = o.Class;
+        DataSlot = o.DataSlot;
+        Children = o.Children;
     }
 }

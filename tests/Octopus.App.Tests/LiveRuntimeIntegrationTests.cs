@@ -156,11 +156,15 @@ public sealed class LiveRuntimeIntegrationTests
             await runtime.InitializeAsync(ct);
             await runtime.AddProjectAsync(projectDir, "Agent Project", activate: true, ct);
 
-            // 1. Open first AgentGui tab -> wired with real 62-agent catalog + project custom agent (.github/agents/reviewer.agent.md)
+            // 1. Open first AgentGui tab -> wired with active ACP engine + project custom agent (.github/agents/reviewer.agent.md)
+            //    without dumping all 62+ uninstalled static agents into the engine picker bar.
             var agentPane1 = runtime.OpenAgentTab("claude");
             Assert.NotNull(agentPane1);
             var agentView1 = Assert.IsType<AwAgentGuiTabView>(agentPane1!.Content);
-            Assert.True(agentView1.State.Composer.EnginePicker.Engines.Count >= 62);
+            Assert.Contains(
+                agentView1.State.Composer.EnginePicker.Engines,
+                static e => string.Equals(e.Id, "claude", StringComparison.OrdinalIgnoreCase));
+            Assert.True(agentView1.State.Composer.EnginePicker.Engines.Count < 62);
             Assert.Contains(
                 agentView1.State.Composer.CustomAgentChoices,
                 static c => string.Equals(c.Id, "reviewer", StringComparison.OrdinalIgnoreCase));
@@ -1036,6 +1040,217 @@ public sealed class LiveRuntimeIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task LiveRuntime_auto_connects_resumes_session_load_replay_replaces_static_models_and_coalesces_startup()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "acp-replay-project");
+
+        try
+        {
+            var replayFactory = new ReplayAndConfigTransportFactory();
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(replayFactory));
+            });
+
+            var accountStore = AwAppHost.Get<IAccountStore>();
+            accountStore.Update(static doc =>
+            {
+                doc.Accounts.Add(new AgentAccountRecord
+                {
+                    Id = "agy-pro",
+                    AgentId = "agy",
+                    Label = "Pro Account",
+                    Identity = "pro@antigravity.dev",
+                });
+                doc.ActiveGlobalAccounts["agy"] = "agy-pro";
+            });
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            var project = await runtime.AddProjectAsync(projectDir, "ACP Replay Repo", activate: true, ct);
+
+            // Seed a persisted restored Antigravity CLI item with a saved AcpSessionId.
+            var restoredItem = new ProjectItem
+            {
+                Id = "agent-agy-restored",
+                Kind = ProjectItemKind.Agent,
+                Title = "Antigravity CLI",
+                AgentId = "agy",
+                Surface = AgentSurface.Gui,
+                WorkingDirectory = projectDir,
+                AcpSessionId = "agy-sess-42",
+            };
+            runtime.ProjectService.AddItem(project, restoredItem, activate: true);
+
+            // Gate transport start so we can verify fallback models (no "(High)"/"(XHigh)" suffixes) AND concurrent send coalescing!
+            var startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            replayFactory.StartGate = startGate.Task;
+
+            var dock = Assert.IsType<AwProjectDockController>(runtime.ActiveProjectDock);
+            var pane = dock.OpenItem(restoredItem, activate: true);
+            var view = Assert.IsType<AwAgentGuiTabView>(pane.Content);
+            var controller = runtime.FindAgentSession(restoredItem.Id);
+            Assert.NotNull(controller);
+
+            // Before live ACP finishes connecting:
+            // - Engine picker does NOT dump all 62+ static engines
+            // - Fallback agy models do NOT keep "(High)" / "(XHigh)" / "(Low)" effort suffixes
+            // - Active account badge is populated from IAccountStore
+            Assert.Equal("Pro Account", view.State.Composer.RunningBackendLabel);
+            Assert.DoesNotContain(
+                view.State.Composer.EnginePicker.Models,
+                static m => m.Label.Contains("(High)", StringComparison.OrdinalIgnoreCase)
+                    || m.Label.Contains("(XHigh)", StringComparison.OrdinalIgnoreCase));
+
+            await WaitUntilAsync(() => replayFactory.StartCallCount == 1, ct);
+            Assert.Equal("agy-sess-42", replayFactory.LastResumeSessionId);
+
+            // Concurrently invoke EnsureStartedAsync AND SendAgentPromptAsync while background auto-connect is still in flight ->
+            // MUST coalesce onto the single in-flight start without double-starting!
+            var concurrentEnsureTask = controller!.EnsureStartedAsync(cancellationToken: ct);
+            var sendTask = runtime.SendAgentPromptAsync(restoredItem.Id, CreateSendPayload("Follow-up after replay"), ct);
+
+            // Release the in-flight start: transport replays prior user + assistant + tool/diff + usage + live models & configOptions.
+            startGate.TrySetResult();
+
+            var started = await concurrentEnsureTask;
+            Assert.Equal("agy-sess-42-live", started.SessionId);
+            Assert.True(await sendTask);
+
+            // Exactly ONE StartAsync call happened across background auto-connect + concurrent EnsureStartedAsync + SendAgentPromptAsync!
+            Assert.Equal(1, replayFactory.StartCallCount);
+
+            // Persisted AcpSessionId updated to live returned SessionId
+            Assert.Equal("agy-sess-42-live", restoredItem.AcpSessionId);
+
+            // Replayed history materialized BEFORE the follow-up user prompt:
+            // [0] Replayed User, [1] Replayed Assistant (with thinking, markdown, tool call + diff), [2] Follow-up User, [3] Follow-up Assistant
+            Assert.Equal(4, view.State.Messages.Count);
+            Assert.Equal(AwTimelineItemKind.User, view.State.Messages[0].Kind);
+            Assert.Equal("Inspect layout engine", view.State.Messages[0].Text);
+
+            var replayedAssistant = view.State.Messages[1];
+            Assert.Equal(AwTimelineItemKind.Assistant, replayedAssistant.Kind);
+            Assert.False(replayedAssistant.IsStreaming);
+            Assert.Equal("Checking AwDocking layout...", replayedAssistant.ThinkingText);
+            Assert.Equal("Found the issue in `AwTabContentRegistry.cs`.", replayedAssistant.MarkdownText);
+            var replayedTool = Assert.Single(replayedAssistant.ToolCalls);
+            Assert.Equal("done", replayedTool.Status);
+            Assert.True(replayedTool.HasDiff);
+            Assert.Equal("src/AwTabContentRegistry.cs", replayedTool.DiffFilePath);
+
+            // Header diff stats + context usage populated from replayed tool diffs & AcpUsageEvent
+            Assert.True(view.State.HasImpactedFiles);
+            Assert.Equal(1, view.State.ImpactedFilesCount);
+            Assert.Equal(2, view.State.ImpactedAdded);
+            Assert.Equal(1, view.State.ImpactedRemoved);
+            Assert.Equal("42%", view.State.Composer.ContextUsageText);
+
+            // Live ACP models & effort configOptions replaced static catalog fallbacks!
+            var agyModels = view.State.Composer.EnginePicker.Models
+                .Where(static m => string.Equals(m.EngineId, "agy", StringComparison.OrdinalIgnoreCase))
+                .ToList();
+            Assert.Equal(2, agyModels.Count);
+            Assert.Contains(agyModels, static m => m.Id == "live-gemini-pro" && m.Label == "Gemini Live Pro");
+            Assert.Contains(agyModels, static m => m.Id == "live-claude-opus" && m.Label == "Claude Live Opus");
+            Assert.Equal("live-gemini-pro", view.State.Composer.SelectedModelId);
+            Assert.Equal("Gemini Live Pro", view.State.Composer.SelectedModelLabel);
+
+            Assert.True(view.State.Composer.ShowEffortSelector);
+            Assert.Equal(["Low", "Medium", "High", "Extra"], view.State.Composer.EffortLabels);
+            Assert.Equal(2, view.State.Composer.SelectedEffortIndex);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
+    public async Task LiveRuntime_tab_handles_expose_CreateView_factories_bound_to_same_live_state_for_popout()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "view-factory-project");
+
+        try
+        {
+            var fakeFactory = new FakeStreamingTransportFactory();
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(fakeFactory));
+            });
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "ViewFactory Repo", activate: true, ct);
+
+            // 1. Agent tab: CreateView() creates a distinct AwAgentGuiTabView bound to the SAME State and wired OnSend
+            var agentPane = runtime.OpenAgentTab("claude");
+            Assert.NotNull(agentPane);
+            var agentHandle = runtime.TabRegistry.Find(agentPane!.Id);
+            Assert.NotNull(agentHandle);
+            var agentView1 = Assert.IsType<AwAgentGuiTabView>(agentHandle!.View);
+            var agentView2 = Assert.IsType<AwAgentGuiTabView>(agentHandle.CreateView());
+            Assert.NotSame(agentView1, agentView2);
+            Assert.Same(agentView1.State, agentView2.State);
+            Assert.NotNull(agentView2.OnSend);
+            Assert.NotNull(agentView2.OnStop);
+            Assert.NotNull(agentView2.OnOpenHistory);
+
+            // 2. File tab: CreateView() creates a distinct AwFileTabView sharing the same AwFileTabState
+            var filePane = runtime.OpenFileTab(Path.Combine(projectDir, "Program.cs"));
+            Assert.NotNull(filePane);
+            var fileHandle = runtime.TabRegistry.Find(filePane!.Id);
+            Assert.NotNull(fileHandle);
+            var fileView1 = Assert.IsType<AwFileTabView>(fileHandle!.View);
+            var fileView2 = Assert.IsType<AwFileTabView>(fileHandle.CreateView());
+            Assert.NotSame(fileView1, fileView2);
+            Assert.Same(fileView1.State, fileView2.State);
+
+            // 3. Diff tab: CreateView() creates a distinct AwDiffTabView sharing the same AwDiffTabState
+            var diffPane = runtime.OpenDiffTab(Path.Combine(projectDir, "Program.cs"), "old\n", "new\n");
+            Assert.NotNull(diffPane);
+            var diffHandle = runtime.TabRegistry.Find(diffPane!.Id);
+            Assert.NotNull(diffHandle);
+            var diffView1 = Assert.IsType<AwDiffTabView>(diffHandle!.View);
+            var diffView2 = Assert.IsType<AwDiffTabView>(diffHandle.CreateView());
+            Assert.NotSame(diffView1, diffView2);
+            Assert.Same(diffView1.State, diffView2.State);
+
+            // 4. Terminal tab: CreateView() creates a distinct AwTerminalTabView sharing the same AwTerminalTabState
+            var termPane = runtime.OpenTerminalTab();
+            Assert.NotNull(termPane);
+            var termHandle = runtime.TabRegistry.Find(termPane!.Id);
+            Assert.NotNull(termHandle);
+            var termView1 = Assert.IsType<AwTerminalTabView>(termHandle!.View);
+            var termView2 = Assert.IsType<AwTerminalTabView>(termHandle.CreateView());
+            Assert.NotSame(termView1, termView2);
+            Assert.Same(termView1.State, termView2.State);
+
+            // 5. WebPreview tab: CreateView() creates a distinct AwWebPreviewTabView sharing the same AwWebPreviewTabState
+            var previewPane = runtime.OpenWebPreviewTab(localFilePath: Path.Combine(projectDir, "index.html"));
+            Assert.NotNull(previewPane);
+            var previewHandle = runtime.TabRegistry.Find(previewPane!.Id);
+            Assert.NotNull(previewHandle);
+            var previewView1 = Assert.IsType<AwWebPreviewTabView>(previewHandle!.View);
+            var previewView2 = Assert.IsType<AwWebPreviewTabView>(previewHandle.CreateView());
+            Assert.NotSame(previewView1, previewView2);
+            Assert.Same(previewView1.State, previewView2.State);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
     private sealed class UnregisteredProbeService
     {
     }
@@ -1304,6 +1519,150 @@ public sealed class LiveRuntimeIntegrationTests
             {
                 onPromptWritten?.Invoke();
                 EventReceived?.Invoke(new AcpTextDeltaEvent("message", $"Streamed reply from {agentId}: {text}", "m-1"));
+                return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+            }
+
+            public Task CancelAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task SetModeAsync(string modeId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task SetModelAsync(string modelId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task SetConfigOptionAsync(string configId, string value, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task SetBooleanConfigOptionAsync(string configId, bool value, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public ValueTask DisposeAsync()
+            {
+                _connected = false;
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
+
+    private sealed class ReplayAndConfigTransportFactory : IAwAgentTransportFactory
+    {
+        private int _startCallCount;
+
+        public int StartCallCount => Volatile.Read(ref _startCallCount);
+
+        public string? LastResumeSessionId { get; private set; }
+
+        public Task? StartGate { get; set; }
+
+        public IAwAgentTransport Create(string agentId) => new ReplayTransport(this, agentId);
+
+        private sealed class ReplayTransport(ReplayAndConfigTransportFactory owner, string agentId) : IAwAgentTransport
+        {
+            private bool _connected;
+
+            public event Action<AcpRuntimeEvent>? EventReceived;
+
+            public bool IsConnected => _connected;
+
+            public string? SessionId => _connected ? (owner.LastResumeSessionId ?? "sess") + "-live" : null;
+
+            public int ProtocolVersion => 2;
+
+            public string SourceLabel => $"{agentId} acp";
+
+            public AcpSessionModeState? Modes => null;
+
+            public AcpSessionModelState? Models => null;
+
+            public IReadOnlyList<AcpSessionConfigOption> ConfigOptions => [];
+
+            public IReadOnlyList<AcpAvailableCommand> AvailableCommands => [];
+
+            public async Task<AcpSessionStartResult> StartAsync(
+                AwAgentTransportStartRequest request,
+                AcpSessionCallbacks callbacks,
+                CancellationToken cancellationToken = default)
+            {
+                Interlocked.Increment(ref owner._startCallCount);
+                owner.LastResumeSessionId = request.ResumeSessionId;
+
+                if (owner.StartGate is { } gate)
+                {
+                    await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                // Emit session/load replay events BEFORE returning StartAsync (just like real AcpSessionRuntime).
+                EventReceived?.Invoke(new AcpReplayResetEvent { IsReplay = true });
+                EventReceived?.Invoke(new AcpUserMessageEvent("Inspect ", "u-1") { IsReplay = true });
+                EventReceived?.Invoke(new AcpUserMessageEvent("layout engine", "u-1") { IsReplay = true });
+                EventReceived?.Invoke(new AcpTextDeltaEvent("reasoning", "Checking AwDocking layout...", "a-1") { IsReplay = true });
+                EventReceived?.Invoke(new AcpToolCallEvent(new AcpToolCallUpdate
+                {
+                    ToolCallId = "tc-replay-1",
+                    Name = "Edit",
+                    Title = "Edit AwTabContentRegistry.cs",
+                    Status = "completed",
+                    Diffs =
+                    [
+                        new AcpToolDiff
+                        {
+                            Path = "src/AwTabContentRegistry.cs",
+                            OldText = "public Node CreateView() => View;",
+                            NewText = "public Node CreateView() => _viewFactory is not null ? _viewFactory() : View;\n// popout-safe",
+                        },
+                    ],
+                })
+                {
+                    IsReplay = true,
+                });
+                EventReceived?.Invoke(new AcpTextDeltaEvent("message", "Found the issue in `AwTabContentRegistry.cs`.", "a-1") { IsReplay = true });
+                EventReceived?.Invoke(new AcpUsageEvent(new AcpContextUsage { Used = 42_000, Size = 100_000 }));
+
+                var configOptions = new List<AcpSessionConfigOption>
+                {
+                    new()
+                    {
+                        Id = "model",
+                        Name = "Model",
+                        Category = "model",
+                        Type = "select",
+                        CurrentValue = "live-gemini-pro",
+                        Options =
+                        [
+                            new AcpConfigSelectOption { Value = "live-gemini-pro", Name = "Gemini Live Pro", Description = "Real ACP model" },
+                            new AcpConfigSelectOption { Value = "live-claude-opus", Name = "Claude Live Opus", Description = "Real ACP model" },
+                        ],
+                    },
+                    new()
+                    {
+                        Id = "thought_level",
+                        Name = "Effort",
+                        Category = "thought_level",
+                        Type = "select",
+                        CurrentValue = "high",
+                        Options =
+                        [
+                            new AcpConfigSelectOption { Value = "low", Name = "Low" },
+                            new AcpConfigSelectOption { Value = "medium", Name = "Medium" },
+                            new AcpConfigSelectOption { Value = "high", Name = "High" },
+                            new AcpConfigSelectOption { Value = "extra", Name = "Extra" },
+                        ],
+                    },
+                };
+
+                _connected = true;
+                return new AcpSessionStartResult
+                {
+                    Kind = "load",
+                    SessionId = (request.ResumeSessionId ?? "sess") + "-live",
+                    ConfigOptions = configOptions,
+                };
+            }
+
+            public Task<AcpPromptResult> PromptAsync(
+                string text,
+                IReadOnlyList<AcpPromptAttachment>? attachments = null,
+                Action? onPromptWritten = null,
+                CancellationToken cancellationToken = default)
+            {
+                onPromptWritten?.Invoke();
+                EventReceived?.Invoke(new AcpTextDeltaEvent("message", "Follow-up reply: " + text, "a-2"));
                 return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
             }
 

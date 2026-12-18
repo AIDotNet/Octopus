@@ -5,6 +5,7 @@ using AwA.Arc;
 using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
+using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.RunConfigs;
 using Octopus.Git;
@@ -23,8 +24,25 @@ public sealed class AwExplorerPanelView : Component
 {
     private AwExplorerPanelState? _subscribedState;
     private readonly List<AwGitRepositoryGroup> _subscribedRepos = [];
+    private readonly Ref<Element> _stageMotionRef = new();
+    private AwProjectSwitchMotion.ContentEntranceTransition? _stageTransition;
+    private string _lastProjectPath = string.Empty;
+    private string _lastActiveTabKey = string.Empty;
+    private int _lastTabIndex = -1;
 
     public AwExplorerPanelState State { get; set; } = new();
+
+    /// <summary>Optional vertical project-switch direction (<c>+1</c> down rail, <c>-1</c> up rail, <c>0</c> default).</summary>
+    public int SwitchDirection { get; set; }
+
+    /// <summary>Optional clock override for deterministic headless animation tests.</summary>
+    public UIClock? ClockOverride { get; set; }
+
+    /// <summary>Optional motion level override for deterministic tests.</summary>
+    public Func<ArcMotionLevel>? MotionLevelOverride { get; set; }
+
+    /// <summary>True while the content stage is running a tab-switch or project-switch entrance transition.</summary>
+    public bool IsStageAnimating => _stageTransition?.IsAnimating == true;
 
     public Func<string, Node?>? RenderPluginPanel { get; set; }
 
@@ -77,12 +95,22 @@ public sealed class AwExplorerPanelView : Component
     protected override void OnMount()
     {
         AwExplorerStyles.EnsureRegistered();
+        _stageTransition = new AwProjectSwitchMotion.ContentEntranceTransition(
+            () => _stageMotionRef.Current,
+            () => Root,
+            () => ClockOverride,
+            () => AwProjectSwitchMotion.ResolveEffectiveMotionLevel(Root, MotionLevelOverride, ClockOverride));
+        _lastProjectPath = State.ProjectPath;
+        _lastActiveTabKey = ResolveActiveTabKey(State);
+        _lastTabIndex = ResolveTabIndex(State, _lastActiveTabKey);
         SubscribeState(State);
     }
 
     protected override void OnUnmount()
     {
         UnsubscribeState();
+        _stageTransition?.Dispose();
+        _stageTransition = null;
     }
 
     protected override Node Build()
@@ -90,9 +118,7 @@ public sealed class AwExplorerPanelView : Component
         AwExplorerStyles.EnsureRegistered();
         SubscribeState(State);
 
-        var activeTabKey = State.ActiveTab == AwExplorerTabKind.Plugin
-            ? $"plugin:{State.ActivePluginPanelId}"
-            : State.ActiveTab.ToString().ToLowerInvariant();
+        var activeTabKey = ResolveActiveTabKey(State);
 
         var root = new Div
         {
@@ -102,7 +128,7 @@ public sealed class AwExplorerPanelView : Component
                 ["data-slot"] = "explorer-panel-view",
                 ["data-active-tab"] = activeTabKey,
             },
-            Children = { BuildTabBar() },
+            Children = { BuildTabBar(activeTabKey) },
         };
 
         if (State.ShouldShowWorkspaceBanner)
@@ -118,9 +144,18 @@ public sealed class AwExplorerPanelView : Component
             {
                 new Div
                 {
-                    Key = $"pane-{activeTabKey}",
-                    Class = "octopus-explorer-stage-pane",
-                    Children = { BuildActiveContent() },
+                    Key = "explorer-stage-motion",
+                    Ref = _stageMotionRef,
+                    Class = "octopus-explorer-stage-motion",
+                    Children =
+                    {
+                        new Div
+                        {
+                            Key = $"pane-{activeTabKey}",
+                            Class = "octopus-explorer-stage-pane",
+                            Children = { BuildActiveContent() },
+                        },
+                    },
                 },
             },
         });
@@ -134,6 +169,9 @@ public sealed class AwExplorerPanelView : Component
     {
         var o = (AwExplorerPanelView)other;
         State = o.State;
+        SwitchDirection = o.SwitchDirection;
+        ClockOverride = o.ClockOverride;
+        MotionLevelOverride = o.MotionLevelOverride;
         RenderPluginPanel = o.RenderPluginPanel;
         OnOpenFile = o.OnOpenFile;
         OnPreviewHtml = o.OnPreviewHtml;
@@ -159,100 +197,22 @@ public sealed class AwExplorerPanelView : Component
         OnTopBarDragStart = o.OnTopBarDragStart;
         OnTopBarDoubleClick = o.OnTopBarDoubleClick;
         SubscribeState(State);
+        CheckAndTriggerStageMotion();
     }
 
-    private Node BuildTabBar()
+    private Node BuildTabBar(string activeTabKey)
     {
-        var tabs = new NodeList
-        {
-            BuildBuiltInTabButton(
-                AwExplorerTabKind.Files,
-                AppLangResources.Get(AppLangResourceKind.ExplorerTabFiles),
-                AppLangResources.Get(AppLangResourceKind.ExplorerTabFiles),
-                ArcIcons.FolderOpen,
-                "explorer-tab-files"),
-        };
-
-        if (State.HasGitRepositories)
-        {
-            var gitCount = State.TotalGitChangeCount;
-            tabs.Add(BuildBuiltInTabButton(
-                AwExplorerTabKind.Git,
-                AppLangResources.Get(AppLangResourceKind.ExplorerTabChanges),
-                AppLangResources.Get(AppLangResourceKind.ExplorerTabGit),
-                ArcIcons.GitBranch,
-                "explorer-tab-git",
-                badgeCount: gitCount > 0 ? gitCount : null));
-        }
-
-        tabs.Add(BuildBuiltInTabButton(
-            AwExplorerTabKind.Sessions,
-            AppLangResources.Get(AppLangResourceKind.ExplorerTabSessions),
-            AppLangResources.Get(AppLangResourceKind.ExplorerTabSessions),
-            AwExplorerIcons.History,
-            "explorer-tab-sessions"));
-
-        tabs.Add(BuildBuiltInTabButton(
-            AwExplorerTabKind.Collab,
-            AppLangResources.Get(AppLangResourceKind.ExplorerTabCollab),
-            AppLangResources.Get(AppLangResourceKind.ExplorerTabCollabTip),
-            ArcIcons.Activity,
-            "explorer-tab-collab"));
-
-        tabs.Add(BuildBuiltInTabButton(
-            AwExplorerTabKind.Schedules,
-            AppLangResources.Get(AppLangResourceKind.ExplorerTabSchedules),
-            AppLangResources.Get(AppLangResourceKind.ExplorerTabSchedulesTip),
-            AwExplorerIcons.CalendarClock,
-            "explorer-tab-schedules"));
-
-        if (State.ShowTunnelsTab || State.Tunnels.Count > 0)
-        {
-            tabs.Add(BuildBuiltInTabButton(
-                AwExplorerTabKind.Tunnels,
-                AppLangResources.Get(AppLangResourceKind.ExplorerTabTunnels),
-                AppLangResources.Get(AppLangResourceKind.ExplorerTabTunnels),
-                ArcIcons.Server,
-                "explorer-tab-tunnels"));
-        }
-
         var (inlinePlugins, overflowPlugins) = State.SplitPluginPanels();
-        foreach (var plugin in inlinePlugins)
-        {
-            var panelId = plugin.Id;
-            var isActive = State.ActiveTab == AwExplorerTabKind.Plugin
-                && string.Equals(State.ActivePluginPanelId, panelId, StringComparison.Ordinal);
-
-            var buttonChildren = new NodeList
-            {
-                new Icon { Document = ResolvePluginIcon(plugin.IconName), Size = "13px" },
-            };
-            if (isActive)
-            {
-                buttonChildren.Add(new Text(plugin.Title));
-            }
-
-            tabs.Add(new Div
-            {
-                Key = $"plugin-tab-{panelId}",
-                Class = isActive ? "octopus-explorer-tab-btn active" : "octopus-explorer-tab-btn",
-                OnClick = _ => State.SelectPluginPanel(panelId),
-                Attributes =
-                {
-                    ["data-slot"] = "explorer-plugin-tab",
-                    ["data-plugin-panel-id"] = panelId,
-                    ["title"] = plugin.Title,
-                },
-                Children = buttonChildren,
-            });
-        }
+        var tabItems = BuildTabItems(inlinePlugins);
 
         var leftGroupChildren = new NodeList
         {
-            new Div
+            new AwExplorerTabStrip
             {
-                Class = "octopus-explorer-tab-track",
-                Children = tabs,
+                Items = tabItems,
+                ActiveKey = activeTabKey,
+                ClockOverride = ClockOverride,
+                MotionLevelOverride = MotionLevelOverride,
             },
         };
 
@@ -354,45 +314,198 @@ public sealed class AwExplorerPanelView : Component
         };
     }
 
-    private Node BuildBuiltInTabButton(
-        AwExplorerTabKind tab,
-        string label,
-        string tooltip,
-        SvgDocument icon,
-        string slot,
-        int? badgeCount = null)
+    private List<AwExplorerTabItem> BuildTabItems(IReadOnlyList<AwPluginPanelTabDescriptor> inlinePlugins)
     {
-        var isActive = State.ActiveTab == tab;
-        var children = new NodeList { new Icon { Document = icon, Size = "13px" } };
-
-        if (isActive)
+        var items = new List<AwExplorerTabItem>(6 + inlinePlugins.Count)
         {
-            children.Add(new Text(label));
-        }
-
-        if (badgeCount is > 0)
-        {
-            children.Add(new Span
-            {
-                Class = "octopus-explorer-tab-count",
-                Attributes = { ["data-slot"] = $"{slot}-count" },
-                Children = { new Text(badgeCount.Value.ToString(CultureInfo.InvariantCulture)) },
-            });
-        }
-
-        return new Div
-        {
-            Key = slot,
-            Class = isActive ? "octopus-explorer-tab-btn active" : "octopus-explorer-tab-btn",
-            OnClick = _ => State.SelectBuiltInTab(tab),
-            Attributes =
-            {
-                ["data-slot"] = slot,
-                ["title"] = tooltip,
-                ["aria-label"] = tooltip,
-            },
-            Children = children,
+            new(
+                Key: "files",
+                Label: AppLangResources.Get(AppLangResourceKind.ExplorerTabFiles),
+                Tooltip: AppLangResources.Get(AppLangResourceKind.ExplorerTabFiles),
+                Icon: ArcIcons.FolderOpen,
+                Slot: "explorer-tab-files",
+                OnClick: () => State.SelectBuiltInTab(AwExplorerTabKind.Files)),
         };
+
+        if (State.HasGitRepositories)
+        {
+            var gitCount = State.TotalGitChangeCount;
+            items.Add(new AwExplorerTabItem(
+                Key: "git",
+                Label: AppLangResources.Get(AppLangResourceKind.ExplorerTabChanges),
+                Tooltip: AppLangResources.Get(AppLangResourceKind.ExplorerTabGit),
+                Icon: ArcIcons.GitBranch,
+                Slot: "explorer-tab-git",
+                BadgeCount: gitCount > 0 ? gitCount : null,
+                OnClick: () => State.SelectBuiltInTab(AwExplorerTabKind.Git)));
+        }
+
+        items.Add(new AwExplorerTabItem(
+            Key: "sessions",
+            Label: AppLangResources.Get(AppLangResourceKind.ExplorerTabSessions),
+            Tooltip: AppLangResources.Get(AppLangResourceKind.ExplorerTabSessions),
+            Icon: AwExplorerIcons.History,
+            Slot: "explorer-tab-sessions",
+            OnClick: () => State.SelectBuiltInTab(AwExplorerTabKind.Sessions)));
+
+        items.Add(new AwExplorerTabItem(
+            Key: "collab",
+            Label: AppLangResources.Get(AppLangResourceKind.ExplorerTabCollab),
+            Tooltip: AppLangResources.Get(AppLangResourceKind.ExplorerTabCollabTip),
+            Icon: ArcIcons.Activity,
+            Slot: "explorer-tab-collab",
+            OnClick: () => State.SelectBuiltInTab(AwExplorerTabKind.Collab)));
+
+        items.Add(new AwExplorerTabItem(
+            Key: "schedules",
+            Label: AppLangResources.Get(AppLangResourceKind.ExplorerTabSchedules),
+            Tooltip: AppLangResources.Get(AppLangResourceKind.ExplorerTabSchedulesTip),
+            Icon: AwExplorerIcons.CalendarClock,
+            Slot: "explorer-tab-schedules",
+            OnClick: () => State.SelectBuiltInTab(AwExplorerTabKind.Schedules)));
+
+        if (State.ShowTunnelsTab || State.Tunnels.Count > 0)
+        {
+            items.Add(new AwExplorerTabItem(
+                Key: "tunnels",
+                Label: AppLangResources.Get(AppLangResourceKind.ExplorerTabTunnels),
+                Tooltip: AppLangResources.Get(AppLangResourceKind.ExplorerTabTunnels),
+                Icon: ArcIcons.Server,
+                Slot: "explorer-tab-tunnels",
+                OnClick: () => State.SelectBuiltInTab(AwExplorerTabKind.Tunnels)));
+        }
+
+        for (var i = 0; i < inlinePlugins.Count; i++)
+        {
+            var plugin = inlinePlugins[i];
+            var panelId = plugin.Id;
+            items.Add(new AwExplorerTabItem(
+                Key: $"plugin:{panelId}",
+                Label: plugin.Title,
+                Tooltip: plugin.Title,
+                Icon: ResolvePluginIcon(plugin.IconName),
+                Slot: "explorer-plugin-tab",
+                PluginPanelId: panelId,
+                OnClick: () => State.SelectPluginPanel(panelId)));
+        }
+
+        return items;
+    }
+
+    private static string ResolveActiveTabKey(AwExplorerPanelState state) =>
+        state.ActiveTab == AwExplorerTabKind.Plugin
+            ? $"plugin:{state.ActivePluginPanelId}"
+            : state.ActiveTab.ToString().ToLowerInvariant();
+
+    private static int ResolveTabIndex(AwExplorerPanelState state, string activeTabKey)
+    {
+        var idx = 0;
+        if (string.Equals(activeTabKey, "files", StringComparison.Ordinal))
+        {
+            return idx;
+        }
+
+        idx++;
+        if (state.HasGitRepositories)
+        {
+            if (string.Equals(activeTabKey, "git", StringComparison.Ordinal))
+            {
+                return idx;
+            }
+
+            idx++;
+        }
+
+        if (string.Equals(activeTabKey, "sessions", StringComparison.Ordinal))
+        {
+            return idx;
+        }
+
+        idx++;
+        if (string.Equals(activeTabKey, "collab", StringComparison.Ordinal))
+        {
+            return idx;
+        }
+
+        idx++;
+        if (string.Equals(activeTabKey, "schedules", StringComparison.Ordinal))
+        {
+            return idx;
+        }
+
+        idx++;
+        if (state.ShowTunnelsTab || state.Tunnels.Count > 0)
+        {
+            if (string.Equals(activeTabKey, "tunnels", StringComparison.Ordinal))
+            {
+                return idx;
+            }
+
+            idx++;
+        }
+
+        var (inlinePlugins, _) = state.SplitPluginPanels();
+        for (var i = 0; i < inlinePlugins.Count; i++)
+        {
+            if (string.Equals(activeTabKey, $"plugin:{inlinePlugins[i].Id}", StringComparison.Ordinal))
+            {
+                return idx + i;
+            }
+        }
+
+        return -1;
+    }
+
+    private void CheckAndTriggerStageMotion()
+    {
+        if (!IsMounted || _stageTransition is null)
+        {
+            return;
+        }
+
+        var nextPath = State.ProjectPath;
+        var nextTabKey = ResolveActiveTabKey(State);
+        var nextTabIndex = ResolveTabIndex(State, nextTabKey);
+
+        var projectSwitched = !string.IsNullOrEmpty(_lastProjectPath)
+            && !string.IsNullOrEmpty(nextPath)
+            && !string.Equals(_lastProjectPath, nextPath, StringComparison.Ordinal);
+
+        if (projectSwitched)
+        {
+            _lastProjectPath = nextPath;
+            _lastActiveTabKey = nextTabKey;
+            _lastTabIndex = nextTabIndex;
+            _stageTransition.Play(SwitchDirection, AwProjectSwitchMotion.SidePanelEnterOffset, horizontal: false);
+            return;
+        }
+
+        if (string.IsNullOrEmpty(nextPath) && !string.IsNullOrEmpty(_lastProjectPath))
+        {
+            _lastProjectPath = nextPath;
+            _lastActiveTabKey = nextTabKey;
+            _lastTabIndex = nextTabIndex;
+            _stageTransition.CancelAndReset();
+            return;
+        }
+
+        _lastProjectPath = nextPath;
+
+        if (!string.Equals(_lastActiveTabKey, nextTabKey, StringComparison.Ordinal))
+        {
+            var prevIndex = _lastTabIndex;
+            _lastActiveTabKey = nextTabKey;
+            _lastTabIndex = nextTabIndex;
+
+            var direction = prevIndex >= 0 && nextTabIndex >= 0 && nextTabIndex != prevIndex
+                ? (nextTabIndex > prevIndex ? 1 : -1)
+                : 1;
+            _stageTransition.Play(direction, AwProjectSwitchMotion.TabStageEnterOffset, horizontal: true);
+        }
+        else
+        {
+            _lastTabIndex = nextTabIndex;
+        }
     }
 
     private Node BuildWorkspaceBanner()
@@ -624,7 +737,17 @@ public sealed class AwExplorerPanelView : Component
         _ => AwExplorerIcons.Blocks,
     };
 
-    private void HandleStateChanged(object? sender, PropertyChangedEventArgs e) => Invalidate();
+    private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(AwExplorerPanelState.ProjectPath)
+            or nameof(AwExplorerPanelState.ActiveTab)
+            or nameof(AwExplorerPanelState.ActivePluginPanelId))
+        {
+            CheckAndTriggerStageMotion();
+        }
+
+        Invalidate();
+    }
 
     private void HandleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => Invalidate();
 

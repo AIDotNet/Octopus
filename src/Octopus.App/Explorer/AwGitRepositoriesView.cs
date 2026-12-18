@@ -365,6 +365,7 @@ public sealed class AwGitRepositoriesView : Component
 
     private Node BuildCommitBox(AwGitRepositoryGroup repo)
     {
+        var canCommit = repo.StagedChanges.Count > 0 && !string.IsNullOrWhiteSpace(repo.CommitMessage);
         var commitChildren = new NodeList
         {
             new Textarea
@@ -381,10 +382,10 @@ public sealed class AwGitRepositoriesView : Component
             },
             new ArcButton
             {
-                Variant = ButtonVariant.Primary,
+                Variant = canCommit ? ButtonVariant.Primary : ButtonVariant.Secondary,
                 Size = ControlSize.Small,
                 Class = "w-full",
-                Disabled = repo.StagedChanges.Count == 0 || string.IsNullOrWhiteSpace(repo.CommitMessage),
+                Disabled = !canCommit,
                 OnClick = _ =>
                 {
                     if (repo.CommitStaged() is { } commit)
@@ -708,6 +709,7 @@ public sealed class AwGitRepositoriesView : Component
                         new Span
                         {
                             Class = "octopus-tree-name",
+                            Style = "flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
                             Attributes = { ["title"] = commit.Subject },
                             Children = { new Text(commit.Subject) },
                         },

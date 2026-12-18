@@ -412,6 +412,17 @@ public static class AwSidebarStyles
             flex-shrink: 0;
             box-sizing: border-box;
             overflow: hidden;
+            outline: none;
+            user-select: none;
+        }
+
+        .octopus-rail-column:focus,
+        .octopus-rail-column:focus-visible {
+            outline: none;
+        }
+
+        .octopus-rail-column.dragging {
+            cursor: grabbing;
         }
 
         .octopus-rail-top {
@@ -504,7 +515,7 @@ public static class AwSidebarStyles
         }
 
         .octopus-rail-slot-ring.active {
-            border: 2px solid var(--arc-accent);
+            border: 1.5px solid var(--arc-accent-strong, var(--arc-accent));
         }
 
         .octopus-rail-slot-ring.bot-dashed {
@@ -521,9 +532,9 @@ public static class AwSidebarStyles
             left: 0;
             top: 0;
             width: 3px;
-            height: 22px;
+            height: 20px;
             border-radius: 0 3px 3px 0;
-            background-color: var(--arc-accent);
+            background-color: var(--arc-accent-strong, var(--arc-accent));
             pointer-events: none;
             z-index: 5;
             will-change: transform;
@@ -531,6 +542,56 @@ public static class AwSidebarStyles
 
         .octopus-rail-active-pill.hidden {
             opacity: 0;
+        }
+
+        /* Drag-and-drop feedback on project rail */
+        .octopus-rail-drop-line {
+            position: absolute;
+            left: 50%;
+            width: 30px;
+            height: 2px;
+            margin-left: -15px;
+            border-radius: 1px;
+            background-color: var(--arc-accent-strong, var(--arc-accent));
+            pointer-events: none;
+            z-index: 12;
+        }
+
+        .octopus-rail-drop-line.before {
+            top: -2px;
+        }
+
+        .octopus-rail-drop-line.after {
+            bottom: -2px;
+        }
+
+        .octopus-rail-drop-ring {
+            position: absolute;
+            inset: 0;
+            border-radius: var(--arc-radius-panel, 8px);
+            border: 2px solid var(--arc-accent-strong, var(--arc-accent));
+            background-color: var(--arc-accent-subtle);
+            pointer-events: none;
+            z-index: 11;
+            box-sizing: border-box;
+        }
+
+        .octopus-rail-drop-ring.group-capsule {
+            border-radius: 12px;
+        }
+
+        .octopus-rail-drag-ghost {
+            position: absolute;
+            left: 50%;
+            margin-left: -14px;
+            width: var(--octopus-project-chip-size, 28px);
+            height: var(--octopus-project-chip-size, 28px);
+            border-radius: var(--arc-radius-panel, 8px);
+            opacity: 0.92;
+            transform: scale(1.06);
+            box-shadow: 0 6px 18px rgba(0, 0, 0, 0.42);
+            pointer-events: none;
+            z-index: 50;
         }
 
         .octopus-rail-dim-backdrop {
@@ -561,7 +622,7 @@ public static class AwSidebarStyles
         }
 
         .octopus-rail-tile.inactive {
-            opacity: 0.85;
+            opacity: 0.72;
         }
 
         .octopus-rail-tile:hover {
@@ -575,6 +636,12 @@ public static class AwSidebarStyles
 
         .octopus-rail-tile.active {
             opacity: 1;
+        }
+
+        .octopus-rail-tile.dragging {
+            opacity: 0.55;
+            transform: scale(0.94);
+            cursor: grabbing;
         }
 
         .octopus-rail-tile.round {
@@ -644,8 +711,9 @@ public static class AwSidebarStyles
             display: block;
         }
 
-        /* Group folder & expanded capsule */
-        .octopus-rail-group-capsule {
+        /* Group folder & expanded capsule (higher specificity than AwShellStyles) */
+        .octopus-rail-column .octopus-rail-group-capsule {
+            position: relative;
             display: flex;
             flex-direction: column;
             align-items: center;
@@ -765,7 +833,7 @@ public static class AwSidebarStyles
             display: flex;
             flex-direction: column;
             align-items: center;
-            width: 42px;
+            width: 44px;
             min-height: 28px;
             padding: 1px 0;
             border-radius: 11px;
@@ -1098,22 +1166,23 @@ public static class AwSidebarStyles
             flex-direction: row;
             align-items: center;
             gap: 5px;
-            margin: var(--octopus-panel-group-margin, 5px 10px -2px 11px);
+            margin: 4px 10px 2px 11px;
             min-width: 0;
             flex-shrink: 0;
         }
 
         .octopus-panel-group-name {
-            font-size: var(--arc-type-xs, 11px);
+            font-size: 11px;
             font-weight: 500;
-            color: var(--arc-text-secondary);
+            line-height: 1.3;
+            color: var(--arc-text-muted);
             white-space: nowrap;
             overflow: hidden;
             text-overflow: ellipsis;
         }
 
         .octopus-panel-name-host {
-            margin: var(--octopus-panel-name-margin, 5px 6px 1px 6px);
+            margin: 0 6px 1px 6px;
             flex-shrink: 0;
         }
 
@@ -1138,8 +1207,10 @@ public static class AwSidebarStyles
         }
 
         .octopus-panel-project-name {
-            font-size: var(--arc-type-base, 13px);
-            font-weight: 600;
+            font-size: 15px;
+            font-weight: 700;
+            line-height: 1.25;
+            letter-spacing: -0.01em;
             color: var(--arc-foreground);
             flex: 1;
             min-width: 0;
@@ -1185,8 +1256,8 @@ public static class AwSidebarStyles
             outline: none;
             background-color: transparent;
             color: var(--arc-foreground);
-            font-size: var(--arc-type-base, 13px);
-            font-weight: 600;
+            font-size: 15px;
+            font-weight: 700;
         }
 
         .octopus-inline-action-btn {
@@ -1222,14 +1293,15 @@ public static class AwSidebarStyles
             display: flex;
             flex-direction: column;
             gap: 4px;
-            margin: var(--octopus-panel-path-margin, 1px 10px 5px 11px);
+            margin: 1px 10px 5px 11px;
             min-width: 0;
             flex-shrink: 0;
         }
 
         .octopus-panel-project-path {
-            font-size: var(--arc-type-xs, 11px);
+            font-size: 11px;
             font-family: var(--arc-font-mono);
+            line-height: 1.35;
             color: var(--arc-text-muted);
             white-space: nowrap;
             overflow: hidden;
@@ -1253,7 +1325,7 @@ public static class AwSidebarStyles
             border-radius: var(--octopus-theme-row-corner-radius, 6px);
             background-color: transparent;
             color: var(--arc-foreground);
-            font-size: var(--arc-type-xs, 11px);
+            font-size: 12px;
             font-weight: 500;
             cursor: pointer;
             transition: background-color 120ms ease;
@@ -1270,6 +1342,11 @@ public static class AwSidebarStyles
 
         .octopus-panel-search-field {
             width: 100%;
+            height: 28px;
+            min-height: 28px;
+            border-radius: 7px;
+            border: 1px solid var(--arc-border);
+            box-sizing: border-box;
         }
 
         /* 3-Segment Status Filter Pill Bar (neutral surface active pill matching Avalonia) */
@@ -1323,10 +1400,59 @@ public static class AwSidebarStyles
         }
 
         .octopus-panel-list-inner {
+            position: relative;
             display: flex;
             flex-direction: column;
             gap: 1px;
             margin: var(--octopus-panel-list-margin, 0 4px 6px 4px);
+            outline: none;
+        }
+
+        .octopus-panel-list-inner:focus,
+        .octopus-panel-list-inner:focus-visible {
+            outline: none;
+        }
+
+        .octopus-panel-list-inner.dragging {
+            cursor: grabbing;
+            user-select: none;
+        }
+
+        .octopus-session-drag-slot {
+            position: relative;
+            display: flex;
+            flex-direction: column;
+            transition: opacity 120ms ease, transform 120ms ease;
+        }
+
+        .octopus-session-drag-slot.dragging {
+            opacity: 0.55;
+            transform: scale(0.985);
+            cursor: grabbing;
+        }
+
+        .octopus-session-drop-line {
+            position: absolute;
+            left: 4px;
+            right: 4px;
+            height: 2px;
+            border-radius: 1px;
+            background-color: var(--arc-accent-strong, var(--arc-accent));
+            pointer-events: none;
+            z-index: 15;
+        }
+
+        .octopus-session-drop-line.before {
+            top: -1px;
+        }
+
+        .octopus-session-drop-line.after {
+            bottom: -1px;
+        }
+
+        .octopus-session-drop-line.overlay {
+            left: 6px;
+            right: 6px;
         }
 
         .octopus-panel-section-header {
@@ -1341,7 +1467,7 @@ public static class AwSidebarStyles
         }
 
         .octopus-panel-section-title {
-            font-size: var(--arc-type-xs, 11px);
+            font-size: 11.5px;
             font-weight: 500;
             color: var(--arc-text-secondary);
             white-space: nowrap;
@@ -1439,8 +1565,9 @@ public static class AwSidebarStyles
 
         .octopus-session-row-compact {
             position: relative;
-            min-height: var(--octopus-item-row-height, 24px);
-            padding: 2px 6px;
+            min-height: 27px;
+            height: 27px;
+            padding: 0 6px;
             gap: 2px;
             border-radius: var(--octopus-theme-row-corner-radius, 6px);
             justify-content: center;
@@ -1448,7 +1575,17 @@ public static class AwSidebarStyles
             transition: background-color 120ms ease, color 120ms ease;
         }
 
+        .octopus-session-row-compact:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+        }
+
+        .octopus-session-row-compact.selected {
+            background-color: var(--octopus-list-active-bg, var(--octopus-theme-list-active-background, var(--arc-border)));
+            color: var(--octopus-theme-list-active-foreground, var(--arc-foreground));
+        }
+
         .octopus-session-row-compact.twoline {
+            height: auto;
             min-height: 38px;
             padding: 4px 6px;
         }

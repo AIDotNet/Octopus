@@ -1,10 +1,14 @@
+using AwA.Arc;
+using AwA.Arc.Dock;
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
 using Octopus.App.Explorer;
 using Octopus.App.Settings;
 using Octopus.App.Sidebar;
+using Octopus.App.Workspace;
 using Octopus.Core.Projects;
 using Octopus.Git;
 using Xunit;
@@ -262,6 +266,603 @@ public sealed class AgentGuiParityTests
             session.PumpFrames(2);
             Assert.Equal(section, settingsView.ActiveSectionKey);
         }
+    }
+
+    [Fact]
+    public void EnginePicker_renders_frameless_search_conditional_toggles_inline_effort_and_keyboard_highlight()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var pickerState = new AwEnginePickerState
+        {
+            SelectedEngineId = "antigravity",
+            SelectedModelId = "gemini-4-neon-high",
+        };
+        pickerState.Engines.Add(new AwEngineTabItem("claude", "Claude Code", "claude"));
+        pickerState.Engines.Add(new AwEngineTabItem("antigravity", "Antigravity CLI", "antigravity", IsRunning: true));
+        pickerState.Models.Add(new AwEngineModelItem("gemini-4-neon-high", "antigravity", "Gemini 4 Neon (High)", IsSelected: true));
+        pickerState.Models.Add(new AwEngineModelItem("gemini-4-argon-high", "antigravity", "Gemini 4 Argon (High)"));
+
+        AwEngineModelItem? picked = null;
+        var view = new AwEnginePickerView
+        {
+            State = pickerState,
+            PermissionStops =
+            [
+                new("default", "询问 (默认)", "修改前先询问"),
+                new("bypassPermissions", "完全访问", "跳过权限确认", IsDanger: true),
+            ],
+            SelectedPermissionId = "default",
+            OnModelSelected = m => picked = m,
+        };
+
+        using var mounted = session.MountNode(view, new Size(440, 560));
+        var root = mounted.Root.RootElement;
+
+        // 1. Frameless raw <input> search bar (not a bordered ArcInput)
+        var searchInput = FindByAttr(root, "data-slot", "engine-picker-search-input");
+        Assert.NotNull(searchInput);
+        Assert.IsType<InputElement>(searchInput);
+
+        // 2. Conditional toggles: hidden by default when SupportsFastMode / SupportsThinkingToggle are false
+        Assert.False(pickerState.SupportsFastMode);
+        Assert.False(pickerState.SupportsThinkingToggle);
+        Assert.Null(FindByAttr(root, "data-slot", "engine-picker-fast-toggle"));
+        Assert.Null(FindByAttr(root, "data-slot", "engine-picker-thinking-toggle"));
+
+        // Enabling engine support reveals both toggle pills
+        pickerState.SupportsFastMode = true;
+        pickerState.SupportsThinkingToggle = true;
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(root, "data-slot", "engine-picker-fast-toggle"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "engine-picker-thinking-toggle"));
+
+        // 3. Inline 4-bar effort indicator + pin star + checkmark present on rows
+        Assert.Equal(2, FindAllByAttr(root, "data-slot", "engine-picker-inline-effort").Count);
+        Assert.Equal(2, FindAllByAttr(root, "data-slot", "engine-picker-model-star").Count);
+        Assert.Single(FindAllByAttr(root, "data-slot", "engine-picker-model-check"));
+
+        // 4. Keyboard Up/Down navigation highlight & Enter commit
+        Assert.True(view.MoveHighlight(1));
+        Assert.True(view.MoveHighlight(1));
+        session.PumpFrames(2);
+        var rows = FindAllByAttr(root, "data-slot", "engine-picker-model-row");
+        Assert.Equal("false", rows[0].GetAttribute("data-kb-focused"));
+        Assert.Equal("true", rows[1].GetAttribute("data-kb-focused"));
+
+        Assert.True(view.CommitHighlighted());
+        Assert.NotNull(picked);
+        Assert.Equal("gemini-4-argon-high", picked!.Id);
+
+        // 5. Permission trigger reflects safe/danger tint
+        var permTrigger = FindByAttr(root, "data-slot", "engine-picker-permission-trigger");
+        Assert.NotNull(permTrigger);
+        Assert.Equal("false", permTrigger!.GetAttribute("data-danger"));
+    }
+
+    [Fact]
+    public void Composer_hides_empty_mode_pill_and_renders_split_capsule_account_badge_and_permission()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwComposerState
+        {
+            AgentId = "antigravity",
+            AgentName = "Antigravity CLI",
+            SelectedModelLabel = "Gemini 4 Neon (High)",
+            AccountBadgeLabel = "hejiale",
+            SelectedPermissionId = "bypassPermissions",
+        };
+
+        var view = new AwAgentComposerView { State = state };
+        using var mounted = session.MountNode(view, new Size(920, 240));
+        var root = mounted.Root.RootElement;
+
+        // Mode pill stays hidden when Modes.Count <= 1 and no custom agents exist
+        Assert.False(state.ShowAgentPicker);
+        Assert.Null(FindByAttr(root, "data-slot", "composer-mode-trigger"));
+
+        // Adding a single mode still hides the pill
+        state.ModeChoices.Add(new AwChoiceItem("default", "Default", IsSelected: true));
+        session.PumpFrames(2);
+        Assert.False(state.ShowAgentPicker);
+        Assert.Null(FindByAttr(root, "data-slot", "composer-mode-trigger"));
+
+        // Adding a second mode reveals the mode pill
+        state.ModeChoices.Add(new AwChoiceItem("plan", "Plan"));
+        session.PumpFrames(2);
+        Assert.True(state.ShowAgentPicker);
+        Assert.NotNull(FindByAttr(root, "data-slot", "composer-mode-trigger"));
+
+        // Split capsule renders account badge + danger permission icon + effort pill
+        Assert.NotNull(FindByAttr(root, "data-slot", "composer-engine-capsule"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "composer-account-badge"));
+        var permIcon = FindByAttr(root, "data-slot", "composer-capsule-permission");
+        Assert.NotNull(permIcon);
+        Assert.Equal("true", permIcon!.GetAttribute("data-danger"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "composer-effort-trigger"));
+    }
+
+    [Fact]
+    public void SteppedPillSlider_and_PermissionSegmentedPanel_track_spring_fraction_labels_and_cleanup()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var chosenEffort = -1;
+        var slider = new AwSteppedPillSlider
+        {
+            Labels = ["Low", "Medium", "High", "Extra"],
+            SelectedIndex = 0,
+            EnableMaxAfterburner = true,
+            SelectedIndexChanged = i => chosenEffort = i,
+        };
+
+        using (var mountedSlider = session.MountNode(slider, new Size(340, 80)))
+        {
+            var root = mountedSlider.Root.RootElement;
+            Assert.Equal(4, FindAllByAttr(root, "data-slot", "stepped-slider-label").Count);
+            Assert.Equal("false", FindByAttr(root, "data-slot", "stepped-slider-track")?.GetAttribute("data-afterburner"));
+
+            slider.SelectStep(3);
+            Assert.Equal(3, chosenEffort);
+            Assert.True(slider.IsAtMaxStep);
+            Assert.True(slider.IsAfterburnerTimerRunning);
+
+            // Allow wall-clock UIClock spring + afterburner ticks to queue onto the headless dispatcher on the UI thread
+            Thread.Sleep(60);
+            session.PumpFrames(4);
+            Assert.True(slider.DisplayFraction > 0.0);
+            Assert.Equal("true", FindByAttr(root, "data-slot", "stepped-slider-track")?.GetAttribute("data-afterburner"));
+
+            // Switching to Reduced motion immediately stops the afterburner timer while keeping Max state
+            ArcThemeManager.Apply(b => b.Motion(ArcMotionLevel.Reduced));
+            session.PumpFrames(2);
+            Assert.False(slider.IsAfterburnerTimerRunning);
+        }
+
+        // Restore Full motion and verify unmount cleanup
+        ArcThemeManager.Apply(b => b.Motion(ArcMotionLevel.Full));
+        Assert.False(slider.IsAfterburnerTimerRunning);
+
+        var chosenPerm = string.Empty;
+        var permPanel = new AwPermissionSegmentedPanel
+        {
+            Stops =
+            [
+                new("default", "Default", "Ask before edits"),
+                new("acceptEdits", "Accept Edits", "Approve file edits automatically"),
+                new("bypassPermissions", "Full Access", "Skip all prompts", IsDanger: true),
+            ],
+            SelectedId = "default",
+            SelectedIdChanged = id => chosenPerm = id,
+        };
+
+        using var mountedPerm = session.MountNode(permPanel, new Size(300, 120));
+        var permRoot = mountedPerm.Root.RootElement;
+        Assert.NotNull(FindByAttr(permRoot, "data-slot", "permission-thumb"));
+        Assert.Equal(3, FindAllByAttr(permRoot, "data-slot", "permission-stop").Count);
+
+        permPanel.SelectStop("bypassPermissions");
+        Thread.Sleep(60);
+        session.PumpFrames(4);
+        Assert.Equal("bypassPermissions", chosenPerm);
+        Assert.Equal("bypassPermissions", FindByAttr(permRoot, "data-slot", "permission-segmented-panel")?.GetAttribute("data-selected"));
+        Assert.True(permPanel.DisplayFraction > 0.0);
+    }
+
+    [Fact]
+    public void ConversationHeader_renders_edited_files_context_meter_mcp_badge_and_utility_actions()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude Code",
+            WorkingDirectory = "/workspace/Octopus",
+            StatusText = "就绪",
+            EditedFileCount = 3,
+            AddedLines = 42,
+            RemovedLines = 11,
+            ContextUsageLabel = "102.6k / 1M",
+            ContextUsagePercent = 10.3,
+            McpServerCount = 4,
+            HasMcpIssues = false,
+        };
+
+        var header = new AwAgentConversationHeaderView
+        {
+            State = state,
+            OnOpenMcp = static () => { },
+            OnOpenHistory = static () => { },
+            OnExportConversation = static () => { },
+            OnCopyConversation = static () => { },
+            OnNewSession = static () => { },
+            OnContinueInTerminal = static () => { },
+        };
+
+        using var mounted = session.MountNode(header, new Size(1024, 48));
+        var root = mounted.Root.RootElement;
+
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-header-impacted-files"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-header-added-lines"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-header-removed-lines"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-header-context-meter"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-header-context-label"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-header-mcp"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-header-mcp-count"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-header-history"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-header-export"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-header-copy"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-header-terminal"));
+    }
+
+    [Fact]
+    public void Timeline_uses_variable_height_rows_without_clipping_multiline_markdown()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude Code",
+        };
+        state.Messages.Add(new AwTimelineMessageItem
+        {
+            Id = "msg-user-1",
+            Kind = AwTimelineItemKind.User,
+            Text = "Line 1\nLine 2\nLine 3",
+        });
+        state.Messages.Add(new AwTimelineMessageItem
+        {
+            Id = "msg-assistant-1",
+            Kind = AwTimelineItemKind.Assistant,
+            AgentId = "claude",
+            AuthorName = "Claude Code",
+            MarkdownText = "Paragraph one with detailed explanation.\n\nParagraph two with more content.\n\n- Bullet A\n- Bullet B\n- Bullet C\n- Bullet D",
+        });
+
+        var timeline = new AwAgentTimelineView
+        {
+            State = state,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+        };
+
+        using var mounted = session.MountNode(timeline, new Size(880, 620));
+        session.PumpFrames(3);
+
+        var rows = FindAllByAttr(mounted.Root.RootElement, "data-slot", "timeline-item");
+        Assert.Equal(2, rows.Count);
+
+        // Regression guard: ItemsRepeater must run in variable-height mode (ItemHeight = null),
+        // never clipping multi-line assistant messages to the 32px default fixed row height.
+        var assistantRow = rows[1];
+        var assistantHeight = assistantRow.GetBoundingRect().Height;
+        Assert.True(assistantHeight > 80, $"Expected multi-line assistant row height > 80px, got {assistantHeight}px.");
+        var slotParent = assistantRow.Parent;
+        Assert.NotNull(slotParent);
+        var slotHeight = slotParent!.GetBoundingRect().Height;
+        Assert.True(slotHeight > 80, $"Expected repeater row container height > 80px (not 32px), got {slotHeight}px.");
+    }
+
+    [Fact]
+    public void Attachments_render_plain_chip_without_file_and_thumbnail_with_lightbox_for_real_png()
+    {
+        using var session = AwTestApp.Fresh();
+
+        // Valid minimal 1x1 transparent PNG
+        var pngBytes = Convert.FromBase64String(
+            "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==");
+        var realPngPath = Path.Combine(session.Paths.Root, "preview-test.png");
+        File.WriteAllBytes(realPngPath, pngBytes);
+
+        var emptyPathChip = new AwAttachmentChip("img-empty", "图1", FullPath: "", IsImage: true);
+        var missingPathChip = new AwAttachmentChip("img-missing", "missing.png", FullPath: Path.Combine(session.Paths.Root, "missing.png"), IsImage: true);
+        var docChip = new AwAttachmentChip("doc-1", "notes.md", FullPath: "", IsImage: false);
+        var realPngChip = new AwAttachmentChip("img-real", "preview-test.png", FullPath: realPngPath, IsImage: true);
+
+        Assert.False(emptyPathChip.HasThumbnail);
+        Assert.False(missingPathChip.HasThumbnail);
+        Assert.False(docChip.HasThumbnail);
+        Assert.True(realPngChip.HasThumbnail);
+
+        var tabState = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude Code",
+        };
+        var userMsg = new AwTimelineMessageItem
+        {
+            Id = "u-att",
+            Kind = AwTimelineItemKind.User,
+            Text = "Check attached screenshots",
+        };
+        userMsg.Attachments.Add(emptyPathChip);
+        userMsg.Attachments.Add(missingPathChip);
+        userMsg.Attachments.Add(docChip);
+        userMsg.Attachments.Add(realPngChip);
+        tabState.Messages.Add(userMsg);
+
+        var tabView = new AwAgentGuiTabView
+        {
+            State = tabState,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+        };
+
+        using var mounted = session.MountNode(tabView, new Size(920, 640));
+        session.PumpFrames(2);
+        var root = mounted.Root.RootElement;
+
+        // Only the real PNG on disk renders a 60x60 thumbnail card with an <Image>; missing/empty paths render compact plain chips.
+        var thumbCards = FindAllByAttr(root, "data-slot", "attachment-thumbnail-card");
+        Assert.Single(thumbCards);
+        Assert.Equal("img-real", thumbCards[0].GetAttribute("data-attachment-id"));
+        Assert.NotNull(FindFirstElementOfType<ImageElement>(thumbCards[0]));
+
+        var plainChips = FindAllByAttr(root, "data-slot", "attachment-plain-chip");
+        Assert.Equal(3, plainChips.Count);
+        Assert.Contains(plainChips, static c => c.GetAttribute("data-attachment-id") == "img-empty");
+        Assert.Contains(plainChips, static c => c.GetAttribute("data-attachment-id") == "img-missing");
+        Assert.Contains(plainChips, static c => c.GetAttribute("data-attachment-id") == "doc-1");
+
+        // Clicking the decoded thumbnail opens the full-size image lightbox; clicking close dismisses it.
+        Assert.Null(FindByAttr(root, "data-slot", "image-lightbox"));
+        ClickElement(mounted, thumbCards[0]);
+        session.PumpFrames(2);
+
+        var lightbox = FindByAttr(root, "data-slot", "image-lightbox");
+        Assert.NotNull(lightbox);
+        Assert.NotNull(FindFirstElementOfType<ImageElement>(lightbox!));
+
+        var closeBtn = FindByAttr(root, "data-slot", "image-lightbox-close");
+        Assert.NotNull(closeBtn);
+        ClickElement(mounted, closeBtn!);
+        session.PumpFrames(2);
+        Assert.Null(FindByAttr(root, "data-slot", "image-lightbox"));
+    }
+
+    [Fact]
+    public void Timeline_work_group_tool_step_approval_and_trays_use_AwSmoothCollapse()
+    {
+        using var session = AwTestApp.Fresh();
+        ArcThemeManager.Apply(b => b.Motion(ArcMotionLevel.Reduced));
+        try
+        {
+            var tabState = new AwAgentGuiTabState
+            {
+                AgentId = "claude",
+                AgentName = "Claude Code",
+            };
+
+            var toolStep = new AwToolCallStep
+            {
+                Id = "tc-smooth",
+                Title = "Bash",
+                Target = "dotnet test",
+                Status = "done",
+                CommandPreview = "dotnet test tests/Octopus.App.Tests",
+                TerminalOutput = "Passed: 42\nFailed: 0",
+                ExitCode = 0,
+                DiffFilePath = "src/Program.cs",
+            };
+            toolStep.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Remove, "- old();"));
+            toolStep.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Add, "+ next();"));
+
+            var assistant = new AwTimelineMessageItem
+            {
+                Id = "a-smooth",
+                Kind = AwTimelineItemKind.Assistant,
+                AgentId = "claude",
+                AuthorName = "Claude Code",
+                ThinkingText = "Analyzing test output before applying patch.",
+                MarkdownText = "Finished verifying changes.",
+            };
+            assistant.ToolCalls.Add(toolStep);
+            tabState.Messages.Add(assistant);
+
+            var approvalState = new AwApprovalCardState
+            {
+                Id = "perm-smooth",
+                Kind = AwApprovalKind.ToolPermission,
+                Title = "Allow shell execution",
+                ToolName = "bash",
+                ToolArguments = "git status",
+            };
+            tabState.Messages.Add(new AwTimelineMessageItem
+            {
+                Id = "ap-smooth",
+                Kind = AwTimelineItemKind.Approval,
+                Approval = approvalState,
+            });
+
+            tabState.ActivityTray.ApplyAsyncTask(new AcpAsyncTaskEvent("bg-1", "Build", "Building project", "running", null));
+            tabState.QueuedPrompts.QueuedPrompts.Add(new AwQueuedPromptItem("q-1", "Follow-up prompt", "Follow-up prompt"));
+
+            var tabView = new AwAgentGuiTabView
+            {
+                State = tabState,
+                MarkdownServices = AwMarkdownServicesFactory.Shared,
+            };
+
+            using var mounted = session.MountNode(tabView, new Size(960, 720));
+            session.PumpFrames(2);
+            var root = mounted.Root.RootElement;
+
+            // 1. Work group starts collapsed via AwSmoothCollapse (lazy-unmounted)
+            var workCollapse = FindByAttr(root, "data-slot", "work-group-collapse");
+            Assert.NotNull(workCollapse);
+            Assert.Equal("false", workCollapse!.GetAttribute("data-expanded"));
+            Assert.Equal("0", workCollapse.GetAttribute("data-collapse-progress"));
+            Assert.Null(FindByAttr(root, "data-slot", "timeline-tool-calls"));
+
+            // Expand work group -> mounts rail with collapsed thinking & tool step AwSmoothCollapse wrappers
+            assistant.IsWorkGroupExpanded = true;
+            session.PumpFrames(2);
+            workCollapse = FindByAttr(root, "data-slot", "work-group-collapse");
+            Assert.Equal("true", workCollapse?.GetAttribute("data-expanded"));
+            Assert.Equal("1", workCollapse?.GetAttribute("data-collapse-progress"));
+            Assert.NotNull(FindByAttr(root, "data-slot", "timeline-tool-calls"));
+
+            var toolCollapse = FindByAttr(root, "data-slot", "tool-detail-collapse");
+            Assert.NotNull(toolCollapse);
+            Assert.Equal("false", toolCollapse!.GetAttribute("data-expanded"));
+            Assert.Null(FindByAttr(root, "data-slot", "timeline-tool-details"));
+
+            // Expand tool step -> mounts pure-text detail rail
+            var toolHeader = FindByAttr(root, "data-slot", "timeline-tool-step-header");
+            Assert.NotNull(toolHeader);
+            ClickElement(mounted, toolHeader!);
+            session.PumpFrames(2);
+            toolCollapse = FindByAttr(root, "data-slot", "tool-detail-collapse");
+            Assert.Equal("true", toolCollapse?.GetAttribute("data-expanded"));
+            Assert.Equal("1", toolCollapse?.GetAttribute("data-collapse-progress"));
+            Assert.NotNull(FindByAttr(root, "data-slot", "timeline-tool-details"));
+            Assert.NotNull(FindByAttr(root, "data-slot", "timeline-tool-diff"));
+            Assert.NotNull(FindByAttr(root, "data-slot", "timeline-tool-stdout"));
+
+            // 2. Approval strip body collapses smoothly when resolved
+            var approvalCollapse = FindByAttr(root, "data-slot", "approval-body-collapse");
+            Assert.NotNull(approvalCollapse);
+            Assert.Equal("true", approvalCollapse!.GetAttribute("data-expanded"));
+            approvalState.IsResolved = true;
+            session.PumpFrames(2);
+            approvalCollapse = FindByAttr(root, "data-slot", "approval-body-collapse");
+            Assert.Equal("false", approvalCollapse?.GetAttribute("data-expanded"));
+
+            // 3. ActivityTray & QueuedPromptsTray use AwSmoothCollapse
+            var activityCollapse = FindByAttr(root, "data-slot", "activity-tray-collapse");
+            Assert.NotNull(activityCollapse);
+            Assert.Equal("false", activityCollapse!.GetAttribute("data-expanded"));
+            Assert.Null(FindByAttr(root, "data-slot", "activity-tray-body"));
+
+            tabState.ActivityTray.IsExpanded = true;
+            session.PumpFrames(2);
+            activityCollapse = FindByAttr(root, "data-slot", "activity-tray-collapse");
+            Assert.Equal("true", activityCollapse?.GetAttribute("data-expanded"));
+            Assert.NotNull(FindByAttr(root, "data-slot", "activity-tray-body"));
+
+            var queueCollapse = FindByAttr(root, "data-slot", "queue-tray-collapse");
+            Assert.NotNull(queueCollapse);
+            Assert.Equal("true", queueCollapse!.GetAttribute("data-expanded"));
+            Assert.NotNull(FindByAttr(root, "data-slot", "queue-items-list"));
+
+            tabState.QueuedPrompts.IsQueueExpanded = false;
+            session.PumpFrames(2);
+            queueCollapse = FindByAttr(root, "data-slot", "queue-tray-collapse");
+            Assert.Equal("false", queueCollapse?.GetAttribute("data-expanded"));
+            Assert.Null(FindByAttr(root, "data-slot", "queue-items-list"));
+
+            tabState.QueuedPrompts.IsQueueExpanded = true;
+            session.PumpFrames(2);
+            queueCollapse = FindByAttr(root, "data-slot", "queue-tray-collapse");
+            Assert.Equal("true", queueCollapse?.GetAttribute("data-expanded"));
+            Assert.NotNull(FindByAttr(root, "data-slot", "queue-items-list"));
+        }
+        finally
+        {
+            ArcThemeManager.Apply(b => b.Motion(ArcMotionLevel.Full));
+        }
+    }
+
+    [Fact]
+    public void DockLayoutView_switches_between_two_AgentGui_tabs_and_updates_when_messages_hydrate()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var stateA = new AwAgentGuiTabState
+        {
+            AgentId = "agy",
+            AgentName = "Antigravity CLI",
+        };
+        var stateB = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude Code",
+        };
+        stateB.Messages.Add(new AwTimelineMessageItem
+        {
+            Id = "msg-b-1",
+            Kind = AwTimelineItemKind.User,
+            Text = "Saved history prompt",
+        });
+
+        var paneA = new DockPane("pane-a", "Empty Tab", new AwAgentGuiTabView { State = stateA });
+        var paneB = new DockPane("pane-b", "History Tab", new AwAgentGuiTabView { State = stateB });
+        var group = new DockGroup(DockGroupKind.Document, paneA, paneB);
+        var workspace = new DockWorkspace { Root = new DockDocumentArea(group) };
+        workspace.ActivatePane(paneA);
+
+        var dockView = new AwDockLayoutView { Workspace = workspace };
+        using var mounted = session.MountNode(dockView, new Size(920, 640));
+
+        // Initially on paneA (empty state)
+        Assert.NotNull(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-conversation-empty"));
+        Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-timeline-view"));
+
+        // Switch to paneB (same component type AwAgentGuiTabView) — must render timeline, not stay stuck on empty view.
+        workspace.ActivatePane(paneB);
+        session.PumpFrames(2);
+        Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-conversation-empty"));
+        Assert.NotNull(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-timeline-view"));
+
+        // Switch back to paneA, then asynchronously hydrate messages into stateA — must flip to timeline view.
+        workspace.ActivatePane(paneA);
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-conversation-empty"));
+
+        stateA.Messages.Add(new AwTimelineMessageItem
+        {
+            Id = "msg-a-hydrated",
+            Kind = AwTimelineItemKind.User,
+            Text = "Hydrated async turn",
+        });
+        session.PumpFrames(2);
+        Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-conversation-empty"));
+        Assert.NotNull(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-timeline-view"));
+    }
+
+    private static T? FindFirstElementOfType<T>(Element root) where T : Element
+    {
+        if (root is T match)
+        {
+            return match;
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindFirstElementOfType<T>(child) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static void ClickElement(AwMountedNodeHandle handle, Element element)
+    {
+        var rect = element.GetBoundingRect();
+        var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
+        var down = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 1,
+            center,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(10));
+        var up = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 1,
+            center,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(20));
+        handle.Window.SendPointer(in down);
+        handle.Window.SendPointer(in up);
     }
 
     private static Element? FindByAttr(Element root, string name, string value)

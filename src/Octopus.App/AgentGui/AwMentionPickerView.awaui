@@ -40,6 +40,7 @@
                 <ItemsRepeater ItemsSource="@CurrentRows"
                                ItemKey="@ResolveRowKey"
                                ItemTemplate="@RenderRow"
+                               ItemHeight="@((double?)null)"
                                EstimatedItemHeight="34"
                                Overscan="6"
                                RowGap="2"

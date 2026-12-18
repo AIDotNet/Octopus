@@ -41,15 +41,20 @@
                         </text>
                     </ArcButton>
                 </div>
-                <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleToggleExpandedButton">
-                    <Icon Document="@(State.IsQueueExpanded ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="12px" />
-                </ArcButton>
+                <div data-slot="queue-tray-toggle">
+                    <span class="aw-header-icon-btn icon-only" @onclick="HandleToggleExpanded">
+                        <span class="@(State.IsQueueExpanded ? "aw-disclosure-chevron expanded" : "aw-disclosure-chevron")">
+                            <Icon Document="@ArcIcons.ChevronDown" Size="12px" />
+                        </span>
+                    </span>
+                </div>
             </div>
         </div>
 
-        @if (State.IsQueueExpanded)
-        {
-            <div style="border-top: 1px solid var(--arc-border-subtle); padding: 4px 5px;" data-slot="queue-items-list">
+        <AwCollapsibleSection IsExpanded="@State.IsQueueExpanded"
+                              LazyMount="true"
+                              DataSlot="queue-tray-collapse">
+            <div class="aw-queue-items-list" data-slot="queue-items-list">
                 <ScrollArea MaxHeight="@("168px")">
                     <div style="display: flex; flex-direction: column; gap: 2px;">
                         @for (var i = 0; i < State.QueuedPrompts.Count; i++)
@@ -76,15 +81,12 @@
                                     <Badge Variant="BadgeVariant.Secondary">@item.AttachmentCount</Badge>
                                 }
 
-                                <div style="display: flex; flex-direction: row; align-items: center; gap: 2px;">
-                                    <ArcButton Variant="ButtonVariant.Ghost"
-                                               Size="ControlSize.Small"
-                                               OnClick="@(_ => OnSendNow?.Invoke(item))">
+                                <div class="aw-queue-actions">
+                                    <span class="aw-queue-send-now-chip"
+                                          @onclick="@(_ => OnSendNow?.Invoke(item))">
                                         <Icon Document="@ArcIcons.Zap" Size="11px" />
-                                        <text style="margin-left: 3px; font-size: 10.5px;">
-                                            @AppLangResources.Get(AppLangResourceKind.AgentGuiSendNow)
-                                        </text>
-                                    </ArcButton>
+                                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiSendNow)</text>
+                                    </span>
                                     @if (canMoveUp)
                                     {
                                         <ArcButton Variant="ButtonVariant.Ghost"
@@ -117,7 +119,7 @@
                     </div>
                 </ScrollArea>
             </div>
-        }
+        </AwCollapsibleSection>
     </div>
 }
 
@@ -134,19 +136,59 @@
 
     public Action<string>? OnRemoveItem { get; set; }
 
+    private AwQueuedPromptsState? _subscribedState;
+
     private string TrayClass => State.IsQueuePaused ? "aw-queue-tray paused" : "aw-queue-tray";
 
     protected override void OnMount()
     {
         AwAgentGuiStyles.EnsureRegistered();
-        State.PropertyChanged += HandleStateChanged;
-        State.QueuedPrompts.CollectionChanged += HandleCollectionChanged;
+        SyncStateSubscription();
     }
 
     protected override void OnUnmount()
     {
-        State.PropertyChanged -= HandleStateChanged;
-        State.QueuedPrompts.CollectionChanged -= HandleCollectionChanged;
+        UnsubscribeState();
+    }
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwAgentQueuedPromptsTrayView)other;
+        State = next.State;
+        OnResume = next.OnResume;
+        OnClear = next.OnClear;
+        OnSendNow = next.OnSendNow;
+        OnEditItem = next.OnEditItem;
+        OnRemoveItem = next.OnRemoveItem;
+        if (IsMounted)
+        {
+            SyncStateSubscription();
+        }
+    }
+
+    private void SyncStateSubscription()
+    {
+        if (ReferenceEquals(_subscribedState, State))
+        {
+            return;
+        }
+
+        UnsubscribeState();
+        _subscribedState = State;
+        _subscribedState.PropertyChanged += HandleStateChanged;
+        _subscribedState.QueuedPrompts.CollectionChanged += HandleCollectionChanged;
+    }
+
+    private void UnsubscribeState()
+    {
+        if (_subscribedState is null)
+        {
+            return;
+        }
+
+        _subscribedState.PropertyChanged -= HandleStateChanged;
+        _subscribedState.QueuedPrompts.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState = null;
     }
 
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
@@ -160,12 +202,6 @@
     }
 
     private void HandleToggleExpanded(global::AwAUI.UI.PointerEvent e)
-    {
-        State.IsQueueExpanded = !State.IsQueueExpanded;
-        Invalidate();
-    }
-
-    private void HandleToggleExpandedButton(global::AwAUI.UI.PointerEvent e)
     {
         State.IsQueueExpanded = !State.IsQueueExpanded;
         Invalidate();

@@ -428,7 +428,12 @@ public sealed class AwDockLayoutView : Component
             var resolved = activePane.ResolveContent();
             if (resolved is not null)
             {
-                contentChildren.Add(resolved);
+                contentChildren.Add(new Div
+                {
+                    Key = $"pane-host-{activePane.Id}",
+                    Style = "display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; width: 100%; height: 100%;",
+                    Children = [resolved],
+                });
             }
         }
         else if (EmptyContent is not null)

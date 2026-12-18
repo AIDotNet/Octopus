@@ -1,13 +1,29 @@
 @namespace Octopus.App.AgentLauncher
+@using Octopus.Agents
+@using Octopus.Agents.Accounts
+@using Octopus.Agents.Engine
+@using Octopus.Agents.Providers
+@using Octopus.App.Services
+@using Octopus.Core.Agents
+@using Octopus.Core.Settings
+@using Octopus.Storage
+
+@{
+    EnsureSynced();
+    var filteredModels = GetFilteredModels();
+    var activeProjectId = EffectiveProjectId;
+}
 
 <div class="@(Embedded ? "octopus-agent-launch-embedded" : "octo-settings-card")"
-     style="@(Embedded ? "width: 100%;" : "width: 340px; max-width: 96vw;")"
+     style="@(Embedded ? "width: 100%;" : "width: 348px; max-width: 96vw;")"
      data-slot="agent-launch-panel"
+     data-agent-id="@SelectedAgentId"
+     data-project-id="@activeProjectId"
      data-lang="@LangVersion">
     <div class="octo-row-between">
         <div class="octo-row-inline">
-            <AgentIcon AgentId="@SelectedAgentId" AgentName="@SelectedAgentName" Size="18" />
-            <text style="font-size: var(--arc-type-sm, 12px); font-weight: 600;">@SelectedAgentName</text>
+            <AgentIcon AgentId="@SelectedAgentId" AgentName="@EffectiveAgentName" Size="18" />
+            <text data-slot="launcher-agent-title" style="font-size: var(--arc-type-sm, 12px); font-weight: 600;">@EffectiveAgentName</text>
         </div>
         @if (IsSandboxActive)
         {
@@ -15,95 +31,280 @@
         }
     </div>
 
-    <!-- Unified Backend Source Selector -->
-    <div class="octo-col" style="gap: 3px;">
+    <!-- Unified Backend Source Selector (Accounts + Compatible Managed Providers) -->
+    <div class="octo-col" style="gap: 3px;" data-slot="launcher-backend-section">
         <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.BackendSourceLabel)</text>
         <AwA.Arc.Select Value="@SelectedBackend"
-                        ValueChanged="@(v => SelectedBackend = v)"
-                        Options="@BackendOptions"
+                        ValueChanged="OnBackendChanged"
+                        Options="@_backendOptions"
                         Size="ControlSize.Small" />
     </div>
 
-    <!-- Model Search + Model List -->
-    <div class="octo-col" style="gap: 5px;">
-        <AwA.Arc.SearchField Value="@ModelQuery"
-                             ValueChanged="@(v => ModelQuery = v)"
-                             Placeholder="@AppLangResources.Get(AppLangResourceKind.SearchModels)"
-                             Size="ControlSize.Small" />
-        <div class="octo-settings-group-body" style="max-height: 144px; overflow-y: auto;">
-            @foreach (var model in FilteredModels)
-            {
-                var captured = model;
-                var selected = SelectedModelId == captured.Id;
-                <div @key="@captured.Id"
-                     class="@(selected ? "octo-settings-nav-item active" : "octo-settings-nav-item")"
-                     @onclick="@(() => SelectedModelId = captured.Id)">
-                    <ModelIconView IconKey="@ModelIcons.KeyFor(captured.Id)" Size="14" />
-                    <text style="flex: 1; font-size: var(--arc-type-sm, 12px);">@captured.Label</text>
-                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.Provider</AwA.Arc.Badge>
-                </div>
-            }
+    <!-- Model Search + Real Per-Agent / Per-Provider Model List -->
+    @if (HasModel)
+    {
+        <div class="octo-col" style="gap: 5px;" data-slot="launcher-model-section">
+            <AwA.Arc.SearchField Value="@ModelQuery"
+                                 ValueChanged="OnModelQueryChanged"
+                                 Placeholder="@AppLangResources.Get(AppLangResourceKind.SearchModels)"
+                                 Size="ControlSize.Small" />
+            <div class="octo-settings-group-body" style="max-height: 168px; overflow-y: auto;" data-slot="launcher-model-list">
+                @foreach (var model in filteredModels)
+                {
+                    var captured = model;
+                    var selected = string.Equals(SelectedModelId, captured.Id, StringComparison.OrdinalIgnoreCase);
+                    <div @key="@(captured.IsCustom ? $"custom:{captured.Id}" : $"model:{captured.Id}")"
+                         class="@(selected ? "octo-settings-nav-item active" : "octo-settings-nav-item")"
+                         data-slot="launcher-model-row"
+                         data-model-id="@captured.Id"
+                         data-selected="@(selected ? "true" : "false")"
+                         @onclick="@(() => SelectModelOption(captured))">
+                        <ModelIconView IconKey="@captured.IconKey" Size="14" />
+                        <text style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--arc-type-sm, 12px);">@captured.Label</text>
+                        @if (!string.IsNullOrWhiteSpace(captured.Badge))
+                        {
+                            <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.Badge</AwA.Arc.Badge>
+                        }
+                        else if (!string.IsNullOrWhiteSpace(captured.Note))
+                        {
+                            <text class="octo-settings-row-desc" style="font-size: 10px; max-width: 84px; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@captured.Note</text>
+                        }
+                        @if (selected)
+                        {
+                            <Icon Document="@ArcIcons.Check" Size="13px" />
+                        }
+                    </div>
+                }
+            </div>
         </div>
-    </div>
+    }
 
-    <!-- Effort & Fast Mode -->
-    <div class="octo-row-between">
-        <text class="octo-settings-row-desc">@AwSettingsText.Bi("推理强度", "Reasoning Effort")</text>
-        <AwA.Arc.SegmentedControl Value="@Effort" ValueChanged="@(v => Effort = v)" Options="@EffortOptions" Size="ControlSize.Small" />
-    </div>
+    <!-- Real Effort Selector (only when agent defines effort options) -->
+    @if (HasEffort)
+    {
+        <div class="octo-col" style="gap: 4px;" data-slot="launcher-effort-section">
+            <text class="octo-settings-row-desc" data-slot="launcher-effort-caption">@EffortCaption</text>
+            <div style="display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px;" data-slot="launcher-effort-options">
+                @foreach (var option in _effortOptions)
+                {
+                    var captured = option;
+                    var isActive = string.Equals(SelectedEffort, captured.Id, StringComparison.OrdinalIgnoreCase);
+                    <div @key="@($"effort:{captured.Id}")"
+                         data-slot="launcher-effort-option"
+                         data-effort-id="@captured.Id"
+                         data-selected="@(isActive ? "true" : "false")"
+                         style="@GetEffortChipStyle(isActive)"
+                         @onclick="@(() => SelectEffort(captured.Id))">
+                        <text style="@(isActive ? "font-size: 11px; font-weight: 600; color: var(--arc-accent-strong);" : "font-size: 11px; color: var(--arc-text-secondary);")">@captured.Label</text>
+                    </div>
+                }
+            </div>
+        </div>
+    }
 
-    <div class="octo-row-between">
-        <text style="font-size: var(--arc-type-sm, 12px);">@AppLangResources.Get(AppLangResourceKind.FastMode)</text>
-        <AwA.Arc.Switch Checked="@FastMode" CheckedChanged="@(v => FastMode = v)" />
-    </div>
+    <!-- Fast Mode Toggle (only when agent declares Capabilities.Fast) -->
+    @if (HasFast)
+    {
+        <div class="octo-row-between" data-slot="launcher-fast-section">
+            <text style="font-size: var(--arc-type-sm, 12px);">@AppLangResources.Get(AppLangResourceKind.FastMode)</text>
+            <AwA.Arc.Switch Checked="@FastMode" CheckedChanged="@(v => FastMode = v)" />
+        </div>
+    }
 
     <!-- Initial Prompt -->
-    <AwA.Arc.Textarea Value="@PromptText"
-                      ValueChanged="@(v => PromptText = v)"
-                      Rows="2"
-                      Placeholder="@AppLangResources.Get(AppLangResourceKind.AddPrompt)" />
+    @if (HasPrompt)
+    {
+        <div data-slot="launcher-prompt-section">
+            <AwA.Arc.Textarea Value="@PromptText"
+                              ValueChanged="@(v => PromptText = v)"
+                              Rows="2"
+                              Placeholder="@AppLangResources.Get(AppLangResourceKind.AddPrompt)" />
+        </div>
+    }
+
+    <!-- Permission Mode Selector -->
+    @if (HasPermission)
+    {
+        <div class="octo-row-between" style="gap: 8px;" data-slot="launcher-permission-section">
+            <text class="octo-settings-row-desc" style="flex-shrink: 0;">@AppLangResources.Get(AppLangResourceKind.PermissionPrefix)</text>
+            <div style="flex: 1; min-width: 0; max-width: 210px;" data-slot="launcher-permission-select">
+                <AwA.Arc.Select Value="@SelectedPermission"
+                                ValueChanged="@(v => SelectPermission(v))"
+                                Options="@_permissionOptions"
+                                Size="ControlSize.Small" />
+            </div>
+        </div>
+    }
 
     <!-- Launch Footer -->
-    <div class="octo-row-between" style="padding-top: 2px;">
-        <text class="octo-settings-row-desc">@($"{AppLangResources.Get(AppLangResourceKind.PermissionPrefix)} Ask")</text>
-        <div class="octo-row-inline">
-            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => Launch("terminal"))">
-                @AwSettingsText.Bi("终端", "Terminal")
-            </AwA.Arc.Button>
-            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => Launch("gui"))">
-                <Icon Document="@ArcIcons.Play" Size="12px" />
-                <span>@AwSettingsText.Bi("启动", "Launch")</span>
-            </AwA.Arc.Button>
+    <div class="octo-col" style="gap: 4px; padding-top: 2px;" data-slot="launcher-footer">
+        <div class="octo-row-between" style="justify-content: flex-end; gap: 6px;">
+            @if (SupportsAcp)
+            {
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                data-action="launch-terminal"
+                                OnClick="@(_ => Launch(AgentSurface.Terminal))">
+                    @AppLangResources.Get(AppLangResourceKind.LaunchTerminal)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                Size="ControlSize.Small"
+                                data-action="launch-gui"
+                                OnClick="@(_ => Launch(AgentSurface.Gui))">
+                    <Icon Document="@ArcIcons.Play" Size="12px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.LaunchGui)</span>
+                </AwA.Arc.Button>
+            }
+            else
+            {
+                <text class="octo-settings-row-desc" style="flex: 1; font-size: 11px;">@AppLangResources.Get(AppLangResourceKind.LaunchTerminalOnlyHint)</text>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                Size="ControlSize.Small"
+                                data-action="launch-terminal"
+                                OnClick="@(_ => Launch(AgentSurface.Terminal))">
+                    <Icon Document="@ArcIcons.Play" Size="12px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.LaunchTerminal)</span>
+                </AwA.Arc.Button>
+            }
         </div>
     </div>
 </div>
 
 @code {
-    private sealed record ModelChoice(string Id, string Label, string Provider);
+    private string _selectedAgentId = "claude";
+    private string _selectedAgentName = "";
+    private IAgentCatalog? _agentCatalog;
+    private IAccountStore? _accountStore;
+    private IProviderStore? _providerStore;
+    private ISettingsStore? _settingsStore;
+    private IProjectService? _projectService;
+    private IAgentAccountService? _accountService;
+    private IModelProviderService? _providerService;
+    private IAgentBackendResolver? _backendResolver;
+    private IAgentCommandCompiler? _commandCompiler;
 
-    public string SelectedAgentId { get; set; } = "claude";
-    public string SelectedAgentName { get; set; } = "Claude Code";
+    private bool _mounted;
+    private bool _initialized;
+    private string _syncedAgentId = "";
+    private AgentDefinition? _activeDefinition;
+    private IAccountStore? _subscribedAccountStore;
+    private IProviderStore? _subscribedProviderStore;
+    private ISettingsStore? _subscribedSettingsStore;
+    private IAgentCatalog? _subscribedCatalog;
+
+    private readonly List<AgentAccountRecord> _accounts = [];
+    private readonly List<ModelProviderRecord> _compatibleProviders = [];
+    private readonly List<SelectOption> _backendOptions = [];
+    private readonly List<AwLauncherModelOption> _models = [];
+    private readonly List<string> _customModelIds = [];
+    private readonly List<AwLauncherEffortOption> _effortOptions = [];
+    private readonly List<SelectOption> _permissionOptions = [];
+
+    public string SelectedAgentId
+    {
+        get => _selectedAgentId;
+        set
+        {
+            var normalized = string.IsNullOrWhiteSpace(value) ? "claude" : value.Trim();
+            if (!string.Equals(_selectedAgentId, normalized, StringComparison.Ordinal))
+            {
+                _selectedAgentId = normalized;
+                SyncForSelectedAgent();
+                Invalidate();
+            }
+        }
+    }
+
+    public string SelectedAgentName
+    {
+        get => _selectedAgentName;
+        set
+        {
+            var normalized = value ?? "";
+            if (!string.Equals(_selectedAgentName, normalized, StringComparison.Ordinal))
+            {
+                _selectedAgentName = normalized;
+                Invalidate();
+            }
+        }
+    }
+
     public bool IsSandboxActive { get; set; }
+
     public bool Embedded { get; set; }
+
+    public IAgentCatalog? AgentCatalog
+    {
+        get => _agentCatalog;
+        set => SetDependency(ref _agentCatalog, value);
+    }
+
+    public IAccountStore? AccountStore
+    {
+        get => _accountStore;
+        set => SetDependency(ref _accountStore, value);
+    }
+
+    public IProviderStore? ProviderStore
+    {
+        get => _providerStore;
+        set => SetDependency(ref _providerStore, value);
+    }
+
+    public ISettingsStore? SettingsStore
+    {
+        get => _settingsStore;
+        set => SetDependency(ref _settingsStore, value);
+    }
+
+    public IProjectService? ProjectService
+    {
+        get => _projectService;
+        set => SetDependency(ref _projectService, value);
+    }
+
+    public IAgentAccountService? AccountService
+    {
+        get => _accountService;
+        set => SetDependency(ref _accountService, value);
+    }
+
+    public IModelProviderService? ProviderService
+    {
+        get => _providerService;
+        set => SetDependency(ref _providerService, value);
+    }
+
+    public IAgentBackendResolver? BackendResolver
+    {
+        get => _backendResolver;
+        set => SetDependency(ref _backendResolver, value);
+    }
+
+    public IAgentCommandCompiler? CommandCompiler
+    {
+        get => _commandCompiler;
+        set => SetDependency(ref _commandCompiler, value);
+    }
+
     public Action<string, string, string, string>? OnLaunchRequested { get; set; }
+
+    public Action<AwAgentLaunchSpec>? OnLaunchSpecRequested { get; set; }
 
     [State]
     private int _langVersion;
 
     [State]
-    private string _selectedProjectId = "octopus";
-
-    [State]
-    private string _selectedBackend = "account:default";
+    private string _selectedBackend = "";
 
     [State]
     private string _modelQuery = "";
 
     [State]
-    private string _selectedModelId = "claude-sonnet-4-5";
+    private string _selectedModelId = "";
 
     [State]
-    private string _effort = "high";
+    private string _selectedEffort = "";
 
     [State]
     private bool _fastMode;
@@ -111,45 +312,1000 @@
     [State]
     private string _promptText = "";
 
-    private static readonly IReadOnlyList<SelectOption> BackendOptions =
-    [
-        new("account:default", "Default Subscription Account"),
-        new("provider:anthropic", "Anthropic Managed Provider"),
-        new("provider:openrouter", "OpenRouter Aggregator"),
-    ];
+    [State]
+    private string _selectedPermission = PermissionModes.Default;
 
-    private static readonly IReadOnlyList<ModelChoice> Models =
-    [
-        new("claude-sonnet-4-5", "Claude Sonnet 4.5", "Anthropic"),
-        new("claude-opus-4-5", "Claude Opus 4.5", "Anthropic"),
-        new("gpt-5", "GPT-5", "OpenAI"),
-        new("gemini-2.5-pro", "Gemini 2.5 Pro", "Google"),
-    ];
+    public string EffectiveAgentName
+    {
+        get
+        {
+            EnsureSynced();
+            if (_activeDefinition is { Name.Length: > 0 } def)
+            {
+                return def.Name;
+            }
 
-    private static readonly IReadOnlyList<SegmentedOption> EffortOptions =
-    [
-        new("low", "Low"),
-        new("medium", "Med"),
-        new("high", "High"),
-    ];
+            return !string.IsNullOrWhiteSpace(_selectedAgentName) ? _selectedAgentName : _selectedAgentId;
+        }
+    }
 
-    private IEnumerable<ModelChoice> FilteredModels => Models.Where(m =>
-        string.IsNullOrWhiteSpace(ModelQuery)
-        || m.Label.Contains(ModelQuery, StringComparison.OrdinalIgnoreCase)
-        || m.Provider.Contains(ModelQuery, StringComparison.OrdinalIgnoreCase));
+    public bool HasModel
+    {
+        get
+        {
+            EnsureSynced();
+            return _activeDefinition is null || _activeDefinition.Capabilities.Model is not null;
+        }
+    }
+
+    public bool HasEffort
+    {
+        get
+        {
+            EnsureSynced();
+            return _activeDefinition?.Capabilities.Effort?.Options is { Count: > 0 };
+        }
+    }
+
+    public bool HasFast
+    {
+        get
+        {
+            EnsureSynced();
+            return _activeDefinition?.Capabilities.Fast is not null;
+        }
+    }
+
+    public bool HasPrompt
+    {
+        get
+        {
+            EnsureSynced();
+            return _activeDefinition is null || _activeDefinition.Capabilities.Prompt is not null;
+        }
+    }
+
+    public bool HasPermission
+    {
+        get
+        {
+            EnsureSynced();
+            return _permissionOptions.Count > 0;
+        }
+    }
+
+    public bool SupportsAcp
+    {
+        get
+        {
+            EnsureSynced();
+            return _activeDefinition?.SupportsAcp ?? true;
+        }
+    }
+
+    public string CurrentSelectedBackend
+    {
+        get
+        {
+            EnsureSynced();
+            return SelectedBackend;
+        }
+    }
+
+    public string CurrentSelectedModelId
+    {
+        get
+        {
+            EnsureSynced();
+            return SelectedModelId;
+        }
+    }
+
+    public string CurrentSelectedEffort
+    {
+        get
+        {
+            EnsureSynced();
+            return SelectedEffort;
+        }
+    }
+
+    public string CurrentSelectedPermission
+    {
+        get
+        {
+            EnsureSynced();
+            return SelectedPermission;
+        }
+    }
+
+    public bool CurrentFastMode
+    {
+        get
+        {
+            EnsureSynced();
+            return FastMode;
+        }
+    }
+
+    public string CurrentModelQuery => ModelQuery;
+
+    public IReadOnlyList<SelectOption> CurrentBackendOptions
+    {
+        get
+        {
+            EnsureSynced();
+            return _backendOptions;
+        }
+    }
+
+    public IReadOnlyList<AwLauncherModelOption> CurrentModels
+    {
+        get
+        {
+            EnsureSynced();
+            return _models;
+        }
+    }
+
+    public IReadOnlyList<AwLauncherEffortOption> CurrentEffortOptions
+    {
+        get
+        {
+            EnsureSynced();
+            return _effortOptions;
+        }
+    }
+
+    public IReadOnlyList<SelectOption> CurrentPermissionOptions
+    {
+        get
+        {
+            EnsureSynced();
+            return _permissionOptions;
+        }
+    }
+
+    public void SelectBackend(string backendRef) => OnBackendChanged(backendRef);
+
+    public void SelectModel(string modelId)
+    {
+        EnsureSynced();
+        SelectedModelId = modelId ?? "";
+        RebuildEfforts(preserveSelection: true);
+        Invalidate();
+    }
+
+    public void SelectEffort(string effortId)
+    {
+        EnsureSynced();
+        SelectedEffort = effortId ?? "";
+        Invalidate();
+    }
+
+    public void SelectPermission(string permissionId)
+    {
+        EnsureSynced();
+        SelectedPermission = string.IsNullOrWhiteSpace(permissionId) ? PermissionModes.Default : permissionId;
+        Invalidate();
+    }
+
+    public void SetModelQuery(string query) => OnModelQueryChanged(query);
+
+    public void LaunchSurface(AgentSurface surface) => Launch(surface);
+
+    private IAgentCatalog? EffectiveCatalog => AwSettingsServices.Resolve(_agentCatalog);
+
+    private IAccountStore? EffectiveAccountStore => AwSettingsServices.Resolve(_accountStore);
+
+    private IProviderStore? EffectiveProviderStore => AwSettingsServices.Resolve(_providerStore);
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(_settingsStore);
+
+    private IProjectService? EffectiveProjects => AwSettingsServices.Resolve(_projectService);
+
+    private IAgentAccountService? EffectiveAccountService =>
+        _accountStore is not null ? _accountService : AwSettingsServices.Resolve(_accountService);
+
+    private IModelProviderService? EffectiveProviderService =>
+        _providerStore is not null ? _providerService : AwSettingsServices.Resolve(_providerService);
+
+    private IAgentBackendResolver? EffectiveBackendResolver =>
+        _providerStore is not null || _accountStore is not null ? _backendResolver : AwSettingsServices.Resolve(_backendResolver);
+
+    private IAgentCommandCompiler? EffectiveCommandCompiler => AwSettingsServices.Resolve(_commandCompiler);
+
+    private string EffectiveProjectId => EffectiveProjects?.Current?.Id ?? "default-project";
+
+    private string EffortCaption
+    {
+        get
+        {
+            var raw = _activeDefinition?.Capabilities.Effort?.LabelFor(AppLangResources.CurrentLanguage)
+                ?? _activeDefinition?.Capabilities.Effort?.Label;
+            return raw switch
+            {
+                null or "" or "Effort" => AppLangResources.Get(AppLangResourceKind.EffortLabel),
+                "Reasoning effort" => AppLangResources.Get(AppLangResourceKind.ReasoningEffortLabel),
+                _ => raw,
+            };
+        }
+    }
 
     protected override void OnMount()
     {
+        _mounted = true;
         AwSettingsStyles.EnsureRegistered();
         AppLangResources.LanguageChanged += OnLanguageChanged;
+        SubscribeStores();
+        SyncForSelectedAgent();
     }
 
-    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
-
-    private void OnLanguageChanged(object? sender, string _) => LangVersion++;
-
-    private void Launch(string surface)
+    protected override void OnUnmount()
     {
-        OnLaunchRequested?.Invoke(SelectedProjectId, SelectedAgentId, SelectedModelId, surface);
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        UnsubscribeStores();
     }
+
+    private void SetDependency<T>(ref T? field, T? value) where T : class
+    {
+        if (ReferenceEquals(field, value))
+        {
+            return;
+        }
+
+        field = value;
+        _initialized = false;
+        if (_mounted)
+        {
+            SubscribeStores();
+            SyncForSelectedAgent();
+            Invalidate();
+        }
+    }
+
+    private void SubscribeStores()
+    {
+        UnsubscribeStores();
+
+        _subscribedAccountStore = EffectiveAccountStore;
+        if (_subscribedAccountStore is not null)
+        {
+            _subscribedAccountStore.Changed += OnExternalStoreChanged;
+        }
+
+        _subscribedProviderStore = EffectiveProviderStore;
+        if (_subscribedProviderStore is not null)
+        {
+            _subscribedProviderStore.Changed += OnExternalStoreChanged;
+        }
+
+        _subscribedSettingsStore = EffectiveSettings;
+        if (_subscribedSettingsStore is not null)
+        {
+            _subscribedSettingsStore.Changed += OnExternalStoreChanged;
+        }
+
+        _subscribedCatalog = EffectiveCatalog;
+        if (_subscribedCatalog is not null)
+        {
+            _subscribedCatalog.Changed += OnExternalStoreChanged;
+        }
+    }
+
+    private void UnsubscribeStores()
+    {
+        if (_subscribedAccountStore is not null)
+        {
+            _subscribedAccountStore.Changed -= OnExternalStoreChanged;
+            _subscribedAccountStore = null;
+        }
+
+        if (_subscribedProviderStore is not null)
+        {
+            _subscribedProviderStore.Changed -= OnExternalStoreChanged;
+            _subscribedProviderStore = null;
+        }
+
+        if (_subscribedSettingsStore is not null)
+        {
+            _subscribedSettingsStore.Changed -= OnExternalStoreChanged;
+            _subscribedSettingsStore = null;
+        }
+
+        if (_subscribedCatalog is not null)
+        {
+            _subscribedCatalog.Changed -= OnExternalStoreChanged;
+            _subscribedCatalog = null;
+        }
+    }
+
+    private void OnExternalStoreChanged(object? sender, EventArgs e)
+    {
+        if (!_mounted)
+        {
+            return;
+        }
+
+        SyncForSelectedAgent(preserveUserEdits: true);
+        Invalidate();
+    }
+
+    private void OnLanguageChanged(object? sender, string _)
+    {
+        RebuildBackends(preserveSelection: true);
+        RebuildModels(preserveSelection: true);
+        RebuildEfforts(preserveSelection: true);
+        RebuildPermissions(preserveSelection: true);
+        LangVersion++;
+    }
+
+    private void EnsureSynced()
+    {
+        if (!_initialized || !string.Equals(_syncedAgentId, _selectedAgentId, StringComparison.Ordinal))
+        {
+            SyncForSelectedAgent();
+        }
+    }
+
+    private void SyncForSelectedAgent(bool preserveUserEdits = false)
+    {
+        var agentChanged = !string.Equals(_syncedAgentId, _selectedAgentId, StringComparison.Ordinal);
+        _syncedAgentId = _selectedAgentId;
+        _initialized = true;
+
+        _activeDefinition = ResolveDefinition(_selectedAgentId);
+
+        if (agentChanged || !preserveUserEdits)
+        {
+            ModelQuery = "";
+            PromptText = "";
+            _customModelIds.Clear();
+        }
+
+        var agentSettings = EffectiveSettings?.Current.Agents;
+        var profile = agentSettings?.ProfileOf(_selectedAgentId) ?? new AgentProfile();
+
+        if (agentChanged || !preserveUserEdits)
+        {
+            FastMode = profile.Fast ?? false;
+        }
+
+        RebuildBackends(preserveSelection: !agentChanged && preserveUserEdits);
+        RebuildModels(preserveSelection: !agentChanged && preserveUserEdits);
+        RebuildEfforts(preserveSelection: !agentChanged && preserveUserEdits);
+        RebuildPermissions(preserveSelection: !agentChanged && preserveUserEdits);
+    }
+
+    private AgentDefinition? ResolveDefinition(string agentId)
+    {
+        if (string.IsNullOrWhiteSpace(agentId))
+        {
+            return null;
+        }
+
+        return EffectiveCatalog?.Find(agentId)
+            ?? Octopus.Agents.AgentCatalog.FindBuiltInDefinition(agentId);
+    }
+
+    private ModelProviderRecord? ResolveActiveProvider()
+    {
+        if (!AgentBackendRefs.TryParseProvider(SelectedBackend, out var providerId))
+        {
+            return null;
+        }
+
+        return _compatibleProviders.FirstOrDefault(p => string.Equals(p.Id, providerId, StringComparison.OrdinalIgnoreCase));
+    }
+
+    private void RebuildBackends(bool preserveSelection)
+    {
+        _accounts.Clear();
+        _compatibleProviders.Clear();
+        _backendOptions.Clear();
+
+        var def = _activeDefinition;
+        if (def is not null && EffectiveAccountService is { } accountService)
+        {
+            _accounts.AddRange(accountService.GetAccounts(def));
+        }
+        else if (EffectiveAccountStore is { Current.Accounts: { } storedAccounts })
+        {
+            foreach (var acct in storedAccounts)
+            {
+                if (string.Equals(acct.AgentId, _selectedAgentId, StringComparison.OrdinalIgnoreCase))
+                {
+                    _accounts.Add(acct);
+                }
+            }
+        }
+
+        if (def is { SupportsManagedProviders: true })
+        {
+            if (EffectiveProviderService is { } providerService)
+            {
+                _compatibleProviders.AddRange(providerService.ListCompatibleProviders(def, requireRemoteTunnel: false));
+            }
+            else if (EffectiveProviderStore is { Current.Providers: { } storedProviders })
+            {
+                foreach (var provider in storedProviders)
+                {
+                    if (provider.Enabled && def.ProviderSupport!.SupportsProtocol(provider.Protocol))
+                    {
+                        _compatibleProviders.Add(provider);
+                    }
+                }
+            }
+        }
+
+        var defaultAccountLabel = AppLangResources.Get(AppLangResourceKind.AccountDefaultName);
+        var hasDefaultAccountRecord = _accounts.Any(static a => a.IsDefaultOrigin);
+        if (!hasDefaultAccountRecord)
+        {
+            _backendOptions.Add(new SelectOption("", defaultAccountLabel));
+        }
+
+        foreach (var account in _accounts)
+        {
+            var baseLabel = account.IsDefaultOrigin
+                && (string.IsNullOrWhiteSpace(account.Label) || string.Equals(account.Label, "Default", StringComparison.OrdinalIgnoreCase))
+                ? defaultAccountLabel
+                : (string.IsNullOrWhiteSpace(account.Label) ? account.Id : account.Label);
+            var fullLabel = string.IsNullOrWhiteSpace(account.Identity)
+                ? baseLabel
+                : $"{baseLabel} ({account.Identity})";
+            _backendOptions.Add(new SelectOption(AgentBackendRefs.Account(account.Id), fullLabel));
+        }
+
+        foreach (var provider in _compatibleProviders)
+        {
+            var label = string.IsNullOrWhiteSpace(provider.Name) ? provider.Id : provider.Name;
+            _backendOptions.Add(new SelectOption(AgentBackendRefs.Provider(provider.Id), label));
+        }
+
+        if (preserveSelection && _backendOptions.Any(o => string.Equals(o.Value, SelectedBackend, StringComparison.Ordinal)))
+        {
+            return;
+        }
+
+        var preferredRef = ResolvePreferredBackendRef();
+        if (!string.IsNullOrWhiteSpace(preferredRef)
+            && _backendOptions.Any(o => string.Equals(o.Value, preferredRef, StringComparison.Ordinal)))
+        {
+            SelectedBackend = preferredRef;
+            return;
+        }
+
+        SelectedBackend = _backendOptions.Count > 0 ? _backendOptions[0].Value : "";
+    }
+
+    private string? ResolvePreferredBackendRef()
+    {
+        var def = _activeDefinition;
+        var agentSettings = EffectiveSettings?.Current.Agents;
+        var profile = agentSettings?.ProfileOf(_selectedAgentId);
+        var project = EffectiveProjects?.Current;
+
+        if (def is not null && profile is not null && EffectiveBackendResolver is { } resolver)
+        {
+            var resolved = resolver.ResolvePreferredBackendRef(def, profile, project);
+            if (!string.IsNullOrWhiteSpace(resolved))
+            {
+                return resolved;
+            }
+        }
+
+        if (project?.AgentBackends is not null
+            && project.AgentBackends.TryGetValue(_selectedAgentId, out var projectBackend)
+            && !string.IsNullOrWhiteSpace(projectBackend))
+        {
+            return projectBackend;
+        }
+
+        if (!string.IsNullOrWhiteSpace(profile?.DefaultBackend))
+        {
+            return profile.DefaultBackend;
+        }
+
+        if (project?.AgentAccounts is not null
+            && project.AgentAccounts.TryGetValue(_selectedAgentId, out var projectAccount)
+            && !string.IsNullOrWhiteSpace(projectAccount))
+        {
+            return AgentBackendRefs.Account(projectAccount);
+        }
+
+        if (!string.IsNullOrWhiteSpace(profile?.DefaultAccountId))
+        {
+            return AgentBackendRefs.Account(profile.DefaultAccountId);
+        }
+
+        return null;
+    }
+
+    private void RebuildModels(bool preserveSelection)
+    {
+        _models.Clear();
+
+        var language = AppLangResources.CurrentLanguage;
+        var defaultLabel = AppLangResources.Get(AppLangResourceKind.AgentDefault);
+        var activeProvider = ResolveActiveProvider();
+        var agentSettings = EffectiveSettings?.Current.Agents;
+        var profile = agentSettings?.ProfileOf(_selectedAgentId);
+
+        if (activeProvider is not null)
+        {
+            var providerModels = EngineRules.ProviderModels(activeProvider);
+            _models.Add(new AwLauncherModelOption(
+                Id: "",
+                Label: defaultLabel,
+                IconKey: null,
+                Badge: null,
+                Note: null,
+                IsDefault: true));
+
+            foreach (var model in providerModels)
+            {
+                var iconKey = ModelIcons.KeyFor(model.Id, model.Label, model.Note, _selectedAgentId);
+                _models.Add(new AwLauncherModelOption(
+                    Id: model.Id,
+                    Label: model.Label,
+                    IconKey: iconKey,
+                    Badge: activeProvider.Name,
+                    Note: model.Note));
+            }
+
+            if (preserveSelection && _models.Any(m => string.Equals(m.Id, SelectedModelId, StringComparison.OrdinalIgnoreCase)))
+            {
+                return;
+            }
+
+            SelectedModelId = providerModels.Count > 0 ? providerModels[0].Id : "";
+            return;
+        }
+
+        _models.Add(new AwLauncherModelOption(
+            Id: "",
+            Label: defaultLabel,
+            IconKey: null,
+            Badge: null,
+            Note: null,
+            IsDefault: true));
+
+        var seenIds = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var seenLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var stripEffortSuffixes = _activeDefinition?.Capabilities.Effort?.Options is { Count: > 0 };
+
+        if (_activeDefinition?.Capabilities.Model?.Options is { Count: > 0 } catalogOptions)
+        {
+            foreach (var opt in catalogOptions)
+            {
+                if (string.IsNullOrWhiteSpace(opt.Id))
+                {
+                    continue;
+                }
+
+                var rawLabel = opt.LabelFor(language).Trim();
+                var displayLabel = stripEffortSuffixes ? StripEffortVariantSuffix(rawLabel) : rawLabel;
+                if (stripEffortSuffixes && !seenLabels.Add(displayLabel))
+                {
+                    continue;
+                }
+
+                if (!seenIds.Add(opt.Id))
+                {
+                    continue;
+                }
+
+                var note = opt.NoteFor(language);
+                var iconKey = ModelIcons.KeyFor(opt.Id, displayLabel, note, _selectedAgentId);
+                var badge = InferVendorBadge(iconKey, _activeDefinition.ModelVendor);
+                _models.Add(new AwLauncherModelOption(
+                    Id: opt.Id,
+                    Label: displayLabel,
+                    IconKey: iconKey,
+                    Badge: badge,
+                    Note: note));
+            }
+        }
+
+        var profileModel = profile?.Model?.Trim();
+        if (!string.IsNullOrWhiteSpace(profileModel) && seenIds.Add(profileModel))
+        {
+            var iconKey = ModelIcons.KeyFor(profileModel, null, null, _selectedAgentId);
+            var badge = InferVendorBadge(iconKey, _activeDefinition?.ModelVendor);
+            _models.Add(new AwLauncherModelOption(
+                Id: profileModel,
+                Label: profileModel,
+                IconKey: iconKey,
+                Badge: badge));
+        }
+
+        foreach (var customId in _customModelIds)
+        {
+            if (seenIds.Add(customId))
+            {
+                var iconKey = ModelIcons.KeyFor(customId, null, null, _selectedAgentId);
+                var badge = InferVendorBadge(iconKey, _activeDefinition?.ModelVendor);
+                _models.Add(new AwLauncherModelOption(
+                    Id: customId,
+                    Label: customId,
+                    IconKey: iconKey,
+                    Badge: badge,
+                    IsCustom: true));
+            }
+        }
+
+        if (preserveSelection && _models.Any(m => string.Equals(m.Id, SelectedModelId, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(profileModel))
+        {
+            SelectedModelId = profileModel;
+            return;
+        }
+
+        var globalDefault = agentSettings?.DefaultModel?.Trim();
+        if (!string.IsNullOrWhiteSpace(globalDefault))
+        {
+            var matchedGlobal = _models.FirstOrDefault(m =>
+                !m.IsDefault && string.Equals(m.Id, globalDefault, StringComparison.OrdinalIgnoreCase));
+            if (matchedGlobal is not null)
+            {
+                SelectedModelId = matchedGlobal.Id;
+                return;
+            }
+        }
+
+        SelectedModelId = "";
+    }
+
+    private void RebuildEfforts(bool preserveSelection)
+    {
+        _effortOptions.Clear();
+        var effortCap = _activeDefinition?.Capabilities.Effort;
+        if (effortCap?.Options is not { Count: > 0 })
+        {
+            SelectedEffort = "";
+            return;
+        }
+
+        IReadOnlyList<AgentOption> rawOptions;
+        if (EffectiveCommandCompiler is { } compiler && _activeDefinition is not null)
+        {
+            rawOptions = compiler.EffortOptionsFor(_activeDefinition, string.IsNullOrWhiteSpace(SelectedModelId) ? null : SelectedModelId);
+        }
+        else
+        {
+            rawOptions = ResolvePerModelEfforts(effortCap, SelectedModelId);
+        }
+
+        var narrowed = EngineRules.NarrowEfforts(rawOptions, ResolveActiveProvider(), SelectedModelId);
+        _effortOptions.Add(new AwLauncherEffortOption("", AppLangResources.Get(AppLangResourceKind.EffortDefault)));
+        foreach (var option in narrowed)
+        {
+            _effortOptions.Add(new AwLauncherEffortOption(option.Id, EffortDisplayLabel(option)));
+        }
+
+        if (preserveSelection && _effortOptions.Any(e => string.Equals(e.Id, SelectedEffort, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        var profileEffort = EffectiveSettings?.Current.Agents.ProfileOf(_selectedAgentId).Effort ?? "";
+        SelectedEffort = !string.IsNullOrWhiteSpace(profileEffort)
+            && _effortOptions.Any(e => string.Equals(e.Id, profileEffort, StringComparison.OrdinalIgnoreCase))
+            ? profileEffort
+            : "";
+    }
+
+    private void RebuildPermissions(bool preserveSelection)
+    {
+        _permissionOptions.Clear();
+
+        var permCap = _activeDefinition?.Capabilities.Permission;
+        var language = AppLangResources.CurrentLanguage;
+        if (permCap is { Modes.Count: > 0 })
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var modeId in PermissionModes.All)
+            {
+                if (permCap.Modes.TryGetValue(modeId, out var spec) && seen.Add(modeId))
+                {
+                    var label = spec.LabelFor(language) ?? PermissionDisplayLabel(modeId);
+                    _permissionOptions.Add(new SelectOption(modeId, label));
+                }
+            }
+
+            foreach (var (modeId, spec) in permCap.Modes)
+            {
+                if (seen.Add(modeId))
+                {
+                    var label = spec.LabelFor(language) ?? PermissionDisplayLabel(modeId);
+                    _permissionOptions.Add(new SelectOption(modeId, label));
+                }
+            }
+        }
+        else
+        {
+            _permissionOptions.Add(new SelectOption(PermissionModes.Default, PermissionDisplayLabel(PermissionModes.Default)));
+        }
+
+        if (preserveSelection
+            && _permissionOptions.Any(o => string.Equals(o.Value, SelectedPermission, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        var agentSettings = EffectiveSettings?.Current.Agents;
+        var profile = agentSettings?.ProfileOf(_selectedAgentId);
+        var globalPermission = agentSettings?.DefaultPermission ?? PermissionModes.Default;
+
+        string? resolved = null;
+        if (_activeDefinition is not null && profile is not null && EffectiveCommandCompiler is { } compiler)
+        {
+            resolved = compiler.ResolvePermission(_activeDefinition, profile, globalPermission);
+        }
+        else
+        {
+            var candidate = !string.IsNullOrWhiteSpace(profile?.Permission) ? profile.Permission : globalPermission;
+            if (!string.IsNullOrWhiteSpace(candidate)
+                && _permissionOptions.Any(o => string.Equals(o.Value, candidate, StringComparison.OrdinalIgnoreCase)))
+            {
+                resolved = candidate;
+            }
+            else if (!string.IsNullOrWhiteSpace(permCap?.Default)
+                && _permissionOptions.Any(o => string.Equals(o.Value, permCap.Default, StringComparison.OrdinalIgnoreCase)))
+            {
+                resolved = permCap.Default;
+            }
+        }
+
+        SelectedPermission = !string.IsNullOrWhiteSpace(resolved)
+            && _permissionOptions.Any(o => string.Equals(o.Value, resolved, StringComparison.OrdinalIgnoreCase))
+            ? resolved
+            : _permissionOptions[0].Value;
+    }
+
+    private IReadOnlyList<AwLauncherModelOption> GetFilteredModels()
+    {
+        var query = (ModelQuery ?? "").Trim();
+        if (query.Length == 0)
+        {
+            return _models;
+        }
+
+        var list = new List<AwLauncherModelOption>();
+        var exactMatch = false;
+        foreach (var model in _models)
+        {
+            if (model.IsDefault)
+            {
+                continue;
+            }
+
+            if (string.Equals(model.Id, query, StringComparison.OrdinalIgnoreCase))
+            {
+                exactMatch = true;
+            }
+
+            if (model.Label.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || model.Id.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || (model.Badge?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+                || (model.Note?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
+            {
+                list.Add(model);
+            }
+        }
+
+        var allowCustom = _activeDefinition?.Capabilities.Model?.AllowCustom ?? false;
+        if (allowCustom && !exactMatch)
+        {
+            var customIcon = ModelIcons.KeyFor(query, null, null, _selectedAgentId);
+            list.Add(new AwLauncherModelOption(
+                Id: query,
+                Label: AppLangResources.Format(AppLangResourceKind.UseCustomModel, query),
+                IconKey: customIcon,
+                Badge: null,
+                Note: null,
+                IsDefault: false,
+                IsCustom: true));
+        }
+
+        return list;
+    }
+
+    private void OnBackendChanged(string value)
+    {
+        EnsureSynced();
+        var next = value ?? "";
+        if (string.Equals(SelectedBackend, next, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        SelectedBackend = next;
+        RebuildModels(preserveSelection: false);
+        RebuildEfforts(preserveSelection: true);
+        Invalidate();
+    }
+
+    private void OnModelQueryChanged(string value)
+    {
+        ModelQuery = value ?? "";
+    }
+
+    private void SelectModelOption(AwLauncherModelOption option)
+    {
+        EnsureSynced();
+        if (option.IsCustom && !string.IsNullOrWhiteSpace(option.Id))
+        {
+            if (!_customModelIds.Any(id => string.Equals(id, option.Id, StringComparison.OrdinalIgnoreCase)))
+            {
+                _customModelIds.Add(option.Id);
+            }
+
+            SelectedModelId = option.Id;
+            ModelQuery = "";
+            RebuildModels(preserveSelection: true);
+            RebuildEfforts(preserveSelection: true);
+            Invalidate();
+            return;
+        }
+
+        SelectedModelId = option.Id;
+        RebuildEfforts(preserveSelection: true);
+        Invalidate();
+    }
+
+    private void Launch(AgentSurface requestedSurface)
+    {
+        EnsureSynced();
+        var effectiveSurface = SupportsAcp ? requestedSurface : AgentSurface.Terminal;
+        var backendRef = string.IsNullOrWhiteSpace(SelectedBackend) ? null : SelectedBackend;
+        string? accountId = null;
+        if (backendRef is not null && AgentBackendRefs.TryParseAccount(backendRef, out var parsedAccountId))
+        {
+            accountId = parsedAccountId;
+        }
+
+        var spec = new AwAgentLaunchSpec(
+            ProjectId: EffectiveProjectId,
+            AgentId: _selectedAgentId,
+            ModelId: HasModel && !string.IsNullOrWhiteSpace(SelectedModelId) ? SelectedModelId : null,
+            Effort: HasEffort && !string.IsNullOrWhiteSpace(SelectedEffort) ? SelectedEffort : null,
+            Fast: HasFast ? FastMode : null,
+            Permission: HasPermission && !string.IsNullOrWhiteSpace(SelectedPermission) ? SelectedPermission : null,
+            BackendRef: backendRef,
+            AccountId: accountId,
+            Prompt: HasPrompt && !string.IsNullOrWhiteSpace(PromptText) ? PromptText.Trim() : null,
+            Surface: effectiveSurface);
+
+        OnLaunchSpecRequested?.Invoke(spec);
+        OnLaunchRequested?.Invoke(
+            spec.ProjectId,
+            spec.AgentId,
+            spec.ModelId ?? "",
+            effectiveSurface == AgentSurface.Terminal ? "terminal" : "gui");
+    }
+
+    private static IReadOnlyList<AgentOption> ResolvePerModelEfforts(EffortCapability effortCap, string? modelId)
+    {
+        if (effortCap.PerModel is not { Count: > 0 } perModel || string.IsNullOrWhiteSpace(modelId))
+        {
+            return effortCap.Options;
+        }
+
+        List<string>? allowedIds = null;
+        foreach (var (key, values) in perModel)
+        {
+            if (string.Equals(key, modelId, StringComparison.OrdinalIgnoreCase))
+            {
+                allowedIds = values;
+                break;
+            }
+        }
+
+        if (allowedIds is null || allowedIds.Count == 0)
+        {
+            return effortCap.Options;
+        }
+
+        var allowed = new HashSet<string>(allowedIds, StringComparer.OrdinalIgnoreCase);
+        var filtered = effortCap.Options.Where(o => allowed.Contains(o.Id)).ToList();
+        return filtered.Count > 0 ? filtered : effortCap.Options;
+    }
+
+    private static string EffortDisplayLabel(AgentOption option) => option.Id.ToLowerInvariant() switch
+    {
+        "low" => AppLangResources.Get(AppLangResourceKind.EffortLow),
+        "medium" => AppLangResources.Get(AppLangResourceKind.EffortMedium),
+        "high" => AppLangResources.Get(AppLangResourceKind.EffortHigh),
+        "xhigh" => AppLangResources.Get(AppLangResourceKind.EffortXHigh),
+        "max" => AppLangResources.Get(AppLangResourceKind.EffortMax),
+        "ultra" => AppLangResources.Get(AppLangResourceKind.EffortUltra),
+        "persistent" => AppLangResources.Get(AppLangResourceKind.EffortPersistent),
+        _ => option.LabelFor(AppLangResources.CurrentLanguage),
+    };
+
+    private static string PermissionDisplayLabel(string modeId) => modeId switch
+    {
+        PermissionModes.Default => AppLangResources.Get(AppLangResourceKind.PermissionDefault),
+        PermissionModes.AcceptEdits => AppLangResources.Get(AppLangResourceKind.PermissionAcceptEdits),
+        PermissionModes.Plan => AppLangResources.Get(AppLangResourceKind.PermissionPlan),
+        PermissionModes.Auto => AppLangResources.Get(AppLangResourceKind.PermissionAuto),
+        PermissionModes.DontAsk => AppLangResources.Get(AppLangResourceKind.PermissionDontAsk),
+        PermissionModes.Full => AppLangResources.Get(AppLangResourceKind.PermissionFull),
+        _ => modeId,
+    };
+
+    private static string StripEffortVariantSuffix(string label)
+    {
+        ReadOnlySpan<string> suffixes =
+        [
+            " (XHigh)",
+            " (Extra High)",
+            " (Extra high)",
+            " (High)",
+            " (Medium)",
+            " (Low)",
+            " (Max)",
+            " (Minimal)",
+        ];
+
+        foreach (var suffix in suffixes)
+        {
+            if (label.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && label.Length > suffix.Length)
+            {
+                return label[..^suffix.Length].TrimEnd();
+            }
+        }
+
+        return label;
+    }
+
+    private static string? InferVendorBadge(string? iconKey, string? agentModelVendor)
+    {
+        var key = !string.IsNullOrWhiteSpace(iconKey) ? iconKey : agentModelVendor;
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return null;
+        }
+
+        return key.Trim().ToLowerInvariant() switch
+        {
+            "claude" or "anthropic" => "Anthropic",
+            "openai" or "sora" or "dalle" => "OpenAI",
+            "gemini" or "google" or "gemma" or "deepmind" or "vertexai" or "nanobanana" => "Google",
+            "grok" or "xai" => "xAI",
+            "deepseek" => "DeepSeek",
+            "qwen" or "alibaba" => "Qwen",
+            "kimi" or "moonshot" => "Moonshot",
+            "minimax" => "MiniMax",
+            "mistral" => "Mistral",
+            "zai" or "chatglm" or "glmv" or "zhipu" or "codegeex" => "Zhipu",
+            "doubao" or "bytedance" => "ByteDance",
+            "muse" => "Muse",
+            "devin" or "cognition" => "Cognition",
+            "meta" => "Meta",
+            "microsoft" => "Microsoft",
+            "nvidia" => "NVIDIA",
+            "githubcopilot" => "GitHub",
+            "cursor" => "Cursor",
+            "xiaomimimo" => "Xiaomi",
+            "hunyuan" => "Tencent",
+            "wenxin" or "baiducloud" => "Baidu",
+            "stepfun" => "StepFun",
+            "cohere" => "Cohere",
+            "perplexity" => "Perplexity",
+            "bedrock" or "aws" or "nova" => "AWS",
+            _ => null,
+        };
+    }
+
+    private static string GetEffortChipStyle(bool isActive) => isActive
+        ? "padding: 3px 8px; border-radius: 6px; border: 1px solid var(--arc-accent); background-color: var(--arc-accent-subtle); cursor: pointer; display: inline-flex; align-items: center;"
+        : "padding: 3px 8px; border-radius: 6px; border: 1px solid var(--arc-border-subtle); background-color: var(--arc-surface-muted); cursor: pointer; display: inline-flex; align-items: center;";
 }

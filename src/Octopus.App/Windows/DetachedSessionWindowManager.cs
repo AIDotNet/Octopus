@@ -83,7 +83,7 @@ public sealed class DetachedSessionWindowManager : IDisposable
 
         if (CanShowStandaloneWindows())
         {
-            window.Show();
+            ShowWindowSafely(entry, owner);
         }
 
         Changed?.Invoke(this, EventArgs.Empty);
@@ -136,6 +136,94 @@ public sealed class DetachedSessionWindowManager : IDisposable
     private static bool CanShowStandaloneWindows() =>
         Application.Current?.Lifetime is DesktopApplicationLifetime;
 
+    private void ShowWindowSafely(DetachedEntry entry, Window? owner)
+    {
+        var mountedRoot = DetachedSessionWindowHost.FindMountedRoot(entry.SessionContent);
+        if (mountedRoot is null)
+        {
+            entry.Window.Show();
+            return;
+        }
+
+        // Fallback for callers without a viewFactory: the returned node may still be mounted in the
+        // owner window's UIRoot until it reconciles the placeholder in place. Flush synchronously when
+        // outside an active frame, or defer onto the UI dispatcher so UIRoot.Mount never throws.
+        if (mountedRoot.NeedsFrame)
+        {
+            try
+            {
+                mountedRoot.RunFrame();
+            }
+            catch (InvalidOperationException)
+            {
+                // Currently inside RunFrame/Pipeline; defer showing until after the current frame finishes.
+            }
+
+            mountedRoot = DetachedSessionWindowHost.FindMountedRoot(entry.SessionContent);
+        }
+
+        if (mountedRoot is null)
+        {
+            entry.Window.Show();
+            return;
+        }
+
+        var dispatcher = mountedRoot.Host?.Dispatcher
+            ?? owner?.Host?.Dispatcher
+            ?? (Application.Current?.Lifetime as DesktopApplicationLifetime)?.MainWindow?.Host?.Dispatcher;
+
+        if (dispatcher is null)
+        {
+            CompleteReattach(entry.Model.Key, closeWindow: false);
+            return;
+        }
+
+        void TryShowDeferred(int remainingAttempts)
+        {
+            if (_disposed
+                || !_entries.TryGetValue(entry.Model.Key, out var current)
+                || !ReferenceEquals(current, entry)
+                || entry.Window.IsShown
+                || entry.Window.IsClosed)
+            {
+                return;
+            }
+
+            var stillMountedRoot = DetachedSessionWindowHost.FindMountedRoot(entry.SessionContent);
+            if (stillMountedRoot is not null && stillMountedRoot.NeedsFrame)
+            {
+                try
+                {
+                    stillMountedRoot.RunFrame();
+                }
+                catch (InvalidOperationException)
+                {
+                    // Still inside an active frame; retry on next dispatcher turn.
+                }
+
+                stillMountedRoot = DetachedSessionWindowHost.FindMountedRoot(entry.SessionContent);
+            }
+
+            if (stillMountedRoot is null)
+            {
+                entry.Window.Show();
+                return;
+            }
+
+            if (remainingAttempts > 0)
+            {
+                dispatcher.Post(() => TryShowDeferred(remainingAttempts - 1));
+            }
+            else
+            {
+                // Abort rather than letting UIRoot.Mount throw on an already-mounted component.
+                CompleteReattach(entry.Model.Key, closeWindow: false);
+            }
+        }
+
+        dispatcher.Post(() => TryShowDeferred(remainingAttempts: 3));
+    }
+
     private bool CompleteReattach(string key, bool closeWindow)
     {
         if (!_entries.Remove(key, out var entry))
@@ -147,15 +235,43 @@ public sealed class DetachedSessionWindowManager : IDisposable
         entry.Model.CloseRequested -= entry.ModelCloseHandler;
         entry.Chrome?.Dispose();
 
-        // Hand live content back to the main dock before closing the secondary window.
-        entry.Window.Content = null;
-        entry.ReattachToDock(entry.SessionContent);
-
+        // Close the detached window first so its UIHost unmounts DetachedSessionWindowHost and
+        // SessionContent before returning control to the main dock (and never mutate Window.Content
+        // while IsShown is true, which AwAUI.UI.Window forbids).
         if (closeWindow && entry.Window.IsShown && !entry.Window.IsClosed)
         {
             entry.Window.Close();
         }
 
+        // When invoked from Window.Closed (user closed the OS window), UIHost.Dispose() runs in a
+        // finally block after Closed returns. Unmount the detached window's own UIRoot proactively
+        // without invoking its render pipeline so fallback callers without a viewFactory never receive
+        // a node that is still mounted in the closing window.
+        if (entry.Window.IsClosed
+            && entry.Window.Content is Component { IsMounted: true, Root: { RootNode: not null } detachedRoot })
+        {
+            var pipeline = detachedRoot.Pipeline;
+            detachedRoot.Pipeline = null;
+            try
+            {
+                detachedRoot.Unmount();
+            }
+            catch (InvalidOperationException)
+            {
+                // If closing occurred re-entrantly inside a frame, UIHost.Dispose() will finish unmounting.
+            }
+            finally
+            {
+                detachedRoot.Pipeline = pipeline;
+            }
+        }
+
+        if (!entry.Window.IsShown)
+        {
+            entry.Window.Content = null;
+        }
+
+        entry.ReattachToDock(entry.SessionContent);
         Changed?.Invoke(this, EventArgs.Empty);
         return true;
     }

@@ -96,7 +96,7 @@
                     </span>
                 }
 
-                <!-- Unified Split Engine/Model + Inline Effort Capsule (01, 02, 03a PNGs) -->
+                <!-- Unified Split Engine/Model + Account Badge + Permission + Inline Effort Capsule -->
                 <div class="@(IsEnginePickerOpen ? "aw-split-model-capsule open" : "aw-split-model-capsule")"
                      data-slot="composer-engine-capsule">
                     <Popover Open="@IsEnginePickerOpen" OpenChanged="HandleEnginePickerOpenChanged">
@@ -110,10 +110,12 @@
                                         ? State.SelectedModelLabel
                                         : State.AgentName)
                                 </text>
-                                @if (State.HasRunningBackend)
+                                @if (State.HasEffectiveCapsuleBadge)
                                 {
-                                    <span style="padding: 0 5px; border-radius: 999px; background-color: var(--arc-accent-subtle); color: var(--arc-accent-strong); font-size: 9.5px; font-weight: 600;">
-                                        @State.RunningBackendLabel
+                                    <span class="aw-composer-account-badge"
+                                          data-slot="composer-account-badge"
+                                          title="@State.EffectiveCapsuleBadgeLabel">
+                                        @State.EffectiveCapsuleBadgeLabel
                                     </span>
                                 }
                                 @if (State.FastMode)
@@ -122,18 +124,21 @@
                                         <Icon Document="@ArcIcons.Zap" Size="11px" />
                                     </span>
                                 }
-                                @if (State.IsPermissionDanger)
+                                @if (State.ShowPermissionSelector)
                                 {
-                                    <span style="display: inline-flex; color: var(--arc-danger);">
-                                        <Icon Document="@ArcIcons.TriangleAlert" Size="11px" />
+                                    <span data-slot="composer-capsule-permission"
+                                          data-danger="@(State.IsPermissionDanger ? "true" : "false")"
+                                          title="@State.SelectedPermissionStop.Label"
+                                          style="@(State.IsPermissionDanger ? "display: inline-flex; color: #FF817A;" : "display: inline-flex; color: #4CD676;")">
+                                        <Icon Document="@(State.IsPermissionDanger ? ArcIcons.TriangleAlert : ArcIcons.Lock)" Size="11px" />
                                     </span>
                                 }
-                                <span style="display: inline-flex; opacity: 0.65;">
-                                    <Icon Document="@(IsEnginePickerOpen ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="11px" />
+                                <span class="@(IsEnginePickerOpen ? "aw-chevron-pop open" : "aw-chevron-pop")">
+                                    <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
                                 </span>
                             </span>
                         </PopoverTrigger>
-                        <PopoverContent>
+                        <PopoverContent Class="@("aw-engine-popover-content")">
                             <AwEnginePickerView State="@State.EnginePicker"
                                                 ShowEffortSlider="@State.ShowEffortSelector"
                                                 ShowFastToggle="@State.ShowFastToggle"
@@ -147,6 +152,7 @@
                                                 OnFastModeChanged="HandleFastChanged"
                                                 OnThinkingChanged="HandleThinkingChanged"
                                                 OnPermissionSelected="HandlePermissionSelected"
+                                                OnRefreshModels="@OnRefreshModels"
                                                 OnAddProviderRequested="@OnOpenSettings" />
                         </PopoverContent>
                     </Popover>
@@ -183,7 +189,7 @@
                                 </span>
                             </span>
                         </PopoverTrigger>
-                        <PopoverContent>
+                        <PopoverContent Class="@("aw-composer-popover-content")">
                             <div style="width: 240px; display: flex; flex-direction: column; gap: 3px; padding: 6px;" data-slot="composer-mode-popover">
                                 @if (State.ShowModeSelector && State.ModeChoices.Count > 0)
                                 {
@@ -277,7 +283,7 @@
                                 <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiCustomOptionsLabel)</text>
                             </span>
                         </PopoverTrigger>
-                        <PopoverContent>
+                        <PopoverContent Class="@("aw-composer-popover-content")">
                             <div style="width: 260px; padding: 8px; display: flex; flex-direction: column; gap: 6px;" data-slot="composer-custom-options-popover">
                                 @foreach (var opt in State.CustomConfigOptions)
                                 {
@@ -338,7 +344,7 @@
                     }
                     else
                     {
-                        <Icon Document="@ArcIcons.ArrowUp" Size="14px" />
+                        <Icon Document="@ArcIcons.ArrowUp" Size="13px" />
                     }
                 </div>
             </div>
@@ -395,6 +401,10 @@
     public Action<bool>? OnVoiceRecordingChanged { get; set; }
 
     public Action? OnOpenSettings { get; set; }
+
+    public Action? OnRefreshModels { get; set; }
+
+    public Action<string, string?>? OnSwitchAgent { get; set; }
 
     [State]
     private bool _isModePickerOpen;
@@ -564,7 +574,14 @@
 
     private void HandleModePickerOpenChanged(bool open) => IsModePickerOpen = open;
 
-    private void HandleEnginePickerOpenChanged(bool open) => IsEnginePickerOpen = open;
+    private void HandleEnginePickerOpenChanged(bool open)
+    {
+        IsEnginePickerOpen = open;
+        if (open && string.IsNullOrWhiteSpace(State.EnginePicker.SelectedEngineId) && !string.IsNullOrWhiteSpace(State.AgentId))
+        {
+            State.EnginePicker.SelectedEngineId = State.AgentId;
+        }
+    }
 
     private void HandleCustomOptionsOpenChanged(bool open) => IsCustomOptionsOpen = open;
 
@@ -602,19 +619,36 @@
 
     private void HandleModelSelected(AwEngineModelItem model)
     {
+        var switchedEngine = !string.IsNullOrWhiteSpace(model.EngineId)
+            && !string.Equals(model.EngineId, State.AgentId, StringComparison.OrdinalIgnoreCase);
+
         State.SelectedModelId = model.Id;
         State.SelectedModelLabel = model.Label;
         State.SelectedModelIconKey = model.ModelIconKey ?? ModelIcons.KeyFor(model.Id) ?? string.Empty;
         IsEnginePickerOpen = false;
+        if (switchedEngine)
+        {
+            OnSwitchAgent?.Invoke(model.EngineId, model.Id);
+        }
+
         Invalidate();
     }
 
     private void HandleCustomModelSelected(string customId)
     {
+        var targetEngineId = State.EnginePicker.SelectedEngineId;
+        var switchedEngine = !string.IsNullOrWhiteSpace(targetEngineId)
+            && !string.Equals(targetEngineId, State.AgentId, StringComparison.OrdinalIgnoreCase);
+
         State.SelectedModelId = customId;
         State.SelectedModelLabel = customId;
         State.SelectedModelIconKey = ModelIcons.KeyFor(customId) ?? string.Empty;
         IsEnginePickerOpen = false;
+        if (switchedEngine)
+        {
+            OnSwitchAgent?.Invoke(targetEngineId, customId);
+        }
+
         Invalidate();
     }
 

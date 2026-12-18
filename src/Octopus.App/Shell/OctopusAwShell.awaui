@@ -348,6 +348,28 @@
                                                      OnOpenTunnelPreview="HandleExplorerOpenTunnelPreview" />
                             </div>
                         }
+                        else if (IsBotMode && BotSubMode != "group" && BotSubMode != "calendar")
+                        {
+                            <div class="octopus-right-content">
+                                <AwBotRightPanelView Bridge="@Runtime?.BotBridge"
+                                                     Bot="@SelectedBot"
+                                                     Channels="@EffectiveBotChannels"
+                                                     TopBarTrailing="@BuildRightPanelTopTrailing()"
+                                                     OnTopBarDragStart="BeginWindowDragMove"
+                                                     OnTopBarDoubleClick="ToggleWindowMaximize"
+                                                     OnAddWorkItem="HandleOpenWorkItemModal"
+                                                     OnAddChannel="HandleOpenChannelModal"
+                                                     OnOpenConnectorCatalog="HandleOpenBotConnectors"
+                                                     OnOpenAuthorizedRoots="HandleOpenBotRoots"
+                                                     OnShareRequested="HandleOpenShareBotModal"
+                                                     OnOpenCalendar="HandleOpenBotCalendar"
+                                                     OnSelectChat="HandleSelectBotChat"
+                                                     OnNewChat="HandleNewBotChat"
+                                                     OnCloseChat="HandleCloseBotChat"
+                                                     OnDeleteBot="HandleDeleteBot"
+                                                     OnOpenFile="HandleOpenBotFile" />
+                            </div>
+                        }
                         else
                         {
                             <AwWindowDragStrip Chrome="@ChromeController" Class="octopus-right-toprow" DataSlot="octopus-right-topbar">
@@ -374,26 +396,9 @@
                                     {
                                         <AwBotGroupRightPanelView Group="@ActiveBotGroup" Members="@(ActiveBotGroup is { } rightGroup ? ResolveBotGroupMembers(rightGroup) : [])" />
                                     }
-                                    else if (BotSubMode == "calendar")
-                                    {
-                                        <AwBotCalendarInspectorView />
-                                    }
                                     else
                                     {
-                                        <AwBotRightPanelView Bridge="@Runtime?.BotBridge"
-                                                             Bot="@SelectedBot"
-                                                             Channels="@EffectiveBotChannels"
-                                                             OnAddWorkItem="HandleOpenWorkItemModal"
-                                                             OnAddChannel="HandleOpenChannelModal"
-                                                             OnOpenConnectorCatalog="HandleOpenBotConnectors"
-                                                             OnOpenAuthorizedRoots="HandleOpenBotRoots"
-                                                             OnShareRequested="HandleOpenShareBotModal"
-                                                             OnOpenCalendar="HandleOpenBotCalendar"
-                                                             OnSelectChat="HandleSelectBotChat"
-                                                             OnNewChat="HandleNewBotChat"
-                                                             OnCloseChat="HandleCloseBotChat"
-                                                             OnDeleteBot="HandleDeleteBot"
-                                                             OnOpenFile="HandleOpenBotFile" />
+                                        <AwBotCalendarInspectorView />
                                     }
                                 }
                                 else
@@ -499,6 +504,10 @@
                 <div style="@LauncherPopoverStyle" data-slot="octopus-launcher-popover">
                     <AwLauncherMenuView Agents="@BuildLauncherAgents()"
                                         PluginViews="@BuildLauncherPluginViews()"
+                                        AgentCatalog="@Runtime?.AgentCatalog"
+                                        AccountStore="@Runtime?.AccountStore"
+                                        SettingsStore="@Runtime?.Settings"
+                                        ProjectService="@Runtime?.ProjectService"
                                         WorkspaceScopeText="@ActiveBranchLabel"
                                         IsTargetWorktree="@HasActiveBranchBanner"
                                         CanCreateBranchWorkspace="@(HasCurrentProject && !IsBotMode)"
@@ -506,7 +515,7 @@
                                         OnOpenFile="HandleLauncherOpenFile"
                                         OnNewWebPreview="HandleLauncherNewWebPreview"
                                         OnPickAgent="HandlePickLaunchAgent"
-                                        OnLaunchConfiguredAgent="HandleAgentLaunchRequested"
+                                        OnLaunchAgentSpec="HandleAgentLaunchSpecRequested"
                                         OnOpenPluginView="HandleLauncherOpenPluginView"
                                         OnNewBranchWorkspace="HandleLauncherNewBranchWorkspace"
                                         OnRescanAgents="HandleLauncherRescanAgents"
@@ -531,7 +540,11 @@
                 <div class="octopus-modal-scrim centered" data-slot="octopus-agent-launch-modal">
                     <AwAgentLaunchPanel SelectedAgentId="@launchRuntime.LauncherAgentId"
                                         SelectedAgentName="@ResolveAgentName(launchRuntime.LauncherAgentId)"
-                                        OnLaunchRequested="HandleAgentLaunchRequested" />
+                                        AgentCatalog="@Runtime?.AgentCatalog"
+                                        AccountStore="@Runtime?.AccountStore"
+                                        SettingsStore="@Runtime?.Settings"
+                                        ProjectService="@Runtime?.ProjectService"
+                                        OnLaunchSpecRequested="HandleAgentLaunchSpecRequested" />
                 </div>
             }
 
@@ -2220,6 +2233,7 @@
                 if (live is not null)
                 {
                     dock.Workspace.Normalize();
+                    BumpRender();
                 }
 
                 return live;
@@ -3186,12 +3200,48 @@
             return [];
         }
 
-        var defaultAgentId = Runtime.Settings.Current.Agents.DefaultAgentId;
+        var agentSettings = Runtime.Settings.Current.Agents;
+        var defaultAgentId = agentSettings.DefaultAgentId;
         var scanner = Runtime.AgentScanner;
+        var project = Runtime.CurrentProject;
+        var backendResolver = Octopus.App.Composition.AwAppHost.IsInitialized
+            ? Octopus.App.Composition.AwAppHost.TryGetExisting<Octopus.Agents.Providers.IAgentBackendResolver>()
+            : null;
+        var providerStore = Octopus.App.Composition.AwAppHost.IsInitialized
+            ? Octopus.App.Composition.AwAppHost.TryGetExisting<Octopus.Storage.IProviderStore>()
+            : null;
+
+        string? ResolveBadge(Octopus.Core.Agents.AgentDefinition def)
+        {
+            if (providerStore is null)
+            {
+                return null;
+            }
+
+            var profile = agentSettings.ProfileOf(def.Id);
+            var preferredRef = backendResolver?.ResolvePreferredBackendRef(def, profile, project)
+                ?? (project?.AgentBackends is not null && project.AgentBackends.TryGetValue(def.Id, out var projRef) ? projRef : null)
+                ?? profile.DefaultBackend;
+            if (Octopus.Core.Agents.AgentBackendRefs.TryParseProvider(preferredRef, out var providerId))
+            {
+                var provider = providerStore.Current.Providers.FirstOrDefault(p =>
+                    p.Enabled && string.Equals(p.Id, providerId, StringComparison.OrdinalIgnoreCase));
+                return provider?.Name;
+            }
+
+            return null;
+        }
+
         var list = new List<AwLauncherAgentItem>();
         foreach (var def in Runtime.AgentCatalog.Definitions)
         {
-            if (scanner is not null && scanner.Find(def.Id) is null)
+            var profile = agentSettings.ProfileOf(def.Id);
+            if (!profile.Enabled)
+            {
+                continue;
+            }
+
+            if (scanner is not null && scanner.Find(def.Id) is null && string.IsNullOrWhiteSpace(profile.Command))
             {
                 continue;
             }
@@ -3200,19 +3250,44 @@
                 def.Id,
                 def.Name,
                 def.SupportsAcp,
-                IsDefault: string.Equals(def.Id, defaultAgentId, StringComparison.OrdinalIgnoreCase)));
+                IsDefault: string.Equals(def.Id, defaultAgentId, StringComparison.OrdinalIgnoreCase),
+                SourceBadge: ResolveBadge(def)));
         }
 
         if (list.Count == 0)
         {
-            foreach (var def in Runtime.AgentCatalog.Definitions.Take(5))
+            foreach (var def in Runtime.AgentCatalog.Definitions.Where(d => agentSettings.ProfileOf(d.Id).Enabled).Take(5))
             {
                 list.Add(new AwLauncherAgentItem(
                     def.Id,
                     def.Name,
                     def.SupportsAcp,
-                    IsDefault: string.Equals(def.Id, defaultAgentId, StringComparison.OrdinalIgnoreCase)));
+                    IsDefault: string.Equals(def.Id, defaultAgentId, StringComparison.OrdinalIgnoreCase),
+                    SourceBadge: ResolveBadge(def)));
             }
+        }
+
+        // Default agent first; remaining agents preserve catalog order (matches Avalonia LauncherViewModel).
+        if (list.Count > 1)
+        {
+            var ordered = new List<AwLauncherAgentItem>(list.Count);
+            foreach (var item in list)
+            {
+                if (item.IsDefault)
+                {
+                    ordered.Add(item);
+                }
+            }
+
+            foreach (var item in list)
+            {
+                if (!item.IsDefault)
+                {
+                    ordered.Add(item);
+                }
+            }
+
+            return ordered;
         }
 
         return list;
@@ -3309,12 +3384,28 @@
 
     private void HandleAgentLaunchRequested(string projectId, string agentId, string modelId, string surface)
     {
-        _ = projectId;
-        _ = modelId;
+        var parsedSurface = string.Equals(surface, "terminal", StringComparison.OrdinalIgnoreCase)
+            ? Octopus.Core.Agents.AgentSurface.Terminal
+            : Octopus.Core.Agents.AgentSurface.Gui;
+        HandleAgentLaunchSpecRequested(new AwAgentLaunchSpec(
+            ProjectId: projectId,
+            AgentId: agentId,
+            ModelId: string.IsNullOrWhiteSpace(modelId) ? null : modelId,
+            Effort: null,
+            Fast: null,
+            Permission: null,
+            BackendRef: null,
+            AccountId: null,
+            Prompt: null,
+            Surface: parsedSurface));
+    }
+
+    private void HandleAgentLaunchSpecRequested(AwAgentLaunchSpec spec)
+    {
         CloseLauncherPopover();
         if (Runtime is null)
         {
-            if (string.Equals(surface, "terminal", StringComparison.OrdinalIgnoreCase))
+            if (spec.Surface == Octopus.Core.Agents.AgentSurface.Terminal)
             {
                 CreateNewTerminalTab();
             }
@@ -3326,13 +3417,59 @@
             return;
         }
 
-        if (string.Equals(surface, "terminal", StringComparison.OrdinalIgnoreCase))
+        var def = Runtime.AgentCatalog.Find(spec.AgentId);
+        var effectiveSurface = def?.SupportsAcp == false ? Octopus.Core.Agents.AgentSurface.Terminal : spec.Surface;
+        if (effectiveSurface == Octopus.Core.Agents.AgentSurface.Terminal)
         {
-            Runtime.OpenTerminalTab();
+            Runtime.OpenTerminalTab(title: ResolveAgentName(spec.AgentId));
+            return;
         }
-        else
+
+        var pane = Runtime.OpenAgentTab(spec.AgentId);
+        if (pane?.Content is Octopus.App.AgentGui.AwAgentGuiTabView agentView)
         {
-            Runtime.OpenAgentTab(agentId);
+            var composer = agentView.State.Composer;
+            if (!string.IsNullOrWhiteSpace(spec.ModelId))
+            {
+                var matched = composer.EnginePicker.Models.FirstOrDefault(m =>
+                    string.Equals(m.Id, spec.ModelId, StringComparison.OrdinalIgnoreCase));
+                composer.SelectedModelId = spec.ModelId;
+                composer.SelectedModelLabel = matched?.Label ?? spec.ModelId;
+                composer.SelectedModelIconKey = ModelIcons.KeyFor(spec.ModelId, matched?.Label, null, spec.AgentId) ?? spec.AgentId;
+                composer.EnginePicker.SelectModel(spec.ModelId);
+            }
+
+            if (!string.IsNullOrWhiteSpace(spec.Effort)
+                && def?.Capabilities.Effort?.Options is { Count: > 0 } effortOpts)
+            {
+                for (var i = 0; i < effortOpts.Count; i++)
+                {
+                    if (string.Equals(effortOpts[i].Id, spec.Effort, StringComparison.OrdinalIgnoreCase))
+                    {
+                        composer.SelectedEffortIndex = i;
+                        composer.EnginePicker.EffortIndex = i;
+                        break;
+                    }
+                }
+            }
+
+            if (spec.Fast is { } fast)
+            {
+                composer.FastMode = fast;
+            }
+
+            if (!string.IsNullOrWhiteSpace(spec.Permission))
+            {
+                var uiPerm = string.Equals(spec.Permission, Octopus.Core.Agents.PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
+                    ? "bypassPermissions"
+                    : spec.Permission;
+                composer.SelectPermission(uiPerm);
+            }
+
+            if (!string.IsNullOrWhiteSpace(spec.Prompt))
+            {
+                composer.InputText = spec.Prompt;
+            }
         }
     }
 

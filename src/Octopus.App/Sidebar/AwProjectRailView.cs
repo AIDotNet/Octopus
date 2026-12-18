@@ -2,6 +2,7 @@ using System.Globalization;
 using AwA.Arc;
 using AwA.Arc.Motion;
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.App.Common.Icons;
 using Octopus.App.Localization;
@@ -9,21 +10,44 @@ using Octopus.App.Shell;
 
 namespace Octopus.App.Sidebar;
 
+public enum AwRailDropKind
+{
+    None,
+    InsertBefore,
+    InsertAfter,
+    GroupWith,
+    MoveIntoGroup,
+    UngroupToRail,
+}
+
+public sealed record AwRailDropPlan(
+    AwRailDropKind Kind,
+    string? TargetProjectId = null,
+    string? TargetGroupId = null,
+    int? InsertIndex = null);
+
 /// <summary>
 /// Leftmost 46px/54px vertical icon rail (<c>data-slot="octopus-rail"</c>):
 /// Top fixed section (circular Device Switcher badge + Bot entry chip + divider),
-/// middle scrollable project list (chips, collapsible/expandable group capsules, gliding spring active pill,
-/// "+" New Project and FolderInput Import External ghost icon buttons),
+/// middle scrollable project list (chips, collapsible/expandable group capsules, pointer-capture drag-and-drop
+/// reorder/grouping/ungrouping, gliding spring active pill, "+" New Project and FolderInput Import External ghost icon buttons),
 /// and bottom utility dock ("..." hover-expanding overflow drawer, pinned Plugin Marketplace, and Settings gear).
 /// 1:1 AwAUI counterpart of <c>ProjectRailView</c>.
 /// </summary>
 public sealed class AwProjectRailView : Component
 {
-    private const double ActivePillHeight = 22.0;
+    /// <summary>Pointer travel distance in pixels before a chip press enters drag mode.</summary>
+    public const double DragThreshold = 6.0;
+
+    /// <summary>Top/bottom edge fraction of a chip or group slot that inserts before/after instead of grouping.</summary>
+    public const double EdgeZoneRatio = 0.28;
+
+    private const double ActivePillHeight = 20.0;
     private static readonly SpringSpec SwitchSpring = SpringSpec.FromVisual(0.28, 0.15);
     private static readonly TimeSpan OverflowCloseDelay = TimeSpan.FromMilliseconds(220);
     private static readonly string[] FallbackBotPalette = ["#0EA5E9", "#6366F1", "#10B981", "#F59E0B"];
 
+    private readonly Ref<Element> _railRootRef = new();
     private readonly Ref<Element> _entriesHostRef = new();
     private readonly Ref<Element> _activePillRef = new();
     private MotionValue? _activePillY;
@@ -33,7 +57,24 @@ public sealed class AwProjectRailView : Component
     private string? _lastActiveSelectionKey;
     private bool _pillSyncScheduled;
 
+    // Pointer-capture drag-and-drop state
+    private string? _pressedProjectId;
+    private long _pressPointerId;
+    private double _pressStartX;
+    private double _pressStartY;
+    private double _dragCurrentY;
+    private bool _isDragging;
+    private string? _draggingProjectId;
+    private AwRailDropPlan? _currentDropPlan;
+    private bool _suppressNextClick;
+
     public AwSidebarState? State { get; set; }
+
+    public bool IsDragging => _isDragging;
+
+    public string? DraggingProjectId => _draggingProjectId;
+
+    public AwRailDropPlan? CurrentDropPlan => _currentDropPlan;
 
     protected override void OnMount()
     {
@@ -58,6 +99,7 @@ public sealed class AwProjectRailView : Component
 
         AppLangResources.LanguageChanged -= OnLanguageChanged;
         CancelOverflowCloseTimer();
+        ResetDragState();
         _activePillY?.Dispose();
         _activePillY = null;
         _activePillPlaced = false;
@@ -105,7 +147,19 @@ public sealed class AwProjectRailView : Component
                     hasVisibleActiveTarget = true;
                 }
 
-                projectEntries.Add(BuildProjectSlot(proj, isActive, state.SelectProject));
+                var isDragged = _isDragging && string.Equals(proj.Id, _draggingProjectId, StringComparison.Ordinal);
+                var dropKind = _currentDropPlan is { } plan
+                    && string.Equals(plan.TargetProjectId, proj.Id, StringComparison.Ordinal)
+                        ? plan.Kind
+                        : AwRailDropKind.None;
+
+                projectEntries.Add(BuildProjectSlot(
+                    proj,
+                    isActive,
+                    HandleProjectClick,
+                    isDragged,
+                    dropKind,
+                    BeginProjectPress));
             }
 
             foreach (var group in state.Groups)
@@ -126,8 +180,11 @@ public sealed class AwProjectRailView : Component
                     Group = group,
                     Members = members,
                     ActiveProjectId = activeProjectId,
-                    OnToggleGroup = state.ToggleGroupExpanded,
-                    OnSelectProject = state.SelectProject,
+                    OnToggleGroup = HandleGroupToggleClick,
+                    OnSelectProject = HandleProjectClick,
+                    DraggingProjectId = _isDragging ? _draggingProjectId : null,
+                    DropPlan = _isDragging ? _currentDropPlan : null,
+                    OnProjectPointerDown = BeginProjectPress,
                 });
             }
         }
@@ -167,19 +224,30 @@ public sealed class AwProjectRailView : Component
         };
         activePill.Attributes["data-slot"] = "rail-active-pill";
 
+        var entriesHostChildren = new NodeList
+        {
+            activePill,
+            new Div
+            {
+                Class = "octopus-rail-entries-stack",
+                Children = projectEntries,
+            },
+        };
+
+        if (_isDragging && _draggingProjectId is not null && state is not null)
+        {
+            var draggedProject = state.Projects.FirstOrDefault(p => string.Equals(p.Id, _draggingProjectId, StringComparison.Ordinal));
+            if (draggedProject is not null)
+            {
+                entriesHostChildren.Add(BuildDragGhost(draggedProject));
+            }
+        }
+
         var entriesHost = new Div
         {
             Ref = _entriesHostRef,
-            Class = "octopus-rail-entries-host",
-            Children =
-            [
-                activePill,
-                new Div
-                {
-                    Class = "octopus-rail-entries-stack",
-                    Children = projectEntries,
-                },
-            ],
+            Class = _isDragging ? "octopus-rail-entries-host dragging" : "octopus-rail-entries-host",
+            Children = entriesHostChildren,
         };
 
         // 3. BOTTOM utility dock: subtle divider + "..." hover overflow drawer + pinned Marketplace + Settings
@@ -189,7 +257,13 @@ public sealed class AwProjectRailView : Component
 
         var rail = new Div
         {
-            Class = "octopus-rail-column",
+            Ref = _railRootRef,
+            Class = _isDragging ? "octopus-rail-column dragging" : "octopus-rail-column",
+            TabIndex = -1,
+            OnPointerMove = HandleRailPointerMove,
+            OnPointerUp = HandleRailPointerUp,
+            OnPointerCancel = HandleRailPointerCancel,
+            OnKeyDown = HandleRailKeyDown,
             Children =
             [
                 new Div
@@ -210,6 +284,11 @@ public sealed class AwProjectRailView : Component
             ],
         };
         rail.Attributes["data-slot"] = "octopus-rail";
+        if (_isDragging && _draggingProjectId is not null)
+        {
+            rail.Attributes["data-dragging-project"] = _draggingProjectId;
+        }
+
         return rail;
     }
 
@@ -684,12 +763,37 @@ public sealed class AwProjectRailView : Component
         };
     }
 
-    internal static Div BuildProjectSlot(AwProjectChipItem project, bool isActive, Action<string>? onSelect)
+    internal static Div BuildProjectSlot(
+        AwProjectChipItem project,
+        bool isActive,
+        Action<string>? onSelect,
+        bool isDragging = false,
+        AwRailDropKind dropMark = AwRailDropKind.None,
+        Action<string, PointerEvent>? onPointerDown = null)
     {
         var image = AwSidebarStyles.TryLoadIconImage(project.IconImagePath, project.Id);
-        var chip = BuildProjectChip(project, isActive, onSelect, image);
+        var chip = BuildProjectChip(project, isActive, onSelect, image, isDragging, onPointerDown);
 
         var slotChildren = new NodeList();
+        if (dropMark == AwRailDropKind.InsertBefore)
+        {
+            var beforeLine = new Div { Class = "octopus-rail-drop-line before" };
+            beforeLine.Attributes["data-drop-mark"] = "before";
+            slotChildren.Add(beforeLine);
+        }
+        else if (dropMark == AwRailDropKind.InsertAfter)
+        {
+            var afterLine = new Div { Class = "octopus-rail-drop-line after" };
+            afterLine.Attributes["data-drop-mark"] = "after";
+            slotChildren.Add(afterLine);
+        }
+        else if (dropMark == AwRailDropKind.GroupWith)
+        {
+            var dropRing = new Div { Class = "octopus-rail-drop-ring" };
+            dropRing.Attributes["data-drop-mark"] = "group";
+            slotChildren.Add(dropRing);
+        }
+
         if (isActive)
         {
             slotChildren.Add(new Div { Class = "octopus-rail-slot-ring active" });
@@ -718,9 +822,17 @@ public sealed class AwProjectRailView : Component
 
         var slot = new Div
         {
-            Class = "octopus-rail-slot",
+            Class = isDragging ? "octopus-rail-slot dragging" : "octopus-rail-slot",
             Children = slotChildren,
         };
+        slot.Attributes["data-rail-slot-kind"] = "project";
+        slot.Attributes["data-rail-slot-id"] = project.Id;
+        slot.Attributes["data-rail-group-id"] = project.GroupId ?? string.Empty;
+        if (isDragging)
+        {
+            slot.Attributes["data-dragging"] = "true";
+        }
+
         if (isActive)
         {
             slot.Attributes["data-rail-pill-target"] = "chip:" + project.Id;
@@ -733,7 +845,10 @@ public sealed class AwProjectRailView : Component
         AwProjectChipItem project,
         bool isActive,
         Action<string>? onSelect,
-        ImageSource? preloadedImage = null)
+        ImageSource? preloadedImage = null,
+        bool isDragging = false,
+        Action<string, PointerEvent>? onPointerDown = null,
+        bool isDragGhost = false)
     {
         var image = preloadedImage ?? AwSidebarStyles.TryLoadIconImage(project.IconImagePath, project.Id);
         Node iconNode;
@@ -761,7 +876,7 @@ public sealed class AwProjectRailView : Component
         {
             iconNode = new Text(project.Initial)
             {
-                Style = "font-size:var(--arc-type-sm, 12px);font-weight:700;color:#FFFFFF;",
+                Style = "font-size:var(--arc-type-sm, 12px);font-weight:700;line-height:1;color:#FFFFFF;",
             };
         }
 
@@ -769,6 +884,11 @@ public sealed class AwProjectRailView : Component
         var chipClass = isActive || image is not null
             ? "octopus-rail-tile active"
             : "octopus-rail-tile inactive";
+        if (isDragging)
+        {
+            chipClass += " dragging";
+        }
+
         var tip = string.IsNullOrWhiteSpace(project.Path) ? project.Name : $"{project.Name}\n{project.Path}";
 
         var chip = new Div
@@ -776,14 +896,24 @@ public sealed class AwProjectRailView : Component
             Class = chipClass,
             Style = $"background-color:{bg};color:#FFFFFF;",
             OnClick = _ => onSelect?.Invoke(project.Id),
+            OnPointerDown = onPointerDown is null ? null : e => onPointerDown(project.Id, e),
             Children = [iconNode],
         };
-        chip.Attributes["data-project-chip"] = project.Id;
+        if (!isDragGhost)
+        {
+            chip.Attributes["data-project-chip"] = project.Id;
+            chip.Attributes["data-draggable"] = "true";
+        }
         chip.Attributes["title"] = tip;
         chip.Attributes["aria-label"] = project.Name;
         if (isActive)
         {
             chip.Attributes["data-active"] = "true";
+        }
+
+        if (isDragging)
+        {
+            chip.Attributes["data-dragging"] = "true";
         }
 
         return chip;
@@ -977,6 +1107,413 @@ public sealed class AwProjectRailView : Component
     {
         _overflowCloseHandle?.Dispose();
         _overflowCloseHandle = null;
+    }
+
+    private void HandleProjectClick(string projectId)
+    {
+        if (_suppressNextClick)
+        {
+            _suppressNextClick = false;
+            return;
+        }
+
+        State?.SelectProject(projectId);
+    }
+
+    private void HandleGroupToggleClick(string groupId)
+    {
+        if (_suppressNextClick)
+        {
+            _suppressNextClick = false;
+            return;
+        }
+
+        State?.ToggleGroupExpanded(groupId);
+    }
+
+    private void BeginProjectPress(string projectId, PointerEvent e)
+    {
+        if (e.PointerType == PointerType.Mouse
+            && !e.Buttons.HasFlag(PointerButtons.Left)
+            && e.Button != PointerButtons.Left)
+        {
+            return;
+        }
+
+        _pressedProjectId = projectId;
+        _pressPointerId = e.PointerId;
+        _pressStartX = e.Position.X;
+        _pressStartY = e.Position.Y;
+        _dragCurrentY = e.Position.Y;
+        _isDragging = false;
+        _draggingProjectId = null;
+        _currentDropPlan = null;
+        _suppressNextClick = false;
+    }
+
+    private void HandleRailPointerMove(PointerEvent e)
+    {
+        if (_pressedProjectId is null && !_isDragging)
+        {
+            return;
+        }
+
+        if (!_isDragging)
+        {
+            if (e.PointerType == PointerType.Mouse && !e.Buttons.HasFlag(PointerButtons.Left))
+            {
+                _pressedProjectId = null;
+                return;
+            }
+
+            var dx = e.Position.X - _pressStartX;
+            var dy = e.Position.Y - _pressStartY;
+            if (Math.Abs(dx) < DragThreshold && Math.Abs(dy) < DragThreshold)
+            {
+                return;
+            }
+
+            _isDragging = true;
+            _draggingProjectId = _pressedProjectId;
+            _suppressNextClick = true;
+            _railRootRef.Current?.SetPointerCapture(e.PointerId);
+            _railRootRef.Current?.Focus();
+        }
+
+        _dragCurrentY = e.Position.Y;
+        _currentDropPlan = ComputeDropPlan(e.Position.Y);
+        Invalidate();
+        e.StopPropagation();
+    }
+
+    private void HandleRailPointerUp(PointerEvent e)
+    {
+        if (!_isDragging)
+        {
+            _pressedProjectId = null;
+            return;
+        }
+
+        _railRootRef.Current?.ReleasePointerCapture(e.PointerId);
+        var sourceId = _draggingProjectId;
+        var plan = ComputeDropPlan(e.Position.Y);
+
+        _isDragging = false;
+        _draggingProjectId = null;
+        _pressedProjectId = null;
+        _currentDropPlan = null;
+
+        if (sourceId is not null && plan.Kind != AwRailDropKind.None)
+        {
+            CommitDropPlan(sourceId, plan);
+        }
+
+        Invalidate();
+        SchedulePillSync();
+        e.StopPropagation();
+    }
+
+    private void HandleRailPointerCancel(PointerEvent e) => AbortDrag(e.PointerId);
+
+    private void HandleRailKeyDown(KeyEvent e)
+    {
+        if (_isDragging
+            && (e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal)))
+        {
+            AbortDrag(_pressPointerId);
+            e.StopPropagation();
+        }
+    }
+
+    private void AbortDrag(long pointerId)
+    {
+        if (!_isDragging && _pressedProjectId is null)
+        {
+            return;
+        }
+
+        _railRootRef.Current?.ReleasePointerCapture(pointerId);
+        ResetDragState();
+        Invalidate();
+    }
+
+    private void ResetDragState()
+    {
+        _isDragging = false;
+        _draggingProjectId = null;
+        _pressedProjectId = null;
+        _currentDropPlan = null;
+        _suppressNextClick = false;
+    }
+
+    private AwRailDropPlan ComputeDropPlan(double pointerY)
+    {
+        var state = State;
+        var sourceId = _draggingProjectId;
+        var host = _entriesHostRef.Current;
+        if (state is null || sourceId is null || host is null)
+        {
+            return new AwRailDropPlan(AwRailDropKind.None);
+        }
+
+        var source = state.Projects.FirstOrDefault(p => string.Equals(p.Id, sourceId, StringComparison.Ordinal));
+        if (source is null)
+        {
+            return new AwRailDropPlan(AwRailDropKind.None);
+        }
+
+        var ungroupedSlots = new List<(string Id, Rect Bounds)>();
+        var groupSlots = new List<(string GroupId, bool Expanded, Rect Bounds, List<(string MemberId, Rect Bounds)> Members)>();
+        CollectRailSlotBounds(host, ungroupedSlots, groupSlots);
+
+        // 1. Check ungrouped project chip slots
+        foreach (var (slotId, rect) in ungroupedSlots)
+        {
+            if (pointerY < rect.Top - 2.0 || pointerY > rect.Bottom + 2.0)
+            {
+                continue;
+            }
+
+            if (string.Equals(slotId, sourceId, StringComparison.Ordinal))
+            {
+                return new AwRailDropPlan(AwRailDropKind.None);
+            }
+
+            var ratio = (pointerY - rect.Top) / Math.Max(1.0, rect.Height);
+            if (ratio < EdgeZoneRatio)
+            {
+                return new AwRailDropPlan(AwRailDropKind.InsertBefore, TargetProjectId: slotId);
+            }
+
+            if (ratio > 1.0 - EdgeZoneRatio)
+            {
+                return new AwRailDropPlan(AwRailDropKind.InsertAfter, TargetProjectId: slotId);
+            }
+
+            return new AwRailDropPlan(AwRailDropKind.GroupWith, TargetProjectId: slotId);
+        }
+
+        // 2. Check group folders and expanded group capsules
+        foreach (var (groupId, expanded, groupRect, members) in groupSlots)
+        {
+            if (pointerY < groupRect.Top - 2.0 || pointerY > groupRect.Bottom + 2.0)
+            {
+                continue;
+            }
+
+            if (expanded)
+            {
+                for (var i = 0; i < members.Count; i++)
+                {
+                    var (memberId, memberRect) = members[i];
+                    if (pointerY < memberRect.Top - 1.0 || pointerY > memberRect.Bottom + 1.0)
+                    {
+                        continue;
+                    }
+
+                    if (string.Equals(memberId, sourceId, StringComparison.Ordinal))
+                    {
+                        return new AwRailDropPlan(AwRailDropKind.None);
+                    }
+
+                    var memberRatio = (pointerY - memberRect.Top) / Math.Max(1.0, memberRect.Height);
+                    return memberRatio < 0.5
+                        ? new AwRailDropPlan(AwRailDropKind.InsertBefore, TargetProjectId: memberId, TargetGroupId: groupId, InsertIndex: i)
+                        : new AwRailDropPlan(AwRailDropKind.InsertAfter, TargetProjectId: memberId, TargetGroupId: groupId, InsertIndex: i + 1);
+                }
+
+                // Over expanded group header or capsule rim
+                var gRatio = (pointerY - groupRect.Top) / Math.Max(1.0, groupRect.Height);
+                if (string.Equals(source.GroupId, groupId, StringComparison.Ordinal))
+                {
+                    return gRatio < 0.15
+                        ? new AwRailDropPlan(AwRailDropKind.UngroupToRail)
+                        : new AwRailDropPlan(AwRailDropKind.None);
+                }
+
+                return new AwRailDropPlan(AwRailDropKind.MoveIntoGroup, TargetGroupId: groupId);
+            }
+
+            // Collapsed group folder
+            var folderRatio = (pointerY - groupRect.Top) / Math.Max(1.0, groupRect.Height);
+            if (folderRatio < EdgeZoneRatio)
+            {
+                return string.Equals(source.GroupId, groupId, StringComparison.Ordinal)
+                    ? new AwRailDropPlan(AwRailDropKind.UngroupToRail)
+                    : new AwRailDropPlan(AwRailDropKind.InsertBefore, TargetGroupId: groupId, InsertIndex: 0);
+            }
+
+            if (folderRatio > 1.0 - EdgeZoneRatio)
+            {
+                return string.Equals(source.GroupId, groupId, StringComparison.Ordinal)
+                    ? new AwRailDropPlan(AwRailDropKind.None)
+                    : new AwRailDropPlan(AwRailDropKind.InsertAfter, TargetGroupId: groupId);
+            }
+
+            return string.Equals(source.GroupId, groupId, StringComparison.Ordinal)
+                ? new AwRailDropPlan(AwRailDropKind.None)
+                : new AwRailDropPlan(AwRailDropKind.MoveIntoGroup, TargetGroupId: groupId);
+        }
+
+        // 3. Above all slots
+        var firstTop = double.PositiveInfinity;
+        var lastBottom = double.NegativeInfinity;
+        foreach (var (_, r) in ungroupedSlots)
+        {
+            firstTop = Math.Min(firstTop, r.Top);
+            lastBottom = Math.Max(lastBottom, r.Bottom);
+        }
+
+        foreach (var (_, _, r, _) in groupSlots)
+        {
+            firstTop = Math.Min(firstTop, r.Top);
+            lastBottom = Math.Max(lastBottom, r.Bottom);
+        }
+
+        if (pointerY < firstTop)
+        {
+            if (ungroupedSlots.Count > 0 && !string.Equals(ungroupedSlots[0].Id, sourceId, StringComparison.Ordinal))
+            {
+                return new AwRailDropPlan(AwRailDropKind.InsertBefore, TargetProjectId: ungroupedSlots[0].Id);
+            }
+
+            return !string.IsNullOrEmpty(source.GroupId)
+                ? new AwRailDropPlan(AwRailDropKind.UngroupToRail)
+                : new AwRailDropPlan(AwRailDropKind.None);
+        }
+
+        // 4. Below all slots (empty rail space)
+        if (pointerY > lastBottom)
+        {
+            if (!string.IsNullOrEmpty(source.GroupId))
+            {
+                return new AwRailDropPlan(AwRailDropKind.UngroupToRail);
+            }
+
+            if (ungroupedSlots.Count > 0 && !string.Equals(ungroupedSlots[^1].Id, sourceId, StringComparison.Ordinal))
+            {
+                return new AwRailDropPlan(AwRailDropKind.InsertAfter, TargetProjectId: ungroupedSlots[^1].Id);
+            }
+        }
+
+        return new AwRailDropPlan(AwRailDropKind.None);
+    }
+
+    private void CommitDropPlan(string sourceProjectId, AwRailDropPlan plan)
+    {
+        var state = State;
+        if (state is null)
+        {
+            return;
+        }
+
+        switch (plan.Kind)
+        {
+            case AwRailDropKind.InsertBefore when !string.IsNullOrEmpty(plan.TargetProjectId):
+                state.ReorderProject(sourceProjectId, plan.TargetProjectId, insertAfter: false);
+                break;
+            case AwRailDropKind.InsertAfter when !string.IsNullOrEmpty(plan.TargetProjectId):
+                state.ReorderProject(sourceProjectId, plan.TargetProjectId, insertAfter: true);
+                break;
+            case AwRailDropKind.InsertBefore when !string.IsNullOrEmpty(plan.TargetGroupId):
+                state.MoveProjectToGroup(sourceProjectId, plan.TargetGroupId, insertIndex: 0);
+                break;
+            case AwRailDropKind.InsertAfter when !string.IsNullOrEmpty(plan.TargetGroupId):
+                state.MoveProjectToGroup(sourceProjectId, plan.TargetGroupId, insertIndex: null);
+                break;
+            case AwRailDropKind.GroupWith when !string.IsNullOrEmpty(plan.TargetProjectId):
+                state.GroupProjects(sourceProjectId, plan.TargetProjectId);
+                break;
+            case AwRailDropKind.MoveIntoGroup when !string.IsNullOrEmpty(plan.TargetGroupId):
+                state.MoveProjectToGroup(sourceProjectId, plan.TargetGroupId, plan.InsertIndex);
+                break;
+            case AwRailDropKind.UngroupToRail:
+                state.UngroupProject(sourceProjectId, beforeProjectId: null);
+                break;
+        }
+    }
+
+    private Div BuildDragGhost(AwProjectChipItem project)
+    {
+        var hostY = _entriesHostRef.Current?.GetBoundingRect().Y ?? 0.0;
+        var top = Math.Max(0.0, _dragCurrentY - hostY - 14.0);
+        var tile = BuildProjectChip(project, isActive: true, onSelect: null, isDragGhost: true);
+        var ghost = new Div
+        {
+            Class = "octopus-rail-drag-ghost",
+            Style = FormattableString.Invariant($"top:{top:0.##}px;"),
+            Children = [tile],
+        };
+        ghost.Attributes["data-slot"] = "rail-drag-ghost";
+        return ghost;
+    }
+
+    private static void CollectRailSlotBounds(
+        Element node,
+        List<(string Id, Rect Bounds)> ungroupedSlots,
+        List<(string GroupId, bool Expanded, Rect Bounds, List<(string MemberId, Rect Bounds)> Members)> groupSlots)
+    {
+        var kind = node.GetAttribute("data-rail-slot-kind");
+        if (string.Equals(kind, "group", StringComparison.Ordinal))
+        {
+            var groupId = node.GetAttribute("data-rail-slot-id") ?? string.Empty;
+            var expanded = string.Equals(node.GetAttribute("data-expanded"), "true", StringComparison.Ordinal);
+            var bounds = node.GetBoundingRect();
+            var members = new List<(string MemberId, Rect Bounds)>();
+            if (expanded)
+            {
+                CollectGroupMemberBounds(node, groupId, members);
+            }
+
+            if (!string.IsNullOrEmpty(groupId) && bounds.Height > 0)
+            {
+                groupSlots.Add((groupId, expanded, bounds, members));
+            }
+
+            return;
+        }
+
+        if (string.Equals(kind, "project", StringComparison.Ordinal))
+        {
+            var projectId = node.GetAttribute("data-rail-slot-id") ?? string.Empty;
+            var groupId = node.GetAttribute("data-rail-group-id") ?? string.Empty;
+            var bounds = node.GetBoundingRect();
+            if (!string.IsNullOrEmpty(projectId) && string.IsNullOrEmpty(groupId) && bounds.Height > 0)
+            {
+                ungroupedSlots.Add((projectId, bounds));
+            }
+
+            return;
+        }
+
+        var children = node.ElementChildren;
+        for (var i = 0; i < children.Count; i++)
+        {
+            CollectRailSlotBounds(children[i], ungroupedSlots, groupSlots);
+        }
+    }
+
+    private static void CollectGroupMemberBounds(Element node, string expectedGroupId, List<(string MemberId, Rect Bounds)> members)
+    {
+        var children = node.ElementChildren;
+        for (var i = 0; i < children.Count; i++)
+        {
+            var child = children[i];
+            if (string.Equals(child.GetAttribute("data-rail-slot-kind"), "project", StringComparison.Ordinal)
+                && string.Equals(child.GetAttribute("data-rail-group-id"), expectedGroupId, StringComparison.Ordinal))
+            {
+                var id = child.GetAttribute("data-rail-slot-id") ?? string.Empty;
+                var bounds = child.GetBoundingRect();
+                if (!string.IsNullOrEmpty(id) && bounds.Height > 0)
+                {
+                    members.Add((id, bounds));
+                }
+
+                continue;
+            }
+
+            CollectGroupMemberBounds(child, expectedGroupId, members);
+        }
     }
 
     protected override bool PropsEqual(Component other) =>

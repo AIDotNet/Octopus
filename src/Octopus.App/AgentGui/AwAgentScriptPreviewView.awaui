@@ -29,6 +29,7 @@
                 <ItemsRepeater ItemsSource="@State.Lines"
                                ItemKey="@ResolveLineKey"
                                ItemTemplate="@RenderLine"
+                               ItemHeight="20"
                                EstimatedItemHeight="20"
                                Overscan="10"
                                RowGap="1"

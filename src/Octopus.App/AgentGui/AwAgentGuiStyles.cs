@@ -1,3 +1,5 @@
+using System.Collections.Concurrent;
+using System.Globalization;
 using AwAUI.UI;
 
 namespace Octopus.App.AgentGui;
@@ -12,7 +14,60 @@ public static class AwAgentGuiStyles
 {
     public const string SourceName = "octopus:agentgui/styles.css";
 
+    private const int MaxCachedAttachmentImages = 256;
     private static int s_registered;
+    private static readonly ConcurrentDictionary<string, CachedAttachmentImage> AttachmentImageCache = new(StringComparer.Ordinal);
+
+    private readonly record struct CachedAttachmentImage(long WriteTicksUtc, ImageSource? Source);
+
+    /// <summary>
+    /// Safely loads and caches a local image attachment from disk as an AwAUI <see cref="ImageSource"/>.
+    /// Returns <see langword="null"/> when the path is empty, missing, empty-byte, or unreadable so restored
+    /// timeline entries without a local file gracefully fall back to a compact plain chip.
+    /// </summary>
+    public static ImageSource? TryLoadAttachmentImage(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return null;
+        }
+
+        try
+        {
+            if (!File.Exists(path))
+            {
+                AttachmentImageCache.TryRemove(path, out _);
+                return null;
+            }
+
+            var ticks = File.GetLastWriteTimeUtc(path).Ticks;
+            if (AttachmentImageCache.TryGetValue(path, out var cached) && cached.WriteTicksUtc == ticks)
+            {
+                return cached.Source;
+            }
+
+            var bytes = File.ReadAllBytes(path);
+            if (bytes.Length == 0)
+            {
+                AttachmentImageCache[path] = new CachedAttachmentImage(ticks, null);
+                return null;
+            }
+
+            if (AttachmentImageCache.Count >= MaxCachedAttachmentImages)
+            {
+                AttachmentImageCache.Clear();
+            }
+
+            var cacheKey = string.Create(CultureInfo.InvariantCulture, $"agentgui-attachment:{path}:{ticks}");
+            var source = ImageSource.FromBytes(bytes, cacheKey);
+            AttachmentImageCache[path] = new CachedAttachmentImage(ticks, source);
+            return source;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException or ArgumentException)
+        {
+            return null;
+        }
+    }
 
     public static string Css => """
         .aw-agent-tab {
@@ -163,6 +218,20 @@ public static class AwAgentGuiStyles
             font-family: var(--arc-font-mono);
             font-size: 10.5px;
             font-weight: 500;
+        }
+
+        .aw-header-mcp-count {
+            font-size: 10.5px;
+            font-weight: 600;
+            color: var(--arc-text-secondary);
+        }
+
+        .aw-header-mcp-warning-dot {
+            width: 6px;
+            height: 6px;
+            border-radius: 999px;
+            background-color: var(--arc-warning);
+            flex-shrink: 0;
         }
 
         .aw-parent-crumb {
@@ -337,7 +406,7 @@ public static class AwAgentGuiStyles
             flex: 1;
             min-height: 0;
             overflow-y: auto;
-            padding: 12px 18px 8px 18px;
+            padding: 12px 18px 24px 18px;
         }
 
         .aw-timeline-item {
@@ -365,9 +434,9 @@ public static class AwAgentGuiStyles
             display: flex;
             flex-direction: column;
             gap: 6px;
-            padding: 7px 12px;
+            padding: 6px 10px;
             border-radius: 9px;
-            background-color: var(--arc-surface);
+            background-color: var(--arc-surface-muted);
             border: 1px solid var(--arc-border-subtle);
             color: var(--arc-foreground);
         }
@@ -382,7 +451,8 @@ public static class AwAgentGuiStyles
             transition: opacity 140ms ease;
         }
 
-        .aw-user-turn:hover .aw-user-turn-actions {
+        .aw-user-turn:hover .aw-user-turn-actions,
+        .aw-user-turn:focus-within .aw-user-turn-actions {
             opacity: 0.88;
         }
 
@@ -473,7 +543,7 @@ public static class AwAgentGuiStyles
             color: var(--arc-text-muted);
             opacity: 0.65;
             transform: rotate(0deg);
-            transition: transform 150ms ease-out, opacity 120ms ease, color 120ms ease;
+            transition: transform 160ms ease-out, opacity 120ms ease, color 120ms ease;
         }
 
         .aw-disclosure-chevron.expanded {
@@ -485,11 +555,23 @@ public static class AwAgentGuiStyles
             color: var(--arc-text-secondary);
         }
 
+        .aw-step-chevron {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            transform: rotate(0deg);
+            transition: transform 160ms ease-out;
+        }
+
+        .aw-step-chevron.expanded {
+            transform: rotate(90deg);
+        }
+
         .aw-work-steps-rail {
             display: flex;
             flex-direction: column;
             gap: 2px;
-            border-left: 1.5px solid var(--arc-border-subtle);
+            border-left: 1px solid var(--arc-border-subtle);
             margin: 2px 0 4px 2px;
             padding: 1px 0 1px 12px;
         }
@@ -531,7 +613,7 @@ public static class AwAgentGuiStyles
         }
 
         .aw-work-step-mark.done {
-            color: var(--arc-success);
+            color: var(--arc-text-muted);
         }
 
         .aw-work-step-mark.failed {
@@ -587,17 +669,95 @@ public static class AwAgentGuiStyles
             transition: opacity 120ms ease;
         }
 
-        .aw-work-step-line:hover .aw-work-step-copy {
-            opacity: 0.92;
+        .aw-work-step-line:hover .aw-work-step-copy,
+        .aw-work-step-line:focus-within .aw-work-step-copy {
+            opacity: 1;
         }
 
         .aw-tool-detail-rail {
             display: flex;
             flex-direction: column;
-            gap: 5px;
+            gap: 4px;
             border-left: 1px solid var(--arc-border);
             margin: 2px 0 6px 16px;
             padding: 2px 0 2px 10px;
+        }
+
+        .aw-tool-action-strip {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .aw-tool-action-links {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            flex-wrap: wrap;
+            gap: 10px;
+            min-width: 0;
+        }
+
+        .aw-tool-meta-text {
+            font-family: var(--arc-font-mono);
+            font-size: 11px;
+            color: var(--arc-text-muted);
+            white-space: nowrap;
+        }
+
+        .aw-text-link {
+            background-color: transparent;
+            border: 0;
+            padding: 0;
+            font-size: 11px;
+            color: var(--arc-text-muted);
+            cursor: pointer;
+            white-space: nowrap;
+            transition: color 120ms ease;
+        }
+
+        .aw-text-link:hover {
+            color: var(--arc-foreground);
+        }
+
+        .aw-text-link.accent {
+            color: var(--arc-accent-strong);
+        }
+
+        .aw-text-link.accent:hover {
+            color: var(--arc-foreground);
+        }
+
+        .aw-tool-command-preview {
+            font-family: var(--arc-font-mono);
+            font-size: 11.5px;
+            color: var(--arc-text-secondary);
+            white-space: pre-wrap;
+            max-height: 76px;
+            overflow-y: auto;
+            line-height: 1.45;
+        }
+
+        .aw-tool-scroll-body {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            max-height: 220px;
+            overflow-y: auto;
+        }
+
+        .aw-tool-plain-output {
+            font-family: var(--arc-font-mono);
+            font-size: 11.5px;
+            color: var(--arc-text-secondary);
+            white-space: pre-wrap;
+            line-height: 1.45;
+        }
+
+        .aw-tool-plain-output.stderr {
+            color: var(--arc-danger);
         }
 
         /* Assistant bottom action strip (Copy, Copy Markdown/Retry, Fork — 02 PNG) */
@@ -678,19 +838,36 @@ public static class AwAgentGuiStyles
             white-space: pre-wrap;
         }
 
-        .aw-diff-box {
+        .aw-diff-lines {
             display: flex;
             flex-direction: column;
-            border-radius: 6px;
-            border: 1px solid var(--arc-border-subtle);
-            overflow: hidden;
             font-family: var(--arc-font-mono);
             font-size: 11.5px;
         }
 
         .aw-diff-line {
-            padding: 1px 8px;
-            white-space: pre;
+            display: flex;
+            flex-direction: row;
+            align-items: flex-start;
+            padding: 1px 6px;
+            line-height: 1.45;
+        }
+
+        .aw-diff-prefix {
+            width: 14px;
+            flex-shrink: 0;
+            opacity: 0.7;
+            user-select: none;
+            font-family: var(--arc-font-mono);
+            font-size: 11.5px;
+        }
+
+        .aw-diff-text {
+            flex: 1;
+            min-width: 0;
+            white-space: pre-wrap;
+            font-family: var(--arc-font-mono);
+            font-size: 11.5px;
         }
 
         .aw-diff-line.add {
@@ -703,21 +880,116 @@ public static class AwAgentGuiStyles
             color: var(--arc-danger);
         }
 
-        .aw-approval-card {
+        /* Lightweight left-accent Permission / Question / Plan / UrlAuth strips (1:1 Avalonia parity) */
+        .aw-approval-strip {
             display: flex;
             flex-direction: column;
-            gap: 8px;
-            padding: 10px 12px;
-            border-radius: 8px;
-            background-color: var(--arc-surface);
-            border: 1px solid var(--arc-border-subtle);
-            border-left: 2.5px solid var(--arc-warning);
+            gap: 0;
+            margin: 2px 0 6px 0;
+            padding: 3px 0 3px 10px;
+            border-left: 2px solid var(--arc-accent-strong);
+            transition: border-color 180ms ease, opacity 160ms ease;
         }
 
-        .aw-approval-card.url {
-            border-color: var(--octopus-warning-tint-border);
-            border-left: 2.5px solid var(--arc-warning);
-            background-color: var(--octopus-warning-tint-background);
+        .aw-approval-strip.permission {
+            border-left-color: var(--arc-warning);
+        }
+
+        .aw-approval-strip.resolved {
+            border-left-color: var(--arc-border-subtle);
+        }
+
+        .aw-approval-header {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .aw-approval-body {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            padding-top: 6px;
+        }
+
+        .aw-chip-choice {
+            display: inline-flex;
+            flex-direction: column;
+            gap: 1px;
+            padding: 4px 8px;
+            border-radius: 6px;
+            background-color: var(--arc-surface-muted);
+            border: 1px solid var(--arc-border-subtle);
+            color: var(--arc-foreground);
+            font-size: var(--arc-type-xs, 12px);
+            font-weight: 500;
+            cursor: pointer;
+            transition: background-color 140ms ease, border-color 140ms ease, transform 100ms ease;
+        }
+
+        .aw-chip-choice:hover {
+            border-color: var(--arc-border);
+        }
+
+        .aw-chip-choice:active {
+            transform: scale(0.97);
+        }
+
+        .aw-chip-choice.selected {
+            background-color: var(--arc-accent-subtle);
+            border-color: var(--arc-accent-strong);
+        }
+
+        /* Lightweight left-accent pure-text notice strips (Error / Interrupted / Compaction) */
+        .aw-notice-strip {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            border-left: 2px solid var(--arc-border-subtle);
+            padding: 2px 0 2px 10px;
+            margin: 2px 0;
+            color: var(--arc-text-muted);
+        }
+
+        .aw-notice-strip.danger {
+            border-left-color: var(--arc-danger);
+            color: var(--arc-danger);
+        }
+
+        .aw-notice-strip.warning {
+            border-left-color: var(--arc-warning);
+            color: var(--arc-warning);
+        }
+
+        /* Centered System / Agent-Switch divider pill flanked by subtle 1px rules */
+        .aw-system-divider-wrap {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 10px;
+            margin: 6px 0;
+            width: 100%;
+        }
+
+        .aw-system-divider-rule {
+            flex: 1;
+            height: 1px;
+            background-color: var(--arc-border-subtle);
+        }
+
+        .aw-agent-switch-pill {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 6px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            background-color: var(--arc-surface-muted);
+            border: 1px solid var(--arc-border-subtle);
+            font-size: 11px;
+            color: var(--arc-text-secondary);
         }
 
         .aw-jump-bottom {
@@ -905,6 +1177,11 @@ public static class AwAgentGuiStyles
             border-color: var(--octopus-warning-tint-border);
         }
 
+        .aw-queue-items-list {
+            border-top: 1px solid var(--arc-border-subtle);
+            padding: 4px 5px;
+        }
+
         .aw-queue-item {
             display: flex;
             flex-direction: row;
@@ -912,10 +1189,47 @@ public static class AwAgentGuiStyles
             gap: 6px;
             padding: 4px 6px;
             border-radius: 6px;
+            border: 1px solid transparent;
+            transition: background-color 120ms ease, border-color 120ms ease;
         }
 
         .aw-queue-item:hover {
             background-color: var(--arc-surface-muted);
+            border-color: var(--arc-border-subtle);
+        }
+
+        .aw-queue-actions {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 2px;
+            opacity: 0.72;
+            transition: opacity 120ms ease;
+        }
+
+        .aw-queue-item:hover .aw-queue-actions,
+        .aw-queue-item:focus-within .aw-queue-actions {
+            opacity: 1;
+        }
+
+        .aw-queue-send-now-chip {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 3px;
+            height: 21px;
+            padding: 0 6px;
+            border-radius: 5px;
+            background-color: var(--arc-accent-subtle);
+            color: var(--arc-accent-strong);
+            font-size: 10.5px;
+            font-weight: 500;
+            cursor: pointer;
+            transition: background-color 120ms ease, transform 100ms ease;
+        }
+
+        .aw-queue-send-now-chip:active {
+            transform: scale(0.97);
         }
 
         .aw-queue-index {
@@ -964,16 +1278,19 @@ public static class AwAgentGuiStyles
             display: flex;
             flex-direction: column;
             width: 100%;
+            padding: 0 2px;
+            overflow: visible;
         }
 
-        /* Make nested ArcTextarea frameless inside ComposerCard */
+        /* Make nested ArcTextarea frameless inside ComposerCard without clipping left edge */
         .aw-composer-input-host textarea,
         .aw-composer-input-host .arc-textarea,
         .aw-composer-input-host .arc-textarea-field {
             background-color: transparent;
             border-width: 0;
+            outline: none;
             box-shadow: none;
-            padding: 0 2px 2px 2px;
+            padding: 2px 4px;
             font-size: var(--arc-type-sm, 13px);
             line-height: 1.45;
             min-height: var(--octopus-agent-gui-composer-min-height, 42px);
@@ -1024,7 +1341,7 @@ public static class AwAgentGuiStyles
             color: var(--arc-foreground);
         }
 
-        /* Unified Split Engine / Model + Effort Capsule (01, 02, 03a PNGs) */
+        /* Unified Split Engine / Model + Account Badge + Effort Capsule (subtle border, never harsh white) */
         .aw-split-model-capsule {
             display: inline-flex;
             flex-direction: row;
@@ -1040,7 +1357,40 @@ public static class AwAgentGuiStyles
 
         .aw-split-model-capsule:hover,
         .aw-split-model-capsule.open {
-            border-color: var(--arc-accent);
+            border-color: var(--arc-border-strong);
+        }
+
+        .aw-composer-account-badge {
+            display: inline-flex;
+            align-items: center;
+            padding: 0 6px;
+            height: 16px;
+            border-radius: 999px;
+            background-color: var(--arc-surface-muted);
+            border: 1px solid var(--arc-border-subtle);
+            color: var(--arc-text-secondary);
+            font-size: 10px;
+            font-weight: 500;
+            max-width: 96px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .aw-chevron-pop,
+        .aw-chevron-popup {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            opacity: 0.68;
+            transform: rotate(0deg);
+            transition: transform 160ms ease-out, opacity 120ms ease;
+        }
+
+        .aw-chevron-pop.open,
+        .aw-chevron-popup.open {
+            transform: rotate(180deg);
+            opacity: 0.92;
         }
 
         .aw-split-capsule-part {
@@ -1158,14 +1508,31 @@ public static class AwAgentGuiStyles
             border-radius: 999px;
             background-color: var(--arc-foreground);
             color: var(--arc-background);
+            border: 1px solid transparent;
             cursor: pointer;
             flex-shrink: 0;
-            transition: opacity 120ms ease, transform 100ms ease, background-color 120ms ease;
+            box-sizing: border-box;
+            transition: opacity 120ms ease, transform 100ms ease, background-color 120ms ease, color 120ms ease, border-color 120ms ease;
+        }
+
+        [data-arc-theme="dark"] .aw-composer-send-btn {
+            background-color: #F2F2F2;
+            color: #141414;
         }
 
         .aw-composer-send-btn.disabled {
-            opacity: 0.42;
+            background-color: var(--arc-surface-muted);
+            color: var(--arc-text-muted);
+            border-color: var(--arc-border-subtle);
+            opacity: 0.78;
             cursor: default;
+        }
+
+        [data-arc-theme="dark"] .aw-composer-send-btn.disabled {
+            background-color: rgba(255, 255, 255, 0.14);
+            color: rgba(255, 255, 255, 0.45);
+            border-color: rgba(255, 255, 255, 0.08);
+            opacity: 1;
         }
 
         .aw-composer-send-btn:not(.disabled):hover {
@@ -1176,8 +1543,10 @@ public static class AwAgentGuiStyles
             transform: scale(0.94);
         }
 
-        .aw-composer-send-btn.stopping {
+        .aw-composer-send-btn.stopping,
+        [data-arc-theme="dark"] .aw-composer-send-btn.stopping {
             background-color: var(--arc-danger);
+            border-color: transparent;
             color: #FFFFFF;
             opacity: 1;
         }
@@ -1262,11 +1631,11 @@ public static class AwAgentGuiStyles
             font-weight: 600;
         }
 
-        /* Attachment Thumbnail Card */
+        /* Attachment Thumbnail Card (60x60 decoded bitmap + bottom scrim + circular close), Compact Plain Chip, & Image Lightbox */
         .aw-attachment-thumb {
             position: relative;
-            width: 58px;
-            height: 58px;
+            width: 60px;
+            height: 60px;
             border-radius: 6px;
             overflow: hidden;
             border: 1px solid var(--arc-border-subtle);
@@ -1275,6 +1644,18 @@ public static class AwAgentGuiStyles
             align-items: center;
             justify-content: center;
             flex-shrink: 0;
+            margin: 0 4px 2px 0;
+        }
+
+        .aw-attachment-thumb.clickable {
+            cursor: pointer;
+        }
+
+        .aw-attachment-thumb-img {
+            width: 100%;
+            height: 100%;
+            object-fit: cover;
+            display: block;
         }
 
         .aw-attachment-thumb-caption {
@@ -1283,10 +1664,135 @@ public static class AwAgentGuiStyles
             right: 0;
             bottom: 0;
             padding: 1px 3px;
-            background-color: var(--octopus-scrim-strong);
+            background-color: var(--octopus-scrim-strong, rgba(0, 0, 0, 0.68));
             color: #FFFFFF;
             font-size: 9px;
             overflow: hidden;
+            white-space: nowrap;
+            text-overflow: ellipsis;
+        }
+
+        .aw-attachment-thumb-remove {
+            position: absolute;
+            top: 2px;
+            right: 2px;
+            width: 16px;
+            height: 16px;
+            border-radius: 8px;
+            background-color: var(--octopus-scrim-strong, rgba(0, 0, 0, 0.72));
+            color: #FFFFFF;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            cursor: pointer;
+            transition: opacity 120ms ease;
+        }
+
+        .aw-attachment-thumb-remove:hover {
+            opacity: 0.9;
+        }
+
+        .aw-attachment-plain-chip {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 4px;
+            padding: 2px 6px;
+            margin: 0 4px 2px 0;
+            border-radius: 5px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border-subtle);
+            color: var(--arc-text-muted);
+            font-size: 11px;
+        }
+
+        .aw-attachment-plain-chip-label {
+            font-size: 11px;
+            color: var(--arc-text-muted);
+            max-width: 180px;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .aw-image-lightbox-scrim {
+            position: absolute;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-color: var(--octopus-scrim-strong, rgba(0, 0, 0, 0.78));
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 28px;
+            z-index: 60;
+            outline: none;
+        }
+
+        .aw-image-lightbox-dialog {
+            display: flex;
+            flex-direction: column;
+            max-width: 90%;
+            max-height: 90%;
+            border-radius: 10px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border);
+            overflow: hidden;
+            box-shadow: 0 18px 48px rgba(0, 0, 0, 0.55);
+        }
+
+        .aw-image-lightbox-header {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 12px;
+            padding: 8px 12px;
+            border-bottom: 1px solid var(--arc-border-subtle);
+            background-color: var(--arc-surface-muted);
+        }
+
+        .aw-image-lightbox-title {
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--arc-foreground);
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .aw-image-lightbox-close {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 24px;
+            height: 24px;
+            border-radius: 6px;
+            color: var(--arc-text-secondary);
+            cursor: pointer;
+            transition: background-color 120ms ease, color 120ms ease;
+        }
+
+        .aw-image-lightbox-close:hover {
+            background-color: var(--arc-surface);
+            color: var(--arc-foreground);
+        }
+
+        .aw-image-lightbox-body {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 12px;
+            overflow: auto;
+        }
+
+        .aw-image-lightbox-img {
+            max-width: 820px;
+            max-height: 620px;
+            object-fit: contain;
+            display: block;
+            border-radius: 4px;
         }
 
         /* Mention Picker */
@@ -1343,100 +1849,88 @@ public static class AwAgentGuiStyles
             color: var(--arc-text-muted);
         }
 
-        /* Permission Segmented Panel */
-        .aw-perm-track {
-            display: flex;
-            flex-direction: row;
-            align-items: center;
-            justify-content: space-between;
-            padding: 3px;
+        /* Permission Segmented Panel (gliding spring thumb + interpolated gradient track fill) */
+        .aw-perm-track-outer {
             border-radius: 999px;
+            padding: 3px;
             background-color: var(--arc-surface-muted);
             border: 1px solid var(--arc-border-subtle);
-            gap: 4px;
+            cursor: pointer;
+            outline: none;
+            user-select: none;
+            transition: border-color 140ms ease;
         }
 
-        .aw-perm-stop {
-            display: inline-flex;
-            align-items: center;
-            justify-content: center;
+        .aw-perm-track-outer:focus-visible {
+            border-color: var(--arc-accent);
+        }
+
+        .aw-perm-track-host {
+            position: relative;
+            height: 36px;
+            width: 100%;
+            border-radius: 999px;
+        }
+
+        .aw-perm-track-fill {
+            position: absolute;
+            left: 0;
+            top: 0;
+            bottom: 0;
+            border-radius: 999px;
+            pointer-events: none;
+        }
+
+        .aw-perm-stop-slot {
+            position: absolute;
+            top: 1px;
             width: 34px;
             height: 34px;
             border-radius: 999px;
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
             background-color: transparent;
-            border: 1.5px solid transparent;
             color: var(--arc-text-muted);
             cursor: pointer;
-            transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
+            transition: background-color 140ms ease, color 140ms ease;
         }
 
-        .aw-perm-stop:hover {
+        .aw-perm-stop-slot.hovered,
+        .aw-perm-stop-slot:hover {
             background-color: var(--arc-surface);
             color: var(--arc-foreground);
         }
 
-        .aw-perm-stop.selected {
-            background-color: var(--octopus-permission-thumb-background, var(--arc-surface));
-            border-color: var(--arc-accent-strong);
-            color: var(--arc-accent-strong);
-        }
-
-        .aw-perm-stop.selected.danger {
-            border-color: var(--arc-danger);
-            color: var(--arc-danger);
-        }
-
-        /* Stepped Pill Slider (Effort selector with gradient track & white circular thumb) */
-        .aw-stepped-slider {
-            display: flex;
-            flex-direction: column;
-            gap: 6px;
-            width: 100%;
-        }
-
-        .aw-stepped-slider-track {
-            position: relative;
-            display: flex;
-            flex-direction: row;
-            align-items: center;
-            justify-content: space-between;
-            height: 22px;
-            padding: 0 3px;
+        .aw-perm-thumb {
+            position: absolute;
+            top: 1px;
+            width: 34px;
+            height: 34px;
             border-radius: 999px;
-            background-color: var(--arc-surface-muted);
-            border: 1px solid var(--arc-border-subtle);
-        }
-
-        .aw-stepped-slider-track.sleek {
-            height: 18px;
-            padding: 0 2px;
-        }
-
-        .aw-stepped-slider-track.max-afterburner {
-            border-color: var(--octopus-brand-accent, var(--arc-accent-strong));
-        }
-
-        .aw-stepped-slider-dot {
             display: inline-flex;
             align-items: center;
             justify-content: center;
-            width: 16px;
-            height: 16px;
-            border-radius: 999px;
-            cursor: pointer;
-            position: relative;
-            z-index: 2;
-            transition: transform 120ms ease, background-color 120ms ease;
+            background-color: var(--octopus-permission-thumb-background, #FFFFFF);
+            border: 1.75px solid #10B981;
+            box-shadow: 0 2px 6px rgba(0, 0, 0, 0.22), 0 1px 2px rgba(0, 0, 0, 0.14);
+            pointer-events: none;
+            transition: transform 120ms ease-out;
         }
 
-        .aw-stepped-slider-dot.active {
-            background-color: #FFFFFF;
-            border: 2px solid var(--arc-accent-strong);
-            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.35);
+        /* Stepped Pill Slider (DrawingSurface pill track + labels) */
+        .aw-stepped-slider {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            width: 100%;
         }
 
-        .aw-stepped-slider-dot.active.max-afterburner {
-            border-color: var(--octopus-brand-accent, var(--arc-accent-strong));
+        .aw-stepped-slider-surface {
+            display: block;
+            width: 100%;
+            height: 28px;
+            outline: none;
         }
 
         .aw-stepped-slider-labels {
@@ -1444,33 +1938,61 @@ public static class AwAgentGuiStyles
             flex-direction: row;
             align-items: center;
             justify-content: space-between;
-            gap: 4px;
+            gap: 2px;
+            padding: 0 1px;
         }
 
         /* ==================== Unified EnginePickerView Popover (03a PNG & EnginePickerView.axaml) ==================== */
+        /* Strip AwA.Arc PopoverContent default w-72 / p-4 / border chrome so .aw-engine-picker is the sole surface */
+        div[data-slot="arc-popover-content"].aw-engine-popover-content,
+        .aw-engine-popover-content {
+            width: auto;
+            min-width: 0;
+            max-width: none;
+            padding: 0;
+            border: 0;
+            border-width: 0;
+            border-radius: 0;
+            background-color: transparent;
+            box-shadow: none;
+        }
+
+        /* Clean tight popover shell for Mode and Custom Options pickers (no w-72 overflow or p-4 double padding) */
+        div[data-slot="arc-popover-content"].aw-composer-popover-content,
+        .aw-composer-popover-content {
+            width: auto;
+            min-width: 0;
+            max-width: none;
+            padding: 0;
+            border-radius: 10px;
+            background-color: var(--arc-surface-raised);
+            border: 1px solid var(--arc-border);
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+        }
+
         @keyframes aw-engine-pop-in {
             from {
-                opacity: 0;
-                transform: translateY(4px) scale(0.985);
+                opacity: 0.92;
+                transform: translateY(3px);
             }
             to {
                 opacity: 1;
-                transform: translateY(0) scale(1);
+                transform: translateY(0);
             }
         }
 
         .aw-engine-picker {
             display: flex;
             flex-direction: column;
-            min-width: 388px;
+            min-width: 396px;
             max-width: 460px;
             border-radius: 12px;
-            background-color: var(--arc-surface);
+            background-color: var(--arc-surface-raised);
             border: 1px solid var(--arc-border);
-            box-shadow: 0 10px 28px rgba(0, 0, 0, 0.4);
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
             overflow: hidden;
             position: relative;
-            animation: aw-engine-pop-in 140ms ease-out;
+            animation: aw-engine-pop-in 120ms ease-out;
         }
 
         .aw-engine-search-bar {
@@ -1478,22 +2000,38 @@ public static class AwAgentGuiStyles
             flex-direction: row;
             align-items: center;
             gap: 8px;
-            padding: 8px 8px 8px 12px;
+            padding: 8px 6px 8px 12px;
             border-bottom: 1px solid var(--arc-border-subtle);
         }
 
-        .aw-engine-search-host {
-            flex: 1;
-            min-width: 0;
+        .aw-engine-search-icon {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            color: var(--arc-text-muted);
+            flex-shrink: 0;
         }
 
-        .aw-engine-search-host input,
-        .aw-engine-search-host .arc-input,
-        .aw-engine-search-host .arc-search-field {
+        .aw-engine-search-input {
+            flex: 1;
+            min-width: 0;
+            height: 26px;
+            padding: 0 2px;
             background-color: transparent;
+            border: 0;
             border-width: 0;
+            outline: none;
             box-shadow: none;
-            font-size: 13px;
+            font-size: 13.5px;
+            color: var(--arc-foreground);
+        }
+
+        .aw-engine-search-input:focus {
+            background-color: transparent;
+            border: 0;
+            border-width: 0;
+            outline: none;
+            box-shadow: none;
         }
 
         .aw-engine-bar {
@@ -1539,8 +2077,14 @@ public static class AwAgentGuiStyles
 
         .aw-engine-tab.selected {
             opacity: 1;
-            background-color: var(--octopus-engine-tab-selected-bg, var(--arc-accent-subtle));
-            border-color: var(--octopus-engine-tab-selected-border, var(--arc-accent));
+            background-color: rgba(15, 23, 42, 0.08);
+            border-color: rgba(15, 23, 42, 0.16);
+            color: var(--arc-foreground);
+        }
+
+        [data-arc-theme="dark"] .aw-engine-tab.selected {
+            background-color: rgba(255, 255, 255, 0.10);
+            border-color: rgba(255, 255, 255, 0.16);
             color: var(--arc-foreground);
         }
 
@@ -1552,7 +2096,7 @@ public static class AwAgentGuiStyles
             height: 6px;
             border-radius: 999px;
             background-color: var(--arc-success);
-            border: 1px solid var(--arc-surface);
+            border: 1px solid var(--arc-surface-raised);
         }
 
         .aw-engine-icon-action {
@@ -1573,20 +2117,148 @@ public static class AwAgentGuiStyles
             color: var(--arc-foreground);
         }
 
+        .aw-engine-model-scroll {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            max-height: 250px;
+            overflow-y: auto;
+            padding: 0 6px 8px 6px;
+        }
+
         .aw-engine-model-row {
             display: flex;
             flex-direction: row;
             align-items: center;
             justify-content: space-between;
             gap: 8px;
-            padding: 6px 10px;
+            padding: 6px 8px;
             border-radius: 8px;
             cursor: pointer;
             transition: background-color 100ms ease;
         }
 
-        .aw-engine-model-row:hover {
+        .aw-engine-model-row:hover,
+        .aw-engine-model-row.kb-focus {
             background-color: var(--octopus-engine-row-hover-bg, var(--arc-surface-muted));
+        }
+
+        .aw-engine-model-left {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 9px;
+            flex: 1;
+            min-width: 0;
+        }
+
+        .aw-engine-model-label {
+            font-size: 13px;
+            font-weight: 500;
+            color: var(--arc-foreground);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .aw-engine-model-check {
+            display: inline-flex;
+            align-items: center;
+            color: var(--arc-text-secondary);
+            flex-shrink: 0;
+        }
+
+        .aw-engine-model-desc {
+            font-size: 10.5px;
+            color: var(--arc-text-muted);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .aw-engine-model-trailing {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 5px;
+            flex-shrink: 0;
+        }
+
+        .aw-engine-model-meta {
+            padding: 1px 6px;
+            border-radius: 999px;
+            background-color: var(--arc-surface-muted);
+            font-family: var(--arc-font-mono);
+            font-size: 10px;
+            color: var(--arc-text-muted);
+        }
+
+        /* Hover-revealed inline 4-bar effort selector (InlineEffortBars parity) */
+        .aw-inline-effort {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 6px;
+            height: 20px;
+            padding: 0 2px;
+            opacity: 0;
+            transition: opacity 100ms ease;
+        }
+
+        .aw-engine-model-row:hover .aw-inline-effort,
+        .aw-engine-model-row.kb-focus .aw-inline-effort {
+            opacity: 1;
+        }
+
+        .aw-inline-effort-label {
+            font-size: 11px;
+            font-weight: 400;
+            color: var(--arc-text-muted);
+            white-space: nowrap;
+        }
+
+        .aw-inline-effort-label.bright {
+            font-weight: 500;
+            color: var(--arc-foreground);
+        }
+
+        .aw-inline-effort-bars {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: flex-end;
+            height: 15px;
+        }
+
+        .aw-inline-effort-hit {
+            display: inline-flex;
+            align-items: flex-end;
+            justify-content: center;
+            height: 18px;
+            padding: 0 1.4px;
+            cursor: pointer;
+        }
+
+        .aw-inline-effort-bar {
+            width: 2.6px;
+            border-radius: 2px;
+            background-color: rgba(15, 23, 42, 0.18);
+            transition: background-color 100ms ease;
+        }
+
+        [data-arc-theme="dark"] .aw-inline-effort-bar {
+            background-color: rgba(255, 255, 255, 0.22);
+        }
+
+        .aw-inline-effort-bar.on {
+            background-color: rgba(15, 23, 42, 0.65);
+        }
+
+        [data-arc-theme="dark"] .aw-inline-effort-bar.on {
+            background-color: rgba(255, 255, 255, 0.72);
+        }
+
+        .aw-inline-effort-bar.on.bright {
+            background-color: var(--arc-foreground);
         }
 
         .aw-engine-model-star {
@@ -1607,8 +2279,9 @@ public static class AwAgentGuiStyles
             color: var(--arc-warning);
         }
 
-        .aw-engine-model-row:hover .aw-engine-model-star {
-            opacity: 0.9;
+        .aw-engine-model-row:hover .aw-engine-model-star,
+        .aw-engine-model-row.kb-focus .aw-engine-model-star {
+            opacity: 0.88;
         }
 
         .aw-engine-model-star:hover {
@@ -1620,7 +2293,7 @@ public static class AwAgentGuiStyles
             display: flex;
             flex-direction: column;
             gap: 8px;
-            padding: 10px 12px 9px 12px;
+            padding: 11px 12px 9px 12px;
             border-top: 1px solid var(--arc-border-subtle);
         }
 
@@ -1639,8 +2312,8 @@ public static class AwAgentGuiStyles
             flex-direction: row;
             align-items: center;
             gap: 5px;
-            height: 28px;
-            padding: 0 9px;
+            height: 30px;
+            padding: 0 10px;
             border-radius: 8px;
             background-color: var(--octopus-engine-footer-pill-bg, var(--arc-surface-muted));
             border: 1px solid var(--octopus-engine-footer-pill-border, var(--arc-border-subtle));
@@ -1658,8 +2331,8 @@ public static class AwAgentGuiStyles
         }
 
         .aw-engine-footer-pill.active {
-            background-color: var(--octopus-engine-tab-selected-bg, var(--arc-accent-subtle));
-            border-color: var(--octopus-engine-tab-selected-border, var(--arc-accent));
+            background-color: rgba(255, 255, 255, 0.10);
+            border-color: rgba(255, 255, 255, 0.16);
             color: var(--arc-foreground);
         }
 
@@ -1674,15 +2347,16 @@ public static class AwAgentGuiStyles
             flex-direction: row;
             align-items: center;
             gap: 6px;
-            height: 28px;
-            padding: 0 9px;
+            height: 30px;
+            padding: 0 10px;
             border-radius: 8px;
             background-color: transparent;
             border: 1px solid transparent;
             color: var(--arc-text-secondary);
-            font-size: 12px;
+            font-size: 12.5px;
             font-weight: 500;
             cursor: pointer;
+            margin-left: auto;
             transition: background-color 120ms ease, border-color 120ms ease, color 120ms ease;
         }
 
@@ -1694,16 +2368,16 @@ public static class AwAgentGuiStyles
         }
 
         .aw-engine-perm-btn.danger {
-            color: var(--arc-danger);
+            color: #FF817A;
         }
 
         .aw-engine-sub-overlay {
             margin: 0 10px 8px 10px;
-            padding: 10px 12px;
-            border-radius: 10px;
-            background-color: var(--arc-background);
+            padding: 12px 14px 14px 14px;
+            border-radius: 12px;
+            background-color: var(--arc-surface-raised);
             border: 1px solid var(--arc-border);
-            box-shadow: 0 6px 20px rgba(0, 0, 0, 0.35);
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
         }
 
         /* Script Preview Modal */

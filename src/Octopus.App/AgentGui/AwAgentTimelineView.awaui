@@ -12,9 +12,10 @@
         <ItemsRepeater ItemsSource="@State.Messages"
                        ItemKey="@ResolveItemKey"
                        ItemTemplate="@RenderMessageRow"
+                       ItemHeight="@((double?)null)"
                        EstimatedItemHeight="96"
                        Overscan="6"
-                       RowGap="4"
+                       RowGap="8"
                        ScrollController="@_scrollController"
                        Style="@("flex: 1; width: 100%; height: 100%;")" />
     </div>
@@ -45,6 +46,10 @@
 
     public Action<AwToolCallStep>? OnOpenDiff { get; set; }
 
+    public Action<AwToolCallStep>? OnOpenScriptPreview { get; set; }
+
+    public Action<AwAttachmentChip>? OnPreviewImage { get; set; }
+
     public Action<string>? OnCopyMessageText { get; set; }
 
     public Action<FilePathReference>? OnCopyFilePath { get; set; }
@@ -56,6 +61,7 @@
     public bool ShowJumpToBottom { get; set; }
 
     private readonly global::AwAUI.UI.ScrollController _scrollController = new();
+    private AwAgentGuiTabState? _subscribedState;
 
     public void ScrollToBottom()
     {
@@ -65,14 +71,59 @@
     protected override void OnMount()
     {
         AwAgentGuiStyles.EnsureRegistered();
-        State.PropertyChanged += HandleStateChanged;
-        State.Messages.CollectionChanged += HandleMessagesChanged;
+        SyncStateSubscription();
     }
 
     protected override void OnUnmount()
     {
-        State.PropertyChanged -= HandleStateChanged;
-        State.Messages.CollectionChanged -= HandleMessagesChanged;
+        UnsubscribeState();
+    }
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwAgentTimelineView)other;
+        State = next.State;
+        MarkdownServices = next.MarkdownServices;
+        PathExistsCheck = next.PathExistsCheck;
+        OnLinkClicked = next.OnLinkClicked;
+        OnReusePrompt = next.OnReusePrompt;
+        OnOpenDiff = next.OnOpenDiff;
+        OnOpenScriptPreview = next.OnOpenScriptPreview;
+        OnPreviewImage = next.OnPreviewImage;
+        OnCopyMessageText = next.OnCopyMessageText;
+        OnCopyFilePath = next.OnCopyFilePath;
+        OnRevealFilePath = next.OnRevealFilePath;
+        OnOpenFilePath = next.OnOpenFilePath;
+        ShowJumpToBottom = next.ShowJumpToBottom;
+        if (IsMounted)
+        {
+            SyncStateSubscription();
+        }
+    }
+
+    private void SyncStateSubscription()
+    {
+        if (ReferenceEquals(_subscribedState, State))
+        {
+            return;
+        }
+
+        UnsubscribeState();
+        _subscribedState = State;
+        _subscribedState.PropertyChanged += HandleStateChanged;
+        _subscribedState.Messages.CollectionChanged += HandleMessagesChanged;
+    }
+
+    private void UnsubscribeState()
+    {
+        if (_subscribedState is null)
+        {
+            return;
+        }
+
+        _subscribedState.PropertyChanged -= HandleStateChanged;
+        _subscribedState.Messages.CollectionChanged -= HandleMessagesChanged;
+        _subscribedState = null;
     }
 
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
@@ -116,6 +167,8 @@
             OnLinkClicked = OnLinkClicked,
             OnReusePrompt = OnReusePrompt,
             OnOpenDiff = OnOpenDiff,
+            OnOpenScriptPreview = OnOpenScriptPreview,
+            OnPreviewImage = OnPreviewImage,
             OnCopyMessageText = OnCopyMessageText,
             OnCopyFilePath = OnCopyFilePath,
             OnRevealFilePath = OnRevealFilePath,

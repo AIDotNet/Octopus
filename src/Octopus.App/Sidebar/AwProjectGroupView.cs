@@ -1,7 +1,5 @@
 using AwA.Arc;
-using AwAUI;
 using AwAUI.UI;
-using Octopus.App.Common.Icons;
 using Octopus.App.Localization;
 using Octopus.App.Shell;
 
@@ -24,6 +22,12 @@ public sealed class AwProjectGroupView : Component
 
     public Action<string>? OnSelectProject { get; set; }
 
+    public string? DraggingProjectId { get; set; }
+
+    public AwRailDropPlan? DropPlan { get; set; }
+
+    public Action<string, PointerEvent>? OnProjectPointerDown { get; set; }
+
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
@@ -44,6 +48,12 @@ public sealed class AwProjectGroupView : Component
             ? AppLangResources.Get(AppLangResourceKind.GroupProjectCountOne)
             : AppLangResources.Format(AppLangResourceKind.GroupProjectCount, Members.Count);
         var tip = $"{group.Name} · {countText}";
+
+        var groupDropKind = DropPlan is { } plan
+            && string.Equals(plan.TargetGroupId, group.Id, StringComparison.Ordinal)
+            && string.IsNullOrEmpty(plan.TargetProjectId)
+                ? plan.Kind
+                : AwRailDropKind.None;
 
         if (!group.IsExpanded)
         {
@@ -72,28 +82,11 @@ public sealed class AwProjectGroupView : Component
                     }
                     else
                     {
-                        Node miniInner;
-                        if (member.Pixel is { } pixel)
-                        {
-                            miniInner = new PixelIconView { Icon = pixel, Size = 8, Foreground = Color.White };
-                        }
-                        else if (AwSidebarStyles.ResolveProjectLucideIcon(member.EffectiveLucideIconName) is { } lucideSvg)
-                        {
-                            miniInner = new Svg(lucideSvg) { Style = "width:7px;height:7px;color:#FFFFFF;flex-shrink:0;" };
-                        }
-                        else
-                        {
-                            miniInner = new Text(member.Initial)
-                            {
-                                Style = "font-size:7px;font-weight:700;line-height:1;color:#FFFFFF;",
-                            };
-                        }
-
+                        // 1:1 with Avalonia ProjectGroupView: clean solid color swatches (no illegible micro-letters inside 8x8 tiles).
                         tiles.Add(new Div
                         {
                             Class = "octopus-rail-group-preview-cell",
                             Style = $"background-color:{member.BackgroundHex};",
-                            Children = [miniInner],
                         });
                     }
                 }
@@ -129,6 +122,25 @@ public sealed class AwProjectGroupView : Component
             folder.Attributes["aria-label"] = tip;
 
             var slotChildren = new NodeList();
+            if (groupDropKind == AwRailDropKind.InsertBefore)
+            {
+                var beforeLine = new Div { Class = "octopus-rail-drop-line before" };
+                beforeLine.Attributes["data-drop-mark"] = "before";
+                slotChildren.Add(beforeLine);
+            }
+            else if (groupDropKind == AwRailDropKind.InsertAfter)
+            {
+                var afterLine = new Div { Class = "octopus-rail-drop-line after" };
+                afterLine.Attributes["data-drop-mark"] = "after";
+                slotChildren.Add(afterLine);
+            }
+            else if (groupDropKind == AwRailDropKind.MoveIntoGroup)
+            {
+                var dropRing = new Div { Class = "octopus-rail-drop-ring" };
+                dropRing.Attributes["data-drop-mark"] = "into-group";
+                slotChildren.Add(dropRing);
+            }
+
             if (hasActive)
             {
                 slotChildren.Add(new Div { Class = "octopus-rail-slot-ring active" });
@@ -155,6 +167,9 @@ public sealed class AwProjectGroupView : Component
                 Class = "octopus-rail-slot",
                 Children = slotChildren,
             };
+            slot.Attributes["data-rail-slot-kind"] = "group";
+            slot.Attributes["data-rail-slot-id"] = group.Id;
+            slot.Attributes["data-expanded"] = "false";
             if (hasActive)
             {
                 slot.Attributes["data-rail-pill-target"] = "group:" + group.Id;
@@ -172,6 +187,7 @@ public sealed class AwProjectGroupView : Component
             OnClick = _ => OnToggleGroup?.Invoke(group.Id),
             Children = [new Svg(ArcIcons.FolderOpen) { Style = $"width:var(--octopus-project-chip-icon-size, 14px);height:var(--octopus-project-chip-icon-size, 14px);color:{group.TintHex};" }],
         };
+        headerBtn.Attributes["data-rail-group-header"] = group.Id;
         headerBtn.Attributes["title"] = tip;
         headerBtn.Attributes["aria-label"] = tip;
 
@@ -179,7 +195,37 @@ public sealed class AwProjectGroupView : Component
         foreach (var member in Members)
         {
             var isMemberActive = string.Equals(member.Id, ActiveProjectId, StringComparison.Ordinal);
-            capsuleChildren.Add(AwProjectRailView.BuildProjectSlot(member, isMemberActive, OnSelectProject));
+            var isMemberDragging = string.Equals(member.Id, DraggingProjectId, StringComparison.Ordinal);
+            var memberDropKind = DropPlan is { } memberPlan
+                && string.Equals(memberPlan.TargetProjectId, member.Id, StringComparison.Ordinal)
+                    ? memberPlan.Kind
+                    : AwRailDropKind.None;
+            capsuleChildren.Add(AwProjectRailView.BuildProjectSlot(
+                member,
+                isMemberActive,
+                OnSelectProject,
+                isMemberDragging,
+                memberDropKind,
+                OnProjectPointerDown));
+        }
+
+        if (groupDropKind == AwRailDropKind.MoveIntoGroup)
+        {
+            var dropRing = new Div { Class = "octopus-rail-drop-ring group-capsule" };
+            dropRing.Attributes["data-drop-mark"] = "into-group";
+            capsuleChildren.Add(dropRing);
+        }
+        else if (groupDropKind == AwRailDropKind.InsertBefore)
+        {
+            var beforeLine = new Div { Class = "octopus-rail-drop-line before" };
+            beforeLine.Attributes["data-drop-mark"] = "before";
+            capsuleChildren.Add(beforeLine);
+        }
+        else if (groupDropKind == AwRailDropKind.InsertAfter)
+        {
+            var afterLine = new Div { Class = "octopus-rail-drop-line after" };
+            afterLine.Attributes["data-drop-mark"] = "after";
+            capsuleChildren.Add(afterLine);
         }
 
         var capsule = new Div
@@ -189,6 +235,8 @@ public sealed class AwProjectGroupView : Component
             Children = capsuleChildren,
         };
         capsule.Attributes["data-project-group"] = group.Id;
+        capsule.Attributes["data-rail-slot-kind"] = "group";
+        capsule.Attributes["data-rail-slot-id"] = group.Id;
         capsule.Attributes["data-expanded"] = "true";
         return capsule;
     }
@@ -233,7 +281,9 @@ public sealed class AwProjectGroupView : Component
         other is AwProjectGroupView o
         && Equals(o.Group, Group)
         && ReferenceEquals(o.Members, Members)
-        && string.Equals(o.ActiveProjectId, ActiveProjectId, StringComparison.Ordinal);
+        && string.Equals(o.ActiveProjectId, ActiveProjectId, StringComparison.Ordinal)
+        && string.Equals(o.DraggingProjectId, DraggingProjectId, StringComparison.Ordinal)
+        && Equals(o.DropPlan, DropPlan);
 
     protected override void AdoptProps(Component other)
     {
@@ -243,5 +293,8 @@ public sealed class AwProjectGroupView : Component
         ActiveProjectId = o.ActiveProjectId;
         OnToggleGroup = o.OnToggleGroup;
         OnSelectProject = o.OnSelectProject;
+        DraggingProjectId = o.DraggingProjectId;
+        DropPlan = o.DropPlan;
+        OnProjectPointerDown = o.OnProjectPointerDown;
     }
 }

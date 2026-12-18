@@ -4,13 +4,24 @@ using System.Globalization;
 using System.Text;
 using Octopus.Acp.Client;
 using Octopus.Acp.Protocol;
-using Octopus.App.Platform;
+using Octopus.Agents.Sessions;
+using Octopus.App.Common.Icons;
 using Octopus.App.Localization;
+using Octopus.App.Platform;
 using Octopus.Core.Agents;
 using StreamMark.AwAUI;
 using StreamMark.AwAUI.Extensions;
 
 namespace Octopus.App.AgentGui.Live;
+
+/// <summary>Tracks how the current timeline messages were populated so late ACP replays never duplicate or wipe history.</summary>
+public enum AwTimelineHydrationSource
+{
+    None,
+    SavedMultiAgentTimeline,
+    LocalTranscript,
+    LiveAcp,
+}
 
 /// <summary>
 /// Unified FIFO event pump and state mutator bridging <see cref="AcpRuntimeEvent"/> streams and interactive
@@ -35,6 +46,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         public long SessionGeneration;
         public long TurnEpoch;
         public bool IsTurnScoped;
+        public bool IsReplay;
         public string? Channel;
         public string? MessageId;
         public string? SessionId;
@@ -57,6 +69,10 @@ public sealed class AwAgentTurnBridge : IDisposable
     private readonly MarkdownServices _markdownServices;
     private readonly TimeProvider _timeProvider;
     private readonly object _queueGate = new();
+    private readonly object _replayGate = new();
+    private readonly List<AcpRuntimeEvent> _replayBuffer = [];
+    private readonly Dictionary<(string StepId, string Path), (int Added, int Removed)> _impactedDiffStats = new();
+    private readonly List<string> _effortOptionValues = [];
     private readonly List<MarkdownStream> _ownedStreams = [];
     private readonly HashSet<string> _autonomousTurnTaskIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _trackedSubagentToolIds = new(StringComparer.Ordinal);
@@ -69,6 +85,10 @@ public sealed class AwAgentTurnBridge : IDisposable
     private bool _flushPosted;
 
     private long _sessionGeneration;
+    private long _replayGeneration;
+    private bool _acceptReplay;
+    private bool _replaceHydratedOnReplay;
+    private bool _replayWindowOpen;
     private long _turnEpochCounter;
     private long _currentTurnEpoch;
     private long _uiActiveTurnEpoch;
@@ -76,12 +96,21 @@ public sealed class AwAgentTurnBridge : IDisposable
     private int _protocolVersion = AcpProtocolConstants.DefaultPreferredProtocolVersion;
     private bool _v2AutonomousTurnActive;
     private bool _hasSettledTurn;
+    private bool _syncingComposer;
     private long _droppedTrailingEventCount;
     private int _sequenceCounter;
+
+    private AgentDefinition? _agentDefinition;
+    private AcpSessionModeState? _lastSessionModes;
+    private AcpSessionModelState? _lastSessionModels;
+    private IReadOnlyList<AcpSessionConfigOption> _lastConfigOptions = [];
 
     private AwTimelineMessageItem? _activeAssistantItem;
     private StringBuilder? _activeMarkdownBuffer;
     private StringBuilder? _activeThinkingBuffer;
+    private AwTimelineMessageItem? _replayUserItem;
+    private string? _replayUserMessageId;
+    private AwTimelineMessageItem? _replayAssistantItem;
     private bool _disposed;
 
     public AwAgentTurnBridge(
@@ -102,6 +131,9 @@ public sealed class AwAgentTurnBridge : IDisposable
     /// <summary>Optional predicate marking first-party tool calls auto-approved without prompting the user.</summary>
     public Func<AcpToolCallUpdate, bool>? AutoApproveToolCall { get; set; }
 
+    /// <summary>Tracks how the current timeline messages were populated (none, saved timeline, local transcript, or live ACP).</summary>
+    public AwTimelineHydrationSource HydrationSource { get; private set; }
+
     /// <summary>Current session generation stamped onto incoming runtime events.</summary>
     public long SessionGeneration => Volatile.Read(ref _sessionGeneration);
 
@@ -119,6 +151,45 @@ public sealed class AwAgentTurnBridge : IDisposable
     public IReadOnlyList<AwApprovalCardState> PendingApprovals =>
         _pendingApprovals.Values.Select(static e => e.Card).ToList();
 
+    /// <summary>True while live ACP session state is being synchronized into <see cref="AwComposerState"/>.</summary>
+    public bool IsSyncingComposer => _syncingComposer;
+
+    /// <summary>ACP config option id mapped to the model picker, when models come from <c>configOptions</c>.</summary>
+    public string? ModelConfigId { get; private set; }
+
+    /// <summary>ACP config option id mapped to the mode picker, when modes come from <c>configOptions</c>.</summary>
+    public string? ModeConfigId { get; private set; }
+
+    /// <summary>ACP config option id mapped to the permission picker, when permissions come from <c>configOptions</c>.</summary>
+    public string? PermissionConfigId { get; private set; }
+
+    /// <summary>ACP config option id mapped to the reasoning effort slider.</summary>
+    public string? EffortConfigId { get; private set; }
+
+    /// <summary>Ordered wire values backing <see cref="AwComposerState.EffortLabels"/>.</summary>
+    public IReadOnlyList<string> EffortOptionValues => _effortOptionValues;
+
+    /// <summary>ACP config option id mapped to the fast-mode toggle.</summary>
+    public string? FastConfigId { get; private set; }
+
+    /// <summary>True when <see cref="FastConfigId"/> expects a boolean payload rather than a select string.</summary>
+    public bool FastConfigIsBoolean { get; private set; }
+
+    /// <summary>ACP config option id mapped to the thinking toggle.</summary>
+    public string? ThinkingConfigId { get; private set; }
+
+    /// <summary>True once the connected ACP session has reported live model choices.</summary>
+    public bool HasLiveSessionModels { get; private set; }
+
+    /// <summary>True once the connected ACP session has reported a live effort/thought_level option.</summary>
+    public bool HasLiveEffort { get; private set; }
+
+    /// <summary>Raised when the ACP session reports a new conversation title.</summary>
+    public event EventHandler<string>? TitleUpdated;
+
+    /// <summary>Attaches catalog metadata so ACP permission/mode folding matches the agent definition.</summary>
+    public void SetAgentDefinition(AgentDefinition? definition) => _agentDefinition = definition;
+
     /// <summary>Starts a new transport session generation and resets per-session tracking state.</summary>
     public long BeginSession(int protocolVersion)
     {
@@ -126,6 +197,15 @@ public sealed class AwAgentTurnBridge : IDisposable
         Volatile.Write(ref _protocolVersion, protocolVersion > 0 ? protocolVersion : AcpProtocolConstants.DefaultPreferredProtocolVersion);
         Volatile.Write(ref _currentTurnEpoch, 0);
         Volatile.Write(ref _cancelledTurnEpoch, 0);
+
+        lock (_replayGate)
+        {
+            _replayBuffer.Clear();
+            _replayWindowOpen = false;
+            _acceptReplay = false;
+            _replaceHydratedOnReplay = false;
+            _replayGeneration = 0;
+        }
 
         RunOnUiSync(() =>
         {
@@ -138,6 +218,18 @@ public sealed class AwAgentTurnBridge : IDisposable
             _activeAssistantItem = null;
             _activeMarkdownBuffer = null;
             _activeThinkingBuffer = null;
+            _replayUserItem = null;
+            _replayUserMessageId = null;
+            _replayAssistantItem = null;
+            _lastSessionModes = null;
+            _lastSessionModels = null;
+            _lastConfigOptions = [];
+            if (_state.Messages.Count == 0)
+            {
+                _impactedDiffStats.Clear();
+                RefreshImpactedStatsOnUi();
+            }
+
             _state.IsBusy = false;
             _state.Composer.IsTurnActive = false;
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
@@ -146,8 +238,423 @@ public sealed class AwAgentTurnBridge : IDisposable
         return generation;
     }
 
+    /// <summary>
+    /// Opens the <c>session/load</c> replay buffer window for <paramref name="generation"/> before
+    /// <see cref="IAwAgentTransport.StartAsync"/> begins so replayed history chunks are captured in order without
+    /// spawning live streaming timers or being dropped by the #405 trailing-event guard.
+    /// </summary>
+    public void BeginHistoryReplay(long generation, bool acceptReplay, bool replaceExistingOnNonEmptyReplay = false)
+    {
+        lock (_replayGate)
+        {
+            _replayGeneration = generation;
+            _acceptReplay = acceptReplay;
+            _replaceHydratedOnReplay = replaceExistingOnNonEmptyReplay;
+            _replayWindowOpen = true;
+            _replayBuffer.Clear();
+        }
+    }
+
+    /// <summary>
+    /// Closes the <c>session/load</c> replay buffer window and materializes all buffered replay events into
+    /// <see cref="AwAgentGuiTabState.Messages"/> in a single UI batch unless <paramref name="discard"/> is true.
+    /// </summary>
+    public void FinishHistoryReplay(long generation, bool discard = false)
+    {
+        List<AcpRuntimeEvent>? events = null;
+        var replaceExisting = false;
+        lock (_replayGate)
+        {
+            if (_replayGeneration == generation)
+            {
+                if (!discard && _acceptReplay && _replayBuffer.Count > 0)
+                {
+                    events = [.. _replayBuffer];
+                    replaceExisting = _replaceHydratedOnReplay;
+                }
+
+                _replayBuffer.Clear();
+                _acceptReplay = false;
+                _replaceHydratedOnReplay = false;
+                _replayWindowOpen = false;
+            }
+        }
+
+        if (events is null || events.Count == 0)
+        {
+            return;
+        }
+
+        RunOnUiSync(() => MaterializeReplayEventsOnUi(events, replaceExisting));
+    }
+
+    /// <summary>Clears the conversation timeline and header diff telemetry (used when loading a different history session).</summary>
+    public void ResetTimeline()
+    {
+        RunOnUiSync(() =>
+        {
+            CompleteActiveAssistantOnUi(removeIfEmpty: false);
+            _replayUserItem = null;
+            _replayUserMessageId = null;
+            _replayAssistantItem = null;
+            _state.Messages.Clear();
+            _impactedDiffStats.Clear();
+            RefreshImpactedStatsOnUi();
+            HydrationSource = AwTimelineHydrationSource.None;
+        });
+    }
+
+    /// <summary>
+    /// Materializes a saved multi-agent or forked timeline snapshot (<c>timeline.json</c>) into
+    /// <see cref="AwAgentGuiTabState.Messages"/> synchronously on the UI thread, restoring user turns,
+    /// assistant markdown, thinking blocks, tool call steps with diff statistics, and agent switch dividers.
+    /// </summary>
+    public int HydrateSavedTimeline(AwSavedTimelineDocument document, bool replaceExisting = false)
+    {
+        ArgumentNullException.ThrowIfNull(document);
+        if (document.Entries.Count == 0)
+        {
+            return 0;
+        }
+
+        var addedCount = 0;
+        RunOnUiSync(() =>
+        {
+            if (!replaceExisting && _state.Messages.Count > 0)
+            {
+                return;
+            }
+
+            if (replaceExisting)
+            {
+                CompleteActiveAssistantOnUi(removeIfEmpty: false);
+                _replayUserItem = null;
+                _replayUserMessageId = null;
+                _replayAssistantItem = null;
+                _state.Messages.Clear();
+                _impactedDiffStats.Clear();
+            }
+
+            var pathComparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+            var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+
+            foreach (var entry in document.Entries)
+            {
+                switch (entry.Kind)
+                {
+                    case "user":
+                    {
+                        var userItem = new AwTimelineMessageItem
+                        {
+                            Id = NextId("msg-user"),
+                            Kind = AwTimelineItemKind.User,
+                            AuthorName = "You",
+                            Text = entry.Text ?? string.Empty,
+                            TimestampText = FormatTimestamp(document.SavedAt),
+                        };
+
+                        if (entry.Attachments is { Count: > 0 })
+                        {
+                            foreach (var att in entry.Attachments)
+                            {
+                                var label = !string.IsNullOrWhiteSpace(att.Label)
+                                    ? att.Label
+                                    : (!string.IsNullOrWhiteSpace(att.Path) ? Path.GetFileName(att.Path) : "file");
+                                userItem.Attachments.Add(new AwAttachmentChip(
+                                    Id: NextId("att"),
+                                    Label: label,
+                                    FullPath: string.IsNullOrWhiteSpace(att.Path) ? null : att.Path,
+                                    IsImage: string.Equals(att.Kind, "image", StringComparison.OrdinalIgnoreCase),
+                                    CanRemove: false));
+                            }
+                        }
+
+                        _state.Messages.Add(userItem);
+                        addedCount++;
+                        break;
+                    }
+
+                    case "assistant":
+                    {
+                        var agentId = !string.IsNullOrWhiteSpace(entry.AgentId) ? entry.AgentId : _state.AgentId;
+                        var authorName = !string.IsNullOrWhiteSpace(entry.AgentName)
+                            ? entry.AgentName
+                            : (!string.IsNullOrWhiteSpace(entry.AgentId) ? entry.AgentId : _state.AgentName);
+
+                        var assistantItem = new AwTimelineMessageItem
+                        {
+                            Id = NextId("msg-assistant"),
+                            Kind = AwTimelineItemKind.Assistant,
+                            AgentId = agentId,
+                            AuthorName = authorName,
+                            ThinkingText = entry.Thought ?? string.Empty,
+                            MarkdownText = entry.Text ?? string.Empty,
+                            TimestampText = FormatTimestamp(document.SavedAt),
+                            IsStreaming = false,
+                        };
+
+                        if (entry.Tools is { Count: > 0 })
+                        {
+                            foreach (var savedTool in entry.Tools)
+                            {
+                                var stepId = string.IsNullOrWhiteSpace(savedTool.ToolCallId)
+                                    ? NextId("saved-tool")
+                                    : savedTool.ToolCallId;
+                                var step = new AwToolCallStep
+                                {
+                                    Id = stepId,
+                                    Title = !string.IsNullOrWhiteSpace(savedTool.Title)
+                                        ? savedTool.Title
+                                        : (!string.IsNullOrWhiteSpace(savedTool.Kind) ? savedTool.Kind : "Tool"),
+                                    Target = !string.IsNullOrWhiteSpace(savedTool.PrimaryPath)
+                                        ? savedTool.PrimaryPath
+                                        : (savedTool.InputSummary ?? string.Empty),
+                                    Status = MapToolStatus(string.IsNullOrWhiteSpace(savedTool.Status) ? "completed" : savedTool.Status),
+                                    CommandPreview = savedTool.CommandText ?? string.Empty,
+                                    TerminalOutput = savedTool.OutputText ?? string.Empty,
+                                };
+
+                                if (!string.IsNullOrWhiteSpace(savedTool.DiffText))
+                                {
+                                    var (added, removed) = ApplySavedDiffTextToToolStep(step, savedTool.PrimaryPath, savedTool.DiffText);
+                                    if (!string.IsNullOrWhiteSpace(savedTool.PrimaryPath) && (added > 0 || removed > 0))
+                                    {
+                                        var normalized = savedTool.PrimaryPath.Trim();
+                                        var key = (stepId, OperatingSystem.IsLinux() ? normalized : normalized.ToLowerInvariant());
+                                        _impactedDiffStats[key] = (added, removed);
+                                    }
+                                }
+
+                                assistantItem.ToolCalls.Add(step);
+                            }
+                        }
+
+                        var hasBody = !string.IsNullOrWhiteSpace(assistantItem.MarkdownText)
+                            || !string.IsNullOrWhiteSpace(assistantItem.ThinkingText)
+                            || assistantItem.ToolCalls.Count > 0;
+                        if (hasBody)
+                        {
+                            _state.Messages.Add(assistantItem);
+                            addedCount++;
+                        }
+
+                        if (!string.IsNullOrWhiteSpace(entry.ErrorText))
+                        {
+                            _state.Messages.Add(new AwTimelineMessageItem
+                            {
+                                Id = NextId("msg-error"),
+                                Kind = AwTimelineItemKind.Error,
+                                Text = entry.ErrorText,
+                                TimestampText = FormatTimestamp(document.SavedAt),
+                            });
+                            addedCount++;
+                        }
+
+                        break;
+                    }
+
+                    case "agent_switch":
+                    {
+                        var fromName = !string.IsNullOrWhiteSpace(entry.FromAgentName)
+                            ? entry.FromAgentName
+                            : (entry.FromAgentId ?? "Agent");
+                        var toName = !string.IsNullOrWhiteSpace(entry.ToAgentName)
+                            ? entry.ToAgentName
+                            : (entry.ToAgentId ?? "Agent");
+
+                        var detail = string.Empty;
+                        if (entry.TurnCount > 0 || entry.ChangedFileCount > 0)
+                        {
+                            var parts = new List<string>(2);
+                            if (entry.TurnCount > 0)
+                            {
+                                parts.Add(isZh
+                                    ? $"{entry.TurnCount.ToString(CultureInfo.InvariantCulture)} 轮"
+                                    : $"{entry.TurnCount.ToString(CultureInfo.InvariantCulture)} turns");
+                            }
+
+                            if (entry.ChangedFileCount > 0)
+                            {
+                                parts.Add(isZh
+                                    ? $"{entry.ChangedFileCount.ToString(CultureInfo.InvariantCulture)} 个文件"
+                                    : $"{entry.ChangedFileCount.ToString(CultureInfo.InvariantCulture)} files");
+                            }
+
+                            detail = " · " + string.Join(" · ", parts);
+                        }
+
+                        _state.Messages.Add(new AwTimelineMessageItem
+                        {
+                            Id = NextId("msg-switch"),
+                            Kind = AwTimelineItemKind.System,
+                            AgentId = entry.ToAgentId ?? string.Empty,
+                            AuthorName = toName,
+                            Text = $"{fromName} → {toName}{detail}",
+                            TimestampText = FormatTimestamp(document.SavedAt),
+                        });
+                        addedCount++;
+                        break;
+                    }
+                }
+            }
+
+            RefreshImpactedStatsOnUi(pathComparer);
+            if (addedCount > 0)
+            {
+                HydrationSource = AwTimelineHydrationSource.SavedMultiAgentTimeline;
+            }
+        });
+
+        return addedCount;
+    }
+
+    /// <summary>
+    /// Materializes locally parsed transcript turns (fallback when an ACP adapter loads or resumes an existing
+    /// session without replaying prior turns over the wire) into <see cref="AwAgentGuiTabState.Messages"/>.
+    /// </summary>
+    public int HydrateSessionTurns(IReadOnlyList<SessionTurn> turns, bool replaceExisting = false)
+    {
+        ArgumentNullException.ThrowIfNull(turns);
+        if (turns.Count == 0)
+        {
+            return 0;
+        }
+
+        var addedCount = 0;
+        RunOnUiSync(() =>
+        {
+            if (!replaceExisting && _state.Messages.Count > 0)
+            {
+                return;
+            }
+
+            if (replaceExisting)
+            {
+                CompleteActiveAssistantOnUi(removeIfEmpty: false);
+                _replayUserItem = null;
+                _replayUserMessageId = null;
+                _replayAssistantItem = null;
+                _state.Messages.Clear();
+                _impactedDiffStats.Clear();
+                RefreshImpactedStatsOnUi();
+            }
+
+            AwTimelineMessageItem? currentAssistant = null;
+            var toolSeq = 0;
+
+            AwTimelineMessageItem EnsureAssistant(DateTimeOffset? timestamp)
+            {
+                if (currentAssistant is not null)
+                {
+                    return currentAssistant;
+                }
+
+                currentAssistant = new AwTimelineMessageItem
+                {
+                    Id = NextId("msg-assistant"),
+                    Kind = AwTimelineItemKind.Assistant,
+                    AgentId = _state.AgentId,
+                    AuthorName = _state.AgentName,
+                    TimestampText = FormatTimestamp(timestamp),
+                    IsStreaming = false,
+                };
+                _state.Messages.Add(currentAssistant);
+                addedCount++;
+                return currentAssistant;
+            }
+
+            foreach (var turn in turns)
+            {
+                switch (turn.Role)
+                {
+                    case SessionTurnRole.User:
+                        currentAssistant = null;
+                        if (!string.IsNullOrWhiteSpace(turn.Text))
+                        {
+                            _state.Messages.Add(new AwTimelineMessageItem
+                            {
+                                Id = NextId("msg-user"),
+                                Kind = AwTimelineItemKind.User,
+                                AuthorName = "You",
+                                Text = turn.Text,
+                                TimestampText = FormatTimestamp(turn.Timestamp),
+                            });
+                            addedCount++;
+                        }
+
+                        break;
+
+                    case SessionTurnRole.Assistant:
+                        if (!string.IsNullOrWhiteSpace(turn.Text))
+                        {
+                            var assistant = EnsureAssistant(turn.Timestamp);
+                            assistant.MarkdownText = string.IsNullOrEmpty(assistant.MarkdownText)
+                                ? turn.Text
+                                : assistant.MarkdownText + "\n\n" + turn.Text;
+                        }
+
+                        break;
+
+                    case SessionTurnRole.Tool:
+                    {
+                        var assistant = EnsureAssistant(turn.Timestamp);
+                        var hasToolName = !string.IsNullOrWhiteSpace(turn.ToolName);
+                        var title = hasToolName
+                            ? turn.ToolName!
+                            : (!string.IsNullOrWhiteSpace(turn.Text) ? turn.Text : "Tool");
+                        var target = hasToolName && !string.IsNullOrWhiteSpace(turn.Text)
+                            ? turn.Text
+                            : (turn.Files?.FirstOrDefault() ?? string.Empty);
+                        var stepId = $"local-tool-{++toolSeq}";
+                        assistant.ToolCalls.Add(new AwToolCallStep
+                        {
+                            Id = stepId,
+                            Title = title,
+                            Target = target,
+                            Status = "done",
+                            TerminalOutput = turn.Output ?? string.Empty,
+                        });
+
+                        if (turn.Files is { Count: > 0 })
+                        {
+                            foreach (var file in turn.Files)
+                            {
+                                if (string.IsNullOrWhiteSpace(file))
+                                {
+                                    continue;
+                                }
+
+                                var normalized = file.Trim();
+                                var key = (stepId, OperatingSystem.IsLinux() ? normalized : normalized.ToLowerInvariant());
+                                _impactedDiffStats.TryAdd(key, (0, 0));
+                            }
+                        }
+
+                        break;
+                    }
+                }
+            }
+
+            if (_impactedDiffStats.Count > 0)
+            {
+                RefreshImpactedStatsOnUi();
+            }
+
+            if (addedCount > 0)
+            {
+                HydrationSource = AwTimelineHydrationSource.LocalTranscript;
+            }
+        });
+
+        return addedCount;
+    }
+
     /// <summary>Applies initial session modes, models, config options, and slash commands to <see cref="AwComposerState"/>.</summary>
-    public void ApplySessionStart(AcpSessionStartResult start, string? sourceLabel = null, int? protocolVersion = null)
+    public void ApplySessionStart(
+        AcpSessionStartResult start,
+        string? sourceLabel = null,
+        int? protocolVersion = null,
+        AcpInitializeResult? initialized = null)
     {
         ArgumentNullException.ThrowIfNull(start);
         if (protocolVersion is { } pv && pv > 0)
@@ -164,24 +671,25 @@ public sealed class AwAgentTurnBridge : IDisposable
 
             _state.AcpProtocolBadgeText = Volatile.Read(ref _protocolVersion) >= 2 ? "ACP v2" : "ACP";
 
-            if (start.Modes is { } modes)
-            {
-                ApplyModesOnUi(modes);
-            }
+            var modes = start.Modes ?? _lastSessionModes;
+            var models = start.Models ?? _lastSessionModels;
+            var configOptions = start.ConfigOptions.Count > 0 ? start.ConfigOptions : _lastConfigOptions;
 
-            if (start.Models is { } models)
-            {
-                ApplyModelsOnUi(models);
-            }
+            _lastSessionModes = modes;
+            _lastSessionModels = models;
+            _lastConfigOptions = configOptions;
 
-            if (start.ConfigOptions.Count > 0)
-            {
-                ApplyConfigOptionsOnUi(start.ConfigOptions);
-            }
+            ApplyComposerFromSessionOnUi(initialized, modes, models, configOptions, isInitialStart: true);
 
             if (start.AvailableCommands is { Count: > 0 } commands)
             {
                 ApplyCommandsOnUi(commands);
+            }
+
+            if (start.McpAttachments.Count > 0)
+            {
+                _state.McpServerCount = start.McpAttachments.Count(static m => m.State == AcpMcpAttachmentState.Loaded);
+                _state.HasMcpIssues = start.McpAttachments.Any(static m => m.State != AcpMcpAttachmentState.Loaded);
             }
 
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
@@ -237,6 +745,7 @@ public sealed class AwAgentTurnBridge : IDisposable
 
             _state.Messages.Add(userMsg);
             _state.Messages.Add(assistantMsg);
+            HydrationSource = AwTimelineHydrationSource.LiveAcp;
 
             _activeAssistantItem = assistantMsg;
             _activeMarkdownBuffer = new StringBuilder();
@@ -271,9 +780,9 @@ public sealed class AwAgentTurnBridge : IDisposable
             _hasSettledTurn = true;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
 
-            if (result?.Usage is { TotalTokens: > 0 } usage)
+            if (result?.Usage is { } usage)
             {
-                _state.Composer.ContextUsageText = $"{usage.TotalTokens.ToString(CultureInfo.InvariantCulture)} tok";
+                ApplyTokenUsageOnUi(usage);
             }
 
             _state.IsBusy = false;
@@ -374,22 +883,67 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         var generation = sessionGenerationOverride ?? Volatile.Read(ref _sessionGeneration);
+
+        if (evt is AcpReplayResetEvent)
+        {
+            var handledInWindow = false;
+            lock (_replayGate)
+            {
+                if (_replayWindowOpen && _replayGeneration == generation)
+                {
+                    _replayBuffer.Clear();
+                    handledInWindow = true;
+                }
+            }
+
+            if (handledInWindow)
+            {
+                return;
+            }
+
+            EnqueueRuntimeEvent(evt, turnEpoch: 0, generation, isTurnScoped: false, isReplay: true);
+            return;
+        }
+
+        if (IsReplayContentEvent(evt))
+        {
+            var capturedInReplay = false;
+            lock (_replayGate)
+            {
+                if (_replayWindowOpen && _replayGeneration == generation)
+                {
+                    if (_acceptReplay)
+                    {
+                        _replayBuffer.Add(evt);
+                    }
+
+                    capturedInReplay = true;
+                }
+            }
+
+            if (capturedInReplay)
+            {
+                return;
+            }
+        }
+
+        var isReplay = evt.IsReplay || evt is AcpUserMessageEvent or AcpUserImageEvent;
         var turnScoped = IsTurnScopedEvent(evt);
-        var epoch = turnScoped ? Volatile.Read(ref _currentTurnEpoch) : 0;
+        var epoch = turnScoped && !isReplay ? Volatile.Read(ref _currentTurnEpoch) : 0;
 
         if (evt is AcpTextDeltaEvent textDelta)
         {
-            EnqueueTextDelta(textDelta, epoch, generation, turnScoped);
+            EnqueueTextDelta(textDelta, epoch, generation, turnScoped, isReplay);
             return;
         }
 
-        if (evt is AcpToolCallEvent toolCall && IsPureStdoutDeltaToolCall(toolCall))
+        if (evt is AcpToolCallEvent toolCall && !isReplay && IsPureStdoutDeltaToolCall(toolCall))
         {
-            EnqueueToolStdoutDelta(toolCall, epoch, generation, turnScoped);
+            EnqueueToolStdoutDelta(toolCall, epoch, generation, turnScoped, isReplay);
             return;
         }
 
-        EnqueueRuntimeEvent(evt, epoch, generation, turnScoped);
+        EnqueueRuntimeEvent(evt, epoch, generation, turnScoped, isReplay);
     }
 
     /// <summary>Flushes all queued events synchronously on the UI thread.</summary>
@@ -796,7 +1350,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         card.ResolutionText = resolutionText;
     }
 
-    private void EnqueueTextDelta(AcpTextDeltaEvent textDelta, long turnEpoch, long sessionGeneration, bool isTurnScoped)
+    private void EnqueueTextDelta(AcpTextDeltaEvent textDelta, long turnEpoch, long sessionGeneration, bool isTurnScoped, bool isReplay)
     {
         if (string.IsNullOrEmpty(textDelta.Text))
         {
@@ -811,6 +1365,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 && last.SessionGeneration == sessionGeneration
                 && last.TurnEpoch == turnEpoch
                 && last.IsTurnScoped == isTurnScoped
+                && last.IsReplay == isReplay
                 && string.Equals(last.Channel, textDelta.Channel, StringComparison.Ordinal)
                 && string.Equals(last.MessageId, textDelta.MessageId, StringComparison.Ordinal)
                 && string.Equals(last.SessionId, textDelta.SessionId, StringComparison.Ordinal))
@@ -825,6 +1380,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                     SessionGeneration = sessionGeneration,
                     TurnEpoch = turnEpoch,
                     IsTurnScoped = isTurnScoped,
+                    IsReplay = isReplay,
                     Channel = textDelta.Channel,
                     MessageId = textDelta.MessageId,
                     SessionId = textDelta.SessionId,
@@ -845,7 +1401,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
     }
 
-    private void EnqueueToolStdoutDelta(AcpToolCallEvent toolCall, long turnEpoch, long sessionGeneration, bool isTurnScoped)
+    private void EnqueueToolStdoutDelta(AcpToolCallEvent toolCall, long turnEpoch, long sessionGeneration, bool isTurnScoped, bool isReplay)
     {
         var delta = toolCall.Update.StdoutDelta;
         if (string.IsNullOrEmpty(delta))
@@ -861,6 +1417,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 && last.SessionGeneration == sessionGeneration
                 && last.TurnEpoch == turnEpoch
                 && last.IsTurnScoped == isTurnScoped
+                && last.IsReplay == isReplay
                 && last.IsTerminalOutput == toolCall.IsTerminalOutput
                 && string.Equals(last.ToolCallId, toolCall.Update.ToolCallId, StringComparison.Ordinal)
                 && string.Equals(last.SessionId, toolCall.SessionId, StringComparison.Ordinal))
@@ -875,6 +1432,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                     SessionGeneration = sessionGeneration,
                     TurnEpoch = turnEpoch,
                     IsTurnScoped = isTurnScoped,
+                    IsReplay = isReplay,
                     ToolCallId = toolCall.Update.ToolCallId,
                     SessionId = toolCall.SessionId,
                     IsTerminalOutput = toolCall.IsTerminalOutput,
@@ -895,7 +1453,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
     }
 
-    private void EnqueueRuntimeEvent(AcpRuntimeEvent evt, long turnEpoch, long sessionGeneration, bool isTurnScoped)
+    private void EnqueueRuntimeEvent(AcpRuntimeEvent evt, long turnEpoch, long sessionGeneration, bool isTurnScoped, bool isReplay)
     {
         var shouldPost = false;
         lock (_queueGate)
@@ -906,6 +1464,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 SessionGeneration = sessionGeneration,
                 TurnEpoch = turnEpoch,
                 IsTurnScoped = isTurnScoped,
+                IsReplay = isReplay,
                 RuntimeEvent = evt,
             });
 
@@ -1035,7 +1594,8 @@ public sealed class AwAgentTurnBridge : IDisposable
                 // #405 guard: root-session turn-scoped events arriving while idle (no active user turn,
                 // no unowned v2 running state, and no autonomous "turn" task) are trailing notifications
                 // from an already-settled turn and must be dropped without spawning an orphan turn.
-                if (item.IsTurnScoped && !isChildSessionItem && item.TurnEpoch == 0 && !HasActiveRootTurnOnUi())
+                // Replayed session/load events (IsReplay == true) are explicitly exempt.
+                if (item.IsTurnScoped && !item.IsReplay && !isChildSessionItem && item.TurnEpoch == 0 && !HasActiveRootTurnOnUi())
                 {
                     var protocolVersion = Volatile.Read(ref _protocolVersion);
                     if (protocolVersion >= 2)
@@ -1064,6 +1624,12 @@ public sealed class AwAgentTurnBridge : IDisposable
                         var text = item.TextBuffer?.ToString();
                         if (string.IsNullOrEmpty(text))
                         {
+                            break;
+                        }
+
+                        if (item.IsReplay)
+                        {
+                            AppendReplayTextOnUi(item.Channel, text);
                             break;
                         }
 
@@ -1161,16 +1727,41 @@ public sealed class AwAgentTurnBridge : IDisposable
 
                 break;
 
+            case AcpReplayResetEvent:
+                if (HydrationSource is AwTimelineHydrationSource.LocalTranscript or AwTimelineHydrationSource.SavedMultiAgentTimeline)
+                {
+                    _replayUserItem = null;
+                    _replayUserMessageId = null;
+                    _replayAssistantItem = null;
+                    _state.Messages.Clear();
+                    _impactedDiffStats.Clear();
+                    RefreshImpactedStatsOnUi();
+                    HydrationSource = AwTimelineHydrationSource.LiveAcp;
+                }
+
+                break;
+
+            case AcpUserMessageEvent userEvt:
+                AppendReplayUserMessageOnUi(userEvt.Text, userEvt.MessageId);
+                break;
+
+            case AcpUserImageEvent userImgEvt:
+                AppendReplayUserImageOnUi(userImgEvt.Image, userImgEvt.MessageId);
+                break;
+
             case AcpModesUpdatedEvent modesEvt:
-                ApplyModesOnUi(modesEvt.Modes);
+                _lastSessionModes = modesEvt.Modes;
+                ApplyComposerFromSessionOnUi(initialized: null, _lastSessionModes, _lastSessionModels, _lastConfigOptions, isInitialStart: false);
                 break;
 
             case AcpModelsUpdatedEvent modelsEvt:
-                ApplyModelsOnUi(modelsEvt.Models);
+                _lastSessionModels = modelsEvt.Models;
+                ApplyComposerFromSessionOnUi(initialized: null, _lastSessionModes, _lastSessionModels, _lastConfigOptions, isInitialStart: false);
                 break;
 
             case AcpConfigOptionsUpdatedEvent configEvt:
-                ApplyConfigOptionsOnUi(configEvt.Options);
+                _lastConfigOptions = configEvt.Options;
+                ApplyComposerFromSessionOnUi(initialized: null, _lastSessionModes, _lastSessionModels, _lastConfigOptions, isInitialStart: false);
                 break;
 
             case AcpCommandsUpdatedEvent commandsEvt:
@@ -1178,14 +1769,39 @@ public sealed class AwAgentTurnBridge : IDisposable
                 break;
 
             case AcpUsageEvent usageEvt:
-                if (usageEvt.Usage.Size > 0)
+                ApplyContextUsageOnUi(usageEvt.Usage);
+                break;
+
+            case AcpCumulativeUsageEvent cumUsageEvt:
+                ApplyTokenUsageOnUi(cumUsageEvt.Usage);
+                break;
+
+            case AcpTitleUpdatedEvent titleEvt:
+                if (!string.IsNullOrWhiteSpace(titleEvt.Title))
                 {
-                    var pct = Math.Clamp((int)Math.Round(usageEvt.Usage.Used * 100.0 / usageEvt.Usage.Size), 0, 100);
-                    _state.Composer.ContextUsageText = $"{pct.ToString(CultureInfo.InvariantCulture)}%";
+                    TitleUpdated?.Invoke(this, titleEvt.Title.Trim());
                 }
-                else if (usageEvt.Usage.Used > 0)
+
+                break;
+
+            case AcpSessionInfoUpdatedEvent infoEvt:
+                if (!string.IsNullOrWhiteSpace(infoEvt.Info.Title))
                 {
-                    _state.Composer.ContextUsageText = $"{usageEvt.Usage.Used.ToString(CultureInfo.InvariantCulture)} tok";
+                    TitleUpdated?.Invoke(this, infoEvt.Info.Title.Trim());
+                }
+
+                break;
+
+            case AcpCompactionEvent compactionEvt:
+                if (!string.IsNullOrWhiteSpace(compactionEvt.Update.Summary))
+                {
+                    _state.Messages.Add(new AwTimelineMessageItem
+                    {
+                        Id = NextId("msg-compaction"),
+                        Kind = AwTimelineItemKind.System,
+                        Text = compactionEvt.Update.Summary,
+                        TimestampText = FormatTimestamp(),
+                    });
                 }
 
                 break;
@@ -1244,7 +1860,8 @@ public sealed class AwAgentTurnBridge : IDisposable
     private void HandleToolCallEventOnUi(AcpToolCallEvent toolEvt)
     {
         var update = toolEvt.Update;
-        var suppressOrphanTurn = !HasActiveRootTurnOnUi()
+        var suppressOrphanTurn = !toolEvt.IsReplay
+            && !HasActiveRootTurnOnUi()
             && _activeAssistantItem is null
             && (toolEvt.IsToolCallUpdate
                 || toolEvt.IsTerminalOutput
@@ -1264,7 +1881,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             SyncWorkflowTasksOnUi(update.WorkflowTasks);
         }
 
-        if (update.IsSubagentLaunch || isTrackedSubagent)
+        if (!toolEvt.IsReplay && (update.IsSubagentLaunch || isTrackedSubagent))
         {
             var id = string.IsNullOrWhiteSpace(update.ToolCallId) ? NextId("subagent") : update.ToolCallId;
             _trackedSubagentToolIds.Add(id);
@@ -1283,7 +1900,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 IsRunning: isRunning));
         }
 
-        if (update.IsBackground)
+        if (!toolEvt.IsReplay && update.IsBackground)
         {
             var shellId = !string.IsNullOrWhiteSpace(update.BackgroundTaskId)
                 ? update.BackgroundTaskId
@@ -1307,9 +1924,17 @@ public sealed class AwAgentTurnBridge : IDisposable
             return;
         }
 
-        var assistant = EnsureActiveAssistantOnUi();
+        var assistant = toolEvt.IsReplay ? EnsureReplayAssistantOnUi() : EnsureActiveAssistantOnUi();
+        UpsertToolCallOnAssistantOnUi(assistant, update, isReplay: toolEvt.IsReplay);
+    }
+
+    private void UpsertToolCallOnAssistantOnUi(AwTimelineMessageItem assistant, AcpToolCallUpdate update, bool isReplay)
+    {
         var stepId = string.IsNullOrWhiteSpace(update.ToolCallId) ? NextId("tool") : update.ToolCallId;
         var step = assistant.ToolCalls.FirstOrDefault(t => string.Equals(t.Id, stepId, StringComparison.Ordinal));
+        var effectiveStatus = string.IsNullOrWhiteSpace(update.Status) && isReplay
+            ? "done"
+            : MapToolStatus(update.Status);
         if (step is null)
         {
             step = new AwToolCallStep
@@ -1317,7 +1942,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 Id = stepId,
                 Title = update.Title ?? update.Name ?? update.Kind ?? "Tool",
                 Target = ResolveToolTarget(update),
-                Status = MapToolStatus(update.Status),
+                Status = effectiveStatus,
                 CommandPreview = update.Command ?? string.Empty,
             };
             assistant.ToolCalls.Add(step);
@@ -1368,6 +1993,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         if (update.Diffs.Count > 0)
         {
             ApplyDiffToToolStep(step, update.Diffs[0]);
+            RecordImpactedDiffsOnUi(step.Id, update.Diffs);
         }
     }
 
@@ -1498,74 +2124,965 @@ public sealed class AwAgentTurnBridge : IDisposable
         _state.ActivityTray.NotifyDerivedChanged();
     }
 
-    private void ApplyModesOnUi(AcpSessionModeState modes)
+    private void MaterializeReplayEventsOnUi(List<AcpRuntimeEvent> events, bool replaceExisting = false)
+    {
+        var shouldReplace = _state.Messages.Count > 0
+            && (replaceExisting
+                || HydrationSource is AwTimelineHydrationSource.LocalTranscript or AwTimelineHydrationSource.SavedMultiAgentTimeline);
+        var previousDiffs = shouldReplace
+            ? new Dictionary<(string StepId, string Path), (int Added, int Removed)>(_impactedDiffStats)
+            : null;
+        if (shouldReplace)
+        {
+            _impactedDiffStats.Clear();
+        }
+
+        var built = new List<AwTimelineMessageItem>();
+        AwTimelineMessageItem? currentUser = null;
+        string? currentUserMsgId = null;
+        StringBuilder? userBuf = null;
+        AwTimelineMessageItem? currentAssistant = null;
+        StringBuilder? assistantMarkdownBuf = null;
+        StringBuilder? assistantThinkingBuf = null;
+        StringBuilder? replayDeltaBuf = null;
+        string? replayDeltaChannel = null;
+        string? replayDeltaMessageId = null;
+        string? replayDeltaSessionId = null;
+
+        void CommitUser()
+        {
+            if (currentUser is null)
+            {
+                return;
+            }
+
+            if (userBuf is not null)
+            {
+                currentUser.Text = userBuf.ToString();
+                userBuf = null;
+            }
+
+            built.Add(currentUser);
+            currentUser = null;
+            currentUserMsgId = null;
+        }
+
+        void CommitAssistant()
+        {
+            if (currentAssistant is null)
+            {
+                return;
+            }
+
+            if (assistantThinkingBuf is { Length: > 0 })
+            {
+                currentAssistant.ThinkingText = assistantThinkingBuf.ToString();
+            }
+
+            if (assistantMarkdownBuf is { Length: > 0 })
+            {
+                currentAssistant.MarkdownText = assistantMarkdownBuf.ToString();
+            }
+
+            currentAssistant.IsStreaming = false;
+            currentAssistant = null;
+            assistantMarkdownBuf = null;
+            assistantThinkingBuf = null;
+        }
+
+        AwTimelineMessageItem EnsureAssistant()
+        {
+            CommitUser();
+            if (currentAssistant is not null)
+            {
+                return currentAssistant;
+            }
+
+            currentAssistant = new AwTimelineMessageItem
+            {
+                Id = NextId("msg-assistant"),
+                Kind = AwTimelineItemKind.Assistant,
+                AgentId = _state.AgentId,
+                AuthorName = _state.AgentName,
+                TimestampText = FormatTimestamp(),
+                IsStreaming = false,
+            };
+            built.Add(currentAssistant);
+            assistantMarkdownBuf = new StringBuilder();
+            assistantThinkingBuf = new StringBuilder();
+            return currentAssistant;
+        }
+
+        void FlushReplayTextDelta()
+        {
+            if (replayDeltaBuf is null || replayDeltaBuf.Length == 0)
+            {
+                return;
+            }
+
+            var text = replayDeltaBuf.ToString();
+            replayDeltaBuf.Clear();
+            var assistant = EnsureAssistant();
+            if (string.Equals(replayDeltaChannel, "reasoning", StringComparison.Ordinal))
+            {
+                assistantThinkingBuf ??= new StringBuilder(assistant.ThinkingText);
+                assistantThinkingBuf.Append(text);
+                assistant.ThinkingText = assistantThinkingBuf.ToString();
+            }
+            else
+            {
+                assistantMarkdownBuf ??= new StringBuilder(assistant.MarkdownText);
+                assistantMarkdownBuf.Append(text);
+                assistant.MarkdownText = assistantMarkdownBuf.ToString();
+            }
+        }
+
+        for (var i = 0; i < events.Count; i++)
+        {
+            var evt = events[i];
+            if (!string.IsNullOrWhiteSpace(evt.SessionId) && _subagentChildSessions.ContainsKey(evt.SessionId))
+            {
+                continue;
+            }
+
+            if (evt is AcpTextDeltaEvent delta)
+            {
+                if (string.IsNullOrEmpty(delta.Text))
+                {
+                    continue;
+                }
+
+                if (replayDeltaBuf is { Length: > 0 }
+                    && string.Equals(replayDeltaChannel, delta.Channel, StringComparison.Ordinal)
+                    && string.Equals(replayDeltaSessionId ?? string.Empty, delta.SessionId ?? string.Empty, StringComparison.Ordinal)
+                    && (string.IsNullOrEmpty(replayDeltaMessageId)
+                        || string.IsNullOrEmpty(delta.MessageId)
+                        || string.Equals(replayDeltaMessageId, delta.MessageId, StringComparison.Ordinal)))
+                {
+                    if (string.IsNullOrEmpty(replayDeltaMessageId) && !string.IsNullOrEmpty(delta.MessageId))
+                    {
+                        replayDeltaMessageId = delta.MessageId;
+                    }
+
+                    replayDeltaBuf.Append(delta.Text);
+                }
+                else
+                {
+                    FlushReplayTextDelta();
+                    replayDeltaChannel = delta.Channel;
+                    replayDeltaMessageId = delta.MessageId;
+                    replayDeltaSessionId = delta.SessionId;
+                    (replayDeltaBuf ??= new StringBuilder(Math.Max(256, delta.Text.Length))).Append(delta.Text);
+                }
+
+                continue;
+            }
+
+            FlushReplayTextDelta();
+
+            switch (evt)
+            {
+                case AcpUserMessageEvent user:
+                    CommitAssistant();
+                    if (currentUser is not null
+                        && (string.IsNullOrEmpty(user.MessageId)
+                            || string.Equals(user.MessageId, currentUserMsgId, StringComparison.Ordinal)))
+                    {
+                        userBuf ??= new StringBuilder(currentUser.Text);
+                        userBuf.Append(user.Text);
+                    }
+                    else
+                    {
+                        CommitUser();
+                        currentUserMsgId = user.MessageId;
+                        currentUser = new AwTimelineMessageItem
+                        {
+                            Id = NextId("msg-user"),
+                            Kind = AwTimelineItemKind.User,
+                            AuthorName = "You",
+                            Text = user.Text,
+                            TimestampText = FormatTimestamp(),
+                        };
+                    }
+
+                    break;
+
+                case AcpUserImageEvent userImg:
+                    CommitAssistant();
+                    if (currentUser is not null
+                        && !string.IsNullOrEmpty(userImg.MessageId)
+                        && !string.Equals(userImg.MessageId, currentUserMsgId, StringComparison.Ordinal))
+                    {
+                        CommitUser();
+                    }
+
+                    currentUser ??= new AwTimelineMessageItem
+                    {
+                        Id = NextId("msg-user"),
+                        Kind = AwTimelineItemKind.User,
+                        AuthorName = "You",
+                        Text = string.Empty,
+                        TimestampText = FormatTimestamp(),
+                    };
+                    currentUserMsgId ??= userImg.MessageId;
+                    currentUser.Attachments.Add(new AwAttachmentChip(
+                        Id: NextId("att-img"),
+                        Label: string.IsNullOrWhiteSpace(userImg.Image.AltText) ? "image" : userImg.Image.AltText,
+                        FullPath: userImg.Image.FilePath ?? userImg.Image.Uri,
+                        IsImage: true,
+                        CanRemove: false));
+                    break;
+
+                case AcpToolCallEvent tc:
+                {
+                    var update = tc.Update;
+                    if (!string.IsNullOrWhiteSpace(update.ParentToolCallId))
+                    {
+                        break;
+                    }
+
+                    if (update.WorkflowAction is "task_create" or "task_update" or "tracker_sync" or "todo_clear"
+                        or "background_output" or "background_stop"
+                        or "subagent_stop" or "subagent_stop_all" or "subagent_wait" or "subagent_interact"
+                        or "subagent_resume" or "subagent_complete" or "subagent_list")
+                    {
+                        break;
+                    }
+
+                    if (update.WorkflowTasks.Count > 0)
+                    {
+                        SyncWorkflowTasksOnUi(update.WorkflowTasks);
+                        if (string.Equals(update.WorkflowAction, "todo_write", StringComparison.Ordinal))
+                        {
+                            break;
+                        }
+                    }
+
+                    var assistant = EnsureAssistant();
+                    UpsertToolCallOnAssistantOnUi(assistant, update, isReplay: true);
+                    break;
+                }
+
+                case AcpPlanEvent planEvt:
+                    SyncWorkflowTasksOnUi(planEvt.Entries);
+                    break;
+
+                case AcpPlanRemovedEvent:
+                    if (_state.ActivityTray.WorkflowTasks.Count > 0)
+                    {
+                        _state.ActivityTray.WorkflowTasks.Clear();
+                        _state.ActivityTray.NotifyDerivedChanged();
+                    }
+
+                    break;
+
+                case AcpCompactionEvent comp:
+                    if (!string.IsNullOrWhiteSpace(comp.Update.Summary))
+                    {
+                        CommitUser();
+                        CommitAssistant();
+                        built.Add(new AwTimelineMessageItem
+                        {
+                            Id = NextId("msg-compaction"),
+                            Kind = AwTimelineItemKind.System,
+                            Text = comp.Update.Summary,
+                            TimestampText = FormatTimestamp(),
+                        });
+                    }
+
+                    break;
+            }
+        }
+
+        FlushReplayTextDelta();
+        CommitUser();
+        CommitAssistant();
+
+        if (built.Count == 0)
+        {
+            if (previousDiffs is not null)
+            {
+                _impactedDiffStats.Clear();
+                foreach (var (key, stats) in previousDiffs)
+                {
+                    _impactedDiffStats[key] = stats;
+                }
+
+                RefreshImpactedStatsOnUi();
+            }
+
+            return;
+        }
+
+        if (shouldReplace)
+        {
+            _state.Messages.Clear();
+        }
+
+        foreach (var msg in built)
+        {
+            _state.Messages.Add(msg);
+        }
+
+        HydrationSource = AwTimelineHydrationSource.LiveAcp;
+    }
+
+    private void AppendReplayUserMessageOnUi(string text, string? messageId)
+    {
+        _replayAssistantItem = null;
+        if (_replayUserItem is not null
+            && (string.IsNullOrEmpty(messageId) || string.Equals(messageId, _replayUserMessageId, StringComparison.Ordinal)))
+        {
+            _replayUserItem.Text += text;
+            return;
+        }
+
+        _replayUserMessageId = messageId;
+        _replayUserItem = new AwTimelineMessageItem
+        {
+            Id = NextId("msg-user"),
+            Kind = AwTimelineItemKind.User,
+            AuthorName = "You",
+            Text = text,
+            TimestampText = FormatTimestamp(),
+        };
+        _state.Messages.Add(_replayUserItem);
+    }
+
+    private void AppendReplayUserImageOnUi(AcpImageContent image, string? messageId)
+    {
+        _replayAssistantItem = null;
+        if (_replayUserItem is not null
+            && !string.IsNullOrEmpty(messageId)
+            && !string.Equals(messageId, _replayUserMessageId, StringComparison.Ordinal))
+        {
+            _replayUserItem = null;
+        }
+
+        if (_replayUserItem is null)
+        {
+            _replayUserMessageId = messageId;
+            _replayUserItem = new AwTimelineMessageItem
+            {
+                Id = NextId("msg-user"),
+                Kind = AwTimelineItemKind.User,
+                AuthorName = "You",
+                Text = string.Empty,
+                TimestampText = FormatTimestamp(),
+            };
+            _state.Messages.Add(_replayUserItem);
+        }
+
+        _replayUserItem.Attachments.Add(new AwAttachmentChip(
+            Id: NextId("att-img"),
+            Label: string.IsNullOrWhiteSpace(image.AltText) ? "image" : image.AltText,
+            FullPath: image.FilePath ?? image.Uri,
+            IsImage: true,
+            CanRemove: false));
+    }
+
+    private void AppendReplayTextOnUi(string? channel, string text)
+    {
+        var assistant = EnsureReplayAssistantOnUi();
+        if (string.Equals(channel, "reasoning", StringComparison.Ordinal))
+        {
+            assistant.ThinkingText += text;
+        }
+        else
+        {
+            assistant.MarkdownText += text;
+        }
+    }
+
+    private AwTimelineMessageItem EnsureReplayAssistantOnUi()
+    {
+        _replayUserItem = null;
+        _replayUserMessageId = null;
+        if (_replayAssistantItem is not null)
+        {
+            return _replayAssistantItem;
+        }
+
+        var created = new AwTimelineMessageItem
+        {
+            Id = NextId("msg-assistant"),
+            Kind = AwTimelineItemKind.Assistant,
+            AgentId = _state.AgentId,
+            AuthorName = _state.AgentName,
+            TimestampText = FormatTimestamp(),
+            IsStreaming = false,
+        };
+        _state.Messages.Add(created);
+        _replayAssistantItem = created;
+        return created;
+    }
+
+    private void ApplyComposerFromSessionOnUi(
+        AcpInitializeResult? initialized,
+        AcpSessionModeState? modes,
+        AcpSessionModelState? models,
+        IReadOnlyList<AcpSessionConfigOption> configOptions,
+        bool isInitialStart)
+    {
+        _syncingComposer = true;
+        try
+        {
+            if (initialized is not null)
+            {
+                _state.Composer.SupportsImageAttachments = initialized.AgentCapabilities.PromptCapabilities.Image;
+            }
+
+            AcpSessionConfigOption? permOpt = null;
+            AcpSessionConfigOption? modeOpt = null;
+            AcpSessionConfigOption? modelOpt = null;
+            AcpSessionConfigOption? effortOpt = null;
+            AcpSessionConfigOption? fastOpt = null;
+            AcpSessionConfigOption? thinkingOpt = null;
+
+            var permConfigId = _agentDefinition?.Acp?.PermissionConfigId;
+            foreach (var opt in configOptions)
+            {
+                if ((!string.IsNullOrWhiteSpace(permConfigId)
+                        && string.Equals(opt.Id, permConfigId, StringComparison.OrdinalIgnoreCase))
+                    || string.Equals(opt.Category, "_permission", StringComparison.OrdinalIgnoreCase))
+                {
+                    permOpt ??= opt;
+                }
+                else if (string.Equals(opt.Category, "mode", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(opt.Id, "mode", StringComparison.OrdinalIgnoreCase))
+                {
+                    modeOpt ??= opt;
+                }
+                else if (string.Equals(opt.Category, "model", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(opt.Category, "model_config", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(opt.Id, "model", StringComparison.OrdinalIgnoreCase))
+                {
+                    modelOpt ??= opt;
+                }
+                else if (IsEffortOption(opt))
+                {
+                    effortOpt ??= opt;
+                }
+                else if (string.Equals(opt.Id, "fast", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(opt.Category, "fast", StringComparison.OrdinalIgnoreCase))
+                {
+                    fastOpt ??= opt;
+                }
+                else if (string.Equals(opt.Id, "thinking", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(opt.Category, "thinking", StringComparison.OrdinalIgnoreCase))
+                {
+                    thinkingOpt ??= opt;
+                }
+            }
+
+            PermissionConfigId = permOpt?.Id;
+            if (permOpt is not null && !string.IsNullOrWhiteSpace(permOpt.CurrentValue))
+            {
+                if (TryMapAgentPermissionToUiId(permOpt.CurrentValue, out var uiPerm))
+                {
+                    _state.Composer.SelectPermission(uiPerm);
+                }
+            }
+
+            var permValues = _agentDefinition?.Acp?.PermissionModes?.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
+            var effortValues = effortOpt is { Options.Count: > 0 }
+                ? effortOpt.Options.Select(static o => o.Value).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                : null;
+            var effortNames = effortOpt is { Options.Count: > 0 }
+                ? effortOpt.Options.Select(static o => o.Name).Where(static n => !string.IsNullOrWhiteSpace(n)).ToHashSet(StringComparer.OrdinalIgnoreCase)
+                : null;
+
+            bool IsEffortDuplicate(string id, string? name) =>
+                (effortValues is { Count: > 0 } && effortValues.Contains(id))
+                || (effortNames is { Count: > 0 } && !string.IsNullOrWhiteSpace(name) && effortNames.Contains(name));
+
+            // 1. Modes (fold into Permission or drop when adapter mirrors permissions/efforts into modes)
+            ModeConfigId = null;
+            if (modeOpt is { Options.Count: > 0 })
+            {
+                var allModesArePermission = permValues is { Count: > 0 }
+                    && modeOpt.Options.All(m => permValues.Contains(m.Value));
+                var allModesAreEffort = effortValues is { Count: > 0 }
+                    && modeOpt.Options.All(m => IsEffortDuplicate(m.Value, m.Name));
+
+                if (allModesArePermission)
+                {
+                    _state.Composer.ShowModeSelector = false;
+                    _state.Composer.ModeChoices.Clear();
+                    if (permOpt is null && !string.IsNullOrWhiteSpace(modeOpt.CurrentValue)
+                        && TryMapAgentPermissionToUiId(modeOpt.CurrentValue, out var uiPerm))
+                    {
+                        _state.Composer.SelectPermission(uiPerm);
+                    }
+                }
+                else if (allModesAreEffort)
+                {
+                    _state.Composer.ShowModeSelector = false;
+                    _state.Composer.ModeChoices.Clear();
+                }
+                else if (modeOpt.Options.Count > 1)
+                {
+                    ModeConfigId = modeOpt.Id;
+                    ApplyModeListOnUi(
+                        modeOpt.Options.Select(static o => (o.Value, string.IsNullOrWhiteSpace(o.Name) ? o.Value : o.Name, o.Description)),
+                        modeOpt.CurrentValue ?? modeOpt.Options[0].Value);
+                }
+                else
+                {
+                    _state.Composer.ShowModeSelector = false;
+                    _state.Composer.ModeChoices.Clear();
+                }
+            }
+            else if (modes is { AvailableModes.Count: > 0 })
+            {
+                var allModesArePermission = permValues is { Count: > 0 }
+                    && modes.AvailableModes.All(m => permValues.Contains(m.Id));
+                var allModesAreEffort = effortValues is { Count: > 0 }
+                    && modes.AvailableModes.All(m => IsEffortDuplicate(m.Id, m.Name));
+
+                if (allModesArePermission)
+                {
+                    _state.Composer.ShowModeSelector = false;
+                    _state.Composer.ModeChoices.Clear();
+                    if (permOpt is null && !string.IsNullOrWhiteSpace(modes.CurrentModeId)
+                        && TryMapAgentPermissionToUiId(modes.CurrentModeId, out var uiPerm))
+                    {
+                        _state.Composer.SelectPermission(uiPerm);
+                    }
+                }
+                else if (allModesAreEffort)
+                {
+                    _state.Composer.ShowModeSelector = false;
+                    _state.Composer.ModeChoices.Clear();
+                }
+                else if (modes.AvailableModes.Count > 1)
+                {
+                    var currentModeId = string.IsNullOrEmpty(modes.CurrentModeId) ? modes.AvailableModes[0].Id : modes.CurrentModeId;
+                    ApplyModeListOnUi(
+                        modes.AvailableModes.Select(static m => (m.Id, string.IsNullOrWhiteSpace(m.Name) ? m.Id : m.Name, m.Description)),
+                        currentModeId);
+                }
+                else
+                {
+                    _state.Composer.ShowModeSelector = false;
+                    _state.Composer.ModeChoices.Clear();
+                }
+            }
+            else if (isInitialStart)
+            {
+                _state.Composer.ShowModeSelector = false;
+                _state.Composer.ModeChoices.Clear();
+            }
+
+            // 2. Models (replace active engine's static fallbacks with real live ACP models)
+            if (modelOpt is { Options.Count: > 0 })
+            {
+                ModelConfigId = modelOpt.Id;
+                HasLiveSessionModels = true;
+                var currentModelId = string.IsNullOrWhiteSpace(modelOpt.CurrentValue)
+                    ? modelOpt.Options[0].Value
+                    : modelOpt.CurrentValue;
+                ReplaceActiveEngineModelsOnUi(
+                    modelOpt.Options.Select(static o => (
+                        Id: o.Value,
+                        Label: string.IsNullOrWhiteSpace(o.Name) ? o.Value : o.Name,
+                        o.Description,
+                        Meta: o.GroupName)),
+                    currentModelId);
+            }
+            else if (models is { AvailableModels.Count: > 0 })
+            {
+                ModelConfigId = null;
+                HasLiveSessionModels = true;
+                var currentModelId = string.IsNullOrWhiteSpace(models.CurrentModelId)
+                    ? models.AvailableModels[0].ModelId
+                    : models.CurrentModelId;
+                ReplaceActiveEngineModelsOnUi(
+                    models.AvailableModels.Select(static m => (
+                        Id: m.ModelId,
+                        Label: string.IsNullOrWhiteSpace(m.Name) ? m.ModelId : m.Name,
+                        m.Description,
+                        Meta: (string?)null)),
+                    currentModelId);
+            }
+
+            // 3. Effort / thought_level slider
+            if (effortOpt is not null)
+            {
+                HasLiveEffort = true;
+                EffortConfigId = effortOpt.Id;
+                _effortOptionValues.Clear();
+                _state.Composer.EffortLabels.Clear();
+                _state.Composer.EnginePicker.EffortLabels.Clear();
+
+                if (effortOpt.Options.Count > 0)
+                {
+                    var selectedIdx = 0;
+                    for (var i = 0; i < effortOpt.Options.Count; i++)
+                    {
+                        var opt = effortOpt.Options[i];
+                        var label = string.IsNullOrWhiteSpace(opt.Name) ? opt.Value : opt.Name;
+                        _effortOptionValues.Add(opt.Value);
+                        _state.Composer.EffortLabels.Add(label);
+                        _state.Composer.EnginePicker.EffortLabels.Add(label);
+                        if (string.Equals(opt.Value, effortOpt.CurrentValue, StringComparison.OrdinalIgnoreCase))
+                        {
+                            selectedIdx = i;
+                        }
+                    }
+
+                    _state.Composer.SelectedEffortIndex = selectedIdx;
+                    _state.Composer.EnginePicker.EffortIndex = selectedIdx;
+                    _state.Composer.ShowEffortSelector = effortOpt.Options.Count > 1;
+                }
+                else
+                {
+                    _state.Composer.ShowEffortSelector = false;
+                }
+            }
+            else if (isInitialStart)
+            {
+                // Connected ACP server has no live effort/thought_level option (e.g. agy encodes effort in model variants).
+                HasLiveEffort = false;
+                EffortConfigId = null;
+                _effortOptionValues.Clear();
+                _state.Composer.EffortLabels.Clear();
+                _state.Composer.EnginePicker.EffortLabels.Clear();
+                _state.Composer.ShowEffortSelector = false;
+            }
+
+            // 4. Fast & Thinking toggles
+            if (fastOpt is not null)
+            {
+                FastConfigId = fastOpt.Id;
+                FastConfigIsBoolean = string.Equals(fastOpt.Type, "boolean", StringComparison.OrdinalIgnoreCase);
+                var isFast = fastOpt.CurrentBoolValue
+                    ?? (string.Equals(fastOpt.CurrentValue, "true", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(fastOpt.CurrentValue, "on", StringComparison.OrdinalIgnoreCase));
+                _state.Composer.FastMode = isFast;
+                _state.Composer.EnginePicker.FastMode = isFast;
+                _state.Composer.ShowFastToggle = true;
+                _state.Composer.EnginePicker.SupportsFastMode = true;
+            }
+            else if (isInitialStart)
+            {
+                FastConfigId = null;
+                _state.Composer.ShowFastToggle = false;
+                _state.Composer.EnginePicker.SupportsFastMode = false;
+            }
+
+            if (thinkingOpt is not null)
+            {
+                ThinkingConfigId = thinkingOpt.Id;
+                var isThinking = thinkingOpt.CurrentBoolValue
+                    ?? !string.Equals(thinkingOpt.CurrentValue, "false", StringComparison.OrdinalIgnoreCase);
+                _state.Composer.ThinkingEnabled = isThinking;
+                _state.Composer.EnginePicker.ThinkingEnabled = isThinking;
+                _state.Composer.ShowThinkingToggle = true;
+                _state.Composer.EnginePicker.SupportsThinkingToggle = true;
+            }
+            else if (isInitialStart)
+            {
+                ThinkingConfigId = null;
+                _state.Composer.ShowThinkingToggle = false;
+                _state.Composer.EnginePicker.SupportsThinkingToggle = false;
+            }
+
+            // 5. Remaining unmapped ACP config options -> CustomConfigOptions
+            _state.Composer.CustomConfigOptions.Clear();
+            foreach (var opt in configOptions)
+            {
+                if (ReferenceEquals(opt, permOpt)
+                    || ReferenceEquals(opt, modeOpt)
+                    || ReferenceEquals(opt, modelOpt)
+                    || ReferenceEquals(opt, effortOpt)
+                    || ReferenceEquals(opt, fastOpt)
+                    || ReferenceEquals(opt, thinkingOpt))
+                {
+                    continue;
+                }
+
+                if (!string.Equals(opt.Type, "boolean", StringComparison.OrdinalIgnoreCase) && opt.Options.Count == 0)
+                {
+                    continue;
+                }
+
+                var item = new AwCustomConfigOption
+                {
+                    Id = opt.Id,
+                    Name = string.IsNullOrWhiteSpace(opt.Name) ? opt.Id : opt.Name,
+                    Description = opt.Description,
+                    IsBoolean = string.Equals(opt.Type, "boolean", StringComparison.OrdinalIgnoreCase),
+                    BoolValue = opt.CurrentBoolValue ?? false,
+                    SelectedChoiceId = opt.CurrentValue ?? string.Empty,
+                };
+
+                foreach (var choice in opt.Options)
+                {
+                    item.Choices.Add(new AwChoiceItem(
+                        Id: choice.Value,
+                        Label: string.IsNullOrWhiteSpace(choice.Name) ? choice.Value : choice.Name,
+                        Description: choice.Description,
+                        IsSelected: string.Equals(choice.Value, opt.CurrentValue, StringComparison.Ordinal)));
+                }
+
+                _state.Composer.CustomConfigOptions.Add(item);
+            }
+        }
+        finally
+        {
+            _syncingComposer = false;
+        }
+    }
+
+    private void ApplyModeListOnUi(IEnumerable<(string Id, string Label, string? Description)> items, string currentModeId)
     {
         _state.Composer.ModeChoices.Clear();
-        foreach (var mode in modes.AvailableModes)
+        foreach (var (id, label, description) in items)
         {
-            var selected = string.Equals(mode.Id, modes.CurrentModeId, StringComparison.Ordinal);
+            var selected = string.Equals(id, currentModeId, StringComparison.Ordinal);
             _state.Composer.ModeChoices.Add(new AwChoiceItem(
-                Id: mode.Id,
-                Label: string.IsNullOrWhiteSpace(mode.Name) ? mode.Id : mode.Name,
-                Description: mode.Description,
+                Id: id,
+                Label: label,
+                Description: description,
                 IsSelected: selected));
             if (selected && string.IsNullOrWhiteSpace(_state.Composer.SelectedCustomAgentId))
             {
-                _state.Composer.SelectedModeId = mode.Id;
-                _state.Composer.SelectedModeLabel = string.IsNullOrWhiteSpace(mode.Name) ? mode.Id : mode.Name;
+                _state.Composer.SelectedModeId = id;
+                _state.Composer.SelectedModeLabel = label;
             }
         }
+
+        _state.Composer.ShowModeSelector = _state.Composer.ModeChoices.Count > 1;
     }
 
-    private void ApplyModelsOnUi(AcpSessionModelState models)
+    private void ReplaceActiveEngineModelsOnUi(
+        IEnumerable<(string Id, string Label, string? Description, string? Meta)> items,
+        string currentModelId)
     {
-        _state.Composer.EnginePicker.Models.Clear();
-        foreach (var model in models.AvailableModels)
+        var pinnedIds = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = _state.Composer.EnginePicker.Models.Count - 1; i >= 0; i--)
         {
-            var selected = string.Equals(model.ModelId, models.CurrentModelId, StringComparison.Ordinal);
-            var label = string.IsNullOrWhiteSpace(model.Name) ? model.ModelId : model.Name;
-            _state.Composer.EnginePicker.Models.Add(new AwEngineModelItem(
-                Id: model.ModelId,
+            var existing = _state.Composer.EnginePicker.Models[i];
+            if (string.Equals(existing.EngineId, _state.AgentId, StringComparison.OrdinalIgnoreCase))
+            {
+                if (existing.IsPinned)
+                {
+                    pinnedIds.Add(existing.Id);
+                }
+
+                _state.Composer.EnginePicker.Models.RemoveAt(i);
+            }
+        }
+
+        var insertIndex = 0;
+        AwEngineModelItem? matched = null;
+        foreach (var (id, label, description, meta) in items)
+        {
+            if (string.IsNullOrWhiteSpace(id))
+            {
+                continue;
+            }
+
+            var selected = string.Equals(id, currentModelId, StringComparison.Ordinal);
+            var iconKey = ModelIcons.KeyFor(id) ?? ModelIcons.KeyFor(label) ?? _state.AgentId;
+            var modelItem = new AwEngineModelItem(
+                Id: id,
                 EngineId: _state.AgentId,
                 Label: label,
-                Description: model.Description,
-                ModelIconKey: _state.AgentId,
-                IsSelected: selected));
+                Description: description,
+                Meta: meta,
+                ModelIconKey: iconKey,
+                IsPinned: pinnedIds.Contains(id),
+                IsSelected: selected);
+            _state.Composer.EnginePicker.Models.Insert(insertIndex++, modelItem);
             if (selected)
             {
-                _state.Composer.SelectedModelId = model.ModelId;
-                _state.Composer.SelectedModelLabel = label;
-                _state.Composer.EnginePicker.SelectedModelId = model.ModelId;
+                matched = modelItem;
             }
+        }
+
+        if (matched is null && insertIndex > 0)
+        {
+            matched = _state.Composer.EnginePicker.Models[0];
+            _state.Composer.EnginePicker.Models[0] = matched with { IsSelected = true };
+        }
+
+        if (matched is not null)
+        {
+            _state.Composer.SelectedModelId = matched.Id;
+            _state.Composer.SelectedModelLabel = matched.Label;
+            _state.Composer.SelectedModelIconKey = matched.ModelIconKey ?? _state.AgentId;
+            _state.Composer.EnginePicker.SelectedEngineId = _state.AgentId;
+            _state.Composer.EnginePicker.SelectModel(matched.Id);
+            _state.Composer.ShowModelSelector = true;
         }
     }
 
-    private void ApplyConfigOptionsOnUi(IReadOnlyList<AcpSessionConfigOption> options)
+    private void ApplyContextUsageOnUi(AcpContextUsage usage)
     {
-        _state.Composer.CustomConfigOptions.Clear();
-        foreach (var opt in options)
+        if (usage.Size > 0)
         {
-            var item = new AwCustomConfigOption
-            {
-                Id = opt.Id,
-                Name = string.IsNullOrWhiteSpace(opt.Name) ? opt.Id : opt.Name,
-                Description = opt.Description,
-                IsBoolean = string.Equals(opt.Type, "boolean", StringComparison.OrdinalIgnoreCase),
-                BoolValue = opt.CurrentBoolValue ?? false,
-                SelectedChoiceId = opt.CurrentValue ?? string.Empty,
-            };
+            var pct = Math.Clamp(Math.Round(usage.Used * 100.0 / usage.Size), 0.0, 100.0);
+            _state.ContextUsagePercent = pct;
+            _state.ContextUsageLabel = $"{((int)pct).ToString(CultureInfo.InvariantCulture)}%";
+        }
+        else if (usage.Used > 0)
+        {
+            _state.ContextUsagePercent = 0.0;
+            _state.ContextUsageLabel = FormatTokenCount(usage.Used);
+        }
+    }
 
-            foreach (var choice in opt.Options)
+    private void ApplyTokenUsageOnUi(AcpUsage usage)
+    {
+        var total = usage.TotalTokens > 0 ? usage.TotalTokens : usage.InputTokens + usage.OutputTokens;
+        if (total > 0 && !_state.ContextUsageLabel.EndsWith('%'))
+        {
+            _state.ContextUsageLabel = FormatTokenCount(total);
+        }
+
+        if (usage.CachedReadTokens is > 0)
+        {
+            _state.Composer.CacheUsageText = $"Cache {FormatTokenCount(usage.CachedReadTokens.Value)}";
+        }
+    }
+
+    private void RecordImpactedDiffsOnUi(string stepId, IReadOnlyList<AcpToolDiff> diffs)
+    {
+        var pathComparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+        for (var i = 0; i < diffs.Count; i++)
+        {
+            var diff = diffs[i];
+            if (string.IsNullOrWhiteSpace(diff.Path))
             {
-                item.Choices.Add(new AwChoiceItem(
-                    Id: choice.Value,
-                    Label: string.IsNullOrWhiteSpace(choice.Name) ? choice.Value : choice.Name,
-                    Description: choice.Description,
-                    IsSelected: string.Equals(choice.Value, opt.CurrentValue, StringComparison.Ordinal)));
+                continue;
             }
 
-            _state.Composer.CustomConfigOptions.Add(item);
+            var normalizedPath = diff.Path.Trim();
+            var (added, removed) = CountDiffLines(diff);
+            var key = (stepId, OperatingSystem.IsLinux() ? normalizedPath : normalizedPath.ToLowerInvariant());
+            _impactedDiffStats[key] = (added, removed);
         }
+
+        RefreshImpactedStatsOnUi(pathComparer);
+    }
+
+    private void RefreshImpactedStatsOnUi(StringComparer? pathComparer = null)
+    {
+        if (_impactedDiffStats.Count == 0)
+        {
+            _state.ImpactedFilesCount = 0;
+            _state.ImpactedAdded = 0;
+            _state.ImpactedRemoved = 0;
+            return;
+        }
+
+        var distinctFiles = new HashSet<string>(pathComparer ?? (OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase));
+        var totalAdded = 0;
+        var totalRemoved = 0;
+        foreach (var (key, stats) in _impactedDiffStats)
+        {
+            distinctFiles.Add(key.Path);
+            totalAdded += stats.Added;
+            totalRemoved += stats.Removed;
+        }
+
+        _state.ImpactedFilesCount = distinctFiles.Count;
+        _state.ImpactedAdded = totalAdded;
+        _state.ImpactedRemoved = totalRemoved;
+    }
+
+    private bool TryMapAgentPermissionToUiId(string agentPermissionValue, out string uiPermissionId)
+    {
+        if (_agentDefinition?.Acp?.PermissionModes is { Count: > 0 } permMap)
+        {
+            foreach (var (unifiedKey, wireValue) in permMap)
+            {
+                if (string.Equals(wireValue, agentPermissionValue, StringComparison.OrdinalIgnoreCase))
+                {
+                    uiPermissionId = ToUiPermissionId(unifiedKey);
+                    return true;
+                }
+            }
+        }
+
+        var candidate = ToUiPermissionId(agentPermissionValue);
+        uiPermissionId = candidate;
+        return _state.Composer.PermissionStops.Any(s => string.Equals(s.Id, candidate, StringComparison.Ordinal));
+    }
+
+    private static bool IsEffortOption(AcpSessionConfigOption opt) =>
+        string.Equals(opt.Category, "thought_level", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(opt.Category, "reasoning_effort", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(opt.Category, "effort", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(opt.Id, "thought_level", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(opt.Id, "reasoning_effort", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(opt.Id, "effort", StringComparison.OrdinalIgnoreCase);
+
+    private static string ToUiPermissionId(string? mode) =>
+        mode?.Trim() switch
+        {
+            PermissionModes.Full or "bypassPermissions" => "bypassPermissions",
+            PermissionModes.AcceptEdits => "acceptEdits",
+            PermissionModes.Plan => "plan",
+            PermissionModes.Auto => "auto",
+            PermissionModes.DontAsk => "dontAsk",
+            _ => "default",
+        };
+
+    private static string FormatTokenCount(long tokens)
+    {
+        if (tokens >= 1_000_000)
+        {
+            return $"{(tokens / 1_000_000.0).ToString("0.#", CultureInfo.InvariantCulture)}M tok";
+        }
+
+        if (tokens >= 10_000)
+        {
+            return $"{(tokens / 1_000.0).ToString("0.#", CultureInfo.InvariantCulture)}k tok";
+        }
+
+        return $"{tokens.ToString(CultureInfo.InvariantCulture)} tok";
+    }
+
+    private static (int Added, int Removed) CountDiffLines(AcpToolDiff diff)
+    {
+        var added = 0;
+        var removed = 0;
+        if (!string.IsNullOrWhiteSpace(diff.GitPatch))
+        {
+            foreach (var raw in diff.GitPatch.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+            {
+                if (raw.StartsWith("+++", StringComparison.Ordinal) || raw.StartsWith("---", StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (raw.StartsWith('+'))
+                {
+                    added++;
+                }
+                else if (raw.StartsWith('-'))
+                {
+                    removed++;
+                }
+            }
+
+            return (added, removed);
+        }
+
+        if (!string.IsNullOrEmpty(diff.OldText))
+        {
+            removed = diff.OldText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Length;
+        }
+
+        if (!string.IsNullOrEmpty(diff.NewText))
+        {
+            added = diff.NewText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Length;
+        }
+
+        return (added, removed);
     }
 
     private void ApplyCommandsOnUi(IReadOnlyList<AcpAvailableCommand> commands)
@@ -1674,8 +3191,20 @@ public sealed class AwAgentTurnBridge : IDisposable
     private string NextId(string prefix) =>
         $"{prefix}-{Interlocked.Increment(ref _sequenceCounter).ToString(CultureInfo.InvariantCulture)}";
 
-    private string FormatTimestamp() =>
-        _timeProvider.GetLocalNow().ToString("HH:mm", CultureInfo.InvariantCulture);
+    private string FormatTimestamp(DateTimeOffset? timestamp = null) =>
+        (timestamp?.ToLocalTime() ?? _timeProvider.GetLocalNow()).ToString("HH:mm", CultureInfo.InvariantCulture);
+
+    private static bool IsReplayContentEvent(AcpRuntimeEvent evt) =>
+        evt is AcpUserMessageEvent
+            or AcpUserImageEvent
+            or AcpTextDeltaEvent
+            or AcpImageEvent
+            or AcpAudioEvent
+            or AcpToolCallEvent
+            or AcpPlanEvent
+            or AcpPlanRemovedEvent
+            or AcpCompactionEvent
+            or AcpCursorUpdatedEvent;
 
     private static bool IsTurnScopedEvent(AcpRuntimeEvent evt) =>
         evt is AcpTextDeltaEvent
@@ -1724,6 +3253,62 @@ public sealed class AwAgentTurnBridge : IDisposable
             "failed" or "error" => "failed",
             _ => "running",
         };
+
+    private static (int Added, int Removed) ApplySavedDiffTextToToolStep(AwToolCallStep step, string? primaryPath, string diffText)
+    {
+        step.DiffFilePath = primaryPath ?? string.Empty;
+        step.DiffLines.Clear();
+
+        var lines = diffText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
+        var hasDiffMarkers = false;
+        foreach (var raw in lines)
+        {
+            if (raw.StartsWith('+') || raw.StartsWith('-'))
+            {
+                hasDiffMarkers = true;
+                break;
+            }
+        }
+
+        var added = 0;
+        var removed = 0;
+        foreach (var raw in lines)
+        {
+            if (hasDiffMarkers)
+            {
+                if (raw.StartsWith("+++", StringComparison.Ordinal)
+                    || raw.StartsWith("---", StringComparison.Ordinal)
+                    || raw.StartsWith("@@", StringComparison.Ordinal)
+                    || raw.StartsWith("diff --git", StringComparison.Ordinal))
+                {
+                    step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Context, raw));
+                    continue;
+                }
+
+                if (raw.StartsWith('+'))
+                {
+                    step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Add, raw));
+                    added++;
+                }
+                else if (raw.StartsWith('-'))
+                {
+                    step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Remove, raw));
+                    removed++;
+                }
+                else
+                {
+                    step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Context, raw));
+                }
+            }
+            else
+            {
+                step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Add, "+ " + raw));
+                added++;
+            }
+        }
+
+        return (added, removed);
+    }
 
     private static void ApplyDiffToToolStep(AwToolCallStep step, AcpToolDiff diff)
     {
