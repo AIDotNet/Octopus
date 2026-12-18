@@ -339,7 +339,27 @@ public sealed class MobileFourTabsTests
         Assert.False(vm.HasAnyAttention);
         Assert.False(vm.HasRecentActivityModule);
         Assert.True(vm.ShowActivityAllClear);
-        Assert.True(activityView.FindControl<Control>("ActivityAllClearCard")!.IsVisible);
+        var allClearCard = activityView.FindControl<Control>("ActivityAllClearCard")!;
+        Assert.True(allClearCard.IsVisible);
+
+        // Issue #410: stretched string buttons inside 2-column grids must keep their ContentPresenter stretched
+        // across the button's full inner width so a narrow initial measure pass can never clip the label to 12dp.
+        var dispatchBtn = activityView.FindControl<TKCode.Arc.Mobile.Button>("ActivityDispatchTaskButton")!;
+        var devicesBtn = activityView.FindControl<TKCode.Arc.Mobile.Button>("ActivityViewDevicesButton")!;
+        foreach (var btn in new[] { dispatchBtn, devicesBtn })
+        {
+            var presenter = btn.GetVisualDescendants().OfType<Avalonia.Controls.Presenters.ContentPresenter>().First();
+            var label = btn.GetVisualDescendants().OfType<TextBlock>().First();
+            var expectedInnerWidth = btn.Bounds.Width - btn.Padding.Left - btn.Padding.Right;
+            Assert.Equal(Avalonia.Layout.HorizontalAlignment.Stretch, presenter.HorizontalAlignment);
+            Assert.Equal(Avalonia.Media.TextAlignment.Center, presenter.TextAlignment);
+            Assert.True(label.Bounds.Width >= expectedInnerWidth - 2, $"Expected full inner width ({expectedInnerWidth}) but got {label.Bounds.Width}");
+
+            // Simulate Android's 0-width initial measure followed by a full-width arrange without an extra measure.
+            btn.Measure(new Avalonia.Size(0, 44));
+            btn.Arrange(new Avalonia.Rect(0, 0, 142, 44));
+            Assert.True(label.Bounds.Width >= 100, $"Label clipped after 0-width measure: {label.Bounds}");
+        }
 
         // 2. No Devices state: clear hosts -> NoDevices card shows without blocking Tab switching.
         phone.Workspace.Hosts.Clear();
