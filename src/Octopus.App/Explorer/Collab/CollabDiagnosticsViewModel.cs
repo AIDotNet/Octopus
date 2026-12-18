@@ -1,6 +1,5 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Activity;
@@ -8,6 +7,7 @@ using Octopus.App.AgentGui;
 using Octopus.App.Collab;
 using Octopus.App.Collab.Ledger;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
@@ -583,7 +583,7 @@ public sealed partial class CollabDiagnosticsViewModel : ObservableObject, IDisp
                     _dirty = true;
                     RefreshCountsOnly();
                 }
-            }, DispatcherPriority.Background);
+            }, UiDispatchPriority.Background);
         });
     }
 

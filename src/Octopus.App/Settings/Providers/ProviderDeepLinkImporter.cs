@@ -1,8 +1,8 @@
 using Avalonia.Controls;
 using Avalonia.Layout;
-using Avalonia.Threading;
 using Octopus.Agents;
 using Octopus.Agents.Providers;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Services;
 using Octopus.App.Shell;
 using Octopus.Core.Agents;
@@ -45,7 +45,7 @@ public sealed class ProviderDeepLinkImporter(
     /// <summary>Opens a paste dialog for <c>octopus://provider/import?...</c> links or OPIP v1 JSON.</summary>
     public async Task PromptPasteAndImportAsync()
     {
-        var raw = await Dispatcher.UIThread.InvokeAsync(ShowPasteDialogAsync);
+        var raw = await UiDispatcher.Current.InvokeAsync(ShowPasteDialogAsync);
         if (string.IsNullOrWhiteSpace(raw)) return;
         await HandleImportStringAsync(raw);
     }
@@ -68,7 +68,7 @@ public sealed class ProviderDeepLinkImporter(
 
         try
         {
-            await Dispatcher.UIThread.InvokeAsync(() => ShowConfirmDialogAsync(payload));
+            await UiDispatcher.Current.InvokeAsync(() => ShowConfirmDialogAsync(payload));
         }
         finally
         {
@@ -194,7 +194,7 @@ public sealed class ProviderDeepLinkImporter(
             openSettingsBtn.IsVisible = model.IsCompleted;
         }
 
-        model.PropertyChanged += (_, _) => Dispatcher.UIThread.Post(SyncButtons);
+        model.PropertyChanged += (_, _) => UiDispatcher.Current.Post(SyncButtons);
 
         var leftGroup = new StackPanel
         {
@@ -251,7 +251,7 @@ public sealed class ProviderDeepLinkImporter(
 
     private async Task ShowErrorAsync(string title, string message)
     {
-        await Dispatcher.UIThread.InvokeAsync(async () =>
+        await UiDispatcher.Current.InvokeAsync(async () =>
         {
             if (windows.Window is not { } owner) return;
             await Dialog.ConfirmAsync(owner, title, message, GetText("关闭", "Close"), "", isDanger: false);

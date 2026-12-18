@@ -1,7 +1,7 @@
 using System.Collections.Concurrent;
 using System.Text;
 using System.Threading.Channels;
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 
 namespace Octopus.App.AgentGui;
 
@@ -346,7 +346,7 @@ public sealed class ToolOutputSpillStore : IDisposable
         var created = Volatile.Read(ref _directoryCreated);
         if (!created && writer is null) return;
 
-        if (Dispatcher.UIThread.CheckAccess())
+        if (UiDispatcher.Current.CheckAccess())
         {
             var cleanupPath = _rootDirectory;
             if (created && Directory.Exists(_rootDirectory))

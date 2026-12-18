@@ -1,5 +1,5 @@
 using System.Collections.Concurrent;
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.Core.Plugins;
 using Octopus.Plugins.Runtime;
 
@@ -130,13 +130,13 @@ public sealed class PluginSlotsService
 
     private void PostChanged(string? slotName)
     {
-        if (Dispatcher.UIThread.CheckAccess())
+        if (UiDispatcher.Current.CheckAccess())
         {
             Changed?.Invoke(this, slotName);
         }
         else
         {
-            Dispatcher.UIThread.Post(() => Changed?.Invoke(this, slotName));
+            UiDispatcher.Current.Post(() => Changed?.Invoke(this, slotName));
         }
     }
 }

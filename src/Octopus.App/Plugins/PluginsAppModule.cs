@@ -1,8 +1,8 @@
 using System.Reflection;
-using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Octopus.App.Activity;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Services;
 using Octopus.App.Sidebar;
 using Octopus.Core.Plugins;
@@ -235,41 +235,38 @@ public sealed class AppProjectContext : IPluginProjectContext
     public void SelectProject(string projectId)
     {
         if (string.IsNullOrWhiteSpace(projectId)) return;
-        if (Dispatcher.UIThread.CheckAccess())
+        if (UiDispatcher.Current.CheckAccess())
         {
             _projects.SetCurrent(projectId);
             return;
         }
-        Dispatcher.UIThread.Invoke(() => _projects.SetCurrent(projectId));
+        UiDispatcher.Current.InvokeAsync(() => _projects.SetCurrent(projectId)).GetAwaiter().GetResult();
     }
 
     public Task SelectProjectAsync(string projectId, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(projectId)) return Task.CompletedTask;
         cancellationToken.ThrowIfCancellationRequested();
-        if (Dispatcher.UIThread.CheckAccess())
+        if (UiDispatcher.Current.CheckAccess())
         {
             _projects.SetCurrent(projectId);
             return Task.CompletedTask;
         }
         // Plugin calls expect the switch to be complete when projects.select returns (e.g. before launching an agent
         // or running a process with a project cwd); await UI execution without blocking a thread-pool worker.
-        return Dispatcher.UIThread.InvokeAsync(
-            () => _projects.SetCurrent(projectId),
-            DispatcherPriority.Normal,
-            cancellationToken).GetTask();
+        return UiDispatcher.Current.InvokeAsync(() => _projects.SetCurrent(projectId), cancellationToken);
     }
 
     public void SetProjectHidden(string projectId, bool hidden)
     {
         if (string.IsNullOrWhiteSpace(projectId)) return;
-        Dispatcher.UIThread.Post(() => _projects.SetProjectHidden(projectId, hidden));
+        UiDispatcher.Current.Post(() => _projects.SetProjectHidden(projectId, hidden));
     }
 
     public void ActivateItem(string itemId)
     {
         if (string.IsNullOrWhiteSpace(itemId)) return;
-        Dispatcher.UIThread.Post(() => _projects.ActivateItem(itemId));
+        UiDispatcher.Current.Post(() => _projects.ActivateItem(itemId));
     }
 
     private void Refresh(ProjectChangeKind kind)
@@ -377,7 +374,7 @@ public sealed class AppPluginConsent(IWindowAccessor window) : IPluginConsent
 {
     public async Task<bool> RequestPermissionAsync(PluginHost plugin, PermissionRequest request, string? reason, CancellationToken cancellationToken)
     {
-        return await Dispatcher.UIThread.InvokeAsync(async () =>
+        return await UiDispatcher.Current.InvokeAsync(async () =>
         {
             if (window.Window is not { } owner) return false;
             var name = PluginWorkbench.NameOf(plugin);

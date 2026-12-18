@@ -1,9 +1,9 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.Core.Common;
@@ -846,11 +846,11 @@ public sealed partial class GeneralSettingsViewModel : ObservableObject
 
     private static Task OnUiAsync(Action action)
     {
-        if (Dispatcher.UIThread.CheckAccess())
+        if (UiDispatcher.Current.CheckAccess())
         {
             action();
             return Task.CompletedTask;
         }
-        return Dispatcher.UIThread.InvokeAsync(action).GetTask();
+        return UiDispatcher.Current.InvokeAsync(action);
     }
 }

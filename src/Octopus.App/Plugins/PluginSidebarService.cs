@@ -3,8 +3,8 @@ using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
-using Avalonia.Threading;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Plugins.Rendering;
 using Octopus.Core.Plugins;
 using Octopus.Core.Settings;
@@ -320,7 +320,7 @@ public sealed class PluginSidebarSurfaceHost : UserControl, IPluginSurface, IDis
     private void OnHostChanged(object? sender, PluginHost host)
     {
         if (_plugin is not null && host.Id != _plugin.Id) return;
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (_disposed) return;
             switch (host.State)

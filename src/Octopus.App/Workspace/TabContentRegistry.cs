@@ -1,5 +1,4 @@
 using Avalonia.Controls;
-using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Octopus.Acp.Dialects;
 using Octopus.Acp.Process;
@@ -7,6 +6,7 @@ using Octopus.Agents;
 using Octopus.Agents.Accounts;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Files;
 using Octopus.App.Plugins;
 using Octopus.App.Preview;
@@ -624,9 +624,9 @@ public sealed class TabContentRegistry(
 
     public void TrimVisualCaches()
     {
-        if (!Dispatcher.UIThread.CheckAccess())
+        if (!UiDispatcher.Current.CheckAccess())
         {
-            Dispatcher.UIThread.Post(TrimVisualCaches);
+            UiDispatcher.Current.Post(TrimVisualCaches);
             return;
         }
 
@@ -1067,5 +1067,5 @@ public sealed class TabContentRegistry(
         services.GetService<Collab.CollabCliMcpInjector>()?.ReleaseDefaultLease(itemId);
 
     private static Task RunOnUiAsync(Func<Task> action) =>
-        Dispatcher.UIThread.CheckAccess() ? action() : Dispatcher.UIThread.InvokeAsync(action);
+        UiDispatcher.Current.CheckAccess() ? action() : UiDispatcher.Current.InvokeAsync(action);
 }

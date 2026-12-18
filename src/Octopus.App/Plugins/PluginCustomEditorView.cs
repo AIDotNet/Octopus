@@ -3,7 +3,7 @@ using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Files;
 using Octopus.App.Plugins.Rendering;
 using Octopus.Core.Plugins;
@@ -129,7 +129,7 @@ public sealed class PluginCustomEditorView : UserControl, IFileViewerView, IPlug
 
     public void FocusViewer()
     {
-        if (_rendered is { } content) Dispatcher.UIThread.Post(() => content.Focus(), DispatcherPriority.Input);
+        if (_rendered is { } content) UiDispatcher.Current.Post(() => content.Focus(), UiDispatchPriority.Input);
         else Focus();
     }
 

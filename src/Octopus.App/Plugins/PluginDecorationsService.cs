@@ -2,7 +2,7 @@ using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using Avalonia.Media;
 using Avalonia.Media.Immutable;
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.Plugins.Runtime;
 
 namespace Octopus.App.Plugins;
@@ -329,8 +329,8 @@ public sealed class PluginDecorationsService
 
     private static void RaiseOnUi(Action action)
     {
-        if (Dispatcher.UIThread.CheckAccess()) action();
-        else Dispatcher.UIThread.Post(action);
+        if (UiDispatcher.Current.CheckAccess()) action();
+        else UiDispatcher.Current.Post(action);
     }
 
     private static readonly IReadOnlyDictionary<string, PluginFileDecoration> EmptyFileDecorations =

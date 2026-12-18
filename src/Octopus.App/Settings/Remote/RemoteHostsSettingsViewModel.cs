@@ -1,7 +1,7 @@
 using System.Collections.ObjectModel;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
 using Octopus.App.Services;
@@ -142,7 +142,7 @@ public sealed partial class RemoteHostsSettingsViewModel : ObservableObject, IDi
         Notify();
         try
         {
-            var peer = await _runtime.PairAsync(Target, digits => Dispatcher.UIThread.Post(() =>
+            var peer = await _runtime.PairAsync(Target, digits => UiDispatcher.Current.Post(() =>
             {
                 Sas = digits.Length == 6 ? digits[..3] + " " + digits[3..] : digits;
                 Notify();
@@ -196,8 +196,8 @@ public sealed partial class RemoteHostsSettingsViewModel : ObservableObject, IDi
     // The runtime reports from network threads.
     private void OnChanged(string hostId)
     {
-        if (Dispatcher.UIThread.CheckAccess()) Refresh();
-        else Dispatcher.UIThread.Post(Refresh);
+        if (UiDispatcher.Current.CheckAccess()) Refresh();
+        else UiDispatcher.Current.Post(Refresh);
     }
 
     private void Refresh()

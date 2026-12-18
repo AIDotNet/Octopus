@@ -1,9 +1,9 @@
 using System.Collections.ObjectModel;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Acp.Protocol;
 using Octopus.Agents.Mcp;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Shell;
@@ -108,7 +108,7 @@ public sealed partial class SessionMcpItemViewModel : ObservableObject
         try
         {
             var result = await _probeFunc(Entry.ProbeRecord, CancellationToken.None).ConfigureAwait(false);
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await UiDispatcher.Current.InvokeAsync(() =>
             {
                 Tools.Clear();
                 foreach (var tool in result.Tools)
@@ -125,7 +125,7 @@ public sealed partial class SessionMcpItemViewModel : ObservableObject
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await UiDispatcher.Current.InvokeAsync(() =>
             {
                 ProbeError = ex.Message;
                 HasProbedTools = true;
@@ -135,7 +135,7 @@ public sealed partial class SessionMcpItemViewModel : ObservableObject
         }
         finally
         {
-            await Dispatcher.UIThread.InvokeAsync(() => IsProbingTools = false);
+            await UiDispatcher.Current.InvokeAsync(() => IsProbingTools = false);
         }
     }
 }

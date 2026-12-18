@@ -1,8 +1,8 @@
 using System.Globalization;
 using System.Text;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.Acp.Protocol;
+using Octopus.App.Common.Abstractions;
 using Octopus.Core.Usage;
 
 namespace Octopus.App.AgentGui;
@@ -605,11 +605,11 @@ public sealed partial class AgentGuiTabViewModel
     {
         if (_statsNotifyPending) return;
         _statsNotifyPending = true;
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (!_statsNotifyPending) return;
             NotifyStatsUiProperties();
-        }, DispatcherPriority.Background);
+        }, UiDispatchPriority.Background);
     }
 
     private void NotifyStatsUiProperties()

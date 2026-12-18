@@ -1,5 +1,5 @@
 using System.Text.Json.Nodes;
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
 using Octopus.Plugins.Runtime;
@@ -124,7 +124,7 @@ public sealed class PluginMenus
             return string.CompareOrdinal(a.CommandId, b.CommandId);
         });
 
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             _entries = list;
             Changed?.Invoke(this, EventArgs.Empty);

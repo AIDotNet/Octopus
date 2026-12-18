@@ -10,6 +10,7 @@ using Avalonia.Threading;
 using Avalonia.VisualTree;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Services;
@@ -453,7 +454,7 @@ public partial class AgentTimelineView
         var source = e.Source as Visual;
         var point = e.GetPosition(this);
         // The controls settle their selection while handling the release; read it afterwards.
-        Dispatcher.UIThread.Post(() => ShowSelectionBar(source, point), DispatcherPriority.Background);
+        UiDispatcher.Current.Post(() => ShowSelectionBar(source, point), UiDispatchPriority.Background);
     }
 
     protected override void OnPointerCaptureLost(PointerCaptureLostEventArgs e)

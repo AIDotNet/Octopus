@@ -3,9 +3,9 @@ using Avalonia.Automation;
 using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Interactivity;
-using Avalonia.Threading;
 using Avalonia.VisualTree;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using StreamMark.Avalonia;
 using StreamMark.Avalonia.Rendering;
@@ -179,14 +179,14 @@ public partial class AgentTimelineView
         if (_hoveredBlockView is null && _trackedPointerBlockView is null) return;
         if (_blockCopyRepositionPending) return;
         _blockCopyRepositionPending = true;
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             _blockCopyRepositionPending = false;
             if (_isAttached && (_hoveredBlockView is not null || _trackedPointerBlockView is not null))
             {
                 RefreshBlockCopyOverlayPosition();
             }
-        }, DispatcherPriority.Render);
+        }, UiDispatchPriority.Render);
     }
 
     /// <summary>
@@ -429,14 +429,14 @@ public partial class AgentTimelineView
         {
             _tableOverlayRepositionQueued = true;
             _tableOverlayRepositionedView = tableView;
-            Dispatcher.UIThread.Post(() =>
+            UiDispatcher.Current.Post(() =>
             {
                 _tableOverlayRepositionQueued = false;
                 if (_isAttached && ReferenceEquals(_hoveredBlockView, tableView))
                 {
                     RefreshBlockCopyOverlayPosition();
                 }
-            }, DispatcherPriority.Render);
+            }, UiDispatchPriority.Render);
         }
 
         return rightAnchor;

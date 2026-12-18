@@ -1,8 +1,8 @@
 using System.Collections.ObjectModel;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.App.Appearance;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
@@ -112,7 +112,7 @@ public sealed partial class TerminalSettingsViewModel : ObservableObject, IDispo
                 .Concat([DefaultTerminalFontName])
                 .Distinct(StringComparer.OrdinalIgnoreCase)
                 .ToArray();
-            Dispatcher.UIThread.Post(() =>
+            UiDispatcher.Current.Post(() =>
             {
                 try
                 {
@@ -144,7 +144,7 @@ public sealed partial class TerminalSettingsViewModel : ObservableObject, IDispo
                 path = "";
                 available = [];
             }
-            Dispatcher.UIThread.Post(() =>
+            UiDispatcher.Current.Post(() =>
             {
                 if (_disposed) return;
                 _detectedShellPath = path;

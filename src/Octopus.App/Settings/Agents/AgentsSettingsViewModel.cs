@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Agents;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using Octopus.Core.Agents;
 using Octopus.Platform;
@@ -671,7 +672,7 @@ public sealed partial class AgentsSettingsViewModel : ObservableObject, IDisposa
             {
                 row.UpgradePlan = plan;
             }
-        }, Avalonia.Threading.DispatcherPriority.Background);
+        }, UiDispatchPriority.Background);
 
         // Background latest-version probe (best-effort; never blocks showing the Update buttons).
         _ = CheckLatestVersionsAsync(installedRows, generation);
@@ -703,7 +704,7 @@ public sealed partial class AgentsSettingsViewModel : ObservableObject, IDisposa
                 {
                     current.AvailableVersion = latest;
                 }
-            }, Avalonia.Threading.DispatcherPriority.Background);
+            }, UiDispatchPriority.Background);
         }
     }
 

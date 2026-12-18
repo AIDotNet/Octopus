@@ -1,6 +1,6 @@
 using Avalonia;
 using Avalonia.Controls.ApplicationLifetimes;
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Remote;
 using Octopus.Platform.Updates;
 using Octopus.Remote.Relay;
@@ -194,7 +194,7 @@ public sealed class RemoteUpdateCoordinator : IDisposable
 
     private static void DefaultRequestRestart()
     {
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (Application.Current?.ApplicationLifetime is IClassicDesktopStyleApplicationLifetime desktop)
             {

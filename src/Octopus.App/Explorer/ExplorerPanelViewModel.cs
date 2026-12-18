@@ -1,10 +1,10 @@
 using System.Collections.Concurrent;
 using System.Diagnostics;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using CommunityToolkit.Mvvm.Messaging;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Explorer.Collab;
 using Octopus.App.Explorer.Files;
 using Octopus.App.Explorer.Git;
@@ -1083,7 +1083,7 @@ public sealed partial class ExplorerPanelViewModel : ObservableObject, IDisposab
                     {
                         _ = RefreshGitPanelsAsync(includeLog: true, onlyStale: true);
                     }
-                }, DispatcherPriority.Background);
+                }, UiDispatchPriority.Background);
             }
         }
     }

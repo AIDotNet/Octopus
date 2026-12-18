@@ -3,6 +3,7 @@ using Avalonia.Threading;
 using Octopus.App.AgentGui;
 using Octopus.App.Bots;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Files;
 using Octopus.Core.Bots;
 using Octopus.Core.Projects;
@@ -76,7 +77,7 @@ public sealed class BotDockController : IDisposable
         _bots = bots;
         _registry = registry;
         _confirmation = confirmation;
-        _postBackground = postBackground ?? (static action => Dispatcher.UIThread.Post(action, DispatcherPriority.Background));
+        _postBackground = postBackground ?? (static action => UiDispatcher.Current.Post(action, UiDispatchPriority.Background));
         _backing = bots.GetBackingProject(bot);
 
         Layout = new DockLayout
@@ -460,7 +461,7 @@ public sealed class BotDockController : IDisposable
         {
             return;
         }
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (!_active || _disposed || version != _activateVersion
                 || !_bots.IsBotMode
@@ -472,7 +473,7 @@ public sealed class BotDockController : IDisposable
                 return;
             }
             Focus(pane);
-        }, DispatcherPriority.Background);
+        }, UiDispatchPriority.Background);
     }
 
     public void SplitRight()
@@ -612,13 +613,13 @@ public sealed class BotDockController : IDisposable
             try { _bots.ActivateBackingItem(_botId, pane.Id); }
             finally { _syncing = false; }
         }
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (IsEffectivelyActive && !_disposed && ReferenceEquals(Layout.ActivePane, pane) && !_detachedPlaceholders.ContainsKey(pane.Id))
             {
                 _registry.Find(pane.Id)?.FocusContent();
             }
-        }, DispatcherPriority.Input);
+        }, UiDispatchPriority.Input);
     }
 
     private bool NeedsCloseConfirmation(ITabContent content)

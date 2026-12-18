@@ -3,8 +3,8 @@ using System.Runtime.CompilerServices;
 using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Logging;
-using Avalonia.Threading;
 using Octopus.App.Appearance;
+using Octopus.App.Common.Abstractions;
 using Octopus.Core.Plugins;
 using Octopus.Plugins.Catalog;
 using Octopus.Plugins.Themes;
@@ -123,7 +123,7 @@ public sealed class PluginThemes : IDisposable
     }
 
     private void OnAppearanceChanged(object? sender, ArcThemeChangedEventArgs e) =>
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (_disposed) return;
             SyncCornerScale();
@@ -259,7 +259,7 @@ public sealed class PluginThemes : IDisposable
     {
         if (_disposed || _applyQueued) return;
         _applyQueued = true;
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             _applyQueued = false;
             Apply();

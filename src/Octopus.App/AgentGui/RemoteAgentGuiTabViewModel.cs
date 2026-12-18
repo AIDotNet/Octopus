@@ -12,6 +12,7 @@ using Octopus.Acp.Protocol;
 using Octopus.Agents.Engine;
 using Octopus.App.Activity;
 using Octopus.App.Collab;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Common.Mentions;
 using Octopus.App.Composition;
 using Octopus.App.Explorer.Subagent;
@@ -242,7 +243,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
     {
         if (_disposed) return;
-        Dispatcher.UIThread.Post(NotifyWorkspaceAndParentProperties);
+        UiDispatcher.Current.Post(NotifyWorkspaceAndParentProperties);
     }
 
     private void NotifyWorkspaceAndParentProperties()
@@ -1785,7 +1786,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
             _pendingUpdates.Enqueue((client, update));
             if (Interlocked.Exchange(ref _drainScheduled, 1) == 0)
             {
-                Dispatcher.UIThread.Post(DrainPendingUpdates, DispatcherPriority.Background);
+                UiDispatcher.Current.Post(DrainPendingUpdates, UiDispatchPriority.Background);
             }
         };
         _acpListener = listener;
@@ -1842,7 +1843,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
         }
         if (!_pendingUpdates.IsEmpty && Interlocked.Exchange(ref _drainScheduled, 1) == 0)
         {
-            Dispatcher.UIThread.Post(DrainPendingUpdates, DispatcherPriority.Background);
+            UiDispatcher.Current.Post(DrainPendingUpdates, UiDispatchPriority.Background);
         }
     }
 
@@ -2869,7 +2870,7 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
 
     private void EnsureSubagentTickTimer()
     {
-        if (Avalonia.Application.Current is null || !Dispatcher.UIThread.CheckAccess()) return;
+        if (Avalonia.Application.Current is null || !UiDispatcher.Current.CheckAccess()) return;
         var need = !_disposed && HasRunningSubagents;
         if (need && _subagentTickTimer is null)
         {
@@ -3080,17 +3081,17 @@ public sealed partial class RemoteAgentGuiTabViewModel : ObservableObject, IReci
 
     private static void Ui(Action action)
     {
-        if (Dispatcher.UIThread.CheckAccess()) action();
-        else Dispatcher.UIThread.Post(action);
+        if (UiDispatcher.Current.CheckAccess()) action();
+        else UiDispatcher.Current.Post(action);
     }
 
     private static Task UiAsync(Action action)
     {
-        if (Dispatcher.UIThread.CheckAccess())
+        if (UiDispatcher.Current.CheckAccess())
         {
             action();
             return Task.CompletedTask;
         }
-        return Dispatcher.UIThread.InvokeAsync(action).GetTask();
+        return UiDispatcher.Current.InvokeAsync(action);
     }
 }

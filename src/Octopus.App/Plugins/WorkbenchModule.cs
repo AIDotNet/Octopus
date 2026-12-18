@@ -6,13 +6,13 @@ using Avalonia.Controls;
 using Avalonia.Input;
 using Avalonia.Input.Platform;
 using Avalonia.Platform.Storage;
-using Avalonia.Threading;
 using Microsoft.Extensions.DependencyInjection;
 using Octopus.Acp.Protocol;
 using Octopus.Agents;
 using Octopus.App.Activity;
 using Octopus.App.Bots;
 using Octopus.App.Common;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Plugins.Rendering;
 using Octopus.App.Remote;
 using Octopus.App.Services;
@@ -107,7 +107,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         router.Request("ui.pickSaveLocation", (call, _) => OnUi(() => PickStorageAsync(call, folder: false, save: true)));
         router.Request("fs.requestAccess", (call, _) => OnUi(() => RequestAccessAsync(call)));
         router.Request("ui.dialog.open", (call, _) => OnUi(() => ShowDialogAsync(call)));
-        router.Notify("ui.dialog.close", call => Dispatcher.UIThread.Post(() =>
+        router.Notify("ui.dialog.close", call => UiDispatcher.Current.Post(() =>
         {
             if (_dialogs.TryRemove((call.Plugin.Id, call.RequiredString("instanceId")), out var dialog)) dialog.Close(null);
         }));
@@ -807,11 +807,11 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         ContextService?.RemoveAll(plugin);
         foreach (var key in _progress.Keys.Where(k => k.Plugin == plugin.Id).ToList())
         {
-            if (_progress.TryRemove(key, out var toast)) Dispatcher.UIThread.Post(() => DismissToast(toast));
+            if (_progress.TryRemove(key, out var toast)) UiDispatcher.Current.Post(() => DismissToast(toast));
         }
         foreach (var key in _dialogs.Keys.Where(k => k.Plugin == plugin.Id).ToList())
         {
-            if (_dialogs.TryRemove(key, out var dialog)) Dispatcher.UIThread.Post(() => dialog.Close(null));
+            if (_dialogs.TryRemove(key, out var dialog)) UiDispatcher.Current.Post(() => dialog.Close(null));
         }
         List<string>? toastsToDismiss = null;
         lock (_pluginToastsGate)
@@ -823,7 +823,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         }
         if (toastsToDismiss is not null)
         {
-            Dispatcher.UIThread.Post(() =>
+            UiDispatcher.Current.Post(() =>
             {
                 foreach (var toastId in toastsToDismiss) DismissToast(toastId);
             });
@@ -845,16 +845,16 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         return null;
     }
 
-    private static Task<PluginReply> OnUi(Func<Task<PluginReply>> action) => Dispatcher.UIThread.InvokeAsync(action);
+    private static Task<PluginReply> OnUi(Func<Task<PluginReply>> action) => UiDispatcher.Current.InvokeAsync(action);
 
     /// <summary>
     /// Runs a synchronous snapshot read on the UI thread and waits for it. Only safe because the caller is always
     /// the plugin's own thread, never the UI thread: the UI thread never blocks on a plugin, so this cannot deadlock.
     /// </summary>
     private static string OnUiSync(Func<string> action) =>
-        Dispatcher.UIThread.CheckAccess()
+        UiDispatcher.Current.CheckAccess()
             ? action()
-            : Dispatcher.UIThread.InvokeAsync(action).GetAwaiter().GetResult();
+            : UiDispatcher.Current.InvokeAsync(action).GetAwaiter().GetResult();
 
     private static PluginReply OfNullable(string? value) => PluginReply.Of(value is null ? null : JsonValue.Create(value));
 
@@ -874,7 +874,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         var duration = ResolveToastDuration(persistent, rawDurationMs);
         var id = ResolveToastId(call.Plugin.Id, call.String("id"));
         var plugin = call.Plugin;
-        Dispatcher.UIThread.Post(() => TrackShownToast(plugin, ShowToast(plugin, message, null, kind, action, duration, id), persistent, id));
+        UiDispatcher.Current.Post(() => TrackShownToast(plugin, ShowToast(plugin, message, null, kind, action, duration, id), persistent, id));
     }
 
     private void ShowNotification(PluginCall call)
@@ -1063,7 +1063,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
             : null;
         var toastId = $"plugin-progress:{plugin.Id}:{id}";
         _progress[(plugin.Id, id)] = toastId;
-        Dispatcher.UIThread.Post(() => ShowToast(plugin, title, null, ToastKind.Loading, cancel, TimeSpan.FromDays(1), toastId));
+        UiDispatcher.Current.Post(() => ShowToast(plugin, title, null, ToastKind.Loading, cancel, TimeSpan.FromDays(1), toastId));
     }
 
     private void ProgressReport(PluginCall call)
@@ -1079,7 +1079,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
             _ => null,
         };
         if (text is null) return;
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (services.GetRequiredService<IWindowAccessor>().Window is { } window)
             {
@@ -1090,7 +1090,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
 
     private void ProgressEnd(PluginCall call)
     {
-        if (_progress.TryRemove((call.Plugin.Id, call.RequiredString("id")), out var toastId)) Dispatcher.UIThread.Post(() => DismissToast(toastId));
+        if (_progress.TryRemove((call.Plugin.Id, call.RequiredString("id")), out var toastId)) UiDispatcher.Current.Post(() => DismissToast(toastId));
     }
 
     // ---------------------------------------------------------------- dialogs
@@ -1120,7 +1120,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         field.MinWidth = 360;
         var ok = new DialogAction(call.String("confirmLabel") ?? PluginText.Get("确定", "OK"), true, ButtonVariant.Primary);
         var cancel = new DialogAction(PluginText.Get("取消", "Cancel"), false, ButtonVariant.Secondary);
-        field.AttachedToVisualTree += (_, _) => Dispatcher.UIThread.Post(() => field.Focus(), DispatcherPriority.Input);
+        field.AttachedToVisualTree += (_, _) => UiDispatcher.Current.Post(() => field.Focus(), UiDispatchPriority.Input);
         var dialog = new Dialog
         {
             Title = call.String("title") ?? "",
@@ -1184,7 +1184,7 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         {
             if (list.SelectedItem is PickRow row) dialog.Close(row.Id);
         };
-        search.AttachedToVisualTree += (_, _) => Dispatcher.UIThread.Post(() => search.Focus(), DispatcherPriority.Input);
+        search.AttachedToVisualTree += (_, _) => UiDispatcher.Current.Post(() => search.Focus(), UiDispatchPriority.Input);
         var result = await dialog.ShowAsync(Window);
         return PluginReply.Of(result as string is { } id ? JsonValue.Create(id) : null);
     }
@@ -1476,7 +1476,9 @@ public sealed class WorkbenchModule(IServiceProvider services) : IPluginApiModul
         {
             var reply = await OnUi(() => launch(call)).ConfigureAwait(false);
             // Let the UI thread flush the newly added tab's view creation before resolving the plugin promise.
-            await Dispatcher.UIThread.InvokeAsync(static () => { }, DispatcherPriority.Loaded);
+            var flushed = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            UiDispatcher.Current.Post(() => flushed.TrySetResult(), UiDispatchPriority.Loaded);
+            await flushed.Task.ConfigureAwait(false);
             return reply;
         }
         finally

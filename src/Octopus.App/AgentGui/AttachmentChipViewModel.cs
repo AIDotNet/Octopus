@@ -1,8 +1,8 @@
 using Avalonia.Media.Imaging;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
 using Octopus.Acp.Protocol;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Files.Images;
 using TKCode.Arc.Icons.Lucide;
 
@@ -256,7 +256,7 @@ public sealed class AttachmentChipViewModel : ObservableObject, IDisposable
         var keep = bitmap is null ? null : original;
         Volatile.Write(ref _originalBytes, keep);
         if (bitmap is null) return;
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (Volatile.Read(ref _disposed) != 0)
             {
@@ -270,20 +270,20 @@ public sealed class AttachmentChipViewModel : ObservableObject, IDisposable
             OnPropertyChanged(nameof(HasThumbnail));
             OnPropertyChanged(nameof(ShowPlainChip));
             OnPropertyChanged(nameof(CanPreview));
-        }, DispatcherPriority.Background);
+        }, UiDispatchPriority.Background);
     }
 
     public void Dispose()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
         Volatile.Write(ref _originalBytes, null);
-        if (Dispatcher.UIThread.CheckAccess())
+        if (UiDispatcher.Current.CheckAccess())
         {
             DisposeThumbnailOnUi();
         }
         else
         {
-            Dispatcher.UIThread.Post(DisposeThumbnailOnUi, DispatcherPriority.Background);
+            UiDispatcher.Current.Post(DisposeThumbnailOnUi, UiDispatchPriority.Background);
         }
     }
 

@@ -3,6 +3,7 @@ using Avalonia.Platform.Storage;
 using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Services;
 using Octopus.Core;
 using Octopus.Core.Plugins;
@@ -642,7 +643,7 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
 
         void SyncButtons(object? sender, EventArgs e)
         {
-            Dispatcher.UIThread.Post(() =>
+            UiDispatcher.Current.Post(() =>
             {
                 installBtn.Content = SkillInstallButtonText;
                 installBtn.IsEnabled = HasSelectedSkillTargets && !IsSkillInstalling;
@@ -715,7 +716,7 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
 
         void SyncRow(object? sender, System.ComponentModel.PropertyChangedEventArgs e)
         {
-            Dispatcher.UIThread.Post(() =>
+            UiDispatcher.Current.Post(() =>
             {
                 installBtn.Content = row.ActionLabel;
                 installBtn.IsVisible = row.ShowActionButton;
@@ -974,7 +975,7 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
         if (!_loadingThemes) _themes.ChooseTerminal(ThemeAppearance.Dark, value.Length == 0 ? null : value);
     }
 
-    private void OnThemesChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
+    private void OnThemesChanged(object? sender, EventArgs e) => UiDispatcher.Current.Post(() =>
     {
         ThemeProblem = _themes.Problem;
         if (!_loadingThemes)
@@ -996,15 +997,15 @@ public sealed partial class PluginsSettingsViewModel : ObservableObject, IDispos
 
     // ---------------------------------------------------------------- the list
 
-    private void OnCatalogChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(Refresh);
+    private void OnCatalogChanged(object? sender, EventArgs e) => UiDispatcher.Current.Post(Refresh);
 
     /// <summary>Grants and switches changed: rows update in place, so nothing jumps while the user toggles.</summary>
-    private void OnStateChanged(object? sender, EventArgs e) => Dispatcher.UIThread.Post(() =>
+    private void OnStateChanged(object? sender, EventArgs e) => UiDispatcher.Current.Post(() =>
     {
         foreach (var row in Builtin.Concat(Installed)) row.RefreshState();
     });
 
-    private void OnHostChanged(object? sender, PluginHost host) => Dispatcher.UIThread.Post(() =>
+    private void OnHostChanged(object? sender, PluginHost host) => UiDispatcher.Current.Post(() =>
     {
         foreach (var row in Builtin.Concat(Installed).Where(r => r.Id == host.Id)) row.RefreshState();
     });
@@ -1374,7 +1375,7 @@ public sealed partial class PluginRowViewModel : ObservableObject
         host?.Logged += OnLogged;
     }
 
-    private void OnLogged(object? sender, PluginLogEntry e) => Dispatcher.UIThread.Post(RefreshLog);
+    private void OnLogged(object? sender, PluginLogEntry e) => UiDispatcher.Current.Post(RefreshLog);
 
     internal void Detach() => Listen(null);
 

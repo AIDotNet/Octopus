@@ -4,8 +4,8 @@ using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
 using Avalonia.Media;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Composition;
 using Octopus.App.Plugins.Rendering;
 using Octopus.Plugins.Runtime;
@@ -67,7 +67,7 @@ public sealed class PluginIndicators
             plugin.Write(PluginLogLevel.Warn, $"Indicator \"{id}\" is not declared under contributes.indicators; it is not shown.");
             return;
         }
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (Items.Any(i => i.Plugin.Id == plugin.Id && i.Id == id)) return;
             if (Items.Count(i => i.Plugin.Id == plugin.Id) >= MaxPerPlugin) return;
@@ -78,18 +78,18 @@ public sealed class PluginIndicators
         });
     }
 
-    public void Update(PluginHost plugin, string id, JsonObject state) => Dispatcher.UIThread.Post(() =>
+    public void Update(PluginHost plugin, string id, JsonObject state) => UiDispatcher.Current.Post(() =>
     {
         if (Items.FirstOrDefault(i => i.Plugin.Id == plugin.Id && i.Id == id) is not { } indicator) return;
         indicator.ApplyUpdate(state);
     });
 
-    public void Remove(PluginHost plugin, string id) => Dispatcher.UIThread.Post(() =>
+    public void Remove(PluginHost plugin, string id) => UiDispatcher.Current.Post(() =>
     {
         if (Items.FirstOrDefault(i => i.Plugin.Id == plugin.Id && i.Id == id) is { } indicator) Items.Remove(indicator);
     });
 
-    public void RemoveAll(PluginHost plugin) => Dispatcher.UIThread.Post(() =>
+    public void RemoveAll(PluginHost plugin) => UiDispatcher.Current.Post(() =>
     {
         foreach (var indicator in Items.Where(i => i.Plugin.Id == plugin.Id).ToList()) Items.Remove(indicator);
     });

@@ -6,9 +6,9 @@ using System.Text.Json.Nodes;
 using Avalonia;
 using Avalonia.Controls;
 using Avalonia.Layout;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Microsoft.Extensions.DependencyInjection;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Composition;
 using Octopus.App.Plugins.Rendering;
 using Octopus.Plugins.Runtime;
@@ -114,7 +114,7 @@ public sealed class PluginComposerService
             ?? declared.Tooltip
             ?? declared.Localized.Pick(PluginText.Language, "title")
             ?? declared.Title;
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             if (Actions.Any(a => a.Plugin.Id == plugin.Id && a.Id == id)) return;
             if (Actions.Count(a => a.Plugin.Id == plugin.Id) >= MaxActionsPerPlugin) return;
@@ -130,7 +130,7 @@ public sealed class PluginComposerService
         });
     }
 
-    public void UpdateAction(PluginHost plugin, string id, JsonObject state) => Dispatcher.UIThread.Post(() =>
+    public void UpdateAction(PluginHost plugin, string id, JsonObject state) => UiDispatcher.Current.Post(() =>
     {
         if (Actions.FirstOrDefault(a => a.Plugin.Id == plugin.Id && a.Id == id) is { } action)
         {
@@ -138,7 +138,7 @@ public sealed class PluginComposerService
         }
     });
 
-    public void RemoveAction(PluginHost plugin, string id) => Dispatcher.UIThread.Post(() =>
+    public void RemoveAction(PluginHost plugin, string id) => UiDispatcher.Current.Post(() =>
     {
         if (Actions.FirstOrDefault(a => a.Plugin.Id == plugin.Id && a.Id == id) is { } action)
         {
@@ -294,7 +294,7 @@ public sealed class PluginComposerService
 
     public void RemoveAll(PluginHost plugin)
     {
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Current.Post(() =>
         {
             foreach (var action in Actions.Where(a => a.Plugin.Id == plugin.Id).ToList())
             {

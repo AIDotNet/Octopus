@@ -1,4 +1,4 @@
-using Avalonia.Threading;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.Platform;
@@ -25,7 +25,7 @@ internal sealed class UpdateNotesPresenter(IUpdateService updates, UpdateCardVie
     {
         if (_started) return;
         _started = true;
-        updates.Changed += (_, _) => Dispatcher.UIThread.Post(PresentIfDue);
+        updates.Changed += (_, _) => UiDispatcher.Current.Post(PresentIfDue);
         card.NotesRequested += (_, _) => _ = ShowAsync();
         PresentIfDue();
     }

@@ -1,7 +1,7 @@
 using Avalonia.Media.Imaging;
-using Avalonia.Threading;
 using CommunityToolkit.Mvvm.ComponentModel;
 using CommunityToolkit.Mvvm.Input;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
 using Octopus.App.Services;
@@ -338,7 +338,7 @@ public sealed partial class AccountViewModel : ObservableObject, IDisposable
             await Task.Delay(TimeSpan.FromSeconds(2));
             if (!_disposed)
             {
-                Dispatcher.UIThread.Post(() => CodeCopied = false);
+                UiDispatcher.Current.Post(() => CodeCopied = false);
             }
         }
         catch (Exception)
@@ -513,7 +513,7 @@ public sealed partial class AccountViewModel : ObservableObject, IDisposable
             if (bytes.Length is 0 or > MaxAvatarBytes) return;
             using var stream = new MemoryStream(bytes);
             var bitmap = new Bitmap(stream);
-            await Dispatcher.UIThread.InvokeAsync(() =>
+            await UiDispatcher.Current.InvokeAsync(() =>
             {
                 if (!cancellationToken.IsCancellationRequested && !_disposed)
                 {
@@ -557,8 +557,8 @@ public sealed partial class AccountViewModel : ObservableObject, IDisposable
     private void OnExternalChanged()
     {
         if (_disposed) return;
-        if (Dispatcher.UIThread.CheckAccess()) Refresh();
-        else Dispatcher.UIThread.Post(Refresh);
+        if (UiDispatcher.Current.CheckAccess()) Refresh();
+        else UiDispatcher.Current.Post(Refresh);
     }
 
     private void Refresh()

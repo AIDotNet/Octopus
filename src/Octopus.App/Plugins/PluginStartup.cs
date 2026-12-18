@@ -1,6 +1,7 @@
 using System.Text.Json.Nodes;
 using Avalonia.Threading;
 using Octopus.Agents;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Composition;
 using Octopus.App.Services;
 using Octopus.Plugins.Runtime;
@@ -142,7 +143,7 @@ public static class PluginStartup
                             // Brief settle window so rapid A→B→C switches don't trigger plugin activation or IPC bursts on intermediate projects.
                             await Task.Delay(120).ConfigureAwait(false);
                             if (Volatile.Read(ref projectSwitchVersion) != switchVersion) return;
-                            Dispatcher.UIThread.Post(() =>
+                            UiDispatcher.Current.Post(() =>
                             {
                                 if (Volatile.Read(ref projectSwitchVersion) != switchVersion) return;
                                 PublishState();
@@ -150,7 +151,7 @@ public static class PluginStartup
                                 manager.Broadcast("projects.current", targetInfo is { } p
                                     ? new JsonObject { ["id"] = p.Id, ["name"] = p.Name, ["path"] = p.Path }
                                     : null);
-                            }, DispatcherPriority.Background);
+                            }, UiDispatchPriority.Background);
                         });
                         break;
                     case ProjectChangeKind.Active:
@@ -178,7 +179,7 @@ public static class PluginStartup
             await AppHost.Get<Bots.Channels.BotChannelRuntime>().StartAsync();
             if (applyThemes && Avalonia.Application.Current is not null)
             {
-                await Dispatcher.UIThread.InvokeAsync(() => AppHost.Get<PluginThemes>().Apply());
+                await UiDispatcher.Current.InvokeAsync(() => AppHost.Get<PluginThemes>().Apply());
             }
             await manager.ProjectOpenedAsync(projects.Current?.Path);
 
