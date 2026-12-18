@@ -29,6 +29,10 @@ internal static class MinimizedTaskbarRestorePolicy
     internal const uint ScMaximize = 0xF030;
     internal const uint ScRestore = 0xF120;
 
+    internal const int SwShowMaximized = 3;
+    internal const int SwShow = 5;
+    internal const int SwRestore = 9;
+
     internal enum Action
     {
         None,
@@ -93,10 +97,13 @@ internal static class MinimizedTaskbarRestorePolicy
         isZoomed ? WindowState.Maximized : WindowState.Normal;
 
     /// <summary>
-    /// Whether a user request to show the window must first restore it natively. Windows 11 "Show Desktop" cloaks
-    /// windows through DWM instead of iconifying them, so an iconic-only check would leave them invisible.
+    /// Picks the Win32 <c>ShowWindow</c> command needed to un-minimize or un-cloak a window without un-maximizing a
+    /// maximized window that is only DWM-cloaked (for example after Show Desktop or on another virtual desktop).
     /// </summary>
-    internal static bool NeedsNativeRestore(bool isIconic, bool isCloaked) => isIconic || isCloaked;
+    internal static int? ResolveNativeShowCommand(bool isIconic, bool isCloaked, bool isZoomed) =>
+        isIconic ? SwRestore
+        : isCloaked ? (isZoomed ? SwShowMaximized : SwShow)
+        : null;
 }
 
 /// <summary>
@@ -110,7 +117,6 @@ internal static partial class WindowsMinimizeRestoreGuard
     private const uint MfByCommand = 0x0000;
     private const uint MfEnabled = 0x0000;
     private const uint MfGrayed = 0x0001;
-    private const int SwRestore = 9;
     private const int DwmwaCloaked = 14;
 
     public static void Attach(Window window)
@@ -162,7 +168,7 @@ internal static partial class WindowsMinimizeRestoreGuard
 
             if (action == MinimizedTaskbarRestorePolicy.Action.RestoreIconicWindowAndHandle)
             {
-                _ = ShowWindow(hWnd, SwRestore);
+                _ = ShowWindow(hWnd, MinimizedTaskbarRestorePolicy.SwRestore);
                 _ = SetForegroundWindow(hWnd);
                 SyncManagedRestore(window, hWnd);
                 handled = true;
@@ -187,9 +193,12 @@ internal static partial class WindowsMinimizeRestoreGuard
             return;
         }
 
-        if (MinimizedTaskbarRestorePolicy.NeedsNativeRestore(IsIconic(hWnd) != 0, IsCloaked(hWnd)))
+        var isIconic = IsIconic(hWnd) != 0;
+        var isCloaked = !isIconic && IsCloaked(hWnd);
+        var isZoomed = isCloaked && IsZoomed(hWnd) != 0;
+        if (MinimizedTaskbarRestorePolicy.ResolveNativeShowCommand(isIconic, isCloaked, isZoomed) is { } showCommand)
         {
-            _ = ShowWindow(hWnd, SwRestore);
+            _ = ShowWindow(hWnd, showCommand);
         }
         _ = SetForegroundWindow(hWnd);
         SyncManagedRestore(window, hWnd, explicitRequest: true);

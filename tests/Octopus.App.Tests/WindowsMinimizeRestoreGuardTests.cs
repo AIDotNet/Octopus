@@ -136,12 +136,21 @@ public sealed class WindowsMinimizeRestoreGuardTests
         }
     }
 
-    [Fact]
-    public void MultiScreen_ShowDesktop_cloak_and_iconic_both_need_a_native_restore()
+    [Theory]
+    [InlineData(true, false, false, MinimizedTaskbarRestorePolicy.SwRestore)]
+    [InlineData(true, true, false, MinimizedTaskbarRestorePolicy.SwRestore)]
+    [InlineData(true, false, true, MinimizedTaskbarRestorePolicy.SwRestore)]
+    [InlineData(false, true, false, MinimizedTaskbarRestorePolicy.SwShow)]
+    [InlineData(false, true, true, MinimizedTaskbarRestorePolicy.SwShowMaximized)]
+    [InlineData(false, false, false, null)]
+    [InlineData(false, false, true, null)]
+    public void MultiScreen_ShowCommand_restores_iconic_and_preserves_zoomed_when_only_cloaked(
+        bool isIconic,
+        bool isCloaked,
+        bool isZoomed,
+        int? expectedCommand)
     {
-        Assert.True(MinimizedTaskbarRestorePolicy.NeedsNativeRestore(isIconic: true, isCloaked: false));
-        Assert.True(MinimizedTaskbarRestorePolicy.NeedsNativeRestore(isIconic: false, isCloaked: true));
-        Assert.False(MinimizedTaskbarRestorePolicy.NeedsNativeRestore(isIconic: false, isCloaked: false));
+        Assert.Equal(expectedCommand, MinimizedTaskbarRestorePolicy.ResolveNativeShowCommand(isIconic, isCloaked, isZoomed));
     }
 
     [Fact]
