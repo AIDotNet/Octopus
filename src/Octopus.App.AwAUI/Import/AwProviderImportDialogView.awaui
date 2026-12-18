@@ -1,21 +1,61 @@
+@using global::Octopus.Agents.Providers
 @using global::Octopus.Core.Agents
+@using global::Octopus.Platform
+@using global::Octopus.Storage
 
-<div class="octo-settings-card" style="width: 560px; max-width: 94vw;" data-slot="provider-import-dialog" data-lang="@LangVersion" data-rev="@Revision">
+<div class="octo-settings-card octo-settings-dialog-surface"
+     style="width: 560px; max-width: 94vw;"
+     data-slot="provider-import-dialog"
+     data-lang="@LangVersion"
+     data-rev="@Revision"
+     tabindex="0"
+     @onkeydown="OnKeyDown"
+     @onclick="@(e => e.StopPropagation())">
     <div class="octo-row-between">
         <div class="octo-row-inline">
             <Icon Document="@ArcIcons.Link2" Size="16px" />
             <text style="font-size: var(--arc-type-lg); font-weight: 600;">
-                @AwSettingsText.Bi("确认导入模型提供商 (OPIP v1)", "Confirm Provider Import (OPIP v1)")
+                @AwSettingsText.Bi("从链接导入模型提供商 (OPIP v1)", "Import Model Provider (OPIP v1)")
             </text>
         </div>
-        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                        Size="ControlSize.Small"
+                        Rest="@(new AttributeDictionary { ["data-action"] = "provider-import-close" })"
+                        OnClick="@(_ => OnClose?.Invoke())">
             <Icon Document="@ArcIcons.X" Size="14px" />
         </AwA.Arc.Button>
     </div>
 
     @if (!string.IsNullOrWhiteSpace(ParseError))
     {
-        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ParseError" />
+        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@ParseError" Dismissible="true" OnDismiss="@(() => ParseError = "")" />
+    }
+
+    @if (_payload is null)
+    {
+        <!-- Step 1: Paste octopus://provider/import deep link or OPIP v1 JSON -->
+        <div class="octo-col" style="gap: 10px;" data-slot="provider-import-input-step">
+            <text class="octo-settings-row-desc">
+                @AwSettingsText.Bi(
+                    "粘贴来自 New API、中转站控制台或团队成员分享的 octopus://provider/import 链接，或直接粘贴 OPIP v1 JSON。",
+                    "Paste an octopus://provider/import deep link from New API, a relay dashboard, or a teammate, or paste raw OPIP v1 JSON.")
+            </text>
+            <AwA.Arc.Textarea Value="@DraftInputText"
+                              ValueChanged="@(v => DraftInputText = v)"
+                              Rows="4"
+                              Placeholder="octopus://provider/import?v=1&name=...&protocol=anthropic&baseUrl=https://...&apiKey=sk-..." />
+            <div class="octo-row-between">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
+                    @AppLangResources.Get(AppLangResourceKind.Cancel)
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                Size="ControlSize.Small"
+                                Rest="@(new AttributeDictionary { ["data-action"] = "provider-import-parse" })"
+                                OnClick="OnParseClicked">
+                    @AwSettingsText.Bi("解析并预览", "Parse & Preview")
+                </AwA.Arc.Button>
+            </div>
+        </div>
     }
     else if (_payload is { } payload)
     {
@@ -51,10 +91,13 @@
         <!-- Masked/Redacted API Key Display -->
         <div class="octo-settings-card" data-slot="provider-import-credentials">
             <div class="octo-row-between">
-                <text class="octo-settings-group-header">@AwSettingsText.Bi("API 密钥（默认脱敏展示）", "API Key (Masked by Default)")</text>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealApiKey = !RevealApiKey)">
-                    @(RevealApiKey ? AwSettingsText.Bi("隐藏密钥", "Hide Key") : AwSettingsText.Bi("显示明文", "Reveal Key"))
-                </AwA.Arc.Button>
+                <text class="octo-settings-group-header">@AppLangResources.Get(AppLangResourceKind.ProvidersApiKeyLabel)</text>
+                @if (!string.IsNullOrEmpty(RawApiKey))
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => RevealApiKey = !RevealApiKey)">
+                        @(RevealApiKey ? AppLangResources.Get(AppLangResourceKind.AccountDevicesHide) : AppLangResources.Get(AppLangResourceKind.AccountDevicesShow))
+                    </AwA.Arc.Button>
+                }
             </div>
             <text class="octo-settings-mono" data-slot="masked-api-key">
                 @(RevealApiKey ? RawApiKey : MaskedApiKey)
@@ -62,7 +105,7 @@
             <div class="octo-row-inline">
                 <Icon Document="@ArcIcons.Lock" Size="12px" />
                 <text class="octo-settings-row-desc">
-                    @AwSettingsText.Bi("确认导入后将仅写入系统密钥链 (ISecretStore)，不以明文存入 settings.json。", "Stored strictly in the OS keychain (ISecretStore) only after confirmation.")
+                    @AppLangResources.Get(AppLangResourceKind.ProvidersApiKeySavedHint)
                 </text>
             </div>
         </div>
@@ -72,17 +115,18 @@
             @foreach (var item in payload.Items)
             {
                 var captured = item;
-                var selected = _selectedIndexes.Contains(captured.Protocol.ToString() + ":" + captured.BaseUrl);
-                <div @key="@($"{captured.Protocol}:{captured.BaseUrl}")" class="octo-settings-row">
+                var itemKey = KeyOf(captured);
+                var selected = _selectedKeys.Contains(itemKey);
+                <div @key="@itemKey" class="octo-settings-row" data-slot="provider-import-item">
                     <div class="octo-row-inline" style="flex: 1; min-width: 0;">
                         <AwA.Arc.Checkbox Checked="@selected" CheckedChanged="@(v => ToggleItem(captured, v))" />
                         <div class="octo-col" style="gap: 2px; min-width: 0;">
                             <div class="octo-row-inline">
                                 <text style="font-weight: 600;">@captured.Name</text>
-                                <AwA.Arc.Badge Variant="BadgeVariant.Accent">@captured.Protocol.ToString()</AwA.Arc.Badge>
+                                <AwA.Arc.Badge Variant="BadgeVariant.Accent">@ProviderProtocolNames.DisplayLabel(captured.Protocol)</AwA.Arc.Badge>
                                 @if (captured.Models.Count > 0)
                                 {
-                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@($"{captured.Models.Count} models")</AwA.Arc.Badge>
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi($"{captured.Models.Count} 模型", $"{captured.Models.Count} models")</AwA.Arc.Badge>
                                 }
                             </div>
                             <text class="octo-settings-mono">@captured.BaseUrl</text>
@@ -97,7 +141,7 @@
             <AwSettingsRow Header="@AwSettingsText.Bi("导入后自动拉取远端模型列表", "Fetch remote models after import")">
                 <AwA.Arc.Switch Checked="@FetchModels" CheckedChanged="@(v => FetchModels = v)" />
             </AwSettingsRow>
-            <AwSettingsRow Header="@AwSettingsText.Bi("固定到快速启动器", "Pin to Quick Launcher")">
+            <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ProvidersPinPreset)">
                 <AwA.Arc.Switch Checked="@PinToLauncher" CheckedChanged="@(v => PinToLauncher = v)" />
             </AwSettingsRow>
         </AwSettingsGroup>
@@ -108,14 +152,23 @@
         }
 
         <div class="octo-row-between">
-            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => StatusMessage = AwSettingsText.Bi("连接测试通过。", "Connection test succeeded."))">
-                @AwSettingsText.Bi("测试连接", "Test Connection")
-            </AwA.Arc.Button>
+            <div>
+                @if (Payload is null && string.IsNullOrWhiteSpace(ImportUriText))
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnResetToInput">
+                        <Icon Document="@ArcIcons.ArrowLeft" Size="13px" />
+                        <span>@AwSettingsText.Bi("重新输入链接", "Edit Link")</span>
+                    </AwA.Arc.Button>
+                }
+            </div>
             <div class="octo-row-inline">
                 <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
                     @AppLangResources.Get(AppLangResourceKind.Cancel)
                 </AwA.Arc.Button>
-                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnConfirmImport">
+                <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                Size="ControlSize.Small"
+                                Rest="@(new AttributeDictionary { ["data-action"] = "provider-import-confirm" })"
+                                OnClick="OnConfirmImport">
                     @AwSettingsText.Bi("确认导入", "Confirm Import")
                 </AwA.Arc.Button>
             </div>
@@ -125,12 +178,26 @@
 
 @code {
     public string ImportUriText { get; set; } = "";
+
     public ProviderImportPayload? Payload { get; set; }
+
+    public IProviderStore? ProviderStore { get; set; }
+
+    public ISecretStore? SecretStore { get; set; }
+
+    public IModelProviderService? ModelProviderService { get; set; }
+
     public Action<ProviderImportPayload>? OnImported { get; set; }
+
+    public Action<IReadOnlyList<ModelProviderRecord>>? OnProvidersPersisted { get; set; }
+
     public Action? OnClose { get; set; }
 
     [State]
     private int _langVersion;
+
+    [State]
+    private string _draftInputText = "";
 
     [State]
     private bool _revealApiKey;
@@ -151,7 +218,15 @@
     private int _revision;
 
     private ProviderImportPayload? _payload;
-    private readonly HashSet<string> _selectedIndexes = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _selectedKeys = new(StringComparer.Ordinal);
+
+    private IProviderStore? EffectiveProviderStore => AwSettingsServices.Resolve(ProviderStore);
+
+    private ISecretStore? EffectiveSecretStore => AwSettingsServices.Resolve(SecretStore);
+
+    private IModelProviderService? EffectiveProviderService => AwSettingsServices.Resolve(ModelProviderService);
+
+    public bool HasParsedPayload => _payload is not null;
 
     public string RawApiKey => _payload?.Items.FirstOrDefault(i => !string.IsNullOrEmpty(i.ApiKey))?.ApiKey ?? "";
 
@@ -167,7 +242,7 @@
     protected override void OnMount()
     {
         AwSettingsStyles.EnsureRegistered();
-        LoadPayload();
+        LoadInitialPayload();
         AppLangResources.LanguageChanged += OnLanguageChanged;
     }
 
@@ -189,83 +264,214 @@
         return $"{trimmed[..4]}••••••••{trimmed[^4..]}";
     }
 
-    private void LoadPayload()
+    public bool ParseInput(string? rawInput = null)
     {
-        _selectedIndexes.Clear();
-        if (Payload is not null)
+        var text = rawInput ?? DraftInputText;
+        DraftInputText = text ?? "";
+        _selectedKeys.Clear();
+        StatusMessage = "";
+
+        if (string.IsNullOrWhiteSpace(text))
         {
-            _payload = Payload;
-            ParseError = "";
-        }
-        else if (!string.IsNullOrWhiteSpace(ImportUriText))
-        {
-            if (ProviderImportLink.TryParseString(ImportUriText, out var parsed, out var err) && parsed is not null)
-            {
-                _payload = parsed;
-                ParseError = "";
-            }
-            else
-            {
-                _payload = null;
-                ParseError = err ?? "Invalid octopus://provider/import payload.";
-            }
-        }
-        else
-        {
-            _payload = new ProviderImportPayload
-            {
-                Source = "new-api",
-                Items =
-                [
-                    new ProviderImportItem
-                    {
-                        Name = "Relay Gateway",
-                        Protocol = ProviderProtocol.Anthropic,
-                        BaseUrl = "https://api.example.com",
-                        ApiKey = "sk-ant-demo-key-9876543210",
-                        TargetHost = "api.example.com",
-                    },
-                ],
-            };
-            ParseError = "";
+            _payload = null;
+            ParseError = AwSettingsText.Bi("请粘贴 octopus://provider/import 链接或 OPIP v1 JSON。", "Paste an octopus://provider/import link or OPIP v1 JSON.");
+            Revision++;
+            return false;
         }
 
-        if (_payload is not null)
+        if (ProviderImportLink.TryParseString(text, out var parsed, out var err) && parsed is not null)
         {
-            foreach (var item in _payload.Items.Where(i => i.SelectedByDefault))
-            {
-                _selectedIndexes.Add(item.Protocol + ":" + item.BaseUrl);
-            }
+            ApplyPayload(parsed);
+            return true;
+        }
+
+        _payload = null;
+        ParseError = err ?? AwSettingsText.Bi("无法解析该导入链接。", "Invalid octopus://provider/import payload.");
+        Revision++;
+        return false;
+    }
+
+    public IReadOnlyList<ModelProviderRecord> ConfirmImport()
+    {
+        if (_payload is null)
+        {
+            ParseError = AwSettingsText.Bi("请先解析有效的导入链接。", "Parse a valid import link first.");
+            return [];
+        }
+
+        var selectedItems = _payload.Items
+            .Where(item => _selectedKeys.Contains(KeyOf(item)))
+            .ToList();
+        if (selectedItems.Count == 0)
+        {
+            ParseError = AwSettingsText.Bi("请至少选择一个协议端点。", "Select at least one protocol endpoint.");
+            return [];
+        }
+
+        ParseError = "";
+        var persisted = PersistSelectedItems(selectedItems, _payload.Source);
+        StatusMessage = AwSettingsText.Bi($"已安全导入 {persisted.Count} 个模型提供商。", $"Imported {persisted.Count} model provider(s).");
+        OnProvidersPersisted?.Invoke(persisted);
+        OnImported?.Invoke(new ProviderImportPayload
+        {
+            Version = _payload.Version,
+            Source = _payload.Source,
+            HomepageUrl = _payload.HomepageUrl,
+            IsAutoProtocolFanOut = _payload.IsAutoProtocolFanOut,
+            Items = selectedItems,
+        });
+        Revision++;
+        return persisted;
+    }
+
+    private void LoadInitialPayload()
+    {
+        _selectedKeys.Clear();
+        if (Payload is not null)
+        {
+            ApplyPayload(Payload);
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(ImportUriText))
+        {
+            DraftInputText = ImportUriText;
+            ParseInput(ImportUriText);
+            return;
+        }
+
+        _payload = null;
+        ParseError = "";
+        Revision++;
+    }
+
+    private void ApplyPayload(ProviderImportPayload payload)
+    {
+        _payload = payload;
+        ParseError = "";
+        _selectedKeys.Clear();
+        foreach (var item in payload.Items.Where(static i => i.SelectedByDefault))
+        {
+            _selectedKeys.Add(KeyOf(item));
+        }
+
+        if (_selectedKeys.Count == 0 && payload.Items.Count > 0)
+        {
+            _selectedKeys.Add(KeyOf(payload.Items[0]));
         }
 
         Revision++;
+    }
+
+    private List<ModelProviderRecord> PersistSelectedItems(List<ProviderImportItem> items, string? source)
+    {
+        var created = new List<ModelProviderRecord>(items.Count);
+        var store = EffectiveProviderStore;
+        var secrets = EffectiveSecretStore;
+        var service = EffectiveProviderService;
+
+        foreach (var item in items)
+        {
+            var record = new ModelProviderRecord
+            {
+                Id = Guid.NewGuid().ToString("N")[..12],
+                Name = string.IsNullOrWhiteSpace(item.Name) ? (item.TargetHost ?? item.Protocol.ToString()) : item.Name.Trim(),
+                Protocol = item.Protocol,
+                BaseUrl = item.BaseUrl.Trim(),
+                AuthEnvPreference = item.AuthEnvPreference,
+                Headers = new Dictionary<string, string>(item.Headers, StringComparer.Ordinal),
+                Enabled = true,
+                IsolateConfigDir = item.IsolateConfigDir,
+                AllowRemoteTunnel = item.AllowRemoteTunnel,
+                EnableAutoModeServer = item.EnableAutoModeServer,
+                ExternalId = item.ExternalId,
+                Source = source ?? "deep-link",
+                Models = [.. item.Models.Select(static m => new ManagedModelSpec
+                {
+                    Id = m.Id,
+                    DisplayName = m.DisplayName,
+                    Enabled = m.Enabled,
+                    Tier = m.Tier,
+                    SupportedEfforts = m.SupportedEfforts is null ? null : [.. m.SupportedEfforts],
+                    ContextWindow = m.ContextWindow,
+                })],
+                CreatedAt = DateTimeOffset.UtcNow,
+            };
+
+            if (store is not null)
+            {
+                store.Update(doc =>
+                {
+                    var existingIdx = !string.IsNullOrWhiteSpace(record.ExternalId)
+                        ? doc.Providers.FindIndex(p => string.Equals(p.ExternalId, record.ExternalId, StringComparison.Ordinal))
+                        : -1;
+                    if (existingIdx >= 0)
+                    {
+                        record.Id = doc.Providers[existingIdx].Id;
+                        record.CreatedAt = doc.Providers[existingIdx].CreatedAt;
+                        doc.Providers[existingIdx] = record;
+                    }
+                    else
+                    {
+                        doc.Providers.Add(record);
+                    }
+                });
+
+                if (secrets is not null && !string.IsNullOrWhiteSpace(item.ApiKey))
+                {
+                    _ = secrets.SetAsync(global::Octopus.Agents.Providers.ModelProviderService.SecretServiceName, record.Id, item.ApiKey.Trim());
+                }
+            }
+            else if (service is not null)
+            {
+                _ = service.SaveAsync(record, string.IsNullOrWhiteSpace(item.ApiKey) ? null : item.ApiKey.Trim());
+            }
+
+            created.Add(record);
+        }
+
+        return created;
     }
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
+    private void OnParseClicked(global::AwAUI.UI.PointerEvent _) => ParseInput();
+
+    private void OnResetToInput(global::AwAUI.UI.PointerEvent _)
+    {
+        _payload = null;
+        _selectedKeys.Clear();
+        ParseError = "";
+        StatusMessage = "";
+        Revision++;
+    }
+
     private void ToggleItem(ProviderImportItem item, bool selected)
     {
-        var key = item.Protocol + ":" + item.BaseUrl;
+        var key = KeyOf(item);
         if (selected)
         {
-            _selectedIndexes.Add(key);
+            _selectedKeys.Add(key);
         }
         else
         {
-            _selectedIndexes.Remove(key);
+            _selectedKeys.Remove(key);
         }
 
         Revision++;
     }
 
-    private void OnConfirmImport(global::AwAUI.UI.PointerEvent _)
-    {
-        if (_payload is null)
-        {
-            return;
-        }
+    private void OnConfirmImport(global::AwAUI.UI.PointerEvent _) => ConfirmImport();
 
-        StatusMessage = AwSettingsText.Bi($"已安全导入 {_selectedIndexes.Count} 个协议端点。", $"Imported {_selectedIndexes.Count} protocol endpoint(s).");
-        OnImported?.Invoke(_payload);
+    private void OnKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        if (string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase))
+        {
+            e.StopPropagation();
+            OnClose?.Invoke();
+        }
     }
+
+    private static string KeyOf(ProviderImportItem item) =>
+        $"{item.Protocol}:{item.BaseUrl}:{item.Name}";
 }

@@ -1,32 +1,42 @@
+@using global::Octopus.Core.Settings
 @using global::Octopus.Storage
 
 <div class="octo-settings-page" data-slot="settings-terminal-page" data-lang="@LangVersion">
     <div class="octo-settings-title-row">
-        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsNavTerminal)</text>
-        <AwSettingHelpTip Tip="@AwSettingsText.Bi("配置内置终端 Shell、等宽字体、光标样式与回滚缓冲行数。", "Configure built-in terminal shell, monospace font, cursor style, and scrollback lines.")" />
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsTerminalTitle)</text>
+        <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsTerminalSubtitle)" />
     </div>
 
     <AwSettingsGroup Header="@AwSettingsText.Bi("终端引擎与外观", "Shell & Display")">
-        <AwSettingsRow Header="@AwSettingsText.Bi("默认 Shell", "Default Shell")">
-            <AwA.Arc.Input Value="@ShellPath" ValueChanged="OnShellChanged" Placeholder="/bin/zsh" Size="ControlSize.Small" />
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsShell)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsShellHint)">
+            <AwA.Arc.Input Value="@ShellPath" ValueChanged="OnShellChanged" Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsShellPathPlaceholder)" Size="ControlSize.Small" />
         </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("终端字体", "Terminal Font")">
-            <AwA.Arc.Input Value="@FontFamily" ValueChanged="OnFontFamilyChanged" Placeholder="GeistMono" Size="ControlSize.Small" />
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsFont)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsFontHint)">
+            <AwA.Arc.Input Value="@FontFamily" ValueChanged="OnFontFamilyChanged" Placeholder="@AppLangResources.Get(AppLangResourceKind.SettingsFontPlaceholder)" Size="ControlSize.Small" />
         </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("字号 (px)", "Font Size (px)")">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsFontSize)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsFontSizeHint)">
             <AwA.Arc.NumberField Value="@FontSize" ValueChanged="OnFontSizeChanged" Min="9" Max="28" Step="1" Size="ControlSize.Small" />
         </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("光标样式", "Cursor Style")">
-            <AwA.Arc.SegmentedControl Value="@CursorStyle" ValueChanged="@(v => CursorStyle = v)" Options="@CursorOptions" Size="ControlSize.Small" />
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsTerminalLineHeight)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsTerminalLineHeightHint)">
+            <AwA.Arc.NumberField Value="@LineHeight" ValueChanged="OnLineHeightChanged" Min="0.8" Max="2.5" Step="0.05" Size="ControlSize.Small" />
         </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("光标闪烁", "Cursor Blink")">
-            <AwA.Arc.Switch Checked="@CursorBlink" CheckedChanged="@(v => CursorBlink = v)" />
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsScrollback)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsScrollbackHint)">
+            <AwA.Arc.NumberField Value="@ScrollbackLines" ValueChanged="OnScrollbackChanged" Min="500" Max="50000" Step="500" Size="ControlSize.Small" />
         </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("回滚缓冲行数", "Scrollback Lines")">
-            <AwA.Arc.NumberField Value="@ScrollbackLines" ValueChanged="@(v => ScrollbackLines = v)" Min="500" Max="50000" Step="500" Size="ControlSize.Small" />
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsPasteConfirm)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsPasteConfirmHint)">
+            <AwA.Arc.Switch Checked="@ConfirmMultilinePaste" CheckedChanged="OnConfirmPasteChanged" />
         </AwSettingsRow>
-        <AwSettingsRow Header="@AwSettingsText.Bi("选中自动复制", "Copy on Select")">
-            <AwA.Arc.Switch Checked="@CopyOnSelect" CheckedChanged="@(v => CopyOnSelect = v)" />
+        <AwSettingsRow Header="@AwSettingsText.Bi("启用终端内联图片 (Kitty / iTerm2)", "Enable Inline Terminal Images")">
+            <AwA.Arc.Switch Checked="@EnableInlineImages" CheckedChanged="OnInlineImagesChanged" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwSettingsText.Bi("启用 Shell 集成 (OSC 133/633)", "Enable Shell Integration (OSC 133/633)")">
+            <AwA.Arc.Switch Checked="@EnableShellIntegration" CheckedChanged="OnShellIntegrationChanged" />
         </AwSettingsRow>
     </AwSettingsGroup>
 </div>
@@ -41,38 +51,41 @@
     private string _shellPath = "";
 
     [State]
-    private string _fontFamily = "GeistMono";
+    private string _fontFamily = "";
 
     [State]
     private double _fontSize = 13;
 
     [State]
-    private string _cursorStyle = "bar";
+    private double _lineHeight = TerminalSettings.DefaultLineHeight;
 
     [State]
-    private bool _cursorBlink = true;
+    private double _scrollbackLines = 10_000;
 
     [State]
-    private double _scrollbackLines = 5000;
+    private bool _confirmMultilinePaste = true;
 
     [State]
-    private bool _copyOnSelect;
+    private bool _enableInlineImages = true;
 
-    private IReadOnlyList<SegmentedOption> CursorOptions =>
-    [
-        new("block", AwSettingsText.Bi("方块", "Block")),
-        new("bar", AwSettingsText.Bi("竖线", "Bar")),
-        new("underline", AwSettingsText.Bi("下划线", "Underline")),
-    ];
+    [State]
+    private bool _enableShellIntegration = true;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
 
     protected override void OnMount()
     {
         AwSettingsStyles.EnsureRegistered();
-        if (Settings is not null)
+        if (EffectiveSettings is { Current.Terminal: { } term })
         {
-            ShellPath = Settings.Current.Terminal.Shell ?? "";
-            FontFamily = string.IsNullOrWhiteSpace(Settings.Current.Terminal.FontFamily) ? "GeistMono" : Settings.Current.Terminal.FontFamily;
-            FontSize = Settings.Current.Terminal.FontSize > 0 ? Settings.Current.Terminal.FontSize : 13;
+            ShellPath = term.Shell ?? "";
+            FontFamily = term.FontFamily ?? "";
+            FontSize = term.FontSize > 0 ? term.FontSize : 13;
+            LineHeight = TerminalSettings.NormalizeLineHeight(term.LineHeight);
+            ScrollbackLines = term.ScrollbackLines > 0 ? term.ScrollbackLines : 10_000;
+            ConfirmMultilinePaste = term.ConfirmMultilinePaste;
+            EnableInlineImages = term.EnableInlineImages;
+            EnableShellIntegration = term.EnableShellIntegration;
         }
 
         AppLangResources.LanguageChanged += OnLanguageChanged;
@@ -85,18 +98,50 @@
     private void OnShellChanged(string v)
     {
         ShellPath = v;
-        Settings?.Update(s => s.Terminal.Shell = string.IsNullOrWhiteSpace(v) ? null : v.Trim());
+        EffectiveSettings?.Update(s => s.Terminal.Shell = string.IsNullOrWhiteSpace(v) ? null : v.Trim());
     }
 
     private void OnFontFamilyChanged(string v)
     {
         FontFamily = v;
-        Settings?.Update(s => s.Terminal.FontFamily = v.Trim());
+        EffectiveSettings?.Update(s => s.Terminal.FontFamily = string.IsNullOrWhiteSpace(v) ? null : v.Trim());
     }
 
     private void OnFontSizeChanged(double v)
     {
         FontSize = v;
-        Settings?.Update(s => s.Terminal.FontSize = v);
+        EffectiveSettings?.Update(s => s.Terminal.FontSize = v);
+    }
+
+    private void OnLineHeightChanged(double v)
+    {
+        var normalized = TerminalSettings.NormalizeLineHeight(v);
+        LineHeight = normalized;
+        EffectiveSettings?.Update(s => s.Terminal.LineHeight = normalized);
+    }
+
+    private void OnScrollbackChanged(double v)
+    {
+        var lines = Math.Clamp((int)Math.Round(v), 500, 50_000);
+        ScrollbackLines = lines;
+        EffectiveSettings?.Update(s => s.Terminal.ScrollbackLines = lines);
+    }
+
+    private void OnConfirmPasteChanged(bool v)
+    {
+        ConfirmMultilinePaste = v;
+        EffectiveSettings?.Update(s => s.Terminal.ConfirmMultilinePaste = v);
+    }
+
+    private void OnInlineImagesChanged(bool v)
+    {
+        EnableInlineImages = v;
+        EffectiveSettings?.Update(s => s.Terminal.EnableInlineImages = v);
+    }
+
+    private void OnShellIntegrationChanged(bool v)
+    {
+        EnableShellIntegration = v;
+        EffectiveSettings?.Update(s => s.Terminal.EnableShellIntegration = v);
     }
 }

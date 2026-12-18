@@ -168,6 +168,19 @@ public static class AwSettingsStyles
             flex-direction: column;
             gap: 16px;
             width: 100%;
+            min-width: 0;
+            min-height: 0;
+        }
+
+        .octo-settings-empty {
+            display: flex;
+            flex-direction: column;
+            align-items: center;
+            justify-content: center;
+            text-align: center;
+            gap: 8px;
+            padding: 26px 18px;
+            color: var(--arc-text-secondary);
         }
 
         .octo-settings-page-header {
@@ -380,10 +393,20 @@ public static class AwSettingsStyles
             gap: 14px;
             width: 480px;
             max-width: 92vw;
+            max-height: 86vh;
+            overflow-y: auto;
             padding: 20px;
             border-radius: 14px;
             background-color: var(--arc-surface);
             border: 1px solid var(--arc-border-subtle);
+            box-sizing: border-box;
+        }
+
+        .octo-settings-dialog-surface {
+            max-height: 86vh;
+            overflow-y: auto;
+            border-radius: 14px;
+            box-sizing: border-box;
         }
 
         .octo-row-between {

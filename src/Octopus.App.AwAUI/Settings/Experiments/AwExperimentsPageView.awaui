@@ -3,24 +3,28 @@
 
 <div class="octo-settings-page" data-slot="settings-experiments-page" data-lang="@LangVersion">
     <div class="octo-settings-title-row">
-        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsNavExperiments)</text>
-        <AwSettingHelpTip Tip="@AwSettingsText.Bi("体验预览功能：CodeEditor、DiffEditor、LSP 与编辑器内联 AI 补全。", "Opt-in preview features: CodeEditor, DiffEditor, LSP, and inline AI ghost-text completion.")" />
+        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsExperimentsTitle)</text>
+        <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsExperimentsSubtitle)" />
     </div>
 
     <AwSettingsGroup Header="@AwSettingsText.Bi("编辑器引擎", "Editor Engine")">
-        <AwSettingsRow Header="CodeEditor" Description="@AwSettingsText.Bi("使用 Arc CodeEditor 渲染代码与 Markdown 源码。", "Use Arc CodeEditor for code tabs and Markdown source.")">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsExpCodeEditor)"
+                       Description="@AppLangResources.Get(AppLangResourceKind.SettingsExpCodeEditorHint)">
             <AwA.Arc.Switch Checked="@CodeEditor" CheckedChanged="OnCodeEditorChanged" />
         </AwSettingsRow>
-        <AwSettingsRow Header="DiffEditor" Description="@AwSettingsText.Bi("使用并排对比 DiffEditor 查看 Git 差异。", "Use side-by-side DiffEditor for Git diffs.")">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsExpDiffEditor)"
+                       Description="@AppLangResources.Get(AppLangResourceKind.SettingsExpDiffEditorHint)">
             <AwA.Arc.Switch Checked="@DiffEditor" CheckedChanged="OnDiffEditorChanged" />
         </AwSettingsRow>
-        <AwSettingsRow Header="Language Server (LSP)" Description="@AwSettingsText.Bi("按需启动本地语言服务提供跳转定义、悬停文档与诊断。", "Start local language servers on demand for hover, definition, and diagnostics.")">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsExpLsp)"
+                       Description="@AppLangResources.Get(AppLangResourceKind.SettingsExpLspHint)">
             <AwA.Arc.Switch Checked="@LanguageServer" Disabled="@(!CodeEditor)" CheckedChanged="OnLanguageServerChanged" />
         </AwSettingsRow>
     </AwSettingsGroup>
 
-    <AwSettingsGroup Header="@AwSettingsText.Bi("内联 AI 补全 (#73)", "Inline AI Completion (#73)")">
-        <AwSettingsRow Header="@AwSettingsText.Bi("启用幽灵文本自动补全", "Enable ghost-text autocomplete")">
+    <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsExpInlineCompletion)">
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsExpInlineCompletion)"
+                       Description="@AppLangResources.Get(AppLangResourceKind.SettingsExpInlineCompletionHint)">
             <AwA.Arc.Switch Checked="@AutoCompleteEnabled" CheckedChanged="OnAutoCompleteChanged" />
         </AwSettingsRow>
         <AwSettingsRow Header="@AwSettingsText.Bi("触发防抖延迟 (ms)", "Debounce delay (ms)")">
@@ -50,16 +54,18 @@
     [State]
     private double _debounceMs = InlineAiSettings.DefaultAutoCompleteDebounceMs;
 
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
     protected override void OnMount()
     {
         AwSettingsStyles.EnsureRegistered();
-        if (Settings is not null)
+        if (EffectiveSettings is { } store)
         {
-            CodeEditor = Settings.Current.Experiments.CodeEditor;
-            DiffEditor = Settings.Current.Experiments.DiffEditor;
-            LanguageServer = Settings.Current.Experiments.LanguageServer;
-            AutoCompleteEnabled = Settings.Current.InlineAi.AutoCompleteEnabled;
-            DebounceMs = Settings.Current.InlineAi.AutoCompleteDebounceMs;
+            CodeEditor = store.Current.Experiments.CodeEditor;
+            DiffEditor = store.Current.Experiments.DiffEditor;
+            LanguageServer = store.Current.Experiments.LanguageServer;
+            AutoCompleteEnabled = store.Current.InlineAi.AutoCompleteEnabled;
+            DebounceMs = store.Current.InlineAi.AutoCompleteDebounceMs;
         }
 
         AppLangResources.LanguageChanged += OnLanguageChanged;
@@ -72,31 +78,31 @@
     private void OnCodeEditorChanged(bool v)
     {
         CodeEditor = v;
-        Settings?.Update(s => s.Experiments.CodeEditor = v);
+        EffectiveSettings?.Update(s => s.Experiments.CodeEditor = v);
     }
 
     private void OnDiffEditorChanged(bool v)
     {
         DiffEditor = v;
-        Settings?.Update(s => s.Experiments.DiffEditor = v);
+        EffectiveSettings?.Update(s => s.Experiments.DiffEditor = v);
     }
 
     private void OnLanguageServerChanged(bool v)
     {
         LanguageServer = v;
-        Settings?.Update(s => s.Experiments.LanguageServer = v);
+        EffectiveSettings?.Update(s => s.Experiments.LanguageServer = v);
     }
 
     private void OnAutoCompleteChanged(bool v)
     {
         AutoCompleteEnabled = v;
-        Settings?.Update(s => s.InlineAi.AutoCompleteEnabled = v);
+        EffectiveSettings?.Update(s => s.InlineAi.AutoCompleteEnabled = v);
     }
 
     private void OnDebounceChanged(double v)
     {
         var normalized = InlineAiSettings.NormalizeDebounceMs((int)Math.Round(v));
         DebounceMs = normalized;
-        Settings?.Update(s => s.InlineAi.AutoCompleteDebounceMs = normalized);
+        EffectiveSettings?.Update(s => s.InlineAi.AutoCompleteDebounceMs = normalized);
     }
 }

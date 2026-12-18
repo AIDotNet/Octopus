@@ -7,34 +7,50 @@
     </div>
 
     <div class="octo-settings-option-grid">
-        <AwA.Arc.MetricCard Label="@AwSettingsText.Bi("可用余额", "Available Balance")" Value="$12.50" Subtext="octoterm.si" />
-        <AwA.Arc.MetricCard Label="@AwSettingsText.Bi("本月云流量", "Cloud Traffic")" Value="1.4 GB" Subtext="@AwSettingsText.Bi("剩余 8.6 GB", "8.6 GB remaining")" />
+        <AwA.Arc.MetricCard Label="@AwSettingsText.Bi("可用余额", "Available Balance")"
+                            Value="@EffectiveBalanceText"
+                            Subtext="@EffectiveAccountSubtext" />
+        <AwA.Arc.MetricCard Label="@AwSettingsText.Bi("本月云流量", "Cloud Traffic")"
+                            Value="@EffectiveTrafficText"
+                            Subtext="@EffectiveTrafficSubtext" />
     </div>
 
     <AwSettingsGroup Header="@AwSettingsText.Bi("计费与充值", "Billing")">
         <AwSettingsRow Header="@AwSettingsText.Bi("在线充值", "Top Up Credits")"
                        Description="@AwSettingsText.Bi("前往 octoterm.si 账户中心管理余额与发票。", "Manage credits and invoices at octoterm.si.")">
-            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => Notice = AwSettingsText.Bi("已打开 octoterm.si 钱包页面。", "Opened octoterm.si wallet."))">
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnOpenTopUp">
                 <Icon Document="@ArcIcons.ExternalLink" Size="13px" />
                 <span>@AwSettingsText.Bi("前往充值", "Top Up")</span>
             </AwA.Arc.Button>
         </AwSettingsRow>
     </AwSettingsGroup>
-
-    @if (!string.IsNullOrWhiteSpace(Notice))
-    {
-        <AwA.Arc.Alert Tone="AlertTone.Info" Title="@Notice" Dismissible="true" OnDismiss="@(() => Notice = "")" />
-    }
 </div>
 
 @code {
     public ISettingsStore? Settings { get; set; }
 
+    public string? BalanceText { get; set; }
+
+    public string? TrafficText { get; set; }
+
+    public string? TrafficRemainingText { get; set; }
+
+    public Action? OnOpenWalletRequested { get; set; }
+
     [State]
     private int _langVersion;
 
-    [State]
-    private string _notice = "";
+    private string EffectiveBalanceText => string.IsNullOrWhiteSpace(BalanceText) ? "—" : BalanceText;
+
+    private string EffectiveAccountSubtext => string.IsNullOrWhiteSpace(BalanceText)
+        ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelaySignedOut)
+        : "octoterm.si";
+
+    private string EffectiveTrafficText => string.IsNullOrWhiteSpace(TrafficText) ? "—" : TrafficText;
+
+    private string EffectiveTrafficSubtext => string.IsNullOrWhiteSpace(TrafficRemainingText)
+        ? AwSettingsText.Bi("登录后同步云流量配额", "Sign in to sync cloud quota")
+        : TrafficRemainingText;
 
     protected override void OnMount()
     {
@@ -45,4 +61,6 @@
     protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
+
+    private void OnOpenTopUp(global::AwAUI.UI.PointerEvent _) => OnOpenWalletRequested?.Invoke();
 }
