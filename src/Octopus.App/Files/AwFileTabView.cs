@@ -1,11 +1,15 @@
 using System.ComponentModel;
 using System.Globalization;
+using System.Text;
 using AwA.Arc;
 using AwA.Arc.Editor;
+using AwAUI;
 using AwAUI.Media;
+using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
 using Octopus.App.AgentGui;
+using Octopus.App.Localization;
 using ArcButton = AwA.Arc.Button;
 using ArcInput = AwA.Arc.Input;
 using Component = AwAUI.UI.Component;
@@ -16,9 +20,10 @@ namespace Octopus.App.Files;
 
 /// <summary>
 /// Full AwAUI file tab component dispatching by <see cref="AwFileKind"/>:
-/// <see cref="CodeEditor"/> (syntax highlighting, git-gutter, LSP), <see cref="Markdown"/> (StreamMark + Mermaid + RaTeX),
-/// raster <see cref="Image"/> / <see cref="SvgDocument"/> preview, and <see cref="MediaVideo"/> / <see cref="MediaAudio"/>
-/// playback with aspect-ratio fitting.
+/// <see cref="CodeEditor"/> (syntax highlighting, git-gutter, find/replace, minimap, LSP),
+/// <see cref="Markdown"/> (StreamMark + Mermaid + RaTeX + relative local images),
+/// raster <see cref="Image"/> / <see cref="SvgDocument"/> preview with pan/zoom and checkerboard backdrop,
+/// and responsive <see cref="MediaVideo"/> / <see cref="MediaAudio"/> playback.
 /// </summary>
 public sealed class AwFileTabView : Component
 {
@@ -26,6 +31,7 @@ public sealed class AwFileTabView : Component
     private CodeEditor? _codeEditor;
     private MediaVideo? _videoPlayer;
     private bool _syncingEditorText;
+    private bool _hydratingMetadata;
     private byte[]? _cachedImageBytes;
     private string? _cachedImagePath;
     private ImageSource? _cachedImageSource;
@@ -33,6 +39,13 @@ public sealed class AwFileTabView : Component
     private string? _cachedSvgPath;
     private ImageSource? _cachedSvgSource;
     private string? _cachedSvgError;
+    private string? _probedMediaFilePath;
+    private float _panX;
+    private float _panY;
+    private bool _isPanning;
+    private Point _panStartPoint;
+    private float _panStartX;
+    private float _panStartY;
 
     public AwFileTabState State { get; set; } = new(AwFileLocation.Of("untitled.txt"));
 
@@ -50,19 +63,50 @@ public sealed class AwFileTabView : Component
 
     public Action? OnReveal { get; set; }
 
+    /// <summary>Invoked when the user sends the active selection (or file content) to the agent chat composer.</summary>
+    public Action<string, string>? OnSendSelectionToAgent { get; set; }
+
     public float VideoViewportWidth { get; set; } = 720f;
 
     public float VideoViewportHeight { get; set; } = 420f;
 
-    /// <summary>Live <see cref="CodeEditor"/> instance once mounted and ready (null for non-code files).</summary>
+    /// <summary>Live <see cref="CodeEditor"/> instance once mounted and ready (null when not in code editing mode).</summary>
     public CodeEditor? ActiveCodeEditor => _codeEditor;
 
     /// <summary>Live <see cref="MediaVideo"/> instance when rendering a video file.</summary>
     public MediaVideo? ActiveVideoPlayer => _videoPlayer;
 
+    /// <summary>Current horizontal pan offset (px) for the image/SVG viewer.</summary>
+    public float PanX => _panX;
+
+    /// <summary>Current vertical pan offset (px) for the image/SVG viewer.</summary>
+    public float PanY => _panY;
+
+    /// <summary>Opens the Monaco Find widget in the active <see cref="CodeEditor"/>.</summary>
+    public bool TriggerFind() => _codeEditor?.ShowFind() ?? false;
+
+    /// <summary>Opens the Monaco Find &amp; Replace widget in the active <see cref="CodeEditor"/>.</summary>
+    public bool TriggerReplace() => _codeEditor?.ShowFindReplace() ?? false;
+
+    /// <summary>Resets image/SVG pan offsets back to center.</summary>
+    public void ResetMediaPan()
+    {
+        if (_panX == 0f && _panY == 0f && !_isPanning)
+        {
+            return;
+        }
+
+        _panX = 0f;
+        _panY = 0f;
+        _isPanning = false;
+        Invalidate();
+    }
+
     protected override void OnMount()
     {
+        AwFileStyles.EnsureRegistered();
         SubscribeState(State);
+        AttachStateDispatcherAndWatch(State);
     }
 
     protected override void OnUnmount()
@@ -77,13 +121,25 @@ public sealed class AwFileTabView : Component
         _cachedSvgPath = null;
         _cachedSvgSource = null;
         _cachedSvgError = null;
+        _probedMediaFilePath = null;
+        _isPanning = false;
     }
 
     protected override Node Build()
     {
+        AwFileStyles.EnsureRegistered();
         SubscribeState(State);
+        PrimeMediaMetadata();
 
+        var isCodeMode = State.IsCodeEditorActive && !State.HasNotice;
+        if (!isCodeMode)
+        {
+            _codeEditor = null;
+        }
+
+        var hasEncodingBanner = State.HasEncodingWarning || State.CanConvertToUtf8;
         var trailing = BuildKindTrailingControls();
+
         var header = new AwFileHeaderBar
         {
             Folder = State.Location.Folder,
@@ -93,21 +149,36 @@ public sealed class AwFileTabView : Component
             IsRefreshing = State.IsRefreshing,
             IsReadOnly = State.IsReadOnly,
             ReadOnlyReason = State.ReadOnlyReason,
+            SuppressReadOnlyBanner = hasEncodingBanner,
             HasUnsavedChanges = State.HasUnsavedChanges,
             CanSave = State.CanSave,
-            CursorStatusText = State.Kind == AwFileKind.Code ? State.CursorStatusText : null,
+            CursorStatusText = isCodeMode ? State.CursorStatusText : null,
             MetaText = BuildMetaText(),
             ShowHtmlPreviewButton = State.ShowHtmlPreviewButton,
-            ShowGoToLineButton = State.Kind == AwFileKind.Code && !State.HasNotice,
-            ShowWrapButton = State.Kind == AwFileKind.Code && !State.HasNotice,
+            ShowInlineAiButton = isCodeMode,
+            IsInlineAiOpen = State.IsInlineAiOpen,
+            ShowSendToAgentButton = isCodeMode,
+            ShowFindButton = isCodeMode,
+            ShowReplaceButton = isCodeMode,
+            ShowMinimapButton = isCodeMode,
+            ShowMinimap = State.ShowMinimap,
+            ShowGoToLineButton = isCodeMode,
+            ShowWrapButton = isCodeMode,
             WordWrap = State.WordWrap,
             HasRemoteConflict = State.HasRemoteConflict,
             RemoteConflictMessage = State.RemoteConflictMessage,
+            HasDiskChanged = State.HasDiskChanged,
+            DiskConflictMessage = State.DiskConflictMessage,
             SaveError = State.SaveError,
             TrailingNodes = trailing,
             PluginHeaderActions = PluginHeaderActions,
             OnRefreshRemote = () => _ = State.RefreshRemoteAsync(),
             OnSave = () => _ = State.SaveAsync(),
+            OnToggleInlineAi = ToggleInlineAi,
+            OnSendToAgent = HandleSendSelectionToAgent,
+            OnFind = () => _ = TriggerFind(),
+            OnReplace = () => _ = TriggerReplace(),
+            OnToggleMinimap = ToggleMinimap,
             OnGoToLine = ToggleGoToLine,
             OnToggleWrap = ToggleWordWrap,
             OnPreviewHtml = OnPreviewHtml,
@@ -115,11 +186,13 @@ public sealed class AwFileTabView : Component
             OnOpenExternal = OnOpenExternal,
             OnReveal = OnReveal,
             OnReloadFromRemoteConflict = HandleReloadFromRemoteConflict,
+            OnReloadFromDiskConflict = HandleReloadFromDiskConflict,
             OnKeepMineOnConflict = () => State.KeepMineOnConflict(),
         };
 
         var root = new Div
         {
+            TabIndex = -1,
             Attributes =
             {
                 ["data-slot"] = "file-tab-view",
@@ -127,7 +200,8 @@ public sealed class AwFileTabView : Component
                 ["data-language"] = State.LanguageId,
             },
             Style = "display: flex; flex-direction: column; width: 100%; height: 100%; "
-                + "background-color: var(--arc-background); min-height: 0;",
+                + "background-color: var(--arc-background); min-height: 0; outline: none;",
+            OnKeyDown = HandleRootKeyDown,
             Children = { header },
         };
 
@@ -146,9 +220,25 @@ public sealed class AwFileTabView : Component
             root.Children.Add(bannerSlot);
         }
 
-        if (State.IsGoToLineOpen && State.Kind == AwFileKind.Code)
+        if (hasEncodingBanner)
+        {
+            root.Children.Add(BuildEncodingBanner());
+        }
+
+        if (State.IsGoToLineOpen && State.IsCodeEditorActive)
         {
             root.Children.Add(BuildGoToLineBar());
+        }
+
+        if (State.IsInlineAiOpen && isCodeMode)
+        {
+            root.Children.Add(new AwInlineAiBar
+            {
+                State = State,
+                ResolveSelectionText = TryGetSelectedEditorText,
+                OnAcceptEdit = HandleAcceptInlineAiEdit,
+                OnContinueInChat = OnSendSelectionToAgent,
+            });
         }
 
         var body = State.HasNotice
@@ -185,6 +275,7 @@ public sealed class AwFileTabView : Component
     protected override void AdoptProps(Component other)
     {
         var o = (AwFileTabView)other;
+        var stateChanged = !ReferenceEquals(State, o.State);
         State = o.State;
         PluginHeaderActions = o.PluginHeaderActions;
         PluginBannerNodes = o.PluginBannerNodes;
@@ -193,9 +284,22 @@ public sealed class AwFileTabView : Component
         OnCopyPath = o.OnCopyPath;
         OnOpenExternal = o.OnOpenExternal;
         OnReveal = o.OnReveal;
+        OnSendSelectionToAgent = o.OnSendSelectionToAgent;
         VideoViewportWidth = o.VideoViewportWidth;
         VideoViewportHeight = o.VideoViewportHeight;
+        if (stateChanged)
+        {
+            _panX = 0f;
+            _panY = 0f;
+            _isPanning = false;
+            _probedMediaFilePath = null;
+        }
+
         SubscribeState(State);
+        if (stateChanged && IsMounted)
+        {
+            AttachStateDispatcherAndWatch(State);
+        }
     }
 
     private IReadOnlyList<Node>? BuildKindTrailingControls()
@@ -217,41 +321,50 @@ public sealed class AwFileTabView : Component
 
         if (State.Kind == AwFileKind.Svg)
         {
-            return
-            [
-                new ArcButton
-                {
-                    Variant = State.ShowSvgSource ? ButtonVariant.Secondary : ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    OnClick = _ => State.ShowSvgSource = !State.ShowSvgSource,
-                    Rest = new AttributeDictionary { ["data-slot"] = "svg-toggle-source" },
-                    Children = new NodeList { new Text(State.ShowSvgSource ? "Preview" : "Source") },
-                },
-            ];
+            var controls = new List<Node>();
+            if (!State.ShowSvgSource)
+            {
+                AddZoomToolbarControls(controls);
+            }
+
+            controls.Add(new ArcButton
+            {
+                Variant = State.ShowSvgSource ? ButtonVariant.Secondary : ButtonVariant.Ghost,
+                Size = ControlSize.Small,
+                OnClick = _ => State.ShowSvgSource = !State.ShowSvgSource,
+                Rest = new AttributeDictionary { ["data-slot"] = "svg-toggle-source" },
+                Children = new NodeList { new Text(State.ShowSvgSource ? "Preview" : "Source") },
+            });
+            return controls;
         }
 
         if (State.Kind == AwFileKind.Image)
+        {
+            var controls = new List<Node>();
+            AddZoomToolbarControls(controls);
+            return controls;
+        }
+
+        if (State.Kind == AwFileKind.Video && !State.HasNotice)
         {
             return
             [
                 new ArcButton
                 {
-                    Variant = ButtonVariant.Ghost,
+                    Variant = State.VideoLoop ? ButtonVariant.Secondary : ButtonVariant.Ghost,
                     Size = ControlSize.Small,
-                    OnClick = _ => State.MediaZoom = Math.Clamp(State.MediaZoom - 0.25, 0.25, 4.0),
-                    Children = new NodeList { new Icon { Document = ArcIcons.ZoomOut, Size = "14px" } },
-                },
-                new Span
-                {
-                    Style = "font-size: var(--arc-type-xs); color: var(--arc-text-secondary);",
-                    Children = { new Text(string.Create(CultureInfo.InvariantCulture, $"{Math.Round(State.MediaZoom * 100):0}%")) },
-                },
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    OnClick = _ => State.MediaZoom = Math.Clamp(State.MediaZoom + 0.25, 0.25, 4.0),
-                    Children = new NodeList { new Icon { Document = ArcIcons.ZoomIn, Size = "14px" } },
+                    OnClick = _ => State.VideoLoop = !State.VideoLoop,
+                    Rest = new AttributeDictionary
+                    {
+                        ["data-slot"] = "video-loop-btn",
+                        ["aria-label"] = "Loop",
+                        ["title"] = "Loop",
+                    },
+                    Children = new NodeList
+                    {
+                        new Icon { Document = ArcIcons.RotateCw, Size = "13px" },
+                        new Span { Style = "margin-left: 4px;", Children = { new Text("Loop") } },
+                    },
                 },
             ];
         }
@@ -259,13 +372,180 @@ public sealed class AwFileTabView : Component
         return null;
     }
 
+    private void AddZoomToolbarControls(List<Node> controls)
+    {
+        var isActualSize = !State.IsImageFit && Math.Abs(State.MediaZoom - 1.0) < 0.01;
+        var zoomText = State.IsImageFit
+            ? "Fit"
+            : string.Create(CultureInfo.InvariantCulture, $"{Math.Round(State.MediaZoom * 100):0}%");
+
+        controls.Add(new ArcButton
+        {
+            Variant = ButtonVariant.Ghost,
+            Size = ControlSize.Small,
+            OnClick = _ => State.ZoomOutMedia(),
+            Rest = new AttributeDictionary
+            {
+                ["data-slot"] = "image-zoom-out-btn",
+                ["aria-label"] = AppLangResources.Get(AppLangResourceKind.ImageZoomOut),
+                ["title"] = AppLangResources.Get(AppLangResourceKind.ImageZoomOut),
+            },
+            Children = new NodeList { new Icon { Document = ArcIcons.ZoomOut, Size = "14px" } },
+        });
+        controls.Add(new Span
+        {
+            Attributes = { ["data-slot"] = "image-zoom-label" },
+            Style = "font-size: var(--arc-type-xs); color: var(--arc-text-secondary); min-width: 38px; text-align: center;",
+            Children = { new Text(zoomText) },
+        });
+        controls.Add(new ArcButton
+        {
+            Variant = ButtonVariant.Ghost,
+            Size = ControlSize.Small,
+            OnClick = _ => State.ZoomInMedia(),
+            Rest = new AttributeDictionary
+            {
+                ["data-slot"] = "image-zoom-in-btn",
+                ["aria-label"] = AppLangResources.Get(AppLangResourceKind.ImageZoomIn),
+                ["title"] = AppLangResources.Get(AppLangResourceKind.ImageZoomIn),
+            },
+            Children = new NodeList { new Icon { Document = ArcIcons.ZoomIn, Size = "14px" } },
+        });
+        controls.Add(new ArcButton
+        {
+            Variant = isActualSize ? ButtonVariant.Secondary : ButtonVariant.Ghost,
+            Size = ControlSize.Small,
+            OnClick = _ => State.SetMediaActualSize(),
+            Rest = new AttributeDictionary
+            {
+                ["data-slot"] = "image-actual-size-btn",
+                ["aria-label"] = AppLangResources.Get(AppLangResourceKind.ImageActualSize),
+                ["title"] = AppLangResources.Get(AppLangResourceKind.ImageActualSize),
+            },
+            Children = new NodeList { new Text("1:1") },
+        });
+        controls.Add(new ArcButton
+        {
+            Variant = State.IsImageFit ? ButtonVariant.Secondary : ButtonVariant.Ghost,
+            Size = ControlSize.Small,
+            OnClick = _ => State.SetMediaFit(),
+            Rest = new AttributeDictionary
+            {
+                ["data-slot"] = "image-fit-btn",
+                ["aria-label"] = AppLangResources.Get(AppLangResourceKind.ImageFitWindow),
+                ["title"] = AppLangResources.Get(AppLangResourceKind.ImageFitWindow),
+            },
+            Children = new NodeList { new Icon { Document = ArcIcons.Maximize2, Size = "14px" } },
+        });
+    }
+
     private string? BuildMetaText()
     {
-        return State.Kind switch
+        if (State.HasNotice)
         {
-            AwFileKind.Code => State.LanguageId,
-            AwFileKind.Video => string.Create(CultureInfo.InvariantCulture, $"{State.VideoPixelWidth}x{State.VideoPixelHeight}"),
-            _ => null,
+            return null;
+        }
+
+        if (State.IsCodeEditorActive || State.Kind == AwFileKind.Markdown)
+        {
+            var linesText = AppLangResources.Format(
+                AppLangResourceKind.FileLines,
+                [State.LineCount.ToString("N0", CultureInfo.InvariantCulture)]);
+            return $"{linesText} · {State.FormattedFileSize} · {State.LanguageId}";
+        }
+
+        if (State.Kind is AwFileKind.Image or AwFileKind.Svg)
+        {
+            var parts = new List<string>(3);
+            if (!string.IsNullOrWhiteSpace(State.ImageFormatName))
+            {
+                parts.Add(State.ImageFormatName);
+            }
+            else if (State.Kind == AwFileKind.Svg)
+            {
+                parts.Add("SVG");
+            }
+
+            if (State.ImagePixelWidth > 0 && State.ImagePixelHeight > 0)
+            {
+                parts.Add(string.Create(CultureInfo.InvariantCulture, $"{State.ImagePixelWidth} × {State.ImagePixelHeight}"));
+            }
+
+            if (State.FileSizeBytes > 0)
+            {
+                parts.Add(State.FormattedFileSize);
+            }
+
+            return parts.Count > 0 ? string.Join(" · ", parts) : null;
+        }
+
+        if (State.Kind == AwFileKind.Video)
+        {
+            var parts = new List<string>(3);
+            if (State.VideoPixelWidth > 0 && State.VideoPixelHeight > 0)
+            {
+                parts.Add(string.Create(CultureInfo.InvariantCulture, $"{State.VideoPixelWidth}×{State.VideoPixelHeight}"));
+            }
+
+            if (State.VideoDuration is { } duration && duration > TimeSpan.Zero)
+            {
+                parts.Add(FormatDuration(duration));
+            }
+
+            if (State.FileSizeBytes > 0)
+            {
+                parts.Add(State.FormattedFileSize);
+            }
+
+            return parts.Count > 0 ? string.Join(" · ", parts) : null;
+        }
+
+        if (State.Kind == AwFileKind.Audio && State.FileSizeBytes > 0)
+        {
+            return State.FormattedFileSize;
+        }
+
+        return null;
+    }
+
+    private Node BuildEncodingBanner()
+    {
+        var encodingLabel = string.IsNullOrWhiteSpace(State.DetectedEncodingName)
+            ? "Non-UTF-8"
+            : State.DetectedEncodingName;
+        var description = State.ReadOnlyReason ?? AppLangResources.Get(AppLangResourceKind.MdReadOnlyNotUtf8);
+
+        return new Div
+        {
+            Attributes = { ["data-slot"] = "encoding-warning-banner" },
+            Style = "padding: 6px 12px 0 12px;",
+            Children =
+            {
+                new Alert
+                {
+                    Tone = AlertTone.Info,
+                    Title = $"{AppLangResources.Get(AppLangResourceKind.MdReadOnlyTitle)} · {encodingLabel}",
+                    Description = description,
+                    Children = new NodeList
+                    {
+                        new Div
+                        {
+                            Style = "display: flex; flex-direction: row; align-items: center; gap: 8px; margin-top: 6px;",
+                            Children =
+                            {
+                                new ArcButton
+                                {
+                                    Variant = ButtonVariant.Secondary,
+                                    Size = ControlSize.Small,
+                                    OnClick = _ => HandleConvertToUtf8(),
+                                    Rest = new AttributeDictionary { ["data-slot"] = "convert-to-utf8-btn" },
+                                    Children = new NodeList { new Text("Convert to UTF-8 & Edit") },
+                                },
+                            },
+                        },
+                    },
+                },
+            },
         };
     }
 
@@ -375,6 +655,7 @@ public sealed class AwFileTabView : Component
                                 {
                                     Text = State.Text,
                                     Services = AwMarkdownServicesFactory.Shared,
+                                    ImageBaseUri = ResolveMarkdownImageBaseUri(),
                                     Class = "w-full",
                                 },
                             },
@@ -393,49 +674,7 @@ public sealed class AwFileTabView : Component
             return BuildNoticeBody("Image source unavailable.");
         }
 
-        var size = (float)Math.Clamp(360.0 * State.MediaZoom, 64.0, 2400.0);
-        return new Div
-        {
-            Attributes = { ["data-slot"] = "image-preview" },
-            Style = "display: flex; align-items: center; justify-content: center; flex: 1; overflow: auto; padding: 16px;",
-            Children =
-            {
-                new Image
-                {
-                    Source = source,
-                    Alt = State.Location.Label,
-                    Width = size,
-                    Height = size,
-                },
-            },
-        };
-    }
-
-    private ImageSource? ResolveCachedImageSource()
-    {
-        var bytes = State.ImageBytes;
-        var path = State.Location.FilePath;
-        if (_cachedImageSource is not null
-            && ReferenceEquals(_cachedImageBytes, bytes)
-            && string.Equals(_cachedImagePath, path, StringComparison.Ordinal))
-        {
-            return _cachedImageSource;
-        }
-
-        ImageSource? source = null;
-        if (bytes is { Length: > 0 })
-        {
-            source = ImageSource.FromBytes(bytes, State.Location.DisplayPath);
-        }
-        else if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
-        {
-            source = ImageSource.FromFile(path);
-        }
-
-        _cachedImageBytes = bytes;
-        _cachedImagePath = path;
-        _cachedImageSource = source;
-        return source;
+        return BuildInteractiveMediaViewport("image-preview", source, isVectorSvg: false);
     }
 
     private Node BuildSvgBody()
@@ -456,22 +695,174 @@ public sealed class AwFileTabView : Component
             return BuildNoticeBody("Empty SVG document.");
         }
 
-        var side = (float)Math.Clamp(320.0 * State.MediaZoom, 64.0, 2000.0);
+        return BuildInteractiveMediaViewport("svg-preview", source, isVectorSvg: true);
+    }
+
+    private Node BuildInteractiveMediaViewport(string slotName, ImageSource source, bool isVectorSvg)
+    {
+        float? explicitWidth = null;
+        float? explicitHeight = null;
+        string imageStyle;
+
+        if (State.IsImageFit)
+        {
+            imageStyle = isVectorSvg
+                ? "width: 100%; height: 100%; object-fit: contain; display: block;"
+                : "max-width: 100%; max-height: 100%; width: auto; height: auto; object-fit: contain; display: block;";
+        }
+        else if (State.ImagePixelWidth > 0 && State.ImagePixelHeight > 0)
+        {
+            explicitWidth = (float)Math.Clamp(State.ImagePixelWidth * State.MediaZoom, 16.0, 8192.0);
+            explicitHeight = (float)Math.Clamp(State.ImagePixelHeight * State.MediaZoom, 16.0, 8192.0);
+            imageStyle = "object-fit: contain; display: block;";
+        }
+        else
+        {
+            var scale = Math.Clamp(State.MediaZoom, 0.1, 16.0);
+            imageStyle = string.Create(
+                CultureInfo.InvariantCulture,
+                $"max-width: 100%; max-height: 100%; object-fit: contain; display: block; transform: scale({scale:0.###});");
+        }
+
+        var frameStyle = State.IsImageFit && isVectorSvg
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"width: 100%; height: 100%; transform: translate({_panX:0.##}px, {_panY:0.##}px);")
+            : string.Create(
+                CultureInfo.InvariantCulture,
+                $"transform: translate({_panX:0.##}px, {_panY:0.##}px);");
+
+        var imageNode = new Image
+        {
+            Source = source,
+            Alt = State.Location.Label,
+            Width = explicitWidth,
+            Height = explicitHeight,
+            Style = imageStyle,
+        };
+
         return new Div
         {
-            Attributes = { ["data-slot"] = "svg-preview" },
-            Style = "display: flex; align-items: center; justify-content: center; flex: 1; overflow: auto; padding: 16px;",
+            Attributes =
+            {
+                ["data-slot"] = slotName,
+                ["data-zoom-mode"] = State.IsImageFit ? "fit" : "manual",
+            },
+            Class = _isPanning ? "octo-file-media-viewport panning" : "octo-file-media-viewport",
+            OnWheel = HandleMediaWheel,
+            OnPointerDown = HandleMediaPointerDown,
+            OnPointerMove = HandleMediaPointerMove,
+            OnPointerUp = HandleMediaPointerUp,
+            OnPointerCancel = HandleMediaPointerUp,
             Children =
             {
-                new Image
+                new Div
                 {
-                    Source = source,
-                    Alt = State.Location.Label,
-                    Width = side,
-                    Height = side,
+                    Attributes = { ["data-slot"] = "media-checkerboard-frame" },
+                    Class = State.IsImageFit
+                        ? "octo-file-image-frame octo-file-checkerboard"
+                        : "octo-file-image-frame octo-file-checkerboard zoomed",
+                    Style = frameStyle,
+                    Children = { imageNode },
                 },
             },
         };
+    }
+
+    private void PrimeMediaMetadata()
+    {
+        if (State.HasNotice)
+        {
+            return;
+        }
+
+        _hydratingMetadata = true;
+        try
+        {
+            if (State.Kind == AwFileKind.Image)
+            {
+                _ = ResolveCachedImageSource();
+            }
+            else if (State.Kind == AwFileKind.Svg && !State.ShowSvgSource)
+            {
+                _ = ResolveCachedSvgSource();
+            }
+            else if (State.Kind is AwFileKind.Video or AwFileKind.Audio)
+            {
+                var path = State.Location.FilePath;
+                if (!string.IsNullOrWhiteSpace(path)
+                    && !string.Equals(_probedMediaFilePath, path, StringComparison.Ordinal)
+                    && File.Exists(path))
+                {
+                    _probedMediaFilePath = path;
+                    try
+                    {
+                        var info = new FileInfo(path);
+                        if (info.Exists)
+                        {
+                            State.UpdateMediaFileSize(info.Length);
+                        }
+                    }
+                    catch (Exception e) when (e is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException)
+                    {
+                    }
+                }
+            }
+        }
+        finally
+        {
+            _hydratingMetadata = false;
+        }
+    }
+
+    private ImageSource? ResolveCachedImageSource()
+    {
+        var bytes = State.ImageBytes;
+        var path = State.Location.FilePath;
+        if (_cachedImageSource is not null
+            && ReferenceEquals(_cachedImageBytes, bytes)
+            && string.Equals(_cachedImagePath, path, StringComparison.Ordinal))
+        {
+            return _cachedImageSource;
+        }
+
+        ImageSource? source = null;
+        if (bytes is { Length: > 0 })
+        {
+            source = ImageSource.FromBytes(bytes, State.Location.DisplayPath);
+            if (State.ImagePixelWidth <= 0 || State.ImagePixelHeight <= 0)
+            {
+                if (AwImageProbe.TryRead(bytes) is { } info)
+                {
+                    State.ImagePixelWidth = info.Width;
+                    State.ImagePixelHeight = info.Height;
+                    State.ImageFormatName = info.FormatName;
+                }
+            }
+
+            State.UpdateMediaFileSize(bytes.Length);
+        }
+        else if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+        {
+            source = ImageSource.FromFile(path);
+            var info = AwImageProbe.TryReadFile(path, out var fileSize);
+            if (info is not null)
+            {
+                State.ImagePixelWidth = info.Width;
+                State.ImagePixelHeight = info.Height;
+                State.ImageFormatName = info.FormatName;
+            }
+
+            if (fileSize > 0)
+            {
+                State.UpdateMediaFileSize(fileSize);
+            }
+        }
+
+        _cachedImageBytes = bytes;
+        _cachedImagePath = path;
+        _cachedImageSource = source;
+        return source;
     }
 
     private (ImageSource? Source, string? Error) ResolveCachedSvgSource()
@@ -507,6 +898,23 @@ public sealed class AwFileTabView : Component
         {
             var doc = SvgDocument.Parse(svgText);
             _cachedSvgSource = ImageSource.FromSvg(doc);
+            State.ImageFormatName = "SVG";
+            if (doc.IntrinsicSize.Width > 0f && doc.IntrinsicSize.Height > 0f)
+            {
+                State.ImagePixelWidth = (int)Math.Round(doc.IntrinsicSize.Width);
+                State.ImagePixelHeight = (int)Math.Round(doc.IntrinsicSize.Height);
+            }
+            else if (doc.HasViewBox && doc.ViewBox.Width > 0f && doc.ViewBox.Height > 0f)
+            {
+                State.ImagePixelWidth = (int)Math.Round(doc.ViewBox.Width);
+                State.ImagePixelHeight = (int)Math.Round(doc.ViewBox.Height);
+            }
+
+            if (State.FileSizeBytes <= 0)
+            {
+                State.UpdateMediaFileSize(Encoding.UTF8.GetByteCount(svgText));
+            }
+
             return (_cachedSvgSource, null);
         }
         catch (SvgParseException ex)
@@ -531,9 +939,9 @@ public sealed class AwFileTabView : Component
             Controller = State.MediaController,
             Backend = State.MediaBackend,
             Stretch = VideoStretch.Uniform,
+            Loop = State.VideoLoop,
             ShowControls = true,
-            Width = fitW,
-            Height = fitH,
+            Style = "width: 100%; height: 100%; flex: 1;",
             AriaLabel = State.Location.Label,
             OnVideoSizeChanged = args =>
             {
@@ -541,6 +949,13 @@ public sealed class AwFileTabView : Component
                 {
                     State.VideoPixelWidth = args.Size.Width;
                     State.VideoPixelHeight = args.Size.Height;
+                }
+            },
+            OnDurationChanged = duration =>
+            {
+                if (duration > TimeSpan.Zero)
+                {
+                    State.VideoDuration = duration;
                 }
             },
         };
@@ -553,16 +968,13 @@ public sealed class AwFileTabView : Component
                 ["data-slot"] = "video-preview",
                 ["data-aspect-fit"] = string.Create(CultureInfo.InvariantCulture, $"{Math.Round(fitW):0}x{Math.Round(fitH):0}"),
             },
-            Style = "display: flex; align-items: center; justify-content: center; flex: 1; padding: 16px; "
-                + "background-color: var(--arc-surface-muted);",
+            Class = "octo-file-video-viewport",
             Children =
             {
                 new Div
                 {
                     Attributes = { ["data-slot"] = "video-aspect-box" },
-                    Style = string.Create(
-                        CultureInfo.InvariantCulture,
-                        $"width: {fitW:0}px; height: {fitH:0}px; display: flex; align-items: center; justify-content: center; border-radius: var(--arc-radius-control); overflow: hidden; background-color: #000000;"),
+                    Class = "octo-file-video-box",
                     Children = { video },
                 },
             },
@@ -602,6 +1014,90 @@ public sealed class AwFileTabView : Component
         return !string.IsNullOrWhiteSpace(State.Location.FilePath)
             ? MediaSource.FromFile(State.Location.FilePath)
             : null;
+    }
+
+    private string? ResolveMarkdownImageBaseUri()
+    {
+        var filePath = State.Location.FilePath;
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return null;
+        }
+
+        try
+        {
+            var directory = Path.GetDirectoryName(Path.GetFullPath(filePath));
+            if (string.IsNullOrWhiteSpace(directory))
+            {
+                return null;
+            }
+
+            var normalized = directory.EndsWith(Path.DirectorySeparatorChar)
+                ? directory
+                : directory + Path.DirectorySeparatorChar;
+            return new Uri(normalized).AbsoluteUri;
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException or UriFormatException)
+        {
+            return null;
+        }
+    }
+
+    private void HandleMediaWheel(WheelEvent e)
+    {
+        if (e.DeltaY == 0f)
+        {
+            return;
+        }
+
+        e.PreventDefault();
+        var stepFactor = e.DeltaY < 0f ? 1.15 : 1.0 / 1.15;
+        State.IsImageFit = false;
+        State.MediaZoom = Math.Clamp(State.MediaZoom * stepFactor, 0.1, 16.0);
+    }
+
+    private void HandleMediaPointerDown(PointerEvent e)
+    {
+        if (e.Button != PointerButtons.Left)
+        {
+            return;
+        }
+
+        _isPanning = true;
+        _panStartPoint = e.Position;
+        _panStartX = _panX;
+        _panStartY = _panY;
+        Invalidate();
+    }
+
+    private void HandleMediaPointerMove(PointerEvent e)
+    {
+        if (!_isPanning)
+        {
+            return;
+        }
+
+        if ((e.Buttons & PointerButtons.Left) == 0 && e.Button == PointerButtons.None)
+        {
+            _isPanning = false;
+            Invalidate();
+            return;
+        }
+
+        _panX = _panStartX + (e.Position.X - _panStartPoint.X);
+        _panY = _panStartY + (e.Position.Y - _panStartPoint.Y);
+        Invalidate();
+    }
+
+    private void HandleMediaPointerUp(PointerEvent e)
+    {
+        if (!_isPanning)
+        {
+            return;
+        }
+
+        _isPanning = false;
+        Invalidate();
     }
 
     private void HandleCodeEditorReady(CodeEditor editor)
@@ -650,9 +1146,110 @@ public sealed class AwFileTabView : Component
         State.WordWrap = !State.WordWrap;
     }
 
+    private void ToggleMinimap()
+    {
+        State.ShowMinimap = !State.ShowMinimap;
+    }
+
+    private void ToggleInlineAi()
+    {
+        if (State.IsInlineAiOpen)
+        {
+            State.CloseInlineAi();
+            return;
+        }
+
+        State.InlineAiSelectionText = TryGetSelectedEditorText();
+        State.OpenInlineAi("edit");
+    }
+
+    private void HandleAcceptInlineAiEdit()
+    {
+        if (State.AcceptInlineAiEdit())
+        {
+            SyncCodeEditorTextFromState();
+        }
+    }
+
+    private void HandleSendSelectionToAgent()
+    {
+        var selected = TryGetSelectedEditorText();
+        var content = !string.IsNullOrEmpty(selected) ? selected : (_codeEditor?.GetText() ?? State.Text);
+        OnSendSelectionToAgent?.Invoke(State.Location.DisplayPath, content);
+    }
+
+    private void HandleRootKeyDown(KeyEvent e)
+    {
+        if (!State.IsCodeEditorActive || State.HasNotice)
+        {
+            return;
+        }
+
+        var isK = e.PhysicalKey == PhysicalKey.KeyK || string.Equals(e.Key, "k", StringComparison.OrdinalIgnoreCase);
+        var hasCmdOrCtrl = (e.Modifiers & (KeyModifiers.Meta | KeyModifiers.Control)) != KeyModifiers.None;
+        var hasAltOrShift = (e.Modifiers & (KeyModifiers.Alt | KeyModifiers.Shift)) != KeyModifiers.None;
+        if (isK && hasCmdOrCtrl && !hasAltOrShift)
+        {
+            ToggleInlineAi();
+            e.PreventDefault();
+            e.StopPropagation();
+        }
+    }
+
+    private string? TryGetSelectedEditorText()
+    {
+        if (_codeEditor is null)
+        {
+            return null;
+        }
+
+        var selection = _codeEditor.GetSelection();
+        if (selection is not { IsEmpty: false })
+        {
+            return null;
+        }
+
+        var active = selection.Value;
+
+        var doc = _codeEditor.Document;
+        if (doc is null)
+        {
+            return null;
+        }
+
+        var startPos = new TextPosition(active.StartLineNumber, active.StartColumn);
+        var endPos = new TextPosition(active.EndLineNumber, active.EndColumn);
+        if (!doc.TryGetOffsetAt(startPos, out var startOffset) || !doc.TryGetOffsetAt(endPos, out var endOffset))
+        {
+            return null;
+        }
+
+        var full = doc.GetText();
+        if (startOffset < 0 || endOffset <= startOffset || endOffset > full.Length)
+        {
+            return null;
+        }
+
+        return full[startOffset..endOffset];
+    }
+
+    private void HandleConvertToUtf8()
+    {
+        if (State.ConvertToUtf8())
+        {
+            SyncCodeEditorTextFromState();
+        }
+    }
+
     private void HandleReloadFromRemoteConflict()
     {
         State.ReloadFromRemoteConflict();
+        SyncCodeEditorTextFromState();
+    }
+
+    private void HandleReloadFromDiskConflict()
+    {
+        State.ReloadFromDiskConflict();
         SyncCodeEditorTextFromState();
     }
 
@@ -691,25 +1288,64 @@ public sealed class AwFileTabView : Component
         _codeEditor.RevealPositionInCenter(pos);
     }
 
+    private void HandleFindRequested() => _ = TriggerFind();
+
+    private void HandleReplaceRequested() => _ = TriggerReplace();
+
     private void HandleStatePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (_hydratingMetadata)
+        {
+            return;
+        }
+
+        if (Root?.Host?.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
+        {
+            var propertyName = e.PropertyName;
+            dispatcher.Post(() => ApplyStatePropertyChanged(propertyName));
+            return;
+        }
+
+        ApplyStatePropertyChanged(e.PropertyName);
+    }
+
+    private void ApplyStatePropertyChanged(string? propertyName)
+    {
+        if (!IsMounted)
+        {
+            return;
+        }
+
         if (_codeEditor is not null)
         {
-            if (e.PropertyName == nameof(AwFileTabState.GitLineChanges))
+            if (propertyName == nameof(AwFileTabState.GitLineChanges))
             {
                 _codeEditor.SetGitLineChanges(State.GitLineChanges);
             }
-            else if (e.PropertyName == nameof(AwFileTabState.Text))
+            else if (propertyName == nameof(AwFileTabState.Text))
             {
                 SyncCodeEditorTextFromState();
             }
-            else if (e.PropertyName == nameof(AwFileTabState.LanguageClient))
+            else if (propertyName == nameof(AwFileTabState.LanguageClient))
             {
                 State.AttachLanguageClientTo(_codeEditor);
             }
         }
 
         Invalidate();
+    }
+
+    private void AttachStateDispatcherAndWatch(AwFileTabState target)
+    {
+        if (Root?.Host?.Dispatcher is { } dispatcher && target.UiThreadDispatcher is null)
+        {
+            target.UiThreadDispatcher = dispatcher.Post;
+        }
+
+        if (!target.IsRemoteFile && !target.IsWatchingLocalFile)
+        {
+            target.StartLocalWatch();
+        }
     }
 
     private void SubscribeState(AwFileTabState target)
@@ -723,6 +1359,9 @@ public sealed class AwFileTabView : Component
         _subscribedState = target;
         _subscribedState.PropertyChanged += HandleStatePropertyChanged;
         _subscribedState.LineNavigationRequested += HandleLineNavigation;
+        _subscribedState.FindRequested += HandleFindRequested;
+        _subscribedState.ReplaceRequested += HandleReplaceRequested;
+        _subscribedState.MediaViewportResetRequested += ResetMediaPan;
     }
 
     private void UnsubscribeState()
@@ -734,6 +1373,14 @@ public sealed class AwFileTabView : Component
 
         _subscribedState.PropertyChanged -= HandleStatePropertyChanged;
         _subscribedState.LineNavigationRequested -= HandleLineNavigation;
+        _subscribedState.FindRequested -= HandleFindRequested;
+        _subscribedState.ReplaceRequested -= HandleReplaceRequested;
+        _subscribedState.MediaViewportResetRequested -= ResetMediaPan;
         _subscribedState = null;
     }
+
+    private static string FormatDuration(TimeSpan duration) =>
+        duration.TotalHours >= 1.0
+            ? duration.ToString(@"hh\:mm\:ss", CultureInfo.InvariantCulture)
+            : duration.ToString(@"mm\:ss", CultureInfo.InvariantCulture);
 }

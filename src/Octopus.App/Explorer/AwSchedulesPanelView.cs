@@ -1,3 +1,4 @@
+using System.Globalization;
 using AwA.Arc;
 using AwAUI.UI;
 using Octopus.App.Localization;
@@ -24,6 +25,10 @@ public sealed class AwSchedulesPanelView : Component
 
     public Action<AwScheduleRow>? OnToggleEnabled { get; set; }
 
+    public Action<AwScheduleRow>? OnSaveSchedule { get; set; }
+
+    public Action<AwScheduleRunRow>? OnOpenRunSession { get; set; }
+
     protected override void OnMount()
     {
         AwExplorerStyles.EnsureRegistered();
@@ -45,6 +50,8 @@ public sealed class AwSchedulesPanelView : Component
         OnRunNow = o.OnRunNow;
         OnDelete = o.OnDelete;
         OnToggleEnabled = o.OnToggleEnabled;
+        OnSaveSchedule = o.OnSaveSchedule;
+        OnOpenRunSession = o.OnOpenRunSession;
     }
 
     private Node BuildListPage()
@@ -225,6 +232,36 @@ public sealed class AwSchedulesPanelView : Component
             },
         };
 
+        if (!string.IsNullOrWhiteSpace(schedule.NextRunSummary) || !string.IsNullOrWhiteSpace(schedule.TimeZoneLabel))
+        {
+            var metaRow = new NodeList();
+            if (!string.IsNullOrWhiteSpace(schedule.NextRunSummary))
+            {
+                metaRow.Add(new Span
+                {
+                    Class = "octopus-explorer-hint",
+                    Style = "flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
+                    Children = { new Text(schedule.NextRunSummary) },
+                });
+            }
+
+            if (!string.IsNullOrWhiteSpace(schedule.TimeZoneLabel))
+            {
+                metaRow.Add(new Span
+                {
+                    Class = "octopus-explorer-hint",
+                    Style = "flex-shrink: 0;",
+                    Children = { new Text(schedule.TimeZoneLabel!) },
+                });
+            }
+
+            cardChildren.Add(new Div
+            {
+                Style = "display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px;",
+                Children = metaRow,
+            });
+        }
+
         if (!string.IsNullOrWhiteSpace(schedule.PromptPreview))
         {
             cardChildren.Add(new Span
@@ -234,50 +271,175 @@ public sealed class AwSchedulesPanelView : Component
             });
         }
 
+        var runsHeaderText = schedule.RecentRuns.Count > 0
+            ? string.Create(
+                CultureInfo.InvariantCulture,
+                $"{AppLangResources.Get(AppLangResourceKind.SchedulesRunsSection)} ({schedule.RecentRuns.Count})")
+            : AppLangResources.Get(AppLangResourceKind.SchedulesRunsSection);
+
         cardChildren.Add(new Div
         {
-            Style = "display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 2px;",
+            Style = "display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 4px;",
             Children =
             {
                 new Div
                 {
-                    Class = "octopus-explorer-icon-btn",
-                    Attributes = { ["title"] = runNowTip, ["aria-label"] = runNowTip },
-                    OnClick = _ => OnRunNow?.Invoke(captured),
-                    Children = [new Icon { Document = ArcIcons.Play, Size = "12px" }],
-                },
-                new Div
-                {
-                    Class = "octopus-explorer-icon-btn",
-                    Attributes = { ["title"] = editTip, ["aria-label"] = editTip },
+                    Class = "octopus-explorer-tab-btn",
+                    Style = "height: 22px; min-height: 22px; padding: 0 5px; gap: 4px; font-size: 11px;",
+                    Attributes =
+                    {
+                        ["data-slot"] = "schedule-runs-toggle",
+                        ["data-expanded"] = schedule.IsRunsExpanded ? "true" : "false",
+                    },
                     OnClick = _ =>
                     {
-                        State.BeginEdit(captured);
+                        captured.IsRunsExpanded = !captured.IsRunsExpanded;
                         Invalidate();
                     },
-                    Children = [new Icon { Document = ArcIcons.Pencil, Size = "12px" }],
+                    Children =
+                    {
+                        new Icon
+                        {
+                            Document = schedule.IsRunsExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight,
+                            Size = "12px",
+                        },
+                        new Span { Children = { new Text(runsHeaderText) } },
+                    },
                 },
                 new Div
                 {
-                    Class = "octopus-explorer-icon-btn",
-                    Attributes = { ["title"] = deleteTip, ["aria-label"] = deleteTip },
-                    OnClick = _ =>
+                    Style = "display: flex; flex-direction: row; align-items: center; justify-content: flex-end; gap: 2px;",
+                    Children =
                     {
-                        if (OnDelete is not null)
+                        new Div
                         {
-                            OnDelete(captured);
-                        }
-                        else
+                            Class = "octopus-explorer-icon-btn",
+                            Attributes = { ["data-slot"] = "schedule-run-now-btn", ["title"] = runNowTip, ["aria-label"] = runNowTip },
+                            OnClick = _ => OnRunNow?.Invoke(captured),
+                            Children = [new Icon { Document = ArcIcons.Play, Size = "12px" }],
+                        },
+                        new Div
                         {
-                            State.Schedules.Remove(captured);
-                        }
+                            Class = "octopus-explorer-icon-btn",
+                            Attributes = { ["data-slot"] = "schedule-edit-btn", ["title"] = editTip, ["aria-label"] = editTip },
+                            OnClick = _ =>
+                            {
+                                State.BeginEdit(captured);
+                                Invalidate();
+                            },
+                            Children = [new Icon { Document = ArcIcons.Pencil, Size = "12px" }],
+                        },
+                        new Div
+                        {
+                            Class = "octopus-explorer-icon-btn",
+                            Attributes = { ["data-slot"] = "schedule-delete-btn", ["title"] = deleteTip, ["aria-label"] = deleteTip },
+                            OnClick = _ =>
+                            {
+                                if (OnDelete is not null)
+                                {
+                                    OnDelete(captured);
+                                }
+                                else
+                                {
+                                    State.Schedules.Remove(captured);
+                                }
 
-                        Invalidate();
+                                Invalidate();
+                            },
+                            Children = [new Icon { Document = ArcIcons.Trash2, Size = "12px" }],
+                        },
                     },
-                    Children = [new Icon { Document = ArcIcons.Trash2, Size = "12px" }],
                 },
             },
         });
+
+        if (schedule.IsRunsExpanded)
+        {
+            var runRows = new NodeList();
+            if (schedule.RecentRuns.Count == 0)
+            {
+                runRows.Add(new Span
+                {
+                    Class = "octopus-explorer-hint",
+                    Children = { new Text(AppLangResources.Get(AppLangResourceKind.SchedulesRunsEmpty)) },
+                });
+            }
+            else
+            {
+                foreach (var run in schedule.RecentRuns)
+                {
+                    var capturedRun = run;
+                    var headerChildren = new NodeList
+                    {
+                        new Badge
+                        {
+                            Variant = ResolveRunBadgeVariant(run.StatusLabel),
+                            Children = new NodeList { new Text(run.StatusLabel) },
+                        },
+                        new Span
+                        {
+                            Class = "octopus-explorer-hint",
+                            Style = "flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
+                            Children = { new Text(run.TimeText) },
+                        },
+                    };
+
+                    if (run.CanOpenSession)
+                    {
+                        headerChildren.Add(new ArcButton
+                        {
+                            Variant = ButtonVariant.Ghost,
+                            Size = ControlSize.Small,
+                            OnClick = _ => OnOpenRunSession?.Invoke(capturedRun),
+                            Rest = new AttributeDictionary { ["data-slot"] = "schedule-run-open-session-btn" },
+                            Children = new NodeList
+                            {
+                                new Icon { Document = ArcIcons.ExternalLink, Size = "11px" },
+                                new Span
+                                {
+                                    Style = "margin-left: 3px;",
+                                    Children = { new Text(AppLangResources.Get(AppLangResourceKind.SchedulesOpenSession)) },
+                                },
+                            },
+                        });
+                    }
+
+                    var runChildren = new NodeList
+                    {
+                        new Div
+                        {
+                            Style = "display: flex; flex-direction: row; align-items: center; gap: 6px;",
+                            Children = headerChildren,
+                        },
+                    };
+
+                    if (!string.IsNullOrWhiteSpace(run.DetailText))
+                    {
+                        runChildren.Add(new Span
+                        {
+                            Class = "octopus-explorer-hint",
+                            Style = "white-space: normal; word-break: break-word;",
+                            Children = { new Text(run.DetailText!) },
+                        });
+                    }
+
+                    runRows.Add(new Div
+                    {
+                        Key = run.RunId,
+                        Class = "octopus-schedule-run-row",
+                        Attributes = { ["data-slot"] = "schedule-run-row", ["data-run-id"] = run.RunId },
+                        Children = runChildren,
+                    });
+                }
+            }
+
+            cardChildren.Add(new Div
+            {
+                Attributes = { ["data-slot"] = "schedule-runs-list" },
+                Style = "display: flex; flex-direction: column; gap: 4px;",
+                Children = runRows,
+            });
+        }
 
         return new Div
         {
@@ -407,6 +569,11 @@ public sealed class AwSchedulesPanelView : Component
                             {
                                 if (State.SaveForm())
                                 {
+                                    if (State.LastSavedSchedule is { } saved)
+                                    {
+                                        OnSaveSchedule?.Invoke(saved);
+                                    }
+
                                     Invalidate();
                                 }
                             },
@@ -416,6 +583,32 @@ public sealed class AwSchedulesPanelView : Component
                 },
             },
         };
+    }
+
+    private static BadgeVariant ResolveRunBadgeVariant(string statusLabel)
+    {
+        if (statusLabel.Contains("fail", StringComparison.OrdinalIgnoreCase)
+            || statusLabel.Contains("error", StringComparison.OrdinalIgnoreCase)
+            || statusLabel.Contains("失败", StringComparison.Ordinal))
+        {
+            return BadgeVariant.Danger;
+        }
+
+        if (statusLabel.Contains("complete", StringComparison.OrdinalIgnoreCase)
+            || statusLabel.Contains("success", StringComparison.OrdinalIgnoreCase)
+            || statusLabel.Contains("完成", StringComparison.Ordinal))
+        {
+            return BadgeVariant.Success;
+        }
+
+        if (statusLabel.Contains("miss", StringComparison.OrdinalIgnoreCase)
+            || statusLabel.Contains("skip", StringComparison.OrdinalIgnoreCase)
+            || statusLabel.Contains("错过", StringComparison.Ordinal))
+        {
+            return BadgeVariant.Warning;
+        }
+
+        return BadgeVariant.Secondary;
     }
 
     private static Node BuildField(string label, Node input) => new Div

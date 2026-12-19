@@ -3,6 +3,7 @@ using Octopus.App.Common.Abstractions;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Platform;
+using Octopus.FileSystem;
 
 namespace Octopus.App.Dialogs;
 
@@ -21,6 +22,13 @@ public enum AwDialogKind
     ProjectSandbox,
     TunnelForm,
     InspectWorkspaces,
+    Choice,
+    FileConflict,
+    AccessPassword,
+    SandboxLogs,
+    LongText,
+    FolderBrowser,
+    CloseWindowAction,
 }
 
 public sealed record AwConfirmDialogRequest(
@@ -37,11 +45,33 @@ public sealed record AwNameInputDialogRequest(
     string? ConfirmLabel = null,
     Func<string, string?>? Validate = null);
 
+public sealed record AwNewProjectLocationOption(
+    string Value,
+    string Label,
+    bool IsRemote = false);
+
+public sealed record AwNewProjectSandboxProfileOption(
+    string Id,
+    string Name,
+    string? ProviderLabel = null,
+    bool SupportsPerWorktree = true);
+
+public sealed record AwNewProjectDialogRequest(
+    string InitialPath = "",
+    IReadOnlyList<AwNewProjectLocationOption>? Locations = null,
+    string? InitialLocation = null,
+    IReadOnlyList<AwNewProjectSandboxProfileOption>? SandboxProfiles = null,
+    string? InitialSandboxProfileId = null,
+    bool InitialEnableSandbox = false,
+    Func<string, IFolderBrowser?>? BrowserFactory = null);
+
 public sealed record AwNewProjectDialogResult(
     string Path,
     string Name,
     string Location = "local",
-    bool EnableSandbox = false);
+    bool EnableSandbox = false,
+    string? SandboxProfileId = null,
+    string? SandboxWorktreeMode = null);
 
 public sealed record AwCreateWorkspaceDialogResult(
     string BranchName,
@@ -193,7 +223,90 @@ public sealed record AwInspectWorkspaceItem(
 
 public sealed record AwInspectWorkspacesRequest(
     IReadOnlyList<AwInspectWorkspaceItem> Workspaces,
-    bool IsLoading = false);
+    bool IsLoading = false,
+    Action<AwInspectWorkspaceItem>? OnOpenFolder = null,
+    Func<AwInspectWorkspaceItem, Task<bool>>? OnRemoveWorkspaceAsync = null,
+    Action<AwInspectWorkspaceItem>? OnRemoveWorkspace = null,
+    Func<CancellationToken, Task<IReadOnlyList<AwInspectWorkspaceItem>>>? OnRefreshAsync = null);
+
+public sealed record AwChoiceOption(
+    string Id,
+    string Label,
+    string? Description = null,
+    bool IsPrimary = false,
+    bool IsDanger = false);
+
+public sealed record AwChoiceDialogRequest(
+    string Title,
+    string Message,
+    IReadOnlyList<AwChoiceOption> Choices,
+    string? CancelLabel = null);
+
+public enum AwFileConflictAction
+{
+    Cancel,
+    Overwrite,
+    Skip,
+    KeepBoth,
+}
+
+public sealed record AwFileConflictDialogRequest(
+    string FileName,
+    bool AllowApplyToAll = true,
+    string? TargetFolderDisplay = null);
+
+public sealed record AwFileConflictDecision(
+    AwFileConflictAction Action,
+    bool ApplyToAll = false);
+
+public sealed record AwAccessPasswordDialogRequest(
+    string HostName,
+    string? ErrorText = null);
+
+public sealed record AwSandboxLogsDialogRequest(
+    string Title,
+    Func<Task<string>> LoadLogsAsync,
+    string? Description = null);
+
+public sealed record AwLongTextDialogRequest(
+    string Title,
+    string Text,
+    string? ActionLabel = null);
+
+public sealed record AwFolderBrowserEntry(
+    string Name,
+    string Path,
+    bool IsHidden = false,
+    bool IsExistingProject = false,
+    bool IsDrive = false);
+
+public sealed record AwFolderBrowserPage(
+    string CurrentPath,
+    string? ParentPath,
+    string Separator,
+    string HomePath,
+    IReadOnlyList<AwFolderBrowserEntry> Entries,
+    IReadOnlyList<AwFolderBrowserEntry>? Roots = null);
+
+public sealed record AwFolderBrowserRequest(
+    string? Title = null,
+    string? InitialPath = null,
+    string? HostDisplayName = null,
+    IFolderBrowser? Browser = null,
+    Func<string?, bool, CancellationToken, Task<AwFolderBrowserPage>>? ListDirectoryAsync = null,
+    Func<string, string, CancellationToken, Task<string>>? CreateFolderAsync = null,
+    bool CanCreateFolder = true);
+
+public enum AwCloseWindowDecision
+{
+    Cancel,
+    MinimizeToTray,
+    Quit,
+}
+
+public sealed record AwCloseWindowActionResult(
+    AwCloseWindowDecision Decision,
+    bool RememberChoice = false);
 
 /// <summary>Adapts <see cref="AwStoragePicker"/> to the UI-agnostic <see cref="IAppStoragePicker"/> contract.</summary>
 public sealed class AwStoragePickerAdapter : IAppStoragePicker
@@ -271,6 +384,9 @@ public interface IAwDialogService
 
     Task<AwNewProjectDialogResult?> ShowNewProjectAsync(string? initialPath = null, CancellationToken ct = default);
 
+    Task<AwNewProjectDialogResult?> ShowNewProjectAsync(AwNewProjectDialogRequest request, CancellationToken ct = default) =>
+        ShowNewProjectAsync(request?.InitialPath, ct);
+
     Task<AwCreateWorkspaceDialogResult?> ShowCreateWorkspaceAsync(string projectRootPath, IReadOnlyList<string>? baseBranches = null, CancellationToken ct = default);
 
     Task<AwSshHostDialogResult?> ShowSshHostFormAsync(AwSshHostDialogResult? initial = null, CancellationToken ct = default);
@@ -298,6 +414,47 @@ public interface IAwDialogService
 
     Task ShowInspectWorkspacesAsync(AwInspectWorkspacesRequest request, CancellationToken ct = default) =>
         Task.CompletedTask;
+
+    Task<string?> AskChoiceAsync(
+        string title,
+        string message,
+        IReadOnlyList<AwChoiceOption> choices,
+        CancellationToken ct = default) =>
+        Task.FromResult<string?>(null);
+
+    Task<AwFileConflictDecision> AskFileConflictAsync(
+        string fileName,
+        bool allowApplyToAll = true,
+        string? targetFolderDisplay = null,
+        CancellationToken ct = default) =>
+        Task.FromResult(new AwFileConflictDecision(AwFileConflictAction.Cancel, false));
+
+    Task<string?> AskAccessPasswordAsync(
+        string hostName,
+        string? errorText = null,
+        CancellationToken ct = default) =>
+        Task.FromResult<string?>(null);
+
+    Task ShowSandboxLogsAsync(
+        string title,
+        Func<Task<string>> loadLogsAsync,
+        CancellationToken ct = default) =>
+        Task.CompletedTask;
+
+    Task<bool> ShowLongTextAsync(
+        string title,
+        string text,
+        string? actionLabel = null,
+        CancellationToken ct = default) =>
+        Task.FromResult(false);
+
+    Task<string?> ShowFolderBrowserAsync(
+        AwFolderBrowserRequest request,
+        CancellationToken ct = default) =>
+        Task.FromResult<string?>(null);
+
+    Task<AwCloseWindowActionResult> AskCloseWindowActionAsync(CancellationToken ct = default) =>
+        Task.FromResult(new AwCloseWindowActionResult(AwCloseWindowDecision.Cancel, false));
 }
 
 /// <summary>
@@ -336,6 +493,12 @@ public sealed class AwDialogCoordinator : IAwDialogService
 
     public Task<AwNewProjectDialogResult?> ShowNewProjectAsync(string? initialPath = null, CancellationToken ct = default) =>
         EnqueueAsync<AwNewProjectDialogResult?>(AwDialogKind.NewProject, initialPath ?? string.Empty, fallbackOnCancel: null, ct);
+
+    public Task<AwNewProjectDialogResult?> ShowNewProjectAsync(AwNewProjectDialogRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return EnqueueAsync<AwNewProjectDialogResult?>(AwDialogKind.NewProject, request, fallbackOnCancel: null, ct);
+    }
 
     public Task<AwCreateWorkspaceDialogResult?> ShowCreateWorkspaceAsync(
         string projectRootPath,
@@ -396,6 +559,75 @@ public sealed class AwDialogCoordinator : IAwDialogService
         ArgumentNullException.ThrowIfNull(request);
         return EnqueueAsync<bool>(AwDialogKind.InspectWorkspaces, request, fallbackOnCancel: false, ct);
     }
+
+    public Task<string?> AskChoiceAsync(
+        string title,
+        string message,
+        IReadOnlyList<AwChoiceOption> choices,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(choices);
+        var req = new AwChoiceDialogRequest(title, message, choices);
+        return EnqueueAsync<string?>(AwDialogKind.Choice, req, fallbackOnCancel: null, ct);
+    }
+
+    public Task<AwFileConflictDecision> AskFileConflictAsync(
+        string fileName,
+        bool allowApplyToAll = true,
+        string? targetFolderDisplay = null,
+        CancellationToken ct = default)
+    {
+        var req = new AwFileConflictDialogRequest(fileName, allowApplyToAll, targetFolderDisplay);
+        return EnqueueAsync(
+            AwDialogKind.FileConflict,
+            req,
+            fallbackOnCancel: new AwFileConflictDecision(AwFileConflictAction.Cancel, false),
+            ct);
+    }
+
+    public Task<string?> AskAccessPasswordAsync(
+        string hostName,
+        string? errorText = null,
+        CancellationToken ct = default)
+    {
+        var req = new AwAccessPasswordDialogRequest(hostName, errorText);
+        return EnqueueAsync<string?>(AwDialogKind.AccessPassword, req, fallbackOnCancel: null, ct);
+    }
+
+    public Task ShowSandboxLogsAsync(
+        string title,
+        Func<Task<string>> loadLogsAsync,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(loadLogsAsync);
+        var req = new AwSandboxLogsDialogRequest(title, loadLogsAsync);
+        return EnqueueAsync<bool>(AwDialogKind.SandboxLogs, req, fallbackOnCancel: false, ct);
+    }
+
+    public Task<bool> ShowLongTextAsync(
+        string title,
+        string text,
+        string? actionLabel = null,
+        CancellationToken ct = default)
+    {
+        var req = new AwLongTextDialogRequest(title, text ?? string.Empty, actionLabel);
+        return EnqueueAsync(AwDialogKind.LongText, req, fallbackOnCancel: false, ct);
+    }
+
+    public Task<string?> ShowFolderBrowserAsync(
+        AwFolderBrowserRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return EnqueueAsync<string?>(AwDialogKind.FolderBrowser, request, fallbackOnCancel: null, ct);
+    }
+
+    public Task<AwCloseWindowActionResult> AskCloseWindowActionAsync(CancellationToken ct = default) =>
+        EnqueueAsync(
+            AwDialogKind.CloseWindowAction,
+            payload: true,
+            fallbackOnCancel: new AwCloseWindowActionResult(AwCloseWindowDecision.Cancel, false),
+            ct);
 
     /// <summary>
     /// Picks a folder using <see cref="OnPickFolder"/>, <see cref="StoragePicker"/>, or the initialized

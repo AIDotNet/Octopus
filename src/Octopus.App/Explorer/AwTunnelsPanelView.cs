@@ -20,7 +20,13 @@ public sealed class AwTunnelsPanelView : Component
 
     public Action? OnAddTunnel { get; set; }
 
+    public Action<AwTunnelRow>? OnEditTunnel { get; set; }
+
     public Action<AwTunnelRow>? OnDeleteTunnel { get; set; }
+
+    public Action? OnStartAllTunnels { get; set; }
+
+    public Action? OnStopAllTunnels { get; set; }
 
     protected override void OnMount()
     {
@@ -30,13 +36,18 @@ public sealed class AwTunnelsPanelView : Component
     protected override Node Build()
     {
         AwExplorerStyles.EnsureRegistered();
+        var editTip = AppLangResources.Get(AppLangResourceKind.TunnelsEdit);
+        var deleteTip = AppLangResources.Get(AppLangResourceKind.TunnelsDelete);
+        var startAllTip = AppLangResources.Get(AppLangResourceKind.TunnelsStartAll);
+        var stopAllTip = AppLangResources.Get(AppLangResourceKind.TunnelsStopAll);
+
         var rows = new NodeList();
         foreach (var row in Tunnels)
         {
             var captured = row;
             var actions = new Div
             {
-                Style = "display: flex; flex-direction: row; align-items: center; gap: 4px; flex-shrink: 0;",
+                Style = "display: flex; flex-direction: row; align-items: center; gap: 2px; flex-shrink: 0;",
                 Children =
                 {
                     new ArcButton
@@ -62,16 +73,31 @@ public sealed class AwTunnelsPanelView : Component
                 });
             }
 
-            if (OnDeleteTunnel is not null)
+            actions.Children.Add(new Div
             {
-                actions.Children.Add(new ArcButton
+                Class = "octopus-explorer-icon-btn",
+                Attributes =
                 {
-                    Variant = ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    OnClick = _ => OnDeleteTunnel?.Invoke(captured),
-                    Children = new NodeList { new Icon { Document = ArcIcons.Trash2, Size = "12px" } },
-                });
-            }
+                    ["data-slot"] = "tunnel-edit-btn",
+                    ["title"] = editTip,
+                    ["aria-label"] = editTip,
+                },
+                OnClick = _ => OnEditTunnel?.Invoke(captured),
+                Children = [new Icon { Document = ArcIcons.Pencil, Size = "12px" }],
+            });
+
+            actions.Children.Add(new Div
+            {
+                Class = "octopus-explorer-icon-btn",
+                Attributes =
+                {
+                    ["data-slot"] = "tunnel-delete-btn",
+                    ["title"] = deleteTip,
+                    ["aria-label"] = deleteTip,
+                },
+                OnClick = _ => OnDeleteTunnel?.Invoke(captured),
+                Children = [new Icon { Document = ArcIcons.Trash2, Size = "12px" }],
+            });
 
             rows.Add(new Div
             {
@@ -113,6 +139,7 @@ public sealed class AwTunnelsPanelView : Component
         }
 
         var addTip = AppLangResources.Get(AppLangResourceKind.TunnelsNew);
+        var hasTunnels = Tunnels.Count > 0;
 
         return new Div
         {
@@ -132,10 +159,58 @@ public sealed class AwTunnelsPanelView : Component
                         },
                         new Div
                         {
-                            Class = "octopus-explorer-icon-btn",
-                            Attributes = { ["title"] = addTip, ["aria-label"] = addTip },
-                            OnClick = _ => OnAddTunnel?.Invoke(),
-                            Children = [new Icon { Document = ArcIcons.Plus, Size = "14px" }],
+                            Style = "display: flex; flex-direction: row; align-items: center; gap: 0; flex-shrink: 0;",
+                            Children =
+                            {
+                                new Div
+                                {
+                                    Class = hasTunnels ? "octopus-explorer-icon-btn" : "octopus-explorer-icon-btn disabled",
+                                    Attributes =
+                                    {
+                                        ["data-slot"] = "tunnels-start-all-btn",
+                                        ["title"] = startAllTip,
+                                        ["aria-label"] = startAllTip,
+                                    },
+                                    OnClick = _ =>
+                                    {
+                                        if (hasTunnels)
+                                        {
+                                            OnStartAllTunnels?.Invoke();
+                                        }
+                                    },
+                                    Children = [new Icon { Document = ArcIcons.Play, Size = "12px" }],
+                                },
+                                new Div
+                                {
+                                    Class = hasTunnels ? "octopus-explorer-icon-btn" : "octopus-explorer-icon-btn disabled",
+                                    Attributes =
+                                    {
+                                        ["data-slot"] = "tunnels-stop-all-btn",
+                                        ["title"] = stopAllTip,
+                                        ["aria-label"] = stopAllTip,
+                                    },
+                                    OnClick = _ =>
+                                    {
+                                        if (hasTunnels)
+                                        {
+                                            OnStopAllTunnels?.Invoke();
+                                        }
+                                    },
+                                    Children = [new Icon { Document = ArcIcons.Square, Size = "12px" }],
+                                },
+                                new Div
+                                {
+                                    Class = "octopus-explorer-icon-btn",
+                                    Attributes =
+                                    {
+                                        ["data-slot"] = "tunnels-add-btn",
+                                        ["title"] = addTip,
+                                        ["aria-label"] = addTip,
+                                    },
+                                    OnClick = _ => OnAddTunnel?.Invoke(),
+                                    Children = [new Icon { Document = ArcIcons.Plus, Size = "14px" }],
+                                },
+                            },
                         },
                     },
                 },
@@ -191,6 +266,9 @@ public sealed class AwTunnelsPanelView : Component
         OnToggleTunnel = o.OnToggleTunnel;
         OnOpenPreviewUrl = o.OnOpenPreviewUrl;
         OnAddTunnel = o.OnAddTunnel;
+        OnEditTunnel = o.OnEditTunnel;
         OnDeleteTunnel = o.OnDeleteTunnel;
+        OnStartAllTunnels = o.OnStartAllTunnels;
+        OnStopAllTunnels = o.OnStopAllTunnels;
     }
 }

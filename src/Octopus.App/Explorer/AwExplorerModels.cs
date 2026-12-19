@@ -1,4 +1,6 @@
 using System.Collections.ObjectModel;
+using System.Collections.Specialized;
+using System.Globalization;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.App.RunConfigs;
 using Octopus.Core.Projects;
@@ -37,6 +39,12 @@ public sealed record AwPluginPanelTabDescriptor(
 /// <summary>Drag payload produced when dragging a file/folder from the explorer into an agent session (#407).</summary>
 public sealed record AwFileDragPayload(string FullPath, string RelativePath, bool IsDirectory);
 
+/// <summary>Plugin-contributed file decoration badge rendered alongside Git status on explorer tree rows.</summary>
+public sealed record AwExplorerFileDecoration(
+    string? Badge,
+    string? Color = null,
+    string? Tooltip = null);
+
 /// <summary>Tree node model rendered by <see cref="AwFileTreeView"/>.</summary>
 public sealed partial class AwFileTreeNode : ObservableObject
 {
@@ -72,7 +80,125 @@ public sealed partial class AwFileTreeNode : ObservableObject
     public partial bool IsExpanded { get; set; }
 
     [ObservableProperty]
+    public partial bool HasUnloadedChildren { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsLoadingChildren { get; set; }
+
+    [ObservableProperty]
     public partial string? GitStatusLetter { get; set; }
+}
+
+/// <summary>Compact active Pull Request summary displayed in <see cref="AwGitRepositoriesView"/>.</summary>
+public sealed record AwGitPullRequestSummary(
+    int Number,
+    string Title,
+    string Url,
+    string State,
+    string? ChecksSummary = null);
+
+/// <summary>One changed file entry inside an expanded commit in <see cref="AwGitRepositoriesView"/>.</summary>
+public sealed record AwGitChangeEntry(
+    string Path,
+    string FullPath,
+    GitChangeKind Kind,
+    bool IsStaged = false,
+    string? OriginalPath = null)
+{
+    public GitChange ToGitChange() => new(Path, FullPath, Kind, IsStaged, OriginalPath);
+
+    public static AwGitChangeEntry FromGitChange(GitChange change) =>
+        new(change.Path, change.FullPath, change.Kind, change.IsStaged, change.OriginalPath);
+
+    public static AwGitChangeEntry FromGitCommitFile(GitCommitFile file, string repoRoot)
+    {
+        var fullPath = string.IsNullOrWhiteSpace(repoRoot)
+            ? file.Path
+            : System.IO.Path.Combine(repoRoot, file.Path.Replace('/', System.IO.Path.DirectorySeparatorChar));
+        return new AwGitChangeEntry(file.Path, fullPath, file.Kind, IsStaged: false, OriginalPath: file.OriginalPath);
+    }
+}
+
+/// <summary>Expandable commit history row displayed inside <see cref="AwGitRepositoriesView"/>.</summary>
+public sealed partial class AwGitCommitEntry : ObservableObject
+{
+    public AwGitCommitEntry(
+        string hash,
+        string shortHash,
+        string subject,
+        string author = "",
+        string relativeTime = "",
+        DateTimeOffset? date = null)
+    {
+        Hash = hash;
+        ShortHash = shortHash;
+        Subject = subject;
+        Author = author;
+        RelativeTime = relativeTime;
+        Date = date ?? DateTimeOffset.UtcNow;
+    }
+
+    public AwGitCommitEntry(GitCommit commit, string? relativeTime = null)
+        : this(
+            commit.Hash,
+            commit.ShortHash,
+            commit.Subject,
+            commit.Author,
+            relativeTime ?? FormatRelativeTime(commit.Date),
+            commit.Date)
+    {
+    }
+
+    public string Hash { get; }
+
+    public string ShortHash { get; }
+
+    public string Subject { get; }
+
+    public string Author { get; }
+
+    public string RelativeTime { get; }
+
+    public DateTimeOffset Date { get; }
+
+    [ObservableProperty]
+    public partial bool IsExpanded { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsLoadingFiles { get; set; }
+
+    public ObservableCollection<AwGitChangeEntry> ChangedFiles { get; } = [];
+
+    internal static string FormatRelativeTime(DateTimeOffset date)
+    {
+        var elapsed = DateTimeOffset.UtcNow - date;
+        if (elapsed.TotalSeconds < 60)
+        {
+            return "now";
+        }
+
+        if (elapsed.TotalMinutes < 60)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{(int)elapsed.TotalMinutes}m");
+        }
+
+        if (elapsed.TotalHours < 24)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{(int)elapsed.TotalHours}h");
+        }
+
+        if (elapsed.TotalDays < 30)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{(int)elapsed.TotalDays}d");
+        }
+
+        if (elapsed.TotalDays < 365)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{(int)(elapsed.TotalDays / 30)}mo");
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"{(int)(elapsed.TotalDays / 365)}y");
+    }
 }
 
 /// <summary>One repository group displayed simultaneously in <see cref="AwGitRepositoriesView"/> (#362).</summary>
@@ -84,6 +210,7 @@ public sealed partial class AwGitRepositoryGroup : ObservableObject
         DisplayName = displayName;
         RootPath = rootPath;
         Branch = branch;
+        RecentCommits.CollectionChanged += HandleRecentCommitsChanged;
     }
 
     public string RepoId { get; }
@@ -119,6 +246,33 @@ public sealed partial class AwGitRepositoryGroup : ObservableObject
     [ObservableProperty]
     public partial bool StatusIsError { get; set; }
 
+    [ObservableProperty]
+    public partial string? OperationState { get; set; }
+
+    [ObservableProperty]
+    public partial string? OperationDetail { get; set; }
+
+    [ObservableProperty]
+    public partial int StashCount { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsAmendCommit { get; set; }
+
+    [ObservableProperty]
+    public partial bool CanLoadMoreCommits { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsLoadingMoreCommits { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsBranchGraphVisible { get; set; }
+
+    [ObservableProperty]
+    public partial string? BranchGraphSummary { get; set; }
+
+    [ObservableProperty]
+    public partial AwGitPullRequestSummary? ActivePullRequest { get; set; }
+
     public string? LastStatusMessage
     {
         get => StatusMessage;
@@ -132,6 +286,10 @@ public sealed partial class AwGitRepositoryGroup : ObservableObject
     public ObservableCollection<GitChange> UnstagedChanges { get; } = [];
 
     public ObservableCollection<GitCommit> RecentCommits { get; } = [];
+
+    public ObservableCollection<AwGitCommitEntry> CommitEntries { get; } = [];
+
+    public ObservableCollection<GitGraphCommit> BranchGraphCommits { get; } = [];
 
     public int TotalChangeCount => StagedChanges.Count + UnstagedChanges.Count;
 
@@ -220,6 +378,76 @@ public sealed partial class AwGitRepositoryGroup : ObservableObject
         StatusMessage = $"Committed {commit.ShortHash}";
         OnPropertyChanged(nameof(TotalChangeCount));
         return commit;
+    }
+
+    private void HandleRecentCommitsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        switch (e.Action)
+        {
+            case NotifyCollectionChangedAction.Reset:
+                CommitEntries.Clear();
+                foreach (var commit in RecentCommits)
+                {
+                    CommitEntries.Add(new AwGitCommitEntry(commit));
+                }
+
+                break;
+
+            case NotifyCollectionChangedAction.Add when e.NewItems is not null:
+                var insertAt = e.NewStartingIndex;
+                foreach (var item in e.NewItems)
+                {
+                    if (item is not GitCommit commit)
+                    {
+                        continue;
+                    }
+
+                    var entry = new AwGitCommitEntry(commit);
+                    if (insertAt >= 0 && insertAt <= CommitEntries.Count)
+                    {
+                        CommitEntries.Insert(insertAt, entry);
+                        insertAt++;
+                    }
+                    else
+                    {
+                        CommitEntries.Add(entry);
+                    }
+                }
+
+                break;
+
+            case NotifyCollectionChangedAction.Remove when e.OldItems is not null:
+                foreach (var item in e.OldItems)
+                {
+                    if (item is not GitCommit commit)
+                    {
+                        continue;
+                    }
+
+                    for (var i = 0; i < CommitEntries.Count; i++)
+                    {
+                        if (string.Equals(CommitEntries[i].Hash, commit.Hash, StringComparison.Ordinal))
+                        {
+                            CommitEntries.RemoveAt(i);
+                            break;
+                        }
+                    }
+                }
+
+                break;
+
+            case NotifyCollectionChangedAction.Replace when e.NewItems is not null && e.NewStartingIndex >= 0:
+                for (var i = 0; i < e.NewItems.Count; i++)
+                {
+                    var idx = e.NewStartingIndex + i;
+                    if (e.NewItems[i] is GitCommit commit && idx < CommitEntries.Count)
+                    {
+                        CommitEntries[idx] = new AwGitCommitEntry(commit);
+                    }
+                }
+
+                break;
+        }
     }
 
     private static int FindIndex(ObservableCollection<GitChange> list, string relativePath)
@@ -467,6 +695,8 @@ public sealed partial class AwSchedulesPanelState : ObservableObject
 
     public ObservableCollection<AwScheduleRow> Schedules { get; } = [];
 
+    public AwScheduleRow? LastSavedSchedule { get; private set; }
+
     public void BeginCreate()
     {
         EditingId = null;
@@ -532,6 +762,7 @@ public sealed partial class AwSchedulesPanelState : ObservableObject
             Schedules.Insert(0, row);
         }
 
+        LastSavedSchedule = row;
         IsEditing = false;
         EditingId = null;
         return true;
@@ -627,6 +858,18 @@ public sealed partial class AwExplorerPanelState : ObservableObject
     public partial bool IsSearching { get; set; }
 
     [ObservableProperty]
+    public partial string? SearchError { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsSearchTruncated { get; set; }
+
+    [ObservableProperty]
+    public partial bool CanUndoLastReplace { get; set; }
+
+    [ObservableProperty]
+    public partial string? LastReplaceSummary { get; set; }
+
+    [ObservableProperty]
     public partial bool IsLoadingFiles { get; set; }
 
     [ObservableProperty]
@@ -638,7 +881,14 @@ public sealed partial class AwExplorerPanelState : ObservableObject
     [ObservableProperty]
     public partial double AvailableTabBarWidth { get; set; } = 360.0;
 
+    [ObservableProperty]
+    public partial string SessionWorkspaceFilter { get; set; } = "all";
+
+    public ObservableCollection<string> AvailableSessionWorkspaces { get; } = [];
+
     public ObservableCollection<AwFileTreeNode> RootFiles { get; } = [];
+
+    public ObservableCollection<AwFileTreeNode> NameSearchResults { get; } = [];
 
     public ObservableCollection<AwGitRepositoryGroup> GitRepositories { get; } = [];
 
@@ -769,8 +1019,8 @@ public sealed partial class AwExplorerPanelState : ObservableObject
             return ([], []);
         }
 
-        // Built-in visible tabs: Files, [Git], Sessions, Collab, Schedules, [Tunnels]
-        var builtInCount = 4 + (HasGitRepositories ? 1 : 0) + (ShowTunnelsTab || Tunnels.Count > 0 ? 1 : 0);
+        // Built-in visible tabs: Files, [Git], Sessions, Collab, Schedules, RunConfigs, [Tunnels]
+        var builtInCount = 5 + (HasGitRepositories ? 1 : 0) + (ShowTunnelsTab || Tunnels.Count > 0 ? 1 : 0);
         var builtInCollapsedSum = builtInCount * 28.0;
         const double builtInMaxGain = 56.0;
         var collapsed = ordered.Select(static p => p.CollapsedWidth).ToArray();

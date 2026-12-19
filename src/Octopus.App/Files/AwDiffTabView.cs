@@ -1,4 +1,5 @@
 using System.ComponentModel;
+using System.Globalization;
 using AwA.Arc;
 using AwAUI.UI;
 using Octopus.App.Localization;
@@ -10,7 +11,8 @@ namespace Octopus.App.Files;
 
 /// <summary>
 /// Arc-styled diff tab built on <see cref="DiffEditor"/> supporting side-by-side / inline toggle,
-/// previous / next hunk navigation, block revert, Inline AI diff review bar, and PR review annotation drawer.
+/// word wrap toggle, previous / next hunk navigation, block revert, 3-way merge conflict resolution,
+/// Inline AI diff review bar, and PR review annotation drawer.
 /// </summary>
 public sealed class AwDiffTabView : Component
 {
@@ -22,6 +24,8 @@ public sealed class AwDiffTabView : Component
     public IReadOnlyList<Node>? PluginHeaderActions { get; set; }
 
     public Action<DiffEditor>? OnDiffEditorReady { get; set; }
+
+    public Action? OnSaveAndMarkResolved { get; set; }
 
     public Action? OnCopyPath { get; set; }
 
@@ -38,8 +42,28 @@ public sealed class AwDiffTabView : Component
 
     public bool RevertChange(int? modifiedLineNumber = null) => _diffEditor?.RevertChange(modifiedLineNumber) ?? false;
 
+    /// <summary>
+    /// Returns the active 1-based cursor line from the live diff editor, falling back to
+    /// <see cref="AwDiffTabState.ActiveCursorLine"/>.
+    /// </summary>
+    public int GetActiveCursorLine()
+    {
+        if (_diffEditor is { IsMounted: true } diffEditor)
+        {
+            var resolved = ResolveActiveCursorLineFromEditor(diffEditor);
+            if (resolved is { } line && line > 0)
+            {
+                State.ActiveCursorLine = line;
+                return line;
+            }
+        }
+
+        return Math.Max(1, State.ActiveCursorLine);
+    }
+
     protected override void OnMount()
     {
+        AwFileStyles.EnsureRegistered();
         SubscribeState(State);
     }
 
@@ -51,6 +75,7 @@ public sealed class AwDiffTabView : Component
 
     protected override Node Build()
     {
+        AwFileStyles.EnsureRegistered();
         SubscribeState(State);
 
         var trailing = new List<Node>
@@ -90,6 +115,19 @@ public sealed class AwDiffTabView : Component
                     ["aria-label"] = AppLangResources.Get(AppLangResourceKind.DiffHideUnchanged),
                 },
                 Children = new NodeList { new Icon { Document = ArcIcons.ChevronsDownUp, Size = "14px" } },
+            },
+            new ArcButton
+            {
+                Variant = State.WordWrap ? ButtonVariant.Secondary : ButtonVariant.Ghost,
+                Size = ControlSize.Small,
+                OnClick = _ => State.WordWrap = !State.WordWrap,
+                Rest = new AttributeDictionary
+                {
+                    ["data-slot"] = "diff-wrap-btn",
+                    ["aria-label"] = AppLangResources.Get(AppLangResourceKind.FileWrapLines),
+                    ["title"] = AppLangResources.Get(AppLangResourceKind.FileWrapLines),
+                },
+                Children = new NodeList { new Icon { Document = ArcIcons.Rows2, Size = "14px" } },
             },
             new ArcButton
             {
@@ -157,11 +195,17 @@ public sealed class AwDiffTabView : Component
             {
                 ["data-slot"] = "diff-tab-view",
                 ["data-diff-mode"] = State.RenderSideBySide ? "side-by-side" : "inline",
+                ["data-word-wrap"] = State.WordWrap ? "true" : "false",
             },
             Style = "display: flex; flex-direction: column; width: 100%; height: 100%; "
                 + "background-color: var(--arc-background); min-height: 0;",
             Children = { header },
         };
+
+        if (State.HasMergeConflicts || State.IsConflictMode)
+        {
+            root.Children.Add(BuildMergeConflictBar());
+        }
 
         if (State.ShowInlineAiReviewBar)
         {
@@ -217,10 +261,172 @@ public sealed class AwDiffTabView : Component
         State = o.State;
         PluginHeaderActions = o.PluginHeaderActions;
         OnDiffEditorReady = o.OnDiffEditorReady;
+        OnSaveAndMarkResolved = o.OnSaveAndMarkResolved;
         OnCopyPath = o.OnCopyPath;
         OnOpenExternal = o.OnOpenExternal;
         OnReveal = o.OnReveal;
         SubscribeState(State);
+    }
+
+    private Node BuildMergeConflictBar()
+    {
+        var remainingCount = State.MergeConflictHunks.Count;
+        var badgeText = remainingCount == 1
+            ? "1 conflict"
+            : string.Create(CultureInfo.InvariantCulture, $"{remainingCount} conflicts");
+        var statusText = remainingCount > 0
+            ? "3-way merge conflict resolution"
+            : "All conflict markers cleared. Click Save & Mark Resolved.";
+
+        var topRow = new Div
+        {
+            Class = "octo-merge-conflict-top",
+            Children =
+            {
+                new Div
+                {
+                    Style = "display: flex; flex-direction: row; align-items: center; gap: 8px; min-width: 0;",
+                    Children =
+                    {
+                        new Icon { Document = ArcIcons.TriangleAlert, Size = "14px" },
+                        new Badge
+                        {
+                            Variant = remainingCount > 0 ? BadgeVariant.Warning : BadgeVariant.Success,
+                            Rest = new AttributeDictionary { ["data-slot"] = "merge-conflict-count-badge" },
+                            Children = new NodeList { new Text(badgeText) },
+                        },
+                        new Span
+                        {
+                            Style = "font-size: var(--arc-type-xs); color: var(--arc-text-secondary);",
+                            Children = { new Text(statusText) },
+                        },
+                    },
+                },
+                new Div
+                {
+                    Style = "display: flex; flex-direction: row; align-items: center; gap: 6px; flex-wrap: wrap;",
+                    Children =
+                    {
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Secondary,
+                            Size = ControlSize.Small,
+                            Disabled = !State.HasMergeConflicts,
+                            OnClick = _ => State.AcceptAllOurs(),
+                            Rest = new AttributeDictionary { ["data-slot"] = "merge-accept-all-ours" },
+                            Children = new NodeList { new Text("Accept All Ours") },
+                        },
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Secondary,
+                            Size = ControlSize.Small,
+                            Disabled = !State.HasMergeConflicts,
+                            OnClick = _ => State.AcceptAllTheirs(),
+                            Rest = new AttributeDictionary { ["data-slot"] = "merge-accept-all-theirs" },
+                            Children = new NodeList { new Text("Accept All Theirs") },
+                        },
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Primary,
+                            Size = ControlSize.Small,
+                            Disabled = State.HasMergeConflicts,
+                            OnClick = ev => { _ = HandleSaveAndMarkResolvedAsync(); },
+                            Rest = new AttributeDictionary { ["data-slot"] = "merge-save-resolved" },
+                            Children = new NodeList { new Text("Save & Mark Resolved") },
+                        },
+                    },
+                },
+            },
+        };
+
+        var container = new Div
+        {
+            Attributes = { ["data-slot"] = "merge-conflict-bar" },
+            Class = "octo-merge-conflict-bar",
+            Children = { topRow },
+        };
+
+        if (State.HasMergeConflicts)
+        {
+            var hunkList = new Div
+            {
+                Attributes = { ["data-slot"] = "merge-conflict-hunk-list" },
+                Class = "octo-merge-hunk-list",
+            };
+
+            for (var i = 0; i < State.MergeConflictHunks.Count; i++)
+            {
+                var hunkIndex = i;
+                var hunk = State.MergeConflictHunks[i];
+                var title = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"Conflict #{hunkIndex + 1} (L{hunk.StartLine}-{hunk.EndLine})");
+                var preview = $"{hunk.OursLabel}: {PreviewFirstLine(hunk.OursLines)}  |  {hunk.TheirsLabel}: {PreviewFirstLine(hunk.TheirsLines)}";
+
+                hunkList.Children.Add(new Div
+                {
+                    Key = string.Create(CultureInfo.InvariantCulture, $"conflict-hunk-{hunk.StartLine}-{hunk.EndLine}"),
+                    Attributes = { ["data-slot"] = "merge-conflict-hunk" },
+                    Class = "octo-merge-hunk-card",
+                    Children =
+                    {
+                        new Div
+                        {
+                            Style = "display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1;",
+                            Children =
+                            {
+                                new Span
+                                {
+                                    Style = "font-size: var(--arc-type-xs); font-weight: 600; color: var(--arc-foreground);",
+                                    Children = { new Text(title) },
+                                },
+                                new Span
+                                {
+                                    Style = "font-size: var(--arc-type-xs); color: var(--arc-text-secondary); "
+                                        + "overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
+                                    Children = { new Text(preview) },
+                                },
+                            },
+                        },
+                        new Div
+                        {
+                            Style = "display: flex; flex-direction: row; align-items: center; gap: 4px; flex-shrink: 0;",
+                            Children =
+                            {
+                                new ArcButton
+                                {
+                                    Variant = ButtonVariant.Secondary,
+                                    Size = ControlSize.Small,
+                                    OnClick = _ => State.ResolveConflictHunk(hunkIndex, AwMergeConflictResolution.Ours),
+                                    Rest = new AttributeDictionary { ["data-slot"] = "merge-hunk-ours" },
+                                    Children = new NodeList { new Text("Accept Ours") },
+                                },
+                                new ArcButton
+                                {
+                                    Variant = ButtonVariant.Secondary,
+                                    Size = ControlSize.Small,
+                                    OnClick = _ => State.ResolveConflictHunk(hunkIndex, AwMergeConflictResolution.Theirs),
+                                    Rest = new AttributeDictionary { ["data-slot"] = "merge-hunk-theirs" },
+                                    Children = new NodeList { new Text("Accept Theirs") },
+                                },
+                                new ArcButton
+                                {
+                                    Variant = ButtonVariant.Ghost,
+                                    Size = ControlSize.Small,
+                                    OnClick = _ => State.ResolveConflictHunk(hunkIndex, AwMergeConflictResolution.Both),
+                                    Rest = new AttributeDictionary { ["data-slot"] = "merge-hunk-both" },
+                                    Children = new NodeList { new Text("Accept Both") },
+                                },
+                            },
+                        },
+                    },
+                });
+            }
+
+            container.Children.Add(hunkList);
+        }
+
+        return container;
     }
 
     private Node BuildInlineAiReviewBar()
@@ -363,12 +569,33 @@ public sealed class AwDiffTabView : Component
                 + "border-top: 1px solid var(--arc-border-subtle);",
             Children =
             {
-                new ArcInput
+                new Div
                 {
-                    Size = ControlSize.Small,
-                    Value = State.NewCommentLineText,
-                    Placeholder = "Line (optional)",
-                    ValueChanged = v => State.NewCommentLineText = v,
+                    Style = "display: flex; flex-direction: row; align-items: center; gap: 6px;",
+                    Children =
+                    {
+                        new ArcInput
+                        {
+                            Size = ControlSize.Small,
+                            Class = "flex-1",
+                            Value = State.NewCommentLineText,
+                            Placeholder = "Line (optional)",
+                            ValueChanged = v => State.NewCommentLineText = v,
+                            Rest = new AttributeDictionary { ["data-slot"] = "pr-review-line-input" },
+                        },
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Ghost,
+                            Size = ControlSize.Small,
+                            OnClick = _ => UseActiveCursorLine(),
+                            Rest = new AttributeDictionary
+                            {
+                                ["data-slot"] = "pr-review-use-cursor-line",
+                                ["title"] = "Use active cursor line",
+                            },
+                            Children = new NodeList { new Text("Use cursor line") },
+                        },
+                    },
                 },
                 new Textarea
                 {
@@ -401,21 +628,27 @@ public sealed class AwDiffTabView : Component
                         {
                             Variant = ButtonVariant.Primary,
                             Size = ControlSize.Small,
-                            OnClick = _ => State.SubmitPrReview(AwPrReviewVerdict.Approve),
+                            Disabled = State.IsSubmittingPrReview,
+                            OnClick = ev => { _ = State.SubmitPrReviewAsync(AwPrReviewVerdict.Approve); },
+                            Rest = new AttributeDictionary { ["data-slot"] = "pr-submit-approve" },
                             Children = new NodeList { new Text("Approve") },
                         },
                         new ArcButton
                         {
                             Variant = ButtonVariant.Secondary,
                             Size = ControlSize.Small,
-                            OnClick = _ => State.SubmitPrReview(AwPrReviewVerdict.RequestChanges),
+                            Disabled = State.IsSubmittingPrReview,
+                            OnClick = ev => { _ = State.SubmitPrReviewAsync(AwPrReviewVerdict.RequestChanges); },
+                            Rest = new AttributeDictionary { ["data-slot"] = "pr-submit-request-changes" },
                             Children = new NodeList { new Text("Request Changes") },
                         },
                         new ArcButton
                         {
                             Variant = ButtonVariant.Ghost,
                             Size = ControlSize.Small,
-                            OnClick = _ => State.SubmitPrReview(AwPrReviewVerdict.Comment),
+                            Disabled = State.IsSubmittingPrReview,
+                            OnClick = ev => { _ = State.SubmitPrReviewAsync(AwPrReviewVerdict.Comment); },
+                            Rest = new AttributeDictionary { ["data-slot"] = "pr-submit-comment" },
                             Children = new NodeList { new Text("Comment") },
                         },
                     },
@@ -463,14 +696,76 @@ public sealed class AwDiffTabView : Component
         };
     }
 
+    private async Task HandleSaveAndMarkResolvedAsync()
+    {
+        var succeeded = await State.SaveAndMarkResolvedAsync();
+        if (succeeded)
+        {
+            OnSaveAndMarkResolved?.Invoke();
+        }
+    }
+
     private void HandleDiffReady(DiffEditor editor)
     {
         _diffEditor = editor;
         OnDiffEditorReady?.Invoke(editor);
     }
 
+    private void UseActiveCursorLine()
+    {
+        var line = GetActiveCursorLine();
+        State.NewCommentLineText = line.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static int? ResolveActiveCursorLineFromEditor(DiffEditor diffEditor)
+    {
+        var roots = diffEditor.GetRootElements();
+        if (roots.Count == 0)
+        {
+            return null;
+        }
+
+        var stack = new Stack<Element>();
+        for (var i = roots.Count - 1; i >= 0; i--)
+        {
+            stack.Push(roots[i]);
+        }
+
+        var seen = new HashSet<CodeEditor>();
+        CodeEditor? fallbackEditor = null;
+        CodeEditor? focusedEditor = null;
+
+        while (stack.Count > 0)
+        {
+            var element = stack.Pop();
+            if (element.Owner is CodeEditor codeEditor && seen.Add(codeEditor))
+            {
+                fallbackEditor = codeEditor;
+                if (codeEditor.HasTextFocus)
+                {
+                    focusedEditor = codeEditor;
+                }
+            }
+
+            var children = element.Children;
+            for (var i = children.Count - 1; i >= 0; i--)
+            {
+                stack.Push(children[i]);
+            }
+        }
+
+        var target = focusedEditor ?? fallbackEditor;
+        return target?.GetPosition()?.LineNumber;
+    }
+
     private void HandleStatePropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (Root?.Host?.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(Invalidate);
+            return;
+        }
+
         Invalidate();
     }
 
@@ -495,5 +790,21 @@ public sealed class AwDiffTabView : Component
 
         _subscribedState.PropertyChanged -= HandleStatePropertyChanged;
         _subscribedState = null;
+    }
+
+    private static string PreviewFirstLine(IReadOnlyList<string> lines)
+    {
+        if (lines.Count == 0)
+        {
+            return "(empty)";
+        }
+
+        var first = lines[0].Trim();
+        if (first.Length == 0)
+        {
+            return "(blank)";
+        }
+
+        return first.Length > 48 ? first[..48] + "…" : first;
     }
 }

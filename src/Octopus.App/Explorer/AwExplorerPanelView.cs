@@ -9,6 +9,7 @@ using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.RunConfigs;
 using Octopus.Git;
+using ArcButton = AwA.Arc.Button;
 using Component = AwAUI.UI.Component;
 
 namespace Octopus.App.Explorer;
@@ -58,6 +59,24 @@ public sealed class AwExplorerPanelView : Component
 
     public Action<AwFileDragPayload>? OnDragFileToSession { get; set; }
 
+    public Func<string, AwExplorerFileDecoration?>? ResolveFileDecoration { get; set; }
+
+    public Func<IReadOnlyList<string>, string, Task>? OnUploadDroppedFiles { get; set; }
+
+    public Func<AwFileTreeNode, Task>? OnExpandDirectory { get; set; }
+
+    public Action<string>? OnCreateFileRequested { get; set; }
+
+    public Action<string>? OnCreateFolderRequested { get; set; }
+
+    public Action<AwFileTreeNode>? OnRenameNodeRequested { get; set; }
+
+    public Action<AwFileTreeNode>? OnDeleteNodeRequested { get; set; }
+
+    public Action<AwFileTreeNode>? OnOpenExternalRequested { get; set; }
+
+    public Action<AwFileTreeNode>? OnShowGitDiffRequested { get; set; }
+
     public Action? OnRefreshFiles { get; set; }
 
     public Action? OnUploadFiles { get; set; }
@@ -66,7 +85,11 @@ public sealed class AwExplorerPanelView : Component
 
     public Action? OnRevealProject { get; set; }
 
+    public Action? OnFetchBackWorkspace { get; set; }
+
     public Action<AwGitRepositoryGroup, GitChange>? OnOpenGitDiff { get; set; }
+
+    public Action<AwGitRepositoryGroup, GitChange>? OnOpenGitSourceFile { get; set; }
 
     public Action<AwGitRepositoryGroup, GitChange>? OnStageGitChange { get; set; }
 
@@ -78,7 +101,13 @@ public sealed class AwExplorerPanelView : Component
 
     public Action<AwGitRepositoryGroup, GitChange>? OnDiscardGitChange { get; set; }
 
+    public Action<AwGitRepositoryGroup, bool>? OnDiscardGitGroup { get; set; }
+
     public Action<AwGitRepositoryGroup, string>? OnCommitGitRepository { get; set; }
+
+    public Action<AwGitRepositoryGroup, bool>? OnToggleGitAmend { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnFetchGitRepository { get; set; }
 
     public Action<AwGitRepositoryGroup>? OnPullGitRepository { get; set; }
 
@@ -88,15 +117,67 @@ public sealed class AwExplorerPanelView : Component
 
     public Action<AwGitRepositoryGroup>? OnSwitchGitBranch { get; set; }
 
+    public Action<AwGitRepositoryGroup>? OnCreateGitBranch { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnDeleteGitBranch { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnMergeGitBranch { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnRebaseGitOnto { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnStashGitRepository { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnStashPopGitRepository { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnCreateGitPullRequest { get; set; }
+
+    public Action<AwGitRepositoryGroup, AwGitPullRequestSummary>? OnOpenGitPullRequest { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnToggleGitBranchGraph { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnContinueGitOperation { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnAbortGitOperation { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnSkipGitOperation { get; set; }
+
+    public Action<AwGitRepositoryGroup, GitChange>? OnResolveGitConflictUseOurs { get; set; }
+
+    public Action<AwGitRepositoryGroup, GitChange>? OnResolveGitConflictUseTheirs { get; set; }
+
+    public Action<AwGitRepositoryGroup, GitChange>? OnOpenGitThreeWayMerge { get; set; }
+
+    public Action<AwGitRepositoryGroup, AwGitCommitEntry>? OnToggleCommitFiles { get; set; }
+
+    public Action<AwGitRepositoryGroup, AwGitCommitEntry, AwGitChangeEntry>? OnOpenCommitFileDiff { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnLoadMoreCommits { get; set; }
+
     public Action<AwSearchResultMatch>? OnOpenSearchMatch { get; set; }
 
     public Action<string>? OnSearchSubmitted { get; set; }
 
     public Action<string>? OnContentReplaceAll { get; set; }
 
+    public Action<string>? OnReplaceAllRequested { get; set; }
+
+    public Action<string>? OnReplaceInFileRequested { get; set; }
+
+    public Action? OnUndoReplaceRequested { get; set; }
+
     public Action<AwTunnelRow>? OnToggleTunnel { get; set; }
 
     public Action<string>? OnOpenTunnelPreview { get; set; }
+
+    public Action? OnAddTunnel { get; set; }
+
+    public Action<AwTunnelRow>? OnEditTunnel { get; set; }
+
+    public Action<AwTunnelRow>? OnDeleteTunnel { get; set; }
+
+    public Action? OnStartAllTunnels { get; set; }
+
+    public Action? OnStopAllTunnels { get; set; }
 
     public Action? OnRefreshSessions { get; set; }
 
@@ -104,9 +185,27 @@ public sealed class AwExplorerPanelView : Component
 
     public Action? OnOpenCollabFanOut { get; set; }
 
+    public Action? OnOpenCollabConvergence { get; set; }
+
     public Action? OnRefreshCollab { get; set; }
 
+    public Action<AwCollabApprovalRow, bool>? OnCollabApprovalDecision { get; set; }
+
+    public Action<AwCollabTaskRow>? OnFocusCollabTask { get; set; }
+
+    public Action<AwCollabTaskRow>? OnCancelCollabTask { get; set; }
+
     public Action? OnRefreshSchedules { get; set; }
+
+    public Action<AwScheduleRow>? OnRunScheduleNow { get; set; }
+
+    public Action<AwScheduleRow>? OnDeleteSchedule { get; set; }
+
+    public Action<AwScheduleRow>? OnToggleScheduleEnabled { get; set; }
+
+    public Action<AwScheduleRow>? OnSaveSchedule { get; set; }
+
+    public Action<AwScheduleRunRow>? OnOpenScheduleRunSession { get; set; }
 
     public Node? TopBarTrailing { get; set; }
 
@@ -212,31 +311,80 @@ public sealed class AwExplorerPanelView : Component
         OnCopyRelativePath = o.OnCopyRelativePath;
         OnRevealFile = o.OnRevealFile;
         OnDragFileToSession = o.OnDragFileToSession;
+        ResolveFileDecoration = o.ResolveFileDecoration;
+        OnUploadDroppedFiles = o.OnUploadDroppedFiles;
+        OnExpandDirectory = o.OnExpandDirectory;
+        OnCreateFileRequested = o.OnCreateFileRequested;
+        OnCreateFolderRequested = o.OnCreateFolderRequested;
+        OnRenameNodeRequested = o.OnRenameNodeRequested;
+        OnDeleteNodeRequested = o.OnDeleteNodeRequested;
+        OnOpenExternalRequested = o.OnOpenExternalRequested;
+        OnShowGitDiffRequested = o.OnShowGitDiffRequested;
         OnRefreshFiles = o.OnRefreshFiles;
         OnUploadFiles = o.OnUploadFiles;
         OnLocateActiveFile = o.OnLocateActiveFile;
         OnRevealProject = o.OnRevealProject;
+        OnFetchBackWorkspace = o.OnFetchBackWorkspace;
         OnOpenGitDiff = o.OnOpenGitDiff;
+        OnOpenGitSourceFile = o.OnOpenGitSourceFile;
         OnStageGitChange = o.OnStageGitChange;
         OnUnstageGitChange = o.OnUnstageGitChange;
         OnStageAllGitChanges = o.OnStageAllGitChanges;
         OnUnstageAllGitChanges = o.OnUnstageAllGitChanges;
         OnDiscardGitChange = o.OnDiscardGitChange;
+        OnDiscardGitGroup = o.OnDiscardGitGroup;
         OnCommitGitRepository = o.OnCommitGitRepository;
+        OnToggleGitAmend = o.OnToggleGitAmend;
+        OnFetchGitRepository = o.OnFetchGitRepository;
         OnPullGitRepository = o.OnPullGitRepository;
         OnPushGitRepository = o.OnPushGitRepository;
         OnRefreshGitRepository = o.OnRefreshGitRepository;
         OnSwitchGitBranch = o.OnSwitchGitBranch;
+        OnCreateGitBranch = o.OnCreateGitBranch;
+        OnDeleteGitBranch = o.OnDeleteGitBranch;
+        OnMergeGitBranch = o.OnMergeGitBranch;
+        OnRebaseGitOnto = o.OnRebaseGitOnto;
+        OnStashGitRepository = o.OnStashGitRepository;
+        OnStashPopGitRepository = o.OnStashPopGitRepository;
+        OnCreateGitPullRequest = o.OnCreateGitPullRequest;
+        OnOpenGitPullRequest = o.OnOpenGitPullRequest;
+        OnToggleGitBranchGraph = o.OnToggleGitBranchGraph;
+        OnContinueGitOperation = o.OnContinueGitOperation;
+        OnAbortGitOperation = o.OnAbortGitOperation;
+        OnSkipGitOperation = o.OnSkipGitOperation;
+        OnResolveGitConflictUseOurs = o.OnResolveGitConflictUseOurs;
+        OnResolveGitConflictUseTheirs = o.OnResolveGitConflictUseTheirs;
+        OnOpenGitThreeWayMerge = o.OnOpenGitThreeWayMerge;
+        OnToggleCommitFiles = o.OnToggleCommitFiles;
+        OnOpenCommitFileDiff = o.OnOpenCommitFileDiff;
+        OnLoadMoreCommits = o.OnLoadMoreCommits;
         OnOpenSearchMatch = o.OnOpenSearchMatch;
         OnSearchSubmitted = o.OnSearchSubmitted;
         OnContentReplaceAll = o.OnContentReplaceAll;
+        OnReplaceAllRequested = o.OnReplaceAllRequested;
+        OnReplaceInFileRequested = o.OnReplaceInFileRequested;
+        OnUndoReplaceRequested = o.OnUndoReplaceRequested;
         OnToggleTunnel = o.OnToggleTunnel;
         OnOpenTunnelPreview = o.OnOpenTunnelPreview;
+        OnAddTunnel = o.OnAddTunnel;
+        OnEditTunnel = o.OnEditTunnel;
+        OnDeleteTunnel = o.OnDeleteTunnel;
+        OnStartAllTunnels = o.OnStartAllTunnels;
+        OnStopAllTunnels = o.OnStopAllTunnels;
         OnRefreshSessions = o.OnRefreshSessions;
         OnContinueSession = o.OnContinueSession;
         OnOpenCollabFanOut = o.OnOpenCollabFanOut;
+        OnOpenCollabConvergence = o.OnOpenCollabConvergence;
         OnRefreshCollab = o.OnRefreshCollab;
+        OnCollabApprovalDecision = o.OnCollabApprovalDecision;
+        OnFocusCollabTask = o.OnFocusCollabTask;
+        OnCancelCollabTask = o.OnCancelCollabTask;
         OnRefreshSchedules = o.OnRefreshSchedules;
+        OnRunScheduleNow = o.OnRunScheduleNow;
+        OnDeleteSchedule = o.OnDeleteSchedule;
+        OnToggleScheduleEnabled = o.OnToggleScheduleEnabled;
+        OnSaveSchedule = o.OnSaveSchedule;
+        OnOpenScheduleRunSession = o.OnOpenScheduleRunSession;
         TopBarTrailing = o.TopBarTrailing;
         TopBarChromeKey = o.TopBarChromeKey;
         OnTopBarDragStart = o.OnTopBarDragStart;
@@ -409,6 +557,15 @@ public sealed class AwExplorerPanelView : Component
             Slot: "explorer-tab-schedules",
             OnClick: () => State.SelectBuiltInTab(AwExplorerTabKind.Schedules)));
 
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        items.Add(new AwExplorerTabItem(
+            Key: "runconfigs",
+            Label: isZh ? "运行" : "Run",
+            Tooltip: isZh ? "运行配置" : "Run Configurations",
+            Icon: ArcIcons.Play,
+            Slot: "explorer-tab-runconfigs",
+            OnClick: () => State.SelectBuiltInTab(AwExplorerTabKind.RunConfigs)));
+
         if (State.ShowTunnelsTab || State.Tunnels.Count > 0)
         {
             items.Add(new AwExplorerTabItem(
@@ -474,6 +631,12 @@ public sealed class AwExplorerPanelView : Component
 
         idx++;
         if (string.Equals(activeTabKey, "schedules", StringComparison.Ordinal))
+        {
+            return idx;
+        }
+
+        idx++;
+        if (string.Equals(activeTabKey, "runconfigs", StringComparison.Ordinal))
         {
             return idx;
         }
@@ -562,41 +725,82 @@ public sealed class AwExplorerPanelView : Component
                 : "octopus-ws-banner";
 
         var bannerChildren = new NodeList();
+        var showFetchBack = State.IsWorktreeWorkspace || (State.IsRemoteWorkspace && OnFetchBackWorkspace is not null);
+        var fetchBackRendered = false;
+
         if (State.IsRemoteWorkspace && !string.IsNullOrWhiteSpace(State.RemoteHostLabel))
         {
-            bannerChildren.Add(new Div
+            var hostRowChildren = new NodeList
             {
-                Style = "display: flex; flex-direction: row; align-items: center; gap: 5px;",
-                Children =
+                new Div
                 {
-                    new Icon
+                    Style = "display: flex; flex-direction: row; align-items: center; gap: 5px; flex: 1; min-width: 0;",
+                    Children =
                     {
-                        Document = State.IsCloudWorkspace ? ArcIcons.Cloud : ArcIcons.Server,
-                        Size = "12px",
-                    },
-                    new Span
-                    {
-                        Style = "font-size: var(--arc-type-xs, 11px); font-weight: 700; color: var(--arc-accent-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
-                        Children = { new Text(State.RemoteHostLabel!) },
+                        new Icon
+                        {
+                            Document = State.IsCloudWorkspace ? ArcIcons.Cloud : ArcIcons.Server,
+                            Size = "12px",
+                        },
+                        new Span
+                        {
+                            Style = "font-size: var(--arc-type-xs, 11px); font-weight: 700; color: var(--arc-accent-strong); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
+                            Children = { new Text(State.RemoteHostLabel!) },
+                        },
                     },
                 },
+            };
+
+            if (showFetchBack)
+            {
+                hostRowChildren.Add(BuildFetchBackButton());
+                fetchBackRendered = true;
+            }
+
+            bannerChildren.Add(new Div
+            {
+                Style = "display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px;",
+                Children = hostRowChildren,
             });
         }
 
         if (!string.IsNullOrWhiteSpace(State.WorkspaceBranchBanner))
         {
-            bannerChildren.Add(new Div
+            var branchRowChildren = new NodeList
             {
-                Style = "display: flex; flex-direction: row; align-items: center; gap: 5px;",
-                Children =
+                new Div
                 {
-                    new Icon { Document = ArcIcons.GitBranch, Size = "12px" },
-                    new Span
+                    Style = "display: flex; flex-direction: row; align-items: center; gap: 5px; flex: 1; min-width: 0;",
+                    Children =
                     {
-                        Style = "font-size: var(--arc-type-xs, 11px); font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
-                        Children = { new Text(State.WorkspaceBranchBanner!) },
+                        new Icon { Document = ArcIcons.GitBranch, Size = "12px" },
+                        new Span
+                        {
+                            Style = "font-size: var(--arc-type-xs, 11px); font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
+                            Children = { new Text(State.WorkspaceBranchBanner!) },
+                        },
                     },
                 },
+            };
+
+            if (showFetchBack && !fetchBackRendered)
+            {
+                branchRowChildren.Add(BuildFetchBackButton());
+                fetchBackRendered = true;
+            }
+
+            bannerChildren.Add(new Div
+            {
+                Style = "display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px;",
+                Children = branchRowChildren,
+            });
+        }
+        else if (showFetchBack && !fetchBackRendered)
+        {
+            bannerChildren.Add(new Div
+            {
+                Style = "display: flex; flex-direction: row; align-items: center; justify-content: flex-end;",
+                Children = { BuildFetchBackButton() },
             });
         }
 
@@ -621,13 +825,37 @@ public sealed class AwExplorerPanelView : Component
         };
     }
 
+    private Node BuildFetchBackButton()
+    {
+        var label = AppLangResources.Get(AppLangResourceKind.ExplorerFetchBackShort);
+        return new ArcButton
+        {
+            Variant = ButtonVariant.Secondary,
+            Size = ControlSize.Small,
+            OnClick = _ => OnFetchBackWorkspace?.Invoke(),
+            Rest = new AttributeDictionary
+            {
+                ["data-slot"] = "explorer-fetch-back-btn",
+                ["title"] = label,
+            },
+            Children = new NodeList
+            {
+                new Icon { Document = ArcIcons.Download, Size = "11px" },
+                new Span { Style = "margin-left: 3px; font-size: 10.5px;", Children = { new Text(label) } },
+            },
+        };
+    }
+
     private Node BuildActiveContent()
     {
+        var effectiveReplaceAll = OnReplaceAllRequested ?? OnContentReplaceAll;
+
         return State.ActiveTab switch
         {
             AwExplorerTabKind.Files => new AwFileTreeView
             {
                 RootNodes = State.RootFiles,
+                NameSearchResults = State.NameSearchResults,
                 ProjectName = State.ResolvedProjectName,
                 ProjectPath = State.ProjectPath,
                 IsGitRepository = State.HasGitRepositories,
@@ -648,6 +876,10 @@ public sealed class AwExplorerPanelView : Component
                 ShowContentFilters = State.ShowSearchFilters,
                 ShowContentReplace = State.ShowSearchReplace,
                 ContentResults = State.SearchResults,
+                ContentSearchError = State.SearchError,
+                IsContentSearchTruncated = State.IsSearchTruncated,
+                CanUndoLastReplace = State.CanUndoLastReplace,
+                LastReplaceSummary = State.LastReplaceSummary,
                 SelectedPath = State.SelectedFilePath,
                 OnSearchModeChanged = mode => State.SearchMode = mode,
                 OnToggleGitStatus = show => State.ShowGitStatus = show,
@@ -666,8 +898,17 @@ public sealed class AwExplorerPanelView : Component
                 OnContentWholeWordChanged = v => State.SearchWholeWord = v,
                 OnContentUseRegexChanged = v => State.SearchUseRegex = v,
                 OnContentSearchSubmitted = OnSearchSubmitted,
-                OnContentReplaceAllRequested = OnContentReplaceAll,
+                OnContentReplaceAllRequested = effectiveReplaceAll,
+                OnContentReplaceInFileRequested = OnReplaceInFileRequested,
+                OnContentUndoReplaceRequested = OnUndoReplaceRequested,
                 OnContentMatchClicked = OnOpenSearchMatch,
+                OnExpandDirectory = OnExpandDirectory,
+                OnCreateFileRequested = OnCreateFileRequested,
+                OnCreateFolderRequested = OnCreateFolderRequested,
+                OnRenameNodeRequested = OnRenameNodeRequested,
+                OnDeleteNodeRequested = OnDeleteNodeRequested,
+                OnOpenExternalRequested = OnOpenExternalRequested,
+                OnShowGitDiffRequested = OnShowGitDiffRequested,
                 OnNodeSelected = n => State.SelectedFilePath = n.FullPath,
                 OnOpenFile = OnOpenFile,
                 OnPreviewHtml = OnPreviewHtml,
@@ -675,6 +916,8 @@ public sealed class AwExplorerPanelView : Component
                 OnCopyRelativePath = OnCopyRelativePath,
                 OnRevealInFileManager = OnRevealFile,
                 OnDragToSession = OnDragFileToSession,
+                ResolveFileDecoration = ResolveFileDecoration,
+                OnUploadDroppedFiles = OnUploadDroppedFiles,
                 OnRefresh = OnRefreshFiles,
                 OnCollapseAll = () =>
                 {
@@ -687,20 +930,45 @@ public sealed class AwExplorerPanelView : Component
                 Repositories = State.GitRepositories,
                 IsLoading = State.IsLoadingGit,
                 OnOpenDiff = OnOpenGitDiff,
+                OnOpenSourceFile = OnOpenGitSourceFile,
                 OnStageChange = OnStageGitChange,
                 OnUnstageChange = OnUnstageGitChange,
                 OnStageAll = OnStageAllGitChanges,
                 OnUnstageAll = OnUnstageAllGitChanges,
                 OnDiscardChange = OnDiscardGitChange,
+                OnDiscardGroup = OnDiscardGitGroup,
                 OnCommitRequested = OnCommitGitRepository,
+                OnToggleAmend = OnToggleGitAmend,
+                OnFetchRepository = OnFetchGitRepository,
                 OnPullRepository = OnPullGitRepository,
                 OnPushRepository = OnPushGitRepository,
                 OnRefreshRepository = OnRefreshGitRepository,
                 OnSwitchBranch = OnSwitchGitBranch,
+                OnCreateBranch = OnCreateGitBranch,
+                OnDeleteBranch = OnDeleteGitBranch,
+                OnMergeBranch = OnMergeGitBranch,
+                OnRebaseOnto = OnRebaseGitOnto,
+                OnStash = OnStashGitRepository,
+                OnStashPop = OnStashPopGitRepository,
+                OnCreatePullRequest = OnCreateGitPullRequest,
+                OnOpenPullRequest = OnOpenGitPullRequest,
+                OnToggleBranchGraph = OnToggleGitBranchGraph,
+                OnContinueOperation = OnContinueGitOperation,
+                OnAbortOperation = OnAbortGitOperation,
+                OnSkipOperation = OnSkipGitOperation,
+                OnResolveConflictUseOurs = OnResolveGitConflictUseOurs,
+                OnResolveConflictUseTheirs = OnResolveGitConflictUseTheirs,
+                OnOpenThreeWayMerge = OnOpenGitThreeWayMerge,
+                OnToggleCommitFiles = OnToggleCommitFiles,
+                OnOpenCommitFileDiff = OnOpenCommitFileDiff,
+                OnLoadMoreCommits = OnLoadMoreCommits,
             },
             AwExplorerTabKind.Sessions => new AwSessionsPanelView
             {
                 State = State.Sessions,
+                WorkspaceFilter = State.SessionWorkspaceFilter,
+                AvailableWorkspaces = State.AvailableSessionWorkspaces,
+                OnWorkspaceFilterChanged = ws => State.SessionWorkspaceFilter = ws,
                 OnRefresh = OnRefreshSessions,
                 OnContinueSession = OnContinueSession,
             },
@@ -708,12 +976,21 @@ public sealed class AwExplorerPanelView : Component
             {
                 State = State.Collab,
                 OnOpenFanOut = OnOpenCollabFanOut,
+                OnOpenConvergence = OnOpenCollabConvergence,
                 OnRefresh = OnRefreshCollab,
+                OnApprovalDecision = OnCollabApprovalDecision,
+                OnFocusTask = OnFocusCollabTask,
+                OnCancelTask = OnCancelCollabTask,
             },
             AwExplorerTabKind.Schedules => new AwSchedulesPanelView
             {
                 State = State.Schedules,
                 OnRefresh = OnRefreshSchedules,
+                OnRunNow = OnRunScheduleNow,
+                OnDelete = OnDeleteSchedule,
+                OnToggleEnabled = OnToggleScheduleEnabled,
+                OnSaveSchedule = OnSaveSchedule,
+                OnOpenRunSession = OnOpenScheduleRunSession,
             },
             AwExplorerTabKind.Search => new AwSearchPanelView
             {
@@ -727,6 +1004,10 @@ public sealed class AwExplorerPanelView : Component
                 WholeWord = State.SearchWholeWord,
                 UseRegex = State.SearchUseRegex,
                 IsSearching = State.IsSearching,
+                SearchError = State.SearchError,
+                IsSearchTruncated = State.IsSearchTruncated,
+                CanUndoLastReplace = State.CanUndoLastReplace,
+                LastReplaceSummary = State.LastReplaceSummary,
                 Results = State.SearchResults,
                 OnQueryChanged = v => State.SearchQuery = v,
                 OnIncludeGlobChanged = v => State.SearchIncludeGlob = v,
@@ -738,6 +1019,9 @@ public sealed class AwExplorerPanelView : Component
                 OnWholeWordChanged = v => State.SearchWholeWord = v,
                 OnUseRegexChanged = v => State.SearchUseRegex = v,
                 OnSearchSubmitted = OnSearchSubmitted,
+                OnReplaceAllRequested = effectiveReplaceAll,
+                OnReplaceInFileRequested = OnReplaceInFileRequested,
+                OnUndoReplaceRequested = OnUndoReplaceRequested,
                 OnMatchClicked = OnOpenSearchMatch,
             },
             AwExplorerTabKind.Tunnels => new AwTunnelsPanelView
@@ -745,6 +1029,11 @@ public sealed class AwExplorerPanelView : Component
                 Tunnels = State.Tunnels,
                 OnToggleTunnel = OnToggleTunnel,
                 OnOpenPreviewUrl = OnOpenTunnelPreview,
+                OnAddTunnel = OnAddTunnel,
+                OnEditTunnel = OnEditTunnel,
+                OnDeleteTunnel = OnDeleteTunnel,
+                OnStartAllTunnels = OnStartAllTunnels,
+                OnStopAllTunnels = OnStopAllTunnels,
             },
             AwExplorerTabKind.RunConfigs => new AwRunConfigsView
             {
@@ -824,6 +1113,8 @@ public sealed class AwExplorerPanelView : Component
             repo.PropertyChanged -= HandleStateChanged;
             repo.StagedChanges.CollectionChanged -= HandleCollectionChanged;
             repo.UnstagedChanges.CollectionChanged -= HandleCollectionChanged;
+            repo.CommitEntries.CollectionChanged -= HandleCollectionChanged;
+            repo.BranchGraphCommits.CollectionChanged -= HandleCollectionChanged;
         }
 
         _subscribedRepos.Clear();
@@ -837,6 +1128,8 @@ public sealed class AwExplorerPanelView : Component
             repo.PropertyChanged += HandleStateChanged;
             repo.StagedChanges.CollectionChanged += HandleCollectionChanged;
             repo.UnstagedChanges.CollectionChanged += HandleCollectionChanged;
+            repo.CommitEntries.CollectionChanged += HandleCollectionChanged;
+            repo.BranchGraphCommits.CollectionChanged += HandleCollectionChanged;
             _subscribedRepos.Add(repo);
         }
     }
@@ -852,12 +1145,14 @@ public sealed class AwExplorerPanelView : Component
         _subscribedState = target;
         _subscribedState.PropertyChanged += HandleStateChanged;
         _subscribedState.RootFiles.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.NameSearchResults.CollectionChanged += HandleCollectionChanged;
         _subscribedState.GitRepositories.CollectionChanged += HandleGitRepositoriesChanged;
         _subscribedState.SearchResults.CollectionChanged += HandleCollectionChanged;
         _subscribedState.Tunnels.CollectionChanged += HandleCollectionChanged;
         _subscribedState.PluginPanels.CollectionChanged += HandleCollectionChanged;
         _subscribedState.Sessions.PropertyChanged += HandleStateChanged;
         _subscribedState.Sessions.Agents.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.AvailableSessionWorkspaces.CollectionChanged += HandleCollectionChanged;
         _subscribedState.Collab.PropertyChanged += HandleStateChanged;
         _subscribedState.Collab.PendingApprovals.CollectionChanged += HandleCollectionChanged;
         _subscribedState.Collab.Batches.CollectionChanged += HandleCollectionChanged;
@@ -876,12 +1171,14 @@ public sealed class AwExplorerPanelView : Component
 
         _subscribedState.PropertyChanged -= HandleStateChanged;
         _subscribedState.RootFiles.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.NameSearchResults.CollectionChanged -= HandleCollectionChanged;
         _subscribedState.GitRepositories.CollectionChanged -= HandleGitRepositoriesChanged;
         _subscribedState.SearchResults.CollectionChanged -= HandleCollectionChanged;
         _subscribedState.Tunnels.CollectionChanged -= HandleCollectionChanged;
         _subscribedState.PluginPanels.CollectionChanged -= HandleCollectionChanged;
         _subscribedState.Sessions.PropertyChanged -= HandleStateChanged;
         _subscribedState.Sessions.Agents.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.AvailableSessionWorkspaces.CollectionChanged -= HandleCollectionChanged;
         _subscribedState.Collab.PropertyChanged -= HandleStateChanged;
         _subscribedState.Collab.PendingApprovals.CollectionChanged -= HandleCollectionChanged;
         _subscribedState.Collab.Batches.CollectionChanged -= HandleCollectionChanged;

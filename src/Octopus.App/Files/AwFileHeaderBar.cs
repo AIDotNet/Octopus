@@ -26,6 +26,8 @@ public sealed class AwFileHeaderBar : Component
 
     public string? ReadOnlyReason { get; set; }
 
+    public bool SuppressReadOnlyBanner { get; set; }
+
     public bool HasUnsavedChanges { get; set; }
 
     public bool CanSave { get; set; }
@@ -35,6 +37,20 @@ public sealed class AwFileHeaderBar : Component
     public string? MetaText { get; set; }
 
     public bool ShowHtmlPreviewButton { get; set; }
+
+    public bool ShowInlineAiButton { get; set; }
+
+    public bool IsInlineAiOpen { get; set; }
+
+    public bool ShowSendToAgentButton { get; set; }
+
+    public bool ShowFindButton { get; set; }
+
+    public bool ShowReplaceButton { get; set; }
+
+    public bool ShowMinimapButton { get; set; }
+
+    public bool ShowMinimap { get; set; }
 
     public bool ShowGoToLineButton { get; set; }
 
@@ -46,6 +62,10 @@ public sealed class AwFileHeaderBar : Component
 
     public string? RemoteConflictMessage { get; set; }
 
+    public bool HasDiskChanged { get; set; }
+
+    public string? DiskConflictMessage { get; set; }
+
     public string? SaveError { get; set; }
 
     public IReadOnlyList<Node>? TrailingNodes { get; set; }
@@ -55,6 +75,16 @@ public sealed class AwFileHeaderBar : Component
     public Action? OnRefreshRemote { get; set; }
 
     public Action? OnSave { get; set; }
+
+    public Action? OnToggleInlineAi { get; set; }
+
+    public Action? OnSendToAgent { get; set; }
+
+    public Action? OnFind { get; set; }
+
+    public Action? OnReplace { get; set; }
+
+    public Action? OnToggleMinimap { get; set; }
 
     public Action? OnGoToLine { get; set; }
 
@@ -69,6 +99,8 @@ public sealed class AwFileHeaderBar : Component
     public Action? OnReveal { get; set; }
 
     public Action? OnReloadFromRemoteConflict { get; set; }
+
+    public Action? OnReloadFromDiskConflict { get; set; }
 
     public Action? OnKeepMineOnConflict { get; set; }
 
@@ -171,6 +203,99 @@ public sealed class AwFileHeaderBar : Component
                     ["aria-label"] = AppLangResources.Get(AppLangResourceKind.MdSave),
                 },
                 Children = new NodeList { new Icon { Document = ArcIcons.Check, Size = "14px" } },
+            });
+        }
+
+        if (ShowInlineAiButton && OnToggleInlineAi is not null)
+        {
+            rightItems.Add(new ArcButton
+            {
+                Variant = IsInlineAiOpen ? ButtonVariant.Secondary : ButtonVariant.Ghost,
+                Size = ControlSize.Small,
+                OnClick = _ => OnToggleInlineAi?.Invoke(),
+                Rest = new AttributeDictionary
+                {
+                    ["data-slot"] = "file-inline-ai-btn",
+                    ["aria-label"] = AppLangResources.Get(AppLangResourceKind.InlineAiTooltip),
+                    ["title"] = AppLangResources.Get(AppLangResourceKind.InlineAiTooltip),
+                },
+                Children = new NodeList
+                {
+                    new Icon { Document = ArcIcons.Sparkles, Size = "13px" },
+                    new Span { Style = "margin-left: 4px; font-size: var(--arc-type-xs);", Children = { new Text("⌘K") } },
+                },
+            });
+        }
+
+        if (ShowSendToAgentButton && OnSendToAgent is not null)
+        {
+            rightItems.Add(new ArcButton
+            {
+                Variant = ButtonVariant.Ghost,
+                Size = ControlSize.Small,
+                OnClick = _ => OnSendToAgent?.Invoke(),
+                Rest = new AttributeDictionary
+                {
+                    ["data-slot"] = "file-send-to-agent-btn",
+                    ["aria-label"] = AppLangResources.Get(AppLangResourceKind.InlineAiContinueInChat),
+                    ["title"] = AppLangResources.Get(AppLangResourceKind.InlineAiContinueInChat),
+                },
+                Children = new NodeList
+                {
+                    new Icon { Document = ArcIcons.MessageSquare, Size = "13px" },
+                },
+            });
+        }
+
+        if (ShowFindButton && OnFind is not null)
+        {
+            rightItems.Add(new ArcButton
+            {
+                Variant = ButtonVariant.Ghost,
+                Size = ControlSize.Small,
+                OnClick = _ => OnFind?.Invoke(),
+                Rest = new AttributeDictionary
+                {
+                    ["data-slot"] = "file-find-btn",
+                    ["aria-label"] = "Find (⌘F)",
+                    ["title"] = "Find (⌘F)",
+                },
+                Children = new NodeList { new Icon { Document = ArcIcons.Search, Size = "14px" } },
+            });
+        }
+
+        if (ShowReplaceButton && OnReplace is not null)
+        {
+            rightItems.Add(new ArcButton
+            {
+                Variant = ButtonVariant.Ghost,
+                Size = ControlSize.Small,
+                Disabled = IsReadOnly,
+                OnClick = _ => OnReplace?.Invoke(),
+                Rest = new AttributeDictionary
+                {
+                    ["data-slot"] = "file-replace-btn",
+                    ["aria-label"] = "Replace (⌘⌥F)",
+                    ["title"] = "Replace (⌘⌥F)",
+                },
+                Children = new NodeList { new Icon { Document = ArcIcons.Replace, Size = "14px" } },
+            });
+        }
+
+        if (ShowMinimapButton && OnToggleMinimap is not null)
+        {
+            rightItems.Add(new ArcButton
+            {
+                Variant = ShowMinimap ? ButtonVariant.Secondary : ButtonVariant.Ghost,
+                Size = ControlSize.Small,
+                OnClick = _ => OnToggleMinimap?.Invoke(),
+                Rest = new AttributeDictionary
+                {
+                    ["data-slot"] = "file-minimap-btn",
+                    ["aria-label"] = "Toggle Minimap",
+                    ["title"] = "Toggle Minimap",
+                },
+                Children = new NodeList { new Icon { Document = ArcIcons.PanelRight, Size = "14px" } },
             });
         }
 
@@ -316,7 +441,7 @@ public sealed class AwFileHeaderBar : Component
             Children = { topRow },
         };
 
-        if (IsReadOnly && !string.IsNullOrWhiteSpace(ReadOnlyReason))
+        if (IsReadOnly && !SuppressReadOnlyBanner && !string.IsNullOrWhiteSpace(ReadOnlyReason))
         {
             root.Children.Add(new Div
             {
@@ -377,6 +502,49 @@ public sealed class AwFileHeaderBar : Component
                 },
             });
         }
+        else if (HasDiskChanged)
+        {
+            root.Children.Add(new Div
+            {
+                Attributes = { ["data-slot"] = "disk-conflict-banner" },
+                Style = "padding: 6px 12px 0 12px;",
+                Children =
+                {
+                    new Alert
+                    {
+                        Tone = AlertTone.Warning,
+                        Title = AppLangResources.Get(AppLangResourceKind.MdDiskChangedTitle),
+                        Description = DiskConflictMessage ?? AppLangResources.Get(AppLangResourceKind.MdDiskChangedBody),
+                        Children = new NodeList
+                        {
+                            new Div
+                            {
+                                Style = "display: flex; flex-direction: row; gap: 8px; margin-top: 6px;",
+                                Children =
+                                {
+                                    new ArcButton
+                                    {
+                                        Variant = ButtonVariant.Secondary,
+                                        Size = ControlSize.Small,
+                                        OnClick = _ => (OnReloadFromDiskConflict ?? OnReloadFromRemoteConflict)?.Invoke(),
+                                        Rest = new AttributeDictionary { ["data-slot"] = "disk-conflict-reload" },
+                                        Children = new NodeList { new Text(AppLangResources.Get(AppLangResourceKind.MdReloadDiscard)) },
+                                    },
+                                    new ArcButton
+                                    {
+                                        Variant = ButtonVariant.Secondary,
+                                        Size = ControlSize.Small,
+                                        OnClick = _ => OnKeepMineOnConflict?.Invoke(),
+                                        Rest = new AttributeDictionary { ["data-slot"] = "disk-conflict-keep-mine" },
+                                        Children = new NodeList { new Text(AppLangResources.Get(AppLangResourceKind.MdKeepMine)) },
+                                    },
+                                },
+                            },
+                        },
+                    },
+                },
+            });
+        }
 
         if (!string.IsNullOrWhiteSpace(SaveError))
         {
@@ -411,21 +579,36 @@ public sealed class AwFileHeaderBar : Component
         IsRefreshing = o.IsRefreshing;
         IsReadOnly = o.IsReadOnly;
         ReadOnlyReason = o.ReadOnlyReason;
+        SuppressReadOnlyBanner = o.SuppressReadOnlyBanner;
         HasUnsavedChanges = o.HasUnsavedChanges;
         CanSave = o.CanSave;
         CursorStatusText = o.CursorStatusText;
         MetaText = o.MetaText;
         ShowHtmlPreviewButton = o.ShowHtmlPreviewButton;
+        ShowInlineAiButton = o.ShowInlineAiButton;
+        IsInlineAiOpen = o.IsInlineAiOpen;
+        ShowSendToAgentButton = o.ShowSendToAgentButton;
+        ShowFindButton = o.ShowFindButton;
+        ShowReplaceButton = o.ShowReplaceButton;
+        ShowMinimapButton = o.ShowMinimapButton;
+        ShowMinimap = o.ShowMinimap;
         ShowGoToLineButton = o.ShowGoToLineButton;
         ShowWrapButton = o.ShowWrapButton;
         WordWrap = o.WordWrap;
         HasRemoteConflict = o.HasRemoteConflict;
         RemoteConflictMessage = o.RemoteConflictMessage;
+        HasDiskChanged = o.HasDiskChanged;
+        DiskConflictMessage = o.DiskConflictMessage;
         SaveError = o.SaveError;
         TrailingNodes = o.TrailingNodes;
         PluginHeaderActions = o.PluginHeaderActions;
         OnRefreshRemote = o.OnRefreshRemote;
         OnSave = o.OnSave;
+        OnToggleInlineAi = o.OnToggleInlineAi;
+        OnSendToAgent = o.OnSendToAgent;
+        OnFind = o.OnFind;
+        OnReplace = o.OnReplace;
+        OnToggleMinimap = o.OnToggleMinimap;
         OnGoToLine = o.OnGoToLine;
         OnToggleWrap = o.OnToggleWrap;
         OnPreviewHtml = o.OnPreviewHtml;
@@ -433,6 +616,7 @@ public sealed class AwFileHeaderBar : Component
         OnOpenExternal = o.OnOpenExternal;
         OnReveal = o.OnReveal;
         OnReloadFromRemoteConflict = o.OnReloadFromRemoteConflict;
+        OnReloadFromDiskConflict = o.OnReloadFromDiskConflict;
         OnKeepMineOnConflict = o.OnKeepMineOnConflict;
     }
 }

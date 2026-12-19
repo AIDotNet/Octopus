@@ -2468,6 +2468,8 @@ public sealed class AwInspectWorkspacesDialogView : Component
 
     public Action<AwInspectWorkspaceItem>? OnRemoveWorkspace { get; set; }
 
+    public Func<AwInspectWorkspaceItem, Task<bool>>? OnRemoveWorkspaceAsync { get; set; }
+
     public Func<CancellationToken, Task<IReadOnlyList<AwInspectWorkspaceItem>>>? OnRefreshAsync { get; set; }
 
     public Action? OnRefresh { get; set; }
@@ -2531,7 +2533,52 @@ public sealed class AwInspectWorkspacesDialogView : Component
         }
 
         OnRemoveWorkspace?.Invoke(item);
+        if (OnRemoveWorkspaceAsync is { } removeAsync)
+        {
+            _ = RemoveWorkspaceCoreAsync(item, removeAsync);
+        }
+
         return true;
+    }
+
+    private async Task RemoveWorkspaceCoreAsync(AwInspectWorkspaceItem item, Func<AwInspectWorkspaceItem, Task<bool>> removeAsync)
+    {
+        _isRefreshing = true;
+        _error = null;
+        AwWorkflowUiThread.Post(Invalidate);
+        try
+        {
+            var removed = await removeAsync(item).ConfigureAwait(false);
+            if (removed)
+            {
+                if (OnRefreshAsync is not null)
+                {
+                    var refreshed = await OnRefreshAsync(CancellationToken.None).ConfigureAwait(false);
+                    _items.Clear();
+                    if (refreshed is not null)
+                    {
+                        _items.AddRange(refreshed);
+                    }
+                }
+                else
+                {
+                    _items.RemoveAll(existing => string.Equals(existing.WorkspaceId, item.WorkspaceId, StringComparison.Ordinal));
+                }
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            // Ignore cancellation.
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            _error = ex.Message;
+        }
+        finally
+        {
+            _isRefreshing = false;
+            AwWorkflowUiThread.Post(Invalidate);
+        }
     }
 
     public async Task RefreshAsync(CancellationToken ct = default)
@@ -2918,6 +2965,7 @@ public sealed class AwInspectWorkspacesDialogView : Component
         Request = o.Request;
         OnOpenFolder = o.OnOpenFolder;
         OnRemoveWorkspace = o.OnRemoveWorkspace;
+        OnRemoveWorkspaceAsync = o.OnRemoveWorkspaceAsync;
         OnRefreshAsync = o.OnRefreshAsync;
         OnRefresh = o.OnRefresh;
         OnClose = o.OnClose;

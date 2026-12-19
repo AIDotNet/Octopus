@@ -1,3 +1,4 @@
+using System.Collections.Specialized;
 using System.ComponentModel;
 using System.Globalization;
 using AwA.Arc;
@@ -5,6 +6,7 @@ using AwAUI.UI;
 using Octopus.App.Common.Icons;
 using Octopus.App.Localization;
 using Octopus.Git;
+using ArcButton = AwA.Arc.Button;
 using Component = AwAUI.UI.Component;
 
 namespace Octopus.App.Explorer;
@@ -19,12 +21,15 @@ public sealed class AwGitRepositoriesView : Component
 {
     private readonly HashSet<string> _collapsedSections = new(StringComparer.Ordinal);
     private readonly List<AwGitRepositoryGroup> _subscribedRepos = [];
+    private readonly List<AwGitCommitEntry> _subscribedCommits = [];
 
     public IReadOnlyList<AwGitRepositoryGroup> Repositories { get; set; } = [];
 
     public bool IsLoading { get; set; }
 
     public Action<AwGitRepositoryGroup, GitChange>? OnOpenDiff { get; set; }
+
+    public Action<AwGitRepositoryGroup, GitChange>? OnOpenSourceFile { get; set; }
 
     public Action<AwGitRepositoryGroup, GitChange>? OnStageChange { get; set; }
 
@@ -36,15 +41,57 @@ public sealed class AwGitRepositoriesView : Component
 
     public Action<AwGitRepositoryGroup, GitChange>? OnDiscardChange { get; set; }
 
+    public Action<AwGitRepositoryGroup, bool>? OnDiscardGroup { get; set; }
+
     public Action<AwGitRepositoryGroup, string>? OnCommitRequested { get; set; }
 
+    public Action<AwGitRepositoryGroup, bool>? OnToggleAmend { get; set; }
+
     public Action<AwGitRepositoryGroup>? OnRefreshRepository { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnFetchRepository { get; set; }
 
     public Action<AwGitRepositoryGroup>? OnPullRepository { get; set; }
 
     public Action<AwGitRepositoryGroup>? OnPushRepository { get; set; }
 
     public Action<AwGitRepositoryGroup>? OnSwitchBranch { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnCreateBranch { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnDeleteBranch { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnMergeBranch { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnRebaseOnto { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnStash { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnStashPop { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnCreatePullRequest { get; set; }
+
+    public Action<AwGitRepositoryGroup, AwGitPullRequestSummary>? OnOpenPullRequest { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnToggleBranchGraph { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnContinueOperation { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnAbortOperation { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnSkipOperation { get; set; }
+
+    public Action<AwGitRepositoryGroup, GitChange>? OnResolveConflictUseOurs { get; set; }
+
+    public Action<AwGitRepositoryGroup, GitChange>? OnResolveConflictUseTheirs { get; set; }
+
+    public Action<AwGitRepositoryGroup, GitChange>? OnOpenThreeWayMerge { get; set; }
+
+    public Action<AwGitRepositoryGroup, AwGitCommitEntry>? OnToggleCommitFiles { get; set; }
+
+    public Action<AwGitRepositoryGroup, AwGitCommitEntry, AwGitChangeEntry>? OnOpenCommitFileDiff { get; set; }
+
+    public Action<AwGitRepositoryGroup>? OnLoadMoreCommits { get; set; }
 
     public Action<AwGitRepositoryGroup, GitCommit>? OnCommitted { get; set; }
 
@@ -171,21 +218,53 @@ public sealed class AwGitRepositoriesView : Component
         Repositories = o.Repositories;
         IsLoading = o.IsLoading;
         OnOpenDiff = o.OnOpenDiff;
+        OnOpenSourceFile = o.OnOpenSourceFile;
         OnStageChange = o.OnStageChange;
         OnUnstageChange = o.OnUnstageChange;
         OnStageAll = o.OnStageAll;
         OnUnstageAll = o.OnUnstageAll;
         OnDiscardChange = o.OnDiscardChange;
+        OnDiscardGroup = o.OnDiscardGroup;
         OnCommitRequested = o.OnCommitRequested;
+        OnToggleAmend = o.OnToggleAmend;
         OnRefreshRepository = o.OnRefreshRepository;
+        OnFetchRepository = o.OnFetchRepository;
         OnPullRepository = o.OnPullRepository;
         OnPushRepository = o.OnPushRepository;
         OnSwitchBranch = o.OnSwitchBranch;
+        OnCreateBranch = o.OnCreateBranch;
+        OnDeleteBranch = o.OnDeleteBranch;
+        OnMergeBranch = o.OnMergeBranch;
+        OnRebaseOnto = o.OnRebaseOnto;
+        OnStash = o.OnStash;
+        OnStashPop = o.OnStashPop;
+        OnCreatePullRequest = o.OnCreatePullRequest;
+        OnOpenPullRequest = o.OnOpenPullRequest;
+        OnToggleBranchGraph = o.OnToggleBranchGraph;
+        OnContinueOperation = o.OnContinueOperation;
+        OnAbortOperation = o.OnAbortOperation;
+        OnSkipOperation = o.OnSkipOperation;
+        OnResolveConflictUseOurs = o.OnResolveConflictUseOurs;
+        OnResolveConflictUseTheirs = o.OnResolveConflictUseTheirs;
+        OnOpenThreeWayMerge = o.OnOpenThreeWayMerge;
+        OnToggleCommitFiles = o.OnToggleCommitFiles;
+        OnOpenCommitFileDiff = o.OnOpenCommitFileDiff;
+        OnLoadMoreCommits = o.OnLoadMoreCommits;
         OnCommitted = o.OnCommitted;
         SyncRepoSubscriptions();
     }
 
     private void HandleRepoPropertyChanged(object? sender, PropertyChangedEventArgs e) => Invalidate();
+
+    private void HandleRepoCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        SyncCommitSubscriptions();
+        Invalidate();
+    }
+
+    private void HandleCommitChanged(object? sender, PropertyChangedEventArgs e) => Invalidate();
+
+    private void HandleCommitFilesChanged(object? sender, NotifyCollectionChangedEventArgs e) => Invalidate();
 
     private void SyncRepoSubscriptions()
     {
@@ -203,6 +282,7 @@ public sealed class AwGitRepositoriesView : Component
 
             if (same)
             {
+                SyncCommitSubscriptions();
                 return;
             }
         }
@@ -211,18 +291,50 @@ public sealed class AwGitRepositoriesView : Component
         foreach (var repo in Repositories)
         {
             repo.PropertyChanged += HandleRepoPropertyChanged;
+            repo.CommitEntries.CollectionChanged += HandleRepoCollectionChanged;
+            repo.BranchGraphCommits.CollectionChanged += HandleRepoCollectionChanged;
             _subscribedRepos.Add(repo);
+        }
+
+        SyncCommitSubscriptions();
+    }
+
+    private void SyncCommitSubscriptions()
+    {
+        UnsubscribeCommits();
+        foreach (var repo in _subscribedRepos)
+        {
+            foreach (var commit in repo.CommitEntries)
+            {
+                commit.PropertyChanged += HandleCommitChanged;
+                commit.ChangedFiles.CollectionChanged += HandleCommitFilesChanged;
+                _subscribedCommits.Add(commit);
+            }
         }
     }
 
     private void UnsubscribeRepos()
     {
+        UnsubscribeCommits();
         foreach (var repo in _subscribedRepos)
         {
             repo.PropertyChanged -= HandleRepoPropertyChanged;
+            repo.CommitEntries.CollectionChanged -= HandleRepoCollectionChanged;
+            repo.BranchGraphCommits.CollectionChanged -= HandleRepoCollectionChanged;
         }
 
         _subscribedRepos.Clear();
+    }
+
+    private void UnsubscribeCommits()
+    {
+        foreach (var commit in _subscribedCommits)
+        {
+            commit.PropertyChanged -= HandleCommitChanged;
+            commit.ChangedFiles.CollectionChanged -= HandleCommitFilesChanged;
+        }
+
+        _subscribedCommits.Clear();
     }
 
     private Node BuildRepositoryGroup(AwGitRepositoryGroup repo, bool isMulti)
@@ -397,8 +509,136 @@ public sealed class AwGitRepositoriesView : Component
 
         rightChildren.Add(refreshDiv);
 
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var stashPopLabel = AppLangResources.Get(AppLangResourceKind.ExplorerStashPop)
+            + (repo.StashCount > 0 ? string.Create(CultureInfo.InvariantCulture, $" ({repo.StashCount})") : string.Empty);
+
         var moreItems = new List<ArcMenuItem>
         {
+            new(
+                Id: "fetch",
+                Label: AppLangResources.Get(AppLangResourceKind.ExplorerFetch),
+                Icon: ArcIcons.Download,
+                OnClick: () =>
+                {
+                    if (!repo.IsBusy)
+                    {
+                        OnFetchRepository?.Invoke(repo);
+                    }
+                }),
+            new(
+                Id: "pull",
+                Label: pullTip,
+                Icon: AwExplorerIcons.ArrowDownToLine,
+                OnClick: () =>
+                {
+                    if (!repo.IsBusy)
+                    {
+                        OnPullRepository?.Invoke(repo);
+                    }
+                }),
+            new(
+                Id: "push",
+                Label: pushTip,
+                Icon: ArcIcons.ArrowUpFromLine,
+                OnClick: () =>
+                {
+                    if (!repo.IsBusy)
+                    {
+                        OnPushRepository?.Invoke(repo);
+                    }
+                }),
+            ArcMenuItem.Separator("git-more-sep-branch"),
+            new(
+                Id: "create-branch",
+                Label: AppLangResources.Get(AppLangResourceKind.ExplorerNewBranch),
+                Icon: ArcIcons.Plus,
+                OnClick: () =>
+                {
+                    if (!repo.IsBusy)
+                    {
+                        OnCreateBranch?.Invoke(repo);
+                    }
+                }),
+            new(
+                Id: "delete-branch",
+                Label: AppLangResources.Get(AppLangResourceKind.ExplorerDeleteBranch),
+                Icon: ArcIcons.Trash2,
+                OnClick: () =>
+                {
+                    if (!repo.IsBusy)
+                    {
+                        OnDeleteBranch?.Invoke(repo);
+                    }
+                }),
+            new(
+                Id: "merge-branch",
+                Label: isZh ? "合并分支…" : "Merge Branch…",
+                Icon: AwExplorerIcons.GitMerge,
+                OnClick: () =>
+                {
+                    if (!repo.IsBusy)
+                    {
+                        OnMergeBranch?.Invoke(repo);
+                    }
+                }),
+            new(
+                Id: "rebase-onto",
+                Label: isZh ? "变基到…" : "Rebase Onto…",
+                Icon: ArcIcons.GitBranch,
+                OnClick: () =>
+                {
+                    if (!repo.IsBusy)
+                    {
+                        OnRebaseOnto?.Invoke(repo);
+                    }
+                }),
+            ArcMenuItem.Separator("git-more-sep-stash"),
+            new(
+                Id: "stash",
+                Label: AppLangResources.Get(AppLangResourceKind.ExplorerStash),
+                Icon: ArcIcons.Archive,
+                OnClick: () =>
+                {
+                    if (!repo.IsBusy)
+                    {
+                        OnStash?.Invoke(repo);
+                    }
+                }),
+            new(
+                Id: "stash-pop",
+                Label: stashPopLabel,
+                Icon: ArcIcons.ArrowUpFromLine,
+                OnClick: () =>
+                {
+                    if (!repo.IsBusy)
+                    {
+                        OnStashPop?.Invoke(repo);
+                    }
+                }),
+            ArcMenuItem.Separator("git-more-sep-pr"),
+            new(
+                Id: "create-pr",
+                Label: isZh ? "创建 Pull Request…" : "Create Pull Request…",
+                Icon: AwExplorerIcons.GitFork,
+                OnClick: () =>
+                {
+                    if (!repo.IsBusy)
+                    {
+                        OnCreatePullRequest?.Invoke(repo);
+                    }
+                }),
+            new(
+                Id: "toggle-branch-graph",
+                Label: AppLangResources.Get(AppLangResourceKind.ExplorerBranchGraph),
+                Icon: ArcIcons.GitBranch,
+                OnClick: () =>
+                {
+                    repo.IsBranchGraphVisible = !repo.IsBranchGraphVisible;
+                    OnToggleBranchGraph?.Invoke(repo);
+                    Invalidate();
+                }),
+            ArcMenuItem.Separator("git-more-sep-stage"),
             new(
                 Id: "stage-all",
                 Label: AppLangResources.Get(AppLangResourceKind.ExplorerStageAll),
@@ -493,32 +733,47 @@ public sealed class AwGitRepositoriesView : Component
 
         if (repo.IsExpanded)
         {
-            var unstagedTracked = repo.UnstagedChanges.Where(static c => c.Kind != GitChangeKind.Untracked).ToList();
+            var conflicted = repo.UnstagedChanges.Where(static c => c.Kind == GitChangeKind.Conflicted)
+                .Concat(repo.StagedChanges.Where(static c => c.Kind == GitChangeKind.Conflicted))
+                .ToList();
+            var stagedNonConflict = repo.StagedChanges.Where(static c => c.Kind != GitChangeKind.Conflicted).ToList();
+            var unstagedTracked = repo.UnstagedChanges.Where(static c => c.Kind != GitChangeKind.Untracked && c.Kind != GitChangeKind.Conflicted).ToList();
             var untracked = repo.UnstagedChanges.Where(static c => c.Kind == GitChangeKind.Untracked).ToList();
 
-            body.Children.Add(BuildCommitBox(repo));
+            body.Children.Add(BuildCommitBox(repo, isZh));
+
+            if (repo.ActivePullRequest is { } activePr)
+            {
+                body.Children.Add(BuildActivePrCard(repo, activePr, isZh));
+            }
 
             var sectionsWrap = new Div
             {
                 Style = "display: flex; flex-direction: column; padding: 0 4px; gap: 2px;",
-                Children =
-                {
-                    BuildChangesSection(
-                        repo,
-                        repo.StagedChanges,
-                        AppLangResources.Get(AppLangResourceKind.ExplorerStagedChanges),
-                        slot: "git-staged-section",
-                        sectionKey: $"{repo.RepoId}:staged",
-                        isStaged: true),
-                    BuildChangesSection(
-                        repo,
-                        unstagedTracked,
-                        AppLangResources.Get(AppLangResourceKind.ExplorerChanges),
-                        slot: "git-unstaged-section",
-                        sectionKey: $"{repo.RepoId}:unstaged",
-                        isStaged: false),
-                },
             };
+
+            if (conflicted.Count > 0)
+            {
+                sectionsWrap.Children.Add(BuildConflictedSection(repo, conflicted, isZh));
+            }
+
+            sectionsWrap.Children.Add(BuildChangesSection(
+                repo,
+                stagedNonConflict,
+                AppLangResources.Get(AppLangResourceKind.ExplorerStagedChanges),
+                slot: "git-staged-section",
+                sectionKey: $"{repo.RepoId}:staged",
+                isStaged: true,
+                isUntracked: false));
+
+            sectionsWrap.Children.Add(BuildChangesSection(
+                repo,
+                unstagedTracked,
+                AppLangResources.Get(AppLangResourceKind.ExplorerChanges),
+                slot: "git-unstaged-section",
+                sectionKey: $"{repo.RepoId}:unstaged",
+                isStaged: false,
+                isUntracked: false));
 
             if (untracked.Count > 0)
             {
@@ -528,7 +783,8 @@ public sealed class AwGitRepositoriesView : Component
                     AppLangResources.Get(AppLangResourceKind.ExplorerUntracked),
                     slot: "git-untracked-section",
                     sectionKey: $"{repo.RepoId}:untracked",
-                    isStaged: false));
+                    isStaged: false,
+                    isUntracked: true));
             }
 
             if (repo.TotalChangeCount == 0)
@@ -541,10 +797,12 @@ public sealed class AwGitRepositoriesView : Component
                 });
             }
 
-            if (repo.RecentCommits.Count > 0)
+            if (repo.CommitEntries.Count > 0 || repo.CanLoadMoreCommits)
             {
-                sectionsWrap.Children.Add(BuildCommitsSection(repo));
+                sectionsWrap.Children.Add(BuildCommitsSection(repo, isZh));
             }
+
+            sectionsWrap.Children.Add(BuildBranchGraphSection(repo, isZh));
 
             body.Children.Add(sectionsWrap);
         }
@@ -562,10 +820,19 @@ public sealed class AwGitRepositoriesView : Component
         };
     }
 
-    private Node BuildCommitBox(AwGitRepositoryGroup repo)
+    private Node BuildCommitBox(AwGitRepositoryGroup repo, bool isZh)
     {
         var isCommitting = repo.IsBusy && string.Equals(repo.BusyAction, "commit", StringComparison.Ordinal);
-        var canCommit = !repo.IsBusy && repo.StagedChanges.Count > 0 && !string.IsNullOrWhiteSpace(repo.CommitMessage);
+        var hasChanges = repo.StagedChanges.Count > 0 || repo.UnstagedChanges.Count > 0;
+        var canCommit = !repo.IsBusy
+            && !string.IsNullOrWhiteSpace(repo.CommitMessage)
+            && (hasChanges || repo.IsAmendCommit);
+
+        var commitLabel = repo.IsAmendCommit
+            ? AppLangResources.Get(AppLangResourceKind.ExplorerAmend)
+            : repo.StagedChanges.Count == 0 && repo.UnstagedChanges.Count > 0
+                ? AppLangResources.Get(AppLangResourceKind.ExplorerStageAllAndCommit)
+                : AppLangResources.Get(AppLangResourceKind.ExplorerCommit);
 
         var commitBtnChildren = isCommitting
             ? new NodeList
@@ -580,7 +847,7 @@ public sealed class AwGitRepositoriesView : Component
                     },
                 },
             }
-            : new NodeList { new Text(AppLangResources.Get(AppLangResourceKind.ExplorerCommit)) };
+            : new NodeList { new Text(commitLabel) };
 
         var commitBtn = new Div
         {
@@ -600,7 +867,7 @@ public sealed class AwGitRepositoriesView : Component
                 }
 
                 var message = repo.CommitMessage.Trim();
-                if (message.Length == 0 || repo.StagedChanges.Count == 0)
+                if (message.Length == 0)
                 {
                     return;
                 }
@@ -611,10 +878,18 @@ public sealed class AwGitRepositoriesView : Component
                     OnCommitRequested(repo, message);
                     Invalidate();
                 }
-                else if (repo.CommitStaged() is { } commit)
+                else
                 {
-                    OnCommitted?.Invoke(repo, commit);
-                    Invalidate();
+                    if (repo.StagedChanges.Count == 0 && repo.UnstagedChanges.Count > 0)
+                    {
+                        repo.StageAll();
+                    }
+
+                    if (repo.CommitStaged() is { } commit)
+                    {
+                        OnCommitted?.Invoke(repo, commit);
+                        Invalidate();
+                    }
                 }
             },
             Children = commitBtnChildren,
@@ -637,6 +912,25 @@ public sealed class AwGitRepositoriesView : Component
                     Invalidate();
                 },
                 Rest = new AttributeDictionary { ["data-slot"] = "git-commit-input" },
+            },
+            new Div
+            {
+                Style = "display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px; padding: 1px 0;",
+                Children =
+                {
+                    new Checkbox
+                    {
+                        Checked = repo.IsAmendCommit,
+                        Label = AppLangResources.Get(AppLangResourceKind.ExplorerAmend),
+                        CheckedChanged = v =>
+                        {
+                            repo.IsAmendCommit = v;
+                            OnToggleAmend?.Invoke(repo, v);
+                            Invalidate();
+                        },
+                        Rest = new AttributeDictionary { ["data-slot"] = "git-amend-checkbox" },
+                    },
+                },
             },
             commitBtn,
         };
@@ -694,11 +988,338 @@ public sealed class AwGitRepositoriesView : Component
             });
         }
 
+        if (!string.IsNullOrWhiteSpace(repo.OperationState))
+        {
+            commitChildren.Add(BuildOperationBanner(repo, isZh));
+        }
+
         return new Div
         {
             Style = "display: flex; flex-direction: column; gap: var(--octopus-git-commit-spacing, 4px); margin: 2px 8px 4px 8px;",
             Children = commitChildren,
         };
+    }
+
+    private Node BuildOperationBanner(AwGitRepositoryGroup repo, bool isZh)
+    {
+        var opState = repo.OperationState!;
+        var title = isZh ? $"{opState} 进行中" : $"{opState} in progress";
+        var actions = new NodeList
+        {
+            new ArcButton
+            {
+                Variant = ButtonVariant.Primary,
+                Size = ControlSize.Small,
+                Disabled = repo.IsBusy,
+                OnClick = _ => OnContinueOperation?.Invoke(repo),
+                Rest = new AttributeDictionary { ["data-slot"] = "git-op-continue-btn" },
+                Children = new NodeList { new Text(isZh ? "继续" : "Continue") },
+            },
+            new ArcButton
+            {
+                Variant = ButtonVariant.Secondary,
+                Size = ControlSize.Small,
+                Disabled = repo.IsBusy,
+                OnClick = _ => OnSkipOperation?.Invoke(repo),
+                Rest = new AttributeDictionary { ["data-slot"] = "git-op-skip-btn" },
+                Children = new NodeList { new Text(isZh ? "跳过" : "Skip") },
+            },
+            new ArcButton
+            {
+                Variant = ButtonVariant.Ghost,
+                Size = ControlSize.Small,
+                Disabled = repo.IsBusy,
+                OnClick = _ => OnAbortOperation?.Invoke(repo),
+                Rest = new AttributeDictionary { ["data-slot"] = "git-op-abort-btn" },
+                Children = new NodeList { new Text(isZh ? "中止" : "Abort") },
+            },
+        };
+
+        var bannerChildren = new NodeList
+        {
+            new Div
+            {
+                Style = "display: flex; flex-direction: row; align-items: center; gap: 5px;",
+                Children =
+                {
+                    new Icon { Document = ArcIcons.TriangleAlert, Size = "12px" },
+                    new Span
+                    {
+                        Style = "font-size: 11.5px; font-weight: 600; color: var(--arc-warning);",
+                        Children = { new Text(title) },
+                    },
+                },
+            },
+        };
+
+        if (!string.IsNullOrWhiteSpace(repo.OperationDetail))
+        {
+            bannerChildren.Add(new Span
+            {
+                Class = "octopus-explorer-hint",
+                Style = "white-space: normal; word-break: break-word;",
+                Children = { new Text(repo.OperationDetail!) },
+            });
+        }
+
+        bannerChildren.Add(new Div
+        {
+            Style = "display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px;",
+            Children = actions,
+        });
+
+        return new Div
+        {
+            Class = "octopus-git-operation-banner",
+            Attributes =
+            {
+                ["data-slot"] = "git-operation-banner",
+                ["data-operation"] = opState,
+            },
+            Children = bannerChildren,
+        };
+    }
+
+    private Node BuildActivePrCard(AwGitRepositoryGroup repo, AwGitPullRequestSummary pr, bool isZh)
+    {
+        var stateTone = pr.State.ToLowerInvariant() switch
+        {
+            "merged" => BadgeVariant.Accent,
+            "open" => BadgeVariant.Success,
+            "closed" => BadgeVariant.Danger,
+            _ => BadgeVariant.Secondary,
+        };
+
+        var headerTitle = string.Create(CultureInfo.InvariantCulture, $"#{pr.Number} {pr.Title}");
+        var cardChildren = new NodeList
+        {
+            new Div
+            {
+                Style = "display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px;",
+                Children =
+                {
+                    new Span
+                    {
+                        Class = "octopus-tree-name",
+                        Style = "font-weight: 600;",
+                        Attributes = { ["title"] = headerTitle },
+                        Children = { new Text(headerTitle) },
+                    },
+                    new Badge
+                    {
+                        Variant = stateTone,
+                        Children = new NodeList { new Text(pr.State) },
+                    },
+                },
+            },
+        };
+
+        if (!string.IsNullOrWhiteSpace(pr.ChecksSummary))
+        {
+            cardChildren.Add(new Span
+            {
+                Class = "octopus-explorer-hint",
+                Attributes = { ["data-slot"] = "git-pr-checks-summary" },
+                Children = { new Text(pr.ChecksSummary!) },
+            });
+        }
+
+        cardChildren.Add(new Div
+        {
+            Style = "display: flex; flex-direction: row; align-items: center; gap: 4px;",
+            Children =
+            {
+                new ArcButton
+                {
+                    Variant = ButtonVariant.Ghost,
+                    Size = ControlSize.Small,
+                    OnClick = _ => OnOpenPullRequest?.Invoke(repo, pr),
+                    Rest = new AttributeDictionary { ["data-slot"] = "git-pr-open-browser-btn" },
+                    Children = new NodeList
+                    {
+                        new Icon { Document = ArcIcons.ExternalLink, Size = "11px" },
+                        new Span { Style = "margin-left: 4px;", Children = { new Text(isZh ? "在浏览器中打开" : "Open in Browser") } },
+                    },
+                },
+            },
+        });
+
+        return new Div
+        {
+            Class = "octopus-git-pr-card",
+            Attributes =
+            {
+                ["data-slot"] = "git-active-pr-card",
+                ["data-pr-number"] = pr.Number.ToString(CultureInfo.InvariantCulture),
+            },
+            Children = cardChildren,
+        };
+    }
+
+    private Node BuildConflictedSection(AwGitRepositoryGroup repo, IReadOnlyList<GitChange> conflicted, bool isZh)
+    {
+        var sectionKey = $"{repo.RepoId}:conflicted";
+        var isExpanded = !_collapsedSections.Contains(sectionKey);
+        var sectionTitle = isZh ? "合并冲突" : "Conflicts";
+
+        var section = new Div
+        {
+            Attributes = { ["data-slot"] = "git-conflicted-section" },
+            Class = "octopus-git-section-divider",
+            Style = "display: flex; flex-direction: column; gap: 1px;",
+            Children =
+            {
+                new Div
+                {
+                    Class = "octopus-git-section-header",
+                    OnClick = _ =>
+                    {
+                        if (!_collapsedSections.Remove(sectionKey))
+                        {
+                            _collapsedSections.Add(sectionKey);
+                        }
+
+                        Invalidate();
+                    },
+                    Children =
+                    {
+                        new Span
+                        {
+                            Class = "octopus-explorer-caption",
+                            Style = "flex: 1; color: var(--arc-danger);",
+                            Children = { new Text(sectionTitle) },
+                        },
+                        new Span
+                        {
+                            Class = "octopus-git-count-pill",
+                            Style = "color: var(--arc-danger);",
+                            Children = { new Text(conflicted.Count.ToString(CultureInfo.InvariantCulture)) },
+                        },
+                        new Div
+                        {
+                            Class = isExpanded ? "octopus-disclosure-chevron expanded" : "octopus-disclosure-chevron",
+                            Children = { new Icon { Document = ArcIcons.ChevronDown, Size = "12px" } },
+                        },
+                    },
+                },
+            },
+        };
+
+        if (!isExpanded)
+        {
+            return section;
+        }
+
+        var oursShort = AppLangResources.Get(AppLangResourceKind.GitConflictOursShort);
+        var theirsShort = AppLangResources.Get(AppLangResourceKind.GitConflictTheirsShort);
+        var oursTip = isZh ? "使用当前更改 (Ours)" : "Use Ours";
+        var theirsTip = isZh ? "使用传入更改 (Theirs)" : "Use Theirs";
+        var mergeTip = isZh ? "打开三方合并" : "Open 3-Way Merge";
+
+        foreach (var change in conflicted)
+        {
+            var captured = change;
+            var (fileName, dirPath) = SplitPath(change.Path);
+            var rowChildren = new NodeList
+            {
+                new FileIconView { IconKey = FileIcons.KeyFor(fileName, isDirectory: false), Size = 14 },
+                new Span
+                {
+                    Class = "octopus-tree-name git-del",
+                    Attributes = { ["title"] = change.Path },
+                    Children = { new Text(fileName) },
+                },
+            };
+
+            if (!string.IsNullOrWhiteSpace(dirPath))
+            {
+                rowChildren.Add(new Span
+                {
+                    Class = "octopus-tree-subpath",
+                    Attributes = { ["title"] = dirPath },
+                    Children = { new Text(dirPath) },
+                });
+            }
+
+            rowChildren.Add(new Div
+            {
+                Class = "octopus-git-conflict-actions",
+                Children =
+                {
+                    new Div
+                    {
+                        Class = "octopus-git-inline-text-btn",
+                        Attributes =
+                        {
+                            ["data-slot"] = "git-conflict-ours-btn",
+                            ["title"] = oursTip,
+                            ["aria-label"] = oursTip,
+                        },
+                        OnClick = e =>
+                        {
+                            e.StopPropagation();
+                            if (!repo.IsBusy)
+                            {
+                                OnResolveConflictUseOurs?.Invoke(repo, captured);
+                            }
+                        },
+                        Children = { new Text(oursShort) },
+                    },
+                    new Div
+                    {
+                        Class = "octopus-git-inline-text-btn",
+                        Attributes =
+                        {
+                            ["data-slot"] = "git-conflict-theirs-btn",
+                            ["title"] = theirsTip,
+                            ["aria-label"] = theirsTip,
+                        },
+                        OnClick = e =>
+                        {
+                            e.StopPropagation();
+                            if (!repo.IsBusy)
+                            {
+                                OnResolveConflictUseTheirs?.Invoke(repo, captured);
+                            }
+                        },
+                        Children = { new Text(theirsShort) },
+                    },
+                    new Div
+                    {
+                        Class = "octopus-git-inline-btn",
+                        Attributes =
+                        {
+                            ["data-slot"] = "git-conflict-merge-btn",
+                            ["title"] = mergeTip,
+                            ["aria-label"] = mergeTip,
+                        },
+                        OnClick = e =>
+                        {
+                            e.StopPropagation();
+                            OnOpenThreeWayMerge?.Invoke(repo, captured);
+                        },
+                        Children = [new Icon { Document = AwExplorerIcons.GitMerge, Size = "12px" }],
+                    },
+                },
+            });
+
+            rowChildren.Add(new Div
+            {
+                Class = "octopus-git-status-pill del",
+                Children = [new Text("!")],
+            });
+
+            section.Children.Add(new Div
+            {
+                Key = $"conflict-{change.Path}",
+                Class = "octopus-git-change-row",
+                Attributes = { ["data-slot"] = "git-conflict-row", ["data-path"] = change.Path },
+                OnClick = _ => OnOpenThreeWayMerge?.Invoke(repo, captured),
+                Children = rowChildren,
+            });
+        }
+
+        return section;
     }
 
     private Node BuildChangesSection(
@@ -707,7 +1328,8 @@ public sealed class AwGitRepositoriesView : Component
         string sectionTitle,
         string slot,
         string sectionKey,
-        bool isStaged)
+        bool isStaged,
+        bool isUntracked)
     {
         var isExpanded = !_collapsedSections.Contains(sectionKey);
         var bulkActionLabel = AppLangResources.Get(isStaged ? AppLangResourceKind.ExplorerUnstageAll : AppLangResourceKind.ExplorerStageAll);
@@ -715,6 +1337,53 @@ public sealed class AwGitRepositoriesView : Component
         var headerActions = new NodeList();
         if (items.Count > 0)
         {
+            if (!isStaged)
+            {
+                var discardGroupTip = AppLangResources.Get(isUntracked
+                    ? AppLangResourceKind.ExplorerDeleteAllUntracked
+                    : AppLangResourceKind.ExplorerDiscardAll);
+                headerActions.Add(new Div
+                {
+                    Class = "octopus-git-inline-btn danger",
+                    Attributes =
+                    {
+                        ["data-slot"] = "git-group-discard",
+                        ["title"] = discardGroupTip,
+                        ["aria-label"] = discardGroupTip,
+                    },
+                    OnClick = e =>
+                    {
+                        e.StopPropagation();
+                        if (repo.IsBusy)
+                        {
+                            return;
+                        }
+
+                        if (OnDiscardGroup is not null)
+                        {
+                            OnDiscardGroup(repo, isUntracked);
+                        }
+                        else if (OnDiscardChange is not null)
+                        {
+                            foreach (var item in items.ToList())
+                            {
+                                OnDiscardChange(repo, item);
+                            }
+                        }
+                        else
+                        {
+                            foreach (var item in items.ToList())
+                            {
+                                repo.DiscardChange(item.Path);
+                            }
+                        }
+
+                        Invalidate();
+                    },
+                    Children = [new Icon { Document = isUntracked ? ArcIcons.Trash2 : ArcIcons.Undo2, Size = "12px" }],
+                });
+            }
+
             headerActions.Add(new Div
             {
                 Class = "octopus-git-inline-btn",
@@ -816,6 +1485,7 @@ public sealed class AwGitRepositoriesView : Component
         }
 
         var diffTip = AppLangResources.Get(AppLangResourceKind.ExplorerShowDiff);
+        var openFileTip = AppLangResources.Get(AppLangResourceKind.ExplorerOpenSourceFile);
         var discardTip = AppLangResources.Get(AppLangResourceKind.ExplorerDiscard);
         var stageTip = AppLangResources.Get(isStaged ? AppLangResourceKind.ExplorerUnstage : AppLangResourceKind.ExplorerStage);
 
@@ -841,20 +1511,38 @@ public sealed class AwGitRepositoriesView : Component
                 _ => "M",
             };
 
-            var rowActions = new NodeList
+            var rowActions = new NodeList();
+            if (change.Kind != GitChangeKind.Deleted)
             {
-                new Div
+                rowActions.Add(new Div
                 {
                     Class = "octopus-git-inline-btn",
-                    Attributes = { ["data-slot"] = "git-row-diff", ["title"] = diffTip },
+                    Attributes =
+                    {
+                        ["data-slot"] = "git-row-open-file",
+                        ["title"] = openFileTip,
+                        ["aria-label"] = openFileTip,
+                    },
                     OnClick = e =>
                     {
                         e.StopPropagation();
-                        OnOpenDiff?.Invoke(repo, captured);
+                        OnOpenSourceFile?.Invoke(repo, captured);
                     },
-                    Children = [new Icon { Document = ArcIcons.Eye, Size = "12px" }],
+                    Children = [new Icon { Document = ArcIcons.FileText, Size = "12px" }],
+                });
+            }
+
+            rowActions.Add(new Div
+            {
+                Class = "octopus-git-inline-btn",
+                Attributes = { ["data-slot"] = "git-row-diff", ["title"] = diffTip },
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    OnOpenDiff?.Invoke(repo, captured);
                 },
-            };
+                Children = [new Icon { Document = ArcIcons.Eye, Size = "12px" }],
+            });
 
             if (!isStaged)
             {
@@ -969,7 +1657,7 @@ public sealed class AwGitRepositoriesView : Component
         return section;
     }
 
-    private Node BuildCommitsSection(AwGitRepositoryGroup repo)
+    private Node BuildCommitsSection(AwGitRepositoryGroup repo, bool isZh)
     {
         var sectionKey = $"{repo.RepoId}:commits";
         var isExpanded = !_collapsedSections.Contains(sectionKey);
@@ -1004,7 +1692,7 @@ public sealed class AwGitRepositoriesView : Component
                         new Span
                         {
                             Class = "octopus-git-count-pill",
-                            Children = { new Text(repo.RecentCommits.Count.ToString(CultureInfo.InvariantCulture)) },
+                            Children = { new Text(repo.CommitEntries.Count.ToString(CultureInfo.InvariantCulture)) },
                         },
                         new Div
                         {
@@ -1018,15 +1706,48 @@ public sealed class AwGitRepositoriesView : Component
 
         if (isExpanded)
         {
-            var limit = Math.Min(repo.RecentCommits.Count, 8);
-            for (var i = 0; i < limit; i++)
+            foreach (var commit in repo.CommitEntries)
             {
-                var commit = repo.RecentCommits[i];
+                var capturedCommit = commit;
+                var meta = BuildCommitMeta(commit);
+                var middleChildren = new NodeList
+                {
+                    new Span
+                    {
+                        Class = "octopus-tree-name",
+                        Style = "flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
+                        Attributes = { ["title"] = commit.Subject },
+                        Children = { new Text(commit.Subject) },
+                    },
+                };
+
+                if (!string.IsNullOrWhiteSpace(meta))
+                {
+                    middleChildren.Add(new Span
+                    {
+                        Class = "octopus-explorer-hint",
+                        Style = "font-size: 10.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
+                        Children = { new Text(meta) },
+                    });
+                }
+
                 list.Children.Add(new Div
                 {
                     Key = commit.Hash,
                     Class = "octopus-git-change-row",
                     Style = "height: auto; min-height: 24px; padding: 3px 6px; gap: 6px; align-items: flex-start;",
+                    Attributes =
+                    {
+                        ["data-slot"] = "git-commit-row",
+                        ["data-hash"] = commit.Hash,
+                        ["data-expanded"] = commit.IsExpanded ? "true" : "false",
+                    },
+                    OnClick = _ =>
+                    {
+                        capturedCommit.IsExpanded = !capturedCommit.IsExpanded;
+                        OnToggleCommitFiles?.Invoke(repo, capturedCommit);
+                        Invalidate();
+                    },
                     Children =
                     {
                         new Span
@@ -1035,20 +1756,274 @@ public sealed class AwGitRepositoriesView : Component
                             Style = "font-family: var(--arc-font-mono); font-size: 10.5px; margin-top: 1px; flex-shrink: 0;",
                             Children = { new Text(commit.ShortHash) },
                         },
-                        new Span
+                        new Div
                         {
-                            Class = "octopus-tree-name",
-                            Style = "flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
-                            Attributes = { ["title"] = commit.Subject },
-                            Children = { new Text(commit.Subject) },
+                            Style = "display: flex; flex-direction: column; flex: 1; min-width: 0; gap: 1px;",
+                            Children = middleChildren,
+                        },
+                        new Div
+                        {
+                            Class = commit.IsExpanded ? "octopus-disclosure-chevron expanded" : "octopus-disclosure-chevron",
+                            Style = "margin-top: 2px;",
+                            Children = { new Icon { Document = ArcIcons.ChevronDown, Size = "12px" } },
                         },
                     },
+                });
+
+                if (commit.IsExpanded)
+                {
+                    if (commit.IsLoadingFiles)
+                    {
+                        list.Children.Add(new Div
+                        {
+                            Style = "display: flex; flex-direction: row; align-items: center; gap: 6px; padding: 2px 6px 4px 20px;",
+                            Children =
+                            {
+                                new ProgressRing { Indeterminate = true, Size = 10f },
+                                new Span
+                                {
+                                    Class = "octopus-explorer-hint",
+                                    Children = { new Text(AppLangResources.Get(AppLangResourceKind.ExplorerCommitFiles)) },
+                                },
+                            },
+                        });
+                    }
+                    else if (commit.ChangedFiles.Count == 0)
+                    {
+                        list.Children.Add(new Span
+                        {
+                            Class = "octopus-explorer-hint",
+                            Style = "padding: 2px 6px 4px 20px;",
+                            Children = { new Text(isZh ? "无变更文件" : "No changed files") },
+                        });
+                    }
+                    else
+                    {
+                        foreach (var file in commit.ChangedFiles)
+                        {
+                            var capturedFile = file;
+                            var (fileName, dirPath) = SplitPath(file.Path);
+                            var (tone, letter) = ResolveChangeToneAndLetter(file.Kind);
+                            var fileRowChildren = new NodeList
+                            {
+                                new FileIconView { IconKey = FileIcons.KeyFor(fileName, isDirectory: false), Size = 13 },
+                                new Span
+                                {
+                                    Class = "octopus-tree-name",
+                                    Attributes = { ["title"] = file.Path },
+                                    Children = { new Text(fileName) },
+                                },
+                            };
+
+                            if (!string.IsNullOrWhiteSpace(dirPath))
+                            {
+                                fileRowChildren.Add(new Span
+                                {
+                                    Class = "octopus-tree-subpath",
+                                    Attributes = { ["title"] = dirPath },
+                                    Children = { new Text(dirPath) },
+                                });
+                            }
+
+                            fileRowChildren.Add(new Div
+                            {
+                                Class = $"octopus-git-status-pill {tone}",
+                                Children = [new Text(letter)],
+                            });
+
+                            list.Children.Add(new Div
+                            {
+                                Key = $"{commit.Hash}:{file.Path}",
+                                Class = "octopus-git-commit-file-row",
+                                Attributes =
+                                {
+                                    ["data-slot"] = "git-commit-file-row",
+                                    ["data-path"] = file.Path,
+                                },
+                                OnClick = _ => OnOpenCommitFileDiff?.Invoke(repo, capturedCommit, capturedFile),
+                                Children = fileRowChildren,
+                            });
+                        }
+                    }
+                }
+            }
+
+            if (repo.IsLoadingMoreCommits)
+            {
+                list.Children.Add(new Div
+                {
+                    Class = "octopus-git-load-more-btn",
+                    Attributes = { ["data-slot"] = "git-loading-more-commits" },
+                    Children =
+                    {
+                        new ProgressRing { Indeterminate = true, Size = 12f },
+                        new Text(AppLangResources.Get(AppLangResourceKind.ExplorerLoadingMoreCommits)),
+                    },
+                });
+            }
+            else if (repo.CanLoadMoreCommits)
+            {
+                list.Children.Add(new Div
+                {
+                    Class = "octopus-git-load-more-btn",
+                    Attributes = { ["data-slot"] = "git-load-more-commits-btn" },
+                    OnClick = _ => OnLoadMoreCommits?.Invoke(repo),
+                    Children = { new Text(AppLangResources.Get(AppLangResourceKind.ExplorerLoadMoreCommits)) },
                 });
             }
         }
 
         return list;
     }
+
+    private Node BuildBranchGraphSection(AwGitRepositoryGroup repo, bool isZh)
+    {
+        var graphSection = new Div
+        {
+            Attributes = { ["data-slot"] = "git-branch-graph-section" },
+            Class = "octopus-git-section-divider",
+            Style = "display: flex; flex-direction: column; gap: 2px;",
+            Children =
+            {
+                new Div
+                {
+                    Class = "octopus-git-section-header",
+                    Attributes = { ["data-slot"] = "git-branch-graph-toggle" },
+                    OnClick = _ =>
+                    {
+                        repo.IsBranchGraphVisible = !repo.IsBranchGraphVisible;
+                        OnToggleBranchGraph?.Invoke(repo);
+                        Invalidate();
+                    },
+                    Children =
+                    {
+                        new Icon { Document = ArcIcons.GitBranch, Size = "12px" },
+                        new Span
+                        {
+                            Class = "octopus-explorer-caption",
+                            Style = "flex: 1;",
+                            Children = { new Text(AppLangResources.Get(AppLangResourceKind.ExplorerBranchGraph)) },
+                        },
+                        new Div
+                        {
+                            Class = repo.IsBranchGraphVisible ? "octopus-disclosure-chevron expanded" : "octopus-disclosure-chevron",
+                            Children = { new Icon { Document = ArcIcons.ChevronDown, Size = "12px" } },
+                        },
+                    },
+                },
+            },
+        };
+
+        if (repo.IsBranchGraphVisible)
+        {
+            var graphBodyChildren = new NodeList();
+            if (!string.IsNullOrWhiteSpace(repo.BranchGraphSummary))
+            {
+                graphBodyChildren.Add(new Span
+                {
+                    Class = "octopus-explorer-hint",
+                    Style = "padding: 2px 6px;",
+                    Children = { new Text(repo.BranchGraphSummary!) },
+                });
+            }
+
+            if (repo.BranchGraphCommits.Count == 0)
+            {
+                graphBodyChildren.Add(new Span
+                {
+                    Class = "octopus-explorer-hint",
+                    Style = "padding: 4px 6px;",
+                    Children =
+                    {
+                        new Text(repo.IsBusy
+                            ? AppLangResources.Get(AppLangResourceKind.ExplorerLoadingBranchGraph)
+                            : (isZh ? "暂无分支图数据" : "No branch graph commits loaded")),
+                    },
+                });
+            }
+            else
+            {
+                foreach (var graphCommit in repo.BranchGraphCommits)
+                {
+                    var rowChildren = new NodeList
+                    {
+                        new Div { Class = "octopus-git-graph-dot" },
+                        new Span
+                        {
+                            Class = "octopus-explorer-hint",
+                            Style = "font-family: var(--arc-font-mono); font-size: 10.5px; flex-shrink: 0;",
+                            Children = { new Text(graphCommit.ShortHash) },
+                        },
+                    };
+
+                    foreach (var branch in graphCommit.Branches)
+                    {
+                        rowChildren.Add(new Span
+                        {
+                            Class = "octopus-ex-chip",
+                            Style = "flex-shrink: 0;",
+                            Children = { new Text(branch) },
+                        });
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(graphCommit.Tag))
+                    {
+                        rowChildren.Add(new Span
+                        {
+                            Class = "octopus-ex-chip",
+                            Style = "flex-shrink: 0;",
+                            Children = { new Text(graphCommit.Tag!) },
+                        });
+                    }
+
+                    rowChildren.Add(new Span
+                    {
+                        Class = "octopus-tree-name",
+                        Attributes = { ["title"] = graphCommit.Subject },
+                        Children = { new Text(graphCommit.Subject) },
+                    });
+
+                    graphBodyChildren.Add(new Div
+                    {
+                        Key = $"graph-{graphCommit.Hash}",
+                        Class = "octopus-git-graph-row",
+                        Children = rowChildren,
+                    });
+                }
+            }
+
+            graphSection.Children.Add(new Div
+            {
+                Class = "octopus-git-branch-graph-body",
+                Attributes = { ["data-slot"] = "git-branch-graph-body" },
+                Children = graphBodyChildren,
+            });
+        }
+
+        return graphSection;
+    }
+
+    private static string BuildCommitMeta(AwGitCommitEntry commit)
+    {
+        var hasAuthor = !string.IsNullOrWhiteSpace(commit.Author);
+        var hasTime = !string.IsNullOrWhiteSpace(commit.RelativeTime);
+        if (hasAuthor && hasTime)
+        {
+            return $"{commit.Author} · {commit.RelativeTime}";
+        }
+
+        return hasAuthor ? commit.Author : commit.RelativeTime;
+    }
+
+    private static (string Tone, string Letter) ResolveChangeToneAndLetter(GitChangeKind kind) => kind switch
+    {
+        GitChangeKind.Added => ("add", "A"),
+        GitChangeKind.Untracked => ("add", "U"),
+        GitChangeKind.Deleted => ("del", "D"),
+        GitChangeKind.Renamed => ("ren", "R"),
+        GitChangeKind.Conflicted => ("del", "!"),
+        _ => ("mod", "M"),
+    };
 
     private static (string Name, string Directory) SplitPath(string relativePath)
     {

@@ -46,6 +46,14 @@ public sealed class AwSearchPanelView : Component
 
     public bool IsSearching { get; set; }
 
+    public string? SearchError { get; set; }
+
+    public bool IsSearchTruncated { get; set; }
+
+    public bool CanUndoLastReplace { get; set; }
+
+    public string? LastReplaceSummary { get; set; }
+
     public IReadOnlyList<AwSearchResultGroup> Results { get; set; } = [];
 
     public Action<string>? OnQueryChanged { get; set; }
@@ -69,6 +77,10 @@ public sealed class AwSearchPanelView : Component
     public Action<string>? OnSearchSubmitted { get; set; }
 
     public Action<string>? OnReplaceAllRequested { get; set; }
+
+    public Action<string>? OnReplaceInFileRequested { get; set; }
+
+    public Action? OnUndoReplaceRequested { get; set; }
 
     public Action<AwSearchResultMatch>? OnMatchClicked { get; set; }
 
@@ -122,6 +134,31 @@ public sealed class AwSearchPanelView : Component
                 Class = "octopus-git-count-pill",
                 Children = { new Text(group.Matches.Count.ToString(CultureInfo.InvariantCulture)) },
             });
+
+            var replaceVisibleForRows = ResultsOnly
+                ? ShowReplace
+                : (OnShowReplaceChanged is not null ? ShowReplace : (ShowReplace || _localShowReplace));
+            if (replaceVisibleForRows)
+            {
+                var replaceFileTip = isZh ? "替换此文件中的匹配项" : "Replace in this file";
+                headerChildren.Add(new Div
+                {
+                    Class = "octopus-git-inline-btn",
+                    Attributes =
+                    {
+                        ["data-slot"] = "search-replace-file-btn",
+                        ["data-path"] = group.RelativePath,
+                        ["title"] = replaceFileTip,
+                        ["aria-label"] = replaceFileTip,
+                    },
+                    OnClick = e =>
+                    {
+                        e.StopPropagation();
+                        OnReplaceInFileRequested?.Invoke(filePath);
+                    },
+                    Children = [new Icon { Document = ArcIcons.ReplaceAll, Size = "12px" }],
+                });
+            }
 
             headerChildren.Add(new Div
             {
@@ -253,6 +290,75 @@ public sealed class AwSearchPanelView : Component
             }
         }
 
+        if (CanUndoLastReplace || !string.IsNullOrWhiteSpace(LastReplaceSummary))
+        {
+            var summaryText = !string.IsNullOrWhiteSpace(LastReplaceSummary)
+                ? LastReplaceSummary!
+                : (isZh ? "已完成替换" : "Replaced matches");
+            var undoChildren = new NodeList
+            {
+                new Span
+                {
+                    Class = "octopus-explorer-hint",
+                    Style = "flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;",
+                    Attributes = { ["title"] = summaryText },
+                    Children = { new Text(summaryText) },
+                },
+            };
+
+            if (CanUndoLastReplace)
+            {
+                var undoLabel = isZh ? "撤销" : "Undo";
+                undoChildren.Add(new ArcButton
+                {
+                    Variant = ButtonVariant.Ghost,
+                    Size = ControlSize.Small,
+                    OnClick = _ => OnUndoReplaceRequested?.Invoke(),
+                    Rest = new AttributeDictionary
+                    {
+                        ["data-slot"] = "search-undo-replace-btn",
+                        ["title"] = isZh ? "撤销上次替换" : "Undo last replace",
+                    },
+                    Children = new NodeList
+                    {
+                        new Icon { Document = ArcIcons.Undo2, Size = "12px" },
+                        new Span { Style = "margin-left: 3px;", Children = { new Text(undoLabel) } },
+                    },
+                });
+            }
+
+            rootChildren.Add(new Div
+            {
+                Class = "octopus-search-undo-bar",
+                Style = ResultsOnly ? "margin: 0 8px 4px 8px;" : string.Empty,
+                Attributes = { ["data-slot"] = "search-undo-replace-bar" },
+                Children = undoChildren,
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(SearchError))
+        {
+            rootChildren.Add(new Div
+            {
+                Class = "octopus-search-error-banner",
+                Style = ResultsOnly ? "margin: 0 8px 4px 8px;" : string.Empty,
+                Attributes = { ["data-slot"] = "search-error-banner" },
+                Children =
+                {
+                    new Span
+                    {
+                        Style = "display: inline-flex; flex-shrink: 0; margin-top: 1px;",
+                        Children = { new Icon { Document = ArcIcons.CircleAlert, Size = "12px" } },
+                    },
+                    new Span
+                    {
+                        Style = "flex: 1; min-width: 0; white-space: normal; word-break: break-word;",
+                        Children = { new Text(SearchError!) },
+                    },
+                },
+            });
+        }
+
         if (IsSearching)
         {
             rootChildren.Add(new Div
@@ -271,17 +377,39 @@ public sealed class AwSearchPanelView : Component
                 },
             });
         }
-        else if (Results.Count > 0)
+        else if (Results.Count > 0 || IsSearchTruncated)
         {
-            var summary = isZh
-                ? string.Create(CultureInfo.InvariantCulture, $"{Results.Count} 个文件中共 {totalMatches} 处匹配")
-                : string.Create(CultureInfo.InvariantCulture, $"{totalMatches} matches in {Results.Count} files");
-            rootChildren.Add(new Span
+            var statusRowChildren = new NodeList();
+            if (Results.Count > 0)
             {
-                Class = "octopus-explorer-hint",
-                Style = ResultsOnly ? "padding: 2px 10px 4px 10px; flex-shrink: 0;" : "padding: 0 2px; flex-shrink: 0;",
-                Attributes = { ["data-slot"] = "search-summary" },
-                Children = { new Text(summary) },
+                var summary = isZh
+                    ? string.Create(CultureInfo.InvariantCulture, $"{Results.Count} 个文件中共 {totalMatches} 处匹配")
+                    : string.Create(CultureInfo.InvariantCulture, $"{totalMatches} matches in {Results.Count} files");
+                statusRowChildren.Add(new Span
+                {
+                    Class = "octopus-explorer-hint",
+                    Style = "flex: 1; min-width: 0;",
+                    Attributes = { ["data-slot"] = "search-summary" },
+                    Children = { new Text(summary) },
+                });
+            }
+
+            if (IsSearchTruncated)
+            {
+                statusRowChildren.Add(new Badge
+                {
+                    Variant = BadgeVariant.Warning,
+                    Rest = new AttributeDictionary { ["data-slot"] = "search-truncated-badge" },
+                    Children = new NodeList { new Text(isZh ? "结果已截断" : "Truncated") },
+                });
+            }
+
+            rootChildren.Add(new Div
+            {
+                Style = ResultsOnly
+                    ? "display: flex; flex-direction: row; align-items: center; gap: 6px; padding: 2px 10px 4px 10px; flex-shrink: 0;"
+                    : "display: flex; flex-direction: row; align-items: center; gap: 6px; padding: 0 2px; flex-shrink: 0;",
+                Children = statusRowChildren,
             });
         }
 
@@ -523,6 +651,10 @@ public sealed class AwSearchPanelView : Component
         UseRegex = o.UseRegex;
         ResultsOnly = o.ResultsOnly;
         IsSearching = o.IsSearching;
+        SearchError = o.SearchError;
+        IsSearchTruncated = o.IsSearchTruncated;
+        CanUndoLastReplace = o.CanUndoLastReplace;
+        LastReplaceSummary = o.LastReplaceSummary;
         Results = o.Results;
         OnQueryChanged = o.OnQueryChanged;
         OnIncludeGlobChanged = o.OnIncludeGlobChanged;
@@ -535,6 +667,8 @@ public sealed class AwSearchPanelView : Component
         OnUseRegexChanged = o.OnUseRegexChanged;
         OnSearchSubmitted = o.OnSearchSubmitted;
         OnReplaceAllRequested = o.OnReplaceAllRequested;
+        OnReplaceInFileRequested = o.OnReplaceInFileRequested;
+        OnUndoReplaceRequested = o.OnUndoReplaceRequested;
         OnMatchClicked = o.OnMatchClicked;
     }
 }

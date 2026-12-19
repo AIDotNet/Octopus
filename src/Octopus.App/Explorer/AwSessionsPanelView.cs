@@ -19,6 +19,12 @@ public sealed class AwSessionsPanelView : Component
 
     public AwSessionsPanelState State { get; set; } = new();
 
+    public string WorkspaceFilter { get; set; } = "all";
+
+    public IReadOnlyList<string>? AvailableWorkspaces { get; set; }
+
+    public Action<string>? OnWorkspaceFilterChanged { get; set; }
+
     public Action? OnRefresh { get; set; }
 
     public Action<AwSessionItemRow>? OnContinueSession { get; set; }
@@ -58,6 +64,9 @@ public sealed class AwSessionsPanelView : Component
     {
         var o = (AwSessionsPanelView)other;
         State = o.State;
+        WorkspaceFilter = o.WorkspaceFilter;
+        AvailableWorkspaces = o.AvailableWorkspaces;
+        OnWorkspaceFilterChanged = o.OnWorkspaceFilterChanged;
         OnRefresh = o.OnRefresh;
         OnContinueSession = o.OnContinueSession;
         SubscribeState(State);
@@ -146,6 +155,17 @@ public sealed class AwSessionsPanelView : Component
             },
         };
 
+        var allSessions = State.Agents
+            .Where(static a => a.Sessions is { Count: > 0 })
+            .SelectMany(static a => a.Sessions!);
+        var workspaceChips = BuildWorkspaceFilterBar(ResolveWorkspaceOptions(allSessions));
+        var activeWorkspace = NormalizeWorkspaceFilter(WorkspaceFilter);
+        var visibleAgents = IsAllWorkspaceFilter(activeWorkspace)
+            ? State.Agents.ToList()
+            : State.Agents
+                .Where(a => a.Sessions is null || a.Sessions.Any(s => MatchesWorkspace(s, activeWorkspace)))
+                .ToList();
+
         var bodyItems = new NodeList();
         if (State.IsLoading)
         {
@@ -165,7 +185,7 @@ public sealed class AwSessionsPanelView : Component
             });
         }
 
-        if (State.Agents.Count == 0 && !State.IsLoading)
+        if (visibleAgents.Count == 0 && !State.IsLoading)
         {
             bodyItems.Add(new Div
             {
@@ -193,7 +213,7 @@ public sealed class AwSessionsPanelView : Component
         }
         else
         {
-            foreach (var agent in State.Agents)
+            foreach (var agent in visibleAgents)
             {
                 var captured = agent;
                 bodyItems.Add(new Div
@@ -344,28 +364,32 @@ public sealed class AwSessionsPanelView : Component
             }
         }
 
+        var pageChildren = new NodeList { header };
+        if (workspaceChips is not null)
+        {
+            pageChildren.Add(workspaceChips);
+        }
+
+        pageChildren.Add(new ScrollArea
+        {
+            Orientation = ScrollOrientation.Vertical,
+            ShowFadeMask = false,
+            Class = "flex-1 min-h-0",
+            Children = new NodeList
+            {
+                new Div
+                {
+                    Style = "display: flex; flex-direction: column; padding: 0 6px 12px 6px; gap: 2px;",
+                    Children = bodyItems,
+                },
+            },
+        });
+
         return new Div
         {
             Attributes = { ["data-slot"] = "sessions-panel-view" },
             Style = "display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0;",
-            Children =
-            {
-                header,
-                new ScrollArea
-                {
-                    Orientation = ScrollOrientation.Vertical,
-                    ShowFadeMask = false,
-                    Class = "flex-1 min-h-0",
-                    Children = new NodeList
-                    {
-                        new Div
-                        {
-                            Style = "display: flex; flex-direction: column; padding: 0 6px 12px 6px; gap: 2px;",
-                            Children = bodyItems,
-                        },
-                    },
-                },
-            },
+            Children = pageChildren,
         };
     }
 
@@ -374,20 +398,50 @@ public sealed class AwSessionsPanelView : Component
         var backTip = AppLangResources.Get(AppLangResourceKind.SessionsBack);
         var refreshTip = AppLangResources.Get(AppLangResourceKind.SessionsRefresh);
         var filter = State.FilterText.Trim();
+        var activeWorkspace = NormalizeWorkspaceFilter(WorkspaceFilter);
+        var workspaceOptions = ResolveWorkspaceOptions(agent.Sessions);
+        var workspaceChips = BuildWorkspaceFilterBar(workspaceOptions);
+        var showWorkspaceTag = workspaceOptions.Count > 1;
+
         var sessions = (agent.Sessions ?? [])
+            .Where(s => MatchesWorkspace(s, activeWorkspace))
             .Where(s => filter.Length == 0
                 || s.Title.Contains(filter, StringComparison.OrdinalIgnoreCase)
-                || s.MetaText.Contains(filter, StringComparison.OrdinalIgnoreCase))
+                || s.MetaText.Contains(filter, StringComparison.OrdinalIgnoreCase)
+                || (!string.IsNullOrWhiteSpace(s.WorkspaceLabel)
+                    && s.WorkspaceLabel.Contains(filter, StringComparison.OrdinalIgnoreCase)))
             .ToList();
 
         var rows = new NodeList();
         foreach (var item in sessions)
         {
             var captured = item;
+            var metaRowChildren = new NodeList
+            {
+                new Span
+                {
+                    Class = "octopus-explorer-hint",
+                    Style = "flex: 1; min-width: 0; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
+                    Children = { new Text(item.MetaText) },
+                },
+            };
+
+            if ((showWorkspaceTag || item.IsWorktree) && !string.IsNullOrWhiteSpace(item.WorkspaceLabel))
+            {
+                metaRowChildren.Add(new Span
+                {
+                    Class = "octopus-ex-chip",
+                    Attributes = { ["data-slot"] = "session-workspace-tag" },
+                    Style = "flex-shrink: 0;",
+                    Children = { new Text(item.WorkspaceLabel!) },
+                });
+            }
+
             rows.Add(new Div
             {
                 Key = item.SessionId,
                 Class = "octopus-ex-row-btn",
+                Attributes = { ["data-slot"] = "session-item-row" },
                 Style = "flex-direction: column; align-items: stretch; gap: 2px; padding: 5px 8px;",
                 OnClick = _ => OnContinueSession?.Invoke(captured),
                 Children =
@@ -411,129 +465,254 @@ public sealed class AwSessionsPanelView : Component
                             },
                         },
                     },
-                    new Span
+                    new Div
                     {
-                        Class = "octopus-explorer-hint",
-                        Style = "white-space: nowrap; overflow: hidden; text-overflow: ellipsis;",
-                        Children = { new Text(item.MetaText) },
+                        Style = "display: flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0;",
+                        Children = metaRowChildren,
                     },
                 },
             });
         }
 
-        return new Div
+        var pageChildren = new NodeList
         {
-            Attributes = { ["data-slot"] = "sessions-panel-view" },
-            Style = "display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; gap: 4px;",
-            Children =
+            new Div
             {
-                new Div
+                Class = "octopus-explorer-header",
+                Children =
                 {
-                    Class = "octopus-explorer-header",
-                    Children =
+                    new Div
                     {
-                        new Div
+                        Style = "display: flex; flex-direction: row; align-items: center; gap: 5px; flex: 1; min-width: 0;",
+                        Children =
                         {
-                            Style = "display: flex; flex-direction: row; align-items: center; gap: 5px; flex: 1; min-width: 0;",
-                            Children =
+                            new Div
                             {
-                                new Div
+                                Class = "octopus-explorer-icon-btn",
+                                Attributes = { ["title"] = backTip, ["aria-label"] = backTip },
+                                OnClick = _ =>
                                 {
-                                    Class = "octopus-explorer-icon-btn",
-                                    Attributes = { ["title"] = backTip, ["aria-label"] = backTip },
-                                    OnClick = _ =>
-                                    {
-                                        State.SelectedAgentId = null;
-                                        Invalidate();
-                                    },
-                                    Children = [new Icon { Document = ArcIcons.ChevronLeft, Size = "14px" }],
+                                    State.SelectedAgentId = null;
+                                    Invalidate();
                                 },
-                                new AgentIcon { AgentId = agent.AgentId, AgentName = agent.Name, Size = 16 },
-                                new Span
-                                {
-                                    Class = "octopus-explorer-project-title",
-                                    Children = { new Text(agent.Name) },
-                                },
+                                Children = [new Icon { Document = ArcIcons.ChevronLeft, Size = "14px" }],
                             },
-                        },
-                        new Div
-                        {
-                            Class = State.IsLoading ? "octopus-explorer-icon-btn busy" : "octopus-explorer-icon-btn",
-                            Attributes =
+                            new AgentIcon { AgentId = agent.AgentId, AgentName = agent.Name, Size = 16 },
+                            new Span
                             {
-                                ["data-slot"] = "sessions-refresh-btn",
-                                ["data-loading"] = State.IsLoading ? "true" : "false",
-                                ["title"] = refreshTip,
-                                ["aria-label"] = refreshTip,
-                            },
-                            OnClick = _ =>
-                            {
-                                if (!State.IsLoading)
-                                {
-                                    OnRefresh?.Invoke();
-                                }
-                            },
-                            Children = State.IsLoading
-                                ? [new ProgressRing { Indeterminate = true, Size = 12f }]
-                                : [new Icon { Document = ArcIcons.RefreshCw, Size = "13px" }],
-                        },
-                    },
-                },
-                new Div
-                {
-                    Style = "padding: 0 8px;",
-                    Children =
-                    {
-                        new SearchField
-                        {
-                            Size = ControlSize.Small,
-                            Value = State.FilterText,
-                            Placeholder = AppLangResources.Get(AppLangResourceKind.SessionsSearch),
-                            ValueChanged = v =>
-                            {
-                                State.FilterText = v;
-                                Invalidate();
+                                Class = "octopus-explorer-project-title",
+                                Children = { new Text(agent.Name) },
                             },
                         },
                     },
-                },
-                new ScrollArea
-                {
-                    Orientation = ScrollOrientation.Vertical,
-                    ShowFadeMask = false,
-                    Class = "flex-1 min-h-0",
-                    Children = new NodeList
+                    new Div
                     {
-                        rows.Count == 0
-                            ? State.IsLoading
-                                ? new Div
-                                {
-                                    Class = "octopus-ex-inline-loading",
-                                    Attributes = { ["data-slot"] = "sessions-loading" },
-                                    Children =
-                                    {
-                                        new ProgressRing { Indeterminate = true, Size = 12f },
-                                        new Span
-                                        {
-                                            Class = "octopus-explorer-hint",
-                                            Children = { new Text(AppLangResources.Get(AppLangResourceKind.SessionsLoading)) },
-                                        },
-                                    },
-                                }
-                                : new Span
-                                {
-                                    Class = "octopus-explorer-hint",
-                                    Style = "padding: 10px 12px; display: block;",
-                                    Children = { new Text(AppLangResources.Get(AppLangResourceKind.SessionsNoMatch)) },
-                                }
-                            : new Div
+                        Class = State.IsLoading ? "octopus-explorer-icon-btn busy" : "octopus-explorer-icon-btn",
+                        Attributes =
+                        {
+                            ["data-slot"] = "sessions-refresh-btn",
+                            ["data-loading"] = State.IsLoading ? "true" : "false",
+                            ["title"] = refreshTip,
+                            ["aria-label"] = refreshTip,
+                        },
+                        OnClick = _ =>
+                        {
+                            if (!State.IsLoading)
                             {
-                                Style = "display: flex; flex-direction: column; padding: 0 6px 12px 6px; gap: 2px;",
-                                Children = rows,
-                            },
+                                OnRefresh?.Invoke();
+                            }
+                        },
+                        Children = State.IsLoading
+                            ? [new ProgressRing { Indeterminate = true, Size = 12f }]
+                            : [new Icon { Document = ArcIcons.RefreshCw, Size = "13px" }],
+                    },
+                },
+            },
+            new Div
+            {
+                Style = "padding: 0 8px;",
+                Children =
+                {
+                    new SearchField
+                    {
+                        Size = ControlSize.Small,
+                        Value = State.FilterText,
+                        Placeholder = AppLangResources.Get(AppLangResourceKind.SessionsSearch),
+                        ValueChanged = v =>
+                        {
+                            State.FilterText = v;
+                            Invalidate();
+                        },
                     },
                 },
             },
         };
+
+        if (workspaceChips is not null)
+        {
+            pageChildren.Add(workspaceChips);
+        }
+
+        pageChildren.Add(new ScrollArea
+        {
+            Orientation = ScrollOrientation.Vertical,
+            ShowFadeMask = false,
+            Class = "flex-1 min-h-0",
+            Children = new NodeList
+            {
+                rows.Count == 0
+                    ? State.IsLoading
+                        ? new Div
+                        {
+                            Class = "octopus-ex-inline-loading",
+                            Attributes = { ["data-slot"] = "sessions-loading" },
+                            Children =
+                            {
+                                new ProgressRing { Indeterminate = true, Size = 12f },
+                                new Span
+                                {
+                                    Class = "octopus-explorer-hint",
+                                    Children = { new Text(AppLangResources.Get(AppLangResourceKind.SessionsLoading)) },
+                                },
+                            },
+                        }
+                        : new Span
+                        {
+                            Class = "octopus-explorer-hint",
+                            Style = "padding: 10px 12px; display: block;",
+                            Children = { new Text(AppLangResources.Get(AppLangResourceKind.SessionsNoMatch)) },
+                        }
+                    : new Div
+                    {
+                        Style = "display: flex; flex-direction: column; padding: 0 6px 12px 6px; gap: 2px;",
+                        Children = rows,
+                    },
+            },
+        });
+
+        return new Div
+        {
+            Attributes = { ["data-slot"] = "sessions-panel-view" },
+            Style = "display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; gap: 4px;",
+            Children = pageChildren,
+        };
     }
+
+    private List<string> ResolveWorkspaceOptions(IEnumerable<AwSessionItemRow>? sessions)
+    {
+        var result = new List<string>();
+        var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+
+        if (AvailableWorkspaces is not null)
+        {
+            foreach (var ws in AvailableWorkspaces)
+            {
+                if (!string.IsNullOrWhiteSpace(ws))
+                {
+                    var trimmed = ws.Trim();
+                    if (!IsAllWorkspaceFilter(trimmed) && seen.Add(trimmed))
+                    {
+                        result.Add(trimmed);
+                    }
+                }
+            }
+        }
+
+        if (sessions is not null)
+        {
+            foreach (var session in sessions)
+            {
+                if (!string.IsNullOrWhiteSpace(session.WorkspaceLabel))
+                {
+                    var trimmed = session.WorkspaceLabel!.Trim();
+                    if (!IsAllWorkspaceFilter(trimmed) && seen.Add(trimmed))
+                    {
+                        result.Add(trimmed);
+                    }
+                }
+            }
+        }
+
+        return result;
+    }
+
+    private Node? BuildWorkspaceFilterBar(IReadOnlyList<string> workspaces)
+    {
+        if (workspaces.Count <= 1)
+        {
+            return null;
+        }
+
+        var active = NormalizeWorkspaceFilter(WorkspaceFilter);
+        var isAllActive = IsAllWorkspaceFilter(active);
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+
+        var chips = new NodeList
+        {
+            new Div
+            {
+                Key = "ws-chip-all",
+                Class = isAllActive ? "octo-sessions-workspace-chip active" : "octo-sessions-workspace-chip",
+                Attributes =
+                {
+                    ["data-slot"] = "sessions-workspace-chip",
+                    ["data-workspace"] = "all",
+                    ["data-active"] = isAllActive ? "true" : "false",
+                },
+                OnClick = _ => SelectWorkspaceFilter("all"),
+                Children = { new Text(isZh ? "全部" : "All") },
+            },
+        };
+
+        foreach (var workspace in workspaces)
+        {
+            var captured = workspace;
+            var isSelected = !isAllActive && string.Equals(active, captured, StringComparison.OrdinalIgnoreCase);
+            chips.Add(new Div
+            {
+                Key = $"ws-chip-{captured}",
+                Class = isSelected ? "octo-sessions-workspace-chip active" : "octo-sessions-workspace-chip",
+                Attributes =
+                {
+                    ["data-slot"] = "sessions-workspace-chip",
+                    ["data-workspace"] = captured,
+                    ["data-active"] = isSelected ? "true" : "false",
+                    ["title"] = captured,
+                },
+                OnClick = _ => SelectWorkspaceFilter(captured),
+                Children = { new Text(captured) },
+            });
+        }
+
+        return new Div
+        {
+            Class = "octo-sessions-workspace-chips",
+            Attributes = { ["data-slot"] = "sessions-workspace-filter" },
+            Children = chips,
+        };
+    }
+
+    private void SelectWorkspaceFilter(string workspace)
+    {
+        var normalized = NormalizeWorkspaceFilter(workspace);
+        if (string.Equals(NormalizeWorkspaceFilter(WorkspaceFilter), normalized, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        WorkspaceFilter = normalized;
+        OnWorkspaceFilterChanged?.Invoke(normalized);
+        Invalidate();
+    }
+
+    private static string NormalizeWorkspaceFilter(string? filter) =>
+        string.IsNullOrWhiteSpace(filter) ? "all" : filter.Trim();
+
+    private static bool IsAllWorkspaceFilter(string? filter) =>
+        string.IsNullOrWhiteSpace(filter) || string.Equals(filter.Trim(), "all", StringComparison.OrdinalIgnoreCase);
+
+    private static bool MatchesWorkspace(AwSessionItemRow session, string activeWorkspace) =>
+        IsAllWorkspaceFilter(activeWorkspace)
+        || (!string.IsNullOrWhiteSpace(session.WorkspaceLabel)
+            && string.Equals(session.WorkspaceLabel.Trim(), activeWorkspace, StringComparison.OrdinalIgnoreCase));
 }
