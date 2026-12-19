@@ -507,6 +507,50 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
         return Manager.ExecuteCommandAsync(commandId, args, cancellationToken);
     }
 
+    /// <summary>Activates <paramref name="pluginId"/> when needed and executes its registered command <paramref name="commandId"/>.</summary>
+    public async Task<JsonNode?> ExecuteCommandAsync(
+        string pluginId,
+        string commandId,
+        JsonArray? args = null,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        if (!string.IsNullOrWhiteSpace(pluginId))
+        {
+            await Manager.EnsureActiveAsync(pluginId, waitForActivation: true, cancellationToken).ConfigureAwait(false);
+        }
+
+        return await Manager.ExecuteCommandAsync(commandId, args, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Enumerates all commands registered by enabled plugins for QuickJump / command palette display.</summary>
+    public IReadOnlyList<AwPluginCommandDescriptor> GetRegisteredCommands()
+    {
+        ObjectDisposedException.ThrowIf(Volatile.Read(ref _disposed) != 0, this);
+        var language = AwPluginLiveHelpers.LanguageOf(_settings);
+        var list = new List<AwPluginCommandDescriptor>();
+        foreach (var (host, command) in Manager.Commands)
+        {
+            if (host.State is PluginHostState.Failed or PluginHostState.Stopped)
+            {
+                continue;
+            }
+
+            var pluginName = AwPluginLiveHelpers.PluginNameOf(host, language);
+            var title = command.Localized.Pick(language, "title") ?? command.Title;
+            var category = command.Localized.Pick(language, "category") ?? command.Category;
+            list.Add(new AwPluginCommandDescriptor(
+                PluginId: host.Id,
+                PluginName: pluginName,
+                CommandId: command.Id,
+                Title: title,
+                Category: category,
+                IconName: AwPluginLiveHelpers.NormalizeIconName(command.Icon)));
+        }
+
+        return list;
+    }
+
     /// <summary>Registers a built-in <c>octopus.*</c> host command callable by plugins via <c>commands.execute</c>.</summary>
     public void RegisterHostCommand(
         string commandId,

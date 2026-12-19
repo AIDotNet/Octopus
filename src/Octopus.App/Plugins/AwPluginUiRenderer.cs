@@ -707,17 +707,8 @@ public sealed class AwPluginUiRenderer
         };
     }
 
-    private static Node RenderCanvas(JsonObject p)
-    {
-        var width = (float)Math.Clamp(Num(p, "width") ?? 240, 16, 2000);
-        var height = (float)Math.Clamp(Num(p, "height") ?? 120, 16, 2000);
-        return new DrawingSurface(_ => { })
-        {
-            Width = width,
-            Height = height,
-            Attributes = { ["data-plugin-type"] = "Canvas" },
-        };
-    }
+    private Node RenderCanvas(JsonObject p) =>
+        AwPluginCanvasRenderer.CreateSurface(p, (evt, payload) => FireEvent(p, evt, payload));
 
     private Node RenderButton(JsonObject p, bool isIcon)
     {

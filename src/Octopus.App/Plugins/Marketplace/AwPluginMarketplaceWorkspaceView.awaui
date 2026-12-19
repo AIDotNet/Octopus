@@ -909,6 +909,112 @@
             </div>
         </div>
     }
+
+    <!-- Install / Upgrade Permission Consent Modal (Security P0) -->
+    @if (EffectiveState.PendingInstallConsent is { } consent)
+    {
+        <div class="octo-mp-modal-backdrop"
+             data-slot="marketplace-install-consent-backdrop"
+             @onclick="@(() => EffectiveState.CancelPendingInstallConsent())">
+            <div class="octo-mp-modal octo-mp-consent-modal"
+                 data-slot="marketplace-install-consent-modal"
+                 data-plugin-id="@consent.PluginId"
+                 @onclick="@(e => e.StopPropagation())">
+                <div class="octo-mp-modal-header">
+                    <div style="display: flex; flex-direction: column; gap: 4px; flex: 1; min-width: 0;">
+                        <div class="octo-mp-consent-title-row">
+                            <Icon Document="@AwPluginMarketplaceIcons.ShieldAlert" Size="16px" />
+                            <text style="font-size: 16px; font-weight: 700; color: var(--arc-foreground);">
+                                @(consent.IsUpgrade
+                                    ? AwPluginMarketplaceState.Bi($"升级权限审核 · {consent.PluginName}", $"Review upgrade permissions · {consent.PluginName}")
+                                    : AwPluginMarketplaceState.Bi($"安装权限审核 · {consent.PluginName}", $"Review permissions · {consent.PluginName}"))
+                            </text>
+                        </div>
+                        <text class="octo-mp-hint" style="font-size: 12px; color: var(--arc-text-secondary);">
+                            @(consent.IsUpgrade && !string.IsNullOrWhiteSpace(consent.PreviousVersion)
+                                ? AwPluginMarketplaceState.Bi(
+                                    $"{consent.PluginId} 从 v{consent.PreviousVersion} 升级至 v{consent.Version}，请求新增或扩展以下权限：",
+                                    $"{consent.PluginId} is upgrading from v{consent.PreviousVersion} to v{consent.Version} and requests new or broader permissions:")
+                                : AwPluginMarketplaceState.Bi(
+                                    $"{consent.PluginId} v{consent.Version} 请求以下权限，确认信任后再批准安装：",
+                                    $"{consent.PluginId} v{consent.Version} requests the following permissions. Approve only if you trust this plugin:"))
+                        </text>
+                    </div>
+                    <div class="octo-mp-icon-btn"
+                         data-action="consent-close"
+                         @onclick="@(() => EffectiveState.CancelPendingInstallConsent())">
+                        <Icon Document="@ArcIcons.X" Size="14px" />
+                    </div>
+                </div>
+
+                @if (consent.HighestRisk == global::Octopus.Core.Plugins.PermissionRisk.High || consent.IsPermissionEscalation)
+                {
+                    <AwA.Arc.Alert Tone="@(consent.HighestRisk == global::Octopus.Core.Plugins.PermissionRisk.High ? AlertTone.Danger : AlertTone.Warning)"
+                                   Title="@(consent.IsPermissionEscalation
+                                       ? AwPluginMarketplaceState.Bi("检测到权限升级", "Permission escalation detected")
+                                       : AwPluginMarketplaceState.Bi("包含高风险权限", "High-risk permissions requested"))"
+                                   Description="@AwPluginMarketplaceState.Bi(
+                                       "批准后将立即授予所需权限；您随时可以在插件详情页或设置中单独撤销。",
+                                       "Approving grants the required permissions immediately. You can revoke individual permissions at any time in plugin details or Settings.")" />
+                }
+
+                <div class="octo-mp-grouped-card" data-slot="marketplace-consent-permissions">
+                    @foreach (var perm in consent.RequestedPermissions)
+                    {
+                        var capturedPerm = perm;
+                        var isNewlyAdded = consent.IsUpgrade && consent.NewlyAddedPermissions.Any(p => string.Equals(p.Title, capturedPerm.Title, StringComparison.Ordinal));
+                        <div @key="@($"consent:{consent.PluginId}:{capturedPerm.Key}:{capturedPerm.Title}")" class="octo-mp-perm-row">
+                            <div class="octo-mp-perm-left">
+                                <div style="margin-top: 2px; color: var(--arc-text-secondary); flex-shrink: 0;">
+                                    <Icon Document="@AwPluginMarketplaceIcons.KeyRound" Size="13px" />
+                                </div>
+                                <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1;">
+                                    <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex-wrap: wrap;">
+                                        <text class="octo-mp-mono" style="color: var(--arc-foreground);">@capturedPerm.Title</text>
+                                        <AwA.Arc.Badge Variant="@capturedPerm.RiskVariant">@capturedPerm.RiskLabel</AwA.Arc.Badge>
+                                        @if (isNewlyAdded)
+                                        {
+                                            <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AwPluginMarketplaceState.Bi("新增", "New")</AwA.Arc.Badge>
+                                        }
+                                        @if (capturedPerm.IsOptional)
+                                        {
+                                            <AwA.Arc.Badge Variant="BadgeVariant.Outline">@AwPluginMarketplaceState.Bi("可选", "Optional")</AwA.Arc.Badge>
+                                        }
+                                    </div>
+                                    @if (!string.IsNullOrWhiteSpace(capturedPerm.Reason))
+                                    {
+                                        <text class="octo-mp-hint">@capturedPerm.Reason</text>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+
+                <div class="octo-mp-modal-footer">
+                    <text class="octo-mp-hint">
+                        @AwPluginMarketplaceState.Bi($"共 {consent.RequestedPermissions.Count} 项声明权限", $"{consent.RequestedPermissions.Count} declared permission(s)")
+                    </text>
+                    <div style="display: flex; flex-direction: row; align-items: center; gap: 8px;">
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                        Size="ControlSize.Small"
+                                        Rest="@(new global::AwAUI.UI.AttributeDictionary { ["data-action"] = "consent-cancel" })"
+                                        OnClick="@(_ => EffectiveState.CancelPendingInstallConsent())">
+                            @AwPluginMarketplaceState.Bi("取消", "Cancel")
+                        </AwA.Arc.Button>
+                        <AwA.Arc.Button Variant="@(consent.HighestRisk == global::Octopus.Core.Plugins.PermissionRisk.High ? ButtonVariant.Danger : ButtonVariant.Primary)"
+                                        Size="ControlSize.Small"
+                                        Rest="@(new global::AwAUI.UI.AttributeDictionary { ["data-action"] = "consent-approve" })"
+                                        OnClick="@(_ => EffectiveState.ApprovePendingInstallConsent())">
+                            @(consent.IsUpgrade
+                                ? AwPluginMarketplaceState.Bi("批准并升级", "Approve & Upgrade")
+                                : AwPluginMarketplaceState.Bi("批准并安装", "Approve & Install"))
+                        </AwA.Arc.Button>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
 </div>
 
 @code {

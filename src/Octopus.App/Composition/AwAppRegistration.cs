@@ -28,6 +28,7 @@ using Octopus.FileSystem;
 using Octopus.Git;
 using Octopus.Platform;
 using Octopus.Plugins;
+using Octopus.Terminal.AwAUI;
 using Octopus.Plugins.Catalog;
 using Octopus.Plugins.Customizations;
 using Octopus.Plugins.Jaunt;
@@ -118,6 +119,7 @@ internal static class AwAppRegistration
         services.AddSingleton<QuickJumpPaletteState>();
         services.AddSingleton<AwExplorerPanelState>();
         services.AddSingleton(static _ => new AwWarmAgentDocking());
+        services.TryAddSingleton<TerminalSessionRegistry>();
 
         // Wave 4 live runtime bridges (100% NativeAOT-safe explicit factories, zero reflection).
         services.TryAddSingleton<IAwAgentTransportFactory>(static sp => new AwAcpAgentTransportFactory(

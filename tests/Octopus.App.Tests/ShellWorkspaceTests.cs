@@ -751,11 +751,10 @@ public sealed class ShellWorkspaceTests
         rightPanel = FindByAttr(botRoot, "data-slot", "octopus-right-panel");
         Assert.NotNull(FindByAttr(rightPanel!, "data-slot", "bot-group-right-panel"));
 
-        // Switching Bot sub-mode to calendar switches right panel to AwBotCalendarInspectorView
+        // Switching Bot sub-mode to calendar renders the live AwBotCalendarInspectorView inside calendar view
         botShell.SetBotSubMode("calendar");
         session.PumpFrames(2);
-        rightPanel = FindByAttr(botRoot, "data-slot", "octopus-right-panel");
-        Assert.NotNull(FindByAttr(rightPanel!, "data-slot", "bot-calendar-inspector"));
+        Assert.NotNull(FindByAttr(botRoot, "data-slot", "bot-calendar-inspector"));
 
         // Opening Settings overlay renders full-window overlay with top-40px draggable inset bar + back button
         botShell.OpenSettings("appearance");

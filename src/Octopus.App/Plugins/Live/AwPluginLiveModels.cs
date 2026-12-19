@@ -150,6 +150,24 @@ public sealed record AwPluginItemDecoration(
     string? Color,
     string? Tooltip);
 
+/// <summary>File-tree decoration contributed via <c>decorations.registerFileDecorationProvider</c>.</summary>
+public sealed record AwPluginFileDecoration(
+    string PluginId,
+    string Path,
+    string? Badge,
+    string? Color,
+    string? Tooltip,
+    bool Propagate = false);
+
+/// <summary>Plugin command metadata exposed for command palette and QuickJump enumeration.</summary>
+public sealed record AwPluginCommandDescriptor(
+    string PluginId,
+    string PluginName,
+    string CommandId,
+    string Title,
+    string? Category,
+    string? IconName);
+
 /// <summary>Plugin-contributed right panel metadata tracked by <see cref="AwPluginPanelsHost"/>.</summary>
 public sealed record AwPluginPanelDescriptor(
     PluginHost Host,

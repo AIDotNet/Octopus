@@ -74,6 +74,22 @@ public sealed record AwMarketplaceSkillTargetItem(
     BadgeVariant StatusVariant);
 
 /// <summary>
+/// Permission-review request presented before installing or upgrading a plugin that declares permissions
+/// or escalates permissions relative to the currently installed version.
+/// </summary>
+public sealed record PluginInstallConsentRequest(
+    string PluginId,
+    string PluginName,
+    string Version,
+    string? PreviousVersion,
+    bool IsUpgrade,
+    bool IsPermissionEscalation,
+    PermissionRisk HighestRisk,
+    IReadOnlyList<AwMarketplacePermissionItem> RequestedPermissions,
+    IReadOnlyList<AwMarketplacePermissionItem> NewlyAddedPermissions,
+    PluginInstallConsent ConsentPlan);
+
+/// <summary>
 /// Unified view snapshot for a plugin from the local catalog, the remote marketplace, or both merged together.
 /// </summary>
 public sealed record AwMarketplacePluginItem(
@@ -212,9 +228,12 @@ public sealed class AwPluginMarketplaceState : IDisposable
     private readonly ConcurrentDictionary<string, string> _configErrors = new(StringComparer.OrdinalIgnoreCase);
     private readonly List<string> _customSkillPaths = [];
     private readonly Dictionary<string, bool> _skillTargetSelection = new(StringComparer.OrdinalIgnoreCase);
+    private readonly Lock _consentGate = new();
 
     private CancellationTokenSource? _catalogRequestCts;
     private CancellationTokenSource? _detailRequestCts;
+    private TaskCompletionSource<bool>? _pendingConsentTcs;
+    private PluginInstallConsentRequest? _pendingInstallConsent;
     private int _catalogRequestEpoch;
     private int _marketPage = 1;
     private int _marketTotal;
@@ -337,6 +356,21 @@ public sealed class AwPluginMarketplaceState : IDisposable
     public bool HasNotice => !string.IsNullOrWhiteSpace(NoticeMessage);
 
     public bool IsDetailLoading { get; private set; }
+
+    /// <summary>
+    /// Optional programmatic permission consent hook invoked before committing a staged install or upgrade
+    /// that requests permissions or escalates permissions relative to the installed version.
+    /// When unset, an inline consent review request is published via <see cref="PendingInstallConsent"/>.
+    /// </summary>
+    public Func<PluginInstallConsentRequest, Task<bool>>? ConfirmInstallConsentAsync { get; set; }
+
+    public PluginInstallConsentRequest? PendingInstallConsent => Volatile.Read(ref _pendingInstallConsent);
+
+    public bool HasPendingInstallConsent => PendingInstallConsent is not null;
+
+    public void ApprovePendingInstallConsent() => ResolvePendingInstallConsent(approved: true);
+
+    public void CancelPendingInstallConsent() => ResolvePendingInstallConsent(approved: false);
 
     public string FilterTab
     {
@@ -694,11 +728,17 @@ public sealed class AwPluginMarketplaceState : IDisposable
 
     // ── Plugin Install / Update / Uninstall / Enable / Reload ─────────────────
 
-    public Task InstallPluginAsync(string id, CancellationToken cancellationToken = default) =>
-        InstallOrUpdateFromMarketplaceAsync(id, isUpdateHint: false, cancellationToken);
+    public Task InstallPluginAsync(
+        string id,
+        CancellationToken cancellationToken = default,
+        bool autoApproveConsent = false) =>
+        InstallOrUpdateFromMarketplaceAsync(id, isUpdateHint: false, cancellationToken, autoApproveConsent);
 
-    public Task UpdatePluginAsync(string id, CancellationToken cancellationToken = default) =>
-        InstallOrUpdateFromMarketplaceAsync(id, isUpdateHint: true, cancellationToken);
+    public Task UpdatePluginAsync(
+        string id,
+        CancellationToken cancellationToken = default,
+        bool autoApproveConsent = false) =>
+        InstallOrUpdateFromMarketplaceAsync(id, isUpdateHint: true, cancellationToken, autoApproveConsent);
 
     public async Task UninstallPluginAsync(string id, CancellationToken cancellationToken = default)
     {
@@ -863,7 +903,10 @@ public sealed class AwPluginMarketplaceState : IDisposable
         return await InstallFromFileAsync(path, cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<bool> InstallFromFileAsync(string path, CancellationToken cancellationToken = default)
+    public async Task<bool> InstallFromFileAsync(
+        string path,
+        CancellationToken cancellationToken = default,
+        bool autoApproveConsent = false)
     {
         if (string.IsNullOrWhiteSpace(path))
         {
@@ -911,7 +954,15 @@ public sealed class AwPluginMarketplaceState : IDisposable
         NotifyChanged();
         try
         {
-            await CommitStagedInstallAsync(staged, cancellationToken).ConfigureAwait(false);
+            var committed = await CommitStagedInstallAsync(staged, cancellationToken, autoApproveConsent).ConfigureAwait(false);
+            if (!committed)
+            {
+                SetNotice(
+                    Bi($"已取消安装 {manifest.Name}。", $"Cancelled installing {manifest.Name}."),
+                    AlertTone.Info);
+                return false;
+            }
+
             var verb = staged.IsUpgrade ? Bi("升级", "Upgraded") : Bi("安装", "Installed");
             SetNotice(
                 Bi($"已{verb} {manifest.Name} v{manifest.Version}。", $"{verb} {manifest.Name} v{manifest.Version}."),
@@ -1197,6 +1248,16 @@ public sealed class AwPluginMarketplaceState : IDisposable
         CancelAndDispose(ref _catalogRequestCts);
         CancelAndDispose(ref _detailRequestCts);
 
+        TaskCompletionSource<bool>? pendingConsent;
+        lock (_consentGate)
+        {
+            pendingConsent = _pendingConsentTcs;
+            _pendingConsentTcs = null;
+            _pendingInstallConsent = null;
+        }
+
+        pendingConsent?.TrySetResult(false);
+
         _catalog?.Changed -= OnExternalStoreChanged;
         _stateStore?.Changed -= OnExternalStoreChanged;
         _manager?.HostChanged -= OnHostChanged;
@@ -1374,7 +1435,11 @@ public sealed class AwPluginMarketplaceState : IDisposable
         }
     }
 
-    private async Task InstallOrUpdateFromMarketplaceAsync(string id, bool isUpdateHint, CancellationToken cancellationToken)
+    private async Task InstallOrUpdateFromMarketplaceAsync(
+        string id,
+        bool isUpdateHint,
+        CancellationToken cancellationToken,
+        bool autoApproveConsent = false)
     {
         if (string.IsNullOrWhiteSpace(id))
         {
@@ -1434,7 +1499,15 @@ public sealed class AwPluginMarketplaceState : IDisposable
                     $"Package id ({manifest.Id}) does not match marketplace entry ({entry.Plugin.Id})."));
             }
 
-            await CommitStagedInstallAsync(staged, cancellationToken).ConfigureAwait(false);
+            var committed = await CommitStagedInstallAsync(staged, cancellationToken, autoApproveConsent).ConfigureAwait(false);
+            if (!committed)
+            {
+                SetNotice(
+                    Bi($"已取消安装 {manifest.Name}。", $"Cancelled installing {manifest.Name}."),
+                    AlertTone.Info);
+                return;
+            }
+
             var verb = (staged.IsUpgrade || isUpdateHint) ? Bi("升级", "Upgraded") : Bi("安装", "Installed");
             SetNotice(
                 Bi($"已{verb}并启用 {manifest.Name} v{manifest.Version}。", $"{verb} and enabled {manifest.Name} v{manifest.Version}."),
@@ -1467,11 +1540,24 @@ public sealed class AwPluginMarketplaceState : IDisposable
         }
     }
 
-    private async Task CommitStagedInstallAsync(StagedPlugin staged, CancellationToken cancellationToken)
+    private async Task<bool> CommitStagedInstallAsync(
+        StagedPlugin staged,
+        CancellationToken cancellationToken,
+        bool autoApproveConsent = false)
     {
         var manifest = staged.Manifest ?? throw new InvalidOperationException("Staged package has no manifest.");
         var existingRecord = _stateStore?.Current.Find(manifest.Id);
         var consent = PluginGrants.PlanInstall(manifest, existingRecord, staged.IsUpgrade, staged.InstalledManifest);
+
+        if (!autoApproveConsent && BuildInstallConsentRequest(staged, manifest, existingRecord, consent) is { } consentRequest)
+        {
+            var approved = await RequestInstallConsentAsync(consentRequest, cancellationToken).ConfigureAwait(false);
+            if (!approved)
+            {
+                _installer!.Discard(staged);
+                return false;
+            }
+        }
 
         if (_runtimeHost is not null)
         {
@@ -1502,6 +1588,137 @@ public sealed class AwPluginMarketplaceState : IDisposable
         {
             await _manager.SetEnabledAsync(manifest.Id, enabled: true).ConfigureAwait(false);
         }
+
+        return true;
+    }
+
+    private static PluginInstallConsentRequest? BuildInstallConsentRequest(
+        StagedPlugin staged,
+        PluginManifest manifest,
+        PluginRecord? existingRecord,
+        PluginInstallConsent consent)
+    {
+        if (manifest.Permissions.Requests.Count == 0)
+        {
+            return null;
+        }
+
+        var language = AppLangResources.CurrentLanguage;
+        var isZh = language.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+
+        var requestedItems = new List<AwMarketplacePermissionItem>(manifest.Permissions.Requests.Count);
+        var newlyAddedItems = new List<AwMarketplacePermissionItem>();
+
+        var priorGrants = consent.IsVerifiedUpgrade && staged.InstalledManifest is not null && existingRecord is not null
+            ? new PluginGrants(staged.InstalledManifest, existingRecord, builtin: false, PluginSource.File)
+            : null;
+
+        foreach (var req in manifest.Permissions.Requests)
+        {
+            var detailSuffix = req.Details.Count > 0 ? $" ({string.Join(", ", req.Details)})" : "";
+            var reason = req.Localized?.Pick(language, "reason") ?? req.Reason;
+            var item = new AwMarketplacePermissionItem(
+                Key: req.Key,
+                Title: req.Key + detailSuffix,
+                RiskLabel: FormatRisk(req.Risk, isZh),
+                RiskVariant: RiskToBadgeVariant(req.Risk),
+                Risk: req.Risk,
+                Reason: reason,
+                IsOptional: req.Optional,
+                IsGranted: !req.Optional || consent.PreservedOptional.Any(p => ReferenceEquals(p, req)),
+                CanToggle: false,
+                Request: req);
+            requestedItems.Add(item);
+
+            if (priorGrants is not null && staged.InstalledManifest is { } prevManifest)
+            {
+                var coveredByPriorManifest = prevManifest.Permissions.Requests.Any(prev =>
+                    PluginGrants.Covers(PluginGrants.FromRequest(prev), req));
+                var alreadyGranted = priorGrants.IsGranted(req);
+                if (!coveredByPriorManifest || (!req.Optional && !alreadyGranted))
+                {
+                    newlyAddedItems.Add(item);
+                }
+            }
+            else
+            {
+                newlyAddedItems.Add(item);
+            }
+        }
+
+        // Verified upgrades with no new or escalated permissions do not need an extra consent prompt.
+        if (consent.IsVerifiedUpgrade && newlyAddedItems.Count == 0)
+        {
+            return null;
+        }
+
+        var highestRisk = requestedItems.Max(static p => p.Risk);
+        return new PluginInstallConsentRequest(
+            PluginId: manifest.Id,
+            PluginName: manifest.NameFor(language),
+            Version: manifest.Version,
+            PreviousVersion: staged.InstalledManifest?.Version,
+            IsUpgrade: staged.IsUpgrade,
+            IsPermissionEscalation: staged.IsUpgrade && newlyAddedItems.Count > 0,
+            HighestRisk: highestRisk,
+            RequestedPermissions: requestedItems,
+            NewlyAddedPermissions: newlyAddedItems,
+            ConsentPlan: consent);
+    }
+
+    private async Task<bool> RequestInstallConsentAsync(
+        PluginInstallConsentRequest request,
+        CancellationToken cancellationToken)
+    {
+        if (ConfirmInstallConsentAsync is { } callback)
+        {
+            return await callback(request).ConfigureAwait(false);
+        }
+
+        var tcs = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
+        TaskCompletionSource<bool>? previous;
+        lock (_consentGate)
+        {
+            previous = _pendingConsentTcs;
+            _pendingConsentTcs = tcs;
+            _pendingInstallConsent = request;
+        }
+
+        previous?.TrySetResult(false);
+        NotifyChanged();
+
+        using var reg = cancellationToken.Register(() => ResolvePendingInstallConsent(approved: false));
+        try
+        {
+            return await tcs.Task.ConfigureAwait(false);
+        }
+        finally
+        {
+            lock (_consentGate)
+            {
+                if (ReferenceEquals(_pendingConsentTcs, tcs))
+                {
+                    _pendingConsentTcs = null;
+                    _pendingInstallConsent = null;
+                }
+            }
+
+            NotifyChanged();
+        }
+    }
+
+    private void ResolvePendingInstallConsent(bool approved)
+    {
+        TaskCompletionSource<bool>? tcs;
+        lock (_consentGate)
+        {
+            tcs = _pendingConsentTcs;
+            _pendingConsentTcs = null;
+            _pendingInstallConsent = null;
+        }
+
+        tcs?.TrySetResult(approved);
+        NotifyChanged();
     }
 
     private void WriteConfigValue(string pluginId, string key, JsonNode? value)

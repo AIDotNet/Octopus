@@ -1,6 +1,9 @@
 using System.Collections.Concurrent;
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Octopus.App.Activity;
+using Octopus.App.Composition;
+using Octopus.App.Dialogs;
 using Octopus.App.Platform;
 using Octopus.Plugins.Runtime;
 using Octopus.Storage;
@@ -17,6 +20,7 @@ namespace Octopus.App.Plugins.Live;
 public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
 {
     public const int MaxTrackedToastsPerPlugin = 12;
+    public const int MaxFileDecorationProvidersPerPlugin = 8;
 
     private readonly ISettingsStore _settings;
     private readonly IPluginProjectContext _projects;
@@ -39,8 +43,11 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
     private readonly List<AwPluginToastRecord> _toasts = [];
     private readonly List<AwPluginNotificationRecord> _notifications = [];
     private readonly ConcurrentDictionary<(string PluginId, string InstanceId), AwPluginDialogRecord> _dialogs = new();
+    private readonly ConcurrentDictionary<(string PluginId, string InstanceId), TaskCompletionSource<JsonNode?>> _dialogWaiters = new();
     private readonly ConcurrentDictionary<(string PluginId, string ProgressId), AwPluginProgressRecord> _progress = new();
     private readonly ConcurrentDictionary<(string PluginId, string ItemId), AwPluginItemDecoration> _itemDecorations = new();
+    private readonly ConcurrentDictionary<(string PluginId, string Key), PluginHost> _fileDecorationProviders = new();
+    private readonly ConcurrentDictionary<string, AwPluginFileDecoration> _fileDecorations = new(StringComparer.OrdinalIgnoreCase);
     private readonly ConcurrentDictionary<(string PluginId, string ProjectId), int> _projectBadges = new();
     private readonly ConcurrentDictionary<PluginHost, byte> _telemetryListeners = new();
     private readonly ConcurrentDictionary<PluginHost, byte> _layoutListeners = new();
@@ -104,11 +111,49 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
 
     public event EventHandler? DecorationsChanged;
 
+    public event Action? FileDecorationsChanged;
+
     public Func<string, bool>? ConfirmHandler { get; set; }
 
     public Func<string, string?>? PromptHandler { get; set; }
 
     public Func<IReadOnlyList<string>, string?>? PickHandler { get; set; }
+
+    public Func<string, Task>? OpenUrlHandler { get; set; }
+
+    public Func<string, int?, int?, Task<bool>>? OpenFileHandler { get; set; }
+
+    public Func<string, Task<bool>>? CloseTabHandler { get; set; }
+
+    public Func<JsonObject?>? ActiveSessionProvider { get; set; }
+
+    public Func<JsonArray>? ListSessionsProvider { get; set; }
+
+    public Func<string, string, Task<bool>>? AppendDraftHandler { get; set; }
+
+    public Func<string, string, Task<bool>>? SendPromptHandler { get; set; }
+
+    public Func<string, Task<bool>>? CancelSessionHandler { get; set; }
+
+    public Func<JsonObject>? LayoutCurrentProvider { get; set; }
+
+    public Func<string, Task<bool>>? ApplyLayoutPresetHandler { get; set; }
+
+    public Func<bool, Task>? SetPrimarySidebarHandler { get; set; }
+
+    public Func<JsonArray>? ListTerminalsProvider { get; set; }
+
+    public Func<string, string, Task<bool>>? SendTerminalTextHandler { get; set; }
+
+    public Func<string?, string?, Task<string?>>? CreateTerminalHandler { get; set; }
+
+    public Func<JsonArray>? ListProjectsProvider { get; set; }
+
+    public Func<JsonArray>? ListBotsProvider { get; set; }
+
+    public Func<JsonArray>? ListMcpServersProvider { get; set; }
+
+    public TimeSpan DialogTimeout { get; set; } = TimeSpan.FromMinutes(30);
 
     public IReadOnlyList<AwPluginToastRecord> Toasts
     {
@@ -125,6 +170,112 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
     public IReadOnlyList<AwPluginProgressRecord> ActiveProgress => _progress.Values.ToArray();
 
     public IReadOnlyList<AwPluginItemDecoration> ItemDecorations => _itemDecorations.Values.ToArray();
+
+    public bool HasFileDecorationProviders => !_fileDecorationProviders.IsEmpty;
+
+    public IReadOnlyList<AwPluginFileDecoration> FileDecorations => _fileDecorations.Values.ToArray();
+
+    public AwPluginFileDecoration? GetFileDecoration(string path)
+    {
+        if (string.IsNullOrWhiteSpace(path) || _fileDecorations.IsEmpty)
+        {
+            return null;
+        }
+
+        return _fileDecorations.TryGetValue(NormalizeDecorationPath(path), out var decoration)
+            ? decoration
+            : null;
+    }
+
+    public void SetFileDecoration(
+        string pluginId,
+        string path,
+        string? badge,
+        string? color,
+        string? tooltip,
+        bool propagate = false)
+    {
+        if (string.IsNullOrWhiteSpace(pluginId) || string.IsNullOrWhiteSpace(path))
+        {
+            return;
+        }
+
+        var normalized = NormalizeDecorationPath(path);
+        if (string.IsNullOrWhiteSpace(badge) && string.IsNullOrWhiteSpace(color) && string.IsNullOrWhiteSpace(tooltip))
+        {
+            if (_fileDecorations.TryRemove(normalized, out _))
+            {
+                RaiseFileDecorationsChanged();
+            }
+
+            return;
+        }
+
+        _fileDecorations[normalized] = new AwPluginFileDecoration(pluginId, normalized, badge, color, tooltip, propagate);
+        RaiseFileDecorationsChanged();
+    }
+
+    /// <summary>Queries all registered plugin file decoration providers for <paramref name="directory"/> and updates the in-memory store.</summary>
+    public async Task<IReadOnlyDictionary<string, AwPluginFileDecoration>> RefreshFileDecorationsAsync(
+        string directory,
+        CancellationToken cancellationToken = default)
+    {
+        var result = new Dictionary<string, AwPluginFileDecoration>(StringComparer.OrdinalIgnoreCase);
+        if (_fileDecorationProviders.IsEmpty || string.IsNullOrWhiteSpace(directory))
+        {
+            return result;
+        }
+
+        var changed = false;
+        foreach (var (providerKey, plugin) in _fileDecorationProviders.ToArray())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var json = await _surfaces.InvokeQuietlyAsync(
+                plugin,
+                providerKey.Key,
+                AwPluginLiveHelpers.CreateArgs(JsonValue.Create(directory)),
+                TimeSpan.FromMilliseconds(1500),
+                cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(json))
+            {
+                continue;
+            }
+
+            try
+            {
+                if (JsonNode.Parse(json) is not JsonObject map)
+                {
+                    continue;
+                }
+
+                changed |= IngestFileDecorationMap(plugin.Id, directory, map, result);
+            }
+            catch (JsonException)
+            {
+            }
+        }
+
+        if (changed)
+        {
+            RaiseFileDecorationsChanged();
+        }
+
+        return result;
+    }
+
+    /// <summary>Closes an active plugin modal dialog and resolves its awaiting <c>ui.dialog.open</c> request.</summary>
+    public bool CloseDialog(string pluginId, string instanceId, JsonNode? result = null)
+    {
+        var key = (pluginId, instanceId);
+        var removed = _dialogs.TryRemove(key, out _);
+        if (_dialogWaiters.TryRemove(key, out var waiter))
+        {
+            waiter.TrySetResult(result?.DeepClone());
+            return true;
+        }
+
+        return removed;
+    }
 
     public IReadOnlyDictionary<(string PluginId, string ProjectId), int> ProjectBadges =>
         new Dictionary<(string PluginId, string ProjectId), int>(_projectBadges);
@@ -183,35 +334,9 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
 
         // UI primitives (toasts, dialogs, pickers, progress)
         router.Notify("ui.toast", HandleToast);
-        router.Request("ui.confirm", (call, _) =>
-        {
-            var message = call.String("message") ?? call.String("title") ?? string.Empty;
-            var accepted = ConfirmHandler?.Invoke(message) ?? false;
-            return Task.FromResult(PluginReply.Of(accepted));
-        });
-        router.Request("ui.prompt", (call, _) =>
-        {
-            var title = call.String("title") ?? call.String("prompt") ?? string.Empty;
-            var value = PromptHandler?.Invoke(title);
-            return Task.FromResult(value is null ? PluginReply.Of((JsonNode?)null) : PluginReply.Of(value));
-        });
-        router.Request("ui.pick", (call, _) =>
-        {
-            var ids = new List<string>();
-            if (call["items"] is JsonArray arr)
-            {
-                foreach (var entry in arr)
-                {
-                    if (entry is JsonObject obj && AwPluginLiveHelpers.Str(obj, "id") is { Length: > 0 } id)
-                    {
-                        ids.Add(id);
-                    }
-                }
-            }
-
-            var chosen = PickHandler?.Invoke(ids);
-            return Task.FromResult(chosen is null ? PluginReply.Of((JsonNode?)null) : PluginReply.Of(chosen));
-        });
+        router.Request("ui.confirm", HandleConfirmAsync);
+        router.Request("ui.prompt", HandlePromptAsync);
+        router.Request("ui.pick", HandlePickAsync);
         router.Request("ui.pickFile", async (call, ct) =>
         {
             var picked = await _surfaces.PickPathAsync(folder: false, call.String("title")).ConfigureAwait(false);
@@ -227,21 +352,9 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
             var picked = await _surfaces.PickPathAsync(folder: false, call.String("title")).ConfigureAwait(false);
             return picked is null ? PluginReply.Of((JsonNode?)null) : PluginReply.Of(picked);
         });
-        router.Request("ui.dialog.open", (call, _) =>
-        {
-            var instanceId = call.RequiredString("instanceId");
-            var record = new AwPluginDialogRecord(
-                call.Plugin.Id,
-                instanceId,
-                call.String("title") ?? call.Plugin.Manifest.Name,
-                call.String("size") ?? "md",
-                AwPluginLiveHelpers.CloneProperty(call, "tree"),
-                _surfaces.CreateEventSink(call.Plugin, instanceId));
-            _dialogs[(call.Plugin.Id, instanceId)] = record;
-            DialogOpened?.Invoke(this, record);
-            return Task.FromResult(PluginReply.Of((JsonNode?)null));
-        });
-        router.Notify("ui.dialog.close", call => _dialogs.TryRemove((call.Plugin.Id, call.RequiredString("instanceId")), out _));
+        router.Request("ui.dialog.open", HandleDialogOpenAsync);
+        router.Notify("ui.dialog.close", call =>
+            CloseDialog(call.Plugin.Id, call.RequiredString("instanceId"), AwPluginLiveHelpers.CloneProperty(call, "result")));
         router.Notify("ui.progress.start", call =>
         {
             var id = call.RequiredString("id");
@@ -289,7 +402,7 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
 
             return Task.FromResult(PluginReply.Empty);
         });
-        router.Request("shell.open", (call, _) =>
+        router.Request("shell.open", async (call, ct) =>
         {
             var target = call.RequiredString("target");
             if (!Uri.TryCreate(target, UriKind.Absolute, out var uri) || (uri.Scheme != Uri.UriSchemeHttp && uri.Scheme != Uri.UriSchemeHttps))
@@ -303,7 +416,19 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
                 throw PluginApiException.Denied("shell.open", canRequest: false, uri.Host);
             }
 
-            return Task.FromResult(PluginReply.Empty);
+            if (OpenUrlHandler is { } openUrl)
+            {
+                await openUrl(uri.AbsoluteUri).ConfigureAwait(false);
+                return PluginReply.Empty;
+            }
+
+            var platform = _platformServices ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>() : null);
+            if (platform?.Launcher is { IsSupported: true } launcher)
+            {
+                await launcher.LaunchUriAsync(uri, ct).ConfigureAwait(false);
+            }
+
+            return PluginReply.Empty;
         });
 
         // Workspace & app snapshots
@@ -341,10 +466,19 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
             var surface = await _views.OpenViewAsync(viewId, AwPluginLiveHelpers.CloneProperty(call, "state"), call.String("title"), ct).ConfigureAwait(false);
             return PluginReply.Of(surface.InstanceId);
         });
-        router.Request("workspace.openFile", (call, _) =>
+        router.Request("workspace.openFile", async (call, _) =>
         {
             call.Plugin.Grants.Require("workspace");
-            return Task.FromResult(PluginReply.Of(call.RequiredString("path")));
+            var path = call.RequiredString("path");
+            var line = call.Long("line") is { } l ? (int?)l : null;
+            var column = call.Long("column") is { } c ? (int?)c : null;
+            if (OpenFileHandler is { } openFile)
+            {
+                var opened = await openFile(path, line, column).ConfigureAwait(false);
+                return opened ? PluginReply.Of(path) : PluginReply.Of((JsonNode?)null);
+            }
+
+            return PluginReply.Of(path);
         });
         router.Request("workspace.activate", (call, _) =>
         {
@@ -352,10 +486,17 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
             _projects.ActivateItem(call.RequiredString("itemId"));
             return Task.FromResult(PluginReply.Empty);
         });
-        router.Request("workspace.close", (call, _) =>
+        router.Request("workspace.close", async (call, _) =>
         {
             call.Plugin.Grants.Require("workspace");
-            return Task.FromResult(PluginReply.Empty);
+            var itemId = call.RequiredString("itemId");
+            if (CloseTabHandler is { } closeTab)
+            {
+                var closed = await closeTab(itemId).ConfigureAwait(false);
+                return PluginReply.Of(closed);
+            }
+
+            return PluginReply.Empty;
         });
         router.Sync("settings.get", call =>
         {
@@ -370,14 +511,113 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
             };
             return value?.ToJsonString() ?? "null";
         });
-        router.Sync("layout.current", _ => new JsonObject
+        router.Sync("layout.current", _ => GetCurrentLayoutJson().ToJsonString());
+        router.Request("layout.applyPreset", async (call, _) =>
         {
-            ["showActivityBar"] = true,
-            ["showRightPanel"] = true,
-            ["showStatusBar"] = true,
-        }.ToJsonString());
-        router.Request("layout.applyPreset", (call, _) => Task.FromResult(PluginReply.Of(new JsonObject { ["presetId"] = call.RequiredString("presetId") })));
-        router.Request("layout.setPrimarySidebarExpanded", (call, _) => Task.FromResult(PluginReply.Of(new JsonObject { ["expanded"] = call.Bool("expanded", true) })));
+            var presetId = call.RequiredString("presetId");
+            if (ApplyLayoutPresetHandler is { } applyPreset)
+            {
+                var applied = await applyPreset(presetId).ConfigureAwait(false);
+                if (!applied)
+                {
+                    throw new PluginApiException("NotFound", $"Layout preset \"{presetId}\" was not found.");
+                }
+
+                return LayoutCurrentProvider is { } provider
+                    ? PluginReply.Of(provider())
+                    : PluginReply.Of(new JsonObject { ["presetId"] = presetId, ["applied"] = true });
+            }
+
+            return PluginReply.Of(new JsonObject { ["presetId"] = presetId });
+        });
+        router.Request("layout.setPrimarySidebarExpanded", async (call, _) =>
+        {
+            var expanded = call.Bool("expanded", true);
+            if (SetPrimarySidebarHandler is { } setSidebar)
+            {
+                await setSidebar(expanded).ConfigureAwait(false);
+                if (LayoutCurrentProvider is { } provider)
+                {
+                    return PluginReply.Of(provider());
+                }
+            }
+
+            return PluginReply.Of(new JsonObject { ["expanded"] = expanded });
+        });
+
+        // Terminals, projects, bots, and MCP servers
+        router.Request("terminals.list", (call, _) =>
+        {
+            call.Plugin.Grants.Require("terminal.read");
+            return Task.FromResult(PluginReply.Of(ListTerminalsProvider?.Invoke() ?? new JsonArray()));
+        });
+        router.Request("terminals.sendText", async (call, _) =>
+        {
+            call.Plugin.Grants.Require("terminal.write");
+            var itemId = call.RequiredString("itemId");
+            var rawText = call.Text.Length > 0 ? call.Text : call.String("text") ?? string.Empty;
+            var text = call.Bool("enter") ? rawText + "\r" : rawText;
+            var sent = SendTerminalTextHandler is not null && await SendTerminalTextHandler(itemId, text).ConfigureAwait(false);
+            return PluginReply.Of(sent);
+        });
+        router.Request("terminals.create", async (call, _) =>
+        {
+            call.Plugin.Grants.Require("terminal.create");
+            var cwd = call.String("cwd");
+            var title = call.String("title") ?? call.String("name");
+            var createdId = CreateTerminalHandler is not null
+                ? await CreateTerminalHandler(cwd, title).ConfigureAwait(false)
+                : null;
+            if (string.IsNullOrWhiteSpace(createdId))
+            {
+                return PluginReply.Of((JsonNode?)null);
+            }
+
+            return PluginReply.Of(new JsonObject
+            {
+                ["id"] = createdId,
+                ["itemId"] = createdId,
+                ["title"] = title ?? createdId,
+                ["cwd"] = cwd,
+            });
+        });
+        router.Request("projects.list", (call, _) =>
+        {
+            call.Plugin.Grants.Require("projects");
+            if (ListProjectsProvider is { } provider)
+            {
+                return Task.FromResult(PluginReply.Of(provider()));
+            }
+
+            var currentId = _projects.Current?.Id;
+            var arr = new JsonArray();
+            foreach (var project in _projects.All)
+            {
+                arr.Add((JsonNode)new JsonObject
+                {
+                    ["id"] = project.Id,
+                    ["name"] = project.Name,
+                    ["path"] = project.Path,
+                    ["current"] = string.Equals(project.Id, currentId, StringComparison.Ordinal),
+                });
+            }
+
+            return Task.FromResult(PluginReply.Of(arr));
+        });
+        router.Request("bots.list", (call, _) =>
+        {
+            call.Plugin.Grants.Require("bots");
+            return Task.FromResult(PluginReply.Of(ListBotsProvider?.Invoke() ?? new JsonArray()));
+        });
+        router.Request("mcp.servers.list", (call, _) =>
+        {
+            if (!call.Plugin.Grants.Has("mcp.servers") && !call.Plugin.Grants.Has("mcp.tools"))
+            {
+                call.Plugin.Grants.Require("mcp.tools");
+            }
+
+            return Task.FromResult(PluginReply.Of(ListMcpServersProvider?.Invoke() ?? new JsonArray()));
+        });
 
         // Status bar & indicators
         router.Notify("statusBar.create", call => _statusBar.CreateStatusBarItem(call.Plugin, call.RequiredString("id")));
@@ -539,9 +779,9 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
         router.Notify("slots.unregister", call => _slots.Unregister(call.Plugin, call.RequiredString("id")));
         router.Notify("slots.refresh", call => _slots.Refresh(call.Plugin, call.String("id")));
 
-        router.Notify("decorations.files.register", _ => { });
-        router.Notify("decorations.files.unregister", _ => { });
-        router.Notify("decorations.files.refresh", _ => { });
+        router.Notify("decorations.files.register", HandleRegisterFileDecorationProvider);
+        router.Notify("decorations.files.unregister", HandleUnregisterFileDecorationProvider);
+        router.Notify("decorations.files.refresh", HandleRefreshFileDecorations);
         router.Notify("decorations.item", call =>
         {
             var itemId = call.RequiredString("itemId");
@@ -583,17 +823,47 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
         router.Sync("sessions.active", call =>
         {
             call.Plugin.Grants.Require("agents.sessions.read");
-            return "null";
+            return ActiveSessionProvider?.Invoke()?.ToJsonString() ?? "null";
         });
         router.Request("sessions.list", (call, _) =>
         {
             call.Plugin.Grants.Require("agents.sessions.read");
-            return Task.FromResult(PluginReply.Of(new JsonArray()));
+            return Task.FromResult(PluginReply.Of(ListSessionsProvider?.Invoke() ?? new JsonArray()));
         });
-        router.Request("sessions.appendDraft", (call, _) =>
+        router.Request("sessions.appendDraft", async (call, _) =>
         {
             call.Plugin.Grants.Require("agents.sessions.draft");
-            return Task.FromResult(PluginReply.Of(new JsonObject { ["appended"] = true }));
+            var itemId = call.String("itemId") ?? string.Empty;
+            var text = call.String("text") ?? string.Empty;
+            var appended = AppendDraftHandler is { } handler
+                ? await handler(itemId, text).ConfigureAwait(false)
+                : true;
+            return PluginReply.Of(new JsonObject { ["appended"] = appended });
+        });
+        router.Request("sessions.sendPrompt", async (call, _) =>
+        {
+            call.Plugin.Grants.Require("agents.sessions.control");
+            var itemId = call.RequiredString("itemId");
+            var prompt = call.RequiredString("prompt");
+            if (SendPromptHandler is { } sendPrompt)
+            {
+                var delivered = await sendPrompt(itemId, prompt).ConfigureAwait(false);
+                if (!delivered)
+                {
+                    throw new PluginApiException("NotFound", $"Agent session \"{itemId}\" is not active or could not accept the prompt.");
+                }
+
+                return PluginReply.Of(true);
+            }
+
+            return PluginReply.Of(false);
+        });
+        router.Request("sessions.cancel", async (call, _) =>
+        {
+            call.Plugin.Grants.Require("agents.sessions.control");
+            var itemId = call.RequiredString("itemId");
+            var cancelled = CancelSessionHandler is not null && await CancelSessionHandler(itemId).ConfigureAwait(false);
+            return PluginReply.Of(cancelled);
         });
     }
 
@@ -646,7 +916,15 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
 
         foreach (var key in _dialogs.Keys.Where(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal)).ToList())
         {
-            _dialogs.TryRemove(key, out _);
+            CloseDialog(key.PluginId, key.InstanceId, result: null);
+        }
+
+        foreach (var key in _dialogWaiters.Keys.Where(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal)).ToList())
+        {
+            if (_dialogWaiters.TryRemove(key, out var waiter))
+            {
+                waiter.TrySetResult(null);
+            }
         }
 
         foreach (var key in _progress.Keys.Where(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal)).ToList())
@@ -654,7 +932,18 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
             _progress.TryRemove(key, out _);
         }
 
-        var decChanged = false;
+        var fileDecChanged = false;
+        foreach (var key in _fileDecorationProviders.Keys.Where(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal)).ToList())
+        {
+            fileDecChanged |= _fileDecorationProviders.TryRemove(key, out _);
+        }
+
+        foreach (var pair in _fileDecorations.Where(kv => string.Equals(kv.Value.PluginId, plugin.Id, StringComparison.Ordinal)).ToList())
+        {
+            fileDecChanged |= _fileDecorations.TryRemove(pair.Key, out _);
+        }
+
+        var decChanged = fileDecChanged;
         foreach (var key in _itemDecorations.Keys.Where(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal)).ToList())
         {
             decChanged |= _itemDecorations.TryRemove(key, out _);
@@ -663,6 +952,11 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
         foreach (var key in _projectBadges.Keys.Where(k => string.Equals(k.PluginId, plugin.Id, StringComparison.Ordinal)).ToList())
         {
             decChanged |= _projectBadges.TryRemove(key, out _);
+        }
+
+        if (fileDecChanged)
+        {
+            FileDecorationsChanged?.Invoke();
         }
 
         if (decChanged)
@@ -687,6 +981,306 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
 
         _telemetryListeners.Clear();
         _layoutListeners.Clear();
+        foreach (var key in _dialogWaiters.Keys.ToList())
+        {
+            if (_dialogWaiters.TryRemove(key, out var waiter))
+            {
+                waiter.TrySetResult(null);
+            }
+        }
+    }
+
+    private JsonObject GetCurrentLayoutJson() =>
+        LayoutCurrentProvider?.Invoke() ?? new JsonObject
+        {
+            ["showActivityBar"] = true,
+            ["showRightPanel"] = true,
+            ["showStatusBar"] = true,
+        };
+
+    private async Task<PluginReply> HandleConfirmAsync(PluginCall call, CancellationToken cancellationToken)
+    {
+        var title = call.String("title") ?? call.String("message") ?? string.Empty;
+        var message = call.String("description")
+            ?? call.String("detail")
+            ?? call.String("message")
+            ?? title;
+        if (ConfirmHandler is { } handler)
+        {
+            return PluginReply.Of(handler(message));
+        }
+
+        if (ResolveDialogCoordinator() is { } dialogs)
+        {
+            var confirmLabel = call.String("confirmLabel") ?? call.String("confirmText") ?? "OK";
+            var isDanger = call.Bool("danger") || call.Bool("isDanger");
+            var accepted = await dialogs.ConfirmAsync(title, message, confirmLabel, isDanger, cancellationToken).ConfigureAwait(false);
+            return PluginReply.Of(accepted);
+        }
+
+        return PluginReply.Of(false);
+    }
+
+    private async Task<PluginReply> HandlePromptAsync(PluginCall call, CancellationToken cancellationToken)
+    {
+        var title = call.String("title") ?? call.String("prompt") ?? string.Empty;
+        if (PromptHandler is { } handler)
+        {
+            var value = handler(title);
+            return value is null ? PluginReply.Of((JsonNode?)null) : PluginReply.Of(value);
+        }
+
+        if (ResolveDialogCoordinator() is { } dialogs)
+        {
+            var request = new AwNameInputDialogRequest(
+                Title: title,
+                Placeholder: call.String("placeholder") ?? string.Empty,
+                InitialValue: call.String("value") ?? string.Empty,
+                ConfirmLabel: call.String("confirmLabel"));
+            var result = await dialogs.PromptNameAsync(request, cancellationToken).ConfigureAwait(false);
+            return result is null ? PluginReply.Of((JsonNode?)null) : PluginReply.Of(result);
+        }
+
+        return PluginReply.Of((JsonNode?)null);
+    }
+
+    private async Task<PluginReply> HandlePickAsync(PluginCall call, CancellationToken cancellationToken)
+    {
+        var ids = new List<string>();
+        var choices = new List<AwChoiceOption>();
+        if (call["items"] is JsonArray arr)
+        {
+            foreach (var entry in arr)
+            {
+                if (entry is JsonObject obj && AwPluginLiveHelpers.Str(obj, "id") is { Length: > 0 } id)
+                {
+                    ids.Add(id);
+                    choices.Add(new AwChoiceOption(
+                        Id: id,
+                        Label: AwPluginLiveHelpers.Str(obj, "label") ?? id,
+                        Description: AwPluginLiveHelpers.Str(obj, "description")));
+                }
+            }
+        }
+
+        if (PickHandler is { } handler)
+        {
+            var chosen = handler(ids);
+            return chosen is null ? PluginReply.Of((JsonNode?)null) : PluginReply.Of(chosen);
+        }
+
+        if (choices.Count > 0 && ResolveDialogCoordinator() is { } dialogs)
+        {
+            var title = call.String("title") ?? call.Plugin.Manifest.Name;
+            var message = call.String("placeholder") ?? call.String("description") ?? string.Empty;
+            var chosen = await dialogs.AskChoiceAsync(title, message, choices, cancellationToken).ConfigureAwait(false);
+            return chosen is null ? PluginReply.Of((JsonNode?)null) : PluginReply.Of(chosen);
+        }
+
+        return PluginReply.Of((JsonNode?)null);
+    }
+
+    private async Task<PluginReply> HandleDialogOpenAsync(PluginCall call, CancellationToken cancellationToken)
+    {
+        var pluginId = call.Plugin.Id;
+        var instanceId = call.RequiredString("instanceId");
+        var key = (pluginId, instanceId);
+        var record = new AwPluginDialogRecord(
+            pluginId,
+            instanceId,
+            call.String("title") ?? call.Plugin.Manifest.Name,
+            call.String("size") ?? "md",
+            AwPluginLiveHelpers.CloneProperty(call, "tree"),
+            _surfaces.CreateEventSink(call.Plugin, instanceId));
+        _dialogs[key] = record;
+
+        var dialogOpened = DialogOpened;
+        if (dialogOpened is null)
+        {
+            return PluginReply.Of((JsonNode?)null);
+        }
+
+        var waiter = new TaskCompletionSource<JsonNode?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (_dialogWaiters.TryRemove(key, out var previousWaiter))
+        {
+            previousWaiter.TrySetResult(null);
+        }
+
+        _dialogWaiters[key] = waiter;
+        dialogOpened.Invoke(this, record);
+
+        using var reg = cancellationToken.Register(() => CloseDialog(pluginId, instanceId, result: null));
+        if (DialogTimeout > TimeSpan.Zero && DialogTimeout != Timeout.InfiniteTimeSpan)
+        {
+            using var delayCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            var delayTask = Task.Delay(DialogTimeout, delayCts.Token);
+            var completed = await Task.WhenAny(waiter.Task, delayTask).ConfigureAwait(false);
+            if (!ReferenceEquals(completed, waiter.Task))
+            {
+                CloseDialog(pluginId, instanceId, result: null);
+                return PluginReply.Of((JsonNode?)null);
+            }
+
+            await delayCts.CancelAsync().ConfigureAwait(false);
+        }
+
+        var result = await waiter.Task.ConfigureAwait(false);
+        return PluginReply.Of(result);
+    }
+
+    private void HandleRegisterFileDecorationProvider(PluginCall call)
+    {
+        var key = call.String("key") ?? call.String("id");
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return;
+        }
+
+        var existingCount = _fileDecorationProviders.Keys.Count(k => string.Equals(k.PluginId, call.Plugin.Id, StringComparison.Ordinal));
+        if (existingCount >= MaxFileDecorationProvidersPerPlugin && !_fileDecorationProviders.ContainsKey((call.Plugin.Id, key)))
+        {
+            call.Plugin.Write(PluginLogLevel.Warn, $"File decoration provider limit ({MaxFileDecorationProvidersPerPlugin}) reached.");
+            return;
+        }
+
+        _fileDecorationProviders[(call.Plugin.Id, key)] = call.Plugin;
+        if (call["entries"] is JsonObject entries)
+        {
+            IngestFileDecorationMap(call.Plugin.Id, call.String("directory") ?? _projects.Current?.Path ?? string.Empty, entries, target: null);
+        }
+
+        RaiseFileDecorationsChanged();
+    }
+
+    private void HandleUnregisterFileDecorationProvider(PluginCall call)
+    {
+        var key = call.String("key") ?? call.String("id");
+        if (string.IsNullOrWhiteSpace(key))
+        {
+            return;
+        }
+
+        if (_fileDecorationProviders.TryRemove((call.Plugin.Id, key), out _))
+        {
+            var hasMore = _fileDecorationProviders.Keys.Any(k => string.Equals(k.PluginId, call.Plugin.Id, StringComparison.Ordinal));
+            if (!hasMore)
+            {
+                foreach (var pair in _fileDecorations.Where(kv => string.Equals(kv.Value.PluginId, call.Plugin.Id, StringComparison.Ordinal)).ToList())
+                {
+                    _fileDecorations.TryRemove(pair.Key, out _);
+                }
+            }
+
+            RaiseFileDecorationsChanged();
+        }
+    }
+
+    private void HandleRefreshFileDecorations(PluginCall call)
+    {
+        var directory = call.String("directory");
+        if (call["entries"] is JsonObject entries)
+        {
+            IngestFileDecorationMap(call.Plugin.Id, directory ?? _projects.Current?.Path ?? string.Empty, entries, target: null);
+        }
+        else if (call.String("path") is { Length: > 0 } singlePath)
+        {
+            if (call["decoration"] is JsonObject dec)
+            {
+                SetFileDecoration(
+                    call.Plugin.Id,
+                    singlePath,
+                    AwPluginLiveHelpers.Str(dec, "badge"),
+                    AwPluginLiveHelpers.Str(dec, "color"),
+                    AwPluginLiveHelpers.Str(dec, "tooltip"),
+                    AwPluginLiveHelpers.Bool(dec, "propagate") ?? false);
+                return;
+            }
+
+            _fileDecorations.TryRemove(NormalizeDecorationPath(singlePath), out _);
+        }
+
+        var refreshDir = !string.IsNullOrWhiteSpace(directory) ? directory : _projects.Current?.Path;
+        if (!string.IsNullOrWhiteSpace(refreshDir) && !_fileDecorationProviders.IsEmpty)
+        {
+            _ = RefreshFileDecorationsAsync(refreshDir);
+        }
+
+        RaiseFileDecorationsChanged();
+    }
+
+    private bool IngestFileDecorationMap(
+        string pluginId,
+        string baseDirectory,
+        JsonObject map,
+        Dictionary<string, AwPluginFileDecoration>? target)
+    {
+        var changed = false;
+        foreach (var (rawKey, rawValue) in map)
+        {
+            if (string.IsNullOrWhiteSpace(rawKey))
+            {
+                continue;
+            }
+
+            var resolved = ResolveDecorationPath(baseDirectory, rawKey);
+            if (rawValue is not JsonObject obj)
+            {
+                changed |= _fileDecorations.TryRemove(resolved, out _);
+                continue;
+            }
+
+            var badge = TrimTo(AwPluginLiveHelpers.Str(obj, "badge"), 4);
+            var color = TrimTo(AwPluginLiveHelpers.Str(obj, "color"), 32);
+            var tooltip = TrimTo(AwPluginLiveHelpers.Str(obj, "tooltip"), 256);
+            var propagate = AwPluginLiveHelpers.Bool(obj, "propagate") ?? false;
+            if (badge is null && color is null && tooltip is null)
+            {
+                changed |= _fileDecorations.TryRemove(resolved, out _);
+                continue;
+            }
+
+            var record = new AwPluginFileDecoration(pluginId, resolved, badge, color, tooltip, propagate);
+            _fileDecorations[resolved] = record;
+            target?[resolved] = record;
+
+            changed = true;
+        }
+
+        return changed;
+    }
+
+    private void RaiseFileDecorationsChanged()
+    {
+        FileDecorationsChanged?.Invoke();
+        DecorationsChanged?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static AwDialogCoordinator? ResolveDialogCoordinator() =>
+        AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwDialogCoordinator>() : null;
+
+    private static string ResolveDecorationPath(string baseDirectory, string key)
+    {
+        var trimmed = key.Trim();
+        if (Path.IsPathRooted(trimmed) || string.IsNullOrWhiteSpace(baseDirectory))
+        {
+            return NormalizeDecorationPath(trimmed);
+        }
+
+        return NormalizeDecorationPath(Path.Combine(baseDirectory, trimmed.Replace('/', Path.DirectorySeparatorChar)));
+    }
+
+    private static string NormalizeDecorationPath(string path) =>
+        Path.TrimEndingDirectorySeparator(path.Trim()).Replace('\\', '/');
+
+    private static string? TrimTo(string? value, int maxLength)
+    {
+        if (string.IsNullOrWhiteSpace(value))
+        {
+            return null;
+        }
+
+        var trimmed = value.Trim();
+        return trimmed.Length <= maxLength ? trimmed : trimmed[..maxLength];
     }
 
     private void WireTelemetry()

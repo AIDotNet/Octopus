@@ -4,8 +4,10 @@ using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Octopus.App.Appearance;
 using Octopus.App.Appearance.Overlays;
 using Octopus.App.Common.Icons;
+using Octopus.App.Composition;
 using Octopus.App.Shell;
 using Octopus.App.Localization;
 using ArcButton = AwA.Arc.Button;
@@ -287,10 +289,13 @@ public sealed class DetachedSessionWindowHost : Component
     public static readonly Size CapsuleDefaultSize = new(340, 56);
 
     private Size _savedNormalSize = NormalDefaultSize;
+    private AwThemeService? _subscribedThemeService;
 
     public DetachedSessionWindowModel? Model { get; set; }
 
     public AwWindowChromeController? Chrome { get; set; }
+
+    public AwThemeService? ThemeService { get; set; }
 
     public Node? SessionContent { get; set; }
 
@@ -299,6 +304,7 @@ public sealed class DetachedSessionWindowHost : Component
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
+        AttachThemeToRoot();
         if (Model is not null)
         {
             Model.Changed += OnModelChanged;
@@ -312,6 +318,9 @@ public sealed class DetachedSessionWindowHost : Component
 
     protected override void OnUnmount()
     {
+        _subscribedThemeService?.ThemeApplied -= OnThemeApplied;
+        _subscribedThemeService = null;
+
         if (Model is not null)
         {
             Model.Changed -= OnModelChanged;
@@ -327,7 +336,8 @@ public sealed class DetachedSessionWindowHost : Component
         DetachedSessionWindowModel model,
         Node sessionContent,
         Node? rightDrawerContent = null,
-        Window? owner = null)
+        Window? owner = null,
+        AwThemeService? themeService = null)
     {
         ArgumentNullException.ThrowIfNull(model);
         ArgumentNullException.ThrowIfNull(sessionContent);
@@ -347,17 +357,48 @@ public sealed class DetachedSessionWindowHost : Component
             StartupLocation = owner is not null ? WindowStartupLocation.CenterOwner : WindowStartupLocation.CenterScreen,
         });
 
+        var resolvedThemeService = themeService
+            ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwThemeService>() : null);
         var chrome = new AwWindowChromeController();
         chrome.Attach(window, decorations);
         window.Content = new DetachedSessionWindowHost
         {
             Model = model,
             Chrome = chrome,
+            ThemeService = resolvedThemeService,
             SessionContent = sessionContent,
             RightDrawerContent = rightDrawerContent,
         };
         return window;
     }
+
+    private void AttachThemeToRoot()
+    {
+        if (Root is null)
+        {
+            return;
+        }
+
+        var themeService = ThemeService
+            ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwThemeService>() : null);
+        if (themeService is not null)
+        {
+            themeService.Attach(Root);
+            if (!ReferenceEquals(_subscribedThemeService, themeService))
+            {
+                _subscribedThemeService?.ThemeApplied -= OnThemeApplied;
+
+                _subscribedThemeService = themeService;
+                _subscribedThemeService.ThemeApplied += OnThemeApplied;
+            }
+        }
+        else
+        {
+            ArcTheme.Attach(Root);
+        }
+    }
+
+    private void OnThemeApplied(object? sender, ArcThemeState state) => Invalidate();
 
     private void OnModelChanged(object? sender, EventArgs e) => Invalidate();
 
@@ -825,6 +866,7 @@ public sealed class DetachedSessionWindowHost : Component
         other is DetachedSessionWindowHost o
         && ReferenceEquals(o.Model, Model)
         && ReferenceEquals(o.Chrome, Chrome)
+        && ReferenceEquals(o.ThemeService, ThemeService)
         && ReferenceEquals(o.SessionContent, SessionContent)
         && ReferenceEquals(o.RightDrawerContent, RightDrawerContent);
 
@@ -862,6 +904,15 @@ public sealed class DetachedSessionWindowHost : Component
             if (IsMounted && Chrome is not null)
             {
                 Chrome.Changed += OnChromeChanged;
+            }
+        }
+
+        if (!ReferenceEquals(ThemeService, o.ThemeService))
+        {
+            ThemeService = o.ThemeService;
+            if (IsMounted)
+            {
+                AttachThemeToRoot();
             }
         }
 

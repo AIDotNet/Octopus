@@ -16,6 +16,7 @@
 @using Octopus.App.Common
 @using Octopus.App.Dialogs
 @using Octopus.App.Explorer
+@using Octopus.App.Import
 @using Octopus.App.Onboarding
 @using Octopus.App.Plugins
 @using Octopus.App.Plugins.Live
@@ -82,12 +83,17 @@
                                     CustomizationService="@settingsRuntime.CustomizationService"
                                     ProjectRoot="@(settingsRuntime.CurrentProject?.Path)"
                                     InitialSection="@settingsRuntime.SettingsSection"
+                                    OnSignInRequested="OpenAccountSignIn"
+                                    OnOpenQrPairingRequested="OpenAccountQrPairing"
                                     OnBack="CloseSettings" />
                 }
                 else
                 {
                     <AwSettingsView ThemeService="@EffectiveThemeService"
+                                    ProjectRoot="@(Runtime?.CurrentProject?.Path)"
                                     InitialSection="@LocalSettingsSection"
+                                    OnSignInRequested="OpenAccountSignIn"
+                                    OnOpenQrPairingRequested="OpenAccountQrPairing"
                                     OnBack="CloseSettings" />
                 }
             </div>
@@ -198,11 +204,18 @@
                                                         OnNewCategoryRequested="OpenBotCategoryModal"
                                                         OnImportBotRequested="HandleOpenImportBotModal"
                                                         OnBackToProjects="HandleBackToProjects"
-                                                        OnSelectTemplate="HandleSelectBotTemplate" />
+                                                        OnSelectTemplate="HandleSelectBotTemplate"
+                                                        OnRenameBot="HandleRenameBot"
+                                                        OnToggleBotPaused="HandleToggleBotPaused"
+                                                        OnShareBotRequested="HandleShareBotRequested"
+                                                        OnEditBotSoul="HandleEditBotSoul"
+                                                        OnRevealBotHome="HandleRevealBotHome"
+                                                        OnDeleteBot="HandleDeleteBot"
+                                                        OnDeleteGroup="HandleDeleteBotGroup" />
                                     }
                                     else
                                     {
-                                        <AwTeamSpaceBarView State="@EffectiveSidebarState" />
+                                        <AwTeamSpaceBarView State="@EffectiveSidebarState" OnActivateMachine="HandleActivateTeamMachine" />
                                         @if (IsCodexSidebarMode)
                                         {
                                             <AwCodexSidebarView State="@EffectiveSidebarState" ShowCompactFooter="@(!ShowActivityBar)" />
@@ -260,7 +273,9 @@
 
                             @if (BotSubMode == "calendar")
                             {
-                                <AwBotCalendarView Bots="@EffectiveBots" OnCreateScheduleRequested="HandleOpenWorkItemModal" />
+                                <AwBotCalendarView Bridge="@Runtime?.BotBridge"
+                                                   Bots="@EffectiveBots"
+                                                   OnCreateScheduleRequested="HandleOpenWorkItemModal" />
                             }
                             else if (BotSubMode == "connectors")
                             {
@@ -278,7 +293,11 @@
                             }
                             else if (BotSubMode == "group" && ActiveBotGroup is { } activeGroup)
                             {
-                                <AwBotGroupRoomView Group="@activeGroup" Members="@ResolveBotGroupMembers(activeGroup)" />
+                                <AwBotGroupRoomView Bridge="@Runtime?.BotBridge"
+                                                    Group="@activeGroup"
+                                                    Members="@ResolveBotGroupMembers(activeGroup)"
+                                                    OnGroupDeleted="HandleDeleteBotGroup"
+                                                    OnInspectBot="HandleSelectBot" />
                             }
                         </div>
                     }
@@ -360,33 +379,78 @@
                                                      OnCopyFilePath="HandleExplorerCopyPath"
                                                      OnCopyRelativePath="HandleExplorerCopyRelativePath"
                                                      OnRevealFile="@(node => explorerRuntime.RevealPathInFileManager(node.FullPath))"
+                                                     OnDragFileToSession="HandleExplorerDragFileToSession"
+                                                     ResolveFileDecoration="HandleResolveExplorerFileDecoration"
+                                                     OnUploadDroppedFiles="HandleExplorerUploadDroppedFiles"
+                                                     OnExpandDirectory="@(node => explorerRuntime.ExpandExplorerDirectoryAsync(node))"
+                                                     OnCreateFileRequested="@(dir => _ = explorerRuntime.CreateExplorerFileAsync(dir))"
+                                                     OnCreateFolderRequested="@(dir => _ = explorerRuntime.CreateExplorerFolderAsync(dir))"
+                                                     OnRenameNodeRequested="@(node => _ = explorerRuntime.RenameExplorerNodeAsync(node))"
+                                                     OnDeleteNodeRequested="@(node => _ = explorerRuntime.DeleteExplorerNodeAsync(node))"
+                                                     OnOpenExternalRequested="@(node => _ = explorerRuntime.OpenExplorerNodeExternalAsync(node))"
                                                      OnRefreshFiles="@(() => _ = explorerRuntime.RefreshExplorerFilesAsync())"
                                                      OnUploadFiles="@(() => _ = explorerRuntime.UploadFilesToProjectAsync())"
                                                      OnLocateActiveFile="@(() => explorerRuntime.LocateActiveFileInExplorer())"
                                                      OnRevealProject="@(() => explorerRuntime.RevealPathInFileManager(explorerRuntime.ExplorerState.ProjectPath))"
                                                      OnOpenGitDiff="HandleExplorerOpenGitDiff"
+                                                     OnOpenGitSourceFile="@((_, change) => explorerRuntime.OpenFileTab(change.FullPath))"
                                                      OnSearchSubmitted="HandleExplorerSearch"
-                                                     OnContentReplaceAll="@(replaceText => _ = explorerRuntime.ReplaceAllInExplorerAsync(replaceText))"
+                                                     OnContentReplaceAll="@(replaceText => _ = explorerRuntime.ReplaceAllInExplorerAsync(replaceText, confirm: true))"
+                                                     OnReplaceAllRequested="@(replaceText => _ = explorerRuntime.ReplaceAllInExplorerAsync(replaceText, confirm: true))"
+                                                     OnReplaceInFileRequested="@(filePath => _ = explorerRuntime.ReplaceInFileAsync(filePath, confirm: true))"
+                                                     OnUndoReplaceRequested="@(() => _ = explorerRuntime.UndoLastReplaceAsync())"
                                                      OnOpenSearchMatch="HandleExplorerOpenSearchMatch"
                                                      OnToggleTunnel="HandleExplorerToggleTunnel"
                                                      OnOpenTunnelPreview="HandleExplorerOpenTunnelPreview"
+                                                     OnAddTunnel="@(() => _ = explorerRuntime.AddTunnelAsync())"
+                                                     OnEditTunnel="@(row => _ = explorerRuntime.EditTunnelAsync(row))"
+                                                     OnDeleteTunnel="@(row => _ = explorerRuntime.DeleteTunnelAsync(row))"
+                                                     OnStartAllTunnels="@(() => explorerRuntime.StartAllTunnels())"
+                                                     OnStopAllTunnels="@(() => explorerRuntime.StopAllTunnels())"
                                                      OnRefreshSessions="@(() => _ = explorerRuntime.RefreshExplorerSessionsAsync())"
                                                      OnContinueSession="@(row => explorerRuntime.ContinueExplorerSession(row))"
+                                                     OnOpenCollabFanOut="@(() => _ = explorerRuntime.PromptFanOutDispatchAsync())"
+                                                     OnOpenCollabConvergence="@(() => _ = explorerRuntime.PromptWorktreeConvergenceAsync())"
                                                      OnRefreshCollab="@(() => explorerRuntime.RefreshExplorerCollab())"
+                                                     OnCollabApprovalDecision="@((row, approve) => explorerRuntime.HandleCollabApprovalDecision(row, approve))"
+                                                     OnFocusCollabTask="@(task => explorerRuntime.FocusCollabTask(task))"
+                                                     OnCancelCollabTask="@(task => explorerRuntime.CancelCollabTask(task))"
                                                      OnRefreshSchedules="@(() => explorerRuntime.RefreshExplorerSchedules())"
+                                                     OnRunScheduleNow="@(row => _ = explorerRuntime.RunExplorerScheduleNowAsync(row))"
+                                                     OnDeleteSchedule="@(row => _ = explorerRuntime.DeleteExplorerScheduleAsync(row))"
+                                                     OnToggleScheduleEnabled="@(row => explorerRuntime.ToggleExplorerScheduleEnabled(row))"
+                                                     OnSaveSchedule="@(_ => explorerRuntime.SaveExplorerScheduleForm())"
                                                      OnStageGitChange="@((repo, change) => _ = explorerRuntime.StageGitChangeAsync(repo, change))"
                                                      OnUnstageGitChange="@((repo, change) => _ = explorerRuntime.UnstageGitChangeAsync(repo, change))"
                                                      OnStageAllGitChanges="@(repo => _ = explorerRuntime.StageAllGitChangesAsync(repo))"
                                                      OnUnstageAllGitChanges="@(repo => _ = explorerRuntime.UnstageAllGitChangesAsync(repo))"
                                                      OnDiscardGitChange="@((repo, change) => _ = explorerRuntime.DiscardGitChangeAsync(repo, change))"
+                                                     OnDiscardGitGroup="@((repo, isUntracked) => _ = explorerRuntime.DiscardGitGroupAsync(repo, isUntracked))"
                                                      OnCommitGitRepository="@((repo, msg) => _ = explorerRuntime.CommitGitRepositoryAsync(repo, msg))"
+                                                     OnFetchGitRepository="@(repo => _ = explorerRuntime.FetchGitAsync(repo))"
                                                      OnPullGitRepository="@(repo => _ = explorerRuntime.PullGitRepositoryAsync(repo))"
                                                      OnPushGitRepository="@(repo => _ = explorerRuntime.PushGitRepositoryAsync(repo))"
                                                      OnRefreshGitRepository="@(repo => _ = explorerRuntime.RefreshGitRepositoryAsync(repo))"
-                                                     OnSwitchGitBranch="@(repo => _ = explorerRuntime.OpenGitBranchSwitcherAsync(repo))" />
+                                                     OnSwitchGitBranch="@(repo => _ = explorerRuntime.OpenGitBranchSwitcherAsync(repo))"
+                                                     OnCreateGitBranch="@(repo => _ = explorerRuntime.CreateGitBranchAsync(repo))"
+                                                     OnDeleteGitBranch="@(repo => _ = explorerRuntime.DeleteGitBranchAsync(repo))"
+                                                     OnMergeGitBranch="@(repo => _ = explorerRuntime.MergeGitBranchAsync(repo))"
+                                                     OnRebaseGitOnto="@(repo => _ = explorerRuntime.RebaseGitBranchAsync(repo))"
+                                                     OnStashGitRepository="@(repo => _ = explorerRuntime.StashGitAsync(repo))"
+                                                     OnStashPopGitRepository="@(repo => _ = explorerRuntime.StashPopGitAsync(repo))"
+                                                     OnCreateGitPullRequest="@(repo => { _ = explorerRuntime.PromptCreatePullRequestAsync(); })"
+                                                     OnContinueGitOperation="@(repo => _ = explorerRuntime.ContinueGitOperationAsync(repo))"
+                                                     OnAbortGitOperation="@(repo => _ = explorerRuntime.AbortGitOperationAsync(repo))"
+                                                     OnSkipGitOperation="@(repo => _ = explorerRuntime.SkipGitRebaseAsync(repo))"
+                                                     OnResolveGitConflictUseOurs="@((repo, change) => _ = explorerRuntime.ResolveGitConflictOursAsync(repo, change.Path))"
+                                                     OnResolveGitConflictUseTheirs="@((repo, change) => _ = explorerRuntime.ResolveGitConflictTheirsAsync(repo, change.Path))"
+                                                     OnOpenGitThreeWayMerge="@((repo, change) => _ = explorerRuntime.OpenGitConflictMergeAsync(repo, change.Path))"
+                                                     OnToggleCommitFiles="@((repo, commit) => _ = explorerRuntime.LoadGitCommitFilesAsync(repo, commit.Hash))"
+                                                     OnOpenCommitFileDiff="@((repo, commit, file) => _ = explorerRuntime.OpenGitCommitFileDiffAsync(repo, commit.Hash, file))"
+                                                     OnLoadMoreCommits="@(repo => _ = explorerRuntime.LoadMoreGitCommitsAsync(repo))" />
                             </div>
                         }
-                        else if (IsBotMode && BotSubMode != "group" && BotSubMode != "calendar")
+                        else if (IsBotMode && BotSubMode != "group")
                         {
                             <div class="octopus-right-content">
                                 <AwBotRightPanelView Bridge="@Runtime?.BotBridge"
@@ -433,16 +497,13 @@
                             </AwWindowDragStrip>
 
                             <div class="octopus-right-content">
-                                @if (IsBotMode)
+                                @if (IsBotMode && BotSubMode == "group")
                                 {
-                                    @if (BotSubMode == "group")
-                                    {
-                                        <AwBotGroupRightPanelView Group="@ActiveBotGroup" Members="@(ActiveBotGroup is { } rightGroup ? ResolveBotGroupMembers(rightGroup) : [])" />
-                                    }
-                                    else
-                                    {
-                                        <AwBotCalendarInspectorView />
-                                    }
+                                    <AwBotGroupRightPanelView Bridge="@Runtime?.BotBridge"
+                                                              Group="@ActiveBotGroup"
+                                                              Members="@(ActiveBotGroup is { } rightGroup ? ResolveBotGroupMembers(rightGroup) : [])"
+                                                              OnInspectMember="@(member => HandleSelectBot(member.Id))"
+                                                              OnGroupDeleted="HandleDeleteBotGroup" />
                                 }
                                 else
                                 {
@@ -506,11 +567,18 @@
                                                     OnNewCategoryRequested="OpenBotCategoryModal"
                                                     OnImportBotRequested="HandleOpenImportBotModal"
                                                     OnBackToProjects="HandleBackToProjects"
-                                                    OnSelectTemplate="HandleSelectBotTemplate" />
+                                                    OnSelectTemplate="HandleSelectBotTemplate"
+                                                    OnRenameBot="HandleRenameBot"
+                                                    OnToggleBotPaused="HandleToggleBotPaused"
+                                                    OnShareBotRequested="HandleShareBotRequested"
+                                                    OnEditBotSoul="HandleEditBotSoul"
+                                                    OnRevealBotHome="HandleRevealBotHome"
+                                                    OnDeleteBot="HandleDeleteBot"
+                                                    OnDeleteGroup="HandleDeleteBotGroup" />
                                 }
                                 else
                                 {
-                                    <AwTeamSpaceBarView State="@EffectiveSidebarState" />
+                                    <AwTeamSpaceBarView State="@EffectiveSidebarState" OnActivateMachine="HandleActivateTeamMachine" />
                                     @if (IsCodexSidebarMode)
                                     {
                                         <AwCodexSidebarView State="@EffectiveSidebarState" ShowCompactFooter="@(!ShowActivityBar)" />
@@ -615,6 +683,15 @@
                     <AwAccountMenuView IsSignedIn="@EffectiveIsAccountSignedIn"
                                        DisplayName="@EffectiveAccountDisplayName"
                                        Email="@EffectiveAccountEmail"
+                                       AvatarUrl="@EffectiveAccountAvatarUrl"
+                                       RelayAccess="@Runtime?.RelayAccess"
+                                       OnUploadAvatar="HandleAccountUploadAvatar"
+                                       OnRemoveAvatar="HandleAccountRemoveAvatar"
+                                       OnOpenWallet="@(() => OpenSettings("wallet"))"
+                                       OnOpenCoWorkQuota="@(() => OpenSettings("providers"))"
+                                       OnOpenRemoteSettings="@(() => OpenSettings("remote"))"
+                                       OnOpenQrPairing="OpenAccountQrPairing"
+                                       OnOpenWebManage="HandleAccountOpenWebManage"
                                        OnSignIn="OpenAccountSignIn"
                                        OnSignOut="HandleAccountSignOut"
                                        OnOpenDevices="HandleOpenAccountDevices" />
@@ -635,10 +712,16 @@
             @if (Runtime is { IsUpdateCardOpen: true } updateRuntime)
             {
                 <div style="position: absolute; right: 16px; bottom: 16px; z-index: 46;" data-slot="octopus-update-card-host">
-                    <AwUpdateCardView Version="@updateRuntime.UpdateVersion"
+                    <AwUpdateCardView UpdateService="@updateRuntime.UpdateService"
+                                      Version="@updateRuntime.UpdateVersion"
                                       InitialState="@updateRuntime.UpdateCardState"
                                       ReleaseNotesMarkdown="@updateRuntime.UpdateReleaseNotes"
                                       OnOpenNotes="updateRuntime.OpenUpdateNotes"
+                                      OnDownloadRequested="HandleUpdateDownloadRequested"
+                                      OnCancelDownload="HandleUpdateCancelDownload"
+                                      OnSkip="HandleUpdateSkip"
+                                      OnDeferDays="HandleUpdateDeferDays"
+                                      OnRestartAndInstall="HandleUpdateRestartAndInstall"
                                       OnClose="updateRuntime.DismissUpdateCard" />
                 </div>
             }
@@ -664,10 +747,15 @@
                             <AwBotGroupDialogView AvailableBots="@EffectiveBots" OnCreated="HandleBotGroupCreated" OnClose="@(() => ActiveBotModal = "")" />
                             break;
                         case "work-item":
-                            <AwBotWorkItemDialogView OnSaved="HandleBotWorkItemCreated" OnClose="@(() => ActiveBotModal = "")" />
+                            <AwBotWorkItemDialogView Bridge="@Runtime?.BotBridge"
+                                                     BotId="@EffectiveSelectedBotId"
+                                                     OnSaved="HandleBotWorkItemCreated"
+                                                     OnClose="@(() => ActiveBotModal = "")" />
                             break;
                         case "channel-setup":
-                            <AwChannelSetupDialogView IsRemoteHost="@BotChannelWizardIsRemote"
+                            <AwChannelSetupDialogView Bridge="@Runtime?.BotBridge"
+                                                      BotId="@EffectiveSelectedBotId"
+                                                      IsRemoteHost="@BotChannelWizardIsRemote"
                                                       Providers="@BuildChannelSetupProviders()"
                                                       OnChannelCreated="HandleBotChannelCreated"
                                                       OnOpenMarketplace="@(() => { ActiveBotModal = ""; OpenPluginMarketplace(); })"
@@ -675,10 +763,17 @@
                                                       OnClose="@(() => ActiveBotModal = "")" />
                             break;
                         case "share-bot":
-                            <AwBotShareDialogView BotName="@(SelectedBot?.Name ?? string.Empty)" OnExport="HandleBotShareExported" OnClose="@(() => ActiveBotModal = "")" />
+                            <AwBotShareDialogView Bridge="@Runtime?.BotBridge"
+                                                  Bot="@SelectedBot"
+                                                  BotId="@EffectiveSelectedBotId"
+                                                  BotName="@(SelectedBot?.Name ?? string.Empty)"
+                                                  OnExport="HandleBotShareExported"
+                                                  OnClose="@(() => ActiveBotModal = "")" />
                             break;
                         case "import-bot":
-                            <AwBotImportDialogView OnImport="HandleBotImported" OnClose="@(() => ActiveBotModal = "")" />
+                            <AwBotImportDialogView Bridge="@Runtime?.BotBridge"
+                                                   OnImport="HandleBotImported"
+                                                   OnClose="@(() => ActiveBotModal = "")" />
                             break;
                         case "category":
                             <AwBotCategoryDialogView InitialCategory="@(SelectedBot?.Group ?? string.Empty)" OnConfirm="HandleBotCategoryConfirmed" OnClose="@(() => ActiveBotModal = "")" />
@@ -793,8 +888,24 @@
 
     @if (IsAccountSignInOpen)
     {
-        <AwAccountSignInOverlay OnSignInStarted="HandleAccountSignInStarted"
+        <AwAccountSignInOverlay RelayAccess="@Runtime?.RelayAccess"
+                                Settings="@EffectiveSettings"
+                                OnSignInStarted="HandleAccountSignInStarted"
+                                OnOpenBrowser="HandleAccountOpenBrowser"
+                                OnSignedIn="HandleAccountSignedIn"
                                 OnClose="CloseAccountSignIn" />
+    }
+
+    @if (IsExternalImportOpen)
+    {
+        <div class="octopus-modal-scrim centered"
+             data-slot="octopus-external-import-modal"
+             @onpointerdown="@(_ => CloseExternalImport())">
+            <AwExternalImportDialogView Settings="@EffectiveSettings"
+                                        PlatformServices="@Runtime?.PlatformServices"
+                                        OnImport="CloseExternalImport"
+                                        OnClose="CloseExternalImport" />
+        </div>
     }
 
     @if (Runtime is { IsOnboardingOpen: true } onboardingRuntime)
@@ -803,6 +914,10 @@
             <div style="width: 780px; max-width: 96vw; height: 560px; max-height: 92vh; overflow: hidden; border-radius: 12px;">
                 <AwOnboardingView Settings="@onboardingRuntime.Settings"
                                   ThemeService="@EffectiveThemeService"
+                                  ProjectService="@onboardingRuntime.ProjectService"
+                                  AgentCatalog="@onboardingRuntime.AgentCatalog"
+                                  AgentScanner="@onboardingRuntime.AgentScanner"
+                                  PlatformServices="@onboardingRuntime.PlatformServices"
                                   OnCompleted="onboardingRuntime.CloseOnboarding"
                                   OnSkipped="onboardingRuntime.CloseOnboarding" />
             </div>
@@ -928,6 +1043,9 @@
     private bool _isAccountSignInOpen;
 
     [State]
+    private bool _isExternalImportOpen;
+
+    [State]
     private bool _showCoWorkPrompt;
 
     [State]
@@ -1018,6 +1136,8 @@
     private bool _marketplaceLoaded;
     private DetachedSessionWindowManager? _detachedWindows;
     private DetachedSessionWindowManager? _ownedDetachedWindows;
+    private IItemActivityService? _subscribedDetachedActivityService;
+    private AwPromptScheduler? _promptScheduler;
     private bool _isUnmounted;
     private ObservableStateAdapter<bool>? _collapsedAdapter;
     private ObservableStateAdapter<string>? _activeDeviceAdapter;
@@ -2414,6 +2534,7 @@
         {
             Runtime.StateChanged += OnShellChildStateChanged;
             Runtime.SessionDetachRequested += OnRuntimeSessionDetachRequested;
+            Runtime.ExternalImportRequested += OnRuntimeExternalImportRequested;
         }
 
         if (HostWindow is { } window && ChromeController.Window is null)
@@ -2438,6 +2559,12 @@
             ?? (Runtime is not null && Octopus.App.Composition.AwAppHost.IsInitialized
                 ? Octopus.App.Composition.AwAppHost.TryGetExisting<IItemActivityService>()
                 : null);
+        if (activityService is not null)
+        {
+            _subscribedDetachedActivityService = activityService;
+            activityService.Changed += OnDetachedActivityChanged;
+        }
+
         if (activityService is not null
             || Runtime?.BotBridge is not null
             || Runtime?.PluginHost?.WorkbenchModule is not null
@@ -2569,11 +2696,50 @@
                 BumpRender();
             }
         };
+
+        if (Runtime is { PlatformServices.Platform: { } platform }
+            && !IsHeadlessPlatform(platform)
+            && EffectiveSettings?.Current.Onboarding.Status == OnboardingStatus.NotStarted
+            && Runtime.Projects.Count == 0)
+        {
+            Runtime.OpenOnboarding();
+        }
+
+        if (Runtime is { PlatformServices.Platform: { } promptPlatform }
+            && !IsHeadlessPlatform(promptPlatform)
+            && EffectiveSettings is { } promptSettings)
+        {
+            _promptScheduler = new AwPromptScheduler(
+                settings: promptSettings,
+                isLiveDesktop: true,
+                onPresentStarPrompt: PresentStarPrompt,
+                onPresentCoWorkPrompt: PresentCoWorkPrompt,
+                isBlocked: () => _isUnmounted
+                    || IsSettingsOpen
+                    || ShowStarPrompt
+                    || ShowCoWorkPrompt
+                    || Runtime is { IsOnboardingOpen: true }
+                    || EffectiveLayoutState.IsOpen,
+                isAccountSignedIn: () => EffectiveIsAccountSignedIn,
+                getAccountId: () => Runtime?.RelayAccess?.Account?.Id,
+                isCoWorkAvailableUnbound: IsCoWorkPromptAvailableUnbound,
+                dispatchUi: DispatchUi);
+            _promptScheduler.Start();
+        }
     }
 
     protected override void OnUnmount()
     {
         _isUnmounted = true;
+        _promptScheduler?.Dispose();
+        _promptScheduler = null;
+
+        if (_subscribedDetachedActivityService is not null)
+        {
+            _subscribedDetachedActivityService.Changed -= OnDetachedActivityChanged;
+            _subscribedDetachedActivityService = null;
+        }
+
         ClosePluginPopover(bumpRender: false);
         EndPeekImmediate();
         _leftSlide?.Dispose();
@@ -2616,6 +2782,7 @@
         {
             Runtime.StateChanged -= OnShellChildStateChanged;
             Runtime.SessionDetachRequested -= OnRuntimeSessionDetachRequested;
+            Runtime.ExternalImportRequested -= OnRuntimeExternalImportRequested;
         }
 
         EffectiveThemeService?.ThemeApplied -= OnThemeApplied;
@@ -2814,6 +2981,26 @@
 
     private void OnLanguageChanged(object? sender, string language) => BumpRender();
 
+    private void OnRuntimeExternalImportRequested(object? sender, EventArgs e)
+    {
+        DispatchUi(() =>
+        {
+            IsExternalImportOpen = true;
+            BumpRender();
+        });
+    }
+
+    private void CloseExternalImport()
+    {
+        if (!IsExternalImportOpen)
+        {
+            return;
+        }
+
+        IsExternalImportOpen = false;
+        BumpRender();
+    }
+
     private void OnRuntimeSessionDetachRequested(object? sender, string itemId)
     {
         if (string.IsNullOrWhiteSpace(itemId))
@@ -2999,6 +3186,11 @@
             subtitle,
             session.AgentId);
 
+        if (_subscribedDetachedActivityService is { } detachedActivity)
+        {
+            ApplyItemActivityToDetachedModel(model, detachedActivity.Of(session.Id));
+        }
+
         var detached = DetachedWindows.Detach(
             model,
             placeholder =>
@@ -3120,6 +3312,12 @@
 
     public bool TryDismissTopmostOverlay()
     {
+        if (IsExternalImportOpen)
+        {
+            CloseExternalImport();
+            return true;
+        }
+
         var snapshot = new AwShellOverlaySnapshot(
             HasActiveBotModal: !string.IsNullOrEmpty(ActiveBotModal),
             IsSignInOverlayOpen: IsAccountSignInOpen,
@@ -3175,6 +3373,7 @@
 
     private void HandlePreviewKeyDown(global::AwAUI.UI.KeyEvent e)
     {
+        _promptScheduler?.NotifyUserInput();
         if (_isUnmounted || e.DefaultPrevented || e.IsPropagationStopped || IsShortcutRecorderFocused(e.Target))
         {
             return;
@@ -3210,6 +3409,7 @@
 
     private void HandleShellKeyDown(global::AwAUI.UI.KeyEvent e)
     {
+        _promptScheduler?.NotifyUserInput();
         if (e.DefaultPrevented || e.IsPropagationStopped || IsShortcutRecorderFocused(e.Target))
         {
             return;
@@ -3416,6 +3616,7 @@
 
     public void OpenSettings(string section = "general")
     {
+        CloseAccountMenu();
         if (Runtime is not null)
         {
             Runtime.OpenSettings(section);
@@ -3463,6 +3664,23 @@
         IsAccountSignInOpen = false;
     }
 
+    private void OpenAccountQrPairing()
+    {
+        CloseAccountMenu();
+        if (IsSettingsOpen)
+        {
+            CloseSettings();
+        }
+
+        if (Runtime is not null)
+        {
+            Runtime.OpenQrPairing();
+            return;
+        }
+
+        OpenSettings("remote");
+    }
+
     public void OpenBotModal(string modalKey)
     {
         if (string.Equals(modalKey, "channel-setup", StringComparison.Ordinal))
@@ -3486,6 +3704,59 @@
     public void PresentStarPrompt() => ShowStarPrompt = true;
 
     public void DismissStarPrompt() => ShowStarPrompt = false;
+
+    private void HandleActivateTeamMachine(AwTeamCloudMachine machine)
+    {
+        if (machine is null || Runtime is null)
+        {
+            return;
+        }
+
+        _ = Runtime.ActivateTeamMachineAsync(machine);
+    }
+
+    private void OnDetachedActivityChanged(object? sender, string itemId)
+    {
+        if (_isUnmounted || string.IsNullOrWhiteSpace(itemId))
+        {
+            return;
+        }
+
+        var activityService = _subscribedDetachedActivityService;
+        if (activityService is null)
+        {
+            return;
+        }
+
+        var activity = activityService.Of(itemId);
+        DispatchUi(() =>
+        {
+            if (_isUnmounted || DetachedWindows.FindModel(itemId) is not { } model)
+            {
+                return;
+            }
+
+            ApplyItemActivityToDetachedModel(model, activity);
+        });
+    }
+
+    private static void ApplyItemActivityToDetachedModel(DetachedSessionWindowModel model, ItemActivity activity) =>
+        model.UpdateLiveStatus(
+            isWorking: activity == ItemActivity.Working,
+            isWaitingApproval: activity == ItemActivity.Waiting,
+            hasError: activity == ItemActivity.Error,
+            isDone: activity == ItemActivity.Done);
+
+    private static bool IsCoWorkPromptAvailableUnbound()
+    {
+        if (!Octopus.App.Composition.AwAppHost.IsInitialized)
+        {
+            return false;
+        }
+
+        var cowork = Octopus.App.Composition.AwAppHost.TryGetExisting<Octopus.App.Remote.ICoWorkIntegrationState>();
+        return cowork is { IsSignedIn: true, Status: { Enabled: true, Bound: false } };
+    }
 
     public void SetBotSubMode(string mode)
     {
@@ -3529,6 +3800,187 @@
         LastSignInServerUrl = serverUrl;
         OnAccountSignInStarted?.Invoke(serverUrl);
         BumpRender();
+    }
+
+    private void HandleAccountOpenBrowser(string url)
+    {
+        if (Runtime is not null && Uri.TryCreate(url, UriKind.Absolute, out var uri))
+        {
+            _ = Runtime.PlatformServices.Launcher.LaunchUriAsync(uri);
+        }
+    }
+
+    private void HandleAccountSignedIn(AwAccountSignInResult result)
+    {
+        if (Runtime is not null)
+        {
+            Runtime.SyncAccountState();
+        }
+        else
+        {
+            IsAccountSignedIn = true;
+            AccountDisplayName = string.IsNullOrWhiteSpace(result.DisplayName) ? "Octopus" : result.DisplayName;
+            AccountEmail = result.Email ?? string.Empty;
+            AccountRelayState = "online";
+        }
+
+        CloseAccountSignIn();
+        BumpRender();
+    }
+
+    private void HandleAccountUploadAvatar()
+    {
+        CloseAccountMenu();
+        if (Runtime is { RelayAccess: { } relayAccess } runtime
+            && runtime.PlatformServices.StoragePicker.IsSupported)
+        {
+            _ = UploadAccountAvatarAsync(runtime, relayAccess);
+        }
+    }
+
+    private async Task UploadAccountAvatarAsync(AwWorkbenchRuntime runtime, Octopus.App.Remote.RelayAccess relayAccess)
+    {
+        try
+        {
+            var file = await runtime.PlatformServices.StoragePicker.OpenFileAsync(
+                new FilePickerOptions
+                {
+                    Title = AppLangResources.Get(AppLangResourceKind.AccountAvatarChange),
+                    AllowMultiple = false,
+                    FileTypes =
+                    {
+                        new FilePickerFileType("Images")
+                        {
+                            Patterns = { "*.png", "*.jpg", "*.jpeg", "*.webp" },
+                        },
+                    },
+                }).ConfigureAwait(false);
+
+            if (file?.Path is not { Length: > 0 } path || !File.Exists(path))
+            {
+                return;
+            }
+
+            var bytes = await File.ReadAllBytesAsync(path).ConfigureAwait(false);
+            if (bytes.Length == 0)
+            {
+                return;
+            }
+
+            await relayAccess.UploadAvatarAsync(bytes).ConfigureAwait(false);
+            DispatchUi(() =>
+            {
+                if (_isUnmounted)
+                {
+                    return;
+                }
+
+                runtime.SyncAccountState();
+                BumpRender();
+            });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or Octopus.Remote.Relay.RelayException)
+        {
+        }
+    }
+
+    private void HandleAccountRemoveAvatar()
+    {
+        CloseAccountMenu();
+        if (Runtime is { RelayAccess: { } relayAccess } runtime)
+        {
+            _ = RemoveAccountAvatarAsync(runtime, relayAccess);
+        }
+    }
+
+    private async Task RemoveAccountAvatarAsync(AwWorkbenchRuntime runtime, Octopus.App.Remote.RelayAccess relayAccess)
+    {
+        try
+        {
+            await relayAccess.RemoveAvatarAsync().ConfigureAwait(false);
+            DispatchUi(() =>
+            {
+                if (_isUnmounted)
+                {
+                    return;
+                }
+
+                runtime.SyncAccountState();
+                BumpRender();
+            });
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or Octopus.Remote.Relay.RelayException)
+        {
+        }
+    }
+
+    private void HandleAccountOpenWebManage()
+    {
+        CloseAccountMenu();
+        var rawUrl = !string.IsNullOrWhiteSpace(Runtime?.RelayAccess?.Url)
+            ? Runtime.RelayAccess.Url
+            : (!string.IsNullOrWhiteSpace(Runtime?.RelayAccess?.OfficialUrl)
+                ? Runtime.RelayAccess.OfficialUrl
+                : Octopus.Core.ServiceEndpoints.OfficialServiceUrl);
+        if (Runtime is not null
+            && Octopus.Remote.Relay.RelayAccountClient.ParseUrl(rawUrl) is { } baseUri)
+        {
+            _ = Runtime.PlatformServices.Launcher.LaunchUriAsync(new Uri(baseUri, "/account"));
+        }
+    }
+
+    private void HandleUpdateDownloadRequested()
+    {
+        if (Runtime?.UpdateService is { } updater)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await updater.DownloadAsync().ConfigureAwait(false);
+                }
+                catch (Exception)
+                {
+                }
+            });
+        }
+    }
+
+    private void HandleUpdateCancelDownload() =>
+        Runtime?.UpdateService?.CancelDownload();
+
+    private void HandleUpdateSkip()
+    {
+        Runtime?.UpdateService?.SkipOffered();
+        Runtime?.DismissUpdateCard();
+    }
+
+    private void HandleUpdateDeferDays(int days)
+    {
+        if (days > 0)
+        {
+            Runtime?.UpdateService?.Defer(TimeSpan.FromDays(days));
+        }
+
+        Runtime?.DismissUpdateCard();
+    }
+
+    private void HandleUpdateRestartAndInstall()
+    {
+        if (Runtime?.UpdateService is { } updater)
+        {
+            updater.RelaunchAfterInstall = true;
+            if (global::AwAUI.UI.Application.Current is OctopusAwApplication app
+                && app.Lifetime is global::AwAUI.UI.DesktopApplicationLifetime desktop)
+            {
+                desktop.Shutdown(0);
+                return;
+            }
+
+            _ = updater.InstallOnExit();
+        }
+
+        Runtime?.DismissUpdateCard();
     }
 
     private void HandleAccountSignOut()
@@ -4073,6 +4525,140 @@
         BumpRender();
     }
 
+    private void HandleRenameBot(string botId, string name)
+    {
+        if (string.IsNullOrWhiteSpace(botId) || string.IsNullOrWhiteSpace(name))
+        {
+            return;
+        }
+
+        var trimmed = name.Trim();
+        if (Runtime?.BotBridge is { } bridge)
+        {
+            bridge.RenameBot(botId, trimmed);
+        }
+        else if (LocalBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal)) is { } localBot)
+        {
+            localBot.Name = trimmed;
+        }
+
+        BumpRender();
+    }
+
+    private void HandleToggleBotPaused(string botId, bool paused)
+    {
+        if (string.IsNullOrWhiteSpace(botId))
+        {
+            return;
+        }
+
+        if (Runtime?.BotBridge is { } bridge)
+        {
+            bridge.SetBotPaused(botId, paused);
+        }
+        else if (LocalBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal)) is { } localBot)
+        {
+            localBot.IsPaused = paused;
+        }
+
+        BumpRender();
+    }
+
+    private void HandleShareBotRequested(string botId)
+    {
+        if (!string.IsNullOrWhiteSpace(botId))
+        {
+            SelectedBotId = botId;
+            Runtime?.BotBridge?.SelectBot(botId);
+        }
+
+        ActiveBotModal = "share-bot";
+        BumpRender();
+    }
+
+    private void HandleEditBotSoul(string botId)
+    {
+        if (string.IsNullOrWhiteSpace(botId))
+        {
+            return;
+        }
+
+        var bot = EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+        if (bot is null)
+        {
+            return;
+        }
+
+        SelectedBotId = bot.Id;
+        Runtime?.BotBridge?.SelectBot(bot.Id);
+        if (Runtime?.BotBridge is { } bridge)
+        {
+            bridge.Home.EnsureHome(bot);
+            HandleOpenBotFile(bridge.Home.GetSoulPath(bot));
+        }
+    }
+
+    private void HandleRevealBotHome(string botId)
+    {
+        if (string.IsNullOrWhiteSpace(botId))
+        {
+            return;
+        }
+
+        var bot = EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+        if (bot is not null && Runtime?.BotBridge is { } bridge)
+        {
+            var homePath = bridge.Home.EnsureHome(bot);
+            Runtime.RevealPathInFileManager(homePath);
+        }
+    }
+
+    private void HandleDeleteBotGroup(string groupId)
+    {
+        if (string.IsNullOrWhiteSpace(groupId))
+        {
+            return;
+        }
+
+        if (Runtime?.BotBridge is { } bridge)
+        {
+            _ = DeleteBotGroupSafelyAsync(bridge, groupId);
+        }
+        else
+        {
+            LocalBotGroups.RemoveAll(g => string.Equals(g.Id, groupId, StringComparison.Ordinal));
+        }
+
+        if (string.Equals(SelectedBotGroupId, groupId, StringComparison.Ordinal))
+        {
+            SelectedBotGroupId = string.Empty;
+            if (string.Equals(BotSubMode, "group", StringComparison.Ordinal))
+            {
+                BotSubMode = "bot";
+            }
+        }
+
+        BumpRender();
+    }
+
+    private async Task DeleteBotGroupSafelyAsync(Octopus.App.Bots.Live.AwBotRuntimeBridge bridge, string groupId)
+    {
+        try
+        {
+            await bridge.DeleteGroupAsync(groupId).ConfigureAwait(false);
+            DispatchUi(() =>
+            {
+                if (!_isUnmounted)
+                {
+                    BumpRender();
+                }
+            });
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or InvalidOperationException or IOException)
+        {
+        }
+    }
+
     private void HandleOpenBotFile(string filePath)
     {
         if (string.IsNullOrWhiteSpace(filePath))
@@ -4229,16 +4815,43 @@
     private void HandleBotShareExported(string setupNotes)
     {
         var bot = SelectedBot;
+        string payload;
         if (bot is not null)
         {
-            bot.SetupNotes = string.IsNullOrWhiteSpace(setupNotes) ? null : setupNotes;
-        }
+            bot.SetupNotes = string.IsNullOrWhiteSpace(setupNotes) ? null : setupNotes.Trim();
+            BotSharePayload sharePayload;
+            if (Runtime?.BotBridge is { } bridge)
+            {
+                bridge.BotStore.Flush();
+                sharePayload = BotShareCodec.BuildPayload(bot, bridge.Home, includeMemory: false);
+            }
+            else
+            {
+                sharePayload = new BotSharePayload
+                {
+                    Version = 1,
+                    Name = bot.Name,
+                    AgentId = bot.AgentId,
+                    Model = bot.Model,
+                    Color = bot.Color,
+                    Icon = bot.Icon,
+                    TemplateId = bot.TemplateId,
+                    PermissionMode = bot.PermissionMode,
+                    LookAroundEnabled = bot.LookAroundEnabled,
+                    LookAroundIntervalHours = bot.LookAroundIntervalHours,
+                    TidyUpMemoryEnabled = bot.TidyUpMemoryEnabled,
+                    StaleAfterDays = bot.StaleAfterDays,
+                    SetupNotes = bot.SetupNotes,
+                    SoulMarkdown = string.IsNullOrWhiteSpace(bot.Soul) ? null : bot.Soul,
+                };
+            }
 
-        var payload = bot is null
-            ? setupNotes
-            : string.IsNullOrWhiteSpace(setupNotes)
-                ? $"octopus://bot/{bot.Slug}?name={Uri.EscapeDataString(bot.Name)}&agent={Uri.EscapeDataString(bot.AgentId)}"
-                : $"octopus://bot/{bot.Slug}?name={Uri.EscapeDataString(bot.Name)}&agent={Uri.EscapeDataString(bot.AgentId)}&notes={Uri.EscapeDataString(setupNotes)}";
+            payload = BotShareCodec.Encode(sharePayload);
+        }
+        else
+        {
+            payload = setupNotes;
+        }
 
         LastBotSharePayload = payload;
         if (Runtime is not null && !string.IsNullOrWhiteSpace(payload))
@@ -4252,22 +4865,105 @@
 
     private void HandleBotImported(string bundlePath)
     {
-        if (!string.IsNullOrWhiteSpace(bundlePath))
+        var trimmed = (bundlePath ?? string.Empty).Trim();
+        if (trimmed.Length > 0)
         {
-            var rawName = Path.GetFileNameWithoutExtension(bundlePath.TrimEnd('/', '\\'));
-            var name = string.IsNullOrWhiteSpace(rawName) ? "Imported Bot" : rawName;
-            var imported = new BotDefinition
+            var decoded = TryDecodeBotShareInput(trimmed, out var sharePayload, out var error);
+            if (decoded && sharePayload is not null)
             {
-                Name = name,
-                Slug = name.ToLowerInvariant().Replace(' ', '-'),
-                AgentId = "claude",
-            };
-            HandleBotCreated(imported);
-            return;
+                BotDefinition persisted;
+                if (Runtime?.BotBridge is { } bridge)
+                {
+                    persisted = bridge.BotService.ImportBot(sharePayload);
+                    bridge.BotStore.Flush();
+                    bridge.PassiveSync();
+                }
+                else
+                {
+                    persisted = new BotDefinition
+                    {
+                        Name = sharePayload.Name.Trim(),
+                        Slug = sharePayload.Name.Trim().ToLowerInvariant().Replace(' ', '-'),
+                        AgentId = string.IsNullOrWhiteSpace(sharePayload.AgentId) ? "claude" : sharePayload.AgentId.Trim(),
+                        Model = string.IsNullOrWhiteSpace(sharePayload.Model) ? null : sharePayload.Model.Trim(),
+                        Color = string.IsNullOrWhiteSpace(sharePayload.Color) ? AwBotUiHelpers.DefaultAvatarColor : sharePayload.Color.Trim(),
+                        Icon = string.IsNullOrWhiteSpace(sharePayload.Icon) ? null : sharePayload.Icon.Trim(),
+                        TemplateId = sharePayload.TemplateId,
+                        PermissionMode = sharePayload.PermissionMode,
+                        LookAroundEnabled = sharePayload.LookAroundEnabled,
+                        LookAroundIntervalHours = sharePayload.LookAroundIntervalHours,
+                        TidyUpMemoryEnabled = sharePayload.TidyUpMemoryEnabled,
+                        StaleAfterDays = sharePayload.StaleAfterDays,
+                        SetupNotes = string.IsNullOrWhiteSpace(sharePayload.SetupNotes) ? null : sharePayload.SetupNotes.Trim(),
+                        Soul = string.IsNullOrWhiteSpace(sharePayload.SoulMarkdown) ? null : sharePayload.SoulMarkdown.Trim(),
+                    };
+                    LocalBots.Add(persisted);
+                }
+
+                SelectedBotId = persisted.Id;
+                BotSubMode = "bot";
+                ActiveBotModal = "";
+                if (ResolveBotDock(persisted.Id) is { } botDock)
+                {
+                    _autoOpenedBotIds.Add(persisted.Id);
+                    if (botDock.PaneCount == 0)
+                    {
+                        OpenPreferredBotChatTab(persisted, botDock);
+                    }
+                }
+
+                BumpRender();
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(error))
+            {
+                Toasts.Show(
+                    error,
+                    title: AppLangResources.Get(AppLangResourceKind.BotImportTitle),
+                    severity: AwToastSeverity.Warning);
+            }
         }
 
         ActiveBotModal = "";
         BumpRender();
+    }
+
+    private static bool TryDecodeBotShareInput(string input, out BotSharePayload? payload, out string? error)
+    {
+        if (BotShareCodec.TryDecodeString(input, out payload, out error))
+        {
+            return true;
+        }
+
+        if (File.Exists(input))
+        {
+            try
+            {
+                var content = File.ReadAllText(input).Trim();
+                if (BotShareCodec.TryDecodeString(content, out payload, out error))
+                {
+                    return true;
+                }
+
+                var parsed = global::System.Text.Json.JsonSerializer.Deserialize(
+                    content,
+                    OctopusJsonContext.FileTypeInfo<BotSharePayload>());
+                if (parsed is not null && !string.IsNullOrWhiteSpace(parsed.Name))
+                {
+                    payload = parsed;
+                    error = null;
+                    return true;
+                }
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or global::System.Text.Json.JsonException)
+            {
+                error = e.Message;
+            }
+        }
+
+        payload = null;
+        return false;
     }
 
     private void HandleBotCategoryConfirmed(string category)
@@ -4546,6 +5242,18 @@
 
     private void HandleBotCreated(BotDefinition bot)
     {
+        var template = !string.IsNullOrWhiteSpace(bot.TemplateId)
+            ? BotCatalog.Templates.FirstOrDefault(t => string.Equals(t.Id, bot.TemplateId, StringComparison.OrdinalIgnoreCase))
+            : null;
+        var effectiveSoul = !string.IsNullOrWhiteSpace(bot.Soul)
+            ? bot.Soul.Trim()
+            : template is not null
+                ? (AwBotUiHelpers.IsZh ? template.DefaultSoulZh : template.DefaultSoulEn)
+                : null;
+        var effectiveIcon = !string.IsNullOrWhiteSpace(bot.Icon)
+            ? bot.Icon.Trim()
+            : template?.IconName;
+
         var persisted = bot;
         if (Runtime?.BotBridge is { } bridge)
         {
@@ -4554,13 +5262,36 @@
                 bot.AgentId,
                 bot.Color,
                 bot.TemplateId,
-                Soul: null,
+                Soul: effectiveSoul,
                 HostDeviceKey: bot.HostDeviceKey,
+                Image: bot.Image,
                 Model: bot.Model,
-                Group: bot.Group));
+                WorkingDirectory: bot.WorkingDirectory,
+                Group: bot.Group,
+                BackendRef: bot.BackendRef,
+                LookAroundEnabled: bot.LookAroundEnabled,
+                TidyUpMemoryEnabled: bot.TidyUpMemoryEnabled));
+
+            if (!string.IsNullOrWhiteSpace(effectiveIcon)
+                && !string.Equals(persisted.Icon, effectiveIcon, StringComparison.Ordinal))
+            {
+                bridge.BotService.SetBotAppearance(persisted.Id, persisted.Color, effectiveIcon, persisted.Image);
+                bridge.BotStore.Flush();
+                bridge.PassiveSync();
+            }
         }
         else
         {
+            if (string.IsNullOrWhiteSpace(bot.Soul) && !string.IsNullOrWhiteSpace(effectiveSoul))
+            {
+                bot.Soul = effectiveSoul;
+            }
+
+            if (string.IsNullOrWhiteSpace(bot.Icon) && !string.IsNullOrWhiteSpace(effectiveIcon))
+            {
+                bot.Icon = effectiveIcon;
+            }
+
             LocalBots.Add(bot);
         }
 
@@ -4581,8 +5312,22 @@
 
     private void HandleBotGroupCreated(AwBotGroupEntry group)
     {
-        LocalBotGroups.Add(group);
-        SelectedBotGroupId = group.Id;
+        var selectedId = group.Id;
+        if (Runtime?.BotBridge is { } bridge
+            && bridge.CreateGroup(new CreateBotGroupRequest(
+                Name: group.Name,
+                BotIds: group.MemberBotIds,
+                WorkingDirectory: string.IsNullOrWhiteSpace(group.SharedDirectory) ? null : group.SharedDirectory)) is { } created)
+        {
+            selectedId = created.Id;
+            bridge.SelectGroup(created.Id);
+        }
+        else
+        {
+            LocalBotGroups.Add(group);
+        }
+
+        SelectedBotGroupId = selectedId;
         BotSubMode = "group";
         ActiveBotModal = "";
         BumpRender();
@@ -4590,7 +5335,27 @@
 
     private void HandleBotWorkItemCreated(BotWorkItem item)
     {
-        SelectedBot?.Items.Add(item);
+        if (SelectedBot is { } bot && Runtime?.BotBridge is { } bridge)
+        {
+            _ = bridge.AddWorkItem(
+                bot.Id,
+                item.Title,
+                status: item.Status,
+                startAt: item.StartAt,
+                dueAt: item.DueAt,
+                isAllDay: item.IsAllDay,
+                priority: item.Priority,
+                progress: item.Progress,
+                question: item.Question,
+                options: item.Options,
+                chatId: item.ChatId,
+                meta: item.Meta);
+        }
+        else
+        {
+            SelectedBot?.Items.Add(item);
+        }
+
         ActiveBotModal = "";
         BumpRender();
     }
@@ -4710,11 +5475,39 @@
         }
     }
 
+    private void HandleExplorerDragFileToSession(AwFileDragPayload payload)
+    {
+        if (payload is not null)
+        {
+            Runtime?.AttachFileToActiveSession(payload.FullPath);
+        }
+    }
+
+    private AwExplorerFileDecoration? HandleResolveExplorerFileDecoration(string path)
+    {
+        var pluginDecoration = Runtime?.PluginHost?.WorkbenchModule.GetFileDecoration(path);
+        return pluginDecoration is null
+            ? null
+            : new AwExplorerFileDecoration(pluginDecoration.Badge, pluginDecoration.Color, pluginDecoration.Tooltip);
+    }
+
+    private Task HandleExplorerUploadDroppedFiles(IReadOnlyList<string> paths, string targetDir) =>
+        Runtime is null
+            ? Task.CompletedTask
+            : Runtime.UploadDroppedFilesToDirectoryAsync(paths, targetDir);
+
     private void HandleExplorerSearch(string query)
     {
         if (Runtime is not null)
         {
-            _ = Runtime.SearchInProjectAsync(query);
+            if (Runtime.ExplorerState.SearchMode == AwExplorerSearchMode.Name)
+            {
+                _ = Runtime.SearchFilesByNameAsync(query);
+            }
+            else
+            {
+                _ = Runtime.SearchInProjectAsync(query);
+            }
         }
     }
 
@@ -5043,7 +5836,13 @@
     private void HandleLauncherNewBranchWorkspace()
     {
         CloseLauncherPopover();
-        var path = Runtime?.CurrentProject?.Path ?? EffectiveSidebarState.CurrentProject?.Path ?? "/workspace";
+        if (Runtime is not null)
+        {
+            _ = Runtime.PromptAndCreateWorktreeAsync();
+            return;
+        }
+
+        var path = EffectiveSidebarState.CurrentProject?.Path ?? "/workspace";
         _ = EffectiveDialogs.ShowCreateWorkspaceAsync(path);
     }
 

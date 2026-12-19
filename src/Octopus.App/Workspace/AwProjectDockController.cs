@@ -27,6 +27,7 @@ public sealed class AwProjectDockController : IDisposable
     private readonly Dictionary<string, Node> _detachedPlaceholders = new(StringComparer.Ordinal);
     private readonly HashSet<string> _deferredPaneIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _approvedClose = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Task> _pendingCloseReleases = new(StringComparer.Ordinal);
     private readonly Lock _layoutSaveGate = new();
     private Timer? _resizeSaveTimer;
     private bool _resizeSavePending;
@@ -266,10 +267,41 @@ public sealed class AwProjectDockController : IDisposable
 
         var activated = Workspace.ActivatePane(pane);
         _project.ActiveItemId = pane.Id;
-        SyncGroupWarmVisibility(pane.Group);
+        if (!activated)
+        {
+            SyncGroupWarmVisibility(pane.Group);
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+
         _registry.Find(pane.Id)?.FocusContent();
-        Changed?.Invoke(this, EventArgs.Empty);
         return activated;
+    }
+
+    /// <summary>
+    /// Propagates host project visibility to all hydrated panes in this dock controller so background projects
+    /// pause streaming UI animations and layout listeners while inactive.
+    /// </summary>
+    public void SetProjectVisible(bool visible)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        foreach (var group in Workspace.AllGroups())
+        {
+            var front = group.ActivePane;
+            foreach (var member in group.Panes)
+            {
+                if (_detachedPlaceholders.ContainsKey(member.Id) || _deferredPaneIds.Contains(member.Id))
+                {
+                    continue;
+                }
+
+                var shouldBeVisible = visible && ReferenceEquals(member, front);
+                _registry.Find(member.Id)?.SetHostVisible(shouldBeVisible);
+            }
+        }
     }
 
     /// <summary>
@@ -420,9 +452,15 @@ public sealed class AwProjectDockController : IDisposable
         if (!closed)
         {
             _approvedClose.Remove(itemId);
+            return false;
         }
 
-        return closed;
+        if (_pendingCloseReleases.Remove(itemId, out var releaseTask))
+        {
+            await releaseTask.ConfigureAwait(false);
+        }
+
+        return true;
     }
 
     public Task<bool> CloseActiveAsync(bool force = false) =>
@@ -770,11 +808,17 @@ public sealed class AwProjectDockController : IDisposable
         }
 
         var id = e.Pane.Id;
+        e.Pane.Content = null;
         _panes.Remove(id);
         _deferredPaneIds.Remove(id);
         _detachedPlaceholders.Remove(id);
         WarmDocking.Release(id);
-        _ = _registry.ReleaseAsync(id);
+        var releaseTask = _registry.ReleaseAsync(id);
+        if (!releaseTask.IsCompleted)
+        {
+            _pendingCloseReleases[id] = releaseTask;
+        }
+
         _project.Items.RemoveAll(i => string.Equals(i.Id, id, StringComparison.Ordinal));
         _project.ActiveItemId = Workspace.ActivePane?.Id;
         HydrateVisiblePanes();

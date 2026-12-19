@@ -43,6 +43,14 @@ public sealed class AwPluginCustomEditorView : Component
 
     public Action? OnReveal { get; set; }
 
+    public void RefreshView()
+    {
+        if (IsMounted)
+        {
+            Invalidate();
+        }
+    }
+
     protected override Node Build()
     {
         var header = new AwFileHeaderBar
