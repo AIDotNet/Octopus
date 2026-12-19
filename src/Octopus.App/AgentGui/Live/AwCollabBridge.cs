@@ -1,6 +1,8 @@
 using Octopus.Agents;
 using Octopus.App.Bots;
 using Octopus.App.Collab;
+using Octopus.App.Explorer;
+using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
@@ -35,6 +37,9 @@ public sealed class AwCollabBridge
         _settings = settings;
         _resolveDeviceName = resolveDeviceName;
     }
+
+    /// <summary>Raised when <see cref="FocusCollabTask"/> asks the workbench host to activate a task's session tab.</summary>
+    public event EventHandler<string>? FocusTaskRequested;
 
     /// <summary>Registers a live session bridge so its running/idle status is reflected in mentions and ActivityTray.</summary>
     public void RegisterSession(ICollabSessionBridge bridge)
@@ -483,6 +488,124 @@ public sealed class AwCollabBridge
         }
 
         tray.NotifyDerivedChanged();
+    }
+
+    /// <summary>
+    /// Routes a pending approval card decision from Explorer's Collab panel to the owning live session controller.
+    /// Returns <see langword="true"/> when a matching unresolved approval card was found and resolved.
+    /// </summary>
+    public bool HandleCollabApprovalDecision(AwCollabApprovalRow row, bool approve)
+    {
+        if (row is null || string.IsNullOrWhiteSpace(row.Id))
+        {
+            return false;
+        }
+
+        List<ICollabSessionBridge> bridges;
+        lock (_gate)
+        {
+            bridges = [.. _sessions.Values];
+        }
+
+        foreach (var bridge in bridges)
+        {
+            if (bridge is not AwAcpSessionController controller)
+            {
+                continue;
+            }
+
+            if (approve ? controller.Bridge.TryApprove(row.Id) : controller.Bridge.TryReject(row.Id))
+            {
+                return true;
+            }
+
+            foreach (var msg in controller.State.Messages)
+            {
+                if (msg.Approval is not { IsResolved: false } approval
+                    || !string.Equals(approval.Id, row.Id, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                if (approve)
+                {
+                    if (approval.OnApprove is not null)
+                    {
+                        approval.OnApprove.Invoke(approval);
+                    }
+                    else
+                    {
+                        approval.IsResolved = true;
+                        approval.ResolutionText = AppLangResources.Get(AppLangResourceKind.CollabBubbleAllow);
+                    }
+                }
+                else
+                {
+                    if (approval.OnReject is not null)
+                    {
+                        approval.OnReject.Invoke(approval);
+                    }
+                    else
+                    {
+                        approval.IsResolved = true;
+                        approval.ResolutionText = AppLangResources.Get(AppLangResourceKind.CollabBubbleDeny);
+                    }
+                }
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>Requests focusing the workspace tab corresponding to <paramref name="task"/>.</summary>
+    public bool FocusCollabTask(AwCollabTaskRow task)
+    {
+        if (task is null || string.IsNullOrWhiteSpace(task.TaskId))
+        {
+            return false;
+        }
+
+        var targetId = task.TaskId.Trim();
+        var exists = FindSession(targetId) is not null || _projects.FindItem(targetId) is not null;
+        if (!exists)
+        {
+            return false;
+        }
+
+        FocusTaskRequested?.Invoke(this, targetId);
+        return true;
+    }
+
+    /// <summary>Cancels queued collaboration prompts and stops the active turn on the session owning <paramref name="task"/>.</summary>
+    public bool CancelCollabTask(AwCollabTaskRow task)
+    {
+        if (task is null || string.IsNullOrWhiteSpace(task.TaskId))
+        {
+            return false;
+        }
+
+        var bridge = FindSession(task.TaskId.Trim());
+        if (bridge is null)
+        {
+            return false;
+        }
+
+        bridge.CancelQueuedCollabPrompts(taskId: task.TaskId.Trim());
+        _ = CancelBridgeTurnSafelyAsync(bridge);
+        return true;
+    }
+
+    private static async Task CancelBridgeTurnSafelyAsync(ICollabSessionBridge bridge)
+    {
+        try
+        {
+            await bridge.CancelActiveTurnAsync().ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
     }
 
     /// <summary>Resolves a user-typed alias (e.g. <c>@反重力</c>, <c>cc</c>, <c>codex</c>) to a catalog agent id.</summary>

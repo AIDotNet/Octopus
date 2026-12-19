@@ -4,9 +4,11 @@ using AwA.Arc;
 using AwAUI.UI;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.Acp.Protocol;
+using Octopus.App.Collab;
 using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.Core.Common;
+using Octopus.Core.Settings;
 using StreamMark.AwAUI;
 
 namespace Octopus.App.AgentGui;
@@ -127,7 +129,18 @@ public sealed record AwSessionHistoryEntry(
     int? MessageCount = null,
     string? UpdatedAtText = null,
     string? Cwd = null,
-    bool IsCurrent = false);
+    bool IsCurrent = false,
+    string? WorkspaceLabel = null,
+    DateTimeOffset? UpdatedAt = null,
+    string? ProjectPath = null)
+{
+    public string EffectiveWorkspaceLabel =>
+        !string.IsNullOrWhiteSpace(WorkspaceLabel)
+            ? WorkspaceLabel
+            : (!string.IsNullOrWhiteSpace(Cwd)
+                ? Path.GetFileName(Cwd.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar))
+                : string.Empty);
+}
 
 /// <summary>1:1 AwAUI model mirroring <c>Octopus.App.AgentGui.BackgroundActivity</c> (commit 314d7392).</summary>
 public sealed record AwBackgroundActivityItem(
@@ -204,7 +217,64 @@ public sealed record AwSubagentActivityItem(
     string Name,
     string AgentId,
     string StatusText,
-    bool IsRunning);
+    bool IsRunning,
+    string? DurationText = null,
+    ObservableCollection<string>? TraceLines = null,
+    DateTimeOffset? StartedAt = null,
+    DateTimeOffset? CompletedAt = null)
+{
+    private static readonly ObservableCollection<string> EmptyTraceLines = [];
+
+    public ObservableCollection<string> EffectiveTraceLines => TraceLines ?? EmptyTraceLines;
+
+    public bool HasTraceLines => TraceLines is { Count: > 0 };
+
+    public string EffectiveDurationText
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(DurationText))
+            {
+                return DurationText;
+            }
+
+            if (StartedAt is { } start)
+            {
+                var end = CompletedAt ?? DateTimeOffset.UtcNow;
+                var elapsed = end - start;
+                if (elapsed < TimeSpan.Zero)
+                {
+                    elapsed = TimeSpan.Zero;
+                }
+
+                if (elapsed.TotalMinutes >= 1.0)
+                {
+                    return string.Create(CultureInfo.InvariantCulture, $"{(int)elapsed.TotalMinutes}m {elapsed.Seconds}s");
+                }
+
+                return string.Create(CultureInfo.InvariantCulture, $"{elapsed.TotalSeconds:0.0}s");
+            }
+
+            return string.Empty;
+        }
+    }
+}
+
+/// <summary>
+/// Permission or approval request bubbled up from a child collab session into the parent AgentGui tab.
+/// </summary>
+public sealed record AwBubbledApprovalItem(
+    string Id,
+    string ChildSessionId,
+    string ChildAgentName,
+    string Title,
+    string? Detail = null,
+    Action? OnApprove = null,
+    Action? OnDeny = null,
+    string? ChildAgentId = null)
+{
+    public bool HasDetail => !string.IsNullOrWhiteSpace(Detail);
+}
 
 public sealed record AwBackgroundShellItem(
     string Id,
@@ -258,6 +328,19 @@ public sealed partial class AwActivityTrayState : ObservableObject
 {
     [ObservableProperty]
     private bool _isExpanded;
+
+    [ObservableProperty]
+    private string? _selectedSubagentId;
+
+    public AwSubagentActivityItem? SelectedSubagent =>
+        string.IsNullOrWhiteSpace(SelectedSubagentId)
+            ? null
+            : Subagents.FirstOrDefault(s => string.Equals(s.Id, SelectedSubagentId, StringComparison.Ordinal));
+
+    partial void OnSelectedSubagentIdChanged(string? value)
+    {
+        OnPropertyChanged(nameof(SelectedSubagent));
+    }
 
     public ObservableCollection<AwSubagentActivityItem> Subagents { get; } = [];
 
@@ -486,6 +569,8 @@ public sealed partial class AwActivityTrayState : ObservableObject
         OnPropertyChanged(nameof(HasFailed));
         OnPropertyChanged(nameof(IsMuted));
         OnPropertyChanged(nameof(HasBackgroundActivities));
+        OnPropertyChanged(nameof(HasSubagents));
+        OnPropertyChanged(nameof(SelectedSubagent));
         OnPropertyChanged(nameof(HasWorkflowTasks));
         OnPropertyChanged(nameof(IsOnlyWorkflowTasks));
         OnPropertyChanged(nameof(IsAllWorkflowTasksCompleted));
@@ -572,6 +657,9 @@ public sealed partial class AwToolCallStep : ObservableObject
     [ObservableProperty]
     private int? _exitCode;
 
+    [ObservableProperty]
+    private string? _fullOutputFilePath;
+
     public ObservableCollection<AwDiffLine> DiffLines { get; } = [];
 
     public bool IsRunning => string.Equals(Status, "running", StringComparison.OrdinalIgnoreCase);
@@ -619,11 +707,20 @@ public sealed partial class AwToolCallStep : ObservableObject
         !string.IsNullOrWhiteSpace(CommandPreview)
         && (CommandPreview.Length > 100 || CommandPreview.Contains('\n'));
 
+    public bool HasFullOutputFile => !string.IsNullOrWhiteSpace(FullOutputFilePath);
+
+    partial void OnFullOutputFilePathChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasFullOutputFile));
+        OnPropertyChanged(nameof(HasDetails));
+    }
+
     public bool HasDetails =>
         !string.IsNullOrWhiteSpace(CommandPreview)
         || HasTerminalOutput
         || HasStderrOutput
-        || HasDiff;
+        || HasDiff
+        || HasFullOutputFile;
 
     public string CopyableOutput =>
         HasTerminalOutput
@@ -650,6 +747,104 @@ public sealed partial class AwToolCallStep : ObservableObject
         "failed" => AppLangResourceKind.AgentGuiToolFailed,
         _ => AppLangResourceKind.AgentGuiToolRunning,
     });
+}
+
+public sealed partial class AwApprovalQuestionState : ObservableObject
+{
+    public required string Id { get; init; }
+
+    public required string Prompt { get; init; }
+
+    public bool MultiSelect { get; init; }
+
+    public bool AllowFreeText { get; init; } = true;
+
+    public ObservableCollection<AwChoiceItem> Options { get; } = [];
+
+    public ObservableCollection<string> SelectedOptionIds { get; } = [];
+
+    [ObservableProperty]
+    private string _freeTextAnswer = string.Empty;
+
+    public bool HasOptions => Options.Count > 0;
+
+    public bool IsOptionSelected(string optionId) =>
+        SelectedOptionIds.Any(id => string.Equals(id, optionId, StringComparison.Ordinal));
+
+    public void ToggleOption(string optionId)
+    {
+        if (string.IsNullOrWhiteSpace(optionId))
+        {
+            return;
+        }
+
+        if (MultiSelect)
+        {
+            var existingIdx = -1;
+            for (var i = 0; i < SelectedOptionIds.Count; i++)
+            {
+                if (string.Equals(SelectedOptionIds[i], optionId, StringComparison.Ordinal))
+                {
+                    existingIdx = i;
+                    break;
+                }
+            }
+
+            if (existingIdx >= 0)
+            {
+                SelectedOptionIds.RemoveAt(existingIdx);
+            }
+            else
+            {
+                SelectedOptionIds.Add(optionId);
+            }
+        }
+        else
+        {
+            SelectedOptionIds.Clear();
+            SelectedOptionIds.Add(optionId);
+        }
+
+        OnPropertyChanged(nameof(SelectedOptionIds));
+    }
+
+    public IReadOnlyList<string> BuildAnswers()
+    {
+        var answers = new List<string>(SelectedOptionIds.Count + 1);
+        foreach (var id in SelectedOptionIds)
+        {
+            if (!string.IsNullOrWhiteSpace(id))
+            {
+                answers.Add(id);
+            }
+        }
+
+        var trimmedFreeText = FreeTextAnswer?.Trim() ?? string.Empty;
+        if (trimmedFreeText.Length > 0 && !answers.Contains(trimmedFreeText, StringComparer.Ordinal))
+        {
+            answers.Add(trimmedFreeText);
+        }
+
+        return answers;
+    }
+
+    public string BuildDisplaySummary()
+    {
+        var labels = new List<string>(SelectedOptionIds.Count + 1);
+        foreach (var id in SelectedOptionIds)
+        {
+            var opt = Options.FirstOrDefault(o => string.Equals(o.Id, id, StringComparison.Ordinal));
+            labels.Add(opt is not null && !string.IsNullOrWhiteSpace(opt.Label) ? opt.Label : id);
+        }
+
+        var trimmedFreeText = FreeTextAnswer?.Trim() ?? string.Empty;
+        if (trimmedFreeText.Length > 0 && !labels.Any(l => string.Equals(l, trimmedFreeText, StringComparison.Ordinal)))
+        {
+            labels.Add(trimmedFreeText);
+        }
+
+        return string.Join(", ", labels);
+    }
 }
 
 public sealed partial class AwApprovalCardState : ObservableObject
@@ -683,6 +878,15 @@ public sealed partial class AwApprovalCardState : ObservableObject
     private string _freeTextAnswer = string.Empty;
 
     [ObservableProperty]
+    private bool _supportsApproveAlways = true;
+
+    [ObservableProperty]
+    private bool _isRevisionFeedbackOpen;
+
+    [ObservableProperty]
+    private string _revisionFeedbackText = string.Empty;
+
+    [ObservableProperty]
     private bool _isResolved;
 
     [ObservableProperty]
@@ -692,11 +896,19 @@ public sealed partial class AwApprovalCardState : ObservableObject
 
     public ObservableCollection<string> QuestionOptions { get; } = [];
 
+    public ObservableCollection<AwApprovalQuestionState> Questions { get; } = [];
+
     public Action<AwApprovalCardState>? OnApprove { get; set; }
+
+    public Action<AwApprovalCardState>? OnApproveAlways { get; set; }
 
     public Action<AwApprovalCardState>? OnReject { get; set; }
 
     public Action<AwApprovalCardState, string>? OnSubmitAnswer { get; set; }
+
+    public Action<AwApprovalCardState, IReadOnlyDictionary<string, IReadOnlyList<string>>>? OnSubmitAnswers { get; set; }
+
+    public Action<AwApprovalCardState, string>? OnRequestRevisions { get; set; }
 }
 
 public sealed record AwMentionSegment(string Text, bool IsMention);
@@ -883,6 +1095,12 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
     [ObservableProperty]
     private string? _sessionNotice;
 
+    [ObservableProperty]
+    private string? _beforeTurnCursorId;
+
+    [ObservableProperty]
+    private bool _isBeingEdited;
+
     public ObservableCollection<AwAttachmentChip> Attachments { get; } = [];
 
     public ObservableCollection<AwToolCallStep> ToolCalls { get; } = [];
@@ -1065,6 +1283,7 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
 
         var text = raw;
         text = StripTagBlock(text, "<octopus-edited-context>", "</octopus-edited-context>");
+        text = StripTagBlock(text, "<session_handoff>", "</session_handoff>");
         text = StripTagBlock(text, "<octopus-mentions>", "</octopus-mentions>");
         text = text.Trim();
         return string.IsNullOrEmpty(text) ? raw.Trim() : text;
@@ -1227,6 +1446,71 @@ public sealed partial class AwMentionPickerState : ObservableObject
     public bool IsOpen => Mode != AwMentionPickerMode.None;
 
     public bool IsInCategory => ActiveCategory != AwMentionCategory.None;
+
+    public int SelectedMentionIndex
+    {
+        get => Mode == AwMentionPickerMode.Mention ? SelectedIndex : 0;
+        set
+        {
+            if (Mode == AwMentionPickerMode.Mention)
+            {
+                SelectedIndex = value;
+            }
+        }
+    }
+
+    public int SelectedSlashIndex
+    {
+        get => Mode == AwMentionPickerMode.SlashCommand ? SelectedIndex : 0;
+        set
+        {
+            if (Mode == AwMentionPickerMode.SlashCommand)
+            {
+                SelectedIndex = value;
+            }
+        }
+    }
+
+    partial void OnSelectedIndexChanged(int value)
+    {
+        OnPropertyChanged(nameof(SelectedMentionIndex));
+        OnPropertyChanged(nameof(SelectedSlashIndex));
+    }
+
+    public bool MoveSelection(int delta)
+    {
+        var rows = FilteredRows;
+        if (rows.Count == 0)
+        {
+            SelectedIndex = 0;
+            return false;
+        }
+
+        var next = SelectedIndex + delta;
+        if (next < 0)
+        {
+            next = rows.Count - 1;
+        }
+        else if (next >= rows.Count)
+        {
+            next = 0;
+        }
+
+        SelectedIndex = next;
+        return true;
+    }
+
+    public AwMentionRow? GetSelectedRow()
+    {
+        var rows = FilteredRows;
+        if (rows.Count == 0)
+        {
+            return null;
+        }
+
+        var idx = Math.Clamp(SelectedIndex, 0, rows.Count - 1);
+        return rows[idx];
+    }
 
     public IReadOnlyList<AwMentionRow> FilteredRows
     {
@@ -1462,7 +1746,8 @@ public sealed record AwQueuedPromptItem(
     string PreviewText,
     string FullTooltip,
     int QuoteCount = 0,
-    int AttachmentCount = 0)
+    int AttachmentCount = 0,
+    AwComposerSendPayload? Payload = null)
 {
     public bool HasQuotes => QuoteCount > 0;
 
@@ -1486,6 +1771,74 @@ public sealed partial class AwQueuedPromptsState : ObservableObject
 
     public string FirstQueuedPreview =>
         QueuedPrompts.Count > 0 ? QueuedPrompts[0].PreviewText : string.Empty;
+
+    public AwQueuedPromptItem Enqueue(AwComposerSendPayload payload)
+    {
+        ArgumentNullException.ThrowIfNull(payload);
+        var raw = payload.Text ?? string.Empty;
+        var preview = AwAgentGuiTabState.BuildSingleLinePreview(raw, 120);
+        if (string.IsNullOrWhiteSpace(preview) && payload.Attachments.Count > 0)
+        {
+            preview = string.Join(", ", payload.Attachments.Select(static a => a.Label));
+        }
+
+        var item = new AwQueuedPromptItem(
+            Id: "queued-" + Guid.NewGuid().ToString("N")[..8],
+            PreviewText: preview,
+            FullTooltip: raw,
+            QuoteCount: 0,
+            AttachmentCount: payload.Attachments.Count,
+            Payload: payload);
+
+        QueuedPrompts.Add(item);
+        NotifyChanged();
+        return item;
+    }
+
+    public AwQueuedPromptItem? DequeueFirst()
+    {
+        if (QueuedPrompts.Count == 0)
+        {
+            return null;
+        }
+
+        var first = QueuedPrompts[0];
+        QueuedPrompts.RemoveAt(0);
+        NotifyChanged();
+        return first;
+    }
+
+    public AwQueuedPromptItem? TakeById(string id)
+    {
+        var idx = FindIndex(id);
+        if (idx < 0)
+        {
+            return null;
+        }
+
+        var item = QueuedPrompts[idx];
+        QueuedPrompts.RemoveAt(idx);
+        NotifyChanged();
+        return item;
+    }
+
+    public void Pause()
+    {
+        if (!IsQueuePaused)
+        {
+            IsQueuePaused = true;
+            NotifyChanged();
+        }
+    }
+
+    public void Resume()
+    {
+        if (IsQueuePaused)
+        {
+            IsQueuePaused = false;
+            NotifyChanged();
+        }
+    }
 
     public void MoveUp(string id)
     {
@@ -1715,6 +2068,62 @@ public sealed partial class AwComposerState : ObservableObject
     [ObservableProperty]
     private string _telemetrySpeedText = string.Empty;
 
+    [ObservableProperty]
+    private bool _isEditingTurn;
+
+    [ObservableProperty]
+    private string? _editingTurnId;
+
+    [ObservableProperty]
+    private string _editingTurnPreview = string.Empty;
+
+    public const int MinComposerRows = 2;
+    public const int MaxComposerRows = 12;
+    public const int DefaultComposerRows = 2;
+
+    private int _composerRows = DefaultComposerRows;
+
+    [ObservableProperty]
+    private string _sendShortcut = ComposerSendShortcuts.Enter;
+
+    [ObservableProperty]
+    private string? _promptSuggestion;
+
+    [ObservableProperty]
+    private bool _enablePromptSuggestions = true;
+
+    public int ComposerRows
+    {
+        get => _composerRows;
+        set => SetProperty(ref _composerRows, Math.Clamp(value, MinComposerRows, MaxComposerRows));
+    }
+
+    public bool HasPromptSuggestion =>
+        EnablePromptSuggestions
+        && !string.IsNullOrWhiteSpace(PromptSuggestion)
+        && string.IsNullOrEmpty(InputText);
+
+    public bool AcceptPromptSuggestion()
+    {
+        if (!HasPromptSuggestion)
+        {
+            return false;
+        }
+
+        var accepted = PromptSuggestion!.Trim();
+        PromptSuggestion = null;
+        InputText = accepted;
+        return true;
+    }
+
+    public void DismissPromptSuggestion()
+    {
+        if (PromptSuggestion is not null)
+        {
+            PromptSuggestion = null;
+        }
+    }
+
     public ObservableCollection<AwAttachmentChip> Attachments { get; } = [];
 
     public ObservableCollection<AwChoiceItem> ModeChoices { get; } = [];
@@ -1858,6 +2267,22 @@ public sealed partial class AwComposerState : ObservableObject
     partial void OnAgentNameChanged(string value)
     {
         OnPropertyChanged(nameof(ComposerPlaceholder));
+    }
+
+    partial void OnInputTextChanged(string value)
+    {
+        OnPropertyChanged(nameof(CanSend));
+        OnPropertyChanged(nameof(HasPromptSuggestion));
+    }
+
+    partial void OnPromptSuggestionChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasPromptSuggestion));
+    }
+
+    partial void OnEnablePromptSuggestionsChanged(bool value)
+    {
+        OnPropertyChanged(nameof(HasPromptSuggestion));
     }
 
     partial void OnShowModeSelectorChanged(bool value)
@@ -2006,7 +2431,8 @@ public sealed record AwComposerSendPayload(
     string PermissionId,
     int EffortIndex,
     bool FastMode,
-    bool ThinkingEnabled);
+    bool ThinkingEnabled,
+    IReadOnlyList<CollabMentionReference>? Mentions = null);
 
 /// <summary>
 /// Root state model for <see cref="AwAgentGuiTabView"/>.
@@ -2014,8 +2440,15 @@ public sealed record AwComposerSendPayload(
 public sealed partial class AwAgentGuiTabState : ObservableObject
 {
     public const int MaxDiagnosticsChars = 16 * 1024;
+    public const int MaxSentPromptHistory = 50;
 
+    private readonly List<string> _sentPromptHistory = [];
+    private int _promptHistoryIndex = -1;
+    private string _promptHistoryDraft = string.Empty;
+    private string? _draftBeforeEdit;
+    private List<AwAttachmentChip>? _attachmentsBeforeEdit;
     private int _messageBatchDepth;
+    private bool _isHostVisible = true;
 
     public AwAgentGuiTabState()
     {
@@ -2029,13 +2462,34 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
             OnPropertyChanged(nameof(IsEmpty));
             OnPropertyChanged(nameof(ShowLoadingPlaceholder));
         };
+        ActivityTray.PropertyChanged += (_, e) =>
+        {
+            if (e.PropertyName is nameof(AwActivityTrayState.SelectedSubagentId)
+                or nameof(AwActivityTrayState.SelectedSubagent))
+            {
+                OnPropertyChanged(nameof(SelectedSubagentId));
+                OnPropertyChanged(nameof(SelectedSubagent));
+            }
+        };
+        ActivityTray.Subagents.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(SelectedSubagent));
+        };
+        BubbledApprovals.CollectionChanged += (_, _) =>
+        {
+            OnPropertyChanged(nameof(HasBubbledApprovals));
+        };
     }
 
     public bool IsBatchUpdatingMessages => _messageBatchDepth > 0;
 
+    public bool IsHostVisible => _isHostVisible;
+
     public event EventHandler? MessagesBatchCommitted;
 
     public event EventHandler? HostBecameVisible;
+
+    public event EventHandler<bool>? HostVisibilityChanged;
 
     public event EventHandler? StreamingChunkReceived;
 
@@ -2057,9 +2511,33 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
         }
     }
 
-    public void NotifyHostVisible() => HostBecameVisible?.Invoke(this, EventArgs.Empty);
+    public void SetHostVisible(bool visible)
+    {
+        var changed = _isHostVisible != visible;
+        _isHostVisible = visible;
+        if (changed)
+        {
+            OnPropertyChanged(nameof(IsHostVisible));
+            HostVisibilityChanged?.Invoke(this, visible);
+        }
 
-    internal void NotifyStreamingChunkReceived() => StreamingChunkReceived?.Invoke(this, EventArgs.Empty);
+        if (visible)
+        {
+            HostBecameVisible?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public void NotifyHostVisible() => SetHostVisible(true);
+
+    internal void NotifyStreamingChunkReceived()
+    {
+        if (!_isHostVisible)
+        {
+            return;
+        }
+
+        StreamingChunkReceived?.Invoke(this, EventArgs.Empty);
+    }
 
     [ObservableProperty]
     private string _agentId = "claude";
@@ -2225,7 +2703,315 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
     private string? _sessionHistoryError;
 
     [ObservableProperty]
+    private string _historyScope = "all";
+
+    [ObservableProperty]
+    private string _historySort = "updated";
+
+    [ObservableProperty]
+    private bool _hasMoreHistory;
+
+    [ObservableProperty]
+    private bool _isLoadingMoreHistory;
+
+    [ObservableProperty]
+    private string _projectDirectory = string.Empty;
+
+    public string? SelectedSubagentId
+    {
+        get => ActivityTray.SelectedSubagentId;
+        set
+        {
+            if (string.Equals(ActivityTray.SelectedSubagentId, value, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            ActivityTray.SelectedSubagentId = value;
+            OnPropertyChanged();
+            OnPropertyChanged(nameof(SelectedSubagent));
+        }
+    }
+
+    public AwSubagentActivityItem? SelectedSubagent => ActivityTray.SelectedSubagent;
+
+    public ObservableCollection<AwBubbledApprovalItem> BubbledApprovals { get; } = [];
+
+    public bool HasBubbledApprovals => BubbledApprovals.Count > 0;
+
+    public bool ResolveBubbledApproval(string id, bool approve)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < BubbledApprovals.Count; i++)
+        {
+            if (string.Equals(BubbledApprovals[i].Id, id, StringComparison.Ordinal))
+            {
+                var item = BubbledApprovals[i];
+                BubbledApprovals.RemoveAt(i);
+                if (approve)
+                {
+                    item.OnApprove?.Invoke();
+                }
+                else
+                {
+                    item.OnDeny?.Invoke();
+                }
+
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    [ObservableProperty]
     private string? _forkBannerText;
+
+    [ObservableProperty]
+    private bool _isEditingTurn;
+
+    [ObservableProperty]
+    private string? _editingTurnId;
+
+    [ObservableProperty]
+    private string _editingTurnPreview = string.Empty;
+
+    public IReadOnlyList<string> SentPromptHistory => _sentPromptHistory;
+
+    public bool IsQueuePaused
+    {
+        get => QueuedPrompts.IsQueuePaused;
+        set
+        {
+            if (QueuedPrompts.IsQueuePaused == value)
+            {
+                return;
+            }
+
+            QueuedPrompts.IsQueuePaused = value;
+            OnPropertyChanged();
+        }
+    }
+
+    public AwQueuedPromptItem EnqueuePrompt(AwComposerSendPayload payload) =>
+        QueuedPrompts.Enqueue(payload);
+
+    /// <summary>
+    /// Enters edit-and-resend mode for a sent user message (#215): saves any unsent composer draft,
+    /// highlights the target user bubble, and loads its original text into the composer.
+    /// </summary>
+    public void BeginEditUserTurn(string messageId, string originalText)
+    {
+        if (string.IsNullOrWhiteSpace(messageId) || string.IsNullOrWhiteSpace(originalText))
+        {
+            return;
+        }
+
+        if (!IsEditingTurn)
+        {
+            _draftBeforeEdit = Composer.InputText;
+            _attachmentsBeforeEdit = Composer.Attachments.Count > 0
+                ? Composer.Attachments.ToList()
+                : null;
+        }
+        else if (!string.Equals(EditingTurnId, messageId, StringComparison.Ordinal))
+        {
+            SetMessageEditingFlag(EditingTurnId, false);
+        }
+
+        EditingTurnId = messageId;
+        EditingTurnPreview = BuildSingleLinePreview(originalText, 80);
+        IsEditingTurn = true;
+        SetMessageEditingFlag(messageId, true);
+
+        Composer.EditingTurnId = EditingTurnId;
+        Composer.EditingTurnPreview = EditingTurnPreview;
+        Composer.IsEditingTurn = true;
+        Composer.InputText = originalText;
+        ResetPromptHistoryNavigation();
+    }
+
+    /// <summary>Exits edit-and-resend mode and restores the prior composer draft.</summary>
+    public void CancelEditTurn() => ClearEditingTurnState(restoreDraft: true);
+
+    /// <summary>Clears edit-and-resend state, optionally restoring the saved composer draft.</summary>
+    public void ClearEditingTurnState(bool restoreDraft = false)
+    {
+        var wasEditing = IsEditingTurn;
+        var previousId = EditingTurnId;
+        var savedDraft = _draftBeforeEdit;
+        var savedAttachments = _attachmentsBeforeEdit;
+
+        _draftBeforeEdit = null;
+        _attachmentsBeforeEdit = null;
+
+        if (!string.IsNullOrWhiteSpace(previousId))
+        {
+            SetMessageEditingFlag(previousId, false);
+        }
+
+        EditingTurnId = null;
+        EditingTurnPreview = string.Empty;
+        IsEditingTurn = false;
+
+        Composer.EditingTurnId = null;
+        Composer.EditingTurnPreview = string.Empty;
+        Composer.IsEditingTurn = false;
+
+        if (restoreDraft && wasEditing)
+        {
+            Composer.InputText = savedDraft ?? string.Empty;
+            Composer.Attachments.Clear();
+            if (savedAttachments is { Count: > 0 })
+            {
+                foreach (var chip in savedAttachments)
+                {
+                    Composer.AddAttachment(chip);
+                }
+            }
+        }
+    }
+
+    /// <summary>Records a sent user prompt into the capped history ring (max 50 entries).</summary>
+    public void RecordSentPrompt(string? text)
+    {
+        var trimmed = text?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            ResetPromptHistoryNavigation();
+            return;
+        }
+
+        if (_sentPromptHistory.Count == 0
+            || !string.Equals(_sentPromptHistory[^1], trimmed, StringComparison.Ordinal))
+        {
+            _sentPromptHistory.Add(trimmed);
+            if (_sentPromptHistory.Count > MaxSentPromptHistory)
+            {
+                _sentPromptHistory.RemoveAt(0);
+            }
+        }
+
+        ResetPromptHistoryNavigation();
+    }
+
+    public void ResetPromptHistoryNavigation()
+    {
+        _promptHistoryIndex = -1;
+        _promptHistoryDraft = string.Empty;
+    }
+
+    /// <summary>
+    /// Cycles through sent prompt history (<paramref name="direction"/> &lt; 0 for older / ArrowUp,
+    /// &gt; 0 for newer / ArrowDown). Returns false when no history navigation occurred.
+    /// </summary>
+    public bool TryNavigatePromptHistory(int direction, string currentText, out string nextText)
+    {
+        nextText = currentText;
+        if (_sentPromptHistory.Count == 0 || direction == 0)
+        {
+            return false;
+        }
+
+        if (direction < 0)
+        {
+            if (_promptHistoryIndex < 0)
+            {
+                _promptHistoryDraft = currentText ?? string.Empty;
+                _promptHistoryIndex = _sentPromptHistory.Count - 1;
+            }
+            else if (_promptHistoryIndex > 0)
+            {
+                _promptHistoryIndex--;
+            }
+            else
+            {
+                return false;
+            }
+
+            nextText = _sentPromptHistory[_promptHistoryIndex];
+            return true;
+        }
+
+        if (_promptHistoryIndex < 0)
+        {
+            return false;
+        }
+
+        if (_promptHistoryIndex < _sentPromptHistory.Count - 1)
+        {
+            _promptHistoryIndex++;
+            nextText = _sentPromptHistory[_promptHistoryIndex];
+            return true;
+        }
+
+        _promptHistoryIndex = -1;
+        nextText = _promptHistoryDraft;
+        _promptHistoryDraft = string.Empty;
+        return true;
+    }
+
+    private void SetMessageEditingFlag(string? messageId, bool editing)
+    {
+        if (string.IsNullOrWhiteSpace(messageId))
+        {
+            return;
+        }
+
+        for (var i = 0; i < Messages.Count; i++)
+        {
+            if (string.Equals(Messages[i].Id, messageId, StringComparison.Ordinal))
+            {
+                Messages[i].IsBeingEdited = editing;
+                return;
+            }
+        }
+    }
+
+    internal static string BuildSingleLinePreview(string? text, int maxChars)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = text.Trim();
+        var sb = new System.Text.StringBuilder(Math.Min(trimmed.Length, maxChars + 1));
+        var prevSpace = false;
+        foreach (var ch in trimmed)
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                if (!prevSpace)
+                {
+                    sb.Append(' ');
+                    prevSpace = true;
+                }
+            }
+            else
+            {
+                sb.Append(ch);
+                prevSpace = false;
+            }
+
+            if (sb.Length > maxChars)
+            {
+                break;
+            }
+        }
+
+        var singleLine = sb.ToString().Trim();
+        if (singleLine.Length <= maxChars)
+        {
+            return singleLine;
+        }
+
+        return maxChars > 1 ? singleLine[..(maxChars - 1)].TrimEnd() + "…" : "…";
+    }
 
     public ObservableCollection<AwImpactedFileItem> ImpactedFiles { get; } = [];
 

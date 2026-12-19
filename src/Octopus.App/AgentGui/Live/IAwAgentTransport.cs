@@ -1,7 +1,9 @@
 using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Agents;
+using Octopus.Agents.Mcp;
 using Octopus.Core.Agents;
+using Octopus.Core.Bots;
 using Octopus.Storage;
 
 namespace Octopus.App.AgentGui.Live;
@@ -17,7 +19,8 @@ public sealed record AwAgentTransportStartRequest(
     IReadOnlyList<string>? AdditionalDirectories = null,
     IReadOnlyDictionary<string, string>? AccountEnvironment = null,
     IReadOnlyList<string>? UnsetEnvironment = null,
-    IReadOnlyDictionary<string, string>? LaunchEnvironment = null);
+    IReadOnlyDictionary<string, string>? LaunchEnvironment = null,
+    IReadOnlyList<AcpMcpServerConfig>? McpServers = null);
 
 /// <summary>
 /// Injectable agent conversation transport consumed by <see cref="AwAcpSessionController"/>.
@@ -53,6 +56,12 @@ public interface IAwAgentTransport : IAsyncDisposable
         string? cursor = null,
         CancellationToken cancellationToken = default) =>
         Task.FromResult(new AcpSessionListResult());
+
+    Task<AcpSessionStartResult> ForkSessionAsync(
+        string? workingDirectory = null,
+        string? cursorId = null,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("ACP session/fork is not supported by this transport.");
 
     Task<AcpSessionStartResult> StartAsync(
         AwAgentTransportStartRequest request,
@@ -93,23 +102,26 @@ public sealed class AwAcpAgentTransportFactory : IAwAgentTransportFactory
     private readonly ISettingsStore _settings;
     private readonly AcpLaunchResolver _launchResolver;
     private readonly IAcpSessionFactory _sessionFactory;
+    private readonly Func<string, string, IReadOnlyList<AcpMcpServerConfig>>? _mcpServerResolver;
 
     public AwAcpAgentTransportFactory(
         IAgentCatalog catalog,
         IAgentScanner scanner,
         ISettingsStore settings,
         AcpLaunchResolver launchResolver,
-        IAcpSessionFactory sessionFactory)
+        IAcpSessionFactory sessionFactory,
+        Func<string, string, IReadOnlyList<AcpMcpServerConfig>>? mcpServerResolver = null)
     {
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _scanner = scanner ?? throw new ArgumentNullException(nameof(scanner));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _launchResolver = launchResolver ?? throw new ArgumentNullException(nameof(launchResolver));
         _sessionFactory = sessionFactory ?? throw new ArgumentNullException(nameof(sessionFactory));
+        _mcpServerResolver = mcpServerResolver;
     }
 
     public IAwAgentTransport Create(string agentId) =>
-        new AwAcpAgentTransport(_catalog, _scanner, _settings, _launchResolver, _sessionFactory);
+        new AwAcpAgentTransport(_catalog, _scanner, _settings, _launchResolver, _sessionFactory, _mcpServerResolver);
 }
 
 /// <summary>
@@ -123,6 +135,7 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
     private readonly ISettingsStore? _settings;
     private readonly AcpLaunchResolver? _launchResolver;
     private readonly IAcpSessionFactory? _sessionFactory;
+    private readonly Func<string, string, IReadOnlyList<AcpMcpServerConfig>>? _mcpServerResolver;
     private readonly Func<AwAgentTransportStartRequest, AcpSessionCallbacks, CancellationToken, Task<IAcpSession>>? _customSessionFactory;
 
     private IAcpSession? _session;
@@ -135,13 +148,15 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
         IAgentScanner scanner,
         ISettingsStore settings,
         AcpLaunchResolver launchResolver,
-        IAcpSessionFactory sessionFactory)
+        IAcpSessionFactory sessionFactory,
+        Func<string, string, IReadOnlyList<AcpMcpServerConfig>>? mcpServerResolver = null)
     {
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _scanner = scanner ?? throw new ArgumentNullException(nameof(scanner));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
         _launchResolver = launchResolver ?? throw new ArgumentNullException(nameof(launchResolver));
         _sessionFactory = sessionFactory ?? throw new ArgumentNullException(nameof(sessionFactory));
+        _mcpServerResolver = mcpServerResolver;
     }
 
     /// <summary>Wraps a pre-configured or custom-created <see cref="IAcpSession"/> directly.</summary>
@@ -179,6 +194,12 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
         _session?.ListSessionsAsync(workingDirectory, cursor, cancellationToken)
         ?? Task.FromResult(new AcpSessionListResult());
 
+    public Task<AcpSessionStartResult> ForkSessionAsync(
+        string? workingDirectory = null,
+        string? cursorId = null,
+        CancellationToken cancellationToken = default) =>
+        RequireSession().ForkSessionAsync(workingDirectory, cursorId, cancellationToken);
+
     public async Task<AcpSessionStartResult> StartAsync(
         AwAgentTransportStartRequest request,
         AcpSessionCallbacks callbacks,
@@ -190,10 +211,12 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
 
         await DisposeCurrentSessionAsync().ConfigureAwait(false);
 
+        var effectiveCallbacks = ApplyResolvedMcpServers(request, callbacks);
+
         IAcpSession session;
         if (_customSessionFactory is not null)
         {
-            session = await _customSessionFactory(request, callbacks, cancellationToken).ConfigureAwait(false);
+            session = await _customSessionFactory(request, effectiveCallbacks, cancellationToken).ConfigureAwait(false);
         }
         else if (_catalog is { } catalog
             && _scanner is { } scanner
@@ -225,7 +248,7 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
                 initialEffortId: request.InitialEffortId).ConfigureAwait(false);
 
             _launchEnvironment = plan.Environment;
-            session = sessionFactory.Create(plan, callbacks);
+            session = sessionFactory.Create(plan, effectiveCallbacks);
         }
         else
         {
@@ -308,6 +331,93 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
         }
 
         await session.DisposeAsync().ConfigureAwait(false);
+    }
+
+    private AcpSessionCallbacks ApplyResolvedMcpServers(
+        AwAgentTransportStartRequest request,
+        AcpSessionCallbacks callbacks)
+    {
+        var merged = new List<AcpMcpServerConfig>();
+        var indexByName = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+
+        void AddRange(IReadOnlyList<AcpMcpServerConfig>? list)
+        {
+            if (list is null || list.Count == 0)
+            {
+                return;
+            }
+
+            foreach (var cfg in list)
+            {
+                if (cfg is null || !cfg.Enabled || string.IsNullOrWhiteSpace(cfg.Name))
+                {
+                    continue;
+                }
+
+                var key = BotCatalog.NormalizeMcpServerName(cfg.Name);
+                if (string.IsNullOrWhiteSpace(key))
+                {
+                    continue;
+                }
+
+                if (indexByName.TryGetValue(key, out var existingIdx))
+                {
+                    merged[existingIdx] = cfg;
+                }
+                else
+                {
+                    indexByName[key] = merged.Count;
+                    merged.Add(cfg);
+                }
+            }
+        }
+
+        if (_settings is { Current.Agents: { } agentSettings })
+        {
+            var legacy = McpConfigInjector.FilterLegacyAcpServers(agentSettings.AcpMcpServers, sessionMcpNames: null);
+            var user = new McpConfigInjector().ResolveForAgent(
+                agentSettings.McpServers,
+                request.AgentId,
+                request.WorkingDirectory);
+            AddRange(legacy);
+            AddRange(user);
+        }
+
+        if (_mcpServerResolver is not null)
+        {
+            AddRange(_mcpServerResolver(request.AgentId, request.WorkingDirectory));
+        }
+
+        AddRange(request.McpServers);
+        AddRange(callbacks.McpServers);
+
+        if (merged.Count == 0 && callbacks.McpServers.Count == 0)
+        {
+            return callbacks;
+        }
+
+        return new AcpSessionCallbacks
+        {
+            PreferredProtocolVersion = callbacks.PreferredProtocolVersion,
+            EnableFormElicitation = callbacks.EnableFormElicitation,
+            EnableUrlElicitation = callbacks.EnableUrlElicitation,
+            EnablePromptSuggestions = callbacks.EnablePromptSuggestions,
+            EnableClientFileSystem = callbacks.EnableClientFileSystem,
+            EnableClientTerminal = callbacks.EnableClientTerminal,
+            EnableTerminalAuth = callbacks.EnableTerminalAuth,
+            EnableWireLogging = callbacks.EnableWireLogging,
+            OnWireLog = callbacks.OnWireLog,
+            McpServers = merged,
+            AllowedFileSystemRoots = callbacks.AllowedFileSystemRoots,
+            TryReadUnsavedBuffer = callbacks.TryReadUnsavedBuffer,
+            OnFileWritten = callbacks.OnFileWritten,
+            GetActivePermissionMode = callbacks.GetActivePermissionMode,
+            AutoApproveToolCall = callbacks.AutoApproveToolCall,
+            OnPermissionRequest = callbacks.OnPermissionRequest,
+            OnQuestionRequest = callbacks.OnQuestionRequest,
+            OnFormElicitationRequest = callbacks.OnFormElicitationRequest,
+            OnUrlElicitationRequest = callbacks.OnUrlElicitationRequest,
+        };
     }
 
     private static string NormalizePermissionModeForResolver(string? permissionMode) =>

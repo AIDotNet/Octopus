@@ -9,15 +9,18 @@
 
 <div class="aw-agent-timeline" data-slot="agent-timeline-view" data-count="@State.Messages.Count">
     <div class="aw-timeline-scroll" data-slot="agent-timeline-repeater-host">
-        <ItemsRepeater ItemsSource="@State.Messages"
-                       ItemKey="@ResolveItemKey"
-                       ItemTemplate="@RenderMessageRow"
-                       ItemHeight="@((double?)null)"
-                       EstimatedItemHeight="96"
-                       Overscan="3"
-                       RowGap="4"
-                       ScrollController="@_scrollController"
-                       Style="@("flex: 1; width: 100%; height: 100%; padding: 12px 18px 24px 18px;")" />
+        @if (State.IsHostVisible)
+        {
+            <ItemsRepeater ItemsSource="@State.Messages"
+                           ItemKey="@ResolveItemKey"
+                           ItemTemplate="@RenderMessageRow"
+                           ItemHeight="@((double?)null)"
+                           EstimatedItemHeight="96"
+                           Overscan="3"
+                           RowGap="4"
+                           ScrollController="@_scrollController"
+                           Style="@("flex: 1; width: 100%; height: 100%; padding: 12px 18px 24px 18px;")" />
+        }
     </div>
 
     @if (ShowJumpToBottom || _isScrolledUp)
@@ -43,6 +46,8 @@
     public Func<string, bool>? PathExistsCheck { get; set; }
 
     public Action<string>? OnLinkClicked { get; set; }
+
+    public Action<AwTimelineMessageItem>? OnEditTurn { get; set; }
 
     public Action<AwTimelineMessageItem>? OnReusePrompt { get; set; }
 
@@ -80,6 +85,9 @@
     private bool _inProgrammaticJump;
     private double _lastObservedOffsetY;
     private double _lastObservedMaxY;
+    private double _savedScrollOffsetY;
+    private bool _hasSavedScrollOffset;
+    private bool _dirtyWhileHidden;
     private string? _cachedRevealEffect;
     private string? _cachedRevealUnit;
     private StreamRevealOptions? _cachedStreamReveal;
@@ -193,7 +201,7 @@
 
     private void HandleRootLayoutCompleted(global::AwAUI.UI.UIRoot root)
     {
-        if (!IsMounted || State.Messages.Count == 0)
+        if (!IsMounted || !State.IsHostVisible || State.Messages.Count == 0)
         {
             return;
         }
@@ -271,6 +279,7 @@
         MarkdownServices = next.MarkdownServices;
         PathExistsCheck = next.PathExistsCheck;
         OnLinkClicked = next.OnLinkClicked;
+        OnEditTurn = next.OnEditTurn;
         OnReusePrompt = next.OnReusePrompt;
         OnRetryTurn = next.OnRetryTurn;
         OnForkTurn = next.OnForkTurn;
@@ -313,6 +322,7 @@
         _subscribedState.Messages.CollectionChanged += HandleMessagesChanged;
         _subscribedState.MessagesBatchCommitted += HandleMessagesBatchCommitted;
         _subscribedState.HostBecameVisible += HandleHostBecameVisible;
+        _subscribedState.HostVisibilityChanged += HandleHostVisibilityChanged;
         _subscribedState.StreamingChunkReceived += HandleStreamingChunkReceived;
     }
 
@@ -327,6 +337,7 @@
         _subscribedState.Messages.CollectionChanged -= HandleMessagesChanged;
         _subscribedState.MessagesBatchCommitted -= HandleMessagesBatchCommitted;
         _subscribedState.HostBecameVisible -= HandleHostBecameVisible;
+        _subscribedState.HostVisibilityChanged -= HandleHostVisibilityChanged;
         _subscribedState.StreamingChunkReceived -= HandleStreamingChunkReceived;
         _subscribedState = null;
     }
@@ -389,6 +400,12 @@
         }
 
         SyncStreamingMessageSubscription();
+        if (!State.IsHostVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+
         Invalidate();
         if ((!_hasScrolledInitialHistory || _pinnedToBottom) && State.Messages.Count > 0)
         {
@@ -399,6 +416,12 @@
     private void HandleMessagesBatchCommitted(object? sender, EventArgs e)
     {
         SyncStreamingMessageSubscription();
+        if (!State.IsHostVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+
         Invalidate();
         if (State.Messages.Count > 0 && (!_hasScrolledInitialHistory || _pinnedToBottom))
         {
@@ -406,9 +429,51 @@
         }
     }
 
+    private void HandleHostVisibilityChanged(object? sender, bool visible)
+    {
+        if (!IsMounted)
+        {
+            return;
+        }
+
+        if (!visible)
+        {
+            _savedScrollOffsetY = _scrollController.OffsetY;
+            _hasSavedScrollOffset = !_pinnedToBottom && _savedScrollOffsetY > 0.5;
+            Invalidate();
+            return;
+        }
+
+        _dirtyWhileHidden = false;
+        Invalidate();
+        if (_hasSavedScrollOffset && !_pinnedToBottom)
+        {
+            var restoreY = _savedScrollOffsetY;
+            _hasSavedScrollOffset = false;
+            Root?.RequestAfterLayout(() =>
+            {
+                if (IsMounted && State.IsHostVisible && !_pinnedToBottom)
+                {
+                    _scrollController.JumpTo(0.0, restoreY);
+                }
+            });
+        }
+    }
+
     private void HandleHostBecameVisible(object? sender, EventArgs e)
     {
-        if (IsMounted && State.Messages.Count > 0 && (!_hasScrolledInitialHistory || _pinnedToBottom))
+        if (!IsMounted)
+        {
+            return;
+        }
+
+        if (_dirtyWhileHidden)
+        {
+            _dirtyWhileHidden = false;
+            Invalidate();
+        }
+
+        if (State.Messages.Count > 0 && (!_hasScrolledInitialHistory || _pinnedToBottom))
         {
             JumpToBottomInstant();
         }
@@ -416,7 +481,18 @@
 
     private void HandleStreamingChunkReceived(object? sender, EventArgs e)
     {
-        if (IsMounted && _pinnedToBottom)
+        if (!IsMounted)
+        {
+            return;
+        }
+
+        if (!State.IsHostVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+
+        if (_pinnedToBottom)
         {
             ScheduleAutoFollowScrollToBottom();
         }
@@ -424,6 +500,12 @@
 
     private void HandleStreamingMessageChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (!State.IsHostVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+
         if (!_pinnedToBottom)
         {
             return;
@@ -442,6 +524,12 @@
 
     private void HandleStreamingCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        if (!State.IsHostVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+
         if (_pinnedToBottom)
         {
             ScheduleAutoFollowScrollToBottom();
@@ -545,12 +633,14 @@
         {
             Key = msg.Id,
             Item = msg,
+            HostState = State,
             Services = MarkdownServices ?? AwMarkdownServicesFactory.Shared,
             StreamReveal = ResolveStreamReveal(),
             WorkingDirectory = State.WorkingDirectory,
             LocalPathActionsEnabled = State.LocalPathActionsEnabled,
             PathExistsCheck = PathExistsCheck,
             OnLinkClicked = OnLinkClicked,
+            OnEditTurn = OnEditTurn,
             OnReusePrompt = OnReusePrompt,
             OnRetryTurn = OnRetryTurn,
             OnForkTurn = OnForkTurn,

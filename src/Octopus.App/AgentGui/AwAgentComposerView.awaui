@@ -1,17 +1,67 @@
 @using System.Collections.Specialized
 @using System.ComponentModel
+@using AwAUI.Graphics
+@using AwAUI.Imaging
+@using AwAUI.Platform
 @using ArcButton = global::AwA.Arc.Button
 @using ArcTextarea = global::AwA.Arc.Textarea
 @using Octopus.App.Appearance.Overlays
+@using Octopus.App.Collab
 @using Octopus.App.Localization
+@using Octopus.Core.Agents
+@using Octopus.Core.Settings
 
 <div class="aw-composer-wrap" data-slot="agent-composer-view">
     <AwMentionPickerView State="@State.MentionPicker"
                          OnItemSelected="HandleMentionSelected"
                          OnClosed="HandleMentionClosed" />
 
-    <div class="aw-composer-card" data-slot="composer-card" style="position: relative;">
+    <div class="@ComposerCardClass"
+         data-slot="composer-card"
+         data-drag-over="@(IsDragOver ? "true" : "false")"
+         style="position: relative;"
+         @ondragenter="HandleDragEnter"
+         @ondragover="HandleDragOver"
+         @ondragleave="HandleDragLeave"
+         @ondrop="HandleDrop">
         <AwThemeInputGlowOverlay EffectsState="@EffectsState" IsAgentWorking="@State.IsTurnActive" />
+
+        <div class="@(_isResizingComposer ? "aw-composer-resize-grip dragging" : "aw-composer-resize-grip")"
+             data-slot="composer-resize-grip"
+             data-rows="@State.ComposerRows"
+             title="@ResizeGripTooltip"
+             @onpointerdown="HandleResizeGripPointerDown"
+             @onpointermove="HandleResizeGripPointerMove"
+             @onpointerup="HandleResizeGripPointerUp"
+             @onpointercancel="HandleResizeGripPointerCancel">
+            <span class="aw-composer-resize-pill"></span>
+        </div>
+
+        @if (State.IsEditingTurn)
+        {
+            <div class="aw-composer-edit-banner" data-slot="composer-edit-banner">
+                <span class="aw-composer-edit-banner-icon">
+                    <Icon Document="@ArcIcons.Pencil" Size="12px" />
+                </span>
+                <div class="aw-composer-edit-banner-copy">
+                    <text class="aw-composer-edit-banner-title">
+                        @AppLangResources.Get(AppLangResourceKind.AgentGuiEditingMessage)
+                    </text>
+                    @if (!string.IsNullOrWhiteSpace(State.EditingTurnPreview))
+                    {
+                        <text class="aw-composer-edit-banner-preview" data-slot="composer-edit-preview">
+                            @State.EditingTurnPreview
+                        </text>
+                    }
+                </div>
+                <span class="aw-composer-edit-banner-cancel"
+                      data-slot="composer-edit-cancel-btn"
+                      title="@AppLangResources.Get(AppLangResourceKind.AgentGuiCancelEditMessage)"
+                      @onclick="HandleCancelEditClick">
+                    <Icon Document="@ArcIcons.X" Size="11px" />
+                </span>
+            </div>
+        }
 
         @if (State.HasAttachments)
         {
@@ -56,10 +106,32 @@
             </div>
         }
 
-        <div class="aw-composer-input-host" data-slot="composer-input-host">
+        @if (State.HasPromptSuggestion)
+        {
+            <div class="aw-composer-prompt-suggestion"
+                 data-slot="composer-prompt-suggestion"
+                 title="@PromptSuggestionTooltip"
+                 @onclick="HandleAcceptPromptSuggestion">
+                <span class="aw-composer-prompt-suggestion-icon">
+                    <Icon Document="@ArcIcons.Sparkles" Size="11.5px" />
+                </span>
+                <text class="aw-composer-prompt-suggestion-text" data-slot="composer-prompt-suggestion-text">@State.PromptSuggestion</text>
+                <span class="aw-composer-prompt-suggestion-kbd" data-slot="composer-prompt-suggestion-tab">
+                    <text>Tab</text>
+                </span>
+                <span class="aw-composer-prompt-suggestion-dismiss"
+                      data-slot="composer-prompt-suggestion-dismiss"
+                      title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
+                      @onclick="HandleDismissPromptSuggestion">
+                    <Icon Document="@ArcIcons.X" Size="10.5px" />
+                </span>
+            </div>
+        }
+
+        <div class="aw-composer-input-host" data-slot="composer-input-host" @onkeydown="HandleComposerKeyDown">
             <ArcTextarea Value="@State.InputText"
                          ValueChanged="HandleInputChanged"
-                         Rows="2"
+                         Rows="@State.ComposerRows"
                          Disabled="@(!State.IsInputEnabled)"
                          Placeholder="@State.ComposerPlaceholder" />
         </div>
@@ -336,6 +408,17 @@
                     </span>
                 }
 
+                @if (State.IsTurnActive && State.CanSend)
+                {
+                    <span class="aw-composer-queue-btn"
+                          data-slot="composer-queue-btn"
+                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiQueuePromptTip)"
+                          @onclick="HandleEnqueueClick">
+                        <Icon Document="@ArcIcons.Clock" Size="11.5px" />
+                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiQueuePrompt)</text>
+                    </span>
+                }
+
                 <div class="@SendButtonClass"
                      data-slot="composer-send-btn"
                      data-loading="@(State.IsTurnActive ? "true" : "false")"
@@ -396,7 +479,17 @@
 
     public Action<AwComposerSendPayload>? OnSend { get; set; }
 
+    public Action<AwComposerSendPayload>? OnEnqueue { get; set; }
+
     public Action? OnStop { get; set; }
+
+    public Action? OnCancelEditTurn { get; set; }
+
+    public Func<int, string, string?>? OnNavigateHistory { get; set; }
+
+    public Func<Task<Bitmap?>>? ReadClipboardImageAsync { get; set; }
+
+    public Func<Task<IReadOnlyList<StorageFile>>>? ReadClipboardFilesAsync { get; set; }
 
     public Action? OnPickAttachment { get; set; }
 
@@ -429,9 +522,46 @@
     [State]
     private bool _isCustomOptionsOpen;
 
+    [State]
+    private bool _isDragOver;
+
+    private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
+    {
+        ".png",
+        ".jpg",
+        ".jpeg",
+        ".gif",
+        ".webp",
+        ".bmp",
+        ".ico",
+        ".tif",
+        ".tiff",
+        ".heic",
+        ".heif",
+    };
+
     private AwComposerState? _subscribedState;
     private string _initialBackendRefOnOpen = string.Empty;
     private bool _backendChangedDuringPicker;
+    private readonly List<CollabMentionReference> _pickedMentions = [];
+    private readonly List<string> _localPromptHistory = [];
+    private int _localHistoryIndex = -1;
+    private string _localHistoryDraft = string.Empty;
+    private bool _isNavigatingHistory;
+    private bool _applyingHistoryText;
+    private bool _isResizingComposer;
+    private long _resizePointerId = -1;
+    private double _resizeStartY;
+    private int _resizeStartRows = AwComposerState.DefaultComposerRows;
+    private const double ResizePixelsPerRow = 20.0;
+
+    private static bool IsZh => AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+
+    private static string ResizeGripTooltip => IsZh ? "拖拽调整输入框高度" : "Drag to resize composer";
+
+    private static string PromptSuggestionTooltip => IsZh ? "按 Tab 采纳建议，按 Esc 关闭" : "Press Tab to accept, Esc to dismiss";
+
+    private string ComposerCardClass => IsDragOver ? "aw-composer-card drag-over" : "aw-composer-card";
 
     private string SendButtonClass
     {
@@ -450,6 +580,11 @@
     {
         if (State.IsTurnActive)
         {
+            if (State.CanSend && OnEnqueue is not null)
+            {
+                return EnqueueCurrentDraft();
+            }
+
             OnStop?.Invoke();
             return true;
         }
@@ -459,21 +594,25 @@
             return false;
         }
 
-        var payload = new AwComposerSendPayload(
-            Text: State.InputText,
-            Attachments: State.Attachments.ToList(),
-            ModeId: State.SelectedModeId,
-            CustomAgentId: State.SelectedCustomAgentId,
-            ModelId: State.SelectedModelId,
-            PermissionId: State.SelectedPermissionId,
-            EffortIndex: State.SelectedEffortIndex,
-            FastMode: State.FastMode,
-            ThinkingEnabled: State.ThinkingEnabled);
-
-        State.InputText = string.Empty;
-        State.Attachments.Clear();
-        State.MentionPicker.Close();
+        var payload = BuildSendPayload();
+        RecordLocalPromptHistory(payload.Text);
+        ClearDraftAfterSubmit();
         OnSend?.Invoke(payload);
+        Invalidate();
+        return true;
+    }
+
+    public bool EnqueueCurrentDraft()
+    {
+        if (!State.CanSend)
+        {
+            return false;
+        }
+
+        var payload = BuildSendPayload();
+        RecordLocalPromptHistory(payload.Text);
+        ClearDraftAfterSubmit();
+        OnEnqueue?.Invoke(payload);
         Invalidate();
         return true;
     }
@@ -499,6 +638,7 @@
             State.HasSessionMention = true;
         }
 
+        TrackPickedMention(row);
         State.MentionPicker.Close();
         Invalidate();
     }
@@ -520,7 +660,12 @@
         State = next.State;
         EffectsState = next.EffectsState;
         OnSend = next.OnSend;
+        OnEnqueue = next.OnEnqueue;
         OnStop = next.OnStop;
+        OnCancelEditTurn = next.OnCancelEditTurn;
+        OnNavigateHistory = next.OnNavigateHistory;
+        ReadClipboardImageAsync = next.ReadClipboardImageAsync;
+        ReadClipboardFilesAsync = next.ReadClipboardFilesAsync;
         OnPickAttachment = next.OnPickAttachment;
         OnOpenFanOutDispatch = next.OnOpenFanOutDispatch;
         OnEditCustomAgent = next.OnEditCustomAgent;
@@ -584,7 +729,18 @@
     private void HandleInputChanged(string value)
     {
         var next = value ?? string.Empty;
+        if (!string.IsNullOrEmpty(next) && !string.IsNullOrWhiteSpace(State.PromptSuggestion))
+        {
+            State.DismissPromptSuggestion();
+        }
+
         State.InputText = next;
+        if (!_applyingHistoryText)
+        {
+            _isNavigatingHistory = false;
+            _localHistoryIndex = -1;
+            _localHistoryDraft = string.Empty;
+        }
 
         if (next.StartsWith('/') && !next.Contains(' ', StringComparison.Ordinal))
         {
@@ -612,6 +768,661 @@
         }
 
         Invalidate();
+    }
+
+    private void HandleComposerKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        var isUp = e.PhysicalKey == PhysicalKey.ArrowUp || string.Equals(e.Key, "ArrowUp", StringComparison.Ordinal);
+        var isDown = e.PhysicalKey == PhysicalKey.ArrowDown || string.Equals(e.Key, "ArrowDown", StringComparison.Ordinal);
+        var isEnter = e.PhysicalKey is PhysicalKey.Enter or PhysicalKey.NumpadEnter || string.Equals(e.Key, "Enter", StringComparison.Ordinal);
+        var isTab = e.PhysicalKey == PhysicalKey.Tab || string.Equals(e.Key, "Tab", StringComparison.Ordinal);
+        var isEscape = e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal);
+
+        if (State.MentionPicker.IsOpen)
+        {
+            if (isUp)
+            {
+                if (State.MentionPicker.MoveSelection(-1))
+                {
+                    e.PreventDefault();
+                    e.StopPropagation();
+                    Invalidate();
+                }
+
+                return;
+            }
+
+            if (isDown)
+            {
+                if (State.MentionPicker.MoveSelection(1))
+                {
+                    e.PreventDefault();
+                    e.StopPropagation();
+                    Invalidate();
+                }
+
+                return;
+            }
+
+            if (isEnter || isTab)
+            {
+                if (State.MentionPicker.GetSelectedRow() is { } selectedRow)
+                {
+                    e.PreventDefault();
+                    e.StopPropagation();
+                    if (selectedRow.IsCategoryEntry)
+                    {
+                        State.MentionPicker.EnterCategory(selectedRow.Category);
+                        Invalidate();
+                    }
+                    else
+                    {
+                        ApplyMentionSelection(selectedRow);
+                    }
+                }
+
+                return;
+            }
+
+            if (isEscape)
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+                State.MentionPicker.Close();
+                Invalidate();
+                return;
+            }
+        }
+
+        var isPrimaryMod = e.HasPrimaryModifier
+            || (OperatingSystem.IsMacOS()
+                ? (e.Modifiers & KeyModifiers.Meta) != 0
+                : (e.Modifiers & KeyModifiers.Control) != 0);
+        var isShift = (e.Modifiers & KeyModifiers.Shift) != 0;
+        var isAlt = (e.Modifiers & KeyModifiers.Alt) != 0;
+        var hasAnyModifier = (e.Modifiers & (KeyModifiers.Shift | KeyModifiers.Control | KeyModifiers.Alt | KeyModifiers.Meta)) != 0;
+
+        if (isTab && !hasAnyModifier && State.HasPromptSuggestion)
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            if (State.AcceptPromptSuggestion())
+            {
+                Invalidate();
+            }
+
+            return;
+        }
+
+        if (isPrimaryMod
+            && !isAlt
+            && !isShift
+            && (e.PhysicalKey == PhysicalKey.KeyV || string.Equals(e.Key, "v", StringComparison.OrdinalIgnoreCase)))
+        {
+            TryHandleClipboardPaste(e);
+            return;
+        }
+
+        if (isEscape)
+        {
+            if (State.IsEditingTurn)
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+                CancelEditingTurn();
+                return;
+            }
+
+            if (State.HasPromptSuggestion)
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+                State.DismissPromptSuggestion();
+                Invalidate();
+                return;
+            }
+
+            if (State.IsTurnActive)
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+                OnStop?.Invoke();
+                return;
+            }
+
+            return;
+        }
+
+        if (isEnter)
+        {
+            var mode = ComposerSendShortcuts.Normalize(State.SendShortcut);
+            var shouldSubmit = string.Equals(mode, ComposerSendShortcuts.ModEnter, StringComparison.Ordinal)
+                ? isPrimaryMod && !isShift && !isAlt
+                : !hasAnyModifier;
+
+            if (shouldSubmit)
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+                if (State.IsTurnActive)
+                {
+                    if (State.CanSend)
+                    {
+                        EnqueueCurrentDraft();
+                    }
+                }
+                else if (State.CanSend)
+                {
+                    Submit();
+                }
+            }
+
+            return;
+        }
+
+        if (!hasAnyModifier && (isUp || isDown))
+        {
+            var canNavigate = string.IsNullOrEmpty(State.InputText) || _isNavigatingHistory;
+            if (!canNavigate)
+            {
+                return;
+            }
+
+            var direction = isUp ? -1 : 1;
+            if (direction > 0 && !_isNavigatingHistory)
+            {
+                return;
+            }
+
+            var current = State.InputText ?? string.Empty;
+            var nextText = NavigatePromptHistory(direction, current);
+            if (nextText is not null)
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+                _applyingHistoryText = true;
+                try
+                {
+                    State.InputText = nextText;
+                    _isNavigatingHistory = direction < 0 || !string.Equals(nextText, _localHistoryDraft, StringComparison.Ordinal);
+                    if (direction > 0 && OnNavigateHistory is null && _localHistoryIndex < 0)
+                    {
+                        _isNavigatingHistory = false;
+                    }
+                }
+                finally
+                {
+                    _applyingHistoryText = false;
+                }
+
+                Invalidate();
+            }
+        }
+    }
+
+    private void TryHandleClipboardPaste(global::AwAUI.UI.KeyEvent e)
+    {
+        if (!State.SupportsImageAttachments)
+        {
+            return;
+        }
+
+        var clipboard = Root?.Input.Clipboard;
+        var imageTask = ReadClipboardImageAsync is not null
+            ? ReadClipboardImageAsync()
+            : clipboard?.GetImageAsync();
+
+        if (imageTask is not null)
+        {
+            if (imageTask.IsCompletedSuccessfully)
+            {
+                if (imageTask.Result is { } syncBitmap)
+                {
+                    e.PreventDefault();
+                    e.StopPropagation();
+                    AttachPastedBitmap(syncBitmap);
+                    return;
+                }
+            }
+            else
+            {
+                _ = HandleAsyncClipboardImagePasteAsync(imageTask);
+            }
+        }
+
+        var filesTask = ReadClipboardFilesAsync is not null
+            ? ReadClipboardFilesAsync()
+            : clipboard?.GetFilesAsync();
+
+        if (filesTask is not null)
+        {
+            if (filesTask.IsCompletedSuccessfully)
+            {
+                if (filesTask.Result is { Count: > 0 } syncFiles)
+                {
+                    e.PreventDefault();
+                    e.StopPropagation();
+                    AttachStorageFiles(syncFiles);
+                }
+            }
+            else
+            {
+                _ = HandleAsyncClipboardFilesPasteAsync(filesTask);
+            }
+        }
+    }
+
+    private async Task HandleAsyncClipboardImagePasteAsync(Task<Bitmap?> imageTask)
+    {
+        try
+        {
+            var bitmap = await imageTask;
+            if (bitmap is not null && IsMounted)
+            {
+                AttachPastedBitmap(bitmap);
+            }
+            else
+            {
+                bitmap?.Dispose();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
+    }
+
+    private async Task HandleAsyncClipboardFilesPasteAsync(Task<IReadOnlyList<StorageFile>> filesTask)
+    {
+        try
+        {
+            var files = await filesTask;
+            if (files is { Count: > 0 } && IsMounted)
+            {
+                AttachStorageFiles(files);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
+    }
+
+    private void AttachPastedBitmap(Bitmap bitmap)
+    {
+        try
+        {
+            using (bitmap)
+            {
+                var pngBytes = PngCodec.Encode(bitmap);
+                if (pngBytes.Length == 0)
+                {
+                    return;
+                }
+
+                var dir = Path.Combine(Path.GetTempPath(), "octopus-pasted-images");
+                Directory.CreateDirectory(dir);
+                var fileName = $"paste-{Guid.NewGuid():N}.png";
+                var fullPath = Path.Combine(dir, fileName);
+                File.WriteAllBytes(fullPath, pngBytes);
+                State.AddAttachment(new AwAttachmentChip(
+                    Id: "att-" + Guid.NewGuid().ToString("N")[..8],
+                    Label: fileName,
+                    FullPath: fullPath,
+                    IsImage: true));
+                Invalidate();
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+        }
+    }
+
+    private void AttachStorageFiles(IReadOnlyList<StorageFile> files)
+    {
+        var added = false;
+        foreach (var file in files)
+        {
+            if (file is null)
+            {
+                continue;
+            }
+
+            var fullPath = file.Path;
+            var label = !string.IsNullOrWhiteSpace(file.Name)
+                ? file.Name
+                : (!string.IsNullOrWhiteSpace(fullPath) ? Path.GetFileName(fullPath) : "file");
+
+            if (string.IsNullOrWhiteSpace(fullPath))
+            {
+                continue;
+            }
+
+            State.AddAttachment(new AwAttachmentChip(
+                Id: "att-" + Guid.NewGuid().ToString("N")[..8],
+                Label: label,
+                FullPath: fullPath,
+                IsImage: IsImageFilePath(fullPath)));
+            added = true;
+        }
+
+        if (added)
+        {
+            Invalidate();
+        }
+    }
+
+    private void HandleDragEnter(global::AwAUI.UI.DragEvent e)
+    {
+        if (!HasDroppableFiles(e.Data))
+        {
+            return;
+        }
+
+        e.PreventDefault();
+        e.Effect = DragDropEffects.Copy;
+        IsDragOver = true;
+    }
+
+    private void HandleDragOver(global::AwAUI.UI.DragEvent e)
+    {
+        if (!HasDroppableFiles(e.Data))
+        {
+            return;
+        }
+
+        e.PreventDefault();
+        e.Effect = DragDropEffects.Copy;
+        if (!IsDragOver)
+        {
+            IsDragOver = true;
+        }
+    }
+
+    private void HandleDragLeave(global::AwAUI.UI.DragEvent e)
+    {
+        if (IsDragOver)
+        {
+            IsDragOver = false;
+        }
+    }
+
+    private void HandleDrop(global::AwAUI.UI.DragEvent e)
+    {
+        IsDragOver = false;
+        if (e.Data is null)
+        {
+            return;
+        }
+
+        var attachedAny = false;
+        if (e.Data.Files is { Count: > 0 } files)
+        {
+            AttachStorageFiles(files);
+            attachedAny = true;
+        }
+
+        if (e.Data.Uris is { Count: > 0 } uris)
+        {
+            var seenPaths = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var existing in State.Attachments)
+            {
+                if (!string.IsNullOrWhiteSpace(existing.FullPath))
+                {
+                    seenPaths.Add(existing.FullPath);
+                }
+            }
+
+            foreach (var uri in uris)
+            {
+                if (uri is null || !uri.IsFile || string.IsNullOrWhiteSpace(uri.LocalPath))
+                {
+                    continue;
+                }
+
+                var localPath = uri.LocalPath;
+                if (!seenPaths.Add(localPath))
+                {
+                    continue;
+                }
+
+                var label = Path.GetFileName(localPath);
+                State.AddAttachment(new AwAttachmentChip(
+                    Id: "att-" + Guid.NewGuid().ToString("N")[..8],
+                    Label: string.IsNullOrWhiteSpace(label) ? localPath : label,
+                    FullPath: localPath,
+                    IsImage: IsImageFilePath(localPath)));
+                attachedAny = true;
+            }
+        }
+
+        if (attachedAny)
+        {
+            e.PreventDefault();
+            e.Effect = DragDropEffects.Copy;
+            Invalidate();
+        }
+    }
+
+    private static bool HasDroppableFiles(DataTransfer? data)
+    {
+        if (data is null)
+        {
+            return false;
+        }
+
+        if (data.Files is { Count: > 0 })
+        {
+            return true;
+        }
+
+        if (data.Uris is { Count: > 0 })
+        {
+            foreach (var uri in data.Uris)
+            {
+                if (uri is { IsFile: true } && !string.IsNullOrWhiteSpace(uri.LocalPath))
+                {
+                    return true;
+                }
+            }
+        }
+
+        return false;
+    }
+
+    private static bool IsImageFilePath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return false;
+        }
+
+        var ext = Path.GetExtension(path);
+        return !string.IsNullOrEmpty(ext) && ImageExtensions.Contains(ext);
+    }
+
+    private AwComposerSendPayload BuildSendPayload()
+    {
+        var text = State.InputText ?? string.Empty;
+        var activeMentions = CollectActiveMentions(text);
+        return new AwComposerSendPayload(
+            Text: text,
+            Attachments: State.Attachments.ToList(),
+            ModeId: State.SelectedModeId,
+            CustomAgentId: State.SelectedCustomAgentId,
+            ModelId: State.SelectedModelId,
+            PermissionId: State.SelectedPermissionId,
+            EffortIndex: State.SelectedEffortIndex,
+            FastMode: State.FastMode,
+            ThinkingEnabled: State.ThinkingEnabled,
+            Mentions: activeMentions.Count > 0 ? activeMentions : null);
+    }
+
+    private void ClearDraftAfterSubmit()
+    {
+        State.InputText = string.Empty;
+        State.DismissPromptSuggestion();
+        State.Attachments.Clear();
+        _pickedMentions.Clear();
+        State.HasSessionMention = false;
+        _isNavigatingHistory = false;
+        _localHistoryIndex = -1;
+        _localHistoryDraft = string.Empty;
+        State.MentionPicker.Close();
+    }
+
+    private void TrackPickedMention(AwMentionRow row)
+    {
+        CollabMentionReference? mention = row.Category switch
+        {
+            AwMentionCategory.Sessions => new CollabMentionReference(
+                Kind: CollabMentionKinds.Session,
+                TargetId: row.Id,
+                DisplayLabel: row.InsertText,
+                AgentId: row.AgentId),
+            AwMentionCategory.Agents => new CollabMentionReference(
+                Kind: CollabMentionKinds.Agent,
+                TargetId: !string.IsNullOrWhiteSpace(row.AgentId)
+                    ? row.AgentId
+                    : (row.Id.StartsWith("agent:", StringComparison.Ordinal) ? row.Id[6..] : row.Id),
+                DisplayLabel: row.InsertText,
+                AgentId: row.AgentId),
+            AwMentionCategory.Devices => new CollabMentionReference(
+                Kind: CollabMentionKinds.DeviceAgent,
+                TargetId: row.Id,
+                DisplayLabel: row.InsertText,
+                AgentId: row.AgentId),
+            _ => null,
+        };
+
+        if (mention is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < _pickedMentions.Count; i++)
+        {
+            if (string.Equals(_pickedMentions[i].Kind, mention.Kind, StringComparison.Ordinal)
+                && string.Equals(_pickedMentions[i].TargetId, mention.TargetId, StringComparison.Ordinal)
+                && string.Equals(_pickedMentions[i].DisplayLabel, mention.DisplayLabel, StringComparison.Ordinal))
+            {
+                return;
+            }
+        }
+
+        _pickedMentions.Add(mention);
+    }
+
+    private List<CollabMentionReference> CollectActiveMentions(string text)
+    {
+        if (_pickedMentions.Count == 0 || string.IsNullOrEmpty(text))
+        {
+            return [];
+        }
+
+        var result = new List<CollabMentionReference>(_pickedMentions.Count);
+        foreach (var mention in _pickedMentions)
+        {
+            if (!string.IsNullOrWhiteSpace(mention.DisplayLabel)
+                && text.Contains(mention.DisplayLabel, StringComparison.Ordinal))
+            {
+                result.Add(mention);
+            }
+        }
+
+        return result;
+    }
+
+    private void RecordLocalPromptHistory(string? text)
+    {
+        var trimmed = text?.Trim();
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return;
+        }
+
+        if (_localPromptHistory.Count == 0
+            || !string.Equals(_localPromptHistory[^1], trimmed, StringComparison.Ordinal))
+        {
+            _localPromptHistory.Add(trimmed);
+            if (_localPromptHistory.Count > AwAgentGuiTabState.MaxSentPromptHistory)
+            {
+                _localPromptHistory.RemoveAt(0);
+            }
+        }
+    }
+
+    private string? NavigatePromptHistory(int direction, string currentText)
+    {
+        if (OnNavigateHistory is not null)
+        {
+            return OnNavigateHistory(direction, currentText);
+        }
+
+        if (_localPromptHistory.Count == 0 || direction == 0)
+        {
+            return null;
+        }
+
+        if (direction < 0)
+        {
+            if (_localHistoryIndex < 0)
+            {
+                _localHistoryDraft = currentText;
+                _localHistoryIndex = _localPromptHistory.Count - 1;
+            }
+            else if (_localHistoryIndex > 0)
+            {
+                _localHistoryIndex--;
+            }
+            else
+            {
+                return null;
+            }
+
+            return _localPromptHistory[_localHistoryIndex];
+        }
+
+        if (_localHistoryIndex < 0)
+        {
+            return null;
+        }
+
+        if (_localHistoryIndex < _localPromptHistory.Count - 1)
+        {
+            _localHistoryIndex++;
+            return _localPromptHistory[_localHistoryIndex];
+        }
+
+        _localHistoryIndex = -1;
+        var restored = _localHistoryDraft;
+        _localHistoryDraft = string.Empty;
+        return restored;
+    }
+
+    private void CancelEditingTurn()
+    {
+        _pickedMentions.Clear();
+        if (OnCancelEditTurn is not null)
+        {
+            OnCancelEditTurn.Invoke();
+        }
+        else
+        {
+            State.IsEditingTurn = false;
+            State.EditingTurnId = null;
+            State.EditingTurnPreview = string.Empty;
+        }
+
+        Invalidate();
+    }
+
+    private void HandleCancelEditClick(global::AwAUI.UI.PointerEvent e)
+    {
+        CancelEditingTurn();
+    }
+
+    private void HandleEnqueueClick(global::AwAUI.UI.PointerEvent e)
+    {
+        EnqueueCurrentDraft();
     }
 
     private void HandleMentionSelected(AwMentionRow row)
@@ -796,6 +1607,91 @@
 
     private void HandleSendOrStop(global::AwAUI.UI.PointerEvent e)
     {
+        if (State.IsTurnActive)
+        {
+            OnStop?.Invoke();
+            return;
+        }
+
         Submit();
+    }
+
+    private void HandleAcceptPromptSuggestion(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        if (State.AcceptPromptSuggestion())
+        {
+            Invalidate();
+        }
+    }
+
+    private void HandleDismissPromptSuggestion(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        State.DismissPromptSuggestion();
+        Invalidate();
+    }
+
+    private void HandleResizeGripPointerDown(global::AwAUI.UI.PointerEvent e)
+    {
+        if (e.PointerType == PointerType.Mouse
+            && !e.Buttons.HasFlag(PointerButtons.Left)
+            && e.Button != PointerButtons.Left)
+        {
+            return;
+        }
+
+        e.StopPropagation();
+        e.PreventDefault();
+        e.CurrentTarget?.SetPointerCapture(e.PointerId);
+        _isResizingComposer = true;
+        _resizePointerId = e.PointerId;
+        _resizeStartY = e.Position.Y;
+        _resizeStartRows = State.ComposerRows;
+        Invalidate();
+    }
+
+    private void HandleResizeGripPointerMove(global::AwAUI.UI.PointerEvent e)
+    {
+        if (!_isResizingComposer || e.PointerId != _resizePointerId)
+        {
+            return;
+        }
+
+        e.StopPropagation();
+        var deltaRows = (int)Math.Round((_resizeStartY - e.Position.Y) / ResizePixelsPerRow);
+        var nextRows = Math.Clamp(
+            _resizeStartRows + deltaRows,
+            AwComposerState.MinComposerRows,
+            AwComposerState.MaxComposerRows);
+        if (nextRows != State.ComposerRows)
+        {
+            State.ComposerRows = nextRows;
+            Invalidate();
+        }
+    }
+
+    private void HandleResizeGripPointerUp(global::AwAUI.UI.PointerEvent e)
+    {
+        EndResizeComposer(e);
+    }
+
+    private void HandleResizeGripPointerCancel(global::AwAUI.UI.PointerEvent e)
+    {
+        EndResizeComposer(e);
+    }
+
+    private void EndResizeComposer(global::AwAUI.UI.PointerEvent e)
+    {
+        if (!_isResizingComposer)
+        {
+            return;
+        }
+
+        e.StopPropagation();
+        e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
+        _isResizingComposer = false;
+        _resizePointerId = -1;
+        Invalidate();
     }
 }

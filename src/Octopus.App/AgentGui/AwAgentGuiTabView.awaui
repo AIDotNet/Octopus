@@ -1,3 +1,4 @@
+@using System.Collections.ObjectModel
 @using System.Collections.Specialized
 @using System.ComponentModel
 @using ArcButton = global::AwA.Arc.Button
@@ -13,6 +14,8 @@
                                    OnRefreshHistorySessions="@OnRefreshHistorySessions"
                                    OnSelectHistorySession="@OnSelectHistorySession"
                                    OnCopySessionId="@OnCopySessionId"
+                                   OnLoadMoreHistory="@OnLoadMoreHistory"
+                                   OnHistoryScopeChanged="@OnHistoryScopeChanged"
                                    OnExportConversation="@OnExportConversation"
                                    OnCopyConversation="@OnCopyConversation"
                                    OnOpenMcp="@OnOpenMcp"
@@ -211,6 +214,7 @@
                                  MarkdownServices="@MarkdownServices"
                                  PathExistsCheck="@PathExistsCheck"
                                  OnLinkClicked="@OnLinkClicked"
+                                 OnEditTurn="HandleBeginEditTurn"
                                  OnReusePrompt="HandleReusePrompt"
                                  OnRetryTurn="@OnRetryTurn"
                                  OnForkTurn="@OnForkTurn"
@@ -225,11 +229,78 @@
     </div>
 
     <div class="aw-agent-dock" data-slot="agent-gui-dock">
+        @if (State.SelectedSubagent is { } selectedSubagent)
+        {
+            <AwCollapsibleSection IsExpanded="true"
+                                  LazyMount="false"
+                                  DataSlot="subagent-inspector-collapse">
+                <div class="aw-subagent-inspector"
+                     data-slot="subagent-inspector-drawer"
+                     data-subagent-id="@selectedSubagent.Id"
+                     data-running="@(selectedSubagent.IsRunning ? "true" : "false")">
+                    <div class="aw-subagent-inspector-header" data-slot="subagent-inspector-header">
+                        <div class="aw-subagent-inspector-title-group">
+                            <AgentIcon AgentId="@selectedSubagent.AgentId" AgentName="@selectedSubagent.Name" Size="14" />
+                            <text class="aw-subagent-inspector-name" data-slot="subagent-inspector-name">@selectedSubagent.Name</text>
+                            @if (!string.IsNullOrWhiteSpace(selectedSubagent.AgentId))
+                            {
+                                <span class="aw-acp-pill" data-slot="subagent-inspector-agent">
+                                    <text>@selectedSubagent.AgentId</text>
+                                </span>
+                            }
+                            <span class="@(selectedSubagent.IsRunning ? "aw-subagent-status-pill running" : "aw-subagent-status-pill")"
+                                  data-slot="subagent-inspector-status">
+                                @if (selectedSubagent.IsRunning)
+                                {
+                                    <ProgressRing Indeterminate="true" Size="10f" />
+                                }
+                                <text>@selectedSubagent.StatusText</text>
+                            </span>
+                            @if (!string.IsNullOrWhiteSpace(selectedSubagent.EffectiveDurationText))
+                            {
+                                <text class="aw-subagent-inspector-duration" data-slot="subagent-inspector-duration">@selectedSubagent.EffectiveDurationText</text>
+                            }
+                        </div>
+                        <div class="aw-subagent-inspector-actions">
+                            @if (selectedSubagent.HasTraceLines)
+                            {
+                                <CopyButton Text="@string.Join("\n", selectedSubagent.EffectiveTraceLines)"
+                                            Variant="ButtonVariant.Ghost"
+                                            Size="ControlSize.Small"
+                                            OnCopy="@(text => OnCopyMessageText?.Invoke(text))" />
+                            }
+                            <span class="aw-agent-banner-dismiss"
+                                  data-slot="subagent-inspector-close"
+                                  title="@AppLangResources.Get(AppLangResourceKind.CloseItem)"
+                                  @onclick="HandleCloseSubagentInspector">
+                                <Icon Document="@ArcIcons.X" Size="12px" />
+                            </span>
+                        </div>
+                    </div>
+                    <div class="aw-subagent-inspector-body" data-slot="subagent-inspector-trace">
+                        @if (selectedSubagent.HasTraceLines)
+                        {
+                            @for (var ti = 0; ti < selectedSubagent.EffectiveTraceLines.Count; ti++)
+                            {
+                                var line = selectedSubagent.EffectiveTraceLines[ti];
+                                <text @key="@($"st-{selectedSubagent.Id}-{ti}")" class="aw-subagent-trace-line">@line</text>
+                            }
+                        }
+                        else
+                        {
+                            <text class="aw-subagent-trace-empty">@SubagentTraceEmptyText</text>
+                        }
+                    </div>
+                </div>
+            </AwCollapsibleSection>
+        }
+
         <AwActivityTrayView State="@State.ActivityTray"
                             OnDismissBackgroundActivity="@OnDismissBackgroundActivity"
                             OnClearBackgroundActivities="@OnClearBackgroundActivities"
                             OnCopyDetail="@OnCopyMessageText"
-                            OnFocusTaskOwner="@OnFocusTaskOwner" />
+                            OnFocusTaskOwner="@OnFocusTaskOwner"
+                            OnSelectSubagent="HandleSelectSubagent" />
 
         <AwAgentQueuedPromptsTrayView State="@State.QueuedPrompts"
                                       OnResume="@OnResumeQueue"
@@ -238,9 +309,62 @@
                                       OnEditItem="HandleEditQueuedItem"
                                       OnRemoveItem="@OnRemoveQueuedItem" />
 
+        @if (State.BubbledApprovals.Count > 0)
+        {
+            <div class="aw-bubbled-approvals" data-slot="agent-bubbled-approvals">
+                @foreach (var item in State.BubbledApprovals)
+                {
+                    var capturedItem = item;
+                    <div @key="@capturedItem.Id"
+                         class="aw-bubbled-approval-row"
+                         data-slot="agent-bubbled-approval-item"
+                         data-approval-id="@capturedItem.Id"
+                         data-child-session-id="@capturedItem.ChildSessionId">
+                        <div class="aw-bubbled-approval-copy">
+                            <div class="aw-bubbled-approval-head">
+                                <span class="aw-bubbled-approval-icon">
+                                    <Icon Document="@ArcIcons.Shield" Size="12px" />
+                                </span>
+                                @if (!string.IsNullOrWhiteSpace(capturedItem.ChildAgentName))
+                                {
+                                    <span class="aw-bubbled-approval-agent" data-slot="agent-bubbled-approval-agent">
+                                        <text>@capturedItem.ChildAgentName</text>
+                                    </span>
+                                }
+                                <text class="aw-bubbled-approval-title" data-slot="agent-bubbled-approval-title">@capturedItem.Title</text>
+                            </div>
+                            @if (capturedItem.HasDetail)
+                            {
+                                <text class="aw-bubbled-approval-detail" data-slot="agent-bubbled-approval-detail">@capturedItem.Detail</text>
+                            }
+                        </div>
+                        <div class="aw-bubbled-approval-actions" data-slot="agent-bubbled-approval-actions">
+                            <div data-slot="agent-bubbled-approval-approve" data-approval-id="@capturedItem.Id">
+                                <ArcButton Variant="ButtonVariant.Primary"
+                                           Size="ControlSize.Small"
+                                           OnClick="@(ev => { ev.StopPropagation(); HandleResolveBubbledApproval(capturedItem, approve: true); })">
+                                    @AppLangResources.Get(AppLangResourceKind.CollabBubbleAllow)
+                                </ArcButton>
+                            </div>
+                            <div data-slot="agent-bubbled-approval-deny" data-approval-id="@capturedItem.Id">
+                                <ArcButton Variant="ButtonVariant.Ghost"
+                                           Size="ControlSize.Small"
+                                           OnClick="@(ev => { ev.StopPropagation(); HandleResolveBubbledApproval(capturedItem, approve: false); })">
+                                    @AppLangResources.Get(AppLangResourceKind.CollabBubbleDeny)
+                                </ArcButton>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+
         <AwAgentComposerView State="@State.Composer"
-                             OnSend="@OnSend"
+                             OnSend="HandleComposerSend"
+                             OnEnqueue="HandleComposerEnqueue"
                              OnStop="@OnStop"
+                             OnCancelEditTurn="HandleCancelEditTurn"
+                             OnNavigateHistory="HandleNavigatePromptHistory"
                              OnPickAttachment="@OnPickAttachment"
                              OnOpenFanOutDispatch="@OnOpenFanOutDispatch"
                              OnEditCustomAgent="@OnEditCustomAgent"
@@ -308,6 +432,10 @@
 
     public Action<string>? OnCopySessionId { get; set; }
 
+    public Action? OnLoadMoreHistory { get; set; }
+
+    public Action<string>? OnHistoryScopeChanged { get; set; }
+
     public Action? OnExportConversation { get; set; }
 
     public Action? OnCopyConversation { get; set; }
@@ -327,6 +455,12 @@
     public Action<AwImpactedFileItem>? OnOpenImpactedFileDiff { get; set; }
 
     public Action<string>? OnOpenImpactedFilePath { get; set; }
+
+    public Action<AwTimelineMessageItem>? OnEditTurn { get; set; }
+
+    public Action<string, AwComposerSendPayload>? OnEditTurnSubmitted { get; set; }
+
+    public Action<AwComposerSendPayload>? OnEnqueuePrompt { get; set; }
 
     public Action<AwTimelineMessageItem>? OnRetryTurn { get; set; }
 
@@ -364,6 +498,8 @@
 
     public Action<string>? OnFocusTaskOwner { get; set; }
 
+    public Action<AwSubagentActivityItem>? OnSelectSubagent { get; set; }
+
     public Action? OnResumeQueue { get; set; }
 
     public Action? OnClearQueue { get; set; }
@@ -389,8 +525,14 @@
     public Action<bool>? OnVoiceRecordingChanged { get; set; }
 
     private AwAgentGuiTabState? _subscribedState;
+    private ObservableCollection<string>? _subscribedSubagentTrace;
     private AwAttachmentChip? _previewImageChip;
     private bool _lastRenderedEmpty = true;
+
+    private static string SubagentTraceEmptyText =>
+        AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+            ? "等待子代理执行日志…"
+            : "Waiting for subagent trace output…";
 
     private string EffectiveLoadingStatusText
     {
@@ -467,6 +609,8 @@
         OnRefreshHistorySessions = next.OnRefreshHistorySessions;
         OnSelectHistorySession = next.OnSelectHistorySession;
         OnCopySessionId = next.OnCopySessionId;
+        OnLoadMoreHistory = next.OnLoadMoreHistory;
+        OnHistoryScopeChanged = next.OnHistoryScopeChanged;
         OnExportConversation = next.OnExportConversation;
         OnCopyConversation = next.OnCopyConversation;
         OnOpenMcp = next.OnOpenMcp;
@@ -477,6 +621,9 @@
         OnDetachSession = next.OnDetachSession;
         OnOpenImpactedFileDiff = next.OnOpenImpactedFileDiff;
         OnOpenImpactedFilePath = next.OnOpenImpactedFilePath;
+        OnEditTurn = next.OnEditTurn;
+        OnEditTurnSubmitted = next.OnEditTurnSubmitted;
+        OnEnqueuePrompt = next.OnEnqueuePrompt;
         OnRetryTurn = next.OnRetryTurn;
         OnForkTurn = next.OnForkTurn;
         OnOpenSettings = next.OnOpenSettings;
@@ -495,6 +642,7 @@
         OnDismissBackgroundActivity = next.OnDismissBackgroundActivity;
         OnClearBackgroundActivities = next.OnClearBackgroundActivities;
         OnFocusTaskOwner = next.OnFocusTaskOwner;
+        OnSelectSubagent = next.OnSelectSubagent;
         OnResumeQueue = next.OnResumeQueue;
         OnClearQueue = next.OnClearQueue;
         OnSendQueuedNow = next.OnSendQueuedNow;
@@ -517,6 +665,7 @@
     {
         if (ReferenceEquals(_subscribedState, State))
         {
+            SyncSubagentTraceSubscription();
             return;
         }
 
@@ -525,10 +674,15 @@
         _subscribedState.PropertyChanged += HandleStateChanged;
         _subscribedState.Messages.CollectionChanged += HandleMessagesChanged;
         _subscribedState.MessagesBatchCommitted += HandleMessagesBatchCommitted;
+        _subscribedState.BubbledApprovals.CollectionChanged += HandleDockCollectionChanged;
+        _subscribedState.ActivityTray.PropertyChanged += HandleActivityTrayChanged;
+        _subscribedState.ActivityTray.Subagents.CollectionChanged += HandleDockCollectionChanged;
+        SyncSubagentTraceSubscription();
     }
 
     private void UnsubscribeState()
     {
+        UnsubscribeSubagentTrace();
         if (_subscribedState is null)
         {
             return;
@@ -537,7 +691,81 @@
         _subscribedState.PropertyChanged -= HandleStateChanged;
         _subscribedState.Messages.CollectionChanged -= HandleMessagesChanged;
         _subscribedState.MessagesBatchCommitted -= HandleMessagesBatchCommitted;
+        _subscribedState.BubbledApprovals.CollectionChanged -= HandleDockCollectionChanged;
+        _subscribedState.ActivityTray.PropertyChanged -= HandleActivityTrayChanged;
+        _subscribedState.ActivityTray.Subagents.CollectionChanged -= HandleDockCollectionChanged;
         _subscribedState = null;
+    }
+
+    private void SyncSubagentTraceSubscription()
+    {
+        var trace = State.SelectedSubagent?.TraceLines;
+        if (ReferenceEquals(_subscribedSubagentTrace, trace))
+        {
+            return;
+        }
+
+        UnsubscribeSubagentTrace();
+        _subscribedSubagentTrace = trace;
+        if (_subscribedSubagentTrace is not null)
+        {
+            _subscribedSubagentTrace.CollectionChanged += HandleSubagentTraceChanged;
+        }
+    }
+
+    private void UnsubscribeSubagentTrace()
+    {
+        if (_subscribedSubagentTrace is null)
+        {
+            return;
+        }
+
+        _subscribedSubagentTrace.CollectionChanged -= HandleSubagentTraceChanged;
+        _subscribedSubagentTrace = null;
+    }
+
+    private void HandleActivityTrayChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(AwActivityTrayState.SelectedSubagentId)
+            or nameof(AwActivityTrayState.SelectedSubagent)
+            or null
+            or "")
+        {
+            SyncSubagentTraceSubscription();
+            Invalidate();
+        }
+    }
+
+    private void HandleDockCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        SyncSubagentTraceSubscription();
+        Invalidate();
+    }
+
+    private void HandleSubagentTraceChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        Invalidate();
+    }
+
+    private void HandleSelectSubagent(AwSubagentActivityItem subagent)
+    {
+        SyncSubagentTraceSubscription();
+        OnSelectSubagent?.Invoke(subagent);
+        Invalidate();
+    }
+
+    private void HandleCloseSubagentInspector(PointerEvent e)
+    {
+        e.StopPropagation();
+        State.SelectedSubagentId = null;
+        UnsubscribeSubagentTrace();
+        Invalidate();
+    }
+
+    private void HandleResolveBubbledApproval(AwBubbledApprovalItem item, bool approve)
+    {
+        State.ResolveBubbledApproval(item.Id, approve);
+        Invalidate();
     }
 
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
@@ -557,9 +785,18 @@
             or nameof(AwAgentGuiTabState.HasForkBanner)
             or nameof(AwAgentGuiTabState.AgentId)
             or nameof(AwAgentGuiTabState.AgentName)
+            or nameof(AwAgentGuiTabState.SelectedSubagentId)
+            or nameof(AwAgentGuiTabState.SelectedSubagent)
+            or nameof(AwAgentGuiTabState.HasBubbledApprovals)
             or null
             or "")
         {
+            if (e.PropertyName is nameof(AwAgentGuiTabState.SelectedSubagentId)
+                or nameof(AwAgentGuiTabState.SelectedSubagent))
+            {
+                SyncSubagentTraceSubscription();
+            }
+
             Invalidate();
         }
     }
@@ -617,16 +854,90 @@
         Invalidate();
     }
 
+    private void HandleBeginEditTurn(AwTimelineMessageItem item)
+    {
+        if (item is null || item.Kind != AwTimelineItemKind.User)
+        {
+            return;
+        }
+
+        State.BeginEditUserTurn(item.Id, item.VisibleUserText);
+        OnEditTurn?.Invoke(item);
+        Invalidate();
+    }
+
+    private void HandleCancelEditTurn()
+    {
+        State.CancelEditTurn();
+        Invalidate();
+    }
+
+    private void HandleComposerSend(AwComposerSendPayload payload)
+    {
+        if (State.IsEditingTurn && !string.IsNullOrWhiteSpace(State.EditingTurnId))
+        {
+            var editingId = State.EditingTurnId;
+            State.RecordSentPrompt(payload.Text);
+            if (OnEditTurnSubmitted is not null)
+            {
+                OnEditTurnSubmitted.Invoke(editingId, payload);
+            }
+            else
+            {
+                State.ClearEditingTurnState(restoreDraft: false);
+                OnSend?.Invoke(payload);
+            }
+
+            Invalidate();
+            return;
+        }
+
+        State.RecordSentPrompt(payload.Text);
+        OnSend?.Invoke(payload);
+    }
+
+    private void HandleComposerEnqueue(AwComposerSendPayload payload)
+    {
+        State.RecordSentPrompt(payload.Text);
+        if (OnEnqueuePrompt is not null)
+        {
+            OnEnqueuePrompt.Invoke(payload);
+        }
+        else
+        {
+            State.EnqueuePrompt(payload);
+        }
+
+        Invalidate();
+    }
+
+    private string? HandleNavigatePromptHistory(int direction, string currentText) =>
+        State.TryNavigatePromptHistory(direction, currentText, out var nextText) ? nextText : null;
+
     private void HandleReusePrompt(AwTimelineMessageItem item)
     {
-        State.Composer.InputText = item.Text;
+        State.ClearEditingTurnState(restoreDraft: false);
+        State.Composer.InputText = item.VisibleUserText;
         Invalidate();
     }
 
     private void HandleEditQueuedItem(AwQueuedPromptItem item)
     {
         State.QueuedPrompts.Remove(item.Id);
-        State.Composer.InputText = item.PreviewText;
+        if (item.Payload is { } queuedPayload)
+        {
+            State.Composer.InputText = queuedPayload.Text;
+            State.Composer.Attachments.Clear();
+            foreach (var chip in queuedPayload.Attachments)
+            {
+                State.Composer.AddAttachment(chip);
+            }
+        }
+        else
+        {
+            State.Composer.InputText = !string.IsNullOrWhiteSpace(item.FullTooltip) ? item.FullTooltip : item.PreviewText;
+        }
+
         Invalidate();
     }
 

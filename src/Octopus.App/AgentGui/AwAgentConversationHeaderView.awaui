@@ -415,6 +415,56 @@
                       Value="@_historySearch"
                       ValueChanged="@(v => { _historySearch = v ?? string.Empty; Invalidate(); })" />
 
+            <div class="aw-history-controls" data-slot="agent-history-controls">
+                <div class="aw-history-segmented" data-slot="agent-history-scope-tabs">
+                    <span class="@(IsScopeActive("workspace") ? "aw-history-seg-btn active" : "aw-history-seg-btn")"
+                          data-slot="agent-history-scope-workspace"
+                          data-scope="workspace"
+                          data-active="@(IsScopeActive("workspace") ? "true" : "false")"
+                          @onclick="@(ev => HandleSelectHistoryScope("workspace"))">
+                        <text>@HistoryScopeWorkspaceLabel</text>
+                    </span>
+                    <span class="@(IsScopeActive("project") ? "aw-history-seg-btn active" : "aw-history-seg-btn")"
+                          data-slot="agent-history-scope-project"
+                          data-scope="project"
+                          data-active="@(IsScopeActive("project") ? "true" : "false")"
+                          @onclick="@(ev => HandleSelectHistoryScope("project"))">
+                        <text>@HistoryScopeProjectLabel</text>
+                    </span>
+                    <span class="@(IsScopeActive("all") ? "aw-history-seg-btn active" : "aw-history-seg-btn")"
+                          data-slot="agent-history-scope-all"
+                          data-scope="all"
+                          data-active="@(IsScopeActive("all") ? "true" : "false")"
+                          @onclick="@(ev => HandleSelectHistoryScope("all"))">
+                        <text>@HistoryScopeAllLabel</text>
+                    </span>
+                </div>
+
+                <div class="aw-history-segmented" data-slot="agent-history-sort-tabs">
+                    <span class="@(IsSortActive("updated") ? "aw-history-seg-btn active" : "aw-history-seg-btn")"
+                          data-slot="agent-history-sort-updated"
+                          data-sort="updated"
+                          data-active="@(IsSortActive("updated") ? "true" : "false")"
+                          @onclick="@(ev => HandleSelectHistorySort("updated"))">
+                        <text>@HistorySortUpdatedLabel</text>
+                    </span>
+                    <span class="@(IsSortActive("title") ? "aw-history-seg-btn active" : "aw-history-seg-btn")"
+                          data-slot="agent-history-sort-title"
+                          data-sort="title"
+                          data-active="@(IsSortActive("title") ? "true" : "false")"
+                          @onclick="@(ev => HandleSelectHistorySort("title"))">
+                        <text>@HistorySortTitleLabel</text>
+                    </span>
+                    <span class="@(IsSortActive("messages") ? "aw-history-seg-btn active" : "aw-history-seg-btn")"
+                          data-slot="agent-history-sort-messages"
+                          data-sort="messages"
+                          data-active="@(IsSortActive("messages") ? "true" : "false")"
+                          @onclick="@(ev => HandleSelectHistorySort("messages"))">
+                        <text>@HistorySortMessagesLabel</text>
+                    </span>
+                </div>
+            </div>
+
             @if (State.IsSessionHistoryLoading)
             {
                 <div style="display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 8px; padding: 14px 0;">
@@ -467,6 +517,26 @@
                                 }
                             </div>
                         }
+                    }
+
+                    @if (State.HasMoreHistory)
+                    {
+                        <div class="aw-history-load-more-row" data-slot="agent-history-load-more-row">
+                            <span class="@(State.IsLoadingMoreHistory ? "aw-history-load-more-btn loading" : "aw-history-load-more-btn")"
+                                  data-slot="agent-history-load-more"
+                                  data-loading="@(State.IsLoadingMoreHistory ? "true" : "false")"
+                                  @onclick="HandleLoadMoreHistory">
+                                @if (State.IsLoadingMoreHistory)
+                                {
+                                    <ProgressRing Indeterminate="true" Size="11f" />
+                                    <text>@LoadingMoreHistoryText</text>
+                                }
+                                else
+                                {
+                                    <text>@LoadMoreHistoryText</text>
+                                }
+                            </span>
+                        </div>
                     }
                 </div>
             }
@@ -549,6 +619,10 @@
 
     public Action<string>? OnCopySessionId { get; set; }
 
+    public Action? OnLoadMoreHistory { get; set; }
+
+    public Action<string>? OnHistoryScopeChanged { get; set; }
+
     public Action? OnExportConversation { get; set; }
 
     public Action? OnCopyConversation { get; set; }
@@ -615,6 +689,22 @@
 
     private static string CurrentSessionBadge => IsZh ? "当前" : "Current";
 
+    private static string HistoryScopeWorkspaceLabel => IsZh ? "工作区" : "Workspace";
+
+    private static string HistoryScopeProjectLabel => IsZh ? "项目" : "Project";
+
+    private static string HistoryScopeAllLabel => IsZh ? "全部" : "All";
+
+    private static string HistorySortUpdatedLabel => IsZh ? "最近" : "Updated";
+
+    private static string HistorySortTitleLabel => IsZh ? "标题" : "Title";
+
+    private static string HistorySortMessagesLabel => IsZh ? "消息" : "Messages";
+
+    private static string LoadMoreHistoryText => IsZh ? "加载更多" : "Load More";
+
+    private static string LoadingMoreHistoryText => IsZh ? "正在加载…" : "Loading…";
+
     private string ContextPercentText =>
         string.Create(CultureInfo.InvariantCulture, $"{Math.Round(State.ContextUsagePercent):0}%");
 
@@ -628,6 +718,8 @@
         && (OnOpenHistory is not null) == (next.OnOpenHistory is not null)
         && (OnRefreshHistorySessions is not null) == (next.OnRefreshHistorySessions is not null)
         && (OnSelectHistorySession is not null) == (next.OnSelectHistorySession is not null)
+        && (OnLoadMoreHistory is not null) == (next.OnLoadMoreHistory is not null)
+        && (OnHistoryScopeChanged is not null) == (next.OnHistoryScopeChanged is not null)
         && (OnExportConversation is not null) == (next.OnExportConversation is not null)
         && (OnCopyConversation is not null) == (next.OnCopyConversation is not null)
         && (OnOpenMcp is not null) == (next.OnOpenMcp is not null)
@@ -664,6 +756,8 @@
         OnRefreshHistorySessions = next.OnRefreshHistorySessions;
         OnSelectHistorySession = next.OnSelectHistorySession;
         OnCopySessionId = next.OnCopySessionId;
+        OnLoadMoreHistory = next.OnLoadMoreHistory;
+        OnHistoryScopeChanged = next.OnHistoryScopeChanged;
         OnExportConversation = next.OnExportConversation;
         OnCopyConversation = next.OnCopyConversation;
         OnOpenMcp = next.OnOpenMcp;
@@ -830,27 +924,233 @@
         Invalidate();
     }
 
+    private void HandleSelectHistoryScope(string scope)
+    {
+        var normalized = NormalizeScope(scope);
+        if (string.Equals(NormalizeScope(State.HistoryScope), normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        State.HistoryScope = normalized;
+        OnHistoryScopeChanged?.Invoke(normalized);
+        Invalidate();
+    }
+
+    private void HandleSelectHistorySort(string sort)
+    {
+        var normalized = NormalizeSort(sort);
+        if (string.Equals(NormalizeSort(State.HistorySort), normalized, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        State.HistorySort = normalized;
+        Invalidate();
+    }
+
+    private void HandleLoadMoreHistory(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        if (State.IsLoadingMoreHistory || !State.HasMoreHistory)
+        {
+            return;
+        }
+
+        OnLoadMoreHistory?.Invoke();
+        Invalidate();
+    }
+
+    private bool IsScopeActive(string scope) =>
+        string.Equals(NormalizeScope(State.HistoryScope), scope, StringComparison.Ordinal);
+
+    private bool IsSortActive(string sort) =>
+        string.Equals(NormalizeSort(State.HistorySort), sort, StringComparison.Ordinal);
+
+    private static string NormalizeScope(string? scope)
+    {
+        if (string.Equals(scope, "workspace", StringComparison.OrdinalIgnoreCase))
+        {
+            return "workspace";
+        }
+
+        if (string.Equals(scope, "project", StringComparison.OrdinalIgnoreCase))
+        {
+            return "project";
+        }
+
+        return "all";
+    }
+
+    private static string NormalizeSort(string? sort)
+    {
+        if (string.Equals(sort, "title", StringComparison.OrdinalIgnoreCase))
+        {
+            return "title";
+        }
+
+        if (string.Equals(sort, "messages", StringComparison.OrdinalIgnoreCase))
+        {
+            return "messages";
+        }
+
+        return "updated";
+    }
+
+    private bool MatchesHistoryScope(AwSessionHistoryEntry entry)
+    {
+        var scope = NormalizeScope(State.HistoryScope);
+        if (string.Equals(scope, "all", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        var workingDir = NormalizeDirPath(State.WorkingDirectory);
+        if (string.IsNullOrEmpty(workingDir))
+        {
+            return true;
+        }
+
+        var entryCwd = NormalizeDirPath(entry.Cwd);
+        if (string.Equals(scope, "workspace", StringComparison.Ordinal))
+        {
+            if (string.IsNullOrEmpty(entryCwd))
+            {
+                return true;
+            }
+
+            return PathsEqual(entryCwd, workingDir);
+        }
+
+        var projectDir = NormalizeDirPath(State.ProjectDirectory);
+        var effectiveProjectRoot = !string.IsNullOrEmpty(projectDir) ? projectDir : workingDir;
+        var entryProject = NormalizeDirPath(entry.ProjectPath);
+        if (!string.IsNullOrEmpty(entryProject))
+        {
+            return PathsEqual(entryProject, effectiveProjectRoot);
+        }
+
+        if (string.IsNullOrEmpty(entryCwd))
+        {
+            return true;
+        }
+
+        return PathsEqual(entryCwd, effectiveProjectRoot)
+            || IsPathUnder(entryCwd, effectiveProjectRoot)
+            || IsPathUnder(effectiveProjectRoot, entryCwd);
+    }
+
+    private static string NormalizeDirPath(string? path)
+    {
+        if (string.IsNullOrWhiteSpace(path))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = path.Trim().TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        return trimmed.Replace(Path.AltDirectorySeparatorChar, Path.DirectorySeparatorChar);
+    }
+
+    private static bool PathsEqual(string a, string b)
+    {
+        var cmp = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        return string.Equals(a, b, cmp);
+    }
+
+    private static bool IsPathUnder(string candidate, string root)
+    {
+        if (candidate.Length <= root.Length)
+        {
+            return false;
+        }
+
+        var cmp = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        return candidate.StartsWith(root, cmp) && candidate[root.Length] == Path.DirectorySeparatorChar;
+    }
+
     private List<AwSessionHistoryEntry> GetFilteredHistoryEntries()
     {
         var query = _historySearch.Trim();
-        var list = new List<AwSessionHistoryEntry>(State.SessionHistoryEntries.Count);
-        foreach (var entry in State.SessionHistoryEntries)
+        var indexed = new List<(AwSessionHistoryEntry Entry, int Index)>(State.SessionHistoryEntries.Count);
+        for (var i = 0; i < State.SessionHistoryEntries.Count; i++)
         {
+            var entry = State.SessionHistoryEntries[i];
+            if (!MatchesHistoryScope(entry))
+            {
+                continue;
+            }
+
             if (string.IsNullOrEmpty(query)
                 || entry.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
                 || entry.SessionId.Contains(query, StringComparison.OrdinalIgnoreCase)
-                || (entry.Model?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
+                || (entry.Model?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+                || (!string.IsNullOrEmpty(entry.EffectiveWorkspaceLabel)
+                    && entry.EffectiveWorkspaceLabel.Contains(query, StringComparison.OrdinalIgnoreCase))
+                || (entry.Cwd?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
             {
-                list.Add(entry);
+                indexed.Add((entry, i));
             }
+        }
+
+        var sort = NormalizeSort(State.HistorySort);
+        if (string.Equals(sort, "title", StringComparison.Ordinal))
+        {
+            indexed.Sort(static (a, b) =>
+            {
+                var cmp = StringComparer.OrdinalIgnoreCase.Compare(a.Entry.Title, b.Entry.Title);
+                return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
+            });
+        }
+        else if (string.Equals(sort, "messages", StringComparison.Ordinal))
+        {
+            indexed.Sort(static (a, b) =>
+            {
+                var cmp = (b.Entry.MessageCount ?? 0).CompareTo(a.Entry.MessageCount ?? 0);
+                return cmp != 0 ? cmp : a.Index.CompareTo(b.Index);
+            });
+        }
+        else
+        {
+            indexed.Sort(static (a, b) =>
+            {
+                if (a.Entry.UpdatedAt is { } aAt && b.Entry.UpdatedAt is { } bAt)
+                {
+                    var cmp = bAt.CompareTo(aAt);
+                    if (cmp != 0)
+                    {
+                        return cmp;
+                    }
+                }
+                else if (a.Entry.UpdatedAt.HasValue != b.Entry.UpdatedAt.HasValue)
+                {
+                    return a.Entry.UpdatedAt.HasValue ? -1 : 1;
+                }
+                else if (!string.IsNullOrWhiteSpace(a.Entry.UpdatedAtText)
+                    && !string.IsNullOrWhiteSpace(b.Entry.UpdatedAtText))
+                {
+                    var cmp = StringComparer.Ordinal.Compare(b.Entry.UpdatedAtText, a.Entry.UpdatedAtText);
+                    if (cmp != 0)
+                    {
+                        return cmp;
+                    }
+                }
+
+                return a.Index.CompareTo(b.Index);
+            });
+        }
+
+        var list = new List<AwSessionHistoryEntry>(indexed.Count);
+        for (var i = 0; i < indexed.Count; i++)
+        {
+            list.Add(indexed[i].Entry);
         }
 
         return list;
     }
 
-    private static string BuildHistoryMeta(AwSessionHistoryEntry entry)
+    private string BuildHistoryMeta(AwSessionHistoryEntry entry)
     {
-        var parts = new List<string>(3);
+        var parts = new List<string>(4);
         if (!string.IsNullOrWhiteSpace(entry.Model))
         {
             parts.Add(entry.Model);
@@ -859,6 +1159,11 @@
         if (entry.MessageCount is > 0)
         {
             parts.Add(IsZh ? $"{entry.MessageCount} 条消息" : $"{entry.MessageCount} msgs");
+        }
+
+        if (!IsScopeActive("workspace") && !string.IsNullOrWhiteSpace(entry.EffectiveWorkspaceLabel))
+        {
+            parts.Add(entry.EffectiveWorkspaceLabel);
         }
 
         if (!string.IsNullOrWhiteSpace(entry.UpdatedAtText))

@@ -65,6 +65,7 @@
 
     public Action? OnClosed { get; set; }
 
+    private AwMentionPickerState? _subscribedState;
     private List<AwMentionRow> _currentRows = [];
 
     private List<AwMentionRow> CurrentRows
@@ -92,14 +93,62 @@
     {
         AwAgentGuiStyles.EnsureRegistered();
         SyncRows();
-        State.PropertyChanged += HandleStateChanged;
-        State.AllItems.CollectionChanged += HandleCollectionChanged;
+        SyncStateSubscription();
     }
 
     protected override void OnUnmount()
     {
-        State.PropertyChanged -= HandleStateChanged;
-        State.AllItems.CollectionChanged -= HandleCollectionChanged;
+        UnsubscribeState();
+    }
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwMentionPickerView)other;
+        State = next.State;
+        OnItemSelected = next.OnItemSelected;
+        OnClosed = next.OnClosed;
+        if (IsMounted)
+        {
+            SyncRows();
+            SyncStateSubscription();
+        }
+    }
+
+    private void SyncStateSubscription()
+    {
+        if (ReferenceEquals(_subscribedState, State))
+        {
+            return;
+        }
+
+        UnsubscribeState();
+        _subscribedState = State;
+        _subscribedState.PropertyChanged += HandleStateChanged;
+        _subscribedState.AllItems.CollectionChanged += HandleCollectionChanged;
+    }
+
+    private void UnsubscribeState()
+    {
+        if (_subscribedState is null)
+        {
+            return;
+        }
+
+        _subscribedState.PropertyChanged -= HandleStateChanged;
+        _subscribedState.AllItems.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState = null;
+    }
+
+    public bool SelectHighlighted()
+    {
+        var row = State.GetSelectedRow();
+        if (row is null)
+        {
+            return false;
+        }
+
+        SelectRow(row);
+        return true;
     }
 
     public void SelectRow(AwMentionRow row)
@@ -232,6 +281,7 @@
         };
         node.Attributes["data-slot"] = "mention-picker-row";
         node.Attributes["data-mention-id"] = row.Id;
+        node.Attributes["data-selected"] = isSelected ? "true" : "false";
         return node;
     }
 
