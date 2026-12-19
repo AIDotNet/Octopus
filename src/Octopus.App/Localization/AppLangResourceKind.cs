@@ -977,6 +977,8 @@ public enum AppLangResourceKind
     SettingsRemoteRelayStateSignIn,
     SettingsRemoteRelayInsecure,
     SettingsRemoteHostsViaRelay,
+    SettingsRemoteHostsPreferLan,
+    SettingsRemoteHostsPreferLanHint,
 
     // Built-in folder browser for New Project (local, Octopus host, SSH host).
     NewProjectRemoteDescription,

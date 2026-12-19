@@ -1,5 +1,8 @@
+using System.Net;
+using System.Net.NetworkInformation;
 using System.Text;
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.App.Localization;
 using Octopus.App.Remote;
@@ -74,6 +77,74 @@ public sealed class RemoteDeviceStatusTests
         {
             AppLangResources.TrySetLanguage(previousLang);
         }
+    }
+
+    [Fact]
+    public void Desktop_roaming_uses_wired_and_wireless_prefixes_but_excludes_virtual_links()
+    {
+        var wifi = IPAddress.Parse("192.168.40.12");
+        var wired = IPAddress.Parse("10.1.2.4");
+        var networks = RemoteClientRuntime.SelectLanNetworks(
+        [
+            new(IPAddress.Parse("10.9.0.2"), "tun0", "Tunnel", NetworkInterfaceType.Tunnel, true, 8),
+            new(IPAddress.Parse("172.17.0.1"), "docker0", "Bridge", NetworkInterfaceType.Ethernet, false, 16),
+            new(IPAddress.Parse("10.2.0.1"), "en3", "Virtual adapter", NetworkInterfaceType.Ethernet, true, 8),
+            new(wifi, "en0", "Wi-Fi", NetworkInterfaceType.Wireless80211, true, 22),
+            new(wired, "en1", "Ethernet", NetworkInterfaceType.Ethernet, false, 24),
+        ]);
+        Assert.Equal([(wifi, 22), (wired, 24)], networks);
+    }
+
+    [Fact]
+    public void Remote_hosts_page_changes_LAN_preference_per_desktop_and_excludes_cloud()
+    {
+        using var session = AwTestApp.Fresh();
+        var identity = new RemoteIdentityProvider(session.Paths, new FileSecretStore(session.Paths));
+        using var client = new RemoteClientRuntime(identity, session.Settings);
+        using var first = DeviceIdentity.Create();
+        using var second = DeviceIdentity.Create();
+        using var cloud = DeviceIdentity.Create();
+        var normal = client.Hosts.Add(first.PublicKey, new DeviceDescription("Home", DeviceKind.Desktop), ["ws://home.example.test:47600/"]);
+        var password = client.Hosts.Add(second.PublicKey, new DeviceDescription("Work", DeviceKind.Desktop), via: PairedVia.Password);
+        var account = client.Hosts.Add(cloud.PublicKey, new DeviceDescription("Cloud", DeviceKind.Desktop), via: PairedVia.Account);
+        var page = new AwRemoteHostsPageView { Settings = session.Settings, RemoteClientRuntime = client };
+        using var handle = session.MountNode(page, new Size(900, 720));
+
+        Element? Toggle(PairedPeer peer)
+        {
+            var row = FindByAttr(handle.Root.RootElement, "data-host-id", peer.Id);
+            Assert.NotNull(row);
+            return FindByAttr(row, "data-slot", "remote-host-prefer-lan");
+        }
+
+        void ClickToggle(PairedPeer peer)
+        {
+            var toggle = Toggle(peer);
+            Assert.NotNull(toggle);
+            var rect = toggle.GetBoundingRect();
+            Assert.True(rect.Width > 0 && rect.Height > 0);
+            var point = new Point(rect.X + rect.Width * 0.5f, rect.Y + rect.Height * 0.5f);
+            var down = new RawPointerEvent(RawPointerEventType.Down, PointerType.Mouse, 1, point,
+                PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(10));
+            var up = new RawPointerEvent(RawPointerEventType.Up, PointerType.Mouse, 1, point,
+                PointerButtons.Left, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(20));
+            handle.Window.SendPointer(in down);
+            handle.Window.SendPointer(in up);
+            session.PumpFrames(2);
+        }
+
+        Assert.True(Assert.Single(page.Hosts, row => row.Id == normal.Id).PreferLan);
+        Assert.False(Assert.Single(page.Hosts, row => row.Id == password.Id).PreferLan);
+        Assert.Null(Toggle(account));
+        ClickToggle(password);
+        Assert.True(password.PreferLan);
+        Assert.True(Assert.Single(page.Hosts, row => row.Id == password.Id).PreferLan);
+        normal.LastLanAddress = "ws://192.168.42.5:47600/";
+        ClickToggle(normal);
+        Assert.False(normal.PreferLan);
+        Assert.Null(normal.LastLanAddress);
+        Assert.True(password.PreferLan);
+        Assert.Null(account.PreferLan);
     }
 
     [Fact]
@@ -203,6 +274,22 @@ public sealed class RemoteDeviceStatusTests
 
             WaitFor(clientRuntime.DisconnectAsync(relayPeer.Id), session, TimeSpan.FromSeconds(5), ct);
             WaitFor(clientRuntime.DisconnectAsync(lanPeer.Id), session, TimeSpan.FromSeconds(5), ct);
+
+            // A verified address learned on another network must replace the displayed route only while active.
+            const string learned = "ws://192.168.42.25:47600/";
+            clientRuntime.Hosts.Touch(lanPeer.Id, verifiedLanAddress: learned);
+            clientRuntime.SetLanNetworks([(IPAddress.Parse("192.168.42.10"), 24)]);
+            WaitFor(clientRuntime.ConnectAsync(lanPeer.Id), session, TimeSpan.FromSeconds(10), ct);
+            var updated = new AwRemoteHostsPageView { RemoteClientRuntime = clientRuntime };
+            using (session.MountNode(updated, new Size(760, 520)))
+            {
+                Assert.Equal(learned, Assert.Single(updated.Hosts, row => row.Id == lanPeer.Id).RouteSummary);
+                Assert.Equal(learned, Assert.Single(bridge.BuildDeviceEntries(), e => e.Id == lanPeer.Id).Subtitle);
+                Assert.Equal(lanAddress, Assert.Single(lanPeer.Addresses));
+                WaitFor(clientRuntime.DisconnectAsync(lanPeer.Id), session, TimeSpan.FromSeconds(5), ct);
+                session.PumpFrames(2);
+                Assert.Equal(lanAddress, Assert.Single(updated.Hosts, row => row.Id == lanPeer.Id).RouteSummary);
+            }
         }
         finally
         {

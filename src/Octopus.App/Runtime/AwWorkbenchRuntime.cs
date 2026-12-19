@@ -62,6 +62,7 @@ using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Security;
 using Octopus.Remote.Client;
 using Octopus.Remote.Relay;
+using Octopus.Runtime;
 using Octopus.Runtime.Headless;
 using Octopus.Sandbox;
 using Octopus.Ssh;
@@ -16816,6 +16817,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (AwAppHost.IsInitialized)
         {
+            if (AwAppHost.TryGetExisting<RemoteClientRuntime>() is { } client
+                && AwAppHost.TryGetExisting<SystemConnectivityMonitor>() is { } monitor)
+            {
+                _ = Task.Run(() => client.StartNetworkMonitoringAsync(monitor), CancellationToken.None);
+            }
+
             if (AwAppHost.TryGetExisting<ISignalHub>() is { } signalHub)
             {
                 try

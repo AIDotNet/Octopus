@@ -473,7 +473,9 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
                 entries.Add(new AwDeviceEntry(
                     Id: peer.Id,
                     Name: string.IsNullOrWhiteSpace(peer.Name) ? peer.Id : peer.Name,
-                    Subtitle: BuildPeerSubtitle(peer, isCloud, throughRelay),
+                    Subtitle: isCloud
+                        ? AppLangResources.Get(AppLangResourceKind.AccountCloudDeviceBadge)
+                        : HostRouteSummary(_clientRuntime, peer, throughRelay),
                     Kind: isCloud ? AwDeviceKind.Cloud : AwDeviceKind.Remote,
                     Status: MapConnectionStatus(state),
                     BackgroundHex: isCloud ? "#0284C7" : "#6366F1",
@@ -797,7 +799,7 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
                     peer.PairedAt,
                     peer.LastSeenAt,
                     IsThroughRelay: throughRelay,
-                    PrimaryAddress: peer.Addresses.FirstOrDefault()));
+                    PrimaryAddress: _clientRuntime.ActiveLanAddress(peer.Id) ?? peer.Addresses.FirstOrDefault()));
             }
         }
 
@@ -849,16 +851,13 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
         _ => AwDeviceConnectionStatus.Offline,
     };
 
-    private static string BuildPeerSubtitle(PairedPeer peer, bool isCloud, bool throughRelay)
+    internal static string HostRouteSummary(RemoteClientRuntime client, PairedPeer peer, bool throughRelay)
     {
-        if (isCloud)
-        {
-            return AppLangResources.Get(AppLangResourceKind.AccountCloudDeviceBadge);
-        }
-
-        return throughRelay || peer.Addresses.Count == 0
+        // A relay-only pairing has no configured address even after a verified LAN upgrade.
+        var address = client.ActiveLanAddress(peer.Id) ?? peer.Addresses.FirstOrDefault();
+        return throughRelay || string.IsNullOrWhiteSpace(address)
             ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsViaRelay)
-            : peer.Addresses.FirstOrDefault() ?? peer.Id;
+            : address;
     }
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
