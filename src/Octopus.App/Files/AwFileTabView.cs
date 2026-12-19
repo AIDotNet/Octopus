@@ -66,6 +66,9 @@ public sealed class AwFileTabView : Component
     /// <summary>Invoked when the user sends the active selection (or file content) to the agent chat composer.</summary>
     public Action<string, string>? OnSendSelectionToAgent { get; set; }
 
+    /// <summary>Optional clipboard writer used by <see cref="AwEditorChatPanel"/> copy buttons.</summary>
+    public Action<string>? OnCopyText { get; set; }
+
     public float VideoViewportWidth { get; set; } = 720f;
 
     public float VideoViewportHeight { get; set; } = 420f;
@@ -157,6 +160,8 @@ public sealed class AwFileTabView : Component
             ShowHtmlPreviewButton = State.ShowHtmlPreviewButton,
             ShowInlineAiButton = isCodeMode,
             IsInlineAiOpen = State.IsInlineAiOpen,
+            ShowEditorChatButton = isCodeMode,
+            IsEditorChatOpen = State.IsEditorChatOpen,
             ShowSendToAgentButton = isCodeMode,
             ShowFindButton = isCodeMode,
             ShowReplaceButton = isCodeMode,
@@ -175,6 +180,7 @@ public sealed class AwFileTabView : Component
             OnRefreshRemote = () => _ = State.RefreshRemoteAsync(),
             OnSave = () => _ = State.SaveAsync(),
             OnToggleInlineAi = ToggleInlineAi,
+            OnToggleEditorChat = ToggleEditorChat,
             OnSendToAgent = HandleSendSelectionToAgent,
             OnFind = () => _ = TriggerFind(),
             OnReplace = () => _ = TriggerReplace(),
@@ -241,6 +247,11 @@ public sealed class AwFileTabView : Component
             });
         }
 
+        if (isCodeMode && (State.HasGhostCompletion || State.IsGhostCompletionLoading))
+        {
+            root.Children.Add(BuildGhostCompletionBar());
+        }
+
         var body = State.HasNotice
             ? BuildNoticeBody(State.Notice!)
             : State.Kind switch
@@ -254,12 +265,39 @@ public sealed class AwFileTabView : Component
                 _ => BuildCodeBody(),
             };
 
-        root.Children.Add(new Div
+        if (isCodeMode && State.IsEditorChatOpen)
         {
-            Attributes = { ["data-slot"] = "file-tab-body" },
-            Style = "display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%;",
-            Children = { body },
-        });
+            root.Children.Add(new Div
+            {
+                Class = "octo-file-editor-split",
+                Attributes = { ["data-slot"] = "file-tab-body" },
+                Children =
+                {
+                    new Div
+                    {
+                        Style = "display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0;",
+                        Children = { body },
+                    },
+                    new AwEditorChatPanel
+                    {
+                        State = State,
+                        ResolveSelectionText = TryGetSelectedEditorText,
+                        OnCopyText = HandleCopyText,
+                        OnInsertText = HandleInsertTextIntoEditor,
+                        OnClose = () => State.IsEditorChatOpen = false,
+                    },
+                },
+            });
+        }
+        else
+        {
+            root.Children.Add(new Div
+            {
+                Attributes = { ["data-slot"] = "file-tab-body" },
+                Style = "display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%;",
+                Children = { body },
+            });
+        }
 
         return root;
     }
@@ -285,6 +323,7 @@ public sealed class AwFileTabView : Component
         OnOpenExternal = o.OnOpenExternal;
         OnReveal = o.OnReveal;
         OnSendSelectionToAgent = o.OnSendSelectionToAgent;
+        OnCopyText = o.OnCopyText;
         VideoViewportWidth = o.VideoViewportWidth;
         VideoViewportHeight = o.VideoViewportHeight;
         if (stateChanged)
@@ -582,6 +621,114 @@ public sealed class AwFileTabView : Component
                     Size = ControlSize.Small,
                     OnClick = _ => State.IsGoToLineOpen = false,
                     Children = new NodeList { new Icon { Document = ArcIcons.X, Size = "13px" } },
+                },
+            },
+        };
+    }
+
+    private Node BuildGhostCompletionBar()
+    {
+        if (!State.HasGhostCompletion)
+        {
+            return new Div
+            {
+                Class = "octo-ghost-completion-bar",
+                Attributes =
+                {
+                    ["data-slot"] = "file-ghost-completion-bar",
+                    ["data-loading"] = "true",
+                },
+                Children =
+                {
+                    new Div
+                    {
+                        Class = "octo-ghost-completion-main",
+                        Attributes = { ["data-slot"] = "file-ghost-completion-loading" },
+                        Children =
+                        {
+                            new ProgressRing { Indeterminate = true, Size = 12f },
+                            new Span
+                            {
+                                Style = "font-size: var(--arc-type-xs); color: var(--arc-text-secondary);",
+                                Children = { new Text(AppLangResources.Get(AppLangResourceKind.InlineAiStreaming)) },
+                            },
+                        },
+                    },
+                    new ArcButton
+                    {
+                        Variant = ButtonVariant.Ghost,
+                        Size = ControlSize.Small,
+                        OnClick = ev => State.DismissGhostCompletion(),
+                        Rest = new AttributeDictionary { ["data-slot"] = "file-ghost-completion-dismiss" },
+                        Children = new NodeList { new Icon { Document = ArcIcons.X, Size = "12px" } },
+                    },
+                },
+            };
+        }
+
+        var previewText = FormatGhostCompletionPreview(State.GhostCompletionText!);
+        return new Div
+        {
+            Class = "octo-ghost-completion-bar",
+            Attributes =
+            {
+                ["data-slot"] = "file-ghost-completion-bar",
+                ["data-loading"] = State.IsGhostCompletionLoading ? "true" : "false",
+            },
+            Children =
+            {
+                new Div
+                {
+                    Class = "octo-ghost-completion-main",
+                    Children =
+                    {
+                        new Icon { Document = ArcIcons.Sparkles, Size = "13px" },
+                        new Div
+                        {
+                            Class = "octo-ghost-completion-preview",
+                            Attributes = { ["data-slot"] = "file-ghost-completion-preview" },
+                            Children = { new Text(previewText) },
+                        },
+                        new Badge
+                        {
+                            Variant = BadgeVariant.Outline,
+                            Rest = new AttributeDictionary { ["data-slot"] = "file-ghost-completion-hint" },
+                            Children = new NodeList { new Text(State.GhostCompletionHintText) },
+                        },
+                    },
+                },
+                new Div
+                {
+                    Class = "octo-ghost-completion-actions",
+                    Children =
+                    {
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Primary,
+                            Size = ControlSize.Small,
+                            Disabled = State.IsReadOnly,
+                            OnClick = ev => HandleAcceptGhostCompletion(),
+                            Rest = new AttributeDictionary { ["data-slot"] = "file-ghost-completion-accept" },
+                            Children = new NodeList { new Text($"Tab · {AppLangResources.Get(AppLangResourceKind.InlineAiAccept)}") },
+                        },
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Secondary,
+                            Size = ControlSize.Small,
+                            Disabled = State.IsGhostCompletionLoading,
+                            OnClick = ev => { _ = State.CycleGhostCompletionAsync(); },
+                            Rest = new AttributeDictionary { ["data-slot"] = "file-ghost-completion-next" },
+                            Children = new NodeList { new Text("Next") },
+                        },
+                        new ArcButton
+                        {
+                            Variant = ButtonVariant.Ghost,
+                            Size = ControlSize.Small,
+                            OnClick = ev => State.DismissGhostCompletion(),
+                            Rest = new AttributeDictionary { ["data-slot"] = "file-ghost-completion-dismiss" },
+                            Children = new NodeList { new Text($"Esc · {AppLangResources.Get(AppLangResourceKind.InlineAiDiscard)}") },
+                        },
+                    },
                 },
             },
         };
@@ -1124,12 +1271,28 @@ public sealed class AwFileTabView : Component
         }
 
         State.ApplyEditorText(updated);
+
+        if (State.IsGhostCompletionAllowed && State.InlineCompletionHandler is not null)
+        {
+            var hasNonEmptySelection = _codeEditor?.GetSelection() is { IsEmpty: false };
+            if (!hasNonEmptySelection)
+            {
+                var (line, col, offset) = ResolveCursorPositionAndOffset(updated);
+                State.ScheduleInlineCompletion(line, col, offset);
+            }
+        }
     }
 
     private void HandleCursorPositionChanged(CodeEditorCursorPositionChangedEventArgs args)
     {
         State.CursorLine = args.Position.LineNumber;
         State.CursorColumn = args.Position.Column;
+        if (State.HasGhostCompletion
+            && (args.Position.LineNumber != State.GhostCompletionAnchorLine
+                || args.Position.Column != State.GhostCompletionAnchorColumn))
+        {
+            State.DismissGhostCompletion();
+        }
     }
 
     private void ToggleGoToLine()
@@ -1163,6 +1326,78 @@ public sealed class AwFileTabView : Component
         State.OpenInlineAi("edit");
     }
 
+    private void ToggleEditorChat()
+    {
+        if (!State.IsEditorChatOpen)
+        {
+            State.EditorChatSelectionText = TryGetSelectedEditorText();
+        }
+
+        State.ToggleEditorChat();
+    }
+
+    private void HandleAcceptGhostCompletion()
+    {
+        if (!State.AcceptGhostCompletion())
+        {
+            return;
+        }
+
+        SyncCodeEditorTextFromState();
+        if (_codeEditor is not null)
+        {
+            var targetPos = new TextPosition(Math.Max(1, State.CursorLine), Math.Max(1, State.CursorColumn));
+            _codeEditor.SetPosition(targetPos, "octopus.ghostCompletion");
+        }
+    }
+
+    private void HandleCopyText(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        if (OnCopyText is not null)
+        {
+            OnCopyText(text);
+        }
+        else if (Root?.Input.Clipboard is { } clipboard)
+        {
+            _ = clipboard.SetTextAsync(text);
+        }
+    }
+
+    private void HandleInsertTextIntoEditor(string textToInsert)
+    {
+        if (State.IsReadOnly || string.IsNullOrEmpty(textToInsert))
+        {
+            return;
+        }
+
+        var currentText = _codeEditor?.GetText() ?? State.Text ?? string.Empty;
+        string updated;
+        if (_codeEditor?.Document is { } doc
+            && _codeEditor.GetSelection() is { IsEmpty: false } sel
+            && doc.TryGetOffsetAt(new TextPosition(sel.StartLineNumber, sel.StartColumn), out var startOffset)
+            && doc.TryGetOffsetAt(new TextPosition(sel.EndLineNumber, sel.EndColumn), out var endOffset)
+            && startOffset >= 0
+            && endOffset >= startOffset
+            && endOffset <= currentText.Length)
+        {
+            updated = string.Concat(currentText[..startOffset], textToInsert, currentText[endOffset..]);
+        }
+        else
+        {
+            var (_, _, offset) = ResolveCursorPositionAndOffset(currentText);
+            var clamped = Math.Clamp(offset, 0, currentText.Length);
+            updated = currentText.Insert(clamped, textToInsert);
+        }
+
+        State.ApplyEditorText(updated);
+        SyncCodeEditorTextFromState();
+    }
+
     private void HandleAcceptInlineAiEdit()
     {
         if (State.AcceptInlineAiEdit())
@@ -1185,6 +1420,36 @@ public sealed class AwFileTabView : Component
             return;
         }
 
+        if (State.HasGhostCompletion)
+        {
+            var isTab = e.PhysicalKey == PhysicalKey.Tab || string.Equals(e.Key, "Tab", StringComparison.OrdinalIgnoreCase);
+            if (isTab && e.Modifiers == KeyModifiers.None)
+            {
+                HandleAcceptGhostCompletion();
+                e.PreventDefault();
+                e.StopPropagation();
+                return;
+            }
+
+            var isEscape = e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase);
+            if (isEscape)
+            {
+                State.DismissGhostCompletion();
+                e.PreventDefault();
+                e.StopPropagation();
+                return;
+            }
+
+            var isBracketRight = e.PhysicalKey == PhysicalKey.BracketRight || string.Equals(e.Key, "]", StringComparison.Ordinal);
+            if (isBracketRight && (e.Modifiers & KeyModifiers.Alt) != KeyModifiers.None)
+            {
+                _ = State.CycleGhostCompletionAsync();
+                e.PreventDefault();
+                e.StopPropagation();
+                return;
+            }
+        }
+
         var isK = e.PhysicalKey == PhysicalKey.KeyK || string.Equals(e.Key, "k", StringComparison.OrdinalIgnoreCase);
         var hasCmdOrCtrl = (e.Modifiers & (KeyModifiers.Meta | KeyModifiers.Control)) != KeyModifiers.None;
         var hasAltOrShift = (e.Modifiers & (KeyModifiers.Alt | KeyModifiers.Shift)) != KeyModifiers.None;
@@ -1194,6 +1459,69 @@ public sealed class AwFileTabView : Component
             e.PreventDefault();
             e.StopPropagation();
         }
+    }
+
+    private (int Line, int Column, int Offset) ResolveCursorPositionAndOffset(string fallbackText)
+    {
+        if (_codeEditor is not null)
+        {
+            var pos = _codeEditor.GetPosition();
+            if (pos is { } activePos)
+            {
+                var line = Math.Max(1, activePos.LineNumber);
+                var col = Math.Max(1, activePos.Column);
+                if (_codeEditor.Document is { } doc && doc.TryGetOffsetAt(activePos, out var docOffset))
+                {
+                    return (line, col, docOffset);
+                }
+
+                return (line, col, ComputeOffsetFromLineColumn(fallbackText, line, col));
+            }
+        }
+
+        var stateLine = Math.Max(1, State.CursorLine);
+        var stateCol = Math.Max(1, State.CursorColumn);
+        return (stateLine, stateCol, ComputeOffsetFromLineColumn(fallbackText, stateLine, stateCol));
+    }
+
+    private static int ComputeOffsetFromLineColumn(string text, int line, int column)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return 0;
+        }
+
+        var targetLine = Math.Max(1, line);
+        var targetColumn = Math.Max(1, column);
+        var currentLine = 1;
+        var offset = 0;
+
+        while (currentLine < targetLine && offset < text.Length)
+        {
+            if (text[offset] == '\n')
+            {
+                currentLine++;
+            }
+
+            offset++;
+        }
+
+        var lineEnd = text.IndexOf('\n', offset);
+        if (lineEnd < 0)
+        {
+            lineEnd = text.Length;
+        }
+
+        return Math.Clamp(offset + (targetColumn - 1), 0, lineEnd);
+    }
+
+    private static string FormatGhostCompletionPreview(string ghostText)
+    {
+        const int maxChars = 240;
+        var normalized = ghostText.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        return normalized.Length <= maxChars
+            ? normalized
+            : string.Concat(normalized.AsSpan(0, maxChars), "…");
     }
 
     private string? TryGetSelectedEditorText()

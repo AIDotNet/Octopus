@@ -1,3 +1,4 @@
+using System.Collections.ObjectModel;
 using System.Security.Cryptography;
 using System.Text;
 using AwA.Arc;
@@ -5,6 +6,7 @@ using AwA.Arc.Editor.Lsp;
 using AwAUI.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.App.Localization;
+using Octopus.Core.Settings;
 
 namespace Octopus.App.Files;
 
@@ -26,6 +28,32 @@ public sealed record AwInlineAiResult(
     string? ProposedContent = null,
     string? ErrorMessage = null);
 
+/// <summary>Cursor context sent to <see cref="AwFileTabState.InlineCompletionHandler"/> for Tab ghost-text completion.</summary>
+public sealed record AwInlineCompletionRequest(
+    string FilePath,
+    string LanguageId,
+    string Prefix,
+    string Suffix,
+    int CursorLine,
+    int CursorColumn,
+    int CandidateIndex = 0,
+    IReadOnlyList<string>? PreviousCandidates = null);
+
+/// <summary>One message turn in <see cref="AwFileTabState.EditorChatTurns"/>.</summary>
+public sealed record AwEditorChatTurn(string Role, string Content, bool IsStreaming = false);
+
+/// <summary>Request payload sent to <see cref="AwFileTabState.EditorChatHandler"/> for current-file AI chat.</summary>
+public sealed record AwEditorChatRequest(
+    IReadOnlyList<AwEditorChatTurn> History,
+    string UserMessage,
+    string FilePath,
+    string LanguageId,
+    string DocumentText,
+    string SelectedText,
+    int CursorLine,
+    bool IncludeFileContext,
+    Action<string>? OnStreamChunk = null);
+
 /// <summary>
 /// Stateful view-model backing <see cref="AwFileTabView"/> across code, Markdown, image/SVG, and audio/video
 /// files, including local debounced file watching, atomic BOM/CRLF-preserving save, encoding conversion,
@@ -37,8 +65,12 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
 
     private const long MaxWatchReadBytes = 10L * 1024 * 1024;
     private const long SelfSaveSuppressionWindowMs = 750;
+    private const int MaxGhostCompletionCandidates = 3;
+    private const int GhostCompletionMaxPrefixChars = 4000;
+    private const int GhostCompletionMaxSuffixChars = 2000;
 
     private readonly Lock _watchGate = new();
+    private readonly List<string> _ghostCandidates = [];
     private IDisposable? _lspBinding;
     private FileSystemWatcher? _localWatcher;
     private Timer? _localWatchDebounceTimer;
@@ -60,6 +92,13 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
     private byte[]? _rawNonUtf8Bytes;
     private bool _convertedToUtf8PendingSave;
     private CancellationTokenSource? _inlineAiCts;
+    private CancellationTokenSource? _ghostCompletionCts;
+    private CancellationTokenSource? _editorChatCts;
+    private int _ghostCompletionRequestId;
+    private int _ghostCandidateIndex;
+    private int _ghostAnchorOffset;
+    private int _ghostAnchorLine = 1;
+    private int _ghostAnchorColumn = 1;
     private bool _disposed;
 
     public AwFileTabState(AwFileLocation location, AwFileKind? kind = null, string? languageId = null)
@@ -109,7 +148,7 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
     public partial string SavedText { get; private set; } = string.Empty;
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(HasUnsavedChanges), nameof(CanSave))]
+    [NotifyPropertyChangedFor(nameof(HasUnsavedChanges), nameof(CanSave), nameof(IsGhostCompletionAllowed))]
     public partial bool IsReadOnly { get; set; }
 
     [ObservableProperty]
@@ -183,6 +222,7 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
     public partial string GoToLineInput { get; set; } = string.Empty;
 
     [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsGhostCompletionAllowed))]
     public partial bool IsInlineAiOpen { get; set; }
 
     [ObservableProperty]
@@ -207,11 +247,52 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
     public partial string? InlineAiSelectionText { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsCodeEditorActive))]
+    [NotifyPropertyChangedFor(nameof(HasGhostCompletion), nameof(GhostCompletionHintText))]
+    public partial string? GhostCompletionText { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsGhostCompletionLoading { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsGhostCompletionAllowed))]
+    public partial bool AutoCompleteEnabled { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsGhostCompletionAllowed))]
+    public partial bool AutoCompleteAllowRemote { get; set; }
+
+    [ObservableProperty]
+    public partial int AutoCompleteDebounceMs { get; set; } = InlineAiSettings.DefaultAutoCompleteDebounceMs;
+
+    [ObservableProperty]
+    public partial bool IsEditorChatOpen { get; set; }
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSubmitEditorChat))]
+    public partial string EditorChatInput { get; set; } = string.Empty;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(CanSubmitEditorChat))]
+    public partial bool IsEditorChatStreaming { get; set; }
+
+    [ObservableProperty]
+    public partial bool EditorChatIncludeFileContext { get; set; } = true;
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(HasEditorChatError))]
+    public partial string? EditorChatError { get; set; }
+
+    [ObservableProperty]
+    public partial string? EditorChatSelectionText { get; set; }
+
+    public ObservableCollection<AwEditorChatTurn> EditorChatTurns { get; } = [];
+
+    [ObservableProperty]
+    [NotifyPropertyChangedFor(nameof(IsCodeEditorActive), nameof(IsGhostCompletionAllowed))]
     public partial bool ShowMarkdownSource { get; set; }
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsCodeEditorActive))]
+    [NotifyPropertyChangedFor(nameof(IsCodeEditorActive), nameof(IsGhostCompletionAllowed))]
     public partial bool ShowSvgSource { get; set; }
 
     [ObservableProperty]
@@ -282,6 +363,45 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
 
     public string FormattedFileSize => AwCodeFileText.FormatByteSize(FileSizeBytes);
 
+    public bool HasGhostCompletion => !string.IsNullOrEmpty(GhostCompletionText);
+
+    public bool IsGhostCompletionAllowed =>
+        IsCodeEditorActive
+        && !IsReadOnly
+        && !IsInlineAiOpen
+        && AutoCompleteEnabled
+        && (!IsRemoteFile || AutoCompleteAllowRemote);
+
+    public int GhostCompletionCandidateCount => _ghostCandidates.Count;
+
+    public int GhostCompletionCandidateIndex => _ghostCandidateIndex;
+
+    public int GhostCompletionAnchorLine => _ghostAnchorLine;
+
+    public int GhostCompletionAnchorColumn => _ghostAnchorColumn;
+
+    public string GhostCompletionHintText
+    {
+        get
+        {
+            if (!HasGhostCompletion)
+            {
+                return string.Empty;
+            }
+
+            var baseHint = AppLangResources.Get(AppLangResourceKind.InlineCompletionHintBadge);
+            return _ghostCandidates.Count > 1
+                ? $"{baseHint} · {_ghostCandidateIndex + 1}/{_ghostCandidates.Count}"
+                : baseHint;
+        }
+    }
+
+    public bool HasEditorChatTurns => EditorChatTurns.Count > 0;
+
+    public bool HasEditorChatError => !string.IsNullOrWhiteSpace(EditorChatError);
+
+    public bool CanSubmitEditorChat => !IsEditorChatStreaming && !string.IsNullOrWhiteSpace(EditorChatInput);
+
     /// <summary>Optional async writer used by <see cref="SaveAsync"/> (falls back to atomic local file write).</summary>
     public Func<string, CancellationToken, Task>? SaveHandler { get; set; }
 
@@ -290,6 +410,12 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
 
     /// <summary>Optional async inline AI handler invoked when submitting a Cmd+K Edit/Ask prompt.</summary>
     public Func<AwInlineAiRequest, CancellationToken, Task<AwInlineAiResult>>? InlineAiHandler { get; set; }
+
+    /// <summary>Optional async inline completion handler invoked for debounced Tab ghost-text suggestions.</summary>
+    public Func<AwInlineCompletionRequest, CancellationToken, Task<string?>>? InlineCompletionHandler { get; set; }
+
+    /// <summary>Optional async handler invoked when submitting a current-file AI chat turn.</summary>
+    public Func<AwEditorChatRequest, CancellationToken, Task<string>>? EditorChatHandler { get; set; }
 
     /// <summary>Optional UI-thread marshal action used by the local <see cref="FileSystemWatcher"/>.</summary>
     public Action<Action>? UiThreadDispatcher { get; set; }
@@ -329,6 +455,7 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
         PendingRemoteContent = null;
         RemoteConflictMessage = null;
         ClearPendingDiskConflict();
+        DismissGhostCompletion();
         SaveError = null;
         Notice = null;
 
@@ -350,6 +477,7 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
         PendingRemoteContent = null;
         RemoteConflictMessage = null;
         ClearPendingDiskConflict();
+        DismissGhostCompletion();
         SaveError = null;
         Notice = null;
 
@@ -427,6 +555,7 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
             return;
         }
 
+        DismissGhostCompletion();
         Text = content;
         SaveError = null;
     }
@@ -735,6 +864,7 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
             return;
         }
 
+        DismissGhostCompletion();
         InlineAiMode = NormalizeInlineAiMode(mode);
         InlineAiError = null;
         IsInlineAiOpen = true;
@@ -905,6 +1035,372 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// Schedules a debounced Tab ghost-text inline completion request at the given cursor position.
+    /// Cancels any previous pending completion request.
+    /// </summary>
+    public void ScheduleInlineCompletion(int cursorLine, int cursorColumn, int cursorOffset)
+    {
+        if (_disposed || !IsGhostCompletionAllowed || InlineCompletionHandler is null)
+        {
+            DismissGhostCompletion();
+            return;
+        }
+
+        var text = Text ?? string.Empty;
+        var clampedOffset = Math.Clamp(cursorOffset, 0, text.Length);
+        var prefix = ExtractCompletionPrefix(text, clampedOffset);
+        if (string.IsNullOrWhiteSpace(prefix))
+        {
+            DismissGhostCompletion();
+            return;
+        }
+
+        CancelGhostCompletionRequest();
+        ClearGhostCompletionVisual();
+
+        var requestId = Volatile.Read(ref _ghostCompletionRequestId);
+        var cts = new CancellationTokenSource();
+        var previous = Interlocked.Exchange(ref _ghostCompletionCts, cts);
+        previous?.Dispose();
+
+        var debounceMs = Math.Clamp(AutoCompleteDebounceMs, 0, InlineAiSettings.MaxAutoCompleteDebounceMs);
+        _ = RunDebouncedInlineCompletionAsync(requestId, cursorLine, cursorColumn, clampedOffset, debounceMs, cts);
+    }
+
+    /// <summary>
+    /// Triggers a Tab ghost-text inline completion request immediately against <see cref="InlineCompletionHandler"/>.
+    /// </summary>
+    public async Task<string?> TriggerInlineCompletionAsync(
+        int cursorLine,
+        int cursorColumn,
+        int cursorOffset,
+        int candidateIndex = 0,
+        IReadOnlyList<string>? previousCandidates = null,
+        CancellationToken ct = default)
+    {
+        if (_disposed || IsReadOnly || InlineCompletionHandler is not { } handler)
+        {
+            return null;
+        }
+
+        var text = Text ?? string.Empty;
+        var clampedOffset = Math.Clamp(cursorOffset, 0, text.Length);
+        var prefix = ExtractCompletionPrefix(text, clampedOffset);
+        if (string.IsNullOrWhiteSpace(prefix))
+        {
+            return null;
+        }
+
+        var suffix = ExtractCompletionSuffix(text, clampedOffset);
+        var safeLine = Math.Max(1, cursorLine);
+        var safeCol = Math.Max(1, cursorColumn);
+
+        CancelGhostCompletionRequest();
+        var requestId = Volatile.Read(ref _ghostCompletionRequestId);
+        var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var previous = Interlocked.Exchange(ref _ghostCompletionCts, linkedCts);
+        previous?.Dispose();
+
+        try
+        {
+            return await ExecuteInlineCompletionCoreAsync(
+                handler,
+                requestId,
+                safeLine,
+                safeCol,
+                clampedOffset,
+                prefix,
+                suffix,
+                candidateIndex,
+                previousCandidates,
+                linkedCts.Token);
+        }
+        finally
+        {
+            var active = Interlocked.CompareExchange(ref _ghostCompletionCts, null, linkedCts);
+            if (ReferenceEquals(active, linkedCts))
+            {
+                IsGhostCompletionLoading = false;
+            }
+
+            linkedCts.Dispose();
+        }
+    }
+
+    /// <summary>
+    /// Inserts the active <see cref="GhostCompletionText"/> at the completion anchor offset, advances cursor
+    /// coordinates, and clears the ghost suggestion.
+    /// </summary>
+    public bool AcceptGhostCompletion()
+    {
+        if (_disposed || IsReadOnly || !HasGhostCompletion)
+        {
+            return false;
+        }
+
+        var completion = GhostCompletionText!;
+        var anchorOffset = Math.Clamp(_ghostAnchorOffset, 0, Text.Length);
+        var anchorLine = _ghostAnchorLine;
+        var anchorCol = _ghostAnchorColumn;
+
+        DismissGhostCompletion();
+
+        var updated = Text.Insert(anchorOffset, completion);
+        ApplyEditorText(updated);
+
+        var (nextLine, nextCol) = AdvanceCursor(anchorLine, anchorCol, completion);
+        CursorLine = nextLine;
+        CursorColumn = nextCol;
+        return true;
+    }
+
+    /// <summary>
+    /// Cycles to the next ghost-text completion candidate, fetching an alternate candidate from
+    /// <see cref="InlineCompletionHandler"/> up to <c>3</c> candidates when needed.
+    /// </summary>
+    public async Task<string?> CycleGhostCompletionAsync(CancellationToken ct = default)
+    {
+        if (_disposed || !HasGhostCompletion)
+        {
+            return null;
+        }
+
+        if (_ghostCandidateIndex + 1 < _ghostCandidates.Count)
+        {
+            _ghostCandidateIndex++;
+            GhostCompletionText = _ghostCandidates[_ghostCandidateIndex];
+            OnPropertyChanged(nameof(GhostCompletionCandidateIndex));
+            OnPropertyChanged(nameof(GhostCompletionHintText));
+            return GhostCompletionText;
+        }
+
+        if (_ghostCandidates.Count < MaxGhostCompletionCandidates
+            && InlineCompletionHandler is not null
+            && !IsGhostCompletionLoading)
+        {
+            IReadOnlyList<string> existing = [.. _ghostCandidates];
+            var fetched = await TriggerInlineCompletionAsync(
+                _ghostAnchorLine,
+                _ghostAnchorColumn,
+                _ghostAnchorOffset,
+                candidateIndex: existing.Count,
+                previousCandidates: existing,
+                ct: ct);
+            if (!string.IsNullOrEmpty(fetched))
+            {
+                return fetched;
+            }
+        }
+
+        if (_ghostCandidates.Count > 1)
+        {
+            _ghostCandidateIndex = 0;
+            GhostCompletionText = _ghostCandidates[0];
+            OnPropertyChanged(nameof(GhostCompletionCandidateIndex));
+            OnPropertyChanged(nameof(GhostCompletionHintText));
+            return GhostCompletionText;
+        }
+
+        return GhostCompletionText;
+    }
+
+    /// <summary>Cancels any pending inline completion request and clears the visible ghost suggestion.</summary>
+    public void DismissGhostCompletion()
+    {
+        CancelGhostCompletionRequest();
+        ClearGhostCompletionVisual();
+    }
+
+    /// <summary>Toggles the current-file editor AI chat side panel.</summary>
+    public void ToggleEditorChat()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        IsEditorChatOpen = !IsEditorChatOpen;
+    }
+
+    /// <summary>
+    /// Submits <see cref="EditorChatInput"/> with conversation history and optional current-file context to
+    /// <see cref="EditorChatHandler"/>, streaming assistant deltas into <see cref="EditorChatTurns"/>.
+    /// </summary>
+    public async Task<bool> SubmitEditorChatAsync(CancellationToken ct = default)
+    {
+        if (_disposed || IsEditorChatStreaming)
+        {
+            return false;
+        }
+
+        var message = EditorChatInput.Trim();
+        if (message.Length == 0)
+        {
+            return false;
+        }
+
+        if (EditorChatHandler is not { } handler)
+        {
+            EditorChatError = AppLangResources.Get(AppLangResourceKind.InlineAiNoProviderHint);
+            return false;
+        }
+
+        var history = new List<AwEditorChatTurn>(EditorChatTurns.Count);
+        foreach (var turn in EditorChatTurns)
+        {
+            if (!string.IsNullOrWhiteSpace(turn.Content))
+            {
+                history.Add(turn with { IsStreaming = false });
+            }
+        }
+
+        CancelEditorChat();
+
+        EditorChatInput = string.Empty;
+        EditorChatError = null;
+        EditorChatTurns.Add(new AwEditorChatTurn("user", message, IsStreaming: false));
+        var assistantIndex = EditorChatTurns.Count;
+        EditorChatTurns.Add(new AwEditorChatTurn("assistant", string.Empty, IsStreaming: true));
+        OnPropertyChanged(nameof(HasEditorChatTurns));
+        OnPropertyChanged(nameof(EditorChatTurns));
+
+        var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        var previous = Interlocked.Exchange(ref _editorChatCts, linkedCts);
+        previous?.Dispose();
+        IsEditorChatStreaming = true;
+
+        var streamed = new StringBuilder(256);
+        var request = new AwEditorChatRequest(
+            History: history,
+            UserMessage: message,
+            FilePath: Location.DisplayPath,
+            LanguageId: LanguageId,
+            DocumentText: Text,
+            SelectedText: EditorChatSelectionText ?? string.Empty,
+            CursorLine: CursorLine,
+            IncludeFileContext: EditorChatIncludeFileContext,
+            OnStreamChunk: chunk =>
+            {
+                if (string.IsNullOrEmpty(chunk) || linkedCts.IsCancellationRequested || _disposed)
+                {
+                    return;
+                }
+
+                string snapshot;
+                lock (streamed)
+                {
+                    streamed.Append(chunk);
+                    snapshot = streamed.ToString();
+                }
+
+                PostToUi(() =>
+                {
+                    if (!_disposed && ReferenceEquals(_editorChatCts, linkedCts) && assistantIndex < EditorChatTurns.Count)
+                    {
+                        EditorChatTurns[assistantIndex] = new AwEditorChatTurn("assistant", snapshot, IsStreaming: true);
+                        OnPropertyChanged(nameof(EditorChatTurns));
+                    }
+                });
+            });
+
+        try
+        {
+            var finalReply = await handler(request, linkedCts.Token);
+            if (_disposed || linkedCts.IsCancellationRequested)
+            {
+                FinalizeAssistantTurn(assistantIndex, streamed, removeIfEmpty: true);
+                return false;
+            }
+
+            string resolvedText;
+            if (!string.IsNullOrEmpty(finalReply))
+            {
+                resolvedText = finalReply;
+            }
+            else
+            {
+                lock (streamed)
+                {
+                    resolvedText = streamed.ToString();
+                }
+            }
+
+            if (assistantIndex < EditorChatTurns.Count)
+            {
+                if (resolvedText.Length > 0)
+                {
+                    EditorChatTurns[assistantIndex] = new AwEditorChatTurn("assistant", resolvedText, IsStreaming: false);
+                }
+                else
+                {
+                    EditorChatTurns.RemoveAt(assistantIndex);
+                }
+            }
+
+            EditorChatError = null;
+            OnPropertyChanged(nameof(HasEditorChatTurns));
+            OnPropertyChanged(nameof(EditorChatTurns));
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            FinalizeAssistantTurn(assistantIndex, streamed, removeIfEmpty: true);
+            return false;
+        }
+        catch (Exception e)
+        {
+            // Pluggable chat handlers may fail with transport, auth, or budget errors; surface them in the chat panel.
+            EditorChatError = e.Message;
+            FinalizeAssistantTurn(assistantIndex, streamed, removeIfEmpty: true);
+            return false;
+        }
+        finally
+        {
+            var active = Interlocked.CompareExchange(ref _editorChatCts, null, linkedCts);
+            if (ReferenceEquals(active, linkedCts))
+            {
+                IsEditorChatStreaming = false;
+            }
+
+            ClearStreamingFlagsOnTurns();
+            linkedCts.Dispose();
+        }
+    }
+
+    /// <summary>Cancels any in-flight current-file AI chat response.</summary>
+    public void CancelEditorChat()
+    {
+        var cts = Interlocked.Exchange(ref _editorChatCts, null);
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                cts.Dispose();
+            }
+        }
+
+        IsEditorChatStreaming = false;
+        ClearStreamingFlagsOnTurns();
+    }
+
+    /// <summary>Cancels any streaming reply and clears all turns and errors from the editor AI chat panel.</summary>
+    public void ClearEditorChat()
+    {
+        CancelEditorChat();
+        EditorChatTurns.Clear();
+        EditorChatError = null;
+        OnPropertyChanged(nameof(HasEditorChatTurns));
+        OnPropertyChanged(nameof(EditorChatTurns));
+    }
+
     public void ZoomInMedia(double factor = 1.25)
     {
         IsImageFit = false;
@@ -1030,6 +1526,8 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
 
         _disposed = true;
         CancelInlineAi();
+        DismissGhostCompletion();
+        CancelEditorChat();
         StopLocalWatch();
         _lspBinding?.Dispose();
         _lspBinding = null;
@@ -1045,12 +1543,15 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
         PendingDiskContent = null;
         HasDiskChanged = false;
         GitLineChanges = [];
+        EditorChatTurns.Clear();
         MediaSource = null;
         (MediaController as IDisposable)?.Dispose();
         MediaController = null;
         SaveHandler = null;
         RemoteRefreshHandler = null;
         InlineAiHandler = null;
+        InlineCompletionHandler = null;
+        EditorChatHandler = null;
         UiThreadDispatcher = null;
         LanguageClient = null;
     }
@@ -1357,6 +1858,305 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
         }
 
         return new Uri("file:///untitled");
+    }
+
+    partial void OnAutoCompleteEnabledChanged(bool value)
+    {
+        if (!value || !IsGhostCompletionAllowed)
+        {
+            DismissGhostCompletion();
+        }
+    }
+
+    partial void OnAutoCompleteAllowRemoteChanged(bool value)
+    {
+        if (!IsGhostCompletionAllowed)
+        {
+            DismissGhostCompletion();
+        }
+    }
+
+    private async Task RunDebouncedInlineCompletionAsync(
+        int requestId,
+        int cursorLine,
+        int cursorColumn,
+        int cursorOffset,
+        int debounceMs,
+        CancellationTokenSource cts)
+    {
+        try
+        {
+            if (debounceMs > 0)
+            {
+                await Task.Delay(debounceMs, cts.Token);
+            }
+
+            if (_disposed
+                || cts.IsCancellationRequested
+                || requestId != Volatile.Read(ref _ghostCompletionRequestId)
+                || !IsGhostCompletionAllowed
+                || InlineCompletionHandler is not { } handler)
+            {
+                return;
+            }
+
+            var text = Text ?? string.Empty;
+            var clampedOffset = Math.Clamp(cursorOffset, 0, text.Length);
+            var prefix = ExtractCompletionPrefix(text, clampedOffset);
+            if (string.IsNullOrWhiteSpace(prefix))
+            {
+                return;
+            }
+
+            var suffix = ExtractCompletionSuffix(text, clampedOffset);
+            await ExecuteInlineCompletionCoreAsync(
+                handler,
+                requestId,
+                Math.Max(1, cursorLine),
+                Math.Max(1, cursorColumn),
+                clampedOffset,
+                prefix,
+                suffix,
+                candidateIndex: 0,
+                previousCandidates: null,
+                cts.Token);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception)
+        {
+            // Never crash typing flow due to background completion failures.
+        }
+        finally
+        {
+            var active = Interlocked.CompareExchange(ref _ghostCompletionCts, null, cts);
+            if (ReferenceEquals(active, cts))
+            {
+                PostToUi(() =>
+                {
+                    if (!_disposed && requestId == Volatile.Read(ref _ghostCompletionRequestId))
+                    {
+                        IsGhostCompletionLoading = false;
+                    }
+                });
+            }
+
+            cts.Dispose();
+        }
+    }
+
+    private async Task<string?> ExecuteInlineCompletionCoreAsync(
+        Func<AwInlineCompletionRequest, CancellationToken, Task<string?>> handler,
+        int requestId,
+        int cursorLine,
+        int cursorColumn,
+        int cursorOffset,
+        string prefix,
+        string suffix,
+        int candidateIndex,
+        IReadOnlyList<string>? previousCandidates,
+        CancellationToken ct)
+    {
+        IsGhostCompletionLoading = true;
+        var request = new AwInlineCompletionRequest(
+            FilePath: Location.DisplayPath,
+            LanguageId: LanguageId,
+            Prefix: prefix,
+            Suffix: suffix,
+            CursorLine: cursorLine,
+            CursorColumn: cursorColumn,
+            CandidateIndex: candidateIndex,
+            PreviousCandidates: previousCandidates);
+
+        try
+        {
+            var completion = await handler(request, ct);
+            if (_disposed
+                || ct.IsCancellationRequested
+                || requestId != Volatile.Read(ref _ghostCompletionRequestId))
+            {
+                return null;
+            }
+
+            if (string.IsNullOrEmpty(completion))
+            {
+                return null;
+            }
+
+            _ghostAnchorOffset = Math.Clamp(cursorOffset, 0, Text.Length);
+            _ghostAnchorLine = cursorLine;
+            _ghostAnchorColumn = cursorColumn;
+
+            if (candidateIndex <= 0 || previousCandidates is not { Count: > 0 })
+            {
+                _ghostCandidates.Clear();
+                _ghostCandidates.Add(completion);
+                _ghostCandidateIndex = 0;
+            }
+            else
+            {
+                _ghostCandidates.Clear();
+                _ghostCandidates.AddRange(previousCandidates);
+                var existingIdx = _ghostCandidates.FindIndex(c => string.Equals(c, completion, StringComparison.Ordinal));
+                if (existingIdx >= 0)
+                {
+                    _ghostCandidateIndex = existingIdx;
+                }
+                else
+                {
+                    _ghostCandidates.Add(completion);
+                    _ghostCandidateIndex = _ghostCandidates.Count - 1;
+                }
+            }
+
+            var applied = _ghostCandidates[_ghostCandidateIndex];
+            GhostCompletionText = applied;
+            OnPropertyChanged(nameof(GhostCompletionCandidateCount));
+            OnPropertyChanged(nameof(GhostCompletionCandidateIndex));
+            OnPropertyChanged(nameof(GhostCompletionHintText));
+            return applied;
+        }
+        catch (OperationCanceledException)
+        {
+            return null;
+        }
+        catch (Exception)
+        {
+            // Background completion failures fail silently without disrupting editing.
+            return null;
+        }
+    }
+
+    private void CancelGhostCompletionRequest()
+    {
+        Interlocked.Increment(ref _ghostCompletionRequestId);
+        var cts = Interlocked.Exchange(ref _ghostCompletionCts, null);
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            finally
+            {
+                cts.Dispose();
+            }
+        }
+
+        IsGhostCompletionLoading = false;
+    }
+
+    private void ClearGhostCompletionVisual()
+    {
+        var hadAny = _ghostCandidates.Count > 0 || GhostCompletionText is not null;
+        _ghostCandidates.Clear();
+        _ghostCandidateIndex = 0;
+        GhostCompletionText = null;
+        if (hadAny)
+        {
+            OnPropertyChanged(nameof(GhostCompletionCandidateCount));
+            OnPropertyChanged(nameof(GhostCompletionCandidateIndex));
+            OnPropertyChanged(nameof(GhostCompletionHintText));
+        }
+    }
+
+    private void FinalizeAssistantTurn(int assistantIndex, StringBuilder streamed, bool removeIfEmpty)
+    {
+        if (assistantIndex < 0 || assistantIndex >= EditorChatTurns.Count)
+        {
+            return;
+        }
+
+        string partial;
+        lock (streamed)
+        {
+            partial = streamed.ToString();
+        }
+
+        var existing = EditorChatTurns[assistantIndex].Content;
+        var resolved = !string.IsNullOrEmpty(existing) ? existing : partial;
+        if (removeIfEmpty && string.IsNullOrEmpty(resolved))
+        {
+            EditorChatTurns.RemoveAt(assistantIndex);
+        }
+        else
+        {
+            EditorChatTurns[assistantIndex] = new AwEditorChatTurn("assistant", resolved, IsStreaming: false);
+        }
+
+        OnPropertyChanged(nameof(HasEditorChatTurns));
+        OnPropertyChanged(nameof(EditorChatTurns));
+    }
+
+    private void ClearStreamingFlagsOnTurns()
+    {
+        var changed = false;
+        for (var i = 0; i < EditorChatTurns.Count; i++)
+        {
+            if (EditorChatTurns[i].IsStreaming)
+            {
+                EditorChatTurns[i] = EditorChatTurns[i] with { IsStreaming = false };
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            OnPropertyChanged(nameof(EditorChatTurns));
+        }
+    }
+
+    private static string ExtractCompletionPrefix(string text, int offset)
+    {
+        if (offset <= 0 || text.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var start = Math.Max(0, offset - GhostCompletionMaxPrefixChars);
+        return text[start..offset];
+    }
+
+    private static string ExtractCompletionSuffix(string text, int offset)
+    {
+        if (offset >= text.Length || text.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var length = Math.Min(GhostCompletionMaxSuffixChars, text.Length - offset);
+        return text.Substring(offset, length);
+    }
+
+    private static (int Line, int Column) AdvanceCursor(int startLine, int startColumn, string inserted)
+    {
+        if (string.IsNullOrEmpty(inserted))
+        {
+            return (startLine, startColumn);
+        }
+
+        var normalized = inserted.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        var lastNewLine = normalized.LastIndexOf('\n');
+        if (lastNewLine < 0)
+        {
+            return (startLine, startColumn + normalized.Length);
+        }
+
+        var lineDelta = 0;
+        for (var i = 0; i < normalized.Length; i++)
+        {
+            if (normalized[i] == '\n')
+            {
+                lineDelta++;
+            }
+        }
+
+        var trailingCols = normalized.Length - lastNewLine - 1;
+        return (startLine + lineDelta, 1 + trailingCols);
     }
 
     private static string NormalizeInlineAiMode(string? mode) =>

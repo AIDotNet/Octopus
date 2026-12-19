@@ -42,6 +42,10 @@ public sealed class AwFileHeaderBar : Component
 
     public bool IsInlineAiOpen { get; set; }
 
+    public bool ShowEditorChatButton { get; set; }
+
+    public bool IsEditorChatOpen { get; set; }
+
     public bool ShowSendToAgentButton { get; set; }
 
     public bool ShowFindButton { get; set; }
@@ -77,6 +81,8 @@ public sealed class AwFileHeaderBar : Component
     public Action? OnSave { get; set; }
 
     public Action? OnToggleInlineAi { get; set; }
+
+    public Action? OnToggleEditorChat { get; set; }
 
     public Action? OnSendToAgent { get; set; }
 
@@ -223,6 +229,31 @@ public sealed class AwFileHeaderBar : Component
                 {
                     new Icon { Document = ArcIcons.Sparkles, Size = "13px" },
                     new Span { Style = "margin-left: 4px; font-size: var(--arc-type-xs);", Children = { new Text("⌘K") } },
+                },
+            });
+        }
+
+        if (ShowEditorChatButton && OnToggleEditorChat is not null)
+        {
+            rightItems.Add(new ArcButton
+            {
+                Variant = IsEditorChatOpen ? ButtonVariant.Secondary : ButtonVariant.Ghost,
+                Size = ControlSize.Small,
+                OnClick = _ => OnToggleEditorChat?.Invoke(),
+                Rest = new AttributeDictionary
+                {
+                    ["data-slot"] = "file-editor-chat-btn",
+                    ["aria-label"] = AppLangResources.Get(AppLangResourceKind.EditorChatTooltip),
+                    ["title"] = AppLangResources.Get(AppLangResourceKind.EditorChatTooltip),
+                },
+                Children = new NodeList
+                {
+                    new Icon { Document = ArcIcons.MessageSquare, Size = "13px" },
+                    new Span
+                    {
+                        Style = "margin-left: 4px; font-size: var(--arc-type-xs);",
+                        Children = { new Text(AppLangResources.Get(AppLangResourceKind.EditorChatTitle)) },
+                    },
                 },
             });
         }
@@ -587,6 +618,8 @@ public sealed class AwFileHeaderBar : Component
         ShowHtmlPreviewButton = o.ShowHtmlPreviewButton;
         ShowInlineAiButton = o.ShowInlineAiButton;
         IsInlineAiOpen = o.IsInlineAiOpen;
+        ShowEditorChatButton = o.ShowEditorChatButton;
+        IsEditorChatOpen = o.IsEditorChatOpen;
         ShowSendToAgentButton = o.ShowSendToAgentButton;
         ShowFindButton = o.ShowFindButton;
         ShowReplaceButton = o.ShowReplaceButton;
@@ -605,6 +638,7 @@ public sealed class AwFileHeaderBar : Component
         OnRefreshRemote = o.OnRefreshRemote;
         OnSave = o.OnSave;
         OnToggleInlineAi = o.OnToggleInlineAi;
+        OnToggleEditorChat = o.OnToggleEditorChat;
         OnSendToAgent = o.OnSendToAgent;
         OnFind = o.OnFind;
         OnReplace = o.OnReplace;

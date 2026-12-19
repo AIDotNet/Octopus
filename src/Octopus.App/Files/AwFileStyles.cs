@@ -270,6 +270,177 @@ public static class AwFileStyles
         .octo-inline-ai-diff-line.muted {
             color: var(--arc-text-muted);
         }
+
+        .octo-ghost-completion-bar {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            padding: 5px 12px;
+            background-color: var(--arc-surface-muted);
+            border-bottom: 1px solid var(--arc-border-subtle);
+            flex-shrink: 0;
+            box-sizing: border-box;
+        }
+
+        .octo-ghost-completion-main {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 8px;
+            flex: 1;
+            min-width: 0;
+        }
+
+        .octo-ghost-completion-preview {
+            flex: 1;
+            min-width: 0;
+            padding: 3px 8px;
+            border-radius: 4px;
+            background-color: var(--arc-background);
+            border: 1px solid var(--arc-border-subtle);
+            font-family: var(--arc-font-mono);
+            font-size: 11.5px;
+            line-height: 1.35;
+            color: var(--arc-text-secondary);
+            white-space: pre-wrap;
+            word-break: break-word;
+            max-height: 54px;
+            overflow-y: auto;
+        }
+
+        .octo-ghost-completion-actions {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 4px;
+            flex-shrink: 0;
+        }
+
+        .octo-file-editor-split {
+            display: flex;
+            flex-direction: row;
+            flex: 1;
+            min-width: 0;
+            min-height: 0;
+            width: 100%;
+            height: 100%;
+        }
+
+        .octo-editor-chat-panel {
+            display: flex;
+            flex-direction: column;
+            width: 360px;
+            min-width: 280px;
+            max-width: 48%;
+            height: 100%;
+            min-height: 0;
+            flex-shrink: 0;
+            background-color: var(--arc-surface);
+            border-left: 1px solid var(--arc-border-subtle);
+            box-sizing: border-box;
+        }
+
+        .octo-editor-chat-header {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            padding: 8px 10px;
+            background-color: var(--arc-surface-muted);
+            border-bottom: 1px solid var(--arc-border-subtle);
+            flex-shrink: 0;
+        }
+
+        .octo-editor-chat-context {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 6px 10px;
+            border-bottom: 1px solid var(--arc-border-subtle);
+            flex-shrink: 0;
+        }
+
+        .octo-editor-chat-body {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-height: 0;
+            overflow: hidden;
+        }
+
+        .octo-editor-chat-empty {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding: 20px 14px;
+        }
+
+        .octo-editor-chat-messages {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            padding: 10px;
+            width: 100%;
+            box-sizing: border-box;
+        }
+
+        .octo-editor-chat-bubble-user {
+            align-self: flex-end;
+            max-width: 90%;
+            padding: 7px 10px;
+            border-radius: 8px;
+            background-color: var(--arc-accent-subtle, var(--arc-surface-muted));
+            border: 1px solid var(--arc-border-subtle);
+            color: var(--arc-foreground);
+            font-size: var(--arc-type-sm, 12.5px);
+            line-height: 1.45;
+            white-space: pre-wrap;
+            word-break: break-word;
+        }
+
+        .octo-editor-chat-bubble-assistant {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            padding: 8px 10px;
+            border-radius: 8px;
+            background-color: var(--arc-surface-muted);
+            border: 1px solid var(--arc-border-subtle);
+            color: var(--arc-foreground);
+            font-size: var(--arc-type-sm, 12.5px);
+            line-height: 1.45;
+        }
+
+        .octo-editor-chat-turn-actions {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 6px;
+            flex-wrap: wrap;
+        }
+
+        .octo-editor-chat-footer {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            padding: 8px 10px;
+            background-color: var(--arc-surface-muted);
+            border-top: 1px solid var(--arc-border-subtle);
+            flex-shrink: 0;
+        }
+
+        .octo-editor-chat-footer-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+        }
         """;
 
     public static void EnsureRegistered()
