@@ -27,6 +27,9 @@ public interface INavigator
     void ShowCustomServer(string? initialLink = null);
     void ShowSignIn();
     void ShowSettings();
+    void ShowNotifications();
+    void ShowTeams();
+    void ShowDiagnostics();
     void ShowVoiceSettings();
     void ShowUpdates();
     void ShowWallet();

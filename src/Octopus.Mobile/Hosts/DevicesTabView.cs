@@ -46,6 +46,32 @@ public sealed class DevicesTabView : Component
             children.Add(BuildCloudMachineCard(workspace, Navigator, testId: "devices-cloud-card"));
         }
 
+        if (MobileHost.Account.IsSignedIn)
+        {
+            var activeTeam = workspace.Teams.FirstOrDefault(t => string.Equals(t.Id, workspace.ActiveTeamId, StringComparison.Ordinal));
+            var teamsRow = new ListGroup
+            {
+                Header = "Teams",
+                Inset = true,
+                Children =
+                [
+                    new ListItem
+                    {
+                        Title = activeTeam?.Name ?? "Team Spaces",
+                        Description = activeTeam is not null
+                            ? $"{activeTeam.Role} · {activeTeam.MachineCount} machines"
+                            : "Switch team spaces & open team machines",
+                        Icon = ArcIcons.Users,
+                        ShowChevron = true,
+                        OnClick = _ => Navigator?.ShowTeams(),
+                    },
+                ],
+            };
+            var teamsWrap = new Div { Style = "width:100%;", Children = [teamsRow] };
+            teamsWrap.Attributes["data-testid"] = "devices-teams-entry";
+            children.Add(teamsWrap);
+        }
+
         var online = workspace.Hosts.Where(static h => h.IsPaired && h.IsOnline).ToList();
         var offline = workspace.Hosts.Where(static h => h.IsPaired && !h.IsOnline).ToList();
         var unpaired = workspace.Hosts.Where(static h => !h.IsPaired).ToList();

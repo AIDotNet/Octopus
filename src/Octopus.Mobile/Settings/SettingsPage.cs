@@ -294,8 +294,28 @@ public sealed class SettingsPage : Component
         });
 
         // 4. Notifications (master, tier, categories, Quiet Hours)
+        var inboxRow = new Div
+        {
+            Style = "width:100%;",
+            Children =
+            [
+                new ListItem
+                {
+                    Title = MobileLangResources.Get(MobileLangResourceKind.BotControlInboxHeader),
+                    Description = MobileHost.Notifications.UnreadCount > 0
+                        ? $"{MobileHost.Notifications.UnreadCount} unread"
+                        : MobileLangResources.Get(MobileLangResourceKind.SettingsBackgroundNotificationsHint),
+                    Icon = ArcIcons.Bell,
+                    ShowChevron = true,
+                    OnClick = _ => Navigator?.ShowNotifications(),
+                },
+            ],
+        };
+        inboxRow.Attributes["data-testid"] = "settings-notifications-inbox-row";
+
         var notifRows = new List<Node>
         {
+            inboxRow,
             new ListCell
             {
                 Title = MobileLangResources.Get(MobileLangResourceKind.SettingsBackgroundNotifications),
@@ -450,6 +470,7 @@ public sealed class SettingsPage : Component
                     Subtitle = MobileLangResources.Get(MobileLangResourceKind.SettingsCacheClearHint),
                     Trailing = clearCacheWrap,
                 },
+                BuildDiagnosticsRow(),
             ],
         });
 
@@ -522,5 +543,26 @@ public sealed class SettingsPage : Component
             },
             Children = [new Div { Class = "mob-body", Children = [.. children] }],
         };
+    }
+
+    private Node BuildDiagnosticsRow()
+    {
+        var wrap = new Div
+        {
+            Style = "width:100%;",
+            Children =
+            [
+                new ListItem
+                {
+                    Title = MobileLangResources.Get(MobileLangResourceKind.DiagnosticsTitle),
+                    Description = MobileLangResources.Get(MobileLangResourceKind.DiagnosticsEntrySubtitle),
+                    Icon = ArcIcons.FileCode,
+                    ShowChevron = true,
+                    OnClick = _ => Navigator?.ShowDiagnostics(),
+                },
+            ],
+        };
+        wrap.Attributes["data-testid"] = "settings-diagnostics-row";
+        return wrap;
     }
 }

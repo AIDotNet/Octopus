@@ -285,6 +285,7 @@ public sealed class MainTabsPage : Component
         ReloadOutbox();
         Workspace?.Changed += OnChanged;
         Account?.Changed += OnChanged;
+        MobileHost.Notifications.Changed += OnChanged;
         SafeArea?.SafeAreaChanged += OnSafeAreaChanged;
         MobileLangResources.LanguageChanged += OnLanguageChanged;
 
@@ -297,6 +298,7 @@ public sealed class MainTabsPage : Component
         _overlayBackSubscription = null;
         Workspace?.Changed -= OnChanged;
         Account?.Changed -= OnChanged;
+        MobileHost.Notifications.Changed -= OnChanged;
         SafeArea?.SafeAreaChanged -= OnSafeAreaChanged;
         MobileLangResources.LanguageChanged -= OnLanguageChanged;
     }
@@ -360,6 +362,17 @@ public sealed class MainTabsPage : Component
         }
         if (_activeTabId == TabActivityId)
         {
+            var notifBtn = new IconButton
+            {
+                Icon = ArcIcons.Bell,
+                Variant = MobileHost.Notifications.UnreadCount > 0 ? IconButtonVariant.Filled : IconButtonVariant.Tinted,
+                AriaLabel = MobileLangResources.Get(MobileLangResourceKind.SettingsSectionNotifications),
+                OnClick = _ => Navigator?.ShowNotifications(),
+            };
+            var notifWrap = new Div { Children = [notifBtn] };
+            notifWrap.Attributes["data-testid"] = "main-tabs-notifications-btn";
+            headerActions.Add(notifWrap);
+
             headerActions.Add(new IconButton
             {
                 Icon = ArcIcons.Mic,

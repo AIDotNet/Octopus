@@ -4,12 +4,15 @@ using AwAUI.UI;
 using Octopus.Mobile.Account;
 using Octopus.Mobile.Bots;
 using Octopus.Mobile.Conversations;
+using Octopus.Mobile.Diagnostics;
 using Octopus.Mobile.Files;
 using Octopus.Mobile.Hosts;
+using Octopus.Mobile.Notifications;
 using Octopus.Mobile.Platform;
 using Octopus.Mobile.Projects;
 using Octopus.Mobile.Sessions;
 using Octopus.Mobile.Settings;
+using Octopus.Mobile.Teams;
 using Octopus.Mobile.Terminals;
 using Octopus.Mobile.Updates;
 using Octopus.Mobile.Voice;
@@ -174,6 +177,15 @@ public sealed class MobileAwShell : Component, INavigator
                 break;
             case "session":
                 HandleSessionDeepLink(uri, query);
+                break;
+            case "notifications":
+                ShowNotifications();
+                break;
+            case "teams":
+                ShowTeams();
+                break;
+            case "diagnostics":
+                ShowDiagnostics();
                 break;
         }
     }
@@ -344,6 +356,15 @@ public sealed class MobileAwShell : Component, INavigator
 
     public void ShowSettings() =>
         PushPage(new SettingsPage { Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
+
+    public void ShowNotifications() =>
+        PushPage(new NotificationsPage { Router = MobileHost.Notifications, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
+
+    public void ShowTeams() =>
+        PushPage(new TeamsPage { Workspace = _workspace, Account = _account, Navigator = this, SafeArea = _bridge.SafeArea });
+
+    public void ShowDiagnostics() =>
+        PushPage(new DiagnosticsPage { Diagnostics = MobileHost.Diagnostics, Workspace = _workspace, Account = _account, Navigator = this, SafeArea = _bridge.SafeArea });
 
     public void ShowVoiceSettings() =>
         PushPage(new VoiceSettingsPage { Voice = _voice, Navigator = this, SafeArea = _bridge.SafeArea });

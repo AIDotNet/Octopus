@@ -1,4 +1,5 @@
 using System.Collections.ObjectModel;
+using Octopus.Mobile.Teams;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Relay;
 using Octopus.Terminal;
@@ -157,4 +158,18 @@ public interface IRemoteWorkspace
     bool? GetLanPreference(string hostId) => null;
     Task SetLanPreferenceAsync(string hostId, bool enabled, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
+
+    // Octopus Team spaces & shared machines
+    string? ActiveTeamId => null;
+    IReadOnlyList<MobileTeamSpace> Teams => [];
+    Task<IReadOnlyList<MobileTeamSpace>> ListTeamsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<MobileTeamSpace>>([]);
+    Task<IReadOnlyList<MobileTeamMachine>> ListTeamMachinesAsync(string teamId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<MobileTeamMachine>>([]);
+    Task<IReadOnlyList<MobileTeamSession>> ListTeamSessionsAsync(string teamId, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<MobileTeamSession>>([]);
+    Task SetActiveTeamAsync(string? teamId, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+    Task<RemoteHost?> OpenTeamMachineAsync(MobileTeamMachine machine, CancellationToken cancellationToken = default) =>
+        Task.FromResult<RemoteHost?>(null);
 }

@@ -4,6 +4,7 @@ using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Channels;
 using Octopus.Core.Terminals;
+using Octopus.Mobile.Teams;
 using Octopus.Mobile.Workspace;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Relay;
@@ -256,6 +257,10 @@ public sealed class DemoWorkspace : IRemoteWorkspace
     private readonly Dictionary<string, List<RemoteTunnel>> _tunnels = new(StringComparer.Ordinal);
     private readonly Dictionary<string, RemoteHostSettings> _hostSettings = new(StringComparer.Ordinal);
     private readonly Dictionary<string, bool> _lanPreferences = new(StringComparer.Ordinal);
+    private readonly List<MobileTeamSpace> _teams = [];
+    private readonly Dictionary<string, List<MobileTeamMachine>> _teamMachines = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<MobileTeamSession>> _teamSessions = new(StringComparer.Ordinal);
+    private string? _activeTeamId;
     private MobileCloudMachine? _cloudMachine;
     private int _nextId = 100;
 
@@ -1056,6 +1061,75 @@ public sealed class DemoWorkspace : IRemoteWorkspace
         return Task.CompletedTask;
     }
 
+    public string? ActiveTeamId => _activeTeamId;
+
+    public IReadOnlyList<MobileTeamSpace> Teams => _teams;
+
+    public Task<IReadOnlyList<MobileTeamSpace>> ListTeamsAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<MobileTeamSpace>>(_teams.ToArray());
+
+    public Task<IReadOnlyList<MobileTeamMachine>> ListTeamMachinesAsync(string teamId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(teamId) || !_teamMachines.TryGetValue(teamId.Trim(), out var list))
+        {
+            return Task.FromResult<IReadOnlyList<MobileTeamMachine>>([]);
+        }
+        return Task.FromResult<IReadOnlyList<MobileTeamMachine>>(list.ToArray());
+    }
+
+    public Task<IReadOnlyList<MobileTeamSession>> ListTeamSessionsAsync(string teamId, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrWhiteSpace(teamId) || !_teamSessions.TryGetValue(teamId.Trim(), out var list))
+        {
+            return Task.FromResult<IReadOnlyList<MobileTeamSession>>([]);
+        }
+        return Task.FromResult<IReadOnlyList<MobileTeamSession>>(list.ToArray());
+    }
+
+    public Task SetActiveTeamAsync(string? teamId, CancellationToken cancellationToken = default)
+    {
+        _activeTeamId = string.IsNullOrWhiteSpace(teamId) ? null : teamId.Trim();
+        Changed?.Invoke();
+        return Task.CompletedTask;
+    }
+
+    public Task<RemoteHost?> OpenTeamMachineAsync(MobileTeamMachine machine, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(machine);
+        var key = !string.IsNullOrWhiteSpace(machine.DeviceId) ? machine.DeviceId : machine.Id;
+        var existing = Hosts.FirstOrDefault(h =>
+            string.Equals(h.Id, key, StringComparison.Ordinal)
+            || string.Equals(h.CloudMachineId, machine.Id, StringComparison.Ordinal));
+        if (existing is not null)
+        {
+            return Task.FromResult<RemoteHost?>(existing);
+        }
+
+        var host = new RemoteHost(key, machine.Name, machine.IsOnline ? HostLink.Relay : HostLink.Offline, isPaired: true)
+        {
+            Platform = machine.RegionOrOs ?? (machine.Kind == MobileTeamMachineKind.Cloud ? "Linux (Cloud)" : "Linux"),
+            IsCloud = machine.Kind == MobileTeamMachineKind.Cloud,
+            CloudMachineId = machine.Kind == MobileTeamMachineKind.Cloud ? machine.Id : null,
+            CloudState = machine.State,
+            Agents = [Claude, Codex],
+        };
+        var proj = AddProject(host, "team-workspace", "/workspace", "#5B5BD6");
+        _ = AddSession(
+            proj,
+            $"{machine.Name} Session",
+            SessionKind.Agent,
+            "claude",
+            "Claude Sonnet 4.6 · High",
+            SessionActivity.Idle,
+            "Team workspace ready",
+            isGui: true,
+            DateTimeOffset.UtcNow.AddMinutes(-10),
+            DateTimeOffset.UtcNow.AddMinutes(-2));
+        Hosts.Add(host);
+        Changed?.Invoke();
+        return Task.FromResult<RemoteHost?>(host);
+    }
+
     private RemoteTunnel UpdateTunnelState(string hostId, string tunnelId, string state, bool isActive, string detail)
     {
         if (_tunnels.TryGetValue(hostId, out var list))
@@ -1139,6 +1213,84 @@ public sealed class DemoWorkspace : IRemoteWorkspace
                 DiskPeakBytes: 3_100_000_000,
                 DiskLimitBytes: 20_000_000_000,
                 LastError: null);
+
+            var now = DateTimeOffset.UtcNow;
+            _teams.Add(new MobileTeamSpace("team-eng", "Octopus Core", "octopus-core", "Admin", "Team", MemberCount: 6, MachineCount: 2, now.AddDays(-90)));
+            _teams.Add(new MobileTeamSpace("team-mobile", "Mobile Guild", "mobile-guild", "Member", "Pro", MemberCount: 4, MachineCount: 1, now.AddDays(-30)));
+
+            _teamMachines["team-eng"] =
+            [
+                new MobileTeamMachine(
+                    Id: "tcm-build-01",
+                    TeamId: "team-eng",
+                    Name: "Core Build Box",
+                    Kind: MobileTeamMachineKind.Cloud,
+                    DeviceId: station.Id,
+                    State: "running",
+                    IsOnline: true,
+                    AccessLevel: "operator",
+                    RegionOrOs: "hk-01",
+                    Tags: ["cloud", "ci", "hk-01"],
+                    LastSeenAt: now.AddMinutes(-1)),
+                new MobileTeamMachine(
+                    Id: "tsh-gpu-01",
+                    TeamId: "team-eng",
+                    Name: "GPU Training Node",
+                    Kind: MobileTeamMachineKind.SelfHosted,
+                    DeviceId: "team-gpu-01",
+                    State: "offline",
+                    IsOnline: false,
+                    AccessLevel: "viewer",
+                    RegionOrOs: "Linux x64",
+                    Tags: ["gpu", "a100", "prod"],
+                    LastSeenAt: now.AddHours(-4)),
+            ];
+            _teamMachines["team-mobile"] =
+            [
+                new MobileTeamMachine(
+                    Id: "tsh-mac-01",
+                    TeamId: "team-mobile",
+                    Name: "iOS Build Mini",
+                    Kind: MobileTeamMachineKind.SelfHosted,
+                    DeviceId: mac.Id,
+                    State: "online",
+                    IsOnline: true,
+                    AccessLevel: "operator",
+                    RegionOrOs: "macOS arm64",
+                    Tags: ["macos", "ios", "xcode"],
+                    LastSeenAt: now.AddMinutes(-2)),
+            ];
+
+            _teamSessions["team-eng"] =
+            [
+                new MobileTeamSession(
+                    Id: "tsess-1",
+                    TeamId: "team-eng",
+                    HostId: "tcm-build-01",
+                    HostDeviceId: station.Id,
+                    SessionId: "sess-team-release",
+                    Title: "Release v2.0 Pipeline",
+                    ProjectName: "Octopus",
+                    AgentId: "claude",
+                    Status: "active",
+                    PendingApprovalCount: 1,
+                    LastActivityAt: now.AddMinutes(-3)),
+            ];
+            _teamSessions["team-mobile"] =
+            [
+                new MobileTeamSession(
+                    Id: "tsess-2",
+                    TeamId: "team-mobile",
+                    HostId: "tsh-mac-01",
+                    HostDeviceId: mac.Id,
+                    SessionId: "sess-team-parity",
+                    Title: "AwAUI Parity Audit",
+                    ProjectName: "Octopus",
+                    AgentId: "codex",
+                    Status: "active",
+                    PendingApprovalCount: 0,
+                    LastActivityAt: now.AddMinutes(-8)),
+            ];
         }
     }
 

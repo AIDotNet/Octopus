@@ -236,6 +236,7 @@ public sealed class MobileSingleViewHandle : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        Lifetime.Host?.Dispose();
         _attachment.Dispose();
         Window.Close();
     }

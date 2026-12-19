@@ -9,6 +9,8 @@ using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Demo;
+using Octopus.Mobile.Diagnostics;
+using Octopus.Mobile.Notifications;
 using Octopus.Mobile.Platform;
 using Octopus.Mobile.Remote;
 using Octopus.Mobile.Shell;
@@ -71,6 +73,12 @@ public static class MobileHost
     public static string? OfficialRelayServer { get; set; }
     public static MobileUpdater Updater { get; set; } = MobileUpdater.Unsupported;
     public static MobileVoiceService Voice { get; set; } = new();
+    public static MobileNotificationRouter Notifications { get; set; } = new();
+    public static MobileDiagnosticsService Diagnostics { get; set; } = new();
+    public static Action<MobileNotificationItem>? OnNotificationDispatched { get; set; }
+    public static Action<MobileLiveActivitySnapshot>? OnLiveActivitySync { get; set; }
+    public static Func<string, CancellationToken, Task<string>>? NativeVoiceRecognizer { get; set; }
+    public static Func<CancellationToken, Task<byte[]>>? CaptureAudioAsync { get; set; }
     public static Action<Uri> OpenBrowser { get; set; } = static _ => { };
     public static Func<Task<string?>>? ScanQrCode { get; set; }
     public static bool SupportsAppleSignIn { get; set; } = OperatingSystem.IsIOS();
@@ -234,6 +242,12 @@ public static class MobileHost
         OfficialRelayServer = null;
         Updater = MobileUpdater.Unsupported;
         Voice = new MobileVoiceService();
+        Notifications = new MobileNotificationRouter();
+        Diagnostics = new MobileDiagnosticsService();
+        OnNotificationDispatched = null;
+        OnLiveActivitySync = null;
+        NativeVoiceRecognizer = null;
+        CaptureAudioAsync = null;
         OpenBrowser = static _ => { };
         ScanQrCode = null;
     }
@@ -295,6 +309,9 @@ public sealed class MobileAwApplication : Application
 
     public override void Initialize()
     {
+        // Claim the application theme before window creation so AwAUI 0.3's default Fluent theme is not injected.
+        AppTheme.Use("Arc");
+
         ArcMobileControls.Register();
         ArcBundleControls.Register();
         ArcTerminalControls.Register();

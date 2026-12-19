@@ -28,6 +28,7 @@ public sealed class AccountTabView : Component
     {
         Account?.Changed += OnChanged;
         Workspace?.Changed += OnChanged;
+        MobileHost.Notifications.Changed += OnChanged;
         MobileLangResources.LanguageChanged += OnLanguageChanged;
     }
 
@@ -35,6 +36,7 @@ public sealed class AccountTabView : Component
     {
         Account?.Changed -= OnChanged;
         Workspace?.Changed -= OnChanged;
+        MobileHost.Notifications.Changed -= OnChanged;
         MobileLangResources.LanguageChanged -= OnLanguageChanged;
     }
 
@@ -98,55 +100,103 @@ public sealed class AccountTabView : Component
         var updateBadge = updater.State == MobileUpdateState.Available
             ? new Span { Class = "mob-pill mob-pill-accent", Children = [new Text(updater.AvailableVersion ?? "NEW")] }
             : null;
+        var unreadNotifs = MobileHost.Notifications.UnreadCount;
+        var notifBadge = unreadNotifs > 0
+            ? new Span { Class = "mob-pill mob-pill-accent", Children = [new Text(unreadNotifs.ToString())] }
+            : null;
+        var activeTeamName = workspace.Teams.FirstOrDefault(t => string.Equals(t.Id, workspace.ActiveTeamId, StringComparison.Ordinal))?.Name;
+
+        var serviceRows = new List<Node>
+        {
+            new ListItem
+            {
+                Title = MobileLangResources.Get(MobileLangResourceKind.WalletTitle),
+                Description = account.WalletBalanceText,
+                Icon = ArcIcons.CreditCard,
+                ShowChevron = true,
+                OnClick = _ => Navigator?.ShowWallet(),
+            },
+        };
+
+        if (account.IsSignedIn)
+        {
+            var teamsWrap = new Div
+            {
+                Style = "width:100%;",
+                Children =
+                [
+                    new ListItem
+                    {
+                        Title = "Teams",
+                        Description = activeTeamName ?? (workspace.Teams.Count > 0 ? $"{workspace.Teams.Count} teams" : "Team spaces & shared machines"),
+                        Icon = ArcIcons.Users,
+                        ShowChevron = true,
+                        OnClick = _ => Navigator?.ShowTeams(),
+                    },
+                ],
+            };
+            teamsWrap.Attributes["data-testid"] = "account-teams-row";
+            serviceRows.Add(teamsWrap);
+        }
+
+        var notificationsWrap = new Div
+        {
+            Style = "width:100%;",
+            Children =
+            [
+                new ListItem
+                {
+                    Title = MobileLangResources.Get(MobileLangResourceKind.SettingsSectionNotifications),
+                    Description = unreadNotifs > 0 ? $"{unreadNotifs} unread" : MobileLangResources.Get(MobileLangResourceKind.SettingsBackgroundNotificationsHint),
+                    Icon = ArcIcons.Bell,
+                    Trailing = notifBadge,
+                    ShowChevron = true,
+                    OnClick = _ => Navigator?.ShowNotifications(),
+                },
+            ],
+        };
+        notificationsWrap.Attributes["data-testid"] = "account-notifications-row";
+        serviceRows.Add(notificationsWrap);
+
+        serviceRows.Add(new ListItem
+        {
+            Title = MobileLangResources.Get(MobileLangResourceKind.MeVoiceInput),
+            Description = MobileHost.Voice.Engine.ToString(),
+            Icon = ArcIcons.Mic,
+            ShowChevron = true,
+            OnClick = _ => Navigator?.ShowVoiceSettings(),
+        });
+        serviceRows.Add(new ListItem
+        {
+            Title = MobileLangResources.Get(MobileLangResourceKind.SettingsTitle),
+            Description = $"{MobilePreferences.Current.ThemeMode} · {MobileLangResources.CurrentLanguage}",
+            Icon = ArcIcons.Settings,
+            ShowChevron = true,
+            OnClick = _ => Navigator?.ShowSettings(),
+        });
+        serviceRows.Add(new ListItem
+        {
+            Title = MobileLangResources.Get(MobileLangResourceKind.UpdateRowTitle),
+            Description = $"v{updater.InstalledVersion}",
+            Icon = ArcIcons.Download,
+            Trailing = updateBadge,
+            ShowChevron = true,
+            OnClick = _ => Navigator?.ShowUpdates(),
+        });
+        serviceRows.Add(new ListItem
+        {
+            Title = MobileLangResources.Get(MobileLangResourceKind.SignInServer),
+            Description = account.Server ?? "https://octoterm.si",
+            Icon = ArcIcons.Server,
+            ShowChevron = true,
+            OnClick = _ => Navigator?.ShowCustomServer(),
+        });
 
         var servicesGroup = new ListGroup
         {
             Header = MobileLangResources.Get(MobileLangResourceKind.Account),
             Inset = true,
-            Children =
-            [
-                new ListItem
-                {
-                    Title = MobileLangResources.Get(MobileLangResourceKind.WalletTitle),
-                    Description = account.WalletBalanceText,
-                    Icon = ArcIcons.CreditCard,
-                    ShowChevron = true,
-                    OnClick = _ => Navigator?.ShowWallet(),
-                },
-                new ListItem
-                {
-                    Title = MobileLangResources.Get(MobileLangResourceKind.MeVoiceInput),
-                    Description = MobileHost.Voice.Engine.ToString(),
-                    Icon = ArcIcons.Mic,
-                    ShowChevron = true,
-                    OnClick = _ => Navigator?.ShowVoiceSettings(),
-                },
-                new ListItem
-                {
-                    Title = MobileLangResources.Get(MobileLangResourceKind.SettingsTitle),
-                    Description = $"{MobilePreferences.Current.ThemeMode} · {MobileLangResources.CurrentLanguage}",
-                    Icon = ArcIcons.Settings,
-                    ShowChevron = true,
-                    OnClick = _ => Navigator?.ShowSettings(),
-                },
-                new ListItem
-                {
-                    Title = MobileLangResources.Get(MobileLangResourceKind.UpdateRowTitle),
-                    Description = $"v{updater.InstalledVersion}",
-                    Icon = ArcIcons.Download,
-                    Trailing = updateBadge,
-                    ShowChevron = true,
-                    OnClick = _ => Navigator?.ShowUpdates(),
-                },
-                new ListItem
-                {
-                    Title = MobileLangResources.Get(MobileLangResourceKind.SignInServer),
-                    Description = account.Server ?? "https://octoterm.si",
-                    Icon = ArcIcons.Server,
-                    ShowChevron = true,
-                    OnClick = _ => Navigator?.ShowCustomServer(),
-                },
-            ],
+            Children = [.. serviceRows],
         };
 
         var children = new List<Node> { accountCard };
