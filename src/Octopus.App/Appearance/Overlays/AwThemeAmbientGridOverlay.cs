@@ -49,8 +49,19 @@ public sealed class AwThemeAmbientGridOverlay : Component
         Invalidate();
     }
 
+    private bool IsEffectActive() =>
+        State.Effects is { } fx && (fx.Glass is not null || fx.AmbientGrid is { Opacity: > 0.001 });
+
     protected override Node Build()
     {
+        if (!IsEffectActive())
+        {
+            var placeholder = new Div { Style = "display: none;" };
+            placeholder.Attributes["data-overlay"] = "ambient-grid";
+            placeholder.Attributes["aria-hidden"] = "true";
+            return placeholder;
+        }
+
         var paintVersion = HashCode.Combine(
             _version,
             State.Effects,

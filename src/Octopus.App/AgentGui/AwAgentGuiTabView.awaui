@@ -394,6 +394,13 @@
         UnsubscribeState();
     }
 
+    protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
+        other is AwAgentGuiTabView next
+        && ReferenceEquals(State, next.State)
+        && ReferenceEquals(MarkdownServices, next.MarkdownServices)
+        && ReferenceEquals(HeaderActions, next.HeaderActions)
+        && ReferenceEquals(PathExistsCheck, next.PathExistsCheck);
+
     protected override void AdoptProps(global::AwAUI.UI.Component other)
     {
         var next = (AwAgentGuiTabView)other;

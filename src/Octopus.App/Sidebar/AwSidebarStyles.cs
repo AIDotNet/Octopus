@@ -1,8 +1,8 @@
-using System.Collections.Concurrent;
 using System.Globalization;
 using AwA.Arc;
 using AwAUI.Svg;
 using AwAUI.UI;
+using Octopus.App.Common;
 using Octopus.App.Composition;
 using Octopus.Platform;
 
@@ -16,10 +16,22 @@ public static class AwSidebarStyles
 {
     public const string SourceName = "octopus:sidebar/styles.css";
 
-    private static int s_registered;
-    private static readonly ConcurrentDictionary<string, CachedIconEntry> IconCache = new(StringComparer.Ordinal);
+    public const int MaxCachedIcons = 64;
+    public const long MaxCachedIconBytes = 16L * 1024 * 1024;
+    private const long MaxSingleIconBytes = 4L * 1024 * 1024;
 
-    private readonly record struct CachedIconEntry(long WriteTicksUtc, ImageSource? Source);
+    private static int s_registered;
+    private static readonly AwBoundedImageCache IconCache = new(
+        "sidebar-icon",
+        MaxCachedIcons,
+        MaxCachedIconBytes,
+        MaxSingleIconBytes);
+
+    internal static int CachedIconCount => IconCache.Count;
+
+    internal static long CachedIconBytes => IconCache.TotalBytes;
+
+    public static void ClearIconCache() => IconCache.Clear();
 
     /// <summary>Lucide <c>bot</c> vector icon matching Avalonia's <c>ProjectRailView</c>.</summary>
     public static SvgDocument BotIcon { get; } = SvgDocument.Parse(
@@ -246,40 +258,7 @@ public static class AwSidebarStyles
     public static ImageSource? TryLoadIconImage(string? explicitPath, string? entityId = null)
     {
         var resolvedPath = ResolveIconFilePath(explicitPath, entityId);
-        if (string.IsNullOrEmpty(resolvedPath))
-        {
-            return null;
-        }
-
-        try
-        {
-            if (!File.Exists(resolvedPath))
-            {
-                IconCache.TryRemove(resolvedPath, out _);
-                return null;
-            }
-
-            var ticks = File.GetLastWriteTimeUtc(resolvedPath).Ticks;
-            if (IconCache.TryGetValue(resolvedPath, out var cached) && cached.WriteTicksUtc == ticks)
-            {
-                return cached.Source;
-            }
-
-            var bytes = File.ReadAllBytes(resolvedPath);
-            if (bytes.Length == 0)
-            {
-                return null;
-            }
-
-            var cacheKey = string.Create(CultureInfo.InvariantCulture, $"sidebar-icon:{resolvedPath}:{ticks}");
-            var source = ImageSource.FromBytes(bytes, cacheKey);
-            IconCache[resolvedPath] = new CachedIconEntry(ticks, source);
-            return source;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
-        {
-            return null;
-        }
+        return string.IsNullOrEmpty(resolvedPath) ? null : IconCache.TryLoad(resolvedPath);
     }
 
     private static string? ResolveIconFilePath(string? explicitPath, string? entityId)

@@ -189,7 +189,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         QuickJumpState = quickJumpState ?? new QuickJumpPaletteState();
         Dialogs = dialogs ?? new AwDialogCoordinator();
         ExplorerState = explorerState ?? new AwExplorerPanelState();
-        WarmDocking = warmDocking ?? new AwWarmAgentDocking(maxWarmHiddenViews: 6);
+        WarmDocking = warmDocking ?? new AwWarmAgentDocking(maxWarmHiddenViews: 3);
         TabRegistry = new AwTabContentRegistry(CreateTabContent);
         CloseConfirmation = new AwCloseConfirmation(TabRegistry, Dialogs);
     }
@@ -448,7 +448,13 @@ public sealed class AwWorkbenchRuntime : IDisposable
             return;
         }
 
+        var previousProjectId = _projects.Current?.Id;
         _projects.SetCurrent(projectId);
+        if (!string.Equals(previousProjectId, projectId, StringComparison.Ordinal))
+        {
+            TrimHiddenWarmViews();
+        }
+
         SyncFromProjectService();
 
         if (_projects.Current is { } current)
@@ -2974,6 +2980,18 @@ public sealed class AwWorkbenchRuntime : IDisposable
         return pane;
     }
 
+    /// <summary>Evicts hidden warm agent views from inactive projects/tabs while keeping live states intact.</summary>
+    public int TrimHiddenWarmViews()
+    {
+        var evicted = WarmDocking.EvictAllHidden();
+        for (var i = 0; i < evicted.Count; i++)
+        {
+            TabRegistry.Detach(evicted[i]);
+        }
+
+        return evicted.Count;
+    }
+
     private AwProjectDockController GetOrCreateProjectDock(Project project)
     {
         if (_projectDocks.TryGetValue(project.Id, out var existing))
@@ -3457,6 +3475,11 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 ProjectItemKind.File,
                 diffView,
                 hasUnsavedChanges: () => Task.FromResult(diffState.HasUnsavedChanges),
+                onRelease: () =>
+                {
+                    diffState.Dispose();
+                    return Task.CompletedTask;
+                },
                 viewFactory: CreateDiffView);
         }
 

@@ -104,6 +104,13 @@ public sealed partial class AwThemeMascotOverlay : Component
 
     private void UpdateMotionState()
     {
+        if (ResolveEffect() is null)
+        {
+            WorkingBlendMotion.Stop();
+            CycleMotion.Stop();
+            return;
+        }
+
         WorkingBlendMotion.SpringTo(IsAgentWorking ? 1f : 0f, SpringConfig.Smooth);
         if (!NeedsAnimation())
         {
@@ -132,6 +139,14 @@ public sealed partial class AwThemeMascotOverlay : Component
     protected override Node Build()
     {
         var effect = ResolveEffect();
+        if (effect is null)
+        {
+            var placeholder = new Div { Style = "display: none;" };
+            placeholder.Attributes["data-overlay"] = "mascot";
+            placeholder.Attributes["aria-hidden"] = "true";
+            return placeholder;
+        }
+
         var paintVersion = HashCode.Combine(
             _version,
             IsAgentWorking,

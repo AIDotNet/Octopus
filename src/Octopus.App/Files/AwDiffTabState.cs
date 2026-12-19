@@ -24,8 +24,9 @@ public enum AwPrReviewVerdict
 /// Stateful view-model backing <see cref="AwDiffTabView"/>: side-by-side/inline diff, change navigation,
 /// block revert, Inline AI diff review bar, and PR review annotation drawer.
 /// </summary>
-public sealed partial class AwDiffTabState : ObservableObject
+public sealed partial class AwDiffTabState : ObservableObject, IDisposable
 {
+    private bool _disposed;
     public AwDiffTabState(AwFileLocation location, string originalText, string modifiedText, string? languageId = null)
     {
         ArgumentNullException.ThrowIfNull(location);
@@ -234,6 +235,22 @@ public sealed partial class AwDiffTabState : ObservableObject
 
         AddedLines = added;
         RemovedLines = removed;
+    }
+
+    public void Dispose()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _disposed = true;
+        OriginalText = string.Empty;
+        ModifiedText = string.Empty;
+        SavedModifiedText = string.Empty;
+        ReviewComments.Clear();
+        SaveHandler = null;
+        OnSubmitPrReview = null;
     }
 
     private static string[] SplitLines(string text) =>

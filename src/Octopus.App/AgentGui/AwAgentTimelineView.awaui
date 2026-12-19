@@ -252,6 +252,13 @@
         }
     }
 
+    protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
+        other is AwAgentTimelineView next
+        && ReferenceEquals(State, next.State)
+        && ReferenceEquals(MarkdownServices, next.MarkdownServices)
+        && ShowJumpToBottom == next.ShowJumpToBottom
+        && ReferenceEquals(PathExistsCheck, next.PathExistsCheck);
+
     protected override void AdoptProps(global::AwAUI.UI.Component other)
     {
         var next = (AwAgentTimelineView)other;
@@ -300,6 +307,7 @@
         _subscribedState.Messages.CollectionChanged += HandleMessagesChanged;
         _subscribedState.MessagesBatchCommitted += HandleMessagesBatchCommitted;
         _subscribedState.HostBecameVisible += HandleHostBecameVisible;
+        _subscribedState.StreamingChunkReceived += HandleStreamingChunkReceived;
     }
 
     private void UnsubscribeState()
@@ -313,6 +321,7 @@
         _subscribedState.Messages.CollectionChanged -= HandleMessagesChanged;
         _subscribedState.MessagesBatchCommitted -= HandleMessagesBatchCommitted;
         _subscribedState.HostBecameVisible -= HandleHostBecameVisible;
+        _subscribedState.StreamingChunkReceived -= HandleStreamingChunkReceived;
         _subscribedState = null;
     }
 
@@ -396,6 +405,14 @@
         if (IsMounted && State.Messages.Count > 0 && (!_hasScrolledInitialHistory || _pinnedToBottom))
         {
             JumpToBottomInstant();
+        }
+    }
+
+    private void HandleStreamingChunkReceived(object? sender, EventArgs e)
+    {
+        if (IsMounted && _pinnedToBottom)
+        {
+            ScheduleAutoFollowScrollToBottom();
         }
     }
 

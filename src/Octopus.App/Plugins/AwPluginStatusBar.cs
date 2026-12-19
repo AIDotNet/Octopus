@@ -34,16 +34,32 @@ public sealed class AwPluginStatusBar : Component
         var left = new NodeList();
         var right = new NodeList();
 
-        foreach (var item in Items.OrderByDescending(static i => i.Priority))
+        if (Items.Count == 1)
         {
-            var pill = BuildItemNode(item);
-            if (item.Alignment == AwPluginStatusBarAlignment.Left)
+            var single = Items[0];
+            var pill = BuildItemNode(single);
+            if (single.Alignment == AwPluginStatusBarAlignment.Left)
             {
                 left.Add(pill);
             }
             else
             {
                 right.Add(pill);
+            }
+        }
+        else if (Items.Count > 1)
+        {
+            foreach (var item in Items.OrderByDescending(static i => i.Priority))
+            {
+                var pill = BuildItemNode(item);
+                if (item.Alignment == AwPluginStatusBarAlignment.Left)
+                {
+                    left.Add(pill);
+                }
+                else
+                {
+                    right.Add(pill);
+                }
             }
         }
 
@@ -71,7 +87,31 @@ public sealed class AwPluginStatusBar : Component
         };
     }
 
-    protected override bool PropsEqual(Component other) => false;
+    protected override bool PropsEqual(Component other) =>
+        other is AwPluginStatusBar o && ItemsEqual(Items, o.Items);
+
+    private static bool ItemsEqual(IReadOnlyList<AwPluginStatusBarItem> a, IReadOnlyList<AwPluginStatusBarItem> b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a.Count != b.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < a.Count; i++)
+        {
+            if (!EqualityComparer<AwPluginStatusBarItem>.Default.Equals(a[i], b[i]))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
 
     protected override void AdoptProps(Component other)
     {

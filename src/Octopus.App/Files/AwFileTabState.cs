@@ -382,6 +382,17 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
         _lspBinding?.Dispose();
         _lspBinding = null;
         IsLspAttached = false;
+        ImageBytes = null;
+        Text = string.Empty;
+        SavedText = string.Empty;
+        PendingRemoteContent = null;
+        GitLineChanges = [];
+        MediaSource = null;
+        (MediaController as IDisposable)?.Dispose();
+        MediaController = null;
+        SaveHandler = null;
+        RemoteRefreshHandler = null;
+        LanguageClient = null;
     }
 
     private static Uri BuildDefaultDocumentUri(string path)

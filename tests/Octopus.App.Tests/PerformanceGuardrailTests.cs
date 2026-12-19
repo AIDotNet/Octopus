@@ -1,8 +1,17 @@
 using System.Diagnostics;
+using System.Text;
 using AwAUI;
 using AwAUI.UI;
+using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
+using Octopus.App.AgentGui.Live;
+using Octopus.App.Appearance.Overlays;
+using Octopus.App.Common;
+using Octopus.App.Explorer;
+using Octopus.App.Files;
+using Octopus.App.Plugins;
 using Octopus.App.Workspace;
+using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
 using StreamMark.AwAUI;
 using Xunit;
@@ -355,6 +364,325 @@ public sealed class PerformanceGuardrailTests
         Assert.Same(n3, reused3);
     }
 
+    [Fact]
+    public void Disabled_theme_overlays_mount_zero_drawing_surfaces_and_upgrade_dynamically()
+    {
+        using var session = AwTestApp.Fresh();
+        var effectsState = new AwThemeEffectsState();
+
+        var stage = new Div
+        {
+            Style = "position:relative;width:640px;height:360px;",
+            Children =
+            [
+                new AwThemeAmbientGridOverlay { EffectsState = effectsState },
+                new AwThemeGlassBackdrop { CornerRadius = 16, BlurSigma = 12, SheenOpacity = 0.9, EffectsState = effectsState },
+                new AwThemeGlassRimOverlay { CornerRadius = 16, IntensityScale = 0.9, EffectsState = effectsState },
+                new AwThemeInputGlowOverlay { IsAgentWorking = true, IsTargetFocused = true, CornerRadius = 12, EffectsState = effectsState },
+                new AwThemeMascotOverlay { IsAgentWorking = true, EffectsState = effectsState },
+                new AwThemeSnowOverlay { IsAgentWorking = true, CornerRadius = 12, EffectsState = effectsState },
+            ],
+        };
+
+        using var mounted = session.MountNode(stage, new Size(720, 420));
+        session.PumpFrames(2);
+
+        // Disabled overlays preserve lightweight hidden <div> placeholders without allocating GPU DrawingSurface nodes.
+        var root = mounted.Root.RootElement;
+        string[] overlayNames = ["ambient-grid", "glass-backdrop", "glass-rim", "input-glow", "mascot", "composer-snow"];
+        foreach (var name in overlayNames)
+        {
+            var el = FindByAttr(root, "data-overlay", name);
+            Assert.NotNull(el);
+            Assert.Equal("div", el!.Tag, ignoreCase: true);
+        }
+
+        // Enabling effects upgrades all 6 overlays cleanly to active non-div DrawingSurface nodes.
+        var fullEffects = new ThemeEffects(
+            InputGlow: new InputGlowEffect(InputGlowStyle.Orbit, ["#22D3EE", "#38BDF8"], 0.85, AccelerateOnAgentWorking: true),
+            AmbientGrid: new AmbientGridEffect("grid", 0.14),
+            HudCorners: true,
+            Glass: new GlassEffect(
+                Backdrop: GlassBackdropKind.Vibrancy,
+                SpecularRim: new GlassSpecularRimEffect(Enabled: true, Intensity: 0.78, PointerFollow: true),
+                FrostNoiseOpacity: 0.03,
+                FallbackMesh: true,
+                AgentIridescentShimmer: true),
+            Mascot: new MascotEffect("mascot.json", Size: 42, Tint: "#FF7A38", IdleSpeed: 0.6, WorkingSpeed: 1.6, Opacity: 0.95),
+            ComposerSnow: new ComposerSnowEffect(Enabled: true, Density: 0.7, FallSpeed: 1.0, DriftHeight: 7.0, SkyHeight: 80.0, FrostIntensity: 0.8, Wind: 0.25, Opacity: 0.95));
+        effectsState.SetEffects(fullEffects, "#38BDF8");
+        session.PumpFrames(2);
+        foreach (var name in overlayNames)
+        {
+            var el = FindByAttr(root, "data-overlay", name);
+            Assert.NotNull(el);
+            Assert.NotEqual("div", el!.Tag, StringComparer.OrdinalIgnoreCase);
+        }
+
+        // Resetting effects tears down all 6 GPU surfaces cleanly back to hidden placeholders.
+        effectsState.Reset();
+        session.PumpFrames(2);
+        foreach (var name in overlayNames)
+        {
+            var el = FindByAttr(root, "data-overlay", name);
+            Assert.NotNull(el);
+            Assert.Equal("div", el!.Tag, ignoreCase: true);
+        }
+    }
+
+    [Fact]
+    public void Bounded_image_cache_enforces_entry_and_byte_limits_with_lru_eviction()
+    {
+        using var session = AwTestApp.Fresh();
+        var cache = new AwBoundedImageCache(
+            keyPrefix: "perf-test",
+            maxEntries: 3,
+            maxTotalBytes: 256,
+            maxSingleFileBytes: 128,
+            statTtlMs: 60_000);
+
+        var paths = new string[5];
+        for (var i = 0; i < paths.Length; i++)
+        {
+            var path = Path.Combine(session.Paths.Root, $"img-{i}.bin");
+            File.WriteAllBytes(path, new byte[80]);
+            paths[i] = path;
+        }
+
+        // Load 3 files (240 bytes <= 256 budget, 3 <= 3 entries)
+        Assert.NotNull(cache.TryLoad(paths[0]));
+        Assert.NotNull(cache.TryLoad(paths[1]));
+        Assert.NotNull(cache.TryLoad(paths[2]));
+        Assert.Equal(3, cache.Count);
+        Assert.Equal(240, cache.TotalBytes);
+
+        // Touch paths[0] so paths[1] becomes LRU, then load paths[3] -> evicts paths[1]
+        Assert.NotNull(cache.TryLoad(paths[0]));
+        Assert.NotNull(cache.TryLoad(paths[3]));
+        Assert.InRange(cache.Count, 1, 3);
+        Assert.True(cache.TotalBytes <= 256);
+
+        // Oversized single file (> 128 bytes) is rejected without bloating TotalBytes
+        var hugePath = Path.Combine(session.Paths.Root, "huge.bin");
+        File.WriteAllBytes(hugePath, new byte[512]);
+        Assert.Null(cache.TryLoad(hugePath));
+        Assert.True(cache.TotalBytes <= 256);
+
+        cache.Clear();
+        Assert.Equal(0, cache.Count);
+        Assert.Equal(0, cache.TotalBytes);
+    }
+
+    [Fact]
+    public void TurnBridge_bounds_retained_streams_caps_tool_buffers_and_avoids_per_chunk_markdown_property_churn()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        using var bridge = new AwAgentTurnBridge(
+            state,
+            dispatcher: null,
+            markdownServices: AwMarkdownServicesFactory.Shared);
+
+        // Run 5 turns: turn 1 emits 50 markdown chunks + 120KB stdout burst + 600-line diff; turns 2-5 verify stream pruning.
+        var markdownPropChangesDuringTurn1 = 0;
+        var streamingChunkEventsDuringTurn1 = 0;
+        state.StreamingChunkReceived += (_, _) => streamingChunkEventsDuringTurn1++;
+
+        for (var turn = 1; turn <= 5; turn++)
+        {
+            var epoch = bridge.BeginUserTurn($"Prompt {turn}");
+            if (turn == 1)
+            {
+                var activeAssistant = state.Messages[^1];
+                activeAssistant.PropertyChanged += (_, args) =>
+                {
+                    if (string.Equals(args.PropertyName, nameof(AwTimelineMessageItem.MarkdownText), StringComparison.Ordinal))
+                    {
+                        markdownPropChangesDuringTurn1++;
+                    }
+                };
+
+                var bigDiffBuilder = new StringBuilder();
+                for (var line = 0; line < 600; line++)
+                {
+                    bigDiffBuilder.Append("+ added line ").Append(line).Append('\n');
+                }
+
+                bridge.EnqueueEvent(new AcpToolCallEvent(new AcpToolCallUpdate
+                {
+                    ToolCallId = "tc-big",
+                    Title = "Run tests",
+                    Status = "in_progress",
+                    Diffs = [new AcpToolDiff { Path = "src/Big.cs", OldText = "old", NewText = "new", GitPatch = bigDiffBuilder.ToString() }],
+                }));
+
+                var chunk = new string('x', 4096);
+                for (var c = 0; c < 30; c++)
+                {
+                    bridge.EnqueueEvent(new AcpToolCallEvent(new AcpToolCallUpdate
+                    {
+                        ToolCallId = "tc-big",
+                        Status = "in_progress",
+                        StdoutDelta = chunk,
+                    })
+                    {
+                        IsToolCallUpdate = true,
+                        IsTerminalOutput = true,
+                    });
+                }
+
+                for (var k = 0; k < 50; k++)
+                {
+                    bridge.EnqueueEvent(new AcpTextDeltaEvent("message", $"tok{k} ", "m-1"));
+                }
+            }
+            else
+            {
+                bridge.EnqueueEvent(new AcpTextDeltaEvent("message", $"Reply for turn {turn}.", $"m-{turn}"));
+            }
+
+            bridge.EndUserTurn(epoch, new AcpPromptResult { StopReason = "end_turn" });
+        }
+
+        // Guardrail 1: Streaming 50 chunks must NOT fire 50 MarkdownText PropertyChanged rebuilds; only 1 flush on completion.
+        Assert.Equal(1, markdownPropChangesDuringTurn1);
+        Assert.True(streamingChunkEventsDuringTurn1 >= 50);
+
+        // Guardrail 2: Retained completed MarkdownStreams stay bounded (<= MaxRetainedCompletedStreams) while full MarkdownText is preserved.
+        Assert.True(
+            bridge.OwnedStreamCount <= AwAgentTurnBridge.MaxRetainedCompletedStreams,
+            $"OwnedStreamCount={bridge.OwnedStreamCount} exceeded cap {AwAgentTurnBridge.MaxRetainedCompletedStreams}.");
+
+        var firstAssistant = state.Messages[1];
+        var lastAssistant = state.Messages[^1];
+        Assert.Null(firstAssistant.MarkdownStream);
+        Assert.Contains("tok49", firstAssistant.MarkdownText, StringComparison.Ordinal);
+        Assert.NotNull(lastAssistant.MarkdownStream);
+        Assert.Equal("Reply for turn 5.", lastAssistant.MarkdownText);
+
+        // Guardrail 3: Tool stdout and diff line previews are strictly capped in memory.
+        var bigTool = Assert.Single(firstAssistant.ToolCalls);
+        Assert.True(
+            bigTool.TerminalOutput.Length <= AwAgentTurnBridge.MaxToolOutputChars,
+            $"TerminalOutput length {bigTool.TerminalOutput.Length} exceeded cap {AwAgentTurnBridge.MaxToolOutputChars}.");
+        Assert.True(
+            bigTool.DiffLines.Count <= AwAgentTurnBridge.MaxToolDiffLines + 1,
+            $"DiffLines count {bigTool.DiffLines.Count} exceeded cap {AwAgentTurnBridge.MaxToolDiffLines + 1}.");
+    }
+
+    [Fact]
+    public void File_and_diff_tab_dispose_releases_buffers_for_gc()
+    {
+        var fileState = new AwFileTabState(AwFileLocation.Of("sample.png"))
+        {
+            ImageBytes = new byte[1024],
+            Text = new string('a', 4096),
+        };
+        fileState.LoadCleanText(new string('b', 4096));
+        fileState.Dispose();
+
+        Assert.Null(fileState.ImageBytes);
+        Assert.Equal(string.Empty, fileState.Text);
+        Assert.Equal(string.Empty, fileState.SavedText);
+        Assert.Empty(fileState.GitLineChanges);
+
+        var diffState = new AwDiffTabState(AwFileLocation.Of("sample.cs"), new string('x', 2048), new string('y', 2048));
+        diffState.ReviewComments.Add(new AwPrReviewComment("c1", "reviewer", "L1", "note"));
+        diffState.Dispose();
+
+        Assert.Equal(string.Empty, diffState.OriginalText);
+        Assert.Equal(string.Empty, diffState.ModifiedText);
+        Assert.Equal(string.Empty, diffState.SavedModifiedText);
+        Assert.Empty(diffState.ReviewComments);
+    }
+
+    [Fact]
+    public void PropsEqual_skips_redundant_shell_cascades_on_workspace_explorer_and_status_bar()
+    {
+        using var session = AwTestApp.Fresh();
+        var explorerState = new AwExplorerPanelState { ProjectName = "Octopus", ProjectPath = session.Paths.Root };
+        var statusItems = new List<AwPluginStatusBarItem>
+        {
+            new("usage", "octopus.agent-usage", "8%", Alignment: AwPluginStatusBarAlignment.Right),
+        };
+
+        var host = new CountingShellHost
+        {
+            ExplorerState = explorerState,
+            StatusItems = statusItems,
+            ChromeKey = 42,
+        };
+
+        using var mounted = session.MountNode(host, new Size(960, 640));
+        Assert.Equal(1, host.BuildCount);
+
+        // Trigger 10 unrelated parent rebuilds with identical TopBarChromeKey / State / Items:
+        // AwExplorerPanelView & AwPluginStatusBar stay mounted without remount churn.
+        var explorerElBefore = FindBySlot(mounted.Root.RootElement, "explorer-panel-view");
+        var statusBarBefore = FindBySlot(mounted.Root.RootElement, "plugin-status-bar");
+        Assert.NotNull(explorerElBefore);
+        Assert.NotNull(statusBarBefore);
+
+        for (var i = 0; i < 10; i++)
+        {
+            host.TriggerUnrelatedRender();
+            session.PumpFrames(1);
+        }
+
+        Assert.Equal(11, host.BuildCount);
+        Assert.Same(explorerElBefore, FindBySlot(mounted.Root.RootElement, "explorer-panel-view"));
+        Assert.Same(statusBarBefore, FindBySlot(mounted.Root.RootElement, "plugin-status-bar"));
+    }
+
+    private sealed class CountingShellHost : Component
+    {
+        private int _unrelatedTick;
+
+        public AwExplorerPanelState ExplorerState { get; set; } = new();
+
+        public IReadOnlyList<AwPluginStatusBarItem> StatusItems { get; set; } = [];
+
+        public int ChromeKey { get; set; }
+
+        public int BuildCount { get; private set; }
+
+        public void TriggerUnrelatedRender()
+        {
+            _unrelatedTick++;
+            Invalidate();
+        }
+
+        protected override Node Build()
+        {
+            _ = _unrelatedTick;
+            BuildCount++;
+            return new Div
+            {
+                Style = "display:flex;flex-direction:column;width:100%;height:100%;",
+                Children =
+                [
+                    new AwExplorerPanelView
+                    {
+                        State = ExplorerState,
+                        TopBarChromeKey = ChromeKey,
+                        TopBarTrailing = new Div(),
+                    },
+                    new AwPluginStatusBar
+                    {
+                        Items = StatusItems,
+                    },
+                ],
+            };
+        }
+    }
+
     private sealed class CountingStreamHost : Component
     {
         public IReadOnlyList<AwTimelineMessageItem> Items { get; set; } = [];
@@ -396,6 +724,24 @@ public sealed class PerformanceGuardrailTests
         foreach (var child in root.Children)
         {
             if (FindBySlot(child, slot) is { } match)
+            {
+                return match;
+            }
+        }
+
+        return null;
+    }
+
+    private static Element? FindByAttr(Element root, string attr, string value)
+    {
+        if (string.Equals(root.GetAttribute(attr), value, StringComparison.Ordinal))
+        {
+            return root;
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindByAttr(child, attr, value) is { } match)
             {
                 return match;
             }

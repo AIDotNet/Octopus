@@ -5,10 +5,7 @@ using AwA.Arc.Editor;
 using AwAUI.Media;
 using AwAUI.Svg;
 using AwAUI.UI;
-using StreamMark.AwAUI.Extensions;
-using StreamMark.AwAUI.Plugins;
-using StreamMark.Mermaid;
-using StreamMark.RaTeX;
+using Octopus.App.AgentGui;
 using ArcButton = AwA.Arc.Button;
 using ArcInput = AwA.Arc.Input;
 using Component = AwAUI.UI.Component;
@@ -25,21 +22,17 @@ namespace Octopus.App.Files;
 /// </summary>
 public sealed class AwFileTabView : Component
 {
-    private static readonly Lazy<MarkdownServices> SharedMarkdownServices = new(static () => new MarkdownServices
-    {
-        Plugins = new IMarkdownPlugin[]
-        {
-            new MarkdownHighlightPlugin(),
-            new MermaidPlugin(),
-            new RaTeXPlugin(),
-        },
-        ContextMenu = true,
-    });
-
     private AwFileTabState? _subscribedState;
     private CodeEditor? _codeEditor;
     private MediaVideo? _videoPlayer;
     private bool _syncingEditorText;
+    private byte[]? _cachedImageBytes;
+    private string? _cachedImagePath;
+    private ImageSource? _cachedImageSource;
+    private string? _cachedSvgText;
+    private string? _cachedSvgPath;
+    private ImageSource? _cachedSvgSource;
+    private string? _cachedSvgError;
 
     public AwFileTabState State { get; set; } = new(AwFileLocation.Of("untitled.txt"));
 
@@ -77,6 +70,13 @@ public sealed class AwFileTabView : Component
         UnsubscribeState();
         _codeEditor = null;
         _videoPlayer = null;
+        _cachedImageBytes = null;
+        _cachedImagePath = null;
+        _cachedImageSource = null;
+        _cachedSvgText = null;
+        _cachedSvgPath = null;
+        _cachedSvgSource = null;
+        _cachedSvgError = null;
     }
 
     protected override Node Build()
@@ -174,7 +174,13 @@ public sealed class AwFileTabView : Component
         return root;
     }
 
-    protected override bool PropsEqual(Component other) => false;
+    protected override bool PropsEqual(Component other) =>
+        other is AwFileTabView o
+        && ReferenceEquals(State, o.State)
+        && ReferenceEquals(PluginHeaderActions, o.PluginHeaderActions)
+        && ReferenceEquals(PluginBannerNodes, o.PluginBannerNodes)
+        && VideoViewportWidth.Equals(o.VideoViewportWidth)
+        && VideoViewportHeight.Equals(o.VideoViewportHeight);
 
     protected override void AdoptProps(Component other)
     {
@@ -368,7 +374,7 @@ public sealed class AwFileTabView : Component
                                 new Markdown
                                 {
                                     Text = State.Text,
-                                    Services = SharedMarkdownServices.Value,
+                                    Services = AwMarkdownServicesFactory.Shared,
                                     Class = "w-full",
                                 },
                             },
@@ -381,16 +387,7 @@ public sealed class AwFileTabView : Component
 
     private Node BuildImageBody()
     {
-        ImageSource? source = null;
-        if (State.ImageBytes is { Length: > 0 } bytes)
-        {
-            source = ImageSource.FromBytes(bytes, State.Location.DisplayPath);
-        }
-        else if (!string.IsNullOrWhiteSpace(State.Location.FilePath) && File.Exists(State.Location.FilePath))
-        {
-            source = ImageSource.FromFile(State.Location.FilePath);
-        }
-
+        var source = ResolveCachedImageSource();
         if (source is null)
         {
             return BuildNoticeBody("Image source unavailable.");
@@ -414,6 +411,33 @@ public sealed class AwFileTabView : Component
         };
     }
 
+    private ImageSource? ResolveCachedImageSource()
+    {
+        var bytes = State.ImageBytes;
+        var path = State.Location.FilePath;
+        if (_cachedImageSource is not null
+            && ReferenceEquals(_cachedImageBytes, bytes)
+            && string.Equals(_cachedImagePath, path, StringComparison.Ordinal))
+        {
+            return _cachedImageSource;
+        }
+
+        ImageSource? source = null;
+        if (bytes is { Length: > 0 })
+        {
+            source = ImageSource.FromBytes(bytes, State.Location.DisplayPath);
+        }
+        else if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+        {
+            source = ImageSource.FromFile(path);
+        }
+
+        _cachedImageBytes = bytes;
+        _cachedImagePath = path;
+        _cachedImageSource = source;
+        return source;
+    }
+
     private Node BuildSvgBody()
     {
         if (State.ShowSvgSource)
@@ -421,42 +445,74 @@ public sealed class AwFileTabView : Component
             return BuildCodeBody();
         }
 
-        var svgText = State.Text;
-        if (string.IsNullOrWhiteSpace(svgText)
-            && !string.IsNullOrWhiteSpace(State.Location.FilePath)
-            && File.Exists(State.Location.FilePath))
+        var (source, error) = ResolveCachedSvgSource();
+        if (error is not null)
         {
-            svgText = File.ReadAllText(State.Location.FilePath);
+            return BuildNoticeBody(error);
+        }
+
+        if (source is null)
+        {
+            return BuildNoticeBody("Empty SVG document.");
+        }
+
+        var side = (float)Math.Clamp(320.0 * State.MediaZoom, 64.0, 2000.0);
+        return new Div
+        {
+            Attributes = { ["data-slot"] = "svg-preview" },
+            Style = "display: flex; align-items: center; justify-content: center; flex: 1; overflow: auto; padding: 16px;",
+            Children =
+            {
+                new Image
+                {
+                    Source = source,
+                    Alt = State.Location.Label,
+                    Width = side,
+                    Height = side,
+                },
+            },
+        };
+    }
+
+    private (ImageSource? Source, string? Error) ResolveCachedSvgSource()
+    {
+        var text = State.Text;
+        var path = State.Location.FilePath;
+        if ((_cachedSvgSource is not null || _cachedSvgError is not null)
+            && string.Equals(_cachedSvgText, text, StringComparison.Ordinal)
+            && string.Equals(_cachedSvgPath, path, StringComparison.Ordinal))
+        {
+            return (_cachedSvgSource, _cachedSvgError);
+        }
+
+        _cachedSvgText = text;
+        _cachedSvgPath = path;
+        _cachedSvgSource = null;
+        _cachedSvgError = null;
+
+        var svgText = text;
+        if (string.IsNullOrWhiteSpace(svgText)
+            && !string.IsNullOrWhiteSpace(path)
+            && File.Exists(path))
+        {
+            svgText = File.ReadAllText(path);
         }
 
         if (string.IsNullOrWhiteSpace(svgText))
         {
-            return BuildNoticeBody("Empty SVG document.");
+            return (null, null);
         }
 
         try
         {
             var doc = SvgDocument.Parse(svgText);
-            var side = (float)Math.Clamp(320.0 * State.MediaZoom, 64.0, 2000.0);
-            return new Div
-            {
-                Attributes = { ["data-slot"] = "svg-preview" },
-                Style = "display: flex; align-items: center; justify-content: center; flex: 1; overflow: auto; padding: 16px;",
-                Children =
-                {
-                    new Image
-                    {
-                        Source = ImageSource.FromSvg(doc),
-                        Alt = State.Location.Label,
-                        Width = side,
-                        Height = side,
-                    },
-                },
-            };
+            _cachedSvgSource = ImageSource.FromSvg(doc);
+            return (_cachedSvgSource, null);
         }
         catch (SvgParseException ex)
         {
-            return BuildNoticeBody($"Invalid SVG: {ex.Message}");
+            _cachedSvgError = $"Invalid SVG: {ex.Message}";
+            return (null, _cachedSvgError);
         }
     }
 

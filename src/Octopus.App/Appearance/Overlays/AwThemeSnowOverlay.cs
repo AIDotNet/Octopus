@@ -33,7 +33,7 @@ public sealed partial class AwThemeSnowOverlay : Component
     protected override float __ReadMotionSlotField(int slot) =>
         slot == 0 ? _elapsed : base.__ReadMotionSlotField(slot);
 
-    private readonly SnowParticle[] _particles = CreateInitialParticles();
+    private SnowParticle[]? _particles;
     private readonly Action<DrawingSurfacePaintContext> _draw;
     private int _version;
 
@@ -62,6 +62,7 @@ public sealed partial class AwThemeSnowOverlay : Component
     {
         State.EffectsChanged -= OnEffectsChanged;
         ElapsedMotion.Stop();
+        _particles = null;
     }
 
     private void OnEffectsChanged(object? sender, EventArgs e)
@@ -118,6 +119,17 @@ public sealed partial class AwThemeSnowOverlay : Component
     protected override Node Build()
     {
         var effect = ResolveEffect();
+        if (effect is null)
+        {
+            _particles = null;
+            var placeholder = new Div { Style = "display: none;" };
+            placeholder.Attributes["data-overlay"] = "composer-snow";
+            placeholder.Attributes["aria-hidden"] = "true";
+            return placeholder;
+        }
+
+        _particles ??= CreateInitialParticles();
+
         var paintVersion = HashCode.Combine(
             _version,
             IsAgentWorking,
@@ -290,9 +302,10 @@ public sealed partial class AwThemeSnowOverlay : Component
         var lightHaloColor = Color.FromRgb(0x7A, 0xAC, 0xDC);
         var coreColor = isDark ? snowColor : Color.Lerp(snowColor, Color.FromRgb(0xE8, 0xF3, 0xFF), 0.35f);
 
+        var particles = _particles ??= CreateInitialParticles();
         for (var i = 0; i < activeCount; i++)
         {
-            ref readonly var p = ref _particles[i];
+            ref readonly var p = ref particles[i];
             var v = (float)((p.V + (elapsed * p.Speed * speedMul) / skyHeight) % 1.0);
             var u = (float)((p.U + (elapsed * windPxPerSec * (0.42f + 0.58f * p.DepthFactor)) / MathF.Max(120f, box.Width)) % 1.0);
             if (u < 0f)

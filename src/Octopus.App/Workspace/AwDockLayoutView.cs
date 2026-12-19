@@ -24,13 +24,18 @@ public sealed class AwDockLayoutView : Component
     public const double DragThreshold = 6.0;
 
     /// <summary>Maximum number of recently active panes kept mounted (hidden via <c>display: none</c>) per dock group for instant tab switching.</summary>
-    public const int MaxWarmMountedPanesPerGroup = 6;
+    public const int MaxWarmMountedPanesPerGroup = 3;
 
     private readonly Ref<Element> _layoutRootRef = new();
     private readonly Dictionary<string, Ref<Element>> _groupStripRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Ref<Element>> _groupBodyRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Ref<Element>> _tabRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<string>> _warmPaneOrderByGroup = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _liveGroupsScratch = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _livePanesScratch = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _groupPaneIdsScratch = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _warmSetScratch = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, HashSet<string>> _panesByGroupScratch = new(StringComparer.Ordinal);
 
     private string? _openMenuGroupId;
     private DockSplit? _draggingSplit;
@@ -60,6 +65,12 @@ public sealed class AwDockLayoutView : Component
     public Node? TopLeading { get; set; }
 
     public Node? TopTrailing { get; set; }
+
+    /// <summary>Optional chrome-state fingerprint supplied by hosts (e.g. Shell) so unrelated parent renders skip rebuilding the dock.</summary>
+    public int? TopBarChromeKey { get; set; }
+
+    /// <summary>Optional dock-mutation version supplied by <see cref="AwWorkspaceView"/> so pane-content swaps (e.g. detach/reattach) rebuild cleanly.</summary>
+    public int DockVersion { get; set; }
 
     public Node? EmptyContent { get; set; }
 
@@ -251,6 +262,11 @@ public sealed class AwDockLayoutView : Component
         _groupBodyRefs.Clear();
         _tabRefs.Clear();
         _warmPaneOrderByGroup.Clear();
+        _liveGroupsScratch.Clear();
+        _livePanesScratch.Clear();
+        _groupPaneIdsScratch.Clear();
+        _warmSetScratch.Clear();
+        _panesByGroupScratch.Clear();
     }
 
     protected override Node Build()
@@ -319,7 +335,13 @@ public sealed class AwDockLayoutView : Component
         return container;
     }
 
-    protected override bool PropsEqual(Component other) => false;
+    protected override bool PropsEqual(Component other) =>
+        other is AwDockLayoutView o
+        && ReferenceEquals(Workspace, o.Workspace)
+        && DockVersion == o.DockVersion
+        && (TopBarChromeKey.HasValue && o.TopBarChromeKey.HasValue
+            ? TopBarChromeKey.Value == o.TopBarChromeKey.Value
+            : ReferenceEquals(TopLeading, o.TopLeading) && ReferenceEquals(TopTrailing, o.TopTrailing));
 
     protected override void AdoptProps(Component other)
     {
@@ -350,6 +372,8 @@ public sealed class AwDockLayoutView : Component
 
         TopLeading = o.TopLeading;
         TopTrailing = o.TopTrailing;
+        TopBarChromeKey = o.TopBarChromeKey;
+        DockVersion = o.DockVersion;
         EmptyContent = o.EmptyContent;
         OnActivatePane = o.OnActivatePane;
         OnClosePane = o.OnClosePane;
@@ -884,17 +908,24 @@ public sealed class AwDockLayoutView : Component
     {
         if (!_warmPaneOrderByGroup.TryGetValue(group.Id, out var order))
         {
-            order = [];
+            order = new List<string>(MaxWarmMountedPanesPerGroup + 1);
             _warmPaneOrderByGroup[group.Id] = order;
         }
 
-        var groupPaneIds = new HashSet<string>(StringComparer.Ordinal);
+        _groupPaneIdsScratch.Clear();
         for (var i = 0; i < group.Panes.Count; i++)
         {
-            groupPaneIds.Add(group.Panes[i].Id);
+            _groupPaneIdsScratch.Add(group.Panes[i].Id);
         }
 
-        order.RemoveAll(id => !groupPaneIds.Contains(id));
+        for (var i = order.Count - 1; i >= 0; i--)
+        {
+            if (!_groupPaneIdsScratch.Contains(order[i]))
+            {
+                order.RemoveAt(i);
+            }
+        }
+
         order.Remove(activePane.Id);
         order.Add(activePane.Id);
 
@@ -903,7 +934,13 @@ public sealed class AwDockLayoutView : Component
             order.RemoveAt(0);
         }
 
-        return new HashSet<string>(order, StringComparer.Ordinal);
+        _warmSetScratch.Clear();
+        for (var i = 0; i < order.Count; i++)
+        {
+            _warmSetScratch.Add(order[i]);
+        }
+
+        return _warmSetScratch;
     }
 
     private void PruneStaleRefs()
@@ -917,38 +954,51 @@ public sealed class AwDockLayoutView : Component
             return;
         }
 
-        var liveGroups = new HashSet<string>(StringComparer.Ordinal);
-        var livePanes = new HashSet<string>(StringComparer.Ordinal);
-        var panesByGroup = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
+        _liveGroupsScratch.Clear();
+        _livePanesScratch.Clear();
+        foreach (var set in _panesByGroupScratch.Values)
+        {
+            set.Clear();
+        }
+
         foreach (var group in Workspace.AllGroups())
         {
-            liveGroups.Add(group.Id);
-            var set = new HashSet<string>(StringComparer.Ordinal);
+            _liveGroupsScratch.Add(group.Id);
+            if (!_panesByGroupScratch.TryGetValue(group.Id, out var set))
+            {
+                set = new HashSet<string>(StringComparer.Ordinal);
+                _panesByGroupScratch[group.Id] = set;
+            }
+
             for (var i = 0; i < group.Panes.Count; i++)
             {
                 var paneId = group.Panes[i].Id;
-                livePanes.Add(paneId);
+                _livePanesScratch.Add(paneId);
                 set.Add(paneId);
             }
-
-            panesByGroup[group.Id] = set;
         }
 
-        RemoveStaleKeys(_groupStripRefs, liveGroups);
-        RemoveStaleKeys(_groupBodyRefs, liveGroups);
-        RemoveStaleKeys(_tabRefs, livePanes);
+        RemoveStaleKeys(_groupStripRefs, _liveGroupsScratch);
+        RemoveStaleKeys(_groupBodyRefs, _liveGroupsScratch);
+        RemoveStaleKeys(_tabRefs, _livePanesScratch);
 
         List<string>? staleWarmGroups = null;
         foreach (var (groupId, order) in _warmPaneOrderByGroup)
         {
-            if (!panesByGroup.TryGetValue(groupId, out var memberSet))
+            if (!_liveGroupsScratch.Contains(groupId) || !_panesByGroupScratch.TryGetValue(groupId, out var memberSet))
             {
                 staleWarmGroups ??= [];
                 staleWarmGroups.Add(groupId);
             }
             else
             {
-                order.RemoveAll(id => !memberSet.Contains(id));
+                for (var i = order.Count - 1; i >= 0; i--)
+                {
+                    if (!memberSet.Contains(order[i]))
+                    {
+                        order.RemoveAt(i);
+                    }
+                }
             }
         }
 
@@ -957,6 +1007,7 @@ public sealed class AwDockLayoutView : Component
             foreach (var groupId in staleWarmGroups)
             {
                 _warmPaneOrderByGroup.Remove(groupId);
+                _panesByGroupScratch.Remove(groupId);
             }
         }
     }

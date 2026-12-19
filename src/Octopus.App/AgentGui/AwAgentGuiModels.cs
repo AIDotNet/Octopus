@@ -1989,6 +1989,8 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
 
     public event EventHandler? HostBecameVisible;
 
+    public event EventHandler? StreamingChunkReceived;
+
     public void BeginMessageBatch() => _messageBatchDepth++;
 
     public void EndMessageBatch()
@@ -2008,6 +2010,8 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
     }
 
     public void NotifyHostVisible() => HostBecameVisible?.Invoke(this, EventArgs.Empty);
+
+    internal void NotifyStreamingChunkReceived() => StreamingChunkReceived?.Invoke(this, EventArgs.Empty);
 
     [ObservableProperty]
     private string _agentId = "claude";

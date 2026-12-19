@@ -64,6 +64,13 @@ public sealed class AwAgentTurnBridge : IDisposable
         public required Action<string> CancelAction { get; init; }
     }
 
+    public const int MaxToolOutputChars = 64 * 1024;
+    public const int MaxToolStderrChars = 32 * 1024;
+    public const int MaxToolDiffLines = 400;
+    public const int MaxToolDiffTextChars = 256 * 1024;
+    public const int MaxThinkingChars = 64 * 1024;
+    public const int MaxRetainedCompletedStreams = 2;
+
     private readonly AwAgentGuiTabState _state;
     private readonly AwUiDispatcher? _dispatcher;
     private readonly MarkdownServices _markdownServices;
@@ -74,6 +81,8 @@ public sealed class AwAgentTurnBridge : IDisposable
     private readonly Dictionary<(string StepId, string Path), (int Added, int Removed)> _impactedDiffStats = new();
     private readonly List<string> _effortOptionValues = [];
     private readonly List<MarkdownStream> _ownedStreams = [];
+    private readonly Queue<(AwTimelineMessageItem Item, MarkdownStream Stream)> _completedStreams = new();
+    private readonly Dictionary<string, StringBuilder> _activeToolOutputBuffers = new(StringComparer.Ordinal);
     private readonly HashSet<string> _autonomousTurnTaskIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _trackedSubagentToolIds = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _subagentChildSessions = new(StringComparer.Ordinal);
@@ -146,6 +155,8 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     /// <summary>Count of trailing or stale-epoch root-session events discarded by the #405 guard.</summary>
     public long DroppedTrailingEventCount => Interlocked.Read(ref _droppedTrailingEventCount);
+
+    internal int OwnedStreamCount => _ownedStreams.Count;
 
     /// <summary>Currently unresolved approval cards awaiting user decision, timeout, or cancellation.</summary>
     public IReadOnlyList<AwApprovalCardState> PendingApprovals =>
@@ -1270,6 +1281,8 @@ public sealed class AwAgentTurnBridge : IDisposable
         RunOnUiSync(() =>
         {
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
+            _completedStreams.Clear();
+            _activeToolOutputBuffers.Clear();
             foreach (var stream in _ownedStreams)
             {
                 stream.Dispose();
@@ -1662,12 +1675,20 @@ public sealed class AwAgentTurnBridge : IDisposable
                         if (string.Equals(item.Channel, "reasoning", StringComparison.Ordinal))
                         {
                             _activeThinkingBuffer ??= new StringBuilder(assistant.ThinkingText);
-                            _activeThinkingBuffer.Append(text);
+                            AppendBounded(_activeThinkingBuffer, text, MaxThinkingChars, "… (earlier thinking truncated)\n");
                             assistant.ThinkingText = _activeThinkingBuffer.ToString();
+                        }
+                        else if (assistant.MarkdownStream is { } activeStream)
+                        {
+                            // Push incrementally to StreamMark and buffer in StringBuilder without
+                            // O(N^2) MarkdownText allocations or per-chunk MessageRow rebuilds.
+                            activeStream.Push(text);
+                            _activeMarkdownBuffer ??= new StringBuilder(assistant.MarkdownText);
+                            _activeMarkdownBuffer.Append(text);
+                            _state.NotifyStreamingChunkReceived();
                         }
                         else
                         {
-                            assistant.MarkdownStream?.Push(text);
                             _activeMarkdownBuffer ??= new StringBuilder(assistant.MarkdownText);
                             _activeMarkdownBuffer.Append(text);
                             assistant.MarkdownText = _activeMarkdownBuffer.ToString();
@@ -2011,20 +2032,31 @@ public sealed class AwAgentTurnBridge : IDisposable
 
         if (!string.IsNullOrEmpty(update.StdoutDelta))
         {
-            step.TerminalOutput += update.StdoutDelta;
+            if (!_activeToolOutputBuffers.TryGetValue(step.Id, out var outBuf))
+            {
+                outBuf = new StringBuilder(step.TerminalOutput);
+                _activeToolOutputBuffers[step.Id] = outBuf;
+            }
+
+            AppendBounded(outBuf, update.StdoutDelta, MaxToolOutputChars, "… (output truncated)\n");
+            step.TerminalOutput = outBuf.ToString();
         }
         else if (!string.IsNullOrEmpty(update.Stdout))
         {
-            step.TerminalOutput = update.Stdout;
+            var bounded = TruncateHeadTail(update.Stdout, MaxToolOutputChars, "… (output truncated)\n");
+            step.TerminalOutput = bounded;
+            _activeToolOutputBuffers.Remove(step.Id);
         }
         else if (update.TextOutputs.Count > 0)
         {
-            step.TerminalOutput = string.Join("\n", update.TextOutputs);
+            var joined = string.Join("\n", update.TextOutputs);
+            step.TerminalOutput = TruncateHeadTail(joined, MaxToolOutputChars, "… (output truncated)\n");
+            _activeToolOutputBuffers.Remove(step.Id);
         }
 
         if (!string.IsNullOrEmpty(update.Stderr))
         {
-            step.StderrOutput = update.Stderr;
+            step.StderrOutput = TruncateHeadTail(update.Stderr, MaxToolStderrChars, "… (stderr truncated)\n");
         }
 
         if (update.Diffs.Count > 0)
@@ -2263,14 +2295,12 @@ public sealed class AwAgentTurnBridge : IDisposable
             if (string.Equals(replayDeltaChannel, "reasoning", StringComparison.Ordinal))
             {
                 assistantThinkingBuf ??= new StringBuilder(assistant.ThinkingText);
-                assistantThinkingBuf.Append(text);
-                assistant.ThinkingText = assistantThinkingBuf.ToString();
+                AppendBounded(assistantThinkingBuf, text, MaxThinkingChars, "… (earlier thinking truncated)\n");
             }
             else
             {
                 assistantMarkdownBuf ??= new StringBuilder(assistant.MarkdownText);
                 assistantMarkdownBuf.Append(text);
-                assistant.MarkdownText = assistantMarkdownBuf.ToString();
             }
         }
 
@@ -3194,24 +3224,110 @@ public sealed class AwAgentTurnBridge : IDisposable
             return;
         }
 
-        item.MarkdownStream?.Complete();
-        item.IsStreaming = false;
-        if (_activeMarkdownBuffer is { Length: > 0 } md && string.IsNullOrEmpty(item.MarkdownText))
+        if (_activeMarkdownBuffer is { Length: > 0 } md)
         {
             item.MarkdownText = md.ToString();
         }
 
-        if (removeIfEmpty
+        if (_activeThinkingBuffer is { Length: > 0 } thinking)
+        {
+            item.ThinkingText = thinking.ToString();
+        }
+
+        var completedStream = item.MarkdownStream;
+        completedStream?.Complete();
+        item.IsStreaming = false;
+
+        var removed = removeIfEmpty
             && string.IsNullOrWhiteSpace(item.MarkdownText)
             && string.IsNullOrWhiteSpace(item.ThinkingText)
-            && item.ToolCalls.Count == 0)
+            && item.ToolCalls.Count == 0;
+
+        if (removed)
         {
             _state.Messages.Remove(item);
+            if (completedStream is not null)
+            {
+                item.MarkdownStream = null;
+                _ownedStreams.Remove(completedStream);
+                completedStream.Dispose();
+            }
+        }
+        else if (completedStream is not null)
+        {
+            _completedStreams.Enqueue((item, completedStream));
+            PruneCompletedStreamsOnUi();
         }
 
         _activeAssistantItem = null;
         _activeMarkdownBuffer = null;
         _activeThinkingBuffer = null;
+        _activeToolOutputBuffers.Clear();
+    }
+
+    private void PruneCompletedStreamsOnUi()
+    {
+        while (_completedStreams.Count > MaxRetainedCompletedStreams)
+        {
+            var (oldItem, oldStream) = _completedStreams.Dequeue();
+            if (ReferenceEquals(oldItem.MarkdownStream, oldStream))
+            {
+                oldItem.MarkdownStream = null;
+            }
+
+            _ownedStreams.Remove(oldStream);
+            oldStream.Dispose();
+        }
+    }
+
+    private static void AppendBounded(StringBuilder buffer, string delta, int maxChars, string truncationPrefix)
+    {
+        buffer.Append(delta);
+        if (buffer.Length <= maxChars)
+        {
+            return;
+        }
+
+        var keep = Math.Max(1, maxChars - truncationPrefix.Length);
+        var removeCount = buffer.Length - keep;
+        var scanLimit = Math.Min(buffer.Length, removeCount + 128);
+        for (var i = removeCount; i < scanLimit; i++)
+        {
+            if (buffer[i] == '\n')
+            {
+                removeCount = i + 1;
+                break;
+            }
+        }
+
+        if (removeCount > 0 && removeCount < buffer.Length)
+        {
+            buffer.Remove(0, removeCount);
+        }
+
+        if (buffer.Length < truncationPrefix.Length
+            || !buffer.ToString(0, truncationPrefix.Length).Equals(truncationPrefix, StringComparison.Ordinal))
+        {
+            buffer.Insert(0, truncationPrefix);
+        }
+    }
+
+    private static string TruncateHeadTail(string text, int maxChars, string truncationPrefix)
+    {
+        if (text.Length <= maxChars)
+        {
+            return text;
+        }
+
+        var keep = Math.Max(1, maxChars - truncationPrefix.Length);
+        var start = text.Length - keep;
+        var nl = text.IndexOf('\n', start);
+        if (nl >= start && nl + 1 < text.Length && nl - start < 128)
+        {
+            start = nl + 1;
+        }
+
+        return truncationPrefix + text[start..];
     }
 
     private void RunOnUiSync(Action action)
@@ -3350,17 +3466,28 @@ public sealed class AwAgentTurnBridge : IDisposable
     private static void ApplyDiffToToolStep(AwToolCallStep step, AcpToolDiff diff)
     {
         step.DiffFilePath = diff.Path;
-        step.DiffOriginal = diff.OldText ?? string.Empty;
-        step.DiffModified = diff.NewText;
+        step.DiffOriginal = diff.OldText is { Length: > MaxToolDiffTextChars }
+            ? diff.OldText[..MaxToolDiffTextChars]
+            : (diff.OldText ?? string.Empty);
+        step.DiffModified = diff.NewText is { Length: > MaxToolDiffTextChars }
+            ? diff.NewText[..MaxToolDiffTextChars]
+            : diff.NewText;
         step.DiffLines.Clear();
 
         if (!string.IsNullOrWhiteSpace(diff.GitPatch))
         {
+            var truncated = false;
             foreach (var raw in diff.GitPatch.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
             {
                 if (raw.StartsWith("+++", StringComparison.Ordinal) || raw.StartsWith("---", StringComparison.Ordinal))
                 {
                     continue;
+                }
+
+                if (step.DiffLines.Count >= MaxToolDiffLines)
+                {
+                    truncated = true;
+                    break;
                 }
 
                 if (raw.StartsWith('+'))
@@ -3377,23 +3504,46 @@ public sealed class AwAgentTurnBridge : IDisposable
                 }
             }
 
+            if (truncated)
+            {
+                step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Context, "… (diff preview truncated — open diff tab for full view)"));
+            }
+
             return;
         }
 
+        var truncatedInline = false;
         if (!string.IsNullOrEmpty(diff.OldText))
         {
             foreach (var oldLine in diff.OldText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
             {
+                if (step.DiffLines.Count >= MaxToolDiffLines)
+                {
+                    truncatedInline = true;
+                    break;
+                }
+
                 step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Remove, "- " + oldLine));
             }
         }
 
-        if (!string.IsNullOrEmpty(diff.NewText))
+        if (!truncatedInline && !string.IsNullOrEmpty(diff.NewText))
         {
             foreach (var newLine in diff.NewText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
             {
+                if (step.DiffLines.Count >= MaxToolDiffLines)
+                {
+                    truncatedInline = true;
+                    break;
+                }
+
                 step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Add, "+ " + newLine));
             }
+        }
+
+        if (truncatedInline)
+        {
+            step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Context, "… (diff preview truncated — open diff tab for full view)"));
         }
     }
 

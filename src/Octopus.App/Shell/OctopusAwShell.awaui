@@ -294,6 +294,7 @@
                                              ShowTopStrip="true"
                                              TopLeading="@BuildWorkspaceTopLeading()"
                                              TopTrailing="@BuildWorkspaceTopTrailing()"
+                                             TopBarChromeKey="@ComputeWorkspaceChromeKey()"
                                              OnAddTabRequested="HandleWorkspaceAddTabRequested"
                                              OnDragStart="BeginWindowDragMove"
                                              OnTitleDoubleClick="ToggleWindowMaximize"
@@ -313,6 +314,7 @@
                                          ShowTopStrip="true"
                                          TopLeading="@BuildWorkspaceTopLeading()"
                                          TopTrailing="@BuildWorkspaceTopTrailing()"
+                                         TopBarChromeKey="@ComputeWorkspaceChromeKey()"
                                          OnAddTabRequested="HandleWorkspaceAddTabRequested"
                                          OnDragStart="BeginWindowDragMove"
                                          OnTitleDoubleClick="ToggleWindowMaximize"
@@ -345,6 +347,7 @@
                                 <AwExplorerPanelView State="@explorerRuntime.ExplorerState"
                                                      RenderPluginPanel="RenderExplorerPluginPanel"
                                                      TopBarTrailing="@BuildRightPanelTopTrailing()"
+                                                     TopBarChromeKey="@ComputeRightPanelChromeKey()"
                                                      OnTopBarDragStart="BeginWindowDragMove"
                                                      OnTopBarDoubleClick="ToggleWindowMaximize"
                                                      OnOpenFile="HandleExplorerOpenFile"
@@ -1449,15 +1452,19 @@
         var items = new NodeList();
 
         // Plugin top-row indicators (e.g. agent usage circular progress ring + "8%")
-        var visibleIndicators = PluginIndicators.Where(static i => i.Visible).ToArray();
-        if (visibleIndicators.Length > 0)
+        NodeList? indChildren = null;
+        var indicators = PluginIndicators;
+        for (var i = 0; i < indicators.Count; i++)
         {
-            var indChildren = new NodeList();
-            foreach (var indicator in visibleIndicators)
+            if (indicators[i].Visible)
             {
-                indChildren.Add(BuildIndicatorPill(indicator));
+                indChildren ??= new NodeList();
+                indChildren.Add(BuildIndicatorPill(indicators[i]));
             }
+        }
 
+        if (indChildren is not null)
+        {
             items.Add(new Div
             {
                 Class = "octopus-indicator-strip",
@@ -1570,11 +1577,11 @@
         };
     }
 
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(int Percent, string Color), SvgDocument> ProgressRingSvgCache = new();
+
     private static SvgDocument BuildProgressRingSvg(double fraction, string? level)
     {
-        const double radius = 6.0;
-        var circumference = 2.0 * Math.PI * radius;
-        var dashOffset = circumference * (1.0 - Math.Clamp(fraction, 0.0, 1.0));
+        var percent = (int)Math.Round(Math.Clamp(fraction, 0.0, 1.0) * 100.0);
         var strokeColor = level?.ToLowerInvariant() switch
         {
             "danger" or "error" => "#FF817A",
@@ -1582,9 +1589,15 @@
             "success" => "#4CD676",
             _ => "#E1E1E1",
         };
-        var svg = FormattableString.Invariant(
-            $"""<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-opacity="0.24" stroke-width="1.8"/><circle cx="8" cy="8" r="6" stroke="{strokeColor}" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="{circumference:0.##}" stroke-dashoffset="{dashOffset:0.##}" transform="rotate(-90 8 8)"/></svg>""");
-        return SvgDocument.Parse(svg);
+        return ProgressRingSvgCache.GetOrAdd((percent, strokeColor), static key =>
+        {
+            const double radius = 6.0;
+            var circumference = 2.0 * Math.PI * radius;
+            var dashOffset = circumference * (1.0 - (key.Percent / 100.0));
+            var svg = FormattableString.Invariant(
+                $"""<svg xmlns="http://www.w3.org/2000/svg" width="16" height="16" viewBox="0 0 16 16" fill="none"><circle cx="8" cy="8" r="6" stroke="currentColor" stroke-opacity="0.24" stroke-width="1.8"/><circle cx="8" cy="8" r="6" stroke="{key.Color}" stroke-width="1.8" stroke-linecap="round" stroke-dasharray="{circumference:0.##}" stroke-dashoffset="{dashOffset:0.##}" transform="rotate(-90 8 8)"/></svg>""");
+            return SvgDocument.Parse(svg);
+        });
     }
 
     private ArcMotionLevel ResolveSlideMotionLevel()
@@ -3613,7 +3626,59 @@
         }
     }
 
-    private void OnPluginPanelSurfaceUpdated(object? sender, EventArgs e) => DispatchUi(BumpRender);
+    private int _pluginPanelSurfaceVersion;
+
+    private int ComputeWorkspaceChromeKey()
+    {
+        var hc = new HashCode();
+        hc.Add(IsSidebarHidden);
+        hc.Add(IsLeftSliding);
+        hc.Add(LeftTrafficLightInset);
+        hc.Add(ShowMacCustomCaptions);
+        hc.Add(ShowWindowsCustomCaptions);
+        hc.Add(ChromeController.IsMaximized);
+        hc.Add(HasSidebarAttention);
+        hc.Add(ActiveSessionTitle, StringComparer.Ordinal);
+        hc.Add(ActiveSessionSubtitle, StringComparer.Ordinal);
+        hc.Add(ShowSecondarySidebar);
+        hc.Add(IsBotMode);
+        hc.Add(IsPluginMarketplaceMode);
+        hc.Add(HasCurrentProject);
+        hc.Add(Runtime is { IsRunConfigsOpen: true });
+        hc.Add(AppLangResources.CurrentLanguage, StringComparer.OrdinalIgnoreCase);
+
+        var indicators = PluginIndicators;
+        for (var i = 0; i < indicators.Count; i++)
+        {
+            var ind = indicators[i];
+            if (!ind.Visible)
+            {
+                continue;
+            }
+
+            hc.Add(ind.Id, StringComparer.Ordinal);
+            hc.Add(ind.Text, StringComparer.Ordinal);
+            hc.Add(ind.Title, StringComparer.Ordinal);
+            hc.Add(ind.Value);
+            hc.Add(ind.Level, StringComparer.Ordinal);
+            hc.Add(ind.IconName, StringComparer.Ordinal);
+        }
+
+        return hc.ToHashCode();
+    }
+
+    private int ComputeRightPanelChromeKey() =>
+        HashCode.Combine(
+            ShowWindowsCustomCaptions,
+            ChromeController.IsMaximized,
+            AppLangResources.CurrentLanguage,
+            _pluginPanelSurfaceVersion);
+
+    private void OnPluginPanelSurfaceUpdated(object? sender, EventArgs e)
+    {
+        _pluginPanelSurfaceVersion++;
+        DispatchUi(BumpRender);
+    }
 
     private void DispatchUi(Action action)
     {

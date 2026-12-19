@@ -153,8 +153,20 @@ public sealed partial class AwThemeInputGlowOverlay : Component
         PhaseMotion.TweenTo(current + 1f, duration, StartNextCycle);
     }
 
+    private bool IsEffectActive() =>
+        State.Effects is { } fx
+        && (fx.Glass is not null || fx.InputGlow is { Intensity: > 0.001 } || fx.HudCorners);
+
     protected override Node Build()
     {
+        if (!IsEffectActive())
+        {
+            var placeholder = new Div { Style = "display: none;" };
+            placeholder.Attributes["data-overlay"] = "input-glow";
+            placeholder.Attributes["aria-hidden"] = "true";
+            return placeholder;
+        }
+
         var paintVersion = HashCode.Combine(
             _version,
             IsAgentWorking,

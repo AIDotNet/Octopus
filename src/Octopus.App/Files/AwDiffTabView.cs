@@ -206,7 +206,10 @@ public sealed class AwDiffTabView : Component
         return root;
     }
 
-    protected override bool PropsEqual(Component other) => false;
+    protected override bool PropsEqual(Component other) =>
+        other is AwDiffTabView o
+        && ReferenceEquals(State, o.State)
+        && ReferenceEquals(PluginHeaderActions, o.PluginHeaderActions);
 
     protected override void AdoptProps(Component other)
     {

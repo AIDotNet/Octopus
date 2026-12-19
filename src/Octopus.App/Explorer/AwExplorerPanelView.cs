@@ -106,6 +106,9 @@ public sealed class AwExplorerPanelView : Component
 
     public Node? TopBarTrailing { get; set; }
 
+    /// <summary>Optional chrome/plugin-surface fingerprint supplied by hosts (e.g. Shell) so unrelated parent renders skip rebuilding Explorer.</summary>
+    public int? TopBarChromeKey { get; set; }
+
     public Action? OnTopBarDragStart { get; set; }
 
     public Action? OnTopBarDoubleClick { get; set; }
@@ -181,7 +184,15 @@ public sealed class AwExplorerPanelView : Component
         return root;
     }
 
-    protected override bool PropsEqual(Component other) => false;
+    protected override bool PropsEqual(Component other) =>
+        other is AwExplorerPanelView o
+        && ReferenceEquals(State, o.State)
+        && SwitchDirection == o.SwitchDirection
+        && ReferenceEquals(ClockOverride, o.ClockOverride)
+        && ReferenceEquals(MotionLevelOverride, o.MotionLevelOverride)
+        && (TopBarChromeKey.HasValue && o.TopBarChromeKey.HasValue
+            ? TopBarChromeKey.Value == o.TopBarChromeKey.Value
+            : ReferenceEquals(TopBarTrailing, o.TopBarTrailing));
 
     protected override void AdoptProps(Component other)
     {
@@ -221,6 +232,7 @@ public sealed class AwExplorerPanelView : Component
         OnRefreshCollab = o.OnRefreshCollab;
         OnRefreshSchedules = o.OnRefreshSchedules;
         TopBarTrailing = o.TopBarTrailing;
+        TopBarChromeKey = o.TopBarChromeKey;
         OnTopBarDragStart = o.OnTopBarDragStart;
         OnTopBarDoubleClick = o.OnTopBarDoubleClick;
         SubscribeState(State);

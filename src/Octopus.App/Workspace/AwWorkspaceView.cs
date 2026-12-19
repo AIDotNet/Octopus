@@ -24,6 +24,7 @@ public sealed class AwWorkspaceView : Component
     private string? _lastContextKey;
     private bool _lastIsBotMode;
     private long _lastCaptionDownMs;
+    private int _dockChangeVersion;
 
     public AwProjectDockController? ProjectDock { get; set; }
 
@@ -54,6 +55,9 @@ public sealed class AwWorkspaceView : Component
     public Node? TopLeading { get; set; }
 
     public Node? TopTrailing { get; set; }
+
+    /// <summary>Optional chrome-state fingerprint supplied by hosts (e.g. Shell) so unrelated parent renders skip rebuilding the workspace.</summary>
+    public int? TopBarChromeKey { get; set; }
 
     public Action? OnNewProject { get; set; }
 
@@ -99,7 +103,11 @@ public sealed class AwWorkspaceView : Component
         _switchMotion = null;
     }
 
-    private void OnDockChanged(object? sender, EventArgs e) => Invalidate();
+    private void OnDockChanged(object? sender, EventArgs e)
+    {
+        _dockChangeVersion++;
+        Invalidate();
+    }
 
     protected override Node Build()
     {
@@ -123,6 +131,8 @@ public sealed class AwWorkspaceView : Component
                 Workspace = activeWorkspace,
                 TopLeading = TopLeading,
                 TopTrailing = TopTrailing,
+                TopBarChromeKey = TopBarChromeKey,
+                DockVersion = _dockChangeVersion,
                 EmptyContent = new AwEmptyProjectView
                 {
                     OnNewTerminal = OnNewTerminal,
@@ -404,7 +414,21 @@ public sealed class AwWorkspaceView : Component
         }
     }
 
-    protected override bool PropsEqual(Component other) => false;
+    protected override bool PropsEqual(Component other) =>
+        other is AwWorkspaceView o
+        && ReferenceEquals(ProjectDock, o.ProjectDock)
+        && ReferenceEquals(BotDock, o.BotDock)
+        && IsBotMode == o.IsBotMode
+        && HasBots == o.HasBots
+        && string.Equals(SelectedBotName, o.SelectedBotName, StringComparison.Ordinal)
+        && HasProject == o.HasProject
+        && ShowTopStrip == o.ShowTopStrip
+        && SwitchDirection == o.SwitchDirection
+        && ReferenceEquals(ClockOverride, o.ClockOverride)
+        && ReferenceEquals(MotionLevelOverride, o.MotionLevelOverride)
+        && (TopBarChromeKey.HasValue && o.TopBarChromeKey.HasValue
+            ? TopBarChromeKey.Value == o.TopBarChromeKey.Value
+            : ReferenceEquals(TopLeading, o.TopLeading) && ReferenceEquals(TopTrailing, o.TopTrailing));
 
     protected override void AdoptProps(Component other)
     {
@@ -450,6 +474,7 @@ public sealed class AwWorkspaceView : Component
         MotionLevelOverride = o.MotionLevelOverride;
         TopLeading = o.TopLeading;
         TopTrailing = o.TopTrailing;
+        TopBarChromeKey = o.TopBarChromeKey;
         OnNewProject = o.OnNewProject;
         OnNewTerminal = o.OnNewTerminal;
         OnNewAgent = o.OnNewAgent;

@@ -1,6 +1,5 @@
-using System.Collections.Concurrent;
-using System.Globalization;
 using AwAUI.UI;
+using Octopus.App.Common;
 
 namespace Octopus.App.AgentGui;
 
@@ -14,60 +13,30 @@ public static class AwAgentGuiStyles
 {
     public const string SourceName = "octopus:agentgui/styles.css";
 
-    private const int MaxCachedAttachmentImages = 256;
-    private static int s_registered;
-    private static readonly ConcurrentDictionary<string, CachedAttachmentImage> AttachmentImageCache = new(StringComparer.Ordinal);
+    public const int MaxCachedAttachmentImages = 48;
+    public const long MaxCachedAttachmentBytes = 48L * 1024 * 1024;
+    private const long MaxSingleAttachmentBytes = 24L * 1024 * 1024;
 
-    private readonly record struct CachedAttachmentImage(long WriteTicksUtc, ImageSource? Source);
+    private static int s_registered;
+    private static readonly AwBoundedImageCache AttachmentImageCache = new(
+        "agentgui-attachment",
+        MaxCachedAttachmentImages,
+        MaxCachedAttachmentBytes,
+        MaxSingleAttachmentBytes);
+
+    internal static int CachedAttachmentImageCount => AttachmentImageCache.Count;
+
+    internal static long CachedAttachmentImageBytes => AttachmentImageCache.TotalBytes;
+
+    public static void ClearAttachmentImageCache() => AttachmentImageCache.Clear();
 
     /// <summary>
     /// Safely loads and caches a local image attachment from disk as an AwAUI <see cref="ImageSource"/>.
     /// Returns <see langword="null"/> when the path is empty, missing, empty-byte, or unreadable so restored
     /// timeline entries without a local file gracefully fall back to a compact plain chip.
     /// </summary>
-    public static ImageSource? TryLoadAttachmentImage(string? path)
-    {
-        if (string.IsNullOrWhiteSpace(path))
-        {
-            return null;
-        }
-
-        try
-        {
-            if (!File.Exists(path))
-            {
-                AttachmentImageCache.TryRemove(path, out _);
-                return null;
-            }
-
-            var ticks = File.GetLastWriteTimeUtc(path).Ticks;
-            if (AttachmentImageCache.TryGetValue(path, out var cached) && cached.WriteTicksUtc == ticks)
-            {
-                return cached.Source;
-            }
-
-            var bytes = File.ReadAllBytes(path);
-            if (bytes.Length == 0)
-            {
-                AttachmentImageCache[path] = new CachedAttachmentImage(ticks, null);
-                return null;
-            }
-
-            if (AttachmentImageCache.Count >= MaxCachedAttachmentImages)
-            {
-                AttachmentImageCache.Clear();
-            }
-
-            var cacheKey = string.Create(CultureInfo.InvariantCulture, $"agentgui-attachment:{path}:{ticks}");
-            var source = ImageSource.FromBytes(bytes, cacheKey);
-            AttachmentImageCache[path] = new CachedAttachmentImage(ticks, source);
-            return source;
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException or ArgumentException)
-        {
-            return null;
-        }
-    }
+    public static ImageSource? TryLoadAttachmentImage(string? path) =>
+        AttachmentImageCache.TryLoad(path);
 
     public static string Css => """
         .aw-agent-tab {

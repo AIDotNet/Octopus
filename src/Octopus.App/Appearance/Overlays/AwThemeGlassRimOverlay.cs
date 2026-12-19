@@ -60,11 +60,20 @@ public sealed class AwThemeGlassRimOverlay : Component
 
     protected override Node Build()
     {
+        var rim = State.Glass?.SpecularRim;
+        if (rim is null || !rim.Enabled || rim.Intensity <= 0.001)
+        {
+            var placeholder = new Div { Style = "display: none;" };
+            placeholder.Attributes["data-overlay"] = "glass-rim";
+            placeholder.Attributes["aria-hidden"] = "true";
+            return placeholder;
+        }
+
         var paintVersion = HashCode.Combine(
             _version,
             CornerRadius,
             IntensityScale,
-            State.Glass?.SpecularRim,
+            rim,
             State.IsDark,
             State.IsWindowActive,
             _pointerNorm);

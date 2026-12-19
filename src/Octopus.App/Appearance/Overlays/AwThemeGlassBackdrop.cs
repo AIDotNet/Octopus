@@ -51,12 +51,20 @@ public sealed class AwThemeGlassBackdrop : Component
 
     protected override Node Build()
     {
+        if (State.Glass is null)
+        {
+            var placeholder = new Div { Style = "display: none;" };
+            placeholder.Attributes["data-overlay"] = "glass-backdrop";
+            placeholder.Attributes["aria-hidden"] = "true";
+            return placeholder;
+        }
+
         var paintVersion = HashCode.Combine(
             _version,
             CornerRadius,
             BlurSigma,
             SheenOpacity,
-            State.Glass is not null,
+            true,
             State.IsDark,
             State.IsWindowActive,
             State.IsReduceTransparencyEnabled);
