@@ -1208,3 +1208,137 @@
     color: var(--arc-foreground);
     font-weight: 600;
 }
+
+/* Collab diagnostics, policy pill, delivery status badges & event ledger */
+.octopus-collab-diag-card {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 7px 8px;
+    border-radius: var(--arc-radius-control, 6px);
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface);
+    box-sizing: border-box;
+}
+
+.octopus-collab-diag-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    cursor: pointer;
+    user-select: none;
+    border-radius: 4px;
+    padding: 2px 3px;
+    color: var(--arc-text-secondary);
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.octopus-collab-diag-header:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+    color: var(--arc-foreground);
+}
+
+.octopus-collab-diag-badges {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+}
+
+.octopus-collab-policy-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--arc-accent);
+    background-color: var(--arc-accent-subtle);
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--arc-foreground);
+}
+
+.octopus-collab-bot-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--arc-border);
+    background-color: var(--arc-surface-muted);
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--arc-accent-strong);
+}
+
+.octopus-collab-delivery-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface-muted);
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--arc-text-secondary);
+}
+
+.octopus-collab-delivery-pill.ok {
+    border-color: var(--arc-success);
+    color: var(--arc-success);
+}
+
+.octopus-collab-delivery-pill.pending {
+    border-color: var(--arc-warning);
+    color: var(--arc-warning);
+}
+
+.octopus-collab-delivery-pill.error {
+    border-color: var(--arc-danger);
+    color: var(--arc-danger);
+}
+
+.octopus-collab-ledger-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    padding-top: 4px;
+    border-top: 1px solid var(--arc-border-subtle);
+}
+
+.octopus-collab-ledger-row {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    padding: 5px 6px;
+    border-radius: 5px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface-muted);
+}
+
+.octopus-collab-ledger-row.error {
+    border-color: var(--arc-danger);
+}
+
+.octopus-collab-ledger-meta {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 4px;
+}
+
+.octopus-collab-ledger-time {
+    font-family: var(--arc-font-mono);
+    font-size: 10px;
+    color: var(--arc-text-muted);
+}
+
+.octopus-collab-ledger-route {
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}

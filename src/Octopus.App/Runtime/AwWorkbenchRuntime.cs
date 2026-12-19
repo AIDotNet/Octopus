@@ -3150,6 +3150,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
             ExplorerState.Collab.ActiveWakeupCount = wakeupCount;
             ExplorerState.Collab.CanOpenFanOut = _projects.Current is not null;
             ExplorerState.Collab.CanOpenConvergence = batches.Count > 0;
+            _collabBridge?.ProjectDiagnosticsTo(ExplorerState.Collab);
             NotifyStateChanged();
         });
     }
@@ -13267,9 +13268,17 @@ public sealed class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        SyncExplorerPluginPanels();
-        RefreshQuickJumpSources();
-        NotifyStateChanged();
+        RunOnUi(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            SyncExplorerPluginPanels();
+            RefreshQuickJumpSources();
+            NotifyStateChanged();
+        });
     }
 
     private void OnPluginPanelOpenRequested(object? sender, string panelId)

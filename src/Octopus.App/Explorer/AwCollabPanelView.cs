@@ -27,6 +27,8 @@ public sealed class AwCollabPanelView : Component
 
     public Action<AwCollabTaskRow>? OnCancelTask { get; set; }
 
+    public Action<bool>? OnToggleDiagnostics { get; set; }
+
     protected override void OnMount()
     {
         AwExplorerStyles.EnsureRegistered();
@@ -110,26 +112,53 @@ public sealed class AwCollabPanelView : Component
         Node content;
         if (State.IsEmpty)
         {
-            content = new Div
+            var emptyChildren = new NodeList
             {
-                Class = "octopus-ex-empty-wrap",
-                Attributes = { ["data-slot"] = "collab-empty-state" },
-                Children =
+                new Div
+                {
+                    Class = "octopus-ex-empty-wrap",
+                    Attributes = { ["data-slot"] = "collab-empty-state" },
+                    Children =
+                    {
+                        new Div
+                        {
+                            Class = "octopus-ex-empty-icon",
+                            Children = { new Icon { Document = ArcIcons.Layers, Size = "18px" } },
+                        },
+                        new Span
+                        {
+                            Class = "octopus-ex-empty-title",
+                            Children = { new Text(AppLangResources.Get(AppLangResourceKind.CollabDiagEmptyTitle)) },
+                        },
+                        new Span
+                        {
+                            Class = "octopus-ex-empty-desc",
+                            Children = { new Text(AppLangResources.Get(AppLangResourceKind.CollabDiagEmptyDesc)) },
+                        },
+                    },
+                },
+            };
+
+            if (State.HasDiagnosticsSummary)
+            {
+                emptyChildren.Add(new Div
+                {
+                    Style = "padding: 0 8px 8px 8px;",
+                    Children = { BuildDiagnosticsSection() },
+                });
+            }
+
+            content = new ScrollArea
+            {
+                Orientation = ScrollOrientation.Vertical,
+                ShowFadeMask = false,
+                Class = "flex-1 min-h-0",
+                Children = new NodeList
                 {
                     new Div
                     {
-                        Class = "octopus-ex-empty-icon",
-                        Children = { new Icon { Document = ArcIcons.Layers, Size = "18px" } },
-                    },
-                    new Span
-                    {
-                        Class = "octopus-ex-empty-title",
-                        Children = { new Text(AppLangResources.Get(AppLangResourceKind.CollabDiagEmptyTitle)) },
-                    },
-                    new Span
-                    {
-                        Class = "octopus-ex-empty-desc",
-                        Children = { new Text(AppLangResources.Get(AppLangResourceKind.CollabDiagEmptyDesc)) },
+                        Style = "display: flex; flex-direction: column; gap: 8px;",
+                        Children = emptyChildren,
                     },
                 },
             };
@@ -150,6 +179,11 @@ public sealed class AwCollabPanelView : Component
             if (State.StandaloneTasks.Count > 0)
             {
                 sections.Add(BuildStandaloneTasksSection());
+            }
+
+            if (State.HasDiagnosticsSummary)
+            {
+                sections.Add(BuildDiagnosticsSection());
             }
 
             content = new ScrollArea
@@ -188,6 +222,7 @@ public sealed class AwCollabPanelView : Component
         OnApprovalDecision = o.OnApprovalDecision;
         OnFocusTask = o.OnFocusTask;
         OnCancelTask = o.OnCancelTask;
+        OnToggleDiagnostics = o.OnToggleDiagnostics;
     }
 
     private static Node BuildMetricColumn(string label, int count) => new Div
@@ -374,6 +409,26 @@ public sealed class AwCollabPanelView : Component
     private Node BuildTaskCard(AwCollabTaskRow task)
     {
         var captured = task;
+        var metaChips = new NodeList
+        {
+            new Span { Class = "octopus-ex-chip", Children = { new Text(task.AgentId) } },
+        };
+
+        if (!string.IsNullOrWhiteSpace(task.DeliveryStatusLabel))
+        {
+            metaChips.Add(new Span
+            {
+                Class = ResolveDeliveryPillClass(task.DeliveryStatusLabel!),
+                Attributes = { ["data-slot"] = "collab-task-delivery-badge" },
+                Children = { new Text(task.DeliveryStatusLabel!) },
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(task.MetricsText))
+        {
+            metaChips.Add(new Span { Class = "octopus-ex-chip", Children = { new Text(task.MetricsText!) } });
+        }
+
         var children = new NodeList
         {
             new Div
@@ -392,8 +447,8 @@ public sealed class AwCollabPanelView : Component
             },
             new Div
             {
-                Style = "display: flex; flex-direction: row; align-items: center; gap: 5px;",
-                Children = { new Span { Class = "octopus-ex-chip", Children = { new Text(task.AgentId) } } },
+                Style = "display: flex; flex-direction: row; align-items: center; flex-wrap: wrap; gap: 5px;",
+                Children = metaChips,
             },
         };
 
@@ -445,5 +500,215 @@ public sealed class AwCollabPanelView : Component
             Style = "background-color: var(--arc-surface-muted); padding: 6px 8px;",
             Children = children,
         };
+    }
+
+    private Node BuildDiagnosticsSection()
+    {
+        var badges = new NodeList();
+        if (!string.IsNullOrWhiteSpace(State.PolicyBadgeText))
+        {
+            badges.Add(new Span
+            {
+                Class = "octopus-collab-policy-pill",
+                Attributes = { ["data-slot"] = "collab-policy-badge" },
+                Children = { new Text(State.PolicyBadgeText!) },
+            });
+        }
+
+        badges.Add(new Span
+        {
+            Class = State.PendingDeliveryCount > 0 ? "octopus-collab-delivery-pill pending" : "octopus-ex-chip",
+            Attributes = { ["data-slot"] = "collab-delivery-pending" },
+            Children =
+            {
+                new Text(string.Create(CultureInfo.InvariantCulture, $"Pending {State.PendingDeliveryCount}")),
+            },
+        });
+
+        badges.Add(new Span
+        {
+            Class = State.FailedDeliveryCount > 0 ? "octopus-collab-delivery-pill error" : "octopus-ex-chip",
+            Attributes = { ["data-slot"] = "collab-delivery-failed" },
+            Children =
+            {
+                new Text(string.Create(CultureInfo.InvariantCulture, $"Failed {State.FailedDeliveryCount}")),
+            },
+        });
+
+        if (State.BotDelegationCount > 0)
+        {
+            badges.Add(new Span
+            {
+                Class = "octopus-collab-bot-pill",
+                Attributes = { ["data-slot"] = "collab-bot-badge" },
+                Children =
+                {
+                    new Text(string.Create(CultureInfo.InvariantCulture, $"Bot {State.BotDelegationCount}")),
+                },
+            });
+        }
+
+        var headerChildren = new NodeList
+        {
+            new Icon
+            {
+                Document = State.IsDiagnosticsExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight,
+                Size = "12px",
+            },
+            new Span
+            {
+                Class = "octopus-explorer-caption",
+                Style = "flex: 1;",
+                Children = { new Text("Collaboration Diagnostics & Ledger") },
+            },
+        };
+
+        if (State.LedgerEntries.Count > 0)
+        {
+            headerChildren.Add(new Span
+            {
+                Class = "octopus-ex-chip",
+                Children = { new Text(State.LedgerEntries.Count.ToString(CultureInfo.InvariantCulture)) },
+            });
+        }
+
+        var cardChildren = new NodeList
+        {
+            new Div
+            {
+                Class = "octopus-collab-diag-header",
+                Attributes =
+                {
+                    ["data-slot"] = "collab-diagnostics-toggle",
+                    ["aria-expanded"] = State.IsDiagnosticsExpanded ? "true" : "false",
+                },
+                OnClick = _ => ToggleDiagnostics(),
+                Children = headerChildren,
+            },
+            new Div
+            {
+                Class = "octopus-collab-diag-badges",
+                Attributes = { ["data-slot"] = "collab-diagnostics-badges" },
+                Children = badges,
+            },
+        };
+
+        if (State.IsDiagnosticsExpanded)
+        {
+            var ledgerRows = new NodeList();
+            if (State.LedgerEntries.Count == 0)
+            {
+                ledgerRows.Add(new Span
+                {
+                    Class = "octopus-explorer-hint",
+                    Children = { new Text("No ledger events recorded.") },
+                });
+            }
+            else
+            {
+                foreach (var entry in State.LedgerEntries)
+                {
+                    ledgerRows.Add(BuildLedgerRow(entry));
+                }
+            }
+
+            cardChildren.Add(new Div
+            {
+                Class = "octopus-collab-ledger-list",
+                Attributes = { ["data-slot"] = "collab-ledger-list" },
+                Children = ledgerRows,
+            });
+        }
+
+        return new Div
+        {
+            Class = "octopus-collab-diag-card",
+            Attributes = { ["data-slot"] = "collab-diagnostics-section" },
+            Children = cardChildren,
+        };
+    }
+
+    private static Node BuildLedgerRow(AwCollabLedgerRow entry)
+    {
+        var metaChildren = new NodeList
+        {
+            new Span
+            {
+                Class = "octopus-collab-ledger-time",
+                Children = { new Text(entry.TimestampText) },
+            },
+            new Span
+            {
+                Class = "octopus-ex-chip",
+                Children = { new Text(entry.KindLabel) },
+            },
+        };
+
+        if (!string.IsNullOrWhiteSpace(entry.StatusLabel))
+        {
+            metaChildren.Add(new Span
+            {
+                Class = entry.IsError ? "octopus-collab-delivery-pill error" : ResolveDeliveryPillClass(entry.StatusLabel!),
+                Attributes = { ["data-slot"] = "collab-ledger-status" },
+                Children = { new Text(entry.StatusLabel!) },
+            });
+        }
+
+        var routeText = string.IsNullOrWhiteSpace(entry.Target)
+            ? entry.Actor
+            : $"{entry.Actor} -> {entry.Target}";
+
+        return new Div
+        {
+            Key = string.Create(CultureInfo.InvariantCulture, $"ledger-{entry.Sequence}"),
+            Class = entry.IsError ? "octopus-collab-ledger-row error" : "octopus-collab-ledger-row",
+            Attributes = { ["data-slot"] = "collab-ledger-row" },
+            Children =
+            {
+                new Div
+                {
+                    Class = "octopus-collab-ledger-meta",
+                    Children = metaChildren,
+                },
+                new Span
+                {
+                    Class = "octopus-collab-ledger-route",
+                    Children = { new Text(routeText) },
+                },
+                new Span
+                {
+                    Class = "octopus-explorer-hint",
+                    Children = { new Text(entry.Summary) },
+                },
+            },
+        };
+    }
+
+    private void ToggleDiagnostics()
+    {
+        var next = !State.IsDiagnosticsExpanded;
+        State.IsDiagnosticsExpanded = next;
+        OnToggleDiagnostics?.Invoke(next);
+        Invalidate();
+    }
+
+    private static string ResolveDeliveryPillClass(string statusLabel)
+    {
+        if (statusLabel.Contains("fail", StringComparison.OrdinalIgnoreCase)
+            || statusLabel.Contains("timeout", StringComparison.OrdinalIgnoreCase)
+            || statusLabel.Contains("timed", StringComparison.OrdinalIgnoreCase)
+            || statusLabel.Contains("denied", StringComparison.OrdinalIgnoreCase)
+            || statusLabel.Contains("error", StringComparison.OrdinalIgnoreCase))
+        {
+            return "octopus-collab-delivery-pill error";
+        }
+
+        if (statusLabel.Contains("queue", StringComparison.OrdinalIgnoreCase)
+            || statusLabel.Contains("pend", StringComparison.OrdinalIgnoreCase))
+        {
+            return "octopus-collab-delivery-pill pending";
+        }
+
+        return "octopus-collab-delivery-pill ok";
     }
 }

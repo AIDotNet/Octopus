@@ -568,7 +568,8 @@ public sealed record AwCollabTaskRow(
     string? SummaryPreview = null,
     string? MetricsText = null,
     bool CanFocus = true,
-    bool CanCancel = false);
+    bool CanCancel = false,
+    string? DeliveryStatusLabel = null);
 
 /// <summary>One batch card in <see cref="AwCollabPanelView"/>.</summary>
 public sealed record AwCollabBatchRow(
@@ -579,6 +580,17 @@ public sealed record AwCollabBatchRow(
     string JoinPolicyText,
     IReadOnlyList<AwCollabTaskRow> Members,
     string? MetricsText = null);
+
+/// <summary>One diagnostic event ledger row rendered inside <see cref="AwCollabPanelView"/>.</summary>
+public sealed record AwCollabLedgerRow(
+    long Sequence,
+    string TimestampText,
+    string KindLabel,
+    string Actor,
+    string Summary,
+    string? Target = null,
+    string? StatusLabel = null,
+    bool IsError = false);
 
 /// <summary>State backing the Explorer Collab tab (<see cref="AwCollabPanelView"/>).</summary>
 public sealed partial class AwCollabPanelState : ObservableObject
@@ -598,13 +610,38 @@ public sealed partial class AwCollabPanelState : ObservableObject
     [ObservableProperty]
     public partial bool CanOpenConvergence { get; set; }
 
+    [ObservableProperty]
+    public partial string? PolicyBadgeText { get; set; }
+
+    [ObservableProperty]
+    public partial int PendingDeliveryCount { get; set; }
+
+    [ObservableProperty]
+    public partial int FailedDeliveryCount { get; set; }
+
+    [ObservableProperty]
+    public partial int BotDelegationCount { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsDiagnosticsExpanded { get; set; }
+
     public ObservableCollection<AwCollabApprovalRow> PendingApprovals { get; } = [];
 
     public ObservableCollection<AwCollabBatchRow> Batches { get; } = [];
 
     public ObservableCollection<AwCollabTaskRow> StandaloneTasks { get; } = [];
 
+    public ObservableCollection<AwCollabLedgerRow> LedgerEntries { get; } = [];
+
     public bool IsEmpty => PendingApprovals.Count == 0 && Batches.Count == 0 && StandaloneTasks.Count == 0;
+
+    public bool HasDiagnosticsSummary =>
+        !string.IsNullOrWhiteSpace(PolicyBadgeText)
+        || PendingDeliveryCount > 0
+        || FailedDeliveryCount > 0
+        || BotDelegationCount > 0
+        || LedgerEntries.Count > 0
+        || IsDiagnosticsExpanded;
 }
 
 /// <summary>One recent execution row for a scheduled task.</summary>

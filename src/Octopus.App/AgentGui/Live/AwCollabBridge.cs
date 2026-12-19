@@ -1,3 +1,4 @@
+using System.Globalization;
 using Octopus.Agents;
 using Octopus.App.Bots;
 using Octopus.App.Collab;
@@ -22,6 +23,7 @@ public sealed class AwCollabBridge
     private readonly IAgentCatalog _catalog;
     private readonly ISettingsStore? _settings;
     private readonly Func<string, string?>? _resolveDeviceName;
+    private readonly TimeProvider _timeProvider;
     private readonly object _gate = new();
     private readonly Dictionary<string, ICollabSessionBridge> _sessions = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<string>> _mentionLinks = new(StringComparer.Ordinal);
@@ -30,13 +32,30 @@ public sealed class AwCollabBridge
         IProjectService projects,
         IAgentCatalog catalog,
         ISettingsStore? settings = null,
-        Func<string, string?>? resolveDeviceName = null)
+        Func<string, string?>? resolveDeviceName = null,
+        AwCollabPolicy? policy = null,
+        AwCollabDeliveryTracker? deliveryTracker = null,
+        AwCollabLedger? ledger = null,
+        TimeProvider? timeProvider = null)
     {
         _projects = projects ?? throw new ArgumentNullException(nameof(projects));
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _settings = settings;
         _resolveDeviceName = resolveDeviceName;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        Policy = policy ?? new AwCollabPolicy(settings);
+        DeliveryTracker = deliveryTracker ?? new AwCollabDeliveryTracker(timeProvider: _timeProvider);
+        Ledger = ledger ?? new AwCollabLedger(timeProvider: _timeProvider);
     }
+
+    /// <summary>Collaboration guardrail and auto-approval policy evaluator.</summary>
+    public AwCollabPolicy Policy { get; }
+
+    /// <summary>Thread-safe tracker for inter-agent messages, fan-out dispatches, and bot delegations.</summary>
+    public AwCollabDeliveryTracker DeliveryTracker { get; }
+
+    /// <summary>Bounded append-only collaboration event ledger with Markdown diagnostic export.</summary>
+    public AwCollabLedger Ledger { get; }
 
     /// <summary>Raised when <see cref="FocusCollabTask"/> asks the workbench host to activate a task's session tab.</summary>
     public event EventHandler<string>? FocusTaskRequested;
@@ -516,6 +535,7 @@ public sealed class AwCollabBridge
 
             if (approve ? controller.Bridge.TryApprove(row.Id) : controller.Bridge.TryReject(row.Id))
             {
+                RecordApproval("user", row.ChildTitle, row.Detail, approve, taskId: controller.ItemId);
                 return true;
             }
 
@@ -552,6 +572,7 @@ public sealed class AwCollabBridge
                     }
                 }
 
+                RecordApproval("user", row.ChildTitle, row.Detail, approve, taskId: controller.ItemId);
                 return true;
             }
         }
@@ -586,15 +607,319 @@ public sealed class AwCollabBridge
             return false;
         }
 
-        var bridge = FindSession(task.TaskId.Trim());
+        var taskId = task.TaskId.Trim();
+        var bridge = FindSession(taskId);
         if (bridge is null)
         {
             return false;
         }
 
-        bridge.CancelQueuedCollabPrompts(taskId: task.TaskId.Trim());
+        bridge.CancelQueuedCollabPrompts(taskId: taskId);
         _ = CancelBridgeTurnSafelyAsync(bridge);
+
+        var latestDelivery = DeliveryTracker.GetLatestForTask(taskId);
+        if (latestDelivery is { IsTerminal: false })
+        {
+            DeliveryTracker.MarkFailed(latestDelivery.DeliveryId, "Cancelled by user.");
+        }
+
+        Ledger.Append(
+            AwCollabLedgerEventKind.Delegation,
+            actor: "user",
+            summary: $"Cancelled task {task.Title}",
+            target: task.Title,
+            status: "cancelled",
+            taskId: taskId,
+            deliveryId: latestDelivery?.DeliveryId);
         return true;
+    }
+
+    /// <summary>
+    /// Evaluates fan-out policy and records queued deliveries plus a <see cref="AwCollabLedgerEventKind.FanOut"/> ledger entry.
+    /// </summary>
+    public (AwCollabPolicyDecision Decision, IReadOnlyList<AwCollabDeliveryRecord> Deliveries) RecordFanOut(
+        string actor,
+        IReadOnlyList<string> targetIds,
+        string summary,
+        string? batchId = null)
+    {
+        ArgumentNullException.ThrowIfNull(targetIds);
+
+        var decision = Policy.EvaluateFanOut(targetIds.Count, CountActiveWorkers());
+        if (!decision.Allowed)
+        {
+            Ledger.Append(
+                AwCollabLedgerEventKind.Error,
+                actor: actor,
+                summary: decision.Reason,
+                target: batchId,
+                status: "policy_denied",
+                taskId: batchId);
+            return (decision, []);
+        }
+
+        var deliveries = new List<AwCollabDeliveryRecord>(targetIds.Count);
+        foreach (var target in targetIds)
+        {
+            var delivery = DeliveryTracker.Enqueue(
+                sourceId: actor,
+                targetId: target,
+                kind: AwCollabDeliveryKind.FanOut,
+                taskId: batchId ?? target,
+                summary: summary);
+            deliveries.Add(delivery);
+        }
+
+        var targetSummary = targetIds.Count == 1
+            ? targetIds[0]
+            : string.Create(CultureInfo.InvariantCulture, $"{targetIds.Count} workers");
+        Ledger.Append(
+            AwCollabLedgerEventKind.FanOut,
+            actor: actor,
+            summary: summary,
+            target: targetSummary,
+            status: "queued",
+            taskId: batchId,
+            deliveryId: deliveries.Count > 0 ? deliveries[0].DeliveryId : null);
+
+        return (decision, deliveries);
+    }
+
+    /// <summary>
+    /// Evaluates delegation policy (including bot and remote guardrails) and records the tracked delivery and ledger entry.
+    /// </summary>
+    public (AwCollabPolicyDecision Decision, AwCollabDeliveryRecord? Delivery) RecordDelegation(
+        string callerItemId,
+        string targetId,
+        string summary,
+        int currentDepth = 0,
+        bool isRemote = false,
+        bool isBotDelegation = false,
+        CollabIsolationMode? requestedIsolation = null,
+        string? taskId = null)
+    {
+        var decision = Policy.EvaluateDelegation(
+            currentDepth: currentDepth,
+            isRemote: isRemote,
+            requestedIsolation: requestedIsolation,
+            isBotDelegation: isBotDelegation);
+        if (!decision.Allowed)
+        {
+            Ledger.Append(
+                AwCollabLedgerEventKind.Error,
+                actor: callerItemId,
+                summary: decision.Reason,
+                target: targetId,
+                status: "policy_denied",
+                taskId: taskId);
+            return (decision, null);
+        }
+
+        var kind = isBotDelegation ? AwCollabDeliveryKind.BotDelegation : AwCollabDeliveryKind.Delegation;
+        var delivery = DeliveryTracker.Enqueue(
+            sourceId: callerItemId,
+            targetId: targetId,
+            kind: kind,
+            taskId: taskId ?? targetId,
+            summary: summary);
+
+        var status = decision.AutoApprove ? "auto_approved" : "queued";
+        Ledger.Append(
+            AwCollabLedgerEventKind.Delegation,
+            actor: callerItemId,
+            summary: summary,
+            target: targetId,
+            status: status,
+            taskId: taskId ?? targetId,
+            deliveryId: delivery.DeliveryId);
+
+        return (decision, delivery);
+    }
+
+    /// <summary>Records an explicit or policy-resolved collaboration approval decision in the event ledger.</summary>
+    public AwCollabLedgerEntry RecordApproval(
+        string actor,
+        string target,
+        string detail,
+        bool approved,
+        string? taskId = null) =>
+        Ledger.Append(
+            AwCollabLedgerEventKind.Approval,
+            actor: actor,
+            summary: string.IsNullOrWhiteSpace(detail)
+                ? (approved ? "Approved collaboration action" : "Denied collaboration action")
+                : detail,
+            target: target,
+            status: approved ? "approved" : "denied",
+            taskId: taskId);
+
+    /// <summary>Records a batch or multi-worker convergence milestone in the ledger and delivery tracker.</summary>
+    public AwCollabLedgerEntry RecordConvergence(
+        string actor,
+        string summary,
+        string? target = null,
+        string? batchId = null,
+        string status = "settled")
+    {
+        AwCollabDeliveryRecord? delivery = null;
+        if (!string.IsNullOrWhiteSpace(target))
+        {
+            delivery = DeliveryTracker.Enqueue(
+                sourceId: actor,
+                targetId: target,
+                kind: AwCollabDeliveryKind.Convergence,
+                taskId: batchId ?? target,
+                summary: summary);
+            delivery = DeliveryTracker.MarkDelivered(delivery.DeliveryId, summary) ?? delivery;
+        }
+
+        return Ledger.Append(
+            AwCollabLedgerEventKind.Convergence,
+            actor: actor,
+            summary: summary,
+            target: target ?? batchId,
+            status: status,
+            taskId: batchId,
+            deliveryId: delivery?.DeliveryId);
+    }
+
+    /// <summary>Updates a tracked delivery's status and appends a matching ledger entry.</summary>
+    public AwCollabDeliveryRecord? RecordDeliveryTransition(
+        string deliveryId,
+        AwCollabDeliveryStatus status,
+        string? actor = null,
+        string? detail = null)
+    {
+        var updated = status switch
+        {
+            AwCollabDeliveryStatus.Queued => DeliveryTracker.RecordRetry(deliveryId, detail),
+            AwCollabDeliveryStatus.Delivered => DeliveryTracker.MarkDelivered(deliveryId, detail),
+            AwCollabDeliveryStatus.Acknowledged => DeliveryTracker.MarkAcknowledged(deliveryId, detail),
+            AwCollabDeliveryStatus.TimedOut => DeliveryTracker.MarkTimedOut(deliveryId, detail),
+            AwCollabDeliveryStatus.Failed => DeliveryTracker.MarkFailed(deliveryId, detail),
+            _ => null,
+        };
+
+        if (updated is null)
+        {
+            return null;
+        }
+
+        var isError = status is AwCollabDeliveryStatus.TimedOut or AwCollabDeliveryStatus.Failed;
+        Ledger.Append(
+            isError ? AwCollabLedgerEventKind.Error : AwCollabLedgerEventKind.Delivery,
+            actor: string.IsNullOrWhiteSpace(actor) ? updated.SourceId : actor,
+            summary: string.IsNullOrWhiteSpace(detail)
+                ? (updated.ErrorMessage ?? updated.Summary ?? $"Delivery {updated.DeliveryId} -> {status}")
+                : detail,
+            target: updated.TargetId,
+            status: status.ToString().ToLowerInvariant(),
+            taskId: updated.TaskId,
+            deliveryId: updated.DeliveryId);
+
+        return updated;
+    }
+
+    /// <summary>Produces a lock-safe immutable diagnostic snapshot of collaboration sessions, deliveries, policy, and ledger.</summary>
+    public AwCollabDiagnosticsSnapshot CaptureDiagnosticsSnapshot(int maxLedgerEntries = 20)
+    {
+        List<ICollabSessionBridge> bridges;
+        lock (_gate)
+        {
+            bridges = [.. _sessions.Values];
+        }
+
+        var activeWorkers = 0;
+        var pendingApprovals = 0;
+        foreach (var bridge in bridges)
+        {
+            if (bridge.IsBusy)
+            {
+                activeWorkers++;
+            }
+
+            if (bridge is AwAcpSessionController controller)
+            {
+                foreach (var msg in controller.State.Messages)
+                {
+                    if (msg.Approval is { IsResolved: false })
+                    {
+                        pendingApprovals++;
+                    }
+                }
+            }
+        }
+
+        var deliveryMetrics = DeliveryTracker.GetMetrics();
+        var policySummary = Policy.BuildSummary();
+        var recentLedger = Ledger.GetRecent(maxLedgerEntries);
+
+        return new AwCollabDiagnosticsSnapshot(
+            CapturedAt: _timeProvider.GetUtcNow(),
+            TotalSessions: bridges.Count,
+            ActiveWorkers: activeWorkers,
+            PendingApprovals: pendingApprovals,
+            PendingDeliveries: deliveryMetrics.PendingCount,
+            FailedDeliveries: deliveryMetrics.TotalFailedOrTimedOut,
+            BotDelegations: deliveryMetrics.BotDelegationCount,
+            PolicySummary: policySummary,
+            RecentLedgerEntries: recentLedger,
+            DeliveryMetrics: deliveryMetrics);
+    }
+
+    /// <summary>Projects live policy, delivery metrics, and recent ledger rows onto <paramref name="panelState"/>.</summary>
+    public AwCollabDiagnosticsSnapshot ProjectDiagnosticsTo(AwCollabPanelState panelState, int maxLedgerEntries = 20)
+    {
+        ArgumentNullException.ThrowIfNull(panelState);
+
+        var snapshot = CaptureDiagnosticsSnapshot(maxLedgerEntries);
+        panelState.PolicyBadgeText = snapshot.PolicySummary.PillLabel;
+        panelState.PendingDeliveryCount = snapshot.PendingDeliveries;
+        panelState.FailedDeliveryCount = snapshot.FailedDeliveries;
+        panelState.BotDelegationCount = snapshot.BotDelegations;
+
+        panelState.LedgerEntries.Clear();
+        foreach (var entry in snapshot.RecentLedgerEntries)
+        {
+            panelState.LedgerEntries.Add(new AwCollabLedgerRow(
+                Sequence: entry.Sequence,
+                TimestampText: entry.Timestamp.ToUniversalTime().ToString("HH:mm:ss", CultureInfo.InvariantCulture),
+                KindLabel: entry.Kind.ToString(),
+                Actor: entry.Actor,
+                Summary: entry.Summary,
+                Target: entry.Target,
+                StatusLabel: entry.Status,
+                IsError: entry.Kind == AwCollabLedgerEventKind.Error
+                    || string.Equals(entry.Status, "failed", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(entry.Status, "timedout", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(entry.Status, "policy_denied", StringComparison.OrdinalIgnoreCase)));
+        }
+
+        return snapshot;
+    }
+
+    /// <summary>Exports current collaboration policy, delivery metrics, and event ledger as Markdown.</summary>
+    public string ExportDiagnosticsMarkdown(string? title = null) =>
+        Ledger.ExportMarkdown(
+            title: title,
+            policy: Policy.BuildSummary(),
+            deliveryMetrics: DeliveryTracker.GetMetrics());
+
+    private int CountActiveWorkers()
+    {
+        lock (_gate)
+        {
+            var count = 0;
+            foreach (var bridge in _sessions.Values)
+            {
+                if (bridge.IsBusy)
+                {
+                    count++;
+                }
+            }
+
+            return count;
+        }
     }
 
     private static async Task CancelBridgeTurnSafelyAsync(ICollabSessionBridge bridge)
