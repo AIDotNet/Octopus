@@ -151,6 +151,20 @@ public static class AwAccountStyles
             box-sizing: border-box;
         }
 
+        .octo-account-menu-item-label {
+            flex: 1;
+            min-width: 0;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            white-space: nowrap;
+        }
+
+        .octo-account-menu-item-meta {
+            font-size: 11px;
+            color: var(--arc-text-muted);
+            flex-shrink: 0;
+        }
+
         .octo-account-menu-item:hover {
             background-color: var(--arc-surface-muted);
         }

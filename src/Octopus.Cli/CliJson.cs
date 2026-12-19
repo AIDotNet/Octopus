@@ -236,6 +236,7 @@ internal sealed record ImportExecutionOutput(
     string[] Warnings);
 
 [JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     WriteIndented = true)]
@@ -270,6 +271,7 @@ internal sealed partial class CliJsonContext : JsonSerializerContext;
 
 /// <summary>Compact single-line JSON context for the line-delimited local control channel.</summary>
 [JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,
     WriteIndented = false)]

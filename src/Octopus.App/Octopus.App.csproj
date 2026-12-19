@@ -28,6 +28,9 @@
         <MetricsSupport>false</MetricsSupport>
         <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
         <StartupHookSupport>false</StartupHookSupport>
+        <!-- Drop managed stack-trace RVA tables and frame metadata (~2.9 MB raw / ~1.3 MB zip); release crashes
+             remain symbolicable via the stripped .dSYM / .dbg / .pdb produced alongside the binary. -->
+        <StackTraceSupport>false</StackTraceSupport>
         <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
         <XmlResolverIsNetworkingEnabledByDefault>false</XmlResolverIsNetworkingEnabledByDefault>
         <UseSystemResourceKeys>true</UseSystemResourceKeys>
@@ -129,6 +132,8 @@
         <!-- Compile-time UI-agnostic .xlf localization (all 3,199 AppLangResourceKind entries). -->
         <AdditionalFiles Include="Localization/en-US.xlf" />
         <AdditionalFiles Include="Localization/zh-CN.xlf" />
+        <!-- Companion CSS stylesheets minified at compile time via StylesheetGenerator. -->
+        <AdditionalFiles Include="**/*Styles.css" />
     </ItemGroup>
 
     <ItemGroup>
@@ -174,16 +179,42 @@
         <Touch Files="$(IntermediateOutputPath)app-icon.stamp" AlwaysCreate="true" />
     </Target>
 
-    <!-- Releases: every publish for a runtime (the macOS, Windows and Linux packaging all start from one) publishes the
-         forwarder with NativeAOT for the same runtime and puts its executable beside the app, where ItemLaunchService
-         looks for it. Its own publish runs apart, so the app's single-file and self-contained settings do not reach it. -->
+    <!-- Releases: compile the tiny (~50 KB) pure-C octopus-signal native executable for the target runtime and place
+         it beside Octopus where ItemLaunchService looks for it (saving ~2.4-4.6 MB vs a separate NativeAOT runtime).
+         Falls back to NativeAOT publishing of Octopus.SignalForwarder if a native C compiler is unavailable on the host. -->
     <Target Name="PublishSignalForwarder" AfterTargets="Publish" Condition="'$(RuntimeIdentifier)' != ''">
         <PropertyGroup>
             <SignalForwarderPublishDir>$(MSBuildProjectDirectory)/$(IntermediateOutputPath)signal-forwarder/</SignalForwarderPublishDir>
+            <SignalForwarderNativeSrc>$(MSBuildThisFileDirectory)../Octopus.SignalForwarder/native/octopus_signal.c</SignalForwarderNativeSrc>
             <SignalForwarderExe>octopus-signal</SignalForwarderExe>
             <SignalForwarderExe Condition="$(RuntimeIdentifier.StartsWith('win'))">octopus-signal.exe</SignalForwarderExe>
+            <SignalForwarderOut>$(SignalForwarderPublishDir)$(SignalForwarderExe)</SignalForwarderOut>
+            <_SignalForwarderMacArch Condition="$(RuntimeIdentifier.EndsWith('-arm64'))">arm64</_SignalForwarderMacArch>
+            <_SignalForwarderMacArch Condition="$(RuntimeIdentifier.EndsWith('-x64'))">x86_64</_SignalForwarderMacArch>
+            <_SignalForwarderLinuxCc Condition="'$(CppCompilerAndLinker)' != ''">$(CppCompilerAndLinker)</_SignalForwarderLinuxCc>
+            <_SignalForwarderLinuxCc Condition="'$(_SignalForwarderLinuxCc)' == ''">gcc</_SignalForwarderLinuxCc>
+            <_SignalForwarderBuiltNative>false</_SignalForwarderBuiltNative>
         </PropertyGroup>
-        <Exec Command="dotnet publish &quot;$(MSBuildThisFileDirectory)../Octopus.SignalForwarder/Octopus.SignalForwarder.csproj&quot; -c $(Configuration) -r $(RuntimeIdentifier) -p:Version=$(Version) -p:DebugType=None -p:DebugSymbols=false -p:StripSymbols=true -o &quot;$(SignalForwarderPublishDir)&quot;" />
-        <Copy SourceFiles="$(SignalForwarderPublishDir)$(SignalForwarderExe)" DestinationFolder="$(PublishDir)" />
+        <MakeDir Directories="$(SignalForwarderPublishDir)" />
+
+        <!-- macOS native C build (minos 13.0 verified by pack-desktop.sh) -->
+        <Exec Condition="$(RuntimeIdentifier.StartsWith('osx')) And $([MSBuild]::IsOSPlatform('OSX')) And '$(_SignalForwarderMacArch)' != ''"
+              Command="xcrun clang -O2 -Wall -Wextra -Werror -target $(_SignalForwarderMacArch)-apple-macos$(AppleMinOSVersion) &quot;$(SignalForwarderNativeSrc)&quot; -o &quot;$(SignalForwarderOut)&quot; &amp;&amp; strip -x &quot;$(SignalForwarderOut)&quot;" />
+        <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('osx')) And $([MSBuild]::IsOSPlatform('OSX')) And '$(_SignalForwarderMacArch)' != ''">
+            <_SignalForwarderBuiltNative>true</_SignalForwarderBuiltNative>
+        </PropertyGroup>
+
+        <!-- Linux native C build (glibc <= 2.28 verified by pack-desktop.sh / check-linux-glibc.sh) -->
+        <Exec Condition="$(RuntimeIdentifier.StartsWith('linux')) And $([MSBuild]::IsOSPlatform('Linux'))"
+              Command="$(_SignalForwarderLinuxCc) -O2 -Wall -Wextra -Werror &quot;$(SignalForwarderNativeSrc)&quot; -o &quot;$(SignalForwarderOut)&quot; &amp;&amp; strip --strip-unneeded &quot;$(SignalForwarderOut)&quot;" />
+        <PropertyGroup Condition="$(RuntimeIdentifier.StartsWith('linux')) And $([MSBuild]::IsOSPlatform('Linux'))">
+            <_SignalForwarderBuiltNative>true</_SignalForwarderBuiltNative>
+        </PropertyGroup>
+
+        <!-- Fallback (e.g. Windows without cl/clang on PATH, or cross-OS publish): publish C# NativeAOT forwarder -->
+        <Exec Condition="'$(_SignalForwarderBuiltNative)' != 'true'"
+              Command="dotnet publish &quot;$(MSBuildThisFileDirectory)../Octopus.SignalForwarder/Octopus.SignalForwarder.csproj&quot; -c $(Configuration) -r $(RuntimeIdentifier) -p:Version=$(Version) -p:DebugType=None -p:DebugSymbols=false -p:StripSymbols=true -o &quot;$(SignalForwarderPublishDir)&quot;" />
+
+        <Copy SourceFiles="$(SignalForwarderOut)" DestinationFolder="$(PublishDir)" />
     </Target>
 </Project>

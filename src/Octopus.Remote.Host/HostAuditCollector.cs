@@ -320,6 +320,7 @@ public sealed partial class HostAuditCollector : IDisposable
 internal sealed record HostAuditBatchWire(List<HostAuditEvent> Events);
 
 [JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(HostAuditEvent))]

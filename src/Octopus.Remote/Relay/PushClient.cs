@@ -160,7 +160,10 @@ internal sealed class HostNotifyWireResponse
     public bool ProvidersConfigured { get; set; }
 }
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(PushTokenRegistrationPayload))]
 [JsonSerializable(typeof(HostNotifyEventPayload))]
 [JsonSerializable(typeof(PushStatusWireResponse))]

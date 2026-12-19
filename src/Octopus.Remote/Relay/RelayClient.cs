@@ -183,7 +183,10 @@ internal sealed class RelayQuicJoinResponse
     public string? Error { get; set; }
 }
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(RelayControlMessage))]
 [JsonSerializable(typeof(RelayOpenTunnel))]
 [JsonSerializable(typeof(RelayOpenedTunnel))]

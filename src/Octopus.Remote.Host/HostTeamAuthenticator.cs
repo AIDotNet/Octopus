@@ -664,7 +664,10 @@ internal sealed class TeamSigningKeysWireResponse
     public List<TeamSigningKeyWireItem>? Keys { get; set; }
 }
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, PropertyNameCaseInsensitive = true)]
+[JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    PropertyNameCaseInsensitive = true)]
 [JsonSerializable(typeof(HostTicketWirePayload))]
 [JsonSerializable(typeof(TeamSigningKeyWireItem))]
 [JsonSerializable(typeof(TeamSigningKeysWireResponse))]

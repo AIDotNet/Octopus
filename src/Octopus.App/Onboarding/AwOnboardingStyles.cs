@@ -2,6 +2,14 @@ using AwAUI.UI;
 
 namespace Octopus.App.Onboarding;
 
+/// <summary>Payload emitted when the user finishes onboarding and launches their first agent session.</summary>
+public sealed record AwOnboardingLaunchRequest(
+    string? ProjectId,
+    string ProjectPath,
+    string ProjectName,
+    string AgentId,
+    string? BackendRef);
+
 /// <summary>Registers Arc-aligned static CSS for the 4-step Octopus First-Run Onboarding Wizard.</summary>
 public static class AwOnboardingStyles
 {

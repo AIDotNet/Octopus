@@ -40,7 +40,10 @@ public sealed class GitCallReply
     public GitObjectReadResult? ObjectRead { get; set; }
 }
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
+[JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(GitCallArguments))]
 [JsonSerializable(typeof(GitCallReply))]
 internal sealed partial class RemoteGitJsonContext : JsonSerializerContext;

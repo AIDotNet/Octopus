@@ -224,31 +224,27 @@ internal static class LocalizationEmitter
         var i1 = indent + "    ";
         var i2 = indent + "        ";
         var i3 = indent + "            ";
+        var entryCount = catalog.Members.Length;
 
-        // Emit per-language readonly string tables.
-        var tableFieldNames = new List<(string Language, string FieldName)>(tablesByLanguage.Count);
+        sb.Append(i1).Append("private const int EntryCount = ").Append(entryCount).AppendLine(";");
+        sb.AppendLine();
+
+        // Emit per-language compact UTF-8 RVA data + little-endian 32-bit offset tables so NativeAOT avoids
+        // emitting huge .cctor array initializers and thousands of frozen UTF-16 string objects in __DATA.
+        // Only the active language's accessed entries are decoded lazily into RAM.
+        var tableEntries = new List<(string Language, int Index)>(tablesByLanguage.Count);
         var tableIndex = 0;
         foreach (var kvp in tablesByLanguage)
         {
-            var fieldName = $"s_table_{tableIndex++}";
-            tableFieldNames.Add((kvp.Key, fieldName));
-
-            sb.Append(i1).Append("private static readonly string[] ").Append(fieldName).AppendLine(" =");
-            sb.Append(i1).AppendLine("[");
-            var entries = kvp.Value;
-            for (var i = 0; i < entries.Length; i++)
-            {
-                sb.Append(i2).Append(SymbolDisplay.FormatLiteral(entries[i], quote: true)).AppendLine(",");
-            }
-
-            sb.Append(i1).AppendLine("];");
-            sb.AppendLine();
+            var currentIndex = tableIndex++;
+            tableEntries.Add((kvp.Key, currentIndex));
+            EmitPackedUtf8Table(sb, i1, currentIndex, kvp.Value);
         }
 
         // Emit SupportedLanguages array.
         sb.Append(i1).AppendLine("private static readonly string[] s_supportedLanguages =");
         sb.Append(i1).AppendLine("[");
-        foreach (var (language, _) in tableFieldNames)
+        foreach (var (language, _) in tableEntries)
         {
             sb.Append(i2).Append(SymbolDisplay.FormatLiteral(language, quote: true)).AppendLine(",");
         }
@@ -256,33 +252,36 @@ internal static class LocalizationEmitter
         sb.Append(i1).AppendLine("];");
         sb.AppendLine();
 
+        sb.Append(i1).Append("private static readonly string?[]?[] s_caches = new string?[").Append(tableEntries.Count).AppendLine("][];");
+        sb.AppendLine();
+
         // Immutable active language state snapshot for lock-free volatile reads.
         sb.Append(i1).AppendLine("private sealed class ActiveLanguageState");
         sb.Append(i1).AppendLine("{");
-        sb.Append(i2).AppendLine("public ActiveLanguageState(string language, global::System.Globalization.CultureInfo culture, string[] table)");
+        sb.Append(i2).AppendLine("public ActiveLanguageState(string language, global::System.Globalization.CultureInfo culture, int tableIndex)");
         sb.Append(i2).AppendLine("{");
         sb.Append(i3).AppendLine("Language = language;");
         sb.Append(i3).AppendLine("Culture = culture;");
-        sb.Append(i3).AppendLine("Table = table;");
+        sb.Append(i3).AppendLine("TableIndex = tableIndex;");
         sb.Append(i2).AppendLine("}");
         sb.AppendLine();
         sb.Append(i2).AppendLine("public string Language { get; }");
         sb.Append(i2).AppendLine("public global::System.Globalization.CultureInfo Culture { get; }");
-        sb.Append(i2).AppendLine("public string[] Table { get; }");
+        sb.Append(i2).AppendLine("public int TableIndex { get; }");
         sb.Append(i1).AppendLine("}");
         sb.AppendLine();
 
-        var sourceFieldName = tableFieldNames.Find(x => string.Equals(x.Language, sourceLanguage, StringComparison.OrdinalIgnoreCase)).FieldName;
-        var defaultFieldName = tableFieldNames.Find(x => string.Equals(x.Language, defaultLanguage, StringComparison.OrdinalIgnoreCase)).FieldName;
+        var sourceTableIndex = tableEntries.Find(x => string.Equals(x.Language, sourceLanguage, StringComparison.OrdinalIgnoreCase)).Index;
+        var defaultTableIndex = tableEntries.Find(x => string.Equals(x.Language, defaultLanguage, StringComparison.OrdinalIgnoreCase)).Index;
 
         sb.Append(i1).AppendLine("private static readonly object s_gate = new();");
-        sb.Append(i1).Append("private static readonly string[] s_sourceTable = ").Append(sourceFieldName).AppendLine(";");
+        sb.Append(i1).Append("private const int SourceTableIndex = ").Append(sourceTableIndex).AppendLine(";");
         sb.Append(i1).Append("private static volatile ActiveLanguageState s_current = new(")
             .Append(SymbolDisplay.FormatLiteral(defaultLanguage, quote: true))
             .Append(", ResolveCulture(")
             .Append(SymbolDisplay.FormatLiteral(defaultLanguage, quote: true))
             .Append("), ")
-            .Append(defaultFieldName)
+            .Append(defaultTableIndex)
             .AppendLine(");");
         sb.AppendLine();
 
@@ -310,7 +309,7 @@ internal static class LocalizationEmitter
 
         sb.Append(i1).AppendLine("public static bool TrySetLanguage(string? language)");
         sb.Append(i1).AppendLine("{");
-        sb.Append(i2).AppendLine("if (!TryResolveLanguage(language, out var resolvedLanguage, out var table))");
+        sb.Append(i2).AppendLine("if (!TryResolveLanguage(language, out var resolvedLanguage, out var resolvedTableIndex))");
         sb.Append(i2).AppendLine("{");
         sb.Append(i3).AppendLine("return false;");
         sb.Append(i2).AppendLine("}");
@@ -320,7 +319,7 @@ internal static class LocalizationEmitter
         sb.Append(i2).AppendLine("{");
         sb.Append(i3).AppendLine("if (!string.Equals(s_current.Language, resolvedLanguage, global::System.StringComparison.OrdinalIgnoreCase))");
         sb.Append(i3).AppendLine("{");
-        sb.Append(i3).AppendLine("    s_current = new ActiveLanguageState(resolvedLanguage, ResolveCulture(resolvedLanguage), table);");
+        sb.Append(i3).AppendLine("    s_current = new ActiveLanguageState(resolvedLanguage, ResolveCulture(resolvedLanguage), resolvedTableIndex);");
         sb.Append(i3).AppendLine("    changed = true;");
         sb.Append(i3).AppendLine("}");
         sb.Append(i2).AppendLine("}");
@@ -337,15 +336,15 @@ internal static class LocalizationEmitter
         // Get(key)
         sb.Append(i1).Append("public static string Get(").Append(enumRef).AppendLine(" key)");
         sb.Append(i1).AppendLine("{");
-        sb.Append(i2).AppendLine("return Lookup(s_current.Table, key);");
+        sb.Append(i2).AppendLine("return Lookup(s_current.TableIndex, key);");
         sb.Append(i1).AppendLine("}");
         sb.AppendLine();
 
         // Get(key, language)
         sb.Append(i1).Append("public static string Get(").Append(enumRef).AppendLine(" key, string language)");
         sb.Append(i1).AppendLine("{");
-        sb.Append(i2).AppendLine("var table = TryResolveLanguage(language, out _, out var matched) ? matched : s_sourceTable;");
-        sb.Append(i2).AppendLine("return Lookup(table, key);");
+        sb.Append(i2).AppendLine("var tableIdx = TryResolveLanguage(language, out _, out var matched) ? matched : SourceTableIndex;");
+        sb.Append(i2).AppendLine("return Lookup(tableIdx, key);");
         sb.Append(i1).AppendLine("}");
         sb.AppendLine();
 
@@ -353,29 +352,28 @@ internal static class LocalizationEmitter
         sb.Append(i1).Append("public static string Format(").Append(enumRef).AppendLine(" key, params object?[] args)");
         sb.Append(i1).AppendLine("{");
         sb.Append(i2).AppendLine("var state = s_current;");
-        sb.Append(i2).AppendLine("return string.Format(state.Culture, Lookup(state.Table, key), args);");
+        sb.Append(i2).AppendLine("return string.Format(state.Culture, Lookup(state.TableIndex, key), args);");
         sb.Append(i1).AppendLine("}");
         sb.AppendLine();
 
         // Format(key, language, params object?[] args)
         sb.Append(i1).Append("public static string Format(").Append(enumRef).AppendLine(" key, string language, params object?[] args)");
         sb.Append(i1).AppendLine("{");
-        sb.Append(i2).AppendLine("if (TryResolveLanguage(language, out var resolvedLanguage, out var table))");
+        sb.Append(i2).AppendLine("if (TryResolveLanguage(language, out var resolvedLanguage, out var resolvedTableIndex))");
         sb.Append(i2).AppendLine("{");
-        sb.Append(i3).AppendLine("return string.Format(ResolveCulture(resolvedLanguage), Lookup(table, key), args);");
+        sb.Append(i3).AppendLine("return string.Format(ResolveCulture(resolvedLanguage), Lookup(resolvedTableIndex, key), args);");
         sb.Append(i2).AppendLine("}");
         sb.AppendLine();
-        sb.Append(i2).AppendLine("return string.Format(ResolveCulture(SourceLanguage), Lookup(s_sourceTable, key), args);");
+        sb.Append(i2).AppendLine("return string.Format(ResolveCulture(SourceLanguage), Lookup(SourceTableIndex, key), args);");
         sb.Append(i1).AppendLine("}");
         sb.AppendLine();
 
-        // Lookup helper
-        sb.Append(i1).Append("private static string Lookup(string[] table, ").Append(enumRef).AppendLine(" key)");
+        // Lookup helper (lazy per-language cache + lazy per-entry UTF-8 decode)
+        sb.Append(i1).Append("private static string Lookup(int tableIdx, ").Append(enumRef).AppendLine(" key)");
         sb.Append(i1).AppendLine("{");
         if (catalog.IsContiguousZeroBased)
         {
             sb.Append(i2).AppendLine("var index = (int)key;");
-            sb.Append(i2).AppendLine("return (uint)index < (uint)table.Length ? table[index] : key.ToString();");
         }
         else
         {
@@ -388,17 +386,71 @@ internal static class LocalizationEmitter
 
             sb.Append(i3).AppendLine("_ => -1,");
             sb.Append(i2).AppendLine("};");
-            sb.Append(i2).AppendLine("return (uint)index < (uint)table.Length ? table[index] : key.ToString();");
         }
 
+        sb.Append(i2).AppendLine("if ((uint)index >= (uint)EntryCount)");
+        sb.Append(i2).AppendLine("{");
+        sb.Append(i3).AppendLine("return key.ToString();");
+        sb.Append(i2).AppendLine("}");
+        sb.AppendLine();
+        sb.Append(i2).AppendLine("var cache = global::System.Threading.Volatile.Read(ref s_caches[tableIdx]);");
+        sb.Append(i2).AppendLine("if (cache is null)");
+        sb.Append(i2).AppendLine("{");
+        sb.Append(i3).AppendLine("var created = new string?[EntryCount];");
+        sb.Append(i3).AppendLine("cache = global::System.Threading.Interlocked.CompareExchange(ref s_caches[tableIdx], created, null) ?? created;");
+        sb.Append(i2).AppendLine("}");
+        sb.AppendLine();
+        sb.Append(i2).AppendLine("var cached = global::System.Threading.Volatile.Read(ref cache[index]);");
+        sb.Append(i2).AppendLine("if (cached is not null)");
+        sb.Append(i2).AppendLine("{");
+        sb.Append(i3).AppendLine("return cached;");
+        sb.Append(i2).AppendLine("}");
+        sb.AppendLine();
+        sb.Append(i2).AppendLine("var decoded = DecodeEntry(tableIdx, index);");
+        sb.Append(i2).AppendLine("global::System.Threading.Volatile.Write(ref cache[index], decoded);");
+        sb.Append(i2).AppendLine("return decoded;");
         sb.Append(i1).AppendLine("}");
         sb.AppendLine();
 
+        // DecodeEntry + GetTableData + GetTableOffsets
+        sb.Append(i1).AppendLine("private static string DecodeEntry(int tableIdx, int index)");
+        sb.Append(i1).AppendLine("{");
+        sb.Append(i2).AppendLine("var data = GetTableData(tableIdx);");
+        sb.Append(i2).AppendLine("var offsets = GetTableOffsets(tableIdx);");
+        sb.Append(i2).AppendLine("var pos = index * 4;");
+        sb.Append(i2).AppendLine("var start = offsets[pos] | (offsets[pos + 1] << 8) | (offsets[pos + 2] << 16) | (offsets[pos + 3] << 24);");
+        sb.Append(i2).AppendLine("var end = offsets[pos + 4] | (offsets[pos + 5] << 8) | (offsets[pos + 6] << 16) | (offsets[pos + 7] << 24);");
+        sb.Append(i2).AppendLine("return end <= start ? string.Empty : global::System.Text.Encoding.UTF8.GetString(data.Slice(start, end - start));");
+        sb.Append(i1).AppendLine("}");
+        sb.AppendLine();
+
+        sb.Append(i1).AppendLine("private static global::System.ReadOnlySpan<byte> GetTableData(int tableIdx) => tableIdx switch");
+        sb.Append(i1).AppendLine("{");
+        foreach (var (_, idx) in tableEntries)
+        {
+            sb.Append(i2).Append(idx).Append(" => TableData_").Append(idx).AppendLine(",");
+        }
+
+        sb.Append(i2).Append("_ => TableData_").Append(sourceTableIndex).AppendLine(",");
+        sb.Append(i1).AppendLine("};");
+        sb.AppendLine();
+
+        sb.Append(i1).AppendLine("private static global::System.ReadOnlySpan<byte> GetTableOffsets(int tableIdx) => tableIdx switch");
+        sb.Append(i1).AppendLine("{");
+        foreach (var (_, idx) in tableEntries)
+        {
+            sb.Append(i2).Append(idx).Append(" => TableOffsets_").Append(idx).AppendLine(",");
+        }
+
+        sb.Append(i2).Append("_ => TableOffsets_").Append(sourceTableIndex).AppendLine(",");
+        sb.Append(i1).AppendLine("};");
+        sb.AppendLine();
+
         // TryResolveLanguage helper (exact, parent chain, and prefix match)
-        sb.Append(i1).AppendLine("private static bool TryResolveLanguage(string? language, out string resolvedLanguage, out string[] table)");
+        sb.Append(i1).AppendLine("private static bool TryResolveLanguage(string? language, out string resolvedLanguage, out int tableIdx)");
         sb.Append(i1).AppendLine("{");
         sb.Append(i2).AppendLine("resolvedLanguage = string.Empty;");
-        sb.Append(i2).AppendLine("table = s_sourceTable;");
+        sb.Append(i2).AppendLine("tableIdx = SourceTableIndex;");
         sb.Append(i2).AppendLine("if (string.IsNullOrWhiteSpace(language))");
         sb.Append(i2).AppendLine("{");
         sb.Append(i3).AppendLine("return false;");
@@ -408,7 +460,7 @@ internal static class LocalizationEmitter
         sb.Append(i2).AppendLine("var candidate = normalized;");
         sb.Append(i2).AppendLine("while (true)");
         sb.Append(i2).AppendLine("{");
-        sb.Append(i3).AppendLine("if (TryGetExactTable(candidate, out resolvedLanguage, out table))");
+        sb.Append(i3).AppendLine("if (TryGetExactTable(candidate, out resolvedLanguage, out tableIdx))");
         sb.Append(i3).AppendLine("{");
         sb.Append(i3).AppendLine("    return true;");
         sb.Append(i3).AppendLine("}");
@@ -428,7 +480,7 @@ internal static class LocalizationEmitter
         sb.Append(i3).AppendLine("var supported = s_supportedLanguages[i];");
         sb.Append(i3).AppendLine("if (supported.StartsWith(prefix, global::System.StringComparison.OrdinalIgnoreCase))");
         sb.Append(i3).AppendLine("{");
-        sb.Append(i3).AppendLine("    return TryGetExactTable(supported, out resolvedLanguage, out table);");
+        sb.Append(i3).AppendLine("    return TryGetExactTable(supported, out resolvedLanguage, out tableIdx);");
         sb.Append(i3).AppendLine("}");
         sb.Append(i2).AppendLine("}");
         sb.AppendLine();
@@ -437,21 +489,21 @@ internal static class LocalizationEmitter
         sb.AppendLine();
 
         // TryGetExactTable helper
-        sb.Append(i1).AppendLine("private static bool TryGetExactTable(string tag, out string canonical, out string[] table)");
+        sb.Append(i1).AppendLine("private static bool TryGetExactTable(string tag, out string canonical, out int tableIdx)");
         sb.Append(i1).AppendLine("{");
-        foreach (var (language, fieldName) in tableFieldNames)
+        foreach (var (language, idx) in tableEntries)
         {
             var literal = SymbolDisplay.FormatLiteral(language, quote: true);
             sb.Append(i2).Append("if (string.Equals(tag, ").Append(literal).AppendLine(", global::System.StringComparison.OrdinalIgnoreCase))");
             sb.Append(i2).AppendLine("{");
             sb.Append(i3).Append("canonical = ").Append(literal).AppendLine(";");
-            sb.Append(i3).Append("table = ").Append(fieldName).AppendLine(";");
+            sb.Append(i3).Append("tableIdx = ").Append(idx).AppendLine(";");
             sb.Append(i3).AppendLine("return true;");
             sb.Append(i2).AppendLine("}");
         }
 
         sb.Append(i2).AppendLine("canonical = string.Empty;");
-        sb.Append(i2).AppendLine("table = s_sourceTable;");
+        sb.Append(i2).AppendLine("tableIdx = SourceTableIndex;");
         sb.Append(i2).AppendLine("return false;");
         sb.Append(i1).AppendLine("}");
         sb.AppendLine();
@@ -477,5 +529,68 @@ internal static class LocalizationEmitter
         }
 
         return sb.ToString();
+    }
+
+    private static void EmitPackedUtf8Table(StringBuilder sb, string indent, int index, string[] entries)
+    {
+        var offsets = new int[entries.Length + 1];
+        var totalBytes = 0;
+        for (var i = 0; i < entries.Length; i++)
+        {
+            offsets[i] = totalBytes;
+            totalBytes += Encoding.UTF8.GetByteCount(entries[i]);
+        }
+
+        offsets[entries.Length] = totalBytes;
+
+        sb.Append(indent).Append("private static global::System.ReadOnlySpan<byte> TableData_").Append(index).Append(" => \"");
+        for (var i = 0; i < entries.Length; i++)
+        {
+            AppendEscapedUtf8LiteralContent(sb, entries[i]);
+        }
+
+        sb.AppendLine("\"u8;");
+        sb.AppendLine();
+
+        sb.Append(indent).Append("private static global::System.ReadOnlySpan<byte> TableOffsets_").Append(index).Append(" => new byte[] { ");
+        for (var i = 0; i < offsets.Length; i++)
+        {
+            var v = offsets[i];
+            if (i > 0)
+            {
+                sb.Append(',');
+            }
+
+            sb.Append(v & 0xFF).Append(',')
+              .Append((v >> 8) & 0xFF).Append(',')
+              .Append((v >> 16) & 0xFF).Append(',')
+              .Append((v >> 24) & 0xFF);
+        }
+
+        sb.AppendLine(" };");
+        sb.AppendLine();
+    }
+
+    private static void AppendEscapedUtf8LiteralContent(StringBuilder sb, string value)
+    {
+        for (var i = 0; i < value.Length; i++)
+        {
+            var c = value[i];
+            switch (c)
+            {
+                case '\\': sb.Append("\\\\"); break;
+                case '"': sb.Append("\\\""); break;
+                case '\0': sb.Append("\\0"); break;
+                case '\r': sb.Append("\\r"); break;
+                case '\n': sb.Append("\\n"); break;
+                case '\t': sb.Append("\\t"); break;
+                case < ' ' or '\u007F' or '\u0085' or '\u2028' or '\u2029':
+                    sb.Append("\\u").Append(((int)c).ToString("X4", System.Globalization.CultureInfo.InvariantCulture));
+                    break;
+                default:
+                    sb.Append(c);
+                    break;
+            }
+        }
     }
 }

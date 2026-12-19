@@ -75,7 +75,10 @@ public sealed record CustomizationSyncResult(IReadOnlyList<CustomizationSyncEntr
 /// <summary>What Octopus copied into one agent folder: entry name (folder or file) → source path.</summary>
 internal sealed record CustomizationSyncManifest(Dictionary<string, string> Entries);
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]
+[JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    WriteIndented = true)]
 [JsonSerializable(typeof(CustomizationSyncManifest))]
 internal sealed partial class CustomizationJson : JsonSerializerContext;
 

@@ -46,7 +46,11 @@ internal sealed class PairedPeersDocument
     public List<PairedPeer> Peers { get; set; } = [];
 }
 
-[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true, UseStringEnumConverter = true)]
+[JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
+    PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
+    WriteIndented = true,
+    UseStringEnumConverter = true)]
 [JsonSerializable(typeof(PairedPeersDocument))]
 internal sealed partial class PairedPeersJsonContext : JsonSerializerContext;
 

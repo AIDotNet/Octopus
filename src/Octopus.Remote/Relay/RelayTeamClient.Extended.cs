@@ -516,6 +516,7 @@ internal sealed record TeamUnifiedActivityWireResponse(List<TeamUnifiedActivityI
 internal sealed record UpsertPushSubscriptionWireRequest(string DeviceId, string Platform, string PushToken, bool NotifyApprovals, bool NotifyMentions, bool NotifyBudget);
 
 [JsonSourceGenerationOptions(
+    GenerationMode = JsonSourceGenerationMode.Metadata,
     PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase,
     PropertyNameCaseInsensitive = true,
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull,

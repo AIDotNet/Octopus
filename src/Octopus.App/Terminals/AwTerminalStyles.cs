@@ -130,6 +130,50 @@ public static class AwTerminalStyles
             box-shadow: 0 4px 16px rgba(0, 0, 0, 0.22);
         }
 
+        .aw-terminal-context-backdrop {
+            position: absolute;
+            inset: 0;
+            z-index: 29;
+            background-color: transparent;
+        }
+
+        .aw-terminal-context-menu {
+            position: absolute;
+            z-index: 30;
+            min-width: 204px;
+            padding: 5px;
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            background-color: var(--arc-surface-raised, var(--arc-background));
+            border: 1px solid var(--arc-border);
+            border-radius: var(--arc-radius-panel, 10px);
+            box-shadow: 0 8px 24px rgba(0, 0, 0, 0.28);
+            outline: none;
+        }
+
+        .aw-terminal-context-item {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 8px;
+            padding: 6px 10px;
+            border-radius: 6px;
+            font-size: var(--arc-type-xs);
+            color: var(--arc-foreground);
+            cursor: pointer;
+        }
+
+        .aw-terminal-context-item:hover {
+            background-color: var(--arc-surface-muted);
+        }
+
+        .aw-terminal-context-separator {
+            height: 1px;
+            margin: 3px 6px;
+            background-color: var(--arc-border-subtle);
+        }
+
         .aw-terminal-connect-card {
             position: absolute;
             top: 24px;
