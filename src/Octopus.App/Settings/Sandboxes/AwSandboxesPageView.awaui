@@ -195,11 +195,11 @@
 
         <div class="octo-settings-card" style="gap: 12px;">
             <div class="octo-row-inline" style="gap: 12px;">
-                <div class="octo-col" style="flex: 1; gap: 4px;">
+                <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
                     <text class="octo-settings-group-header">@AwSettingsText.Bi("模板名称", "Profile Name")</text>
                     <AwA.Arc.Input Value="@EditName" ValueChanged="@(v => EditName = v)" Placeholder="@AwSettingsText.Bi("例如：Local Docker", "e.g. Local Docker")" Size="ControlSize.Small" />
                 </div>
-                <div class="octo-col" style="flex: 1; gap: 4px;">
+                <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
                     <text class="octo-settings-group-header">@AwSettingsText.Bi("沙盒后端", "Sandbox Backend")</text>
                     <AwA.Arc.Select Value="@EditProvider" ValueChanged="@(v => EditProvider = v)" Options="@ProviderOptions" Size="ControlSize.Small" />
                 </div>
@@ -229,11 +229,11 @@
             @if (EditProvider == nameof(SandboxProviderKind.OpenSandbox))
             {
                 <div class="octo-row-inline" style="gap: 12px;">
-                    <div class="octo-col" style="flex: 1; gap: 4px;">
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
                         <text class="octo-settings-group-header">@AwSettingsText.Bi("租户 / 资源池（可选）", "Tenant / Pool (optional)")</text>
                         <AwA.Arc.Input Value="@EditCloudPool" ValueChanged="@(v => EditCloudPool = v)" Placeholder="default" Size="ControlSize.Small" />
                     </div>
-                    <div class="octo-col" style="flex: 1; gap: 4px;">
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
                         <text class="octo-settings-group-header">@AwSettingsText.Bi("API 密钥（存入系统钥匙串）", "API Key (stored in OS keychain)")</text>
                         <AwA.Arc.PasswordField Value="@EditApiKey" ValueChanged="@(v => EditApiKey = v)" Placeholder="OPEN-SANDBOX-API-KEY" Size="ControlSize.Small" />
                     </div>
@@ -243,7 +243,7 @@
             @if (EditProvider != nameof(SandboxProviderKind.OctopusCloud))
             {
                 <div class="octo-row-inline" style="gap: 12px;">
-                    <div class="octo-col" style="flex: 1; gap: 4px;">
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
                         <text class="octo-settings-group-header">@AwSettingsText.Bi("容器镜像", "Container Image")</text>
                         <AwA.Arc.Input Value="@EditImage" ValueChanged="@(v => EditImage = v)" Placeholder="@SandboxProfile.DefaultImage" Size="ControlSize.Small" />
                     </div>
@@ -264,41 +264,41 @@
                 </div>
 
                 <div class="octo-row-inline" style="gap: 12px;">
-                    <div class="octo-col" style="flex: 1; gap: 4px;">
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
                         <text class="octo-settings-group-header">@AwSettingsText.Bi("网络策略", "Network Policy")</text>
                         <AwA.Arc.Select Value="@EditNetworkPolicy" ValueChanged="@(v => EditNetworkPolicy = v)" Options="@NetworkSelectOptions" Size="ControlSize.Small" />
                     </div>
-                    <div class="octo-col" style="flex: 1; gap: 4px;">
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
                         <text class="octo-settings-group-header">@AwSettingsText.Bi("Git 挂载模式", "Git Mount Mode")</text>
                         <AwA.Arc.Select Value="@EditGitMountMode" ValueChanged="@(v => EditGitMountMode = v)" Options="@GitMountOptions" Size="ControlSize.Small" />
                     </div>
-                    <div class="octo-col" style="flex: 1; gap: 4px;">
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
                         <text class="octo-settings-group-header">@AwSettingsText.Bi("生命周期", "Lifecycle")</text>
                         <AwA.Arc.Select Value="@EditLifecyclePolicy" ValueChanged="@(v => EditLifecyclePolicy = v)" Options="@LifecycleOptions" Size="ControlSize.Small" />
                     </div>
                 </div>
 
                 <div class="octo-row-inline" style="gap: 12px;">
-                    <div class="octo-col" style="flex: 1; gap: 4px;">
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
                         <text class="octo-settings-group-header">@AwSettingsText.Bi("CPU 配额 (milli)", "CPU Quota (milli)")</text>
                         <AwA.Arc.Input Value="@EditCpuMilli" ValueChanged="@(v => EditCpuMilli = v)" Placeholder="2000" Size="ControlSize.Small" />
                     </div>
-                    <div class="octo-col" style="flex: 1; gap: 4px;">
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
                         <text class="octo-settings-group-header">@AwSettingsText.Bi("内存上限 (MB)", "Memory Limit (MB)")</text>
                         <AwA.Arc.Input Value="@EditMemoryMb" ValueChanged="@(v => EditMemoryMb = v)" Placeholder="4096" Size="ControlSize.Small" />
                     </div>
-                    <div class="octo-col" style="flex: 1; gap: 4px;">
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
                         <text class="octo-settings-group-header">@AwSettingsText.Bi("最大进程数 (PIDs)", "PIDs Limit")</text>
                         <AwA.Arc.Input Value="@EditPidsLimit" ValueChanged="@(v => EditPidsLimit = v)" Placeholder="512" Size="ControlSize.Small" />
                     </div>
                 </div>
 
                 <div class="octo-row-inline" style="gap: 12px;">
-                    <div class="octo-col" style="flex: 1; gap: 4px;">
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
                         <text class="octo-settings-group-header">@AwSettingsText.Bi("自动暴露端口", "Exposed Ports")</text>
                         <AwA.Arc.Input Value="@EditPorts" ValueChanged="@(v => EditPorts = v)" Placeholder="3000, 5173, 8080" Size="ControlSize.Small" />
                     </div>
-                    <div class="octo-col" style="flex: 1; gap: 4px;">
+                    <div class="octo-col" style="flex: 1; min-width: 0; gap: 4px;">
                         <text class="octo-settings-group-header">@AwSettingsText.Bi("透传环境变量白名单", "Env Allowlist")</text>
                         <AwA.Arc.Input Value="@EditEnvAllowlist" ValueChanged="@(v => EditEnvAllowlist = v)" Placeholder="HTTP_PROXY, HTTPS_PROXY, NO_PROXY" Size="ControlSize.Small" />
                     </div>

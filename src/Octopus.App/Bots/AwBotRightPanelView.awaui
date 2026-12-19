@@ -484,6 +484,7 @@
                                         <AwBotWorkItemDialogView Bridge="@Bridge"
                                                                  BotId="@bot.Id"
                                                                  ExistingItem="@editingItem"
+                                                                 Inline="true"
                                                                  OnSaved="@(_ => { _editingWorkItem = null; Revision++; })"
                                                                  OnDeleted="@(_ => { _editingWorkItem = null; Revision++; })"
                                                                  OnClose="@(() => { _editingWorkItem = null; Revision++; })" />
@@ -745,7 +746,7 @@
                         <div class="octo-row-inline" style="gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--arc-border-subtle);">
                             <Icon Document="@ArcIcons.Users" Size="14px" />
                             <text style="font-size: 12.5px; white-space: nowrap;">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWhoCanAsk)</text>
-                            <div style="flex: 1;">
+                            <div style="flex: 1; min-width: 0;">
                                 <AwA.Arc.Select Value="@NormalizeWhoCanAsk(bot.WhoCanAsk)"
                                                 ValueChanged="@(v => PersistBotSetting(bot, b => b.WhoCanAsk = v))"
                                                 Options="@WhoCanAskOptions"

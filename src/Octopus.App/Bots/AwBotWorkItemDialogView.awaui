@@ -5,16 +5,17 @@
 
 @{
     var isEdit = ExistingItem is not null;
+    var cardClass = Inline ? "octo-bot-dialog-card inline" : "octo-bot-dialog-card";
 }
 
-<div class="octo-bot-dialog-card"
+<div class="@cardClass"
      data-slot="bot-work-item-dialog"
      data-mode="@(isEdit ? "edit" : "create")"
      data-lang="@LangVersion"
      data-rev="@Revision">
-    <div class="octo-row-between">
-        <div class="octo-col" style="gap: 2px;">
-            <text style="font-weight: 600; font-size: var(--arc-type-lg);">
+    <div class="octo-bot-form-header">
+        <div class="octo-bot-form-header-copy">
+            <text class="octo-bot-form-title">
                 @(isEdit
                     ? AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogEditTitle)
                     : AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogCreateTitle))
@@ -30,53 +31,73 @@
         </AwA.Arc.Button>
     </div>
 
-    <AwSettingsGroup>
-        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogTitleLabel)">
+    <div class="octo-bot-form-body">
+        <div class="octo-bot-form-field" data-field="work-item-title">
+            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogTitleLabel)</text>
             <AwA.Arc.Input Value="@Title"
                            ValueChanged="@(v => Title = v)"
                            Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogTitlePlaceholder)"
                            Size="ControlSize.Small" />
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogStatusLabel)">
-            <AwA.Arc.Select Value="@StatusKey" ValueChanged="@(v => StatusKey = v)" Options="@StatusOptions" Size="ControlSize.Small" />
-        </AwSettingsRow>
-        <AwSettingsRow Header="@(AwBotUiHelpers.IsZh ? "优先级" : "Priority")">
-            <AwA.Arc.Select Value="@PriorityKey" ValueChanged="@(v => PriorityKey = v)" Options="@PriorityOptions" Size="ControlSize.Small" />
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogStartLabel)">
-            <AwA.Arc.Input Value="@StartAtText"
-                           ValueChanged="@(v => StartAtText = v)"
-                           Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogStartPlaceholder)"
-                           Size="ControlSize.Small" />
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogDueLabel)">
-            <AwA.Arc.Input Value="@DueAtText"
-                           ValueChanged="@(v => DueAtText = v)"
-                           Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogDuePlaceholder)"
-                           Size="ControlSize.Small" />
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogAllDayLabel)">
-            <AwA.Arc.Checkbox Checked="@IsAllDay" CheckedChanged="@(v => IsAllDay = v)" />
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarInspectorProgressLabel)">
-            <AwA.Arc.Slider Value="@ProgressValue" ValueChanged="@(v => ProgressValue = v)" Min="0" Max="100" Step="5" ShowValue="true" />
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogQuestionLabel)">
+        </div>
+
+        <div class="octo-bot-form-grid-2">
+            <div class="octo-bot-form-field">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogStatusLabel)</text>
+                <AwA.Arc.Select Value="@StatusKey" ValueChanged="@(v => StatusKey = v)" Options="@StatusOptions" Size="ControlSize.Small" />
+            </div>
+            <div class="octo-bot-form-field">
+                <text class="octo-bot-form-label">@(AwBotUiHelpers.IsZh ? "优先级" : "Priority")</text>
+                <AwA.Arc.Select Value="@PriorityKey" ValueChanged="@(v => PriorityKey = v)" Options="@PriorityOptions" Size="ControlSize.Small" />
+            </div>
+        </div>
+
+        <div class="octo-bot-form-grid-2">
+            <div class="octo-bot-form-field" data-field="work-item-start">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogStartLabel)</text>
+                <AwA.Arc.Input Value="@StartAtText"
+                               ValueChanged="@(v => StartAtText = v)"
+                               Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogStartPlaceholder)"
+                               Size="ControlSize.Small" />
+            </div>
+            <div class="octo-bot-form-field" data-field="work-item-due">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogDueLabel)</text>
+                <AwA.Arc.Input Value="@DueAtText"
+                               ValueChanged="@(v => DueAtText = v)"
+                               Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogDuePlaceholder)"
+                               Size="ControlSize.Small" />
+            </div>
+        </div>
+
+        <div class="octo-bot-form-slider-row">
+            <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
+                <AwA.Arc.Checkbox Checked="@IsAllDay" CheckedChanged="@(v => IsAllDay = v)" />
+                <text class="octo-bot-form-label" style="color: var(--arc-foreground);">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogAllDayLabel)</text>
+            </div>
+            <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 8px;">
+                <text class="octo-bot-form-label" style="flex-shrink: 0;">@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarInspectorProgressLabel)</text>
+                <div style="flex: 1; min-width: 0;">
+                    <AwA.Arc.Slider Value="@ProgressValue" ValueChanged="@(v => ProgressValue = v)" Min="0" Max="100" Step="5" ShowValue="true" />
+                </div>
+            </div>
+        </div>
+
+        <div class="octo-bot-form-field" data-field="work-item-question">
+            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogQuestionLabel)</text>
             <AwA.Arc.Input Value="@QuestionText"
                            ValueChanged="@(v => QuestionText = v)"
                            Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogQuestionPlaceholder)"
                            Size="ControlSize.Small" />
-        </AwSettingsRow>
-    </AwSettingsGroup>
-
-    @if (!string.IsNullOrWhiteSpace(ValidationError))
-    {
-        <div class="octo-channel-danger-banner">
-            <text>@ValidationError</text>
         </div>
-    }
 
-    <div class="octo-row-between" style="gap: 8px;">
+        @if (!string.IsNullOrWhiteSpace(ValidationError))
+        {
+            <div class="octo-channel-danger-banner">
+                <text>@ValidationError</text>
+            </div>
+        }
+    </div>
+
+    <div class="octo-bot-form-footer">
         <div class="octo-row-inline" style="gap: 6px;">
             <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
                 @AwBotUiHelpers.L(AppLangResourceKind.Cancel)
@@ -105,6 +126,7 @@
     public AwBotRuntimeBridge? Bridge { get; set; }
     public string? BotId { get; set; }
     public BotWorkItem? ExistingItem { get; set; }
+    public bool Inline { get; set; }
     public Action<BotWorkItem>? OnSaved { get; set; }
     public Action<BotWorkItem>? OnDeleted { get; set; }
     public Action? OnClose { get; set; }

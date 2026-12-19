@@ -558,23 +558,37 @@ public sealed class AwRunConfigsView : Component
             form.Children.Add(new Div
             {
                 Key = $"env-{i}",
-                Style = "display: flex; flex-direction: row; align-items: center; gap: 4px;",
+                Style = "display: flex; flex-direction: row; align-items: center; gap: 6px; width: 100%; min-width: 0;",
                 Children =
                 {
-                    new ArcInput
+                    new Div
                     {
-                        Size = ControlSize.Small,
-                        Value = row.Key,
-                        Placeholder = AwSettingsText.Bi("变量名 (如 PORT)", "KEY (e.g. PORT)"),
-                        ValueChanged = v => row.Key = v,
+                        Style = "flex: 0.9; min-width: 0;",
+                        Children =
+                        {
+                            new ArcInput
+                            {
+                                Size = ControlSize.Small,
+                                Value = row.Key,
+                                Placeholder = AwSettingsText.Bi("变量名 (如 PORT)", "KEY (e.g. PORT)"),
+                                ValueChanged = v => row.Key = v,
+                            },
+                        },
                     },
-                    new ArcInput
+                    new Div
                     {
-                        Size = ControlSize.Small,
-                        Value = row.Value,
-                        InputType = row.IsSecret ? "password" : "text",
-                        Placeholder = valuePlaceholder,
-                        ValueChanged = v => row.Value = v,
+                        Style = "flex: 1.1; min-width: 0;",
+                        Children =
+                        {
+                            new ArcInput
+                            {
+                                Size = ControlSize.Small,
+                                Value = row.Value,
+                                InputType = row.IsSecret ? "password" : "text",
+                                Placeholder = valuePlaceholder,
+                                ValueChanged = v => row.Value = v,
+                            },
+                        },
                     },
                     new ArcButton
                     {

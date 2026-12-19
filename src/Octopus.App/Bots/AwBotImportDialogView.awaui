@@ -5,8 +5,8 @@
 @using global::Octopus.Core.Bots
 
 <div class="octo-bot-dialog-card" data-slot="bot-import-dialog" data-lang="@LangVersion" data-rev="@Revision">
-    <div class="octo-row-between">
-        <text style="font-weight: 600; font-size: var(--arc-type-lg);">@AwBotUiHelpers.L(AppLangResourceKind.BotImportTitle)</text>
+    <div class="octo-bot-form-header">
+        <text class="octo-bot-form-title">@AwBotUiHelpers.L(AppLangResourceKind.BotImportTitle)</text>
         <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
             <Icon Document="@ArcIcons.X" Size="14px" />
         </AwA.Arc.Button>
@@ -123,7 +123,7 @@
         </div>
     }
 
-    <div class="octo-row-between">
+    <div class="octo-bot-form-footer">
         <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
             @AwBotUiHelpers.L(AppLangResourceKind.Cancel)
         </AwA.Arc.Button>

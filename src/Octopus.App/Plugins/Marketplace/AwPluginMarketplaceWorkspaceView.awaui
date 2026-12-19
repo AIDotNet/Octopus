@@ -866,7 +866,7 @@
                 </div>
 
                 <div style="display: flex; flex-direction: row; align-items: center; gap: 8px;">
-                    <div style="flex: 1;">
+                    <div style="flex: 1; min-width: 0;">
                         <AwA.Arc.Input Value="@EffectiveState.CustomSkillPath"
                                        ValueChanged="@(v => EffectiveState.CustomSkillPath = v)"
                                        Placeholder="@AwPluginMarketplaceState.Bi("添加自定义 Skills 目录（例如 ~/.my-agent/skills）", "Add custom skills folder (e.g. ~/.my-agent/skills)")"

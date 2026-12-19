@@ -6,6 +6,7 @@
 @using global::Octopus.Platform
 
 @{
+    SyncExternalProps();
     var loadedImage = AwSidebarStyles.TryLoadIconImage(SelectedImage, string.IsNullOrWhiteSpace(BotId) ? null : "bot-" + BotId);
     var resolvedIcon = loadedImage is null ? AwBotIcons.ResolveAvatarIcon(SelectedIcon) : null;
 }
@@ -128,18 +129,40 @@
     [State]
     private int _revision;
 
+    private string _lastSyncedColor = "";
+    private string _lastSyncedIcon = "";
+    private string _lastSyncedImage = "";
+
+    private void SyncExternalProps()
+    {
+        if (!string.IsNullOrWhiteSpace(InitialColor)
+            && !string.Equals(InitialColor, _lastSyncedColor, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastSyncedColor = InitialColor;
+            SelectedColor = InitialColor;
+        }
+
+        var normalizedIcon = string.IsNullOrWhiteSpace(InitialIcon) ? "" : InitialIcon;
+        if (!string.Equals(normalizedIcon, _lastSyncedIcon, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastSyncedIcon = normalizedIcon;
+            SelectedIcon = normalizedIcon;
+        }
+
+        var normalizedImage = string.IsNullOrWhiteSpace(InitialImage) ? "" : InitialImage;
+        if (!string.Equals(normalizedImage, _lastSyncedImage, StringComparison.Ordinal))
+        {
+            _lastSyncedImage = normalizedImage;
+            SelectedImage = normalizedImage;
+        }
+    }
+
     protected override void OnMount()
     {
         AwBotsStyles.EnsureRegistered();
         AwSettingsStyles.EnsureRegistered();
         AppLangResources.LanguageChanged += OnLanguageChanged;
-        if (!string.IsNullOrWhiteSpace(InitialColor))
-        {
-            SelectedColor = InitialColor;
-        }
-
-        SelectedIcon = string.IsNullOrWhiteSpace(InitialIcon) ? "" : InitialIcon;
-        SelectedImage = string.IsNullOrWhiteSpace(InitialImage) ? "" : InitialImage;
+        SyncExternalProps();
     }
 
     protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;

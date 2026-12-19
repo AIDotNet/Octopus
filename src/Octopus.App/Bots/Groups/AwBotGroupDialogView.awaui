@@ -5,9 +5,9 @@
 @using global::Octopus.Core.Bots
 
 <div class="octo-bot-dialog-card" data-slot="bot-group-dialog" data-lang="@LangVersion" data-rev="@Revision">
-    <div class="octo-row-between">
-        <div class="octo-col" style="gap: 2px;">
-            <text style="font-weight: 600; font-size: var(--arc-type-lg);">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogCreateTitle)</text>
+    <div class="octo-bot-form-header">
+        <div class="octo-bot-form-header-copy">
+            <text class="octo-bot-form-title">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogCreateTitle)</text>
             <text class="octo-settings-row-desc">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogCreateDescription)</text>
         </div>
         <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
@@ -15,72 +15,80 @@
         </AwA.Arc.Button>
     </div>
 
-    <AwSettingsGroup>
-        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogNameLabel)">
+    <div class="octo-bot-form-body">
+        <div class="octo-bot-form-field" data-field="group-name">
+            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogNameLabel)</text>
             <AwA.Arc.Input Value="@GroupName"
                            ValueChanged="@(v => GroupName = v)"
                            Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogNamePlaceholder)"
                            Size="ControlSize.Small" />
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogWorkingDirectoryLabel)">
-            <div class="octo-row-inline" style="gap: 6px; width: 100%;">
-                <div style="flex: 1; min-width: 0;">
+        </div>
+
+        <div class="octo-bot-form-field" data-field="group-working-dir">
+            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogWorkingDirectoryLabel)</text>
+            <div class="octo-bot-form-input-row">
+                <div class="octo-bot-form-input-grow">
                     <AwA.Arc.Input Value="@SharedDir"
                                    ValueChanged="@(v => SharedDir = v)"
                                    Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogWorkingDirectoryPlaceholder)"
                                    Size="ControlSize.Small" />
                 </div>
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => HandleBrowseFolder())">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => HandleBrowseFolder())">
                     <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
                 </AwA.Arc.Button>
             </div>
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogReplyModeLabel)">
-            <AwA.Arc.Select Value="@ReplyModeKey" ValueChanged="@(v => ReplyModeKey = v)" Options="@ReplyModeOptions" Size="ControlSize.Small" />
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogMaxHopsLabel)">
-            <AwA.Arc.Select Value="@MaxHopsKey" ValueChanged="@(v => MaxHopsKey = v)" Options="@MaxHopsOptions" Size="ControlSize.Small" />
-        </AwSettingsRow>
-    </AwSettingsGroup>
+        </div>
 
-    <div class="octo-col" style="gap: 6px;">
-        <text class="octo-settings-group-header">@AwBotUiHelpers.Format(AppLangResourceKind.BotGroupDialogMembersLabel, _selectedIds.Count)</text>
-        @if (AvailableBots.Count == 0)
-        {
-            <div class="octo-bot-card" style="padding: 12px;">
-                <text class="octo-settings-row-desc">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupNoBotsBody)</text>
+        <div class="octo-bot-form-grid-2">
+            <div class="octo-bot-form-field">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogReplyModeLabel)</text>
+                <AwA.Arc.Select Value="@ReplyModeKey" ValueChanged="@(v => ReplyModeKey = v)" Options="@ReplyModeOptions" Size="ControlSize.Small" />
             </div>
-        }
-        else
-        {
-            <div class="octo-settings-group-body">
-                @foreach (var bot in AvailableBots)
-                {
-                    var captured = bot;
-                    var picked = _selectedIds.Contains(captured.Id);
-                    <div @key="@captured.Id" class="octo-settings-row">
-                        <div class="octo-row-inline">
-                            <AwA.Arc.Checkbox Checked="@picked" CheckedChanged="@(v => SetMember(captured.Id, v))" />
-                            <div class="octo-bot-avatar" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(captured.Color)};")">
-                                @AwBotUiHelpers.GetInitial(captured.Name)
+            <div class="octo-bot-form-field">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogMaxHopsLabel)</text>
+                <AwA.Arc.Select Value="@MaxHopsKey" ValueChanged="@(v => MaxHopsKey = v)" Options="@MaxHopsOptions" Size="ControlSize.Small" />
+            </div>
+        </div>
+
+        <div class="octo-bot-form-field">
+            <text class="octo-bot-form-label">@AwBotUiHelpers.Format(AppLangResourceKind.BotGroupDialogMembersLabel, _selectedIds.Count)</text>
+            @if (AvailableBots.Count == 0)
+            {
+                <div class="octo-bot-form-surface">
+                    <text class="octo-settings-row-desc">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupNoBotsBody)</text>
+                </div>
+            }
+            else
+            {
+                <div class="octo-bot-form-list-box">
+                    @foreach (var bot in AvailableBots)
+                    {
+                        var captured = bot;
+                        var picked = _selectedIds.Contains(captured.Id);
+                        <div @key="@captured.Id" class="octo-bot-form-list-row" @onclick="@(() => SetMember(captured.Id, !picked))">
+                            <div class="octo-row-inline" style="gap: 8px; min-width: 0;">
+                                <AwA.Arc.Checkbox Checked="@picked" CheckedChanged="@(v => SetMember(captured.Id, v))" />
+                                <div class="octo-bot-avatar" style="@($"background-color:{AwBotUiHelpers.NormalizeColor(captured.Color)};")">
+                                    @AwBotUiHelpers.GetInitial(captured.Name)
+                                </div>
+                                <text style="font-weight: 500; font-size: 12.5px;">@captured.Name</text>
                             </div>
-                            <text style="font-weight: 500;">@captured.Name</text>
+                            <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.AgentId</AwA.Arc.Badge>
                         </div>
-                        <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.AgentId</AwA.Arc.Badge>
-                    </div>
-                }
+                    }
+                </div>
+            }
+        </div>
+
+        @if (!string.IsNullOrWhiteSpace(ErrorText))
+        {
+            <div class="octo-channel-danger-banner">
+                <text>@ErrorText</text>
             </div>
         }
     </div>
 
-    @if (!string.IsNullOrWhiteSpace(ErrorText))
-    {
-        <div class="octo-channel-danger-banner">
-            <text>@ErrorText</text>
-        </div>
-    }
-
-    <div class="octo-row-between">
+    <div class="octo-bot-form-footer">
         <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
             @AwBotUiHelpers.L(AppLangResourceKind.Cancel)
         </AwA.Arc.Button>

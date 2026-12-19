@@ -17,8 +17,8 @@
 }
 
 <div class="octo-bot-dialog-card" data-slot="bot-share-dialog" data-lang="@LangVersion" data-rev="@Revision">
-    <div class="octo-row-between">
-        <text style="font-weight: 600; font-size: var(--arc-type-lg);">
+    <div class="octo-bot-form-header">
+        <text class="octo-bot-form-title">
             @(string.IsNullOrWhiteSpace(displayName)
                 ? AwBotUiHelpers.L(AppLangResourceKind.BotSettingsShare)
                 : $"{AwBotUiHelpers.L(AppLangResourceKind.BotSettingsShare)} · {displayName}")
@@ -88,7 +88,7 @@
         <AwA.Arc.Badge Variant="BadgeVariant.Success">@CopyNotice</AwA.Arc.Badge>
     }
 
-    <div class="octo-row-between" style="gap: 8px; flex-wrap: wrap;">
+    <div class="octo-bot-form-footer" style="flex-wrap: wrap;">
         <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
             @AwBotUiHelpers.L(AppLangResourceKind.Cancel)
         </AwA.Arc.Button>

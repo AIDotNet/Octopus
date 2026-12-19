@@ -1,9 +1,12 @@
+@using global::AwAUI.Platform
+@using global::Octopus.App.Composition
+@using global::Octopus.App.Platform
 @using global::Octopus.Core.Bots
 
 <div class="octo-bot-dialog-card" data-slot="new-bot-dialog" data-lang="@LangVersion">
-    <div class="octo-row-between">
-        <div class="octo-col" style="gap: 2px;">
-            <text style="font-weight: 600; font-size: var(--arc-type-lg);">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogTitle)</text>
+    <div class="octo-bot-form-header">
+        <div class="octo-bot-form-header-copy">
+            <text class="octo-bot-form-title">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogTitle)</text>
             <text class="octo-settings-row-desc">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogDescription)</text>
         </div>
         <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
@@ -11,53 +14,78 @@
         </AwA.Arc.Button>
     </div>
 
-    <div class="octo-col" style="gap: 5px;">
-        <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogTemplateLabel)</text>
-        <AwA.Arc.SegmentedControl Value="@TemplateId" ValueChanged="OnTemplateChanged" Options="@TemplateOptions" Size="ControlSize.Small" />
-    </div>
+    <div class="octo-bot-form-body">
+        <div class="octo-bot-form-field">
+            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogTemplateLabel)</text>
+            <AwA.Arc.SegmentedControl Value="@TemplateId" ValueChanged="OnTemplateChanged" Options="@TemplateOptions" Size="ControlSize.Small" />
+        </div>
 
-    <AwSettingsGroup>
-        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotDialogNameLabel)">
+        <div class="octo-bot-form-field" data-field="bot-name">
+            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogNameLabel)</text>
             <AwA.Arc.Input Value="@BotName"
                            ValueChanged="@(v => BotName = v)"
                            Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotDialogNamePlaceholder)"
                            Size="ControlSize.Small" />
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotDialogAgentLabel)">
-            <AwA.Arc.Select Value="@AgentId" ValueChanged="@(v => AgentId = v)" Options="@EffectiveAgentOptions" Size="ControlSize.Small" />
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotDialogHostLabel)">
-            <AwA.Arc.Select Value="@HostDeviceKey" ValueChanged="@(v => HostDeviceKey = v)" Options="@EffectiveHostOptions" Size="ControlSize.Small" />
-        </AwSettingsRow>
-        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel)">
-            <AwA.Arc.Input Value="@WorkingDir"
-                           ValueChanged="@(v => WorkingDir = v)"
-                           Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryPlaceholder)"
-                           Size="ControlSize.Small" />
-        </AwSettingsRow>
-    </AwSettingsGroup>
+        </div>
 
-    <AwBotAvatarPickerView Initial="@AwBotUiHelpers.GetInitial(BotName)"
-                           InitialColor="@AvatarColor"
-                           InitialIcon="@AvatarIcon"
-                           InitialImage="@AvatarImage"
-                           OnColorChanged="@(c => AvatarColor = c)"
-                           OnAvatarChanged="@(choice => { AvatarColor = choice.Color; AvatarIcon = choice.Icon ?? ""; AvatarImage = choice.Image ?? ""; })" />
+        <div class="octo-bot-form-grid-2">
+            <div class="octo-bot-form-field" data-field="bot-agent">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogAgentLabel)</text>
+                <AwA.Arc.Select Value="@AgentId"
+                                ValueChanged="@(v => AgentId = v)"
+                                Options="@EffectiveAgentOptions"
+                                Size="ControlSize.Small" />
+            </div>
+            <div class="octo-bot-form-field" data-field="bot-host">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogHostLabel)</text>
+                <AwA.Arc.Select Value="@HostDeviceKey"
+                                ValueChanged="@(v => HostDeviceKey = v)"
+                                Options="@EffectiveHostOptions"
+                                Size="ControlSize.Small" />
+            </div>
+        </div>
 
-    <div class="octo-col" style="gap: 4px;">
-        <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogSoulLabel)</text>
-        <AwA.Arc.Textarea Value="@Soul"
-                          ValueChanged="@(v => Soul = v)"
-                          Rows="3"
-                          Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotDialogSoulPlaceholder)" />
+        <div class="octo-bot-form-field" data-field="bot-working-dir">
+            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel)</text>
+            <div class="octo-bot-form-input-row">
+                <div class="octo-bot-form-input-grow">
+                    <AwA.Arc.Input Value="@WorkingDir"
+                                   ValueChanged="@(v => WorkingDir = v)"
+                                   Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryPlaceholder)"
+                                   Size="ControlSize.Small" />
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => HandleBrowseWorkingDir())">
+                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                </AwA.Arc.Button>
+            </div>
+        </div>
+
+        <div class="octo-bot-form-surface">
+            <AwBotAvatarPickerView Initial="@AwBotUiHelpers.GetInitial(BotName)"
+                                   InitialColor="@AvatarColor"
+                                   InitialIcon="@AvatarIcon"
+                                   InitialImage="@AvatarImage"
+                                   OnColorChanged="@(c => AvatarColor = c)"
+                                   OnAvatarChanged="@(choice => { AvatarColor = choice.Color; AvatarIcon = choice.Icon ?? ""; AvatarImage = choice.Image ?? ""; })" />
+        </div>
+
+        <div class="octo-bot-form-field" data-field="bot-soul">
+            <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogSoulLabel)</text>
+            <AwA.Arc.Textarea Value="@Soul"
+                              ValueChanged="@(v => Soul = v)"
+                              Rows="3"
+                              Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotDialogSoulPlaceholder)" />
+        </div>
+
+        <div class="octo-bot-form-note">
+            <Icon Document="@ArcIcons.ShieldCheck" Size="13px" />
+            <text>@AwBotUiHelpers.L(AppLangResourceKind.BotDialogSafetyNote)</text>
+        </div>
     </div>
 
-    <div class="octo-row-inline" style="gap: 6px; color: var(--arc-text-muted);">
-        <Icon Document="@ArcIcons.ShieldCheck" Size="13px" />
-        <text style="font-size: 11.5px; color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogSafetyNote)</text>
-    </div>
-
-    <div class="octo-row-between">
+    <div class="octo-bot-form-footer">
         <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
             @AwBotUiHelpers.L(AppLangResourceKind.Cancel)
         </AwA.Arc.Button>
@@ -149,6 +177,44 @@
         BotName = AwBotUiHelpers.IsZh ? tpl.DefaultName : tpl.EnglishName;
         Soul = AwBotUiHelpers.IsZh ? tpl.DefaultSoulZh : tpl.DefaultSoulEn;
         AvatarColor = tpl.Color;
+    }
+
+    private void HandleBrowseWorkingDir()
+    {
+        var platform = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>() : null;
+        if (platform is not { StoragePicker.IsSupported: true })
+        {
+            return;
+        }
+
+        _ = BrowseWorkingDirAsync(platform);
+    }
+
+    private async Task BrowseWorkingDirAsync(AwPlatformServices platform)
+    {
+        try
+        {
+            var folder = await platform.StoragePicker.OpenFolderAsync(new FilePickerOptions
+            {
+                Title = AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel),
+            }).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(folder?.Path))
+            {
+                var dispatcher = platform.Dispatcher;
+                if (!dispatcher.CheckAccess())
+                {
+                    dispatcher.Post(() => WorkingDir = folder.Path);
+                }
+                else
+                {
+                    WorkingDir = folder.Path;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+        {
+            // Picker cancelled or unavailable in headless test environments.
+        }
     }
 
     private void OnCreate(global::AwAUI.UI.PointerEvent _)

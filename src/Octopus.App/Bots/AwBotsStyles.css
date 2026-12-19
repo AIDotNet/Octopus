@@ -1252,15 +1252,192 @@
 .octo-bot-dialog-card {
     display: flex;
     flex-direction: column;
-    gap: 12px;
-    padding: 18px;
-    border-radius: 12px;
+    gap: 14px;
+    padding: 20px;
+    border-radius: 14px;
     background-color: var(--arc-surface);
     border: 1px solid var(--arc-border);
+    box-shadow: 0 24px 64px rgba(0, 0, 0, 0.52);
     width: 520px;
     max-width: 94vw;
     max-height: 88vh;
+    overflow-x: hidden;
     overflow-y: auto;
+    box-sizing: border-box;
+}
+
+.octo-bot-dialog-card.compact {
+    width: 440px;
+}
+
+.octo-bot-dialog-card.inline {
+    width: 100%;
+    max-width: 100%;
+    max-height: none;
+    padding: 12px;
+    gap: 10px;
+    border-radius: 10px;
+    background-color: var(--arc-surface-muted);
+    box-shadow: none;
+}
+
+.octo-bot-form-header {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    justify-content: space-between;
+    gap: 12px;
+    padding-bottom: 12px;
+    border-bottom: 1px solid var(--arc-border-subtle);
+    min-width: 0;
+}
+
+.octo-bot-form-header-copy {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+    flex: 1;
+    min-width: 0;
+}
+
+.octo-bot-form-title {
+    font-weight: 600;
+    font-size: var(--arc-type-lg, 15px);
+    color: var(--arc-foreground);
+}
+
+.octo-bot-form-body {
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    min-width: 0;
+}
+
+.octo-bot-form-field {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    width: 100%;
+    min-width: 0;
+}
+
+.octo-bot-form-label {
+    font-size: var(--arc-type-xs, 11.5px);
+    font-weight: 600;
+    color: var(--arc-text-secondary);
+}
+
+.octo-bot-form-grid-2 {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 12px;
+    width: 100%;
+    min-width: 0;
+}
+
+.octo-bot-form-grid-2 > * {
+    flex: 1;
+    min-width: 0;
+}
+
+.octo-bot-dialog-card.inline .octo-bot-form-grid-2 {
+    flex-direction: column;
+    gap: 10px;
+}
+
+.octo-bot-form-input-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    width: 100%;
+    min-width: 0;
+}
+
+.octo-bot-form-input-grow {
+    flex: 1;
+    min-width: 0;
+}
+
+.octo-bot-form-surface {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 12px 14px;
+    border-radius: 10px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    min-width: 0;
+    box-sizing: border-box;
+}
+
+.octo-bot-form-list-box {
+    display: flex;
+    flex-direction: column;
+    border-radius: 9px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    max-height: 184px;
+    overflow-y: auto;
+    min-width: 0;
+}
+
+.octo-bot-form-list-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding: 8px 12px;
+    border-bottom: 1px solid var(--arc-border-subtle);
+    min-width: 0;
+    cursor: pointer;
+    transition: background-color 120ms ease;
+}
+
+.octo-bot-form-list-row:hover {
+    background-color: var(--arc-surface);
+}
+
+.octo-bot-form-list-row:last-child {
+    border-bottom-width: 0;
+}
+
+.octo-bot-form-slider-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    padding: 8px 12px;
+    border-radius: 9px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    min-width: 0;
+}
+
+.octo-bot-form-footer {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    padding-top: 12px;
+    border-top: 1px solid var(--arc-border-subtle);
+    min-width: 0;
+}
+
+.octo-bot-form-note {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 8px 10px;
+    border-radius: 8px;
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-text-secondary);
+    font-size: 11.5px;
+    min-width: 0;
 }
 
 /* ==================== Channel Setup Wizard & Inline Channel Detail ==================== */

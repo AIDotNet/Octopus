@@ -88,7 +88,7 @@
             </div>
 
             <div class="octo-bot-composer">
-                <div style="flex: 1;">
+                <div style="flex: 1; min-width: 0;">
                     <AwA.Arc.Input Value="@ComposerText"
                                    ValueChanged="@(v => ComposerText = v)"
                                    Placeholder="@AwBotUiHelpers.Format(AppLangResourceKind.BotHomeChatSubtitle, bot.Name)"

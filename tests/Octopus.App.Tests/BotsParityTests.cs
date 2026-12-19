@@ -1,3 +1,4 @@
+using AwA.Arc;
 using AwAUI;
 using AwAUI.UI;
 using Octopus.Agents;
@@ -6,9 +7,10 @@ using Octopus.App.Bots.Calendar;
 using Octopus.App.Bots.Groups;
 using Octopus.App.Bots.Live;
 using Octopus.App.Bots.Remote;
-using Octopus.App.Sidebar;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.App.Settings;
+using Octopus.App.Sidebar;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Storage;
@@ -371,6 +373,157 @@ public sealed class BotsParityTests
         session.PumpFrames(3);
         Assert.Equal("0", FindBySlot(root, "bots-workspace-view")!.GetAttribute("data-bot-count"));
         Assert.NotNull(FindBySlot(root, "bot-panel-empty"));
+    }
+
+    [Fact]
+    public void BotDialogs_And_SettingsRow_InputsNeverCollapseOrOverflow()
+    {
+        using var session = AwTestApp.Fresh();
+        AwBotsStyles.EnsureRegistered();
+        AwSettingsStyles.EnsureRegistered();
+
+        // 1. AwNewBotDialogView: stacked full-width inputs + 2-column Agent/Host grid.
+        var newBotDialog = new AwNewBotDialogView();
+        using (var handle = session.MountNode(newBotDialog, new Size(900, 820)))
+        {
+            session.PumpFrames(2);
+            var dialog = FindBySlot(handle.Root.RootElement, "new-bot-dialog")!;
+            var dialogRect = dialog.GetBoundingRect();
+            Assert.True(dialogRect.Width >= 500f && dialogRect.Width <= 540f, $"Unexpected dialog width: {dialogRect.Width}px");
+
+            var inputs = FindAllByTag(dialog, "input");
+            Assert.Equal(2, inputs.Count);
+            foreach (var input in inputs)
+            {
+                var r = input.GetBoundingRect();
+                Assert.True(r.Width >= 340f, $"Expected full-width NewBot input (>= 340px), got {r.Width}px.");
+                Assert.True(
+                    r.X >= dialogRect.X - 1f && (r.X + r.Width) <= (dialogRect.X + dialogRect.Width + 1f),
+                    $"Input ({r.X}..{r.X + r.Width}) overflowed dialog ({dialogRect.X}..{dialogRect.X + dialogRect.Width}).");
+            }
+
+            var agentField = FindByAttr(dialog, "data-field", "bot-agent")!.GetBoundingRect();
+            var hostField = FindByAttr(dialog, "data-field", "bot-host")!.GetBoundingRect();
+            Assert.True(Math.Abs(agentField.Y - hostField.Y) < 4f, $"Expected Agent/Host side-by-side, got Y={agentField.Y} vs {hostField.Y}.");
+            Assert.True(hostField.X >= agentField.X + agentField.Width, "Expected Host column to the right of Agent column.");
+            Assert.True(agentField.Width >= 180f && hostField.Width >= 180f, $"Expected 2-column selectors >= 180px, got {agentField.Width}px / {hostField.Width}px.");
+        }
+
+        // 2. AwBotGroupDialogView: full-width name and shared directory inputs inside dialog bounds.
+        var groupDialog = new AwBotGroupDialogView();
+        using (var handle = session.MountNode(groupDialog, new Size(900, 820)))
+        {
+            session.PumpFrames(2);
+            var dialog = FindBySlot(handle.Root.RootElement, "bot-group-dialog")!;
+            var dialogRect = dialog.GetBoundingRect();
+            var inputs = FindAllByTag(dialog, "input");
+            Assert.Equal(2, inputs.Count);
+            foreach (var input in inputs)
+            {
+                var r = input.GetBoundingRect();
+                Assert.True(r.Width >= 340f, $"Expected full-width GroupDialog input (>= 340px), got {r.Width}px.");
+                Assert.True(
+                    r.X >= dialogRect.X - 1f && (r.X + r.Width) <= (dialogRect.X + dialogRect.Width + 1f),
+                    $"GroupDialog input overflowed dialog ({r.X + r.Width} > {dialogRect.X + dialogRect.Width}).");
+            }
+        }
+
+        // 3. AwBotWorkItemDialogView: modal mode (side-by-side dates) and inline 280px right-panel mode.
+        var workItemModal = new AwBotWorkItemDialogView();
+        using (var handle = session.MountNode(workItemModal, new Size(900, 820)))
+        {
+            session.PumpFrames(2);
+            var dialog = FindBySlot(handle.Root.RootElement, "bot-work-item-dialog")!;
+            var dialogRect = dialog.GetBoundingRect();
+            var inputs = FindAllByTag(dialog, "input");
+            Assert.Equal(4, inputs.Count);
+            foreach (var input in inputs)
+            {
+                var r = input.GetBoundingRect();
+                Assert.True(r.Width >= 180f, $"Expected WorkItem modal input >= 180px, got {r.Width}px.");
+                Assert.True(
+                    r.X >= dialogRect.X - 1f && (r.X + r.Width) <= (dialogRect.X + dialogRect.Width + 1f),
+                    $"WorkItem modal input overflowed dialog ({r.X + r.Width} > {dialogRect.X + dialogRect.Width}).");
+            }
+
+            var startField = FindByAttr(dialog, "data-field", "work-item-start")!.GetBoundingRect();
+            var dueField = FindByAttr(dialog, "data-field", "work-item-due")!.GetBoundingRect();
+            Assert.True(Math.Abs(startField.Y - dueField.Y) < 4f, $"Expected Start/Due fields side-by-side, got Y={startField.Y} vs {dueField.Y}.");
+        }
+
+        var workItemInline = new AwBotWorkItemDialogView { Inline = true };
+        using (var handle = session.MountNode(workItemInline, new Size(280, 820)))
+        {
+            session.PumpFrames(2);
+            var dialog = FindBySlot(handle.Root.RootElement, "bot-work-item-dialog")!;
+            var dialogRect = dialog.GetBoundingRect();
+            Assert.True(dialogRect.Width <= 281f, $"Expected inline WorkItem card to fit 280px sidebar, got {dialogRect.Width}px.");
+            var inputs = FindAllByTag(dialog, "input");
+            Assert.Equal(4, inputs.Count);
+            foreach (var input in inputs)
+            {
+                var r = input.GetBoundingRect();
+                Assert.True(r.Width >= 180f, $"Expected inline WorkItem input >= 180px, got {r.Width}px.");
+                Assert.True(
+                    (r.X + r.Width) <= 281f,
+                    $"Inline WorkItem input overflowed 280px sidebar ({r.X + r.Width} > 281).");
+            }
+        }
+
+        // 4. Bare AwA.Arc.Input directly inside AwSettingsRow must never collapse or overflow its 520px row.
+        var bareRowHost = new Div
+        {
+            Style = "width: 520px; padding: 12px; box-sizing: border-box;",
+            Children =
+            [
+                new AwSettingsRow
+                {
+                    Header = "Name",
+                    Children =
+                    [
+                        new AwA.Arc.Input
+                        {
+                            Value = "",
+                            Placeholder = "e.g. PR Reviewer",
+                            Size = ControlSize.Small,
+                        },
+                    ],
+                },
+            ],
+        };
+        using (var handle = session.MountNode(bareRowHost, new Size(640, 200)))
+        {
+            session.PumpFrames(2);
+            var row = FindBySlot(handle.Root.RootElement, "settings-row")!;
+            var rowRect = row.GetBoundingRect();
+            var inputs = FindAllByTag(row, "input");
+            Assert.Single(inputs);
+            var inputRect = inputs[0].GetBoundingRect();
+            Assert.True(inputRect.Width >= 180f, $"Expected bare AwSettingsRow input >= 180px, got {inputRect.Width}px.");
+            Assert.True(
+                (inputRect.X + inputRect.Width) <= (rowRect.X + rowRect.Width + 1f),
+                $"Bare AwSettingsRow input overflowed row ({inputRect.X + inputRect.Width} > {rowRect.X + rowRect.Width}).");
+        }
+    }
+
+    private static List<Element> FindAllByTag(Element root, string tag)
+    {
+        var results = new List<Element>();
+        CollectByTag(root, tag, results);
+        return results;
+    }
+
+    private static void CollectByTag(Element element, string tag, List<Element> results)
+    {
+        if (string.Equals(element.Tag, tag, StringComparison.OrdinalIgnoreCase))
+        {
+            results.Add(element);
+        }
+
+        foreach (var child in element.Children)
+        {
+            CollectByTag(child, tag, results);
+        }
     }
 
     private static Element? FindBySlot(Element root, string slot) =>

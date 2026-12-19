@@ -83,10 +83,12 @@
         {
             <div class="octo-row-between" style="gap: 8px; margin-top: 6px;">
                 <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.ExternalImportProfile)</text>
-                <AwA.Arc.Select Value="@SelectedProfileId"
-                                ValueChanged="OnProfileSelected"
-                                Options="@_profileOptions"
-                                Size="ControlSize.Small" />
+                <div style="min-width: 170px; max-width: 60%;">
+                    <AwA.Arc.Select Value="@SelectedProfileId"
+                                    ValueChanged="OnProfileSelected"
+                                    Options="@_profileOptions"
+                                    Size="ControlSize.Small" />
+                </div>
             </div>
         }
     </div>

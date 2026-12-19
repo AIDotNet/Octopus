@@ -18,7 +18,7 @@
         </div>
         <div class="octo-settings-card" style="gap: 10px;" data-slot="remote-hosts-pairing-card">
             <div class="octo-row-inline" style="gap: 8px;">
-                <div style="flex: 1;">
+                <div style="flex: 1; min-width: 0;">
                     <AwA.Arc.Input Value="@PairingUriInput"
                                    ValueChanged="@(v => PairingUriInput = v)"
                                    Disabled="@IsPairing"

@@ -19,9 +19,9 @@
      data-platform="@SelectedPlatform"
      data-lang="@LangVersion"
      data-rev="@Revision">
-    <div class="octo-row-between">
+    <div class="octo-bot-form-header">
         <div class="octo-row-inline" style="gap: 8px; min-width: 0;">
-            <text style="font-weight: 600; font-size: var(--arc-type-lg);">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardTitle)</text>
+            <text class="octo-bot-form-title">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardTitle)</text>
             @if (IsRemoteHost)
             {
                 <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AwBotUiHelpers.L(AppLangResourceKind.DeviceSectionRemote)</AwA.Arc.Badge>
@@ -257,7 +257,7 @@
                 }
             }
 
-            <div class="octo-row-between" style="padding-top: 2px;">
+            <div class="octo-bot-form-footer">
                 <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => BackToStep1())">
                     @AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardBack)
                 </AwA.Arc.Button>
@@ -269,32 +269,39 @@
     }
     else if (Step == 3)
     {
-        <div class="octo-col" style="gap: 10px;">
+        <div class="octo-bot-form-body">
             <text style="font-weight: 600; font-size: 13px;">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardStepDelivery)</text>
-            <AwSettingsGroup>
-                <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotDialogNameLabel)">
-                    <AwA.Arc.Input Value="@DisplayName"
-                                   ValueChanged="@(v => DisplayName = v)"
-                                   Placeholder="@(selectedProvider?.Title ?? AwBotUiHelpers.FormatChannelPlatformTitle(SelectedPlatform))"
-                                   Size="ControlSize.Small" />
-                </AwSettingsRow>
-                <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailStreamMode)">
-                    <AwA.Arc.SegmentedControl Value="@DeliveryMode" ValueChanged="@(v => DeliveryMode = v)" Options="@DeliveryOptions" Size="ControlSize.Small" />
-                </AwSettingsRow>
-                <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailGroupPolicy)">
+            <div class="octo-bot-form-field" data-field="channel-display-name">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogNameLabel)</text>
+                <AwA.Arc.Input Value="@DisplayName"
+                               ValueChanged="@(v => DisplayName = v)"
+                               Placeholder="@(selectedProvider?.Title ?? AwBotUiHelpers.FormatChannelPlatformTitle(SelectedPlatform))"
+                               Size="ControlSize.Small" />
+            </div>
+
+            <div class="octo-bot-form-field">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailStreamMode)</text>
+                <AwA.Arc.SegmentedControl Value="@DeliveryMode" ValueChanged="@(v => DeliveryMode = v)" Options="@DeliveryOptions" Size="ControlSize.Small" />
+            </div>
+
+            <div class="octo-bot-form-grid-2">
+                <div class="octo-bot-form-field">
+                    <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailGroupPolicy)</text>
                     <AwA.Arc.Select Value="@GroupPolicy" ValueChanged="@(v => GroupPolicy = v)" Options="@GroupPolicyOptions" Size="ControlSize.Small" />
-                </AwSettingsRow>
-                <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermission)">
+                </div>
+                <div class="octo-bot-form-field">
+                    <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsPermission)</text>
                     <AwA.Arc.Select Value="@PermissionMode" ValueChanged="@(v => PermissionMode = v)" Options="@PermissionOptions" Size="ControlSize.Small" />
-                </AwSettingsRow>
-            </AwSettingsGroup>
+                </div>
+            </div>
+
             @if (!string.IsNullOrWhiteSpace(VerifyError))
             {
                 <div class="octo-channel-danger-banner" data-slot="channel-save-error">
                     <text>@VerifyError</text>
                 </div>
             }
-            <div class="octo-row-between">
+            <div class="octo-bot-form-footer">
                 <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => Step = 2)">
                     @AwBotUiHelpers.L(AppLangResourceKind.BotChannelWizardBack)
                 </AwA.Arc.Button>

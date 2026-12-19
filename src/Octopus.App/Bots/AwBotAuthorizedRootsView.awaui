@@ -44,7 +44,7 @@
             }
         }
         <div class="octo-settings-row">
-            <div style="flex: 1;">
+            <div style="flex: 1; min-width: 0;">
                 <AwA.Arc.Input Value="@NewRootPath"
                                ValueChanged="@(v => NewRootPath = v)"
                                Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryPlaceholder)"

@@ -20,7 +20,7 @@ public static partial class AwBotsStyles
     {
         if (Interlocked.Exchange(ref s_registered, 1) == 0)
         {
-            AppStyleSheets.Register(Css, SourceName);
+            AppStyleSheets.RegisterOrUpdate(Css, SourceName);
         }
     }
 }
