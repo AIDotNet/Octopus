@@ -33,6 +33,7 @@ using Octopus.App.Explorer;
 using Octopus.App.Files;
 using Octopus.App.Files.Live;
 using Octopus.App.Localization;
+using Octopus.App.Onboarding;
 using Octopus.App.Platform;
 using Octopus.App.Plugins;
 using Octopus.App.Plugins.Live;
@@ -5546,6 +5547,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
     public void OpenOnboarding()
     {
+        AwOnboardingStyles.EnsureRegistered();
         IsOnboardingOpen = true;
         CloseTransientPopovers();
         NotifyStateChanged();
@@ -5560,6 +5562,61 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         IsOnboardingOpen = false;
         NotifyStateChanged();
+    }
+
+    public async Task LaunchOnboardingFirstSessionAsync(
+        AwOnboardingLaunchRequest request,
+        bool closeOnboarding = false,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.LayoutPreset))
+        {
+            LayoutState.ApplyPreset(request.LayoutPreset);
+        }
+
+        var targetProjectId = request.ProjectId;
+        if (string.IsNullOrWhiteSpace(targetProjectId)
+            && !string.IsNullOrWhiteSpace(request.ProjectPath)
+            && Directory.Exists(request.ProjectPath))
+        {
+            var project = await AddProjectAsync(request.ProjectPath, request.ProjectName, cancellationToken: cancellationToken)
+                .ConfigureAwait(false);
+            targetProjectId = project.Id;
+        }
+
+        if (!string.IsNullOrWhiteSpace(targetProjectId))
+        {
+            await SelectProjectAsync(targetProjectId, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(request.BackendRef) && !string.IsNullOrWhiteSpace(request.AgentId))
+            {
+                _projects.SetProjectAgentBackend(targetProjectId, request.AgentId, request.BackendRef);
+            }
+        }
+
+        var agentId = string.IsNullOrWhiteSpace(request.AgentId) ? "claude" : request.AgentId;
+        if (_projects.Current is not null)
+        {
+            if (request.Surface == AgentSurface.Terminal)
+            {
+                var def = _agentCatalog.Find(agentId);
+                OpenTerminalTab(title: def?.Name ?? agentId);
+            }
+            else
+            {
+                OpenAgentTab(agentId);
+            }
+        }
+
+        if (closeOnboarding)
+        {
+            CloseOnboarding();
+        }
     }
 
     public void ShowUpdateCard(string version, string state = "available", string? releaseNotes = null)

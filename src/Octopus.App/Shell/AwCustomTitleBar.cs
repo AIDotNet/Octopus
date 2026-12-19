@@ -376,6 +376,7 @@ public sealed class AwCustomTitleBar : Component
                 Width = size,
                 Height = size,
                 Class = "octopus-brand-logo",
+                Style = FormattableString.Invariant($"width:{size:0.##}px;height:{size:0.##}px;"),
             };
             image.Attributes["data-slot"] = "octopus-brand-logo";
             return image;

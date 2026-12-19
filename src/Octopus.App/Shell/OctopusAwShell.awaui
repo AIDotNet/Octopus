@@ -942,17 +942,22 @@
 
     @if (Runtime is { IsOnboardingOpen: true } onboardingRuntime)
     {
-        <div class="octopus-modal-scrim centered" data-slot="octopus-onboarding-overlay">
-            <div style="width: 780px; max-width: 96vw; height: 560px; max-height: 92vh; overflow: hidden; border-radius: 12px;">
-                <AwOnboardingView Settings="@onboardingRuntime.Settings"
-                                  ThemeService="@EffectiveThemeService"
-                                  ProjectService="@onboardingRuntime.ProjectService"
-                                  AgentCatalog="@onboardingRuntime.AgentCatalog"
-                                  AgentScanner="@onboardingRuntime.AgentScanner"
-                                  PlatformServices="@onboardingRuntime.PlatformServices"
-                                  OnCompleted="onboardingRuntime.CloseOnboarding"
-                                  OnSkipped="onboardingRuntime.CloseOnboarding" />
-            </div>
+        <div class="octo-onboarding-fullscreen" data-slot="octopus-onboarding-overlay">
+            <AwOnboardingView Settings="@onboardingRuntime.Settings"
+                              ThemeService="@EffectiveThemeService"
+                              LayoutState="@EffectiveLayoutState"
+                              ProjectService="@onboardingRuntime.ProjectService"
+                              AgentCatalog="@onboardingRuntime.AgentCatalog"
+                              AgentScanner="@onboardingRuntime.AgentScanner"
+                              PlatformServices="@onboardingRuntime.PlatformServices"
+                              Chrome="@ChromeController"
+                              LeftInset="@LeftTrafficLightInset"
+                              OnFirstSessionRequested="@(req => _ = onboardingRuntime.LaunchOnboardingFirstSessionAsync(req))"
+                              OnOpenSignIn="OpenAccountSignIn"
+                              OnOpenExternalImport="@(() => { IsExternalImportOpen = true; BumpRender(); })"
+                              OnOpenProvidersSettings="@(() => { onboardingRuntime.CloseOnboarding(); OpenSettings("providers"); })"
+                              OnCompleted="onboardingRuntime.CloseOnboarding"
+                              OnSkipped="onboardingRuntime.CloseOnboarding" />
         </div>
     }
 
@@ -2731,8 +2736,8 @@
 
         if (Runtime is { PlatformServices.Platform: { } platform }
             && !IsHeadlessPlatform(platform)
-            && EffectiveSettings?.Current.Onboarding.Status == OnboardingStatus.NotStarted
-            && Runtime.Projects.Count == 0)
+            && EffectiveSettings?.Current.Onboarding.Status is OnboardingStatus.NotStarted or OnboardingStatus.InProgress
+            && (Runtime.Projects.Count == 0 || EffectiveSettings.Current.Onboarding.Status == OnboardingStatus.InProgress))
         {
             Runtime.OpenOnboarding();
         }

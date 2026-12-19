@@ -96,6 +96,9 @@
         <PackageReference Include="AwAUI.Arc.Terminal" />
         <PackageReference Include="AwAUI.Arc.Video" />
         <PackageReference Include="AwAUI.Arc.QrCode" />
+        <PackageReference Include="AwAUI.Arc.Special.Motion" />
+        <PackageReference Include="AwAUI.Arc.Special.Surfaces" />
+        <PackageReference Include="AwAUI.Arc.Special.Ai" />
 
         <PackageReference Include="CommunityToolkit.Mvvm" />
     </ItemGroup>
