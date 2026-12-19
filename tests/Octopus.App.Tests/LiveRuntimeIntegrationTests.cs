@@ -470,6 +470,68 @@ public sealed class LiveRuntimeIntegrationTests
     }
 
     [Fact]
+    public async Task Live_shell_entering_bot_mode_auto_opens_selected_bot_chat_tab_without_empty_onboarding()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+
+        try
+        {
+            env.ConfigureHost();
+            var botBridge = AwAppHost.Get<AwBotRuntimeBridge>();
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+
+            var botA = botBridge.CreateBot(new NewBotRequest(
+                Name: "Product PM",
+                AgentId: "claude",
+                Color: "#5B5BD6",
+                TemplateId: null,
+                Soul: "Track milestones"));
+            var botB = botBridge.CreateBot(new NewBotRequest(
+                Name: "XiaoLi",
+                AgentId: "claude",
+                Color: "#10B981",
+                TemplateId: null,
+                Soul: "Daily watch"));
+            botBridge.SelectBot(botB.Id);
+            runtime.SidebarState.ExitBotMode();
+
+            using var session = AwTestApp.Fresh();
+            var shell = new OctopusAwShell
+            {
+                Runtime = runtime,
+                ThemeService = runtime.ThemeService,
+            };
+
+            using var mounted = session.MountNode(shell, new AwAUI.Size(1280, 800));
+            session.PumpFrames(2);
+
+            Assert.False(runtime.SidebarState.IsBotMode);
+            runtime.SidebarState.EnterBotMode();
+            session.PumpFrames(3);
+
+            var dockB = runtime.GetBotDock(botB.Id);
+            var dockA = runtime.GetBotDock(botA.Id);
+            Assert.True(dockB.PaneCount > 0);
+            Assert.Equal(0, dockA.PaneCount);
+            Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "bot-workspace-empty-first"));
+
+            // Switching to botA opens botA's own isolated dock without mixing botB's tabs
+            shell.SelectBot(botA.Id);
+            session.PumpFrames(3);
+            Assert.True(dockA.PaneCount > 0);
+            Assert.NotSame(dockA.Workspace, dockB.Workspace);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
     public async Task Wave4_agent_tab_uses_real_AwAcpSessionController_streams_turns_tracks_lifecycle_and_degrades_gracefully()
     {
         var ct = TestContext.Current.CancellationToken;

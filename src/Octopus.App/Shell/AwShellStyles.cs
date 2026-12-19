@@ -539,6 +539,7 @@ public static class AwShellStyles
         }
 
         .octopus-dock-strip {
+            position: relative;
             display: flex;
             flex-direction: row;
             align-items: center;
@@ -587,6 +588,43 @@ public static class AwShellStyles
         .octopus-dock-tab.active {
             background-color: var(--octopus-theme-tab-active-background, var(--arc-surface-raised));
             color: var(--arc-foreground);
+        }
+
+        .octopus-dock-tab.dragging {
+            opacity: 0.42;
+        }
+
+        .octopus-dock-drag-ghost {
+            position: absolute;
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            height: var(--arc-dock-tab-height, 26px);
+            max-width: var(--octopus-tab-max-width, 168px);
+            padding: 0 10px;
+            gap: var(--arc-dock-tab-item-gap, 5px);
+            border-radius: var(--octopus-theme-tab-corner-radius, 6px);
+            background-color: var(--octopus-theme-tab-active-background, var(--arc-surface-raised, var(--arc-surface)));
+            border: 1px solid var(--arc-accent);
+            color: var(--arc-foreground);
+            font-size: var(--arc-dock-tab-font-size, var(--arc-type-sm, 12px));
+            font-weight: 500;
+            box-shadow: 0 10px 24px rgba(0, 0, 0, 0.36), 0 2px 6px rgba(0, 0, 0, 0.22);
+            opacity: 0.94;
+            pointer-events: none;
+            z-index: 60;
+        }
+
+        .octopus-dock-tab-drop-line {
+            position: absolute;
+            top: 4px;
+            bottom: 4px;
+            width: 2px;
+            border-radius: 1px;
+            background-color: var(--arc-accent-strong, var(--arc-accent));
+            box-shadow: 0 0 6px var(--arc-accent-subtle, rgba(59, 130, 246, 0.35));
+            pointer-events: none;
+            z-index: 45;
         }
 
         .octopus-dock-tab-title {
@@ -659,6 +697,7 @@ public static class AwShellStyles
         }
 
         .octopus-dock-body {
+            position: relative;
             display: flex;
             flex-direction: column;
             flex: 1;
@@ -667,6 +706,53 @@ public static class AwShellStyles
             min-height: 0;
             overflow: hidden;
             background-color: var(--octopus-theme-workspace-background, var(--arc-background));
+        }
+
+        .octopus-dock-drop-preview {
+            position: absolute;
+            border-radius: var(--arc-radius-panel, 8px);
+            background-color: var(--arc-accent-subtle, rgba(59, 130, 246, 0.16));
+            border: 1.5px solid var(--arc-accent);
+            opacity: 0.85;
+            pointer-events: none;
+            z-index: 44;
+            box-sizing: border-box;
+            transition: top 90ms ease, right 90ms ease, bottom 90ms ease, left 90ms ease;
+        }
+
+        .octopus-dock-drop-preview.left {
+            top: 6px;
+            bottom: 6px;
+            left: 6px;
+            right: 50%;
+        }
+
+        .octopus-dock-drop-preview.right {
+            top: 6px;
+            bottom: 6px;
+            left: 50%;
+            right: 6px;
+        }
+
+        .octopus-dock-drop-preview.top {
+            top: 6px;
+            bottom: 50%;
+            left: 6px;
+            right: 6px;
+        }
+
+        .octopus-dock-drop-preview.bottom {
+            top: 50%;
+            bottom: 6px;
+            left: 6px;
+            right: 6px;
+        }
+
+        .octopus-dock-drop-preview.center {
+            top: 6px;
+            right: 6px;
+            bottom: 6px;
+            left: 6px;
         }
 
         .octopus-dock-empty {

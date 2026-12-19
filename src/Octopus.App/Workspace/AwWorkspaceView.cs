@@ -31,6 +31,10 @@ public sealed class AwWorkspaceView : Component
 
     public bool IsBotMode { get; set; }
 
+    public bool HasBots { get; set; }
+
+    public string? SelectedBotName { get; set; }
+
     public bool HasProject { get; set; } = true;
 
     public bool ShowTopStrip { get; set; } = true;
@@ -56,6 +60,8 @@ public sealed class AwWorkspaceView : Component
     public Action? OnNewTerminal { get; set; }
 
     public Action? OnNewAgent { get; set; }
+
+    public Action? OnNewBot { get; set; }
 
     public Action? OnOpenFile { get; set; }
 
@@ -251,9 +257,48 @@ public sealed class AwWorkspaceView : Component
         };
     }
 
-    private Node BuildEmptyBotBody() =>
-        new Div
+    private Node BuildEmptyBotBody()
+    {
+        if (HasBots)
         {
+            var botLabel = !string.IsNullOrWhiteSpace(SelectedBotName)
+                ? SelectedBotName!.Trim()
+                : (BotDock?.BotName ?? "Bot");
+            var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+            var title = isZh ? $"开始与 {botLabel} 对话" : $"Start chatting with {botLabel}";
+            var subtitle = isZh
+                ? "从左侧选择历史会话，或点击下方按钮新建一个对话标签。"
+                : "Select a conversation from the sidebar, or start a new chat tab below.";
+
+            return new Div
+            {
+                Attributes = { ["data-slot"] = "bot-workspace-empty-chat" },
+                Style = "display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;gap:10px;padding:24px;",
+                Children =
+                [
+                    new Svg(ArcIcons.MessageSquare) { Style = "width:28px;height:28px;color:var(--arc-accent-strong);" },
+                    new Text(title)
+                    {
+                        Style = "font-size:var(--arc-type-lg);font-weight:600;",
+                    },
+                    new Text(subtitle)
+                    {
+                        Style = "font-size:var(--arc-type-sm);color:var(--arc-text-secondary);",
+                    },
+                    new ArcButton
+                    {
+                        Variant = ButtonVariant.Primary,
+                        Size = ControlSize.Medium,
+                        OnClick = _ => OnNewAgent?.Invoke(),
+                        Children = [new Text(AppLangResources.Get(AppLangResourceKind.BotNewChat))],
+                    },
+                ],
+            };
+        }
+
+        return new Div
+        {
+            Attributes = { ["data-slot"] = "bot-workspace-empty-first" },
             Style = "display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;gap:10px;padding:24px;",
             Children =
             [
@@ -270,11 +315,12 @@ public sealed class AwWorkspaceView : Component
                 {
                     Variant = ButtonVariant.Primary,
                     Size = ControlSize.Medium,
-                    OnClick = _ => OnNewAgent?.Invoke(),
+                    OnClick = _ => (OnNewBot ?? OnNewAgent)?.Invoke(),
                     Children = [new Text(AppLangResources.Get(AppLangResourceKind.BotNewButton))],
                 },
             ],
         };
+    }
 
     private void HandleActivatePane(DockPane pane)
     {
@@ -395,6 +441,8 @@ public sealed class AwWorkspaceView : Component
         var prevIsBotMode = _lastIsBotMode;
 
         IsBotMode = o.IsBotMode;
+        HasBots = o.HasBots;
+        SelectedBotName = o.SelectedBotName;
         HasProject = o.HasProject;
         ShowTopStrip = o.ShowTopStrip;
         SwitchDirection = o.SwitchDirection;
@@ -405,6 +453,7 @@ public sealed class AwWorkspaceView : Component
         OnNewProject = o.OnNewProject;
         OnNewTerminal = o.OnNewTerminal;
         OnNewAgent = o.OnNewAgent;
+        OnNewBot = o.OnNewBot;
         OnOpenFile = o.OnOpenFile;
         OnAddTabRequested = o.OnAddTabRequested;
         OnDragStart = o.OnDragStart;

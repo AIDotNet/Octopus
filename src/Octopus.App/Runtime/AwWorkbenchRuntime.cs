@@ -96,6 +96,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
     private readonly ISshHostCatalog? _sshHostCatalog;
     private readonly ISecretStore? _secretStore;
     private readonly Dictionary<string, AwProjectDockController> _projectDocks = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AwBotDockController> _botDocksByBotId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string OriginalText, string ModifiedText, bool CanEdit)> _pendingDiffPayloads = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AwAcpSessionController> _agentSessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AwPluginLiveSurface> _pluginSurfaces = new(StringComparer.Ordinal);
@@ -191,7 +192,6 @@ public sealed class AwWorkbenchRuntime : IDisposable
         WarmDocking = warmDocking ?? new AwWarmAgentDocking();
         TabRegistry = new AwTabContentRegistry(CreateTabContent);
         CloseConfirmation = new AwCloseConfirmation(TabRegistry, Dialogs);
-        BotDock = new AwBotDockController("default-bot", "Octopus Bot", Path.Combine(_paths.DataDirectory, "bots"), TabRegistry, CloseConfirmation, warmDocking: WarmDocking);
     }
 
     public IProjectService ProjectService => _projects;
@@ -224,7 +224,24 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
     public AwCloseConfirmation CloseConfirmation { get; }
 
-    public AwBotDockController BotDock { get; }
+    public AwBotDockController BotDock => GetOrCreateBotDock(_botBridge?.SelectedBotId ?? Bots.FirstOrDefault()?.Id);
+
+    /// <summary>Returns the isolated dock controller for <paramref name="botId"/>, creating it lazily.</summary>
+    public AwBotDockController GetBotDock(string? botId) => GetOrCreateBotDock(botId);
+
+    /// <summary>Disposes and removes the cached dock controller for a deleted Bot.</summary>
+    public void ReleaseBotDock(string? botId)
+    {
+        if (string.IsNullOrWhiteSpace(botId))
+        {
+            return;
+        }
+
+        if (_botDocksByBotId.Remove(botId.Trim(), out var dock))
+        {
+            dock.Dispose();
+        }
+    }
 
     public AwBotRuntimeBridge? BotBridge => _botBridge;
 
@@ -2898,7 +2915,12 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         _projectDocks.Clear();
         ActiveProjectDock = null;
-        BotDock.Dispose();
+        foreach (var botDock in _botDocksByBotId.Values)
+        {
+            botDock.Dispose();
+        }
+
+        _botDocksByBotId.Clear();
         _terminalStates.Clear();
         _pendingDiffPayloads.Clear();
         _explorerPluginPanels.Clear();
@@ -2964,6 +2986,87 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         _projectDocks[project.Id] = dock;
         return dock;
+    }
+
+    private AwBotDockController GetOrCreateBotDock(string? botId)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        var resolvedId = !string.IsNullOrWhiteSpace(botId)
+            ? botId.Trim()
+            : (_botBridge?.SelectedBotId ?? Bots.FirstOrDefault()?.Id ?? "default-bot");
+        var bot = Bots.FirstOrDefault(b => string.Equals(b.Id, resolvedId, StringComparison.Ordinal));
+        var botName = !string.IsNullOrWhiteSpace(bot?.Name) ? bot.Name : "Octopus Bot";
+        var botHomePath = ResolveBotHomePath(bot, resolvedId);
+
+        if (_botDocksByBotId.TryGetValue(resolvedId, out var existing))
+        {
+            existing.UpdateMetadata(botName, botHomePath);
+            return existing;
+        }
+
+        var created = new AwBotDockController(
+            resolvedId,
+            botName,
+            botHomePath,
+            TabRegistry,
+            CloseConfirmation,
+            warmDocking: WarmDocking);
+        _botDocksByBotId[resolvedId] = created;
+        return created;
+    }
+
+    private string ResolveBotHomePath(BotDefinition? bot, string resolvedId)
+    {
+        if (bot is not null && _botBridge is not null)
+        {
+            return _botBridge.Home.GetHomePath(bot);
+        }
+
+        if (!string.IsNullOrWhiteSpace(bot?.WorkingDirectory))
+        {
+            return bot.WorkingDirectory.Trim();
+        }
+
+        var folder = !string.IsNullOrWhiteSpace(bot?.Slug) ? bot.Slug.Trim() : resolvedId;
+        return Path.Combine(_paths.DataDirectory, "bots", folder);
+    }
+
+    private void PruneDeletedBotDocks()
+    {
+        if (_botBridge is null || _botDocksByBotId.Count == 0)
+        {
+            return;
+        }
+
+        var liveBotIds = new HashSet<string>(_botBridge.Bots.Select(static b => b.Id), StringComparer.Ordinal);
+        List<string>? staleIds = null;
+        foreach (var botId in _botDocksByBotId.Keys)
+        {
+            if (string.Equals(botId, "default-bot", StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (!liveBotIds.Contains(botId))
+            {
+                staleIds ??= [];
+                staleIds.Add(botId);
+            }
+        }
+
+        if (staleIds is null)
+        {
+            return;
+        }
+
+        foreach (var staleId in staleIds)
+        {
+            if (_botDocksByBotId.Remove(staleId, out var dock))
+            {
+                dock.Dispose();
+            }
+        }
     }
 
     private IAwTabContent CreateTabContent(Project project, ProjectItem item) => item.Kind switch
@@ -6256,6 +6359,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         SyncBotAvatars();
+        PruneDeletedBotDocks();
         _lastSidebarBotMode = SidebarState.IsBotMode;
         RefreshExplorerSchedules();
         RefreshQuickJumpSources();

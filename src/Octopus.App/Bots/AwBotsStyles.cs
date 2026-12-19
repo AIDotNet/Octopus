@@ -967,22 +967,66 @@ public static class AwBotsStyles
             color: var(--arc-text-muted);
         }
 
+        .octo-bot-files-tree {
+            display: flex;
+            flex-direction: column;
+            gap: 1px;
+            min-width: 0;
+        }
+
         .octo-bot-file-row {
             display: flex;
             flex-direction: row;
             align-items: center;
             justify-content: space-between;
-            gap: 8px;
-            padding: 6px 8px;
+            gap: 6px;
+            min-height: 25px;
+            padding: 3px 8px;
             border-radius: 6px;
             cursor: pointer;
             font-size: 12.5px;
             color: var(--arc-foreground);
+            min-width: 0;
             transition: background-color 120ms ease;
         }
 
         .octo-bot-file-row:hover {
             background-color: var(--arc-surface);
+        }
+
+        .octo-bot-file-chevron {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 14px;
+            height: 14px;
+            flex-shrink: 0;
+            color: var(--arc-text-muted);
+        }
+
+        .octo-bot-file-name {
+            font-size: 12.5px;
+            color: var(--arc-foreground);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            flex: 1;
+            min-width: 0;
+        }
+
+        .octo-bot-file-count {
+            font-size: 10.5px;
+            color: var(--arc-text-muted);
+            flex-shrink: 0;
+            padding-left: 4px;
+        }
+
+        .octo-bot-file-relpath {
+            font-size: 10.5px;
+            color: var(--arc-text-muted);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
         }
 
         .octo-bot-chat-row {
@@ -1234,6 +1278,205 @@ public static class AwBotsStyles
             max-width: 94vw;
             max-height: 88vh;
             overflow-y: auto;
+        }
+
+        /* ==================== Channel Setup Wizard & Inline Channel Detail ==================== */
+        .octo-channel-wizard-card {
+            width: 540px;
+            max-width: 92vw;
+            max-height: 82vh;
+            gap: 14px;
+            padding: 18px 20px;
+        }
+
+        .octo-channel-provider-list {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            max-height: 430px;
+            overflow-y: auto;
+            padding-right: 2px;
+        }
+
+        .octo-channel-provider-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 10px;
+            padding: 10px 12px;
+            border-radius: 9px;
+            background-color: var(--arc-surface-muted);
+            border: 1px solid var(--arc-border-subtle);
+            cursor: pointer;
+            transition: border-color 120ms ease, background-color 120ms ease;
+        }
+
+        .octo-channel-provider-row:hover {
+            border-color: var(--arc-accent);
+            background-color: var(--arc-background);
+        }
+
+        .octo-channel-provider-icon {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 32px;
+            height: 32px;
+            border-radius: 8px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border-subtle);
+            color: var(--arc-accent);
+            flex-shrink: 0;
+        }
+
+        .octo-channel-auth-field-row {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            padding: 10px 12px;
+            border-radius: 8px;
+            background-color: var(--arc-surface-muted);
+            border: 1px solid var(--arc-border-subtle);
+        }
+
+        .octo-channel-auth-help-box {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            padding-top: 2px;
+        }
+
+        .octo-channel-help-link {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 4px;
+            padding: 2px 6px;
+            border-radius: 5px;
+            font-size: 11px;
+            font-weight: 500;
+            color: var(--arc-accent-strong, var(--arc-accent));
+            cursor: pointer;
+            flex-shrink: 0;
+            transition: background-color 120ms ease;
+        }
+
+        .octo-channel-help-link:hover {
+            background-color: var(--arc-accent-subtle);
+        }
+
+        .octo-channel-qr-box {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            padding: 12px;
+            border-radius: 10px;
+            background-color: #FFFFFF;
+            border: 1px solid var(--arc-border-subtle);
+        }
+
+        .octo-channel-card {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            padding: 9px 10px;
+            border-radius: var(--arc-radius-panel, 8px);
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border-subtle);
+            cursor: pointer;
+            transition: border-color 120ms ease, background-color 120ms ease;
+        }
+
+        .octo-channel-card:hover {
+            border-color: var(--arc-border);
+        }
+
+        .octo-channel-card-icon {
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            width: 30px;
+            height: 30px;
+            border-radius: 8px;
+            background-color: var(--arc-surface-muted);
+            border: 1px solid var(--arc-border-subtle);
+            color: var(--arc-accent);
+            flex-shrink: 0;
+        }
+
+        .octo-channel-warning-banner {
+            padding: 7px 9px;
+            border-radius: 6px;
+            background-color: var(--octopus-warning-tint-background, #2D2410);
+            border: 1px solid var(--arc-warning, #D97706);
+            font-size: 11px;
+            line-height: 1.4;
+            color: var(--arc-text-secondary);
+        }
+
+        .octo-channel-danger-banner {
+            padding: 7px 10px;
+            border-radius: 6px;
+            background-color: var(--octopus-danger-tint-background, #2E1418);
+            border: 1px solid var(--arc-danger, #DC2626);
+            font-size: 11.5px;
+            line-height: 1.4;
+            color: var(--arc-danger, #EF4444);
+        }
+
+        .octo-channel-detail-inline {
+            display: flex;
+            flex-direction: column;
+            gap: 10px;
+            min-width: 0;
+            width: 100%;
+        }
+
+        .octo-channel-detail-back-bar {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 6px;
+            padding-bottom: 8px;
+            border-bottom: 1px solid var(--arc-border-subtle);
+            min-width: 0;
+        }
+
+        .octo-channel-detail-back-btn {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 4px;
+            padding: 4px 6px 4px 2px;
+            border-radius: 6px;
+            font-size: 12.5px;
+            font-weight: 500;
+            color: var(--arc-text-secondary);
+            cursor: pointer;
+            min-width: 0;
+            transition: background-color 120ms ease, color 120ms ease;
+        }
+
+        .octo-channel-detail-back-btn:hover {
+            background-color: var(--arc-surface);
+            color: var(--arc-foreground);
+        }
+
+        .octo-channel-detail-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 8px 10px;
+            border-bottom: 1px solid var(--arc-border-subtle);
+            font-size: 12px;
+            min-width: 0;
+        }
+
+        .octo-channel-detail-row:last-child {
+            border-bottom-width: 0;
         }
         """;
 

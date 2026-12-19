@@ -1,6 +1,7 @@
 @using global::System.Globalization
 @using global::AwA.Arc
 @using global::AwAUI.Platform
+@using global::Octopus.App.Bots.Channels
 @using global::Octopus.App.Bots.Live
 @using global::Octopus.App.Common
 @using global::Octopus.App.Explorer
@@ -401,65 +402,100 @@
             else if (ActiveTab == "channels")
             {
                 <!-- Tab 2: IM Channels (1:1 matching 07c-bot-right-channels.dark.png) -->
+                var activeChannel = !string.IsNullOrEmpty(SelectedChannelId)
+                    ? channels.FirstOrDefault(c => string.Equals(c.Id, SelectedChannelId, StringComparison.Ordinal))
+                    : null;
                 <div class="octo-col" style="gap: 12px; flex: 1; min-height: 0;" data-slot="bot-right-channels">
-                    <div class="octo-row-inline" style="gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--arc-border-subtle);">
-                        <Icon Document="@ArcIcons.Users" Size="14px" />
-                        <text style="font-size: 12.5px; white-space: nowrap;">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWhoCanAsk)</text>
-                        <div style="flex: 1;">
-                            <AwA.Arc.Select Value="@WhoCanAsk"
-                                            ValueChanged="@(v => WhoCanAsk = v)"
-                                            Options="@WhoCanAskOptions"
-                                            Size="ControlSize.Small" />
-                        </div>
-                    </div>
-
-                    @if (channels.Count == 0)
+                    @if (activeChannel is not null)
                     {
-                        <div class="octo-bot-right-empty">
-                            <text style="font-size: 13.5px; font-weight: 600; color: var(--arc-foreground);">
-                                @AwBotUiHelpers.L(AppLangResourceKind.BotChannelsEmptyTitle)
-                            </text>
-                            <text style="font-size: 12px; color: var(--arc-text-muted); line-height: 1.45; max-width: 240px;">
-                                @AwBotUiHelpers.L(AppLangResourceKind.BotChannelsEmptyDescription)
-                            </text>
-                            <div class="octo-bot-primary-btn"
-                                 style="margin-top: 6px; padding: 0 16px;"
-                                 @onclick="@(_ => OnAddChannel?.Invoke())">
-                                <text>@AwBotUiHelpers.L(AppLangResourceKind.BotChannelsAddButton)</text>
-                            </div>
-                            <text style="font-size: 11.5px; color: var(--arc-text-muted); margin-top: 4px; cursor: pointer;"
-                                  @onclick="@(_ => OnOpenConnectorCatalog?.Invoke())">
-                                @AwBotUiHelpers.L(AppLangResourceKind.BotChannelsBrowseMarketplace)
-                            </text>
-                        </div>
+                        var capturedActive = activeChannel;
+                        <AwChannelDetailView Channel="@capturedActive"
+                                             Inline="true"
+                                             OnBack="@(() => SelectedChannelId = "")"
+                                             OnReconnect="@(_ => HandleToggleChannel(capturedActive, enabled: true))"
+                                             OnToggleEnabled="@(enabled => HandleToggleChannel(capturedActive, enabled))"
+                                             OnDelete="@(() => HandleDeleteChannel(capturedActive))" />
                     }
                     else
                     {
-                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnAddChannel?.Invoke())">
-                            <Icon Document="@ArcIcons.Plus" Size="12px" />
-                            <span>@AwBotUiHelpers.L(AppLangResourceKind.BotChannelsAddButton)</span>
-                        </AwA.Arc.Button>
+                        <div class="octo-row-inline" style="gap: 8px; padding-bottom: 10px; border-bottom: 1px solid var(--arc-border-subtle);">
+                            <Icon Document="@ArcIcons.Users" Size="14px" />
+                            <text style="font-size: 12.5px; white-space: nowrap;">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWhoCanAsk)</text>
+                            <div style="flex: 1;">
+                                <AwA.Arc.Select Value="@WhoCanAsk"
+                                                ValueChanged="@(v => WhoCanAsk = v)"
+                                                Options="@WhoCanAskOptions"
+                                                Size="ControlSize.Small" />
+                            </div>
+                        </div>
 
-                        @foreach (var ch in channels)
+                        @if (channels.Count == 0)
                         {
-                            var capturedCh = ch;
-                            <div @key="@capturedCh.Id"
-                                 class="octo-bot-card"
-                                 style="cursor: pointer;"
-                                 @onclick="@(() => OnSelectChannel?.Invoke(capturedCh))">
-                                <div class="octo-row-between" style="gap: 8px;">
-                                    <div class="octo-row-inline" style="gap: 7px; flex: 1; min-width: 0; overflow: hidden;">
-                                        <div class="@(capturedCh.IsConnected ? "octo-bot-pip success" : "octo-bot-pip muted")" style="flex-shrink: 0;" />
-                                        <text style="font-size: 12.5px; font-weight: 600; flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@capturedCh.DisplayName</text>
-                                    </div>
-                                    <div style="flex-shrink: 0;">
-                                        <AwA.Arc.Badge Variant="@(capturedCh.IsConnected ? BadgeVariant.Success : BadgeVariant.Outline)">
-                                            @capturedCh.Platform
-                                        </AwA.Arc.Badge>
+                            <div class="octo-bot-right-empty">
+                                <text style="font-size: 13.5px; font-weight: 600; color: var(--arc-foreground);">
+                                    @AwBotUiHelpers.L(AppLangResourceKind.BotChannelsEmptyTitle)
+                                </text>
+                                <text style="font-size: 12px; color: var(--arc-text-muted); line-height: 1.45; max-width: 240px;">
+                                    @AwBotUiHelpers.L(AppLangResourceKind.BotChannelsEmptyDescription)
+                                </text>
+                                <div class="octo-bot-primary-btn"
+                                     style="margin-top: 6px; padding: 0 16px;"
+                                     @onclick="@(_ => OnAddChannel?.Invoke())">
+                                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotChannelsAddButton)</text>
+                                </div>
+                                <text style="font-size: 11.5px; color: var(--arc-text-muted); margin-top: 4px; cursor: pointer;"
+                                      @onclick="@(_ => OnOpenConnectorCatalog?.Invoke())">
+                                    @AwBotUiHelpers.L(AppLangResourceKind.BotChannelsBrowseMarketplace)
+                                </text>
+                            </div>
+                        }
+                        else
+                        {
+                            <div data-action="add-channel" style="display: flex; flex-direction: column;">
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnAddChannel?.Invoke())">
+                                    <Icon Document="@ArcIcons.Plus" Size="12px" />
+                                    <span>@AwBotUiHelpers.L(AppLangResourceKind.BotChannelsAddButton)</span>
+                                </AwA.Arc.Button>
+                            </div>
+
+                            @foreach (var ch in channels)
+                            {
+                                var capturedCh = ch;
+                                var localizedStatus = AwBotUiHelpers.FormatChannelStatus(capturedCh.StatusText, capturedCh.IsConnected);
+                                var platformLabel = AwBotUiHelpers.FormatChannelPlatformTitle(capturedCh.Platform);
+                                <div @key="@capturedCh.Id"
+                                     class="octo-channel-card"
+                                     data-slot="bot-channel-card"
+                                     data-channel-id="@capturedCh.Id"
+                                     @onclick="@(() => HandleSelectChannelCard(capturedCh))">
+                                    <div class="octo-row-between" style="gap: 8px; min-width: 0;">
+                                        <div class="octo-row-inline" style="gap: 8px; flex: 1; min-width: 0; overflow: hidden;">
+                                            <div class="octo-channel-card-icon">
+                                                <Icon Document="@AwBotIcons.ResolveChannelIcon(capturedCh.Platform)" Size="15px" />
+                                            </div>
+                                            <div class="octo-col" style="gap: 2px; flex: 1; min-width: 0;">
+                                                <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
+                                                    @capturedCh.DisplayName
+                                                </text>
+                                                <div class="octo-row-inline" style="gap: 5px; min-width: 0;">
+                                                    <div class="@(capturedCh.IsConnected ? "octo-bot-pip success" : "octo-bot-pip muted")" style="flex-shrink: 0;" />
+                                                    <text data-slot="bot-channel-status" style="font-size: 11px; color: var(--arc-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
+                                                        @localizedStatus
+                                                    </text>
+                                                </div>
+                                            </div>
+                                        </div>
+                                        <div class="octo-row-inline" style="gap: 4px; flex-shrink: 0;">
+                                            <AwA.Arc.Badge Variant="@(capturedCh.IsConnected ? BadgeVariant.Success : BadgeVariant.Outline)">
+                                                @platformLabel
+                                            </AwA.Arc.Badge>
+                                            <span style="display: inline-flex; color: var(--arc-text-muted);">
+                                                <Icon Document="@ArcIcons.ChevronRight" Size="13px" />
+                                            </span>
+                                        </div>
                                     </div>
                                 </div>
-                                <text style="font-size: 11px; color: var(--arc-text-secondary);">@capturedCh.StatusText</text>
-                            </div>
+                            }
                         }
                     }
                 </div>
@@ -508,10 +544,11 @@
                                 @foreach (var ch in channels)
                                 {
                                     var capturedCh = ch;
+                                    var localizedStatus = AwBotUiHelpers.FormatChannelStatus(capturedCh.StatusText, capturedCh.IsConnected);
+                                    var platformLabel = AwBotUiHelpers.FormatChannelPlatformTitle(capturedCh.Platform);
                                     <div @key="@capturedCh.Id"
-                                         class="octo-bot-card"
-                                         style="cursor: pointer;"
-                                         @onclick="@(() => OnSelectChannel?.Invoke(capturedCh))">
+                                         class="octo-channel-card"
+                                         @onclick="@(() => HandleOpenChannelFromConnectors(capturedCh))">
                                         <div class="octo-row-between" style="gap: 8px;">
                                             <div class="octo-row-inline" style="gap: 7px; flex: 1; min-width: 0; overflow: hidden;">
                                                 <div class="@(capturedCh.IsConnected ? "octo-bot-pip success" : "octo-bot-pip muted")" style="flex-shrink: 0;" />
@@ -519,11 +556,11 @@
                                             </div>
                                             <div style="flex-shrink: 0;">
                                                 <AwA.Arc.Badge Variant="@(capturedCh.IsConnected ? BadgeVariant.Success : BadgeVariant.Outline)">
-                                                    @capturedCh.Platform
+                                                    @platformLabel
                                                 </AwA.Arc.Badge>
                                             </div>
                                         </div>
-                                        <text style="font-size: 11px; color: var(--arc-text-secondary);">@capturedCh.StatusText</text>
+                                        <text style="font-size: 11px; color: var(--arc-text-secondary);">@localizedStatus</text>
                                     </div>
                                 }
                             </div>
@@ -652,36 +689,113 @@
             {
                 <!-- Tab 5: Bot Workspace Files & Authorized Roots (1:1 matching 07c-bot-right-files.dark.png) -->
                 var homeRoot = Bridge?.Home.GetHomePath(bot);
-                var workspaceFiles = AwBotUiHelpers.BuildBotWorkspaceFiles(bot, homeRoot);
+                var effectiveHomeRoot = !string.IsNullOrWhiteSpace(homeRoot)
+                    ? homeRoot
+                    : !string.IsNullOrWhiteSpace(bot.WorkingDirectory)
+                        ? bot.WorkingDirectory
+                        : null;
+                var fileTreeRoots = GetBotFileTree(bot, homeRoot);
+                var isSearchingFiles = !string.IsNullOrWhiteSpace(FileSearchQuery);
+                var displayNodes = isSearchingFiles
+                    ? AwBotUiHelpers.FilterBotFileTree(fileTreeRoots, FileSearchQuery)
+                    : FlattenVisibleFileNodes(fileTreeRoots);
                 <div class="octo-col" style="gap: 8px;" data-slot="bot-right-files">
-                    <div class="octo-row-between">
-                        <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground);">@bot.Slug</text>
-                        <div class="octo-row-inline" style="gap: 2px;">
-                            <div class="octo-bots-icon-btn" @onclick="@(() => Revision++)">
+                    <div class="octo-row-between" style="gap: 6px;">
+                        <text style="font-size: 12.5px; font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;">
+                            @bot.Slug
+                        </text>
+                        <div class="octo-row-inline" style="gap: 2px; flex-shrink: 0;">
+                            <div class="octo-bots-icon-btn"
+                                 data-action="files-collapse-all"
+                                 title="@AwBotUiHelpers.L(AppLangResourceKind.ExplorerCollapseAll)"
+                                 @onclick="CollapseAllDirectories">
+                                <Icon Document="@AwBotIcons.ListCollapse" Size="13px" />
+                            </div>
+                            <div class="octo-bots-icon-btn"
+                                 data-action="files-refresh"
+                                 title="@AwBotUiHelpers.L(AppLangResourceKind.ExplorerRefresh)"
+                                 @onclick="RefreshFiles">
                                 <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
                             </div>
-                            @if (OnOpenAuthorizedRoots is not null)
-                            {
-                                <div class="octo-bots-icon-btn" @onclick="@(() => OnOpenAuthorizedRoots.Invoke())">
-                                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
-                                </div>
-                            }
+                            <div class="octo-bots-icon-btn"
+                                 data-action="files-reveal-home"
+                                 title="@AwBotUiHelpers.L(AppLangResourceKind.ExplorerReveal)"
+                                 @onclick="@(() => HandleRevealHomeFolder(effectiveHomeRoot))">
+                                <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                            </div>
                         </div>
                     </div>
 
-                    <div class="octo-col" style="gap: 1px;">
-                        @foreach (var file in workspaceFiles)
+                    <div data-slot="bot-files-search">
+                        <AwA.Arc.SearchField Value="@FileSearchQuery"
+                                             ValueChanged="@(v => FileSearchQuery = v)"
+                                             Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.ExplorerSearchNamePlaceholder)"
+                                             Size="ControlSize.Small" />
+                    </div>
+
+                    <div class="octo-bot-files-tree" data-slot="bot-files-tree" data-searching="@(isSearchingFiles ? "true" : "false")">
+                        @if (displayNodes.Count == 0 && isSearchingFiles)
                         {
-                            var capturedFile = file;
-                            <div @key="@capturedFile.FullPath"
-                                 class="octo-bot-file-row"
-                                 data-file-name="@capturedFile.Name"
-                                 @onclick="@(() => OnOpenFile?.Invoke(capturedFile.FullPath))">
-                                <div class="octo-row-inline" style="gap: 7px; min-width: 0;">
-                                    <FileIconView IconKey="@FileIcons.KeyFor(capturedFile.Name, false)" Size="14" />
-                                    <text style="font-size: 12.5px;">@capturedFile.Name</text>
-                                </div>
+                            <div class="octo-bot-right-empty" style="padding: 18px 8px;" data-slot="bot-files-empty-search">
+                                <text style="font-size: 12px; color: var(--arc-text-muted);">
+                                    @AwBotUiHelpers.L(AppLangResourceKind.ExplorerNoMatches)
+                                </text>
                             </div>
+                        }
+                        else if (isSearchingFiles)
+                        {
+                            @foreach (var node in displayNodes)
+                            {
+                                var capturedNode = node;
+                                <div @key="@($"search:{capturedNode.FullPath}")"
+                                     class="octo-bot-file-row"
+                                     data-slot="bot-file-row"
+                                     data-file-name="@capturedNode.Name"
+                                     data-file-path="@capturedNode.RelativePath"
+                                     data-is-dir="@(capturedNode.IsDirectory ? "true" : "false")"
+                                     @onclick="@(() => HandleSearchFileClick(capturedNode, fileTreeRoots))">
+                                    <div class="octo-row-inline" style="gap: 7px; flex: 1; min-width: 0;">
+                                        <FileIconView IconKey="@FileIcons.KeyFor(capturedNode.Name, capturedNode.IsDirectory)" Size="14" />
+                                        <div class="octo-col" style="gap: 1px; flex: 1; min-width: 0;">
+                                            <text class="octo-bot-file-name">@capturedNode.Name</text>
+                                            <text class="octo-bot-file-relpath">@capturedNode.RelativePath</text>
+                                        </div>
+                                    </div>
+                                </div>
+                            }
+                        }
+                        else
+                        {
+                            @foreach (var node in displayNodes)
+                            {
+                                var capturedNode = node;
+                                var isExpanded = capturedNode.IsDirectory && _expandedFileDirs.Contains(capturedNode.FullPath);
+                                var indentStyle = FormattableString.Invariant($"padding-left: {8 + capturedNode.Depth * 14}px;");
+                                <div @key="@capturedNode.FullPath"
+                                     class="octo-bot-file-row"
+                                     style="@indentStyle"
+                                     data-slot="bot-file-row"
+                                     data-file-name="@capturedNode.Name"
+                                     data-file-path="@capturedNode.RelativePath"
+                                     data-is-dir="@(capturedNode.IsDirectory ? "true" : "false")"
+                                     data-expanded="@(isExpanded ? "true" : "false")"
+                                     @onclick="@(() => HandleTreeNodeClick(capturedNode))">
+                                    <div class="octo-row-inline" style="gap: 5px; flex: 1; min-width: 0;">
+                                        <span class="octo-bot-file-chevron">
+                                            @if (capturedNode.IsDirectory)
+                                            {
+                                                <Icon Document="@(isExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight)" Size="12px" />
+                                            }
+                                        </span>
+                                        <FileIconView IconKey="@FileIcons.KeyFor(capturedNode.Name, capturedNode.IsDirectory, isExpanded)" Size="14" />
+                                        <text class="octo-bot-file-name">@capturedNode.Name</text>
+                                    </div>
+                                    @if (capturedNode.IsDirectory && capturedNode.Children.Count > 0)
+                                    {
+                                        <text class="octo-bot-file-count">@capturedNode.Children.Count</text>
+                                    }
+                                </div>
+                            }
                         }
                     </div>
 
@@ -693,7 +807,9 @@
                                 <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel)</text>
                                 @if (OnOpenAuthorizedRoots is not null)
                                 {
-                                    <div class="octo-bots-icon-btn" @onclick="@(() => OnOpenAuthorizedRoots.Invoke())">
+                                    <div class="octo-bots-icon-btn"
+                                         data-action="open-authorized-roots"
+                                         @onclick="@(() => OnOpenAuthorizedRoots.Invoke())">
                                         <Icon Document="@ArcIcons.SlidersHorizontal" Size="12px" />
                                     </div>
                                 }
@@ -733,9 +849,15 @@
     private static readonly string[] TabOrder = ["home", "channels", "connectors", "chats", "files"];
 
     private readonly Ref<Element> _stageMotionRef = new();
+    private readonly HashSet<string> _expandedFileDirs = new(StringComparer.Ordinal);
     private AwProjectSwitchMotion.ContentEntranceTransition? _stageTransition;
     private AwExplorerTabStrip? _mountedTabStrip;
     private string _lastAnimatedTab = "home";
+    private string? _cachedTreeBotId;
+    private string? _cachedTreeBaseDir;
+    private int _cachedTreeRefreshToken = -1;
+    private int _fileTreeRefreshToken;
+    private IReadOnlyList<AwBotFileTreeNode> _cachedTreeNodes = [];
 
     public AwBotRuntimeBridge? Bridge { get; set; }
     public BotDefinition? Bot { get; set; }
@@ -756,6 +878,9 @@
     public Action? OnAddWorkItem { get; set; }
     public Action? OnAddChannel { get; set; }
     public Action<AwBotChannelEntry>? OnSelectChannel { get; set; }
+    public Action<AwBotChannelEntry, bool>? OnToggleChannel { get; set; }
+    public Action<AwBotChannelEntry>? OnDeleteChannel { get; set; }
+    public Action<string>? OnRevealHomeFolder { get; set; }
     public Action? OnOpenConnectorCatalog { get; set; }
     public Action? OnOpenAuthorizedRoots { get; set; }
     public Action? OnShareRequested { get; set; }
@@ -781,6 +906,12 @@
 
     [State]
     private string _chatSearchQuery = "";
+
+    [State]
+    private string _fileSearchQuery = "";
+
+    [State]
+    private string _selectedChannelId = "";
 
     [State]
     private string _whoCanAsk = "owner";
@@ -852,6 +983,52 @@
     }
 
     public void SelectTab(string tabKey) => OnTabChanged(tabKey);
+
+    public void SetFileSearchQuery(string query) => FileSearchQuery = query ?? string.Empty;
+
+    public void ToggleDirectory(string fullPath)
+    {
+        if (string.IsNullOrWhiteSpace(fullPath))
+        {
+            return;
+        }
+
+        if (!_expandedFileDirs.Add(fullPath))
+        {
+            _expandedFileDirs.Remove(fullPath);
+        }
+
+        Revision++;
+    }
+
+    public void CollapseAllDirectories()
+    {
+        if (_expandedFileDirs.Count == 0)
+        {
+            return;
+        }
+
+        _expandedFileDirs.Clear();
+        Revision++;
+    }
+
+    public void RefreshFiles()
+    {
+        _fileTreeRefreshToken++;
+        Revision++;
+    }
+
+    public void OpenChannelDetail(string channelId)
+    {
+        if (!string.Equals(ActiveTab, "channels", StringComparison.Ordinal))
+        {
+            OnTabChanged("channels");
+        }
+
+        SelectedChannelId = channelId;
+    }
+
+    public void CloseChannelDetail() => SelectedChannelId = "";
 
     public void OpenSettingsSubpage()
     {
@@ -1045,6 +1222,11 @@
             ShowAvatarPicker = false;
         }
 
+        if (value != "channels")
+        {
+            SelectedChannelId = "";
+        }
+
         if (changed && IsMounted && _stageTransition is not null)
         {
             var prevIndex = ResolveTabIndex(prevTab);
@@ -1204,5 +1386,186 @@
     {
         var baseDir = Bridge?.Home.GetHomePath(bot) ?? bot.WorkingDirectory ?? bot.Slug;
         OnOpenFile?.Invoke(Path.Combine(baseDir, fileName));
+    }
+
+    private IReadOnlyList<AwBotFileTreeNode> GetBotFileTree(BotDefinition bot, string? homeRoot)
+    {
+        var baseDir = !string.IsNullOrWhiteSpace(homeRoot)
+            ? homeRoot
+            : !string.IsNullOrWhiteSpace(bot.WorkingDirectory)
+                ? bot.WorkingDirectory
+                : bot.Slug;
+
+        if (!string.Equals(_cachedTreeBotId, bot.Id, StringComparison.Ordinal)
+            || !string.Equals(_cachedTreeBaseDir, baseDir, StringComparison.Ordinal)
+            || _cachedTreeRefreshToken != _fileTreeRefreshToken)
+        {
+            if (!string.Equals(_cachedTreeBotId, bot.Id, StringComparison.Ordinal))
+            {
+                _expandedFileDirs.Clear();
+            }
+
+            _cachedTreeBotId = bot.Id;
+            _cachedTreeBaseDir = baseDir;
+            _cachedTreeRefreshToken = _fileTreeRefreshToken;
+            _cachedTreeNodes = AwBotUiHelpers.BuildBotFileTree(bot, homeRoot);
+        }
+
+        return _cachedTreeNodes;
+    }
+
+    private IReadOnlyList<AwBotFileTreeNode> FlattenVisibleFileNodes(IReadOnlyList<AwBotFileTreeNode> roots)
+    {
+        var list = new List<AwBotFileTreeNode>(roots.Count);
+        AppendVisible(roots, list);
+        return list;
+
+        void AppendVisible(IReadOnlyList<AwBotFileTreeNode> nodes, List<AwBotFileTreeNode> acc)
+        {
+            foreach (var node in nodes)
+            {
+                acc.Add(node);
+                if (node.IsDirectory && _expandedFileDirs.Contains(node.FullPath) && node.Children.Count > 0)
+                {
+                    AppendVisible(node.Children, acc);
+                }
+            }
+        }
+    }
+
+    private void HandleTreeNodeClick(AwBotFileTreeNode node)
+    {
+        if (node.IsDirectory)
+        {
+            ToggleDirectory(node.FullPath);
+        }
+        else
+        {
+            OnOpenFile?.Invoke(node.FullPath);
+        }
+    }
+
+    private void HandleSearchFileClick(AwBotFileTreeNode node, IReadOnlyList<AwBotFileTreeNode> roots)
+    {
+        if (node.IsDirectory)
+        {
+            ExpandAncestorsAndTarget(roots, node.FullPath);
+            FileSearchQuery = "";
+            Revision++;
+        }
+        else
+        {
+            OnOpenFile?.Invoke(node.FullPath);
+        }
+    }
+
+    private bool ExpandAncestorsAndTarget(IReadOnlyList<AwBotFileTreeNode> nodes, string targetFullPath)
+    {
+        foreach (var node in nodes)
+        {
+            if (string.Equals(node.FullPath, targetFullPath, StringComparison.Ordinal))
+            {
+                if (node.IsDirectory)
+                {
+                    _expandedFileDirs.Add(node.FullPath);
+                }
+
+                return true;
+            }
+
+            if (node.IsDirectory && node.Children.Count > 0 && ExpandAncestorsAndTarget(node.Children, targetFullPath))
+            {
+                _expandedFileDirs.Add(node.FullPath);
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private void HandleRevealHomeFolder(string? effectiveHomeRoot)
+    {
+        if (OnRevealHomeFolder is not null && !string.IsNullOrWhiteSpace(effectiveHomeRoot))
+        {
+            OnRevealHomeFolder.Invoke(effectiveHomeRoot);
+        }
+        else
+        {
+            OnOpenAuthorizedRoots?.Invoke();
+        }
+    }
+
+    private void HandleSelectChannelCard(AwBotChannelEntry channel)
+    {
+        SelectedChannelId = channel.Id;
+        OnSelectChannel?.Invoke(channel);
+    }
+
+    private void HandleOpenChannelFromConnectors(AwBotChannelEntry channel)
+    {
+        OnTabChanged("channels");
+        SelectedChannelId = channel.Id;
+        OnSelectChannel?.Invoke(channel);
+    }
+
+    private void HandleToggleChannel(AwBotChannelEntry channel, bool enabled)
+    {
+        if (OnToggleChannel is not null)
+        {
+            OnToggleChannel.Invoke(channel, enabled);
+        }
+        else if (EffectiveBot is { } bot && Bridge is not null)
+        {
+            var changed = Bridge.BotService.MutateChannels(bot.Id, list =>
+            {
+                var target = list.FirstOrDefault(c => string.Equals(c.Id, channel.Id, StringComparison.Ordinal));
+                if (target is null || target.Enabled == enabled)
+                {
+                    return false;
+                }
+
+                target.Enabled = enabled;
+                return true;
+            });
+
+            if (changed)
+            {
+                Bridge.BotStore.Flush();
+                Bridge.PassiveSync();
+            }
+        }
+        else if (EffectiveBot is { } localBot
+            && localBot.Channels.FirstOrDefault(c => string.Equals(c.Id, channel.Id, StringComparison.Ordinal)) is { } binding)
+        {
+            binding.Enabled = enabled;
+        }
+
+        Revision++;
+    }
+
+    private void HandleDeleteChannel(AwBotChannelEntry channel)
+    {
+        SelectedChannelId = "";
+        if (OnDeleteChannel is not null)
+        {
+            OnDeleteChannel.Invoke(channel);
+        }
+        else if (EffectiveBot is { } bot && Bridge is not null)
+        {
+            var changed = Bridge.BotService.MutateChannels(bot.Id, list =>
+                list.RemoveAll(c => string.Equals(c.Id, channel.Id, StringComparison.Ordinal)) > 0);
+
+            if (changed)
+            {
+                Bridge.BotStore.Flush();
+                Bridge.PassiveSync();
+            }
+        }
+        else if (EffectiveBot is { } localBot)
+        {
+            localBot.Channels.RemoveAll(c => string.Equals(c.Id, channel.Id, StringComparison.Ordinal));
+        }
+
+        Revision++;
     }
 }

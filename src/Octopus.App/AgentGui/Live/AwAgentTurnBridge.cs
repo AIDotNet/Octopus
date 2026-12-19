@@ -865,19 +865,20 @@ public sealed class AwAgentTurnBridge : IDisposable
             _hasSettledTurn = true;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
 
+            var summary = FormatErrorBannerSummary(errorMessage);
             _state.Messages.Add(new AwTimelineMessageItem
             {
                 Id = NextId("msg-error"),
                 Kind = AwTimelineItemKind.Error,
-                Text = errorMessage,
+                Text = string.IsNullOrWhiteSpace(summary) ? errorMessage : summary,
                 TimestampText = FormatTimestamp(),
             });
 
-            _state.ErrorBanner = errorMessage;
             _state.AppendDiagnosticLine(errorMessage);
+            _state.ErrorBanner = summary;
             _state.IsBusy = false;
             _state.Composer.IsTurnActive = false;
-            _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError);
+            _state.StatusText = FormatErrorStatusText(summary);
         });
     }
 
@@ -1856,17 +1857,19 @@ public sealed class AwAgentTurnBridge : IDisposable
                 _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusDisconnected);
                 if (!string.IsNullOrWhiteSpace(closedEvt.Reason.Message))
                 {
-                    _state.AppendDiagnosticLine(closedEvt.Reason.Message);
+                    var rawReason = closedEvt.Reason.Message;
+                    var summary = FormatErrorBannerSummary(rawReason);
+                    _state.AppendDiagnosticLine(rawReason);
                     if (string.IsNullOrWhiteSpace(_state.ErrorBanner))
                     {
-                        _state.ErrorBanner = closedEvt.Reason.Message;
+                        _state.ErrorBanner = summary;
                     }
 
                     _state.Messages.Add(new AwTimelineMessageItem
                     {
                         Id = NextId("msg-closed"),
                         Kind = AwTimelineItemKind.System,
-                        Text = closedEvt.Reason.Message,
+                        Text = string.IsNullOrWhiteSpace(summary) ? rawReason : summary,
                         TimestampText = FormatTimestamp(),
                     });
                 }
@@ -3491,5 +3494,409 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         return map;
+    }
+
+    internal const int MaxErrorBannerSummaryLength = 220;
+    internal const int MaxErrorStatusLength = 64;
+
+    /// <summary>
+    /// Extracts a concise headline (1–2 meaningful error lines, capped at <see cref="MaxErrorBannerSummaryLength"/> chars)
+    /// from raw ACP/CLI error output while stripping noisy timestamped diagnostic/telemetry lines.
+    /// </summary>
+    internal static string FormatErrorBannerSummary(string? rawError)
+    {
+        if (string.IsNullOrWhiteSpace(rawError))
+        {
+            return string.Empty;
+        }
+
+        var normalized = rawError.Replace("\r\n", "\n", StringComparison.Ordinal).Replace('\r', '\n');
+        var rawLines = normalized.Split('\n');
+
+        var allLines = new List<string>(rawLines.Length);
+        var meaningful = new List<string>(2);
+
+        foreach (var rawLine in rawLines)
+        {
+            var cleaned = CollapseWhitespace(StripAnsi(rawLine));
+            if (cleaned.Length == 0)
+            {
+                continue;
+            }
+
+            allLines.Add(cleaned);
+
+            if (meaningful.Count < 2 && !IsNoisyDiagnosticLine(cleaned, rawLine))
+            {
+                if (meaningful.Count == 0 || !string.Equals(meaningful[^1], cleaned, StringComparison.Ordinal))
+                {
+                    meaningful.Add(cleaned);
+                }
+            }
+        }
+
+        if (allLines.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        var headline = meaningful.Count > 0
+            ? string.Join(" ", meaningful)
+            : allLines[0];
+
+        return TruncateWithEllipsis(headline, MaxErrorBannerSummaryLength);
+    }
+
+    /// <summary>
+    /// Formats a concise header status string for error states so raw multi-line stderr never bloats the header bar.
+    /// </summary>
+    internal static string FormatErrorStatusText(string? rawError)
+    {
+        var prefix = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError);
+        var summary = FormatErrorBannerSummary(rawError);
+        if (string.IsNullOrWhiteSpace(summary))
+        {
+            return prefix;
+        }
+
+        return TruncateWithEllipsis($"{prefix}: {summary}", MaxErrorStatusLength);
+    }
+
+    private static bool IsNoisyDiagnosticLine(string cleaned, string rawLine)
+    {
+        var span = cleaned.AsSpan();
+
+        if (span.StartsWith("[stderr]", StringComparison.OrdinalIgnoreCase))
+        {
+            span = span[8..].TrimStart();
+        }
+        else if (span.StartsWith("stderr:", StringComparison.OrdinalIgnoreCase))
+        {
+            span = span[7..].TrimStart();
+        }
+
+        if (span.Length == 0)
+        {
+            return true;
+        }
+
+        if (span.Length >= 3 && IsDividerLine(span))
+        {
+            return true;
+        }
+
+        if ((rawLine.Length > 0 && char.IsWhiteSpace(rawLine[0]) && span.StartsWith("at ", StringComparison.Ordinal))
+            || span.StartsWith("--- End of ", StringComparison.Ordinal))
+        {
+            return true;
+        }
+
+        if (TrySkipIsoTimestamp(span, out var afterTimestamp))
+        {
+            var levelToken = ReadLeadingLevelToken(afterTimestamp, out _);
+            if (IsErrorLevelToken(levelToken))
+            {
+                return false;
+            }
+
+            if (IsNoisyLevelToken(levelToken))
+            {
+                return true;
+            }
+
+            var headerWindow = afterTimestamp.Length > 64 ? afterTimestamp[..64] : afterTimestamp;
+            if (ContainsWordToken(headerWindow, "ERROR")
+                || ContainsWordToken(headerWindow, "FATAL")
+                || ContainsWordToken(headerWindow, "PANIC")
+                || ContainsWordToken(headerWindow, "CRIT")
+                || ContainsWordToken(headerWindow, "CRITICAL"))
+            {
+                return false;
+            }
+
+            if (ContainsWordToken(headerWindow, "INFO")
+                || ContainsWordToken(headerWindow, "WARN")
+                || ContainsWordToken(headerWindow, "WARNING")
+                || ContainsWordToken(headerWindow, "DEBUG")
+                || ContainsWordToken(headerWindow, "TRACE"))
+            {
+                return true;
+            }
+        }
+
+        var leadingToken = ReadLeadingLevelToken(span, out var wasBracketed);
+        if (leadingToken.Length > 0 && (wasBracketed || IsAllAsciiUpper(leadingToken)) && IsNoisyLevelToken(leadingToken))
+        {
+            return true;
+        }
+
+        return false;
+    }
+
+    private static bool TrySkipIsoTimestamp(ReadOnlySpan<char> span, out ReadOnlySpan<char> remainder)
+    {
+        var i = 0;
+        if (i < span.Length && span[i] == '[')
+        {
+            i++;
+        }
+
+        if (span.Length - i < 10)
+        {
+            remainder = default;
+            return false;
+        }
+
+        var d = span[i..];
+        var isDate = char.IsAsciiDigit(d[0])
+            && char.IsAsciiDigit(d[1])
+            && char.IsAsciiDigit(d[2])
+            && char.IsAsciiDigit(d[3])
+            && (d[4] is '-' or '/')
+            && char.IsAsciiDigit(d[5])
+            && char.IsAsciiDigit(d[6])
+            && d[7] == d[4]
+            && char.IsAsciiDigit(d[8])
+            && char.IsAsciiDigit(d[9]);
+
+        if (!isDate)
+        {
+            remainder = default;
+            return false;
+        }
+
+        i += 10;
+        if (i < span.Length && span[i] is not ('T' or 't' or ' ' or ']'))
+        {
+            remainder = default;
+            return false;
+        }
+
+        if (i < span.Length && span[i] is 'T' or 't' or ' ')
+        {
+            var timeStart = i + 1;
+            if (timeStart + 4 < span.Length
+                && char.IsAsciiDigit(span[timeStart])
+                && char.IsAsciiDigit(span[timeStart + 1])
+                && span[timeStart + 2] == ':')
+            {
+                i = timeStart;
+                while (i < span.Length && !char.IsWhiteSpace(span[i]) && span[i] != ']')
+                {
+                    i++;
+                }
+            }
+        }
+
+        if (i < span.Length && span[i] == ']')
+        {
+            i++;
+        }
+
+        remainder = span[i..].TrimStart();
+        return true;
+    }
+
+    private static ReadOnlySpan<char> ReadLeadingLevelToken(ReadOnlySpan<char> span, out bool wasBracketed)
+    {
+        wasBracketed = false;
+        var i = 0;
+        while (i < span.Length && span[i] is ' ' or '\t' or '|' or '-')
+        {
+            i++;
+        }
+
+        if (i < span.Length && span[i] is '[' or '(')
+        {
+            wasBracketed = true;
+            i++;
+            while (i < span.Length && char.IsWhiteSpace(span[i]))
+            {
+                i++;
+            }
+        }
+
+        var start = i;
+        while (i < span.Length && char.IsAsciiLetter(span[i]))
+        {
+            i++;
+        }
+
+        if (i == start)
+        {
+            return default;
+        }
+
+        if (i < span.Length && span[i] is not (' ' or '\t' or ':' or ']' or ')' or '|' or '-'))
+        {
+            return default;
+        }
+
+        return span[start..i];
+    }
+
+    private static bool IsNoisyLevelToken(ReadOnlySpan<char> token) =>
+        token.Equals("INFO", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("WARN", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("WARNING", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("DEBUG", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("TRACE", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("INF", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("WRN", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("DBG", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("TRC", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsErrorLevelToken(ReadOnlySpan<char> token) =>
+        token.Equals("ERROR", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("ERR", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("FATAL", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("PANIC", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("CRIT", StringComparison.OrdinalIgnoreCase)
+        || token.Equals("CRITICAL", StringComparison.OrdinalIgnoreCase);
+
+    private static bool IsAllAsciiUpper(ReadOnlySpan<char> token)
+    {
+        for (var i = 0; i < token.Length; i++)
+        {
+            if (!char.IsAsciiLetterUpper(token[i]))
+            {
+                return false;
+            }
+        }
+
+        return token.Length > 0;
+    }
+
+    private static bool ContainsWordToken(ReadOnlySpan<char> text, string word)
+    {
+        var idx = 0;
+        while (idx <= text.Length - word.Length)
+        {
+            var found = text[idx..].IndexOf(word.AsSpan(), StringComparison.OrdinalIgnoreCase);
+            if (found < 0)
+            {
+                return false;
+            }
+
+            var start = idx + found;
+            var end = start + word.Length;
+            var leftOk = start == 0 || !IsWordChar(text[start - 1]);
+            var rightOk = end == text.Length || !IsWordChar(text[end]);
+            if (leftOk && rightOk)
+            {
+                return true;
+            }
+
+            idx = start + 1;
+        }
+
+        return false;
+    }
+
+    private static bool IsWordChar(char c) => char.IsAsciiLetterOrDigit(c) || c == '_';
+
+    private static bool IsDividerLine(ReadOnlySpan<char> span)
+    {
+        for (var i = 0; i < span.Length; i++)
+        {
+            if (span[i] is not ('-' or '=' or '*' or '_' or '─'))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static string StripAnsi(string input)
+    {
+        if (!input.Contains('\u001b'))
+        {
+            return input;
+        }
+
+        var sb = new StringBuilder(input.Length);
+        var i = 0;
+        while (i < input.Length)
+        {
+            if (input[i] == '\u001b' && i + 1 < input.Length && input[i + 1] == '[')
+            {
+                i += 2;
+                while (i < input.Length && input[i] is not (>= '@' and <= '~'))
+                {
+                    i++;
+                }
+
+                if (i < input.Length)
+                {
+                    i++;
+                }
+
+                continue;
+            }
+
+            sb.Append(input[i]);
+            i++;
+        }
+
+        return sb.ToString();
+    }
+
+    private static string CollapseWhitespace(string input)
+    {
+        var trimmed = input.Trim();
+        if (trimmed.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var sb = new StringBuilder(trimmed.Length);
+        var previousWasSpace = false;
+        foreach (var ch in trimmed)
+        {
+            if (char.IsWhiteSpace(ch))
+            {
+                if (!previousWasSpace)
+                {
+                    sb.Append(' ');
+                    previousWasSpace = true;
+                }
+            }
+            else
+            {
+                sb.Append(ch);
+                previousWasSpace = false;
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    private static string TruncateWithEllipsis(string text, int maxLength)
+    {
+        if (text.Length <= maxLength)
+        {
+            return text;
+        }
+
+        if (maxLength <= 1)
+        {
+            return "…";
+        }
+
+        var cut = maxLength - 1;
+        var lastSpace = text.LastIndexOf(' ', cut);
+        if (lastSpace > cut - 24 && lastSpace > 0)
+        {
+            cut = lastSpace;
+        }
+
+        var prefix = text[..cut].TrimEnd(' ', ',', ';', ':');
+        if (prefix.Length == 0)
+        {
+            prefix = text[..(maxLength - 1)].TrimEnd();
+        }
+
+        return prefix + "…";
     }
 }

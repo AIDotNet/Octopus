@@ -5,6 +5,7 @@ using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
+using Octopus.App.AgentGui.Live;
 using Octopus.App.Explorer;
 using Octopus.App.Settings;
 using Octopus.App.Sidebar;
@@ -1089,6 +1090,186 @@ public sealed class AgentGuiParityTests
         Assert.NotNull(progressBar);
         Assert.NotNull(progressFill);
         Assert.Contains("33.3%", progressFill!.InlineStyle ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void FormatErrorBannerSummary_strips_noisy_stderr_logs_caps_headline_and_routes_raw_stderr_to_diagnostics()
+    {
+        const string devinRawError =
+            "Session 'aloud-yarn' is already open in another process (PID 5484). Close the other process or start a new session.\n"
+            + "2026-12-19T04:52:54.321847Z  INFO chisel_api::telemetry: Flushing buffered telemetry events\n"
+            + "2026-12-19T04:52:54.322014Z  WARN agent_client_protocol::rpc: Stream closed while awaiting response\n"
+            + "\u001b[2m2026-12-19T04:52:54.322500Z\u001b[0m \u001b[36mDEBUG\u001b[0m chisel_api::session: releasing lock handle\n"
+            + "2026-12-19T04:52:54.322900Z TRACE agent_client_protocol::transport: pipe EOF";
+
+        var summary = AwAcpSessionController.FormatErrorBannerSummary(devinRawError);
+        Assert.Equal(AwAgentTurnBridge.FormatErrorBannerSummary(devinRawError), summary);
+        Assert.Contains("Session 'aloud-yarn' is already open in another process (PID 5484)", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("chisel_api", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("agent_client_protocol", summary, StringComparison.Ordinal);
+        Assert.DoesNotContain("\n", summary, StringComparison.Ordinal);
+        Assert.True(summary.Length <= AwAgentTurnBridge.MaxErrorBannerSummaryLength);
+
+        // Noisy timestamped INFO/WARN lines preceding the actual error must be skipped.
+        const string leadingNoiseError =
+            "[stderr]\n"
+            + "2026-12-19T04:52:54.100000Z  INFO chisel_api::telemetry: Starting telemetry pipeline\n"
+            + "2026-12-19T04:52:54.200000Z  WARN agent_client_protocol::stdio: Slow peer startup\n"
+            + "Session 'aloud-yarn' is already open in another process (PID 5484).\n"
+            + "   at Octopus.Acp.Process.AcpSessionHost.StartAsync(CancellationToken ct)";
+
+        var leadingNoiseSummary = AwAgentTurnBridge.FormatErrorBannerSummary(leadingNoiseError);
+        Assert.Equal("Session 'aloud-yarn' is already open in another process (PID 5484).", leadingNoiseSummary);
+
+        // Timestamped ERROR lines remain preserved.
+        const string timestampedError =
+            "2026-12-19T04:52:54.321847Z  INFO chisel_api::telemetry: Starting\n"
+            + "2026-12-19T04:52:54.400000Z ERROR agent_client_protocol::session: Authentication handshake rejected";
+        var errorLevelSummary = AwAgentTurnBridge.FormatErrorBannerSummary(timestampedError);
+        Assert.Contains("Authentication handshake rejected", errorLevelSummary, StringComparison.Ordinal);
+        Assert.DoesNotContain("chisel_api", errorLevelSummary, StringComparison.Ordinal);
+
+        // Overlong headlines cap cleanly at <= 220 chars with an ellipsis.
+        var overlongError = "Failed to resume session because " + string.Join(' ', Enumerable.Repeat("workspace-lock-held", 20));
+        var capped = AwAgentTurnBridge.FormatErrorBannerSummary(overlongError);
+        Assert.True(capped.Length <= AwAgentTurnBridge.MaxErrorBannerSummaryLength, $"Expected summary <= 220 chars, got {capped.Length}.");
+        Assert.EndsWith("…", capped, StringComparison.Ordinal);
+
+        // Header status text stays concise and single-line.
+        using var session = AwTestApp.Fresh();
+        var statusText = AwAgentTurnBridge.FormatErrorStatusText(devinRawError);
+        Assert.True(statusText.Length <= AwAgentTurnBridge.MaxErrorStatusLength, $"Expected status <= 64 chars, got {statusText.Length}.");
+        Assert.DoesNotContain("\n", statusText, StringComparison.Ordinal);
+        Assert.DoesNotContain("chisel_api", statusText, StringComparison.Ordinal);
+
+        // End-to-end turn bridge routing: concise ErrorBanner & StatusText, full raw stderr in DiagnosticsText.
+        var state = new AwAgentGuiTabState { AgentId = "devin", AgentName = "Devin" };
+        using var bridge = new AwAgentTurnBridge(state);
+        var epoch = bridge.BeginUserTurn("hello");
+        bridge.FailUserTurn(epoch, devinRawError);
+
+        Assert.Equal(summary, state.ErrorBanner);
+        Assert.Equal(statusText, state.StatusText);
+        Assert.True(state.HasDiagnostics);
+        Assert.Contains("chisel_api::telemetry", state.DiagnosticsText, StringComparison.Ordinal);
+        Assert.Contains("agent_client_protocol::rpc", state.DiagnosticsText, StringComparison.Ordinal);
+        Assert.Contains("Session 'aloud-yarn' is already open", state.DiagnosticsText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void AgentGuiTabView_renders_vertically_stacked_compact_error_banner_and_toggles_diagnostics_drawer()
+    {
+        using var session = AwTestApp.Fresh();
+        ArcThemeManager.Apply(b => b.Motion(ArcMotionLevel.Reduced));
+        try
+        {
+            const string rawStderr =
+                "Session 'aloud-yarn' is already open in another process (PID 5484). Close the other process or start a new session.\n"
+                + "2026-12-19T04:52:54.321847Z  INFO chisel_api::telemetry: Flushing buffered telemetry events\n"
+                + "2026-12-19T04:52:54.322014Z  WARN agent_client_protocol::rpc: Stream closed while awaiting response";
+
+            var tabState = new AwAgentGuiTabState
+            {
+                AgentId = "devin",
+                AgentName = "Devin",
+                WorkingDirectory = "/workspace/Octopus",
+                ErrorBanner = AwAcpSessionController.FormatErrorBannerSummary(rawStderr),
+                StatusText = AwAgentTurnBridge.FormatErrorStatusText(rawStderr),
+            };
+            tabState.AppendDiagnosticLine(rawStderr);
+
+            var view = new AwAgentGuiTabView
+            {
+                State = tabState,
+                OnReconnect = static () => { },
+                OnContinueInTerminal = static () => { },
+            };
+
+            using var mounted = session.MountNode(view, new Size(920, 680));
+            session.PumpFrames(2);
+            var root = mounted.Root.RootElement;
+
+            // Header status stays concise and never leaks noisy telemetry lines.
+            var headerStatus = FindByAttr(root, "data-slot", "agent-header-status");
+            Assert.NotNull(headerStatus);
+            var headerStatusText = ExtractText(headerStatus);
+            Assert.True(headerStatusText.Length <= AwAgentTurnBridge.MaxErrorStatusLength);
+            Assert.DoesNotContain("chisel_api", headerStatusText, StringComparison.Ordinal);
+
+            // Banner renders compactly with top row (message + top-right dismiss) stacked above bottom actions row.
+            var banner = FindByAttr(root, "data-slot", "agent-error-banner");
+            var topRow = FindByAttr(root, "data-slot", "agent-error-banner-top");
+            var actionsRow = FindByAttr(root, "data-slot", "agent-error-banner-actions");
+            var bannerText = FindByAttr(root, "data-slot", "agent-error-banner-text");
+            var dismissBtn = FindByAttr(root, "data-slot", "agent-error-dismiss");
+            var diagToggle = FindByAttr(root, "data-slot", "agent-error-diagnostics-toggle");
+
+            Assert.NotNull(banner);
+            Assert.NotNull(topRow);
+            Assert.NotNull(actionsRow);
+            Assert.NotNull(bannerText);
+            Assert.NotNull(dismissBtn);
+            Assert.NotNull(diagToggle);
+            Assert.NotNull(FindByAttr(root, "data-slot", "agent-error-reconnect"));
+            Assert.NotNull(FindByAttr(root, "data-slot", "agent-error-terminal"));
+
+            var bannerRect = banner!.GetBoundingRect();
+            var topRect = topRow!.GetBoundingRect();
+            var actionsRect = actionsRow!.GetBoundingRect();
+            var textRect = bannerText!.GetBoundingRect();
+            var dismissRect = dismissBtn!.GetBoundingRect();
+
+            Assert.True(bannerRect.Height > 0 && bannerRect.Height <= 124f, $"Expected compact banner height <= 124px, got {bannerRect.Height}px.");
+            Assert.True(textRect.Height > 0, $"Expected visible error banner text height > 0px, got {textRect.Height}px.");
+            Assert.True(
+                actionsRect.Y >= topRect.Y + topRect.Height - 1f,
+                $"Expected actions row (Y={actionsRect.Y}) stacked below top message row (bottom={topRect.Y + topRect.Height}).");
+            Assert.True(
+                dismissRect.X > textRect.X,
+                $"Expected dismiss button (X={dismissRect.X}) to the right of message text (X={textRect.X}).");
+
+            var renderedErrorText = ExtractText(bannerText);
+            Assert.Contains("Session 'aloud-yarn' is already open", renderedErrorText, StringComparison.Ordinal);
+            Assert.DoesNotContain("chisel_api", renderedErrorText, StringComparison.Ordinal);
+
+            // Diagnostics drawer starts collapsed and opens/closes when toggling the diagnostics button.
+            Assert.Equal("false", diagToggle!.GetAttribute("data-expanded"));
+            Assert.Null(FindByAttr(root, "data-slot", "agent-diagnostics-drawer"));
+
+            ClickElement(mounted, diagToggle);
+            session.PumpFrames(2);
+
+            Assert.True(tabState.ShowDiagnostics);
+            diagToggle = FindByAttr(root, "data-slot", "agent-error-diagnostics-toggle");
+            Assert.Equal("true", diagToggle?.GetAttribute("data-expanded"));
+
+            var drawer = FindByAttr(root, "data-slot", "agent-diagnostics-drawer");
+            var diagBody = FindByAttr(root, "data-slot", "agent-diagnostics-text");
+            Assert.NotNull(drawer);
+            Assert.NotNull(diagBody);
+            Assert.True(diagBody!.GetBoundingRect().Height > 0, "Expected expanded diagnostics drawer body height > 0px.");
+            var diagContent = ExtractText(diagBody);
+            Assert.Contains("chisel_api::telemetry", diagContent, StringComparison.Ordinal);
+            Assert.Contains("agent_client_protocol::rpc", diagContent, StringComparison.Ordinal);
+
+            // Toggle closed again.
+            ClickElement(mounted, diagToggle!);
+            session.PumpFrames(2);
+            Assert.False(tabState.ShowDiagnostics);
+            Assert.Null(FindByAttr(root, "data-slot", "agent-diagnostics-drawer"));
+
+            // Dismissing the banner hides it cleanly.
+            dismissBtn = FindByAttr(root, "data-slot", "agent-error-dismiss");
+            Assert.NotNull(dismissBtn);
+            ClickElement(mounted, dismissBtn!);
+            session.PumpFrames(2);
+            Assert.False(tabState.HasErrorBanner);
+            Assert.Null(FindByAttr(root, "data-slot", "agent-error-banner"));
+        }
+        finally
+        {
+            ArcThemeManager.Apply(b => b.Motion(ArcMotionLevel.Full));
+        }
     }
 
     private static string ExtractText(Element? element)

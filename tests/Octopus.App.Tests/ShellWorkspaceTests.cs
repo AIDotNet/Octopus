@@ -1,4 +1,5 @@
 using AwA.Arc;
+using AwA.Arc.Dock;
 using AwA.Arc.Fonts;
 using AwAUI;
 using AwAUI.Desktop;
@@ -1487,6 +1488,445 @@ public sealed class ShellWorkspaceTests
         var memoryItem = captured[^1];
         Assert.Equal(Path.Combine("/bots/ops", "MEMORY.md"), memoryItem.FilePath);
         Assert.Equal(4, botDock.PaneCount);
+    }
+
+    [Theory]
+    [InlineData(20.0, 200.0, 400.0, 400.0, false, DockDropZone.Left)]
+    [InlineData(380.0, 200.0, 400.0, 400.0, false, DockDropZone.Right)]
+    [InlineData(200.0, 40.0, 400.0, 400.0, false, DockDropZone.Top)]
+    [InlineData(200.0, 360.0, 400.0, 400.0, false, DockDropZone.Bottom)]
+    [InlineData(200.0, 200.0, 400.0, 400.0, false, DockDropZone.Center)]
+    [InlineData(20.0, 200.0, 400.0, 400.0, true, null)]
+    [InlineData(200.0, 200.0, 400.0, 400.0, true, null)]
+    [InlineData(-5.0, 200.0, 400.0, 400.0, false, null)]
+    [InlineData(200.0, 200.0, 0.0, 400.0, false, null)]
+    public void DockLayoutView_ComputeBodyDropZone_classifies_edges_center_and_suppresses_self_single_pane(
+        double localX,
+        double localY,
+        double width,
+        double height,
+        bool isSelfSinglePane,
+        DockDropZone? expected)
+    {
+        var actual = AwDockLayoutView.ComputeBodyDropZone(localX, localY, width, height, isSelfSinglePane);
+        Assert.Equal(expected, actual);
+    }
+
+    [Fact]
+    public void DockLayoutView_TryReorderOrDockTab_reorders_within_group_and_moves_across_split_groups()
+    {
+        var paneA = new DockPane("a", "Tab A", new Div()) { CanMove = true };
+        var paneB = new DockPane("b", "Tab B", new Div()) { CanMove = true };
+        var paneC = new DockPane("c", "Tab C", new Div()) { CanMove = true };
+        var pinned = new DockPane("pinned", "Pinned", new Div()) { CanMove = false };
+
+        var group1 = new DockGroup(DockGroupKind.Document, paneA, paneB, paneC);
+        var workspace = new DockWorkspace
+        {
+            Root = new DockDocumentArea(group1),
+        };
+        var view = new AwDockLayoutView { Workspace = workspace };
+
+        // Same-group forward move: dropping A at gap index 2 (after B) places A directly after B -> [B, A, C]
+        Assert.True(view.TryReorderOrDockTab(paneA, group1, insertIndex: 2));
+        Assert.Equal(["b", "a", "c"], group1.Panes.Select(static p => p.Id).ToArray());
+        Assert.Same(paneA, workspace.ActivePane);
+
+        // Same-group backward move: dropping C at gap index 0 places C first -> [C, B, A]
+        Assert.True(view.TryReorderOrDockTab(paneC, group1, insertIndex: 0));
+        Assert.Equal(["c", "b", "a"], group1.Panes.Select(static p => p.Id).ToArray());
+        Assert.Same(paneC, workspace.ActivePane);
+
+        // Dropping a tab onto its own adjacent slot is a clean no-op
+        Assert.False(view.TryReorderOrDockTab(paneC, group1, insertIndex: 0));
+        Assert.False(view.TryReorderOrDockTab(paneC, group1, insertIndex: 1));
+
+        // Non-movable panes are rejected
+        group1.AddPane(pinned, activate: false);
+        Assert.False(view.TryReorderOrDockTab(pinned, group1, insertIndex: 0));
+        group1.RemovePane(pinned);
+
+        // Split paneA out to a second group, then move paneB into group2 at index 0
+        Assert.True(view.TrySplitDockTab(paneA, group1, DockDropZone.Right));
+        var groups = workspace.AllGroups().ToList();
+        Assert.Equal(2, groups.Count);
+        var leftGroup = groups.Single(g => g.FindPane("c") is not null);
+        var rightGroup = groups.Single(g => g.FindPane("a") is not null);
+
+        Assert.True(view.TryReorderOrDockTab(paneB, rightGroup, insertIndex: 0));
+        Assert.Equal(["c"], leftGroup.Panes.Select(static p => p.Id).ToArray());
+        Assert.Equal(["b", "a"], rightGroup.Panes.Select(static p => p.Id).ToArray());
+        Assert.Same(paneB, workspace.ActivePane);
+
+        // Moving the last remaining pane out of leftGroup into rightGroup collapses leftGroup cleanly
+        Assert.True(view.TryReorderOrDockTab(paneC, rightGroup, insertIndex: null));
+        Assert.Single(workspace.AllGroups());
+        Assert.Equal(["b", "a", "c"], rightGroup.Panes.Select(static p => p.Id).ToArray());
+        Assert.Same(paneC, workspace.ActivePane);
+    }
+
+    [Fact]
+    public void DockLayoutView_TrySplitDockTab_splits_horizontally_vertically_and_rejects_self_single_pane_split()
+    {
+        var paneA = new DockPane("a", "Tab A", new Div()) { CanMove = true };
+        var paneB = new DockPane("b", "Tab B", new Div()) { CanMove = true };
+        var paneC = new DockPane("c", "Tab C", new Div()) { CanMove = true };
+
+        var singleGroup = new DockGroup(DockGroupKind.Document, paneA);
+        var workspace = new DockWorkspace
+        {
+            Root = new DockDocumentArea(singleGroup),
+        };
+        var view = new AwDockLayoutView { Workspace = workspace };
+
+        // Single-pane group cannot be split onto itself
+        Assert.False(view.TrySplitDockTab(paneA, singleGroup, DockDropZone.Right));
+        Assert.False(view.TrySplitDockTab(paneA, singleGroup, DockDropZone.Bottom));
+        Assert.Single(workspace.AllGroups());
+
+        // Add panes B and C, then split horizontally (Right) and verify orientation + order
+        singleGroup.AddPane(paneB, activate: false);
+        singleGroup.AddPane(paneC, activate: false);
+
+        Assert.True(view.TrySplitDockTab(paneB, singleGroup, DockDropZone.Right));
+        var hSplit = Assert.IsType<DockSplit>(workspace.DocumentArea?.Root);
+        Assert.Equal(DockOrientation.Horizontal, hSplit.Orientation);
+        Assert.Equal(2, workspace.AllGroups().Count());
+        Assert.Same(paneB, workspace.ActivePane);
+
+        // Split paneC to the Left of paneB's group -> horizontal split with 3 groups
+        var rightGroup = workspace.FindGroupContaining(paneB)!;
+        Assert.True(view.TrySplitDockTab(paneC, rightGroup, DockDropZone.Left));
+        Assert.Equal(3, workspace.AllGroups().Count());
+        Assert.Same(paneC, workspace.ActivePane);
+
+        // Split paneC to the Bottom of paneA's group -> creates a nested vertical DockSplit
+        var leftGroup = workspace.FindGroupContaining(paneA)!;
+        Assert.True(view.TrySplitDockTab(paneC, leftGroup, DockDropZone.Bottom));
+        Assert.Same(paneC, workspace.ActivePane);
+        var verticalSplit = Assert.IsType<DockSplit>(leftGroup.Parent);
+        Assert.Equal(DockOrientation.Vertical, verticalSplit.Orientation);
+        Assert.Same(leftGroup, verticalSplit.Children[0]);
+        Assert.Same(workspace.FindGroupContaining(paneC), verticalSplit.Children[1]);
+
+        // Split paneC to the Top of paneB's group -> vertical split placing paneC above paneB
+        Assert.True(view.TrySplitDockTab(paneC, rightGroup, DockDropZone.Top));
+        var topSplit = Assert.IsType<DockSplit>(rightGroup.Parent);
+        Assert.Equal(DockOrientation.Vertical, topSplit.Orientation);
+        Assert.Same(workspace.FindGroupContaining(paneC), topSplit.Children[0]);
+        Assert.Same(rightGroup, topSplit.Children[1]);
+
+        // Center is not a split zone
+        Assert.False(view.TrySplitDockTab(paneC, rightGroup, DockDropZone.Center));
+    }
+
+    [Fact]
+    public void DockLayoutView_pointer_drag_shows_ghost_and_drop_overlays_and_commits_split_or_cancels_on_escape()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var paneA = new DockPane("a", "Alpha", new Div { Children = [new Text("Alpha Body")] }) { CanMove = true };
+        var paneB = new DockPane("b", "Beta", new Div { Children = [new Text("Beta Body")] }) { CanMove = true };
+        var group = new DockGroup(DockGroupKind.Document, paneA, paneB);
+        var workspace = new DockWorkspace
+        {
+            Root = new DockDocumentArea(group),
+        };
+        workspace.ActivatePane(paneA);
+
+        var dockView = new AwDockLayoutView { Workspace = workspace };
+        using var mounted = session.MountNode(dockView, new Size(800, 500));
+        session.PumpFrames(2);
+
+        var root = mounted.Root.RootElement;
+        var tabA = FindByAttr(root, "data-pane-id", "a");
+        var tabB = FindByAttr(root, "data-pane-id", "b");
+        var bodyEl = FindByAttr(root, "data-slot", "octopus-dock-body");
+        Assert.NotNull(tabA);
+        Assert.NotNull(tabB);
+        Assert.NotNull(bodyEl);
+
+        var tabARect = tabA!.GetBoundingRect();
+        var tabBRect = tabB!.GetBoundingRect();
+        var bodyRect = bodyEl!.GetBoundingRect();
+
+        var startPt = new Point((float)(tabARect.X + (tabARect.Width * 0.5)), (float)(tabARect.Y + (tabARect.Height * 0.5)));
+
+        // Press and move <= 6px does not activate drag
+        var down1 = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 1,
+            startPt,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(10));
+        var smallMove = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 1,
+            new Point(startPt.X + 4f, startPt.Y),
+            PointerButtons.None,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(20));
+        mounted.Window.SendPointer(in down1);
+        mounted.Window.SendPointer(in smallMove);
+        session.PumpFrames(1);
+        Assert.False(dockView.IsDraggingTab);
+        Assert.Null(FindByAttr(root, "data-slot", "dock-drag-ghost"));
+
+        // Move > 6px over tab B's right half -> enters drag, shows ghost pill and strip insertion line
+        var overTabBRight = new Point((float)(tabBRect.Right - 4.0), (float)(tabBRect.Y + (tabBRect.Height * 0.5)));
+        var moveStrip = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 1,
+            overTabBRight,
+            PointerButtons.None,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(30));
+        mounted.Window.SendPointer(in moveStrip);
+        session.PumpFrames(2);
+        Assert.True(dockView.IsDraggingTab);
+        Assert.NotNull(FindByAttr(root, "data-slot", "dock-drag-ghost"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "dock-tab-drop-line"));
+
+        // Move over right edge of body -> shows translucent right drop preview overlay
+        var overBodyRight = new Point((float)(bodyRect.Right - 20.0), (float)(bodyRect.Y + (bodyRect.Height * 0.5)));
+        var moveBodyRight = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 1,
+            overBodyRight,
+            PointerButtons.None,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(40));
+        mounted.Window.SendPointer(in moveBodyRight);
+        session.PumpFrames(2);
+        var preview = FindByAttr(root, "data-slot", "dock-drop-preview");
+        Assert.NotNull(preview);
+        Assert.Equal("right", preview!.GetAttribute("data-drop-zone"));
+
+        // Escape cancels drag cleanly without mutating layout
+        mounted.Window.TypeKey(PhysicalKey.Escape, KeyModifiers.None);
+        session.PumpFrames(2);
+        Assert.False(dockView.IsDraggingTab);
+        Assert.Null(FindByAttr(root, "data-slot", "dock-drag-ghost"));
+        Assert.Null(FindByAttr(root, "data-slot", "dock-drop-preview"));
+        Assert.Single(workspace.AllGroups());
+        Assert.Equal(["a", "b"], group.Panes.Select(static p => p.Id).ToArray());
+
+        // Drag tab A over tab B's right half and release -> reorders tabs to [b, a]
+        var downReorder = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 2,
+            startPt,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(45));
+        var moveReorder = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 2,
+            overTabBRight,
+            PointerButtons.None,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(47));
+        var upReorder = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 2,
+            overTabBRight,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(49));
+        mounted.Window.SendPointer(in downReorder);
+        mounted.Window.SendPointer(in moveReorder);
+        session.PumpFrames(2);
+        Assert.True(dockView.IsDraggingTab);
+        Assert.NotNull(FindByAttr(root, "data-slot", "dock-tab-drop-line"));
+        mounted.Window.SendPointer(in upReorder);
+        session.PumpFrames(2);
+        Assert.False(dockView.IsDraggingTab);
+        Assert.Equal(["b", "a"], group.Panes.Select(static p => p.Id).ToArray());
+        Assert.Same(paneA, workspace.ActivePane);
+
+        // Normal click on tab B (<= 6px travel) still activates paneB without initiating drag
+        var updatedTabB = FindByAttr(root, "data-pane-id", "b")!;
+        var updatedTabBRect = updatedTabB.GetBoundingRect();
+        var clickTabB = new Point((float)(updatedTabBRect.X + 8.0), (float)(updatedTabBRect.Y + (updatedTabBRect.Height * 0.5)));
+        var clickDown = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 3,
+            clickTabB,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(50));
+        var clickUp = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 3,
+            clickTabB,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(52));
+        mounted.Window.SendPointer(in clickDown);
+        mounted.Window.SendPointer(in clickUp);
+        session.PumpFrames(2);
+        Assert.False(dockView.IsDraggingTab);
+        Assert.Same(paneB, workspace.ActivePane);
+
+        // Drag tab A and release on right edge -> splits into 2 groups
+        var updatedTabA = FindByAttr(root, "data-pane-id", "a")!;
+        var updatedTabARect = updatedTabA.GetBoundingRect();
+        var startPtA = new Point((float)(updatedTabARect.X + 8.0), (float)(updatedTabARect.Y + (updatedTabARect.Height * 0.5)));
+        var down2 = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 4,
+            startPtA,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(55));
+        var moveBodyRight2 = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 4,
+            overBodyRight,
+            PointerButtons.None,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(60));
+        var up2 = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 4,
+            overBodyRight,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(70));
+        mounted.Window.SendPointer(in down2);
+        mounted.Window.SendPointer(in moveBodyRight2);
+        session.PumpFrames(2);
+        Assert.True(dockView.IsDraggingTab);
+        mounted.Window.SendPointer(in up2);
+        session.PumpFrames(2);
+
+        Assert.False(dockView.IsDraggingTab);
+        Assert.Equal(2, workspace.AllGroups().Count());
+        Assert.Same(paneA, workspace.ActivePane);
+    }
+
+    [Fact]
+    public void Shell_isolates_bot_docks_per_bot_id_when_switching_bots()
+    {
+        using var session = AwTestApp.Fresh();
+        var shell = new OctopusAwShell
+        {
+            ThemeService = session.ThemeService,
+        };
+        shell.SidebarState.EnterBotMode();
+
+        using var mounted = session.MountNode(shell, new Size(1280, 800));
+        session.PumpFrames(2);
+
+        var dockAlpha = shell.GetBotDock("bot-alpha");
+        var dockBeta = shell.GetBotDock("bot-beta");
+        Assert.NotNull(dockAlpha);
+        Assert.NotNull(dockBeta);
+        Assert.NotSame(dockAlpha, dockBeta);
+        Assert.NotSame(dockAlpha!.Workspace, dockBeta!.Workspace);
+        Assert.Same(dockAlpha, shell.GetBotDock("bot-alpha"));
+
+        dockAlpha.OpenChatTab("alpha-chat-1", "Alpha Chat", activate: true);
+        dockAlpha.OpenHomeFileTab("alpha-soul", "SOUL.md", activate: false);
+        dockBeta.OpenChatTab("beta-chat-1", "Beta Chat", activate: true);
+
+        Assert.Equal(2, dockAlpha.PaneCount);
+        Assert.Equal(1, dockBeta.PaneCount);
+        Assert.False(dockAlpha.Panes.ContainsKey("beta-chat-1"));
+        Assert.False(dockBeta.Panes.ContainsKey("alpha-chat-1"));
+
+        var root = mounted.Root.RootElement;
+        shell.SelectBot("bot-alpha");
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(root, "data-pane-id", "alpha-chat-1"));
+        Assert.Null(FindByAttr(root, "data-pane-id", "beta-chat-1"));
+
+        shell.SelectBot("bot-beta");
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(root, "data-pane-id", "beta-chat-1"));
+        Assert.Null(FindByAttr(root, "data-pane-id", "alpha-chat-1"));
+    }
+
+    [Fact]
+    public void WorkspaceView_empty_bot_mode_distinguishes_existing_bot_chat_from_first_bot_onboarding()
+    {
+        using var session = AwTestApp.Fresh();
+        var registry = new AwTabContentRegistry();
+        var botDock = new AwBotDockController("bot-1", "小李", "/tmp/bot-1", registry);
+
+        var withBots = new AwWorkspaceView
+        {
+            BotDock = botDock,
+            IsBotMode = true,
+            HasBots = true,
+            SelectedBotName = "小李",
+        };
+        using (var mounted = session.MountNode(withBots, new Size(900, 600)))
+        {
+            session.PumpFrames(2);
+            var root = mounted.Root.RootElement;
+            Assert.NotNull(FindByAttr(root, "data-slot", "bot-workspace-empty-chat"));
+            Assert.Null(FindByAttr(root, "data-slot", "bot-workspace-empty-first"));
+        }
+
+        var withoutBots = new AwWorkspaceView
+        {
+            BotDock = botDock,
+            IsBotMode = true,
+            HasBots = false,
+            SelectedBotName = null,
+        };
+        using (var mountedEmpty = session.MountNode(withoutBots, new Size(900, 600)))
+        {
+            session.PumpFrames(2);
+            var root = mountedEmpty.Root.RootElement;
+            Assert.NotNull(FindByAttr(root, "data-slot", "bot-workspace-empty-first"));
+            Assert.Null(FindByAttr(root, "data-slot", "bot-workspace-empty-chat"));
+        }
+    }
+
+    [Fact]
+    public void Shell_entering_bot_mode_with_zero_bots_renders_first_bot_onboarding()
+    {
+        using var session = AwTestApp.Fresh();
+        var shell = new OctopusAwShell
+        {
+            ThemeService = session.ThemeService,
+        };
+
+        using var mounted = session.MountNode(shell, new Size(1280, 800));
+        session.PumpFrames(2);
+
+        shell.SidebarState.EnterBotMode();
+        session.PumpFrames(3);
+
+        var root = mounted.Root.RootElement;
+        Assert.NotNull(FindByAttr(root, "data-slot", "bot-workspace-empty-first"));
     }
 
     private static Element? FindByAttr(Element root, string name, string expected)

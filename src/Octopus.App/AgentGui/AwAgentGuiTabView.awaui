@@ -23,7 +23,7 @@
                 @if (State.IsAuthRequired)
                 {
                     <div class="aw-agent-banner warning" data-slot="agent-auth-banner">
-                        <div class="aw-agent-banner-main">
+                        <div class="aw-agent-banner-top" data-slot="agent-auth-banner-top">
                             <span class="aw-agent-banner-icon warning">
                                 <Icon Document="@ArcIcons.TriangleAlert" Size="14px" />
                             </span>
@@ -31,64 +31,58 @@
                                 <text class="aw-agent-banner-title">@AppLangResources.Get(AppLangResourceKind.AgentGuiAuthRequiredTitle)</text>
                                 <text class="aw-agent-banner-desc">@AppLangResources.Get(AppLangResourceKind.AgentGuiAuthRequiredHint)</text>
                             </div>
+                            <span class="aw-agent-banner-dismiss"
+                                  data-slot="agent-auth-dismiss"
+                                  title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
+                                  @onclick="HandleDismissAuthBanner">
+                                <Icon Document="@ArcIcons.X" Size="12px" />
+                            </span>
                         </div>
-                        <div class="aw-agent-banner-actions">
-                            @if (OnContinueInTerminal is not null)
-                            {
-                                <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnContinueInTerminal?.Invoke())">
-                                    <Icon Document="@ArcIcons.Terminal" Size="11.5px" />
-                                    <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal)</text>
-                                </ArcButton>
-                            }
-                            @if (OnReconnect is not null)
-                            {
-                                <ArcButton Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnReconnect?.Invoke())">
-                                    <Icon Document="@ArcIcons.RefreshCw" Size="11.5px" />
-                                    <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiReconnect)</text>
-                                </ArcButton>
-                            }
-                        </div>
+                        @if (OnContinueInTerminal is not null || OnReconnect is not null || (State.HasDiagnostics && !State.HasErrorBanner))
+                        {
+                            <div class="aw-agent-banner-actions" data-slot="agent-auth-banner-actions">
+                                @if (OnContinueInTerminal is not null)
+                                {
+                                    <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnContinueInTerminal?.Invoke())">
+                                        <Icon Document="@ArcIcons.Terminal" Size="11.5px" />
+                                        <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal)</text>
+                                    </ArcButton>
+                                }
+                                @if (OnReconnect is not null)
+                                {
+                                    <ArcButton Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnReconnect?.Invoke())">
+                                        <Icon Document="@ArcIcons.RefreshCw" Size="11.5px" />
+                                        <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiReconnect)</text>
+                                    </ArcButton>
+                                }
+                                @if (State.HasDiagnostics && !State.HasErrorBanner)
+                                {
+                                    <div class="@(State.ShowDiagnostics ? "aw-agent-banner-diag-toggle active" : "aw-agent-banner-diag-toggle")"
+                                         data-slot="agent-error-diagnostics-toggle"
+                                         data-expanded="@(State.ShowDiagnostics ? "true" : "false")">
+                                        <ArcButton Variant="@(State.ShowDiagnostics ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
+                                                   Size="ControlSize.Small"
+                                                   OnClick="HandleToggleDiagnostics">
+                                            <text style="margin-right: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiStderrToggle)</text>
+                                            <Icon Document="@(State.ShowDiagnostics ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="11px" />
+                                        </ArcButton>
+                                    </div>
+                                }
+                            </div>
+                        }
                     </div>
                 }
 
                 @if (State.HasErrorBanner)
                 {
                     <div class="aw-agent-banner danger" data-slot="agent-error-banner">
-                        <div class="aw-agent-banner-main">
+                        <div class="aw-agent-banner-top" data-slot="agent-error-banner-top">
                             <span class="aw-agent-banner-icon danger">
                                 <Icon Document="@ArcIcons.CircleAlert" Size="14px" />
                             </span>
                             <div class="aw-agent-banner-copy">
                                 <text class="aw-agent-banner-desc" data-slot="agent-error-banner-text">@State.ErrorBanner</text>
                             </div>
-                        </div>
-                        <div class="aw-agent-banner-actions">
-                            @if (OnReconnect is not null)
-                            {
-                                <div data-slot="agent-error-reconnect">
-                                    <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnReconnect?.Invoke())">
-                                        <Icon Document="@ArcIcons.RefreshCw" Size="11px" />
-                                        <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiReconnect)</text>
-                                    </ArcButton>
-                                </div>
-                            }
-                            @if (OnContinueInTerminal is not null)
-                            {
-                                <div data-slot="agent-error-terminal">
-                                    <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnContinueInTerminal?.Invoke())">
-                                        <Icon Document="@ArcIcons.Terminal" Size="11px" />
-                                        <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal)</text>
-                                    </ArcButton>
-                                </div>
-                            }
-                            @if (State.HasDiagnostics)
-                            {
-                                <div data-slot="agent-error-diagnostics-toggle">
-                                    <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleToggleDiagnostics">
-                                        <text style="font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiStderrToggle)</text>
-                                    </ArcButton>
-                                </div>
-                            }
                             <span class="aw-agent-banner-dismiss"
                                   data-slot="agent-error-dismiss"
                                   title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
@@ -96,6 +90,42 @@
                                 <Icon Document="@ArcIcons.X" Size="12px" />
                             </span>
                         </div>
+                        @if (OnReconnect is not null || OnContinueInTerminal is not null || State.HasDiagnostics)
+                        {
+                            <div class="aw-agent-banner-actions" data-slot="agent-error-banner-actions">
+                                @if (OnReconnect is not null)
+                                {
+                                    <div data-slot="agent-error-reconnect">
+                                        <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnReconnect?.Invoke())">
+                                            <Icon Document="@ArcIcons.RefreshCw" Size="11px" />
+                                            <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiReconnect)</text>
+                                        </ArcButton>
+                                    </div>
+                                }
+                                @if (OnContinueInTerminal is not null)
+                                {
+                                    <div data-slot="agent-error-terminal">
+                                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnContinueInTerminal?.Invoke())">
+                                            <Icon Document="@ArcIcons.Terminal" Size="11px" />
+                                            <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal)</text>
+                                        </ArcButton>
+                                    </div>
+                                }
+                                @if (State.HasDiagnostics)
+                                {
+                                    <div class="@(State.ShowDiagnostics ? "aw-agent-banner-diag-toggle active" : "aw-agent-banner-diag-toggle")"
+                                         data-slot="agent-error-diagnostics-toggle"
+                                         data-expanded="@(State.ShowDiagnostics ? "true" : "false")">
+                                        <ArcButton Variant="@(State.ShowDiagnostics ? ButtonVariant.Secondary : ButtonVariant.Ghost)"
+                                                   Size="ControlSize.Small"
+                                                   OnClick="HandleToggleDiagnostics">
+                                            <text style="margin-right: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiStderrToggle)</text>
+                                            <Icon Document="@(State.ShowDiagnostics ? ArcIcons.ChevronUp : ArcIcons.ChevronDown)" Size="11px" />
+                                        </ArcButton>
+                                    </div>
+                                }
+                            </div>
+                        }
                     </div>
                 }
 
@@ -455,6 +485,12 @@
     private void HandleToggleDiagnostics(PointerEvent e)
     {
         State.ShowDiagnostics = !State.ShowDiagnostics;
+        Invalidate();
+    }
+
+    private void HandleDismissAuthBanner(PointerEvent e)
+    {
+        State.IsAuthRequired = false;
         Invalidate();
     }
 

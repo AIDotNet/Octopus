@@ -531,8 +531,8 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
             RunOnUi(() =>
             {
                 State.IsAuthRequired = true;
-                State.ErrorBanner = ex.Message;
                 State.AppendDiagnosticLine(ex.Message);
+                State.ErrorBanner = FormatErrorBannerSummary(ex.Message);
                 State.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiAuthRequiredTitle);
             });
             throw;
@@ -543,9 +543,10 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
             await DisposeTransportAsync().ConfigureAwait(false);
             RunOnUi(() =>
             {
-                State.ErrorBanner = ex.Message;
                 State.AppendDiagnosticLine(ex.Message);
-                State.StatusText = $"{AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError)}: {ex.Message}";
+                var summary = FormatErrorBannerSummary(ex.Message);
+                State.ErrorBanner = summary;
+                State.StatusText = AwAgentTurnBridge.FormatErrorStatusText(summary);
             });
             throw;
         }
@@ -1636,6 +1637,9 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
 
         return list;
     }
+
+    internal static string FormatErrorBannerSummary(string? rawError) =>
+        AwAgentTurnBridge.FormatErrorBannerSummary(rawError);
 
     private sealed class SingleTransportFactory(IAwAgentTransport transport) : IAwAgentTransportFactory
     {

@@ -1,6 +1,7 @@
 using System.Globalization;
 using AwA.Arc;
 using AwA.Arc.Dock;
+using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.App.Localization;
@@ -13,17 +14,42 @@ namespace Octopus.App.Workspace;
 /// <see cref="DockGroup"/> / <see cref="DockPane"/>.
 /// The top tab strip reaches the window's top edge directly (<c>var(--octopus-top-row-height, 34px)</c>) with flat
 /// inactive tabs, subtly raised rounded active tabs with inline close (<c>×</c>), an inline <c>+</c> launcher button
-/// right after the last tab, draggable caption space, per-group <c>...</c> split/close menu, and optional
-/// <see cref="TopLeading"/> / <see cref="TopTrailing"/> chrome slots for collapsed-sidebar lead capsule and toolbar controls.
+/// right after the last tab, draggable caption space, per-group <c>...</c> split/close menu, live tab drag-and-drop
+/// reorder/cross-group dock/edge split overlays, and optional <see cref="TopLeading"/> / <see cref="TopTrailing"/>
+/// chrome slots for collapsed-sidebar lead capsule and toolbar controls.
 /// </summary>
 public sealed class AwDockLayoutView : Component
 {
+    /// <summary>Pointer travel distance in pixels before a tab press enters active drag mode.</summary>
+    public const double DragThreshold = 6.0;
+
+    private readonly Ref<Element> _layoutRootRef = new();
+    private readonly Dictionary<string, Ref<Element>> _groupStripRefs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Ref<Element>> _groupBodyRefs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Ref<Element>> _tabRefs = new(StringComparer.Ordinal);
+
     private string? _openMenuGroupId;
     private DockSplit? _draggingSplit;
     private int _draggingIndex;
     private double _dragLastCoord;
     private long _lastCaptionDownMs;
     private int _renderVersion;
+
+    // Tab drag-and-drop state
+    private DockPane? _pendingDragPane;
+    private DockGroup? _pendingDragGroup;
+    private long _dragPointerId;
+    private double _dragStartX;
+    private double _dragStartY;
+    private double _dragPointerX;
+    private double _dragPointerY;
+    private bool _isDraggingTab;
+    private bool _suppressNextTabClick;
+    private string? _dropStripGroupId;
+    private int _dropStripInsertIndex;
+    private double _dropStripLineX;
+    private string? _dropBodyGroupId;
+    private DockDropZone? _dropBodyZone;
 
     public DockWorkspace? Workspace { get; set; }
 
@@ -51,6 +77,152 @@ public sealed class AwDockLayoutView : Component
 
     public Action? OnTitleDoubleClick { get; set; }
 
+    public bool IsDraggingTab => _isDraggingTab;
+
+    public DockPane? DraggingPane => _isDraggingTab ? _pendingDragPane : null;
+
+    public DockDropZone? ActiveDropZone => _dropBodyZone;
+
+    /// <summary>
+    /// Computes the drop zone for a pointer position local to a <see cref="DockGroup"/> body rectangle.
+    /// Returns <see langword="null"/> when dragging a group's sole pane onto itself or outside bounds.
+    /// </summary>
+    public static DockDropZone? ComputeBodyDropZone(
+        double localX,
+        double localY,
+        double width,
+        double height,
+        bool isSelfSinglePane)
+    {
+        if (isSelfSinglePane || width <= 0.0 || height <= 0.0)
+        {
+            return null;
+        }
+
+        var rx = localX / width;
+        var ry = localY / height;
+        if (rx < 0.0 || rx > 1.0 || ry < 0.0 || ry > 1.0)
+        {
+            return null;
+        }
+
+        if (rx < 0.25)
+        {
+            return DockDropZone.Left;
+        }
+
+        if (rx > 0.75)
+        {
+            return DockDropZone.Right;
+        }
+
+        if (ry < 0.25)
+        {
+            return DockDropZone.Top;
+        }
+
+        if (ry > 0.75)
+        {
+            return DockDropZone.Bottom;
+        }
+
+        return DockDropZone.Center;
+    }
+
+    /// <summary>
+    /// Reorders <paramref name="pane"/> inside <paramref name="targetGroup"/> or docks it into another group,
+    /// adjusting forward same-group insertion indices so dropping after a tab lands directly after it.
+    /// </summary>
+    public bool TryReorderOrDockTab(DockPane pane, DockGroup targetGroup, int? insertIndex = null)
+    {
+        ArgumentNullException.ThrowIfNull(pane);
+        ArgumentNullException.ThrowIfNull(targetGroup);
+
+        var workspace = Workspace;
+        if (workspace is null || !pane.CanMove)
+        {
+            return false;
+        }
+
+        var sameGroup = ReferenceEquals(pane.Group, targetGroup);
+        var effectiveIndex = insertIndex;
+        if (sameGroup)
+        {
+            var fromIndex = targetGroup.IndexOf(pane);
+            if (fromIndex < 0)
+            {
+                return false;
+            }
+
+            if (insertIndex.HasValue)
+            {
+                var adjusted = insertIndex.Value > fromIndex ? insertIndex.Value - 1 : insertIndex.Value;
+                adjusted = Math.Clamp(adjusted, 0, Math.Max(0, targetGroup.Panes.Count - 1));
+                if (adjusted == fromIndex)
+                {
+                    ActivatePane(pane);
+                    return false;
+                }
+
+                effectiveIndex = adjusted;
+            }
+            else if (targetGroup.Panes.Count <= 1 || fromIndex == targetGroup.Panes.Count - 1)
+            {
+                ActivatePane(pane);
+                return false;
+            }
+        }
+        else if (insertIndex.HasValue)
+        {
+            effectiveIndex = Math.Clamp(insertIndex.Value, 0, targetGroup.Panes.Count);
+        }
+
+        var docked = workspace.DockPane(pane, targetGroup, DockDropZone.Center, effectiveIndex);
+        if (!docked)
+        {
+            return false;
+        }
+
+        ActivatePane(pane);
+        return true;
+    }
+
+    /// <summary>
+    /// Splits <paramref name="targetGroup"/> along <paramref name="zone"/> (<see cref="DockDropZone.Left"/>,
+    /// <see cref="DockDropZone.Right"/>, <see cref="DockDropZone.Top"/>, or <see cref="DockDropZone.Bottom"/>)
+    /// and moves <paramref name="pane"/> into the newly created sibling group.
+    /// </summary>
+    public bool TrySplitDockTab(DockPane pane, DockGroup targetGroup, DockDropZone zone)
+    {
+        ArgumentNullException.ThrowIfNull(pane);
+        ArgumentNullException.ThrowIfNull(targetGroup);
+
+        var workspace = Workspace;
+        if (workspace is null || !pane.CanMove)
+        {
+            return false;
+        }
+
+        if (zone is not (DockDropZone.Left or DockDropZone.Right or DockDropZone.Top or DockDropZone.Bottom))
+        {
+            return false;
+        }
+
+        if (ReferenceEquals(pane.Group, targetGroup) && targetGroup.Panes.Count <= 1)
+        {
+            return false;
+        }
+
+        var split = workspace.SplitGroup(targetGroup, pane, zone, 0.5);
+        if (!split)
+        {
+            return false;
+        }
+
+        ActivatePane(pane);
+        return true;
+    }
+
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
@@ -68,6 +240,12 @@ public sealed class AwDockLayoutView : Component
             Workspace.Changed -= OnWorkspaceChanged;
             Workspace.ActivePaneChanged -= OnActivePaneChanged;
         }
+
+        ResetTabDragState(clearSuppressClick: true);
+        _draggingSplit = null;
+        _groupStripRefs.Clear();
+        _groupBodyRefs.Clear();
+        _tabRefs.Clear();
     }
 
     protected override Node Build()
@@ -79,12 +257,18 @@ public sealed class AwDockLayoutView : Component
             return EmptyContent ?? new Div { Class = "octopus-dock-empty" };
         }
 
+        PruneStaleRefs();
+
         var container = new Div
         {
-            Class = "octopus-dock-layout",
+            Ref = _layoutRootRef,
+            Class = _isDraggingTab ? "octopus-dock-layout dragging-tab" : "octopus-dock-layout",
+            TabIndex = -1,
             Attributes = { ["data-slot"] = "octopus-dock-layout" },
-            OnPointerMove = HandleSplitterPointerMove,
-            OnPointerUp = HandleSplitterPointerUp,
+            OnPointerMove = HandleContainerPointerMove,
+            OnPointerUp = HandleContainerPointerUp,
+            OnPointerCancel = HandleContainerPointerCancel,
+            OnKeyDown = HandleContainerKeyDown,
             Children = [RenderDockNode(rootNode, isTopLeft: true, isTopRight: true)],
         };
 
@@ -98,6 +282,32 @@ public sealed class AwDockLayoutView : Component
                     _openMenuGroupId = null;
                     Bump();
                 },
+            });
+        }
+
+        if (_isDraggingTab && _pendingDragPane is { } draggedPane)
+        {
+            var rootRect = _layoutRootRef.Current?.GetBoundingRect() ?? default;
+            var ghostLeft = Math.Max(4.0, _dragPointerX - rootRect.X + 10.0);
+            var ghostTop = Math.Max(4.0, _dragPointerY - rootRect.Y - 12.0);
+            var title = string.IsNullOrWhiteSpace(draggedPane.Title) ? draggedPane.Id : draggedPane.Title;
+
+            container.Children.Add(new Div
+            {
+                Key = "dock-drag-ghost",
+                Class = "octopus-dock-drag-ghost",
+                Style = string.Create(
+                    CultureInfo.InvariantCulture,
+                    $"position: absolute; left: {ghostLeft:0.##}px; top: {ghostTop:0.##}px; z-index: 60; pointer-events: none;"),
+                Attributes =
+                {
+                    ["data-slot"] = "dock-drag-ghost",
+                    ["data-pane-id"] = draggedPane.Id,
+                },
+                Children =
+                [
+                    new Text(title) { Class = "octopus-dock-tab-title" },
+                ],
             });
         }
 
@@ -116,6 +326,12 @@ public sealed class AwDockLayoutView : Component
                 Workspace.Changed -= OnWorkspaceChanged;
                 Workspace.ActivePaneChanged -= OnActivePaneChanged;
             }
+
+            ResetTabDragState(clearSuppressClick: true);
+            _draggingSplit = null;
+            _groupStripRefs.Clear();
+            _groupBodyRefs.Clear();
+            _tabRefs.Clear();
 
             Workspace = o.Workspace;
 
@@ -240,6 +456,7 @@ public sealed class AwDockLayoutView : Component
     {
         var activePane = group.ActivePane ?? group.Panes.FirstOrDefault();
         var isMenuOpen = string.Equals(_openMenuGroupId, group.Id, StringComparison.Ordinal);
+        var capturedGroup = group;
 
         var stripChildren = new NodeList();
 
@@ -254,7 +471,12 @@ public sealed class AwDockLayoutView : Component
         {
             var capturedPane = pane;
             var isSelected = activePane is not null && ReferenceEquals(activePane, pane);
+            var isDraggedTab = _isDraggingTab && ReferenceEquals(_pendingDragPane, pane);
             var tabClass = isSelected ? "octopus-dock-tab active" : "octopus-dock-tab";
+            if (isDraggedTab)
+            {
+                tabClass += " dragging";
+            }
 
             var tabContent = new NodeList
             {
@@ -289,6 +511,7 @@ public sealed class AwDockLayoutView : Component
             var tabNode = new Div
             {
                 Key = $"tab-{pane.Id}",
+                Ref = GetOrCreateRef(_tabRefs, pane.Id),
                 Class = tabClass,
                 Attributes =
                 {
@@ -303,11 +526,27 @@ public sealed class AwDockLayoutView : Component
                     if (e.Button == PointerButtons.Middle && capturedPane.CanClose)
                     {
                         ClosePane(capturedPane);
+                        return;
+                    }
+
+                    if (e.Button == PointerButtons.Left || e.Buttons.HasFlag(PointerButtons.Left))
+                    {
+                        _suppressNextTabClick = false;
+                        if (capturedPane.CanMove)
+                        {
+                            BeginTabPress(capturedPane, capturedGroup, e);
+                        }
                     }
                 },
                 OnClick = e =>
                 {
                     e.StopPropagation();
+                    if (_suppressNextTabClick)
+                    {
+                        _suppressNextTabClick = false;
+                        return;
+                    }
+
                     ActivatePane(capturedPane);
                 },
                 Children = tabContent,
@@ -323,7 +562,6 @@ public sealed class AwDockLayoutView : Component
         });
 
         // Inline "+" button right after the last tab
-        var capturedGroup = group;
         var addButton = new Div
         {
             Class = "octopus-dock-add-btn",
@@ -411,8 +649,20 @@ public sealed class AwDockLayoutView : Component
             Children = rightActions,
         });
 
+        if (_isDraggingTab && string.Equals(_dropStripGroupId, group.Id, StringComparison.Ordinal))
+        {
+            stripChildren.Add(new Div
+            {
+                Key = $"tab-drop-line-{group.Id}",
+                Class = "octopus-dock-tab-drop-line",
+                Style = string.Create(CultureInfo.InvariantCulture, $"left: {_dropStripLineX:0.##}px;"),
+                Attributes = { ["data-slot"] = "dock-tab-drop-line" },
+            });
+        }
+
         var strip = new Div
         {
+            Ref = GetOrCreateRef(_groupStripRefs, group.Id),
             Class = "octopus-dock-strip",
             Attributes =
             {
@@ -441,10 +691,40 @@ public sealed class AwDockLayoutView : Component
             contentChildren.Add(EmptyContent);
         }
 
+        if (_isDraggingTab
+            && string.Equals(_dropBodyGroupId, group.Id, StringComparison.Ordinal)
+            && _dropBodyZone is { } dropZone)
+        {
+            var zoneSlug = dropZone switch
+            {
+                DockDropZone.Left => "left",
+                DockDropZone.Right => "right",
+                DockDropZone.Top => "top",
+                DockDropZone.Bottom => "bottom",
+                _ => "center",
+            };
+
+            contentChildren.Add(new Div
+            {
+                Key = $"drop-preview-{group.Id}",
+                Class = $"octopus-dock-drop-preview {zoneSlug}",
+                Attributes =
+                {
+                    ["data-slot"] = "dock-drop-preview",
+                    ["data-drop-zone"] = zoneSlug,
+                },
+            });
+        }
+
         var body = new Div
         {
+            Ref = GetOrCreateRef(_groupBodyRefs, group.Id),
             Class = "octopus-dock-body",
-            Attributes = { ["data-slot"] = "octopus-dock-body" },
+            Attributes =
+            {
+                ["data-slot"] = "octopus-dock-body",
+                ["data-group-id"] = group.Id,
+            },
             Children = contentChildren,
         };
 
@@ -561,35 +841,354 @@ public sealed class AwDockLayoutView : Component
         Bump();
     }
 
-    private void HandleSplitterPointerMove(PointerEvent e)
+    private static Ref<Element> GetOrCreateRef(Dictionary<string, Ref<Element>> map, string key)
     {
-        if (_draggingSplit is null)
+        if (!map.TryGetValue(key, out var r))
         {
-            return;
+            r = new Ref<Element>();
+            map[key] = r;
         }
 
-        var isHorizontal = _draggingSplit.Orientation == DockOrientation.Horizontal;
-        var current = isHorizontal ? e.Position.X : e.Position.Y;
-        var delta = current - _dragLastCoord;
-        if (Math.Abs(delta) < 0.5)
-        {
-            return;
-        }
-
-        _dragLastCoord = current;
-        var totalSize = isHorizontal
-            ? Math.Max(320.0, Root?.ViewportSize.Width ?? 900.0)
-            : Math.Max(240.0, Root?.ViewportSize.Height ?? 640.0);
-        _draggingSplit.ResizeDivider(_draggingIndex, delta, totalSize);
-        Bump();
+        return r;
     }
 
-    private void HandleSplitterPointerUp(PointerEvent _)
+    private void PruneStaleRefs()
+    {
+        if (Workspace is null)
+        {
+            _groupStripRefs.Clear();
+            _groupBodyRefs.Clear();
+            _tabRefs.Clear();
+            return;
+        }
+
+        var liveGroups = new HashSet<string>(StringComparer.Ordinal);
+        var livePanes = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var group in Workspace.AllGroups())
+        {
+            liveGroups.Add(group.Id);
+            for (var i = 0; i < group.Panes.Count; i++)
+            {
+                livePanes.Add(group.Panes[i].Id);
+            }
+        }
+
+        RemoveStaleKeys(_groupStripRefs, liveGroups);
+        RemoveStaleKeys(_groupBodyRefs, liveGroups);
+        RemoveStaleKeys(_tabRefs, livePanes);
+    }
+
+    private static void RemoveStaleKeys(Dictionary<string, Ref<Element>> map, HashSet<string> liveKeys)
+    {
+        List<string>? stale = null;
+        foreach (var key in map.Keys)
+        {
+            if (!liveKeys.Contains(key))
+            {
+                stale ??= [];
+                stale.Add(key);
+            }
+        }
+
+        if (stale is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < stale.Count; i++)
+        {
+            map.Remove(stale[i]);
+        }
+    }
+
+    private void BeginTabPress(DockPane pane, DockGroup group, PointerEvent e)
+    {
+        _pendingDragPane = pane;
+        _pendingDragGroup = group;
+        _dragPointerId = e.PointerId;
+        _dragStartX = e.Position.X;
+        _dragStartY = e.Position.Y;
+        _dragPointerX = e.Position.X;
+        _dragPointerY = e.Position.Y;
+        _isDraggingTab = false;
+        ClearDropTargets();
+    }
+
+    private void HandleContainerPointerMove(PointerEvent e)
+    {
+        if (_draggingSplit is not null)
+        {
+            var isHorizontal = _draggingSplit.Orientation == DockOrientation.Horizontal;
+            var current = isHorizontal ? e.Position.X : e.Position.Y;
+            var delta = current - _dragLastCoord;
+            if (Math.Abs(delta) < 0.5)
+            {
+                return;
+            }
+
+            _dragLastCoord = current;
+            var totalSize = isHorizontal
+                ? Math.Max(320.0, Root?.ViewportSize.Width ?? 900.0)
+                : Math.Max(240.0, Root?.ViewportSize.Height ?? 640.0);
+            _draggingSplit.ResizeDivider(_draggingIndex, delta, totalSize);
+            Bump();
+            return;
+        }
+
+        if (_pendingDragPane is null)
+        {
+            return;
+        }
+
+        if (!_isDraggingTab)
+        {
+            if (e.PointerType == PointerType.Mouse && !e.Buttons.HasFlag(PointerButtons.Left))
+            {
+                ResetTabDragState(clearSuppressClick: false);
+                return;
+            }
+
+            var dx = e.Position.X - _dragStartX;
+            var dy = e.Position.Y - _dragStartY;
+            if (Math.Sqrt((dx * dx) + (dy * dy)) <= DragThreshold)
+            {
+                return;
+            }
+
+            _isDraggingTab = true;
+            _suppressNextTabClick = true;
+            _openMenuGroupId = null;
+            _layoutRootRef.Current?.SetPointerCapture(e.PointerId);
+            _layoutRootRef.Current?.Focus();
+        }
+
+        _dragPointerX = e.Position.X;
+        _dragPointerY = e.Position.Y;
+        UpdateTabDropTarget(e.Position.X, e.Position.Y);
+        Bump();
+        e.StopPropagation();
+    }
+
+    private void HandleContainerPointerUp(PointerEvent e)
     {
         if (_draggingSplit is not null)
         {
             _draggingSplit = null;
             Bump();
+            return;
+        }
+
+        if (_pendingDragPane is null)
+        {
+            return;
+        }
+
+        if (!_isDraggingTab)
+        {
+            ResetTabDragState(clearSuppressClick: false);
+            return;
+        }
+
+        _layoutRootRef.Current?.ReleasePointerCapture(e.PointerId);
+        UpdateTabDropTarget(e.Position.X, e.Position.Y);
+
+        var draggedPane = _pendingDragPane;
+        var stripGroupId = _dropStripGroupId;
+        var stripInsertIndex = _dropStripInsertIndex;
+        var bodyGroupId = _dropBodyGroupId;
+        var bodyZone = _dropBodyZone;
+
+        ResetTabDragState(clearSuppressClick: false);
+
+        if (stripGroupId is not null && Workspace?.FindGroup(stripGroupId) is { } targetStripGroup)
+        {
+            TryReorderOrDockTab(draggedPane, targetStripGroup, stripInsertIndex);
+        }
+        else if (bodyGroupId is not null
+            && bodyZone is { } zone
+            && Workspace?.FindGroup(bodyGroupId) is { } targetBodyGroup)
+        {
+            if (zone == DockDropZone.Center)
+            {
+                if (!ReferenceEquals(draggedPane.Group, targetBodyGroup))
+                {
+                    TryReorderOrDockTab(draggedPane, targetBodyGroup, null);
+                }
+            }
+            else
+            {
+                TrySplitDockTab(draggedPane, targetBodyGroup, zone);
+            }
+        }
+
+        Bump();
+        e.StopPropagation();
+    }
+
+    private void HandleContainerPointerCancel(PointerEvent e)
+    {
+        var changed = false;
+        if (_draggingSplit is not null)
+        {
+            _draggingSplit = null;
+            changed = true;
+        }
+
+        if (_pendingDragPane is not null || _isDraggingTab)
+        {
+            _layoutRootRef.Current?.ReleasePointerCapture(e.PointerId);
+            ResetTabDragState(clearSuppressClick: true);
+            changed = true;
+        }
+
+        if (changed)
+        {
+            Bump();
+        }
+    }
+
+    private void HandleContainerKeyDown(KeyEvent e)
+    {
+        if (_isDraggingTab
+            && (e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal)))
+        {
+            _layoutRootRef.Current?.ReleasePointerCapture(_dragPointerId);
+            ResetTabDragState(clearSuppressClick: true);
+            Bump();
+            e.StopPropagation();
+        }
+    }
+
+    private void UpdateTabDropTarget(double pointerX, double pointerY)
+    {
+        ClearDropTargets();
+        if (Workspace is null || _pendingDragPane is null)
+        {
+            return;
+        }
+
+        var groups = Workspace.AllGroups().ToList();
+
+        // 1. Tab strip hit-test (takes precedence for same-group and cross-group tab reorder)
+        for (var g = 0; g < groups.Count; g++)
+        {
+            var group = groups[g];
+            if (!_groupStripRefs.TryGetValue(group.Id, out var stripRef)
+                || stripRef.Current is not { } stripEl)
+            {
+                continue;
+            }
+
+            var stripRect = stripEl.GetBoundingRect();
+            if (stripRect.Width <= 0.0 || stripRect.Height <= 0.0 || !ContainsPoint(stripRect, pointerX, pointerY))
+            {
+                continue;
+            }
+
+            var insertIndex = group.Panes.Count;
+            var lineViewportX = stripRect.X + 4.0;
+            double? lastTabRight = null;
+            var foundSlot = false;
+
+            for (var i = 0; i < group.Panes.Count; i++)
+            {
+                var pane = group.Panes[i];
+                if (!_tabRefs.TryGetValue(pane.Id, out var tabRef) || tabRef.Current is not { } tabEl)
+                {
+                    continue;
+                }
+
+                var tabRect = tabEl.GetBoundingRect();
+                if (tabRect.Width <= 0.0)
+                {
+                    continue;
+                }
+
+                var midX = tabRect.X + (tabRect.Width * 0.5);
+                if (pointerX < midX)
+                {
+                    insertIndex = i;
+                    lineViewportX = tabRect.X - 1.0;
+                    foundSlot = true;
+                    break;
+                }
+
+                lastTabRight = tabRect.Right;
+            }
+
+            if (!foundSlot && lastTabRight.HasValue)
+            {
+                lineViewportX = lastTabRight.Value + 1.0;
+            }
+
+            _dropStripGroupId = group.Id;
+            _dropStripInsertIndex = insertIndex;
+            _dropStripLineX = Math.Clamp(lineViewportX - stripRect.X, 2.0, Math.Max(2.0, stripRect.Width - 4.0));
+            return;
+        }
+
+        // 2. Group body hit-test (Left / Right / Top / Bottom split or Center cross-group merge)
+        for (var g = 0; g < groups.Count; g++)
+        {
+            var group = groups[g];
+            if (!_groupBodyRefs.TryGetValue(group.Id, out var bodyRef)
+                || bodyRef.Current is not { } bodyEl)
+            {
+                continue;
+            }
+
+            var bodyRect = bodyEl.GetBoundingRect();
+            if (bodyRect.Width <= 0.0 || bodyRect.Height <= 0.0 || !ContainsPoint(bodyRect, pointerX, pointerY))
+            {
+                continue;
+            }
+
+            var isSelfGroup = ReferenceEquals(_pendingDragPane.Group, group)
+                || ReferenceEquals(_pendingDragGroup, group);
+            var isSelfSinglePane = isSelfGroup && group.Panes.Count <= 1;
+            var zone = ComputeBodyDropZone(
+                pointerX - bodyRect.X,
+                pointerY - bodyRect.Y,
+                bodyRect.Width,
+                bodyRect.Height,
+                isSelfSinglePane);
+
+            if (zone == DockDropZone.Center && isSelfGroup)
+            {
+                zone = null;
+            }
+
+            if (zone is not null)
+            {
+                _dropBodyGroupId = group.Id;
+                _dropBodyZone = zone;
+            }
+
+            return;
+        }
+    }
+
+    private static bool ContainsPoint(Rect rect, double x, double y) =>
+        x >= rect.X && x <= rect.Right && y >= rect.Y && y <= rect.Bottom;
+
+    private void ClearDropTargets()
+    {
+        _dropStripGroupId = null;
+        _dropStripInsertIndex = 0;
+        _dropStripLineX = 0.0;
+        _dropBodyGroupId = null;
+        _dropBodyZone = null;
+    }
+
+    private void ResetTabDragState(bool clearSuppressClick)
+    {
+        _pendingDragPane = null;
+        _pendingDragGroup = null;
+        _isDraggingTab = false;
+        ClearDropTargets();
+        if (clearSuppressClick)
+        {
+            _suppressNextTabClick = false;
         }
     }
 }

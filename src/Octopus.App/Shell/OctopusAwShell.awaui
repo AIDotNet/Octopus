@@ -284,9 +284,12 @@
                         <div data-slot="bots-workspace-view"
                              data-mode="@BotSubMode"
                              style="display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden;">
-                            <AwWorkspaceView ProjectDock="@EffectiveProjectDock"
-                                             BotDock="@EffectiveBotDock"
+                            <AwWorkspaceView @key="@($"bot-workspace-{EffectiveSelectedBotId}")"
+                                             ProjectDock="@EffectiveProjectDock"
+                                             BotDock="@ResolveEffectiveBotDockForRender()"
                                              IsBotMode="true"
+                                             HasBots="@(EffectiveBots.Count > 0)"
+                                             SelectedBotName="@SelectedBot?.Name"
                                              HasProject="@HasCurrentProject"
                                              ShowTopStrip="true"
                                              TopLeading="@BuildWorkspaceTopLeading()"
@@ -297,6 +300,7 @@
                                              OnNewProject="OpenNewProjectDialog"
                                              OnNewTerminal="CreateNewTerminalTab"
                                              OnNewAgent="CreateNewBotChatTab"
+                                             OnNewBot="HandleOpenNewBotModal"
                                              OnOpenFile="CreateSampleFileTab" />
                         </div>
                     }
@@ -383,7 +387,9 @@
                                                      OnTopBarDoubleClick="ToggleWindowMaximize"
                                                      OnAddWorkItem="HandleOpenWorkItemModal"
                                                      OnAddChannel="HandleOpenChannelModal"
-                                                     OnSelectChannel="HandleSelectBotChannel"
+                                                     OnRevealHomeFolder="@(path => Runtime?.RevealPathInFileManager(path))"
+                                                     OnToggleChannel="HandleToggleBotChannel"
+                                                     OnDeleteChannel="HandleDeleteBotChannel"
                                                      OnOpenConnectorCatalog="HandleOpenBotConnectors"
                                                      OnOpenAuthorizedRoots="HandleOpenBotRoots"
                                                      OnShareRequested="HandleOpenShareBotModal"
@@ -650,7 +656,12 @@
                             <AwBotWorkItemDialogView OnSaved="HandleBotWorkItemCreated" OnClose="@(() => ActiveBotModal = "")" />
                             break;
                         case "channel-setup":
-                            <AwChannelSetupDialogView IsRemoteHost="@BotChannelWizardIsRemote" OnChannelCreated="HandleBotChannelCreated" OnClose="@(() => ActiveBotModal = "")" />
+                            <AwChannelSetupDialogView IsRemoteHost="@BotChannelWizardIsRemote"
+                                                      Providers="@BuildChannelSetupProviders()"
+                                                      OnChannelCreated="HandleBotChannelCreated"
+                                                      OnOpenMarketplace="@(() => { ActiveBotModal = ""; OpenPluginMarketplace(); })"
+                                                      OnOpenHelpUrl="@(url => { if (Runtime is not null && Uri.TryCreate(url, UriKind.Absolute, out var uri)) _ = Runtime.PlatformServices.Launcher.LaunchUriAsync(uri); })"
+                                                      OnClose="@(() => ActiveBotModal = "")" />
                             break;
                         case "share-bot":
                             <AwBotShareDialogView BotName="@(SelectedBot?.Name ?? string.Empty)" OnExport="HandleBotShareExported" OnClose="@(() => ActiveBotModal = "")" />
@@ -868,8 +879,9 @@
     private readonly List<AwBotGroupEntry> _botGroups = AwBotSampleData.CreateDefaultGroups();
     private readonly List<AwBotChannelEntry> _botChannels = AwBotSampleData.CreateDefaultChannels();
     private readonly Dictionary<string, List<AwBotAuthorizedRoot>> _botAuthorizedRoots = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AwBotDockController> _localBotDocksByBotId = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _autoOpenedBotIds = new(StringComparer.Ordinal);
     private bool _wasBotMode;
-    private bool _autoOpenedInCurrentBotSession;
     private readonly Dictionary<string, AwPluginLiveSurface> _pluginPanelSurfaces = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AwPluginWebviewSession> _pluginPanelWebviews = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _pluginPanelErrors = new(StringComparer.Ordinal);
@@ -979,7 +991,11 @@
 
     private AwProjectDockController? EffectiveProjectDock => Runtime is not null ? Runtime.ActiveProjectDock : ProjectDock;
 
-    private AwBotDockController? EffectiveBotDock => Runtime?.BotDock ?? BotDock;
+    private AwBotDockController? EffectiveBotDock => ResolveBotDock(EffectiveSelectedBotId);
+
+    public AwBotDockController? GetBotDock(string? botId) => ResolveBotDock(botId);
+
+    public void SelectBot(string botId) => HandleSelectBot(botId);
 
     private bool IsSettingsOpen => Runtime?.IsSettingsOpen ?? LocalSettingsOpen;
 
@@ -1169,13 +1185,39 @@
     private IReadOnlyList<AwBotGroupEntry> EffectiveBotGroups =>
         Runtime?.BotBridge is { } bridge ? bridge.Groups : _botGroups;
 
-    private IReadOnlyList<AwBotChannelEntry> EffectiveBotChannels =>
-        Runtime?.BotBridge is { } bridge && bridge.Channels.Count > 0 ? bridge.Channels : _botChannels;
+    private IReadOnlyList<AwBotChannelEntry> EffectiveBotChannels
+    {
+        get
+        {
+            if (Runtime?.BotBridge is { } bridge)
+            {
+                if (SelectedBot is { } bot)
+                {
+                    var botChannelIds = new HashSet<string>(bot.Channels.Select(static c => c.Id), StringComparer.Ordinal);
+                    return [.. bridge.Channels.Where(c => botChannelIds.Contains(c.Id))];
+                }
 
-    private string EffectiveSelectedBotId =>
-        !string.IsNullOrEmpty(SelectedBotId)
-            ? SelectedBotId
-            : (Runtime?.BotBridge?.SelectedBotId ?? EffectiveBots.FirstOrDefault()?.Id ?? string.Empty);
+                return bridge.Channels;
+            }
+
+            return _botChannels;
+        }
+    }
+
+    private string EffectiveSelectedBotId
+    {
+        get
+        {
+            if (!string.IsNullOrEmpty(SelectedBotId)
+                && (EffectiveBots.Count == 0
+                    || EffectiveBots.Any(b => string.Equals(b.Id, SelectedBotId, StringComparison.Ordinal))))
+            {
+                return SelectedBotId;
+            }
+
+            return Runtime?.BotBridge?.SelectedBotId ?? EffectiveBots.FirstOrDefault()?.Id ?? string.Empty;
+        }
+    }
 
     private BotDefinition? SelectedBot =>
         EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, EffectiveSelectedBotId, StringComparison.Ordinal))
@@ -2024,6 +2066,13 @@
 
         DisposePluginPanelCaches();
 
+        foreach (var localBotDock in _localBotDocksByBotId.Values)
+        {
+            localBotDock.Dispose();
+        }
+
+        _localBotDocksByBotId.Clear();
+
         if (_ownedDetachedWindows is not null)
         {
             _ownedDetachedWindows.Dispose();
@@ -2073,8 +2122,40 @@
                     Title = AppLangResources.Get(AppLangResourceKind.Terminals),
                 });
         }
+    }
 
-        BotDock ??= new AwBotDockController("default-bot", "Octopus Bot", "/bots/default", TabRegistry, confirmation);
+    private AwBotDockController? ResolveBotDock(string? botId) =>
+        Runtime?.GetBotDock(botId) ?? GetLocalBotDock(botId);
+
+    private AwBotDockController GetLocalBotDock(string? botId)
+    {
+        var resolvedId = !string.IsNullOrWhiteSpace(botId)
+            ? botId.Trim()
+            : (EffectiveBots.FirstOrDefault()?.Id ?? "default-bot");
+
+        if (BotDock is not null
+            && (string.IsNullOrWhiteSpace(botId)
+                || string.Equals(BotDock.BotId, resolvedId, StringComparison.Ordinal)))
+        {
+            return BotDock;
+        }
+
+        var bot = EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, resolvedId, StringComparison.Ordinal));
+        var botName = !string.IsNullOrWhiteSpace(bot?.Name) ? bot.Name : "Octopus Bot";
+        var botHomePath = !string.IsNullOrWhiteSpace(bot?.WorkingDirectory)
+            ? bot.WorkingDirectory.Trim()
+            : $"/bots/{(!string.IsNullOrWhiteSpace(bot?.Slug) ? bot.Slug.Trim() : resolvedId)}";
+
+        if (_localBotDocksByBotId.TryGetValue(resolvedId, out var existing))
+        {
+            existing.UpdateMetadata(botName, botHomePath);
+            return existing;
+        }
+
+        var confirmation = new AwCloseConfirmation(TabRegistry, Dialogs);
+        var created = new AwBotDockController(resolvedId, botName, botHomePath, TabRegistry, confirmation);
+        _localBotDocksByBotId[resolvedId] = created;
+        return created;
     }
 
     private void RefreshQuickJumpSources()
@@ -2232,6 +2313,21 @@
         if (_marketplaceState is not null)
         {
             EffectiveSidebarState.PluginMarketplaceUpgradeCount = _marketplaceState.UpgradeCount;
+        }
+
+        BumpRender();
+    }
+
+    private void OpenPluginMarketplace()
+    {
+        if (Runtime is not null)
+        {
+            Runtime.OpenPluginMarketplace();
+        }
+        else
+        {
+            EffectiveSidebarState.IsBotMode = false;
+            EffectiveSidebarState.IsPluginMarketplaceActive = true;
         }
 
         BumpRender();
@@ -2460,10 +2556,10 @@
     {
         if (IsBotMode)
         {
-            if (EffectiveBotDock?.ActivePane is { } botPane)
+            if (EffectiveBotDock is { } botDock && botDock.ActivePane is { } botPane)
             {
-                _autoOpenedInCurrentBotSession = true;
-                _ = EffectiveBotDock.CloseTabAsync(botPane.Id);
+                _autoOpenedBotIds.Add(botDock.BotId);
+                _ = botDock.CloseTabAsync(botPane.Id);
             }
         }
         else if (EffectiveProjectDock?.ActivePane is not null)
@@ -2738,9 +2834,35 @@
 
         var chatId = "bot-chat-" + Guid.NewGuid().ToString("N")[..8];
         var title = AppLangResources.Get(AppLangResourceKind.BotNewChat);
-        _autoOpenedInCurrentBotSession = true;
-        EffectiveBotDock?.OpenChatTab(chatId, title, "claude", activate: true);
+        if (EffectiveBotDock is { } botDock)
+        {
+            _autoOpenedBotIds.Add(botDock.BotId);
+            botDock.OpenChatTab(chatId, title, "claude", activate: true);
+        }
+
         BumpRender();
+    }
+
+    private AwBotDockController? ResolveEffectiveBotDockForRender()
+    {
+        if (IsBotMode
+            && string.Equals(BotSubMode, "bot", StringComparison.Ordinal)
+            && SelectedBot is { } bot
+            && ResolveBotDock(bot.Id) is { } botDock)
+        {
+            if (!_autoOpenedBotIds.Contains(bot.Id))
+            {
+                _autoOpenedBotIds.Add(bot.Id);
+                if (botDock.PaneCount == 0)
+                {
+                    OpenPreferredBotChatTab(bot, botDock);
+                }
+            }
+
+            return botDock;
+        }
+
+        return EffectiveBotDock;
     }
 
     private void SyncBotModeAutoOpen()
@@ -2751,34 +2873,38 @@
 
         if (!inBotMode)
         {
-            _autoOpenedInCurrentBotSession = false;
+            _autoOpenedBotIds.Clear();
             return;
         }
 
         if (enteredBotMode)
         {
-            _autoOpenedInCurrentBotSession = false;
+            _autoOpenedBotIds.Clear();
+            if (!string.Equals(BotSubMode, "bot", StringComparison.Ordinal))
+            {
+                BotSubMode = "bot";
+            }
         }
 
-        if (_autoOpenedInCurrentBotSession
-            || !string.Equals(BotSubMode, "bot", StringComparison.Ordinal)
-            || EffectiveBotDock is not { } botDock)
+        if (!string.Equals(BotSubMode, "bot", StringComparison.Ordinal)
+            || SelectedBot is not { } bot)
+        {
+            return;
+        }
+
+        var botDock = ResolveBotDock(bot.Id);
+        if (botDock is null || _autoOpenedBotIds.Contains(bot.Id))
         {
             return;
         }
 
         if (botDock.PaneCount > 0)
         {
-            _autoOpenedInCurrentBotSession = true;
+            _autoOpenedBotIds.Add(bot.Id);
             return;
         }
 
-        if (SelectedBot is not { } bot)
-        {
-            return;
-        }
-
-        _autoOpenedInCurrentBotSession = true;
+        _autoOpenedBotIds.Add(bot.Id);
         OpenPreferredBotChatTab(bot, botDock);
     }
 
@@ -2998,10 +3124,13 @@
         BotSubMode = "bot";
         Runtime?.BotBridge?.SelectBot(botId);
         var bot = EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
-        if (bot is not null && EffectiveBotDock is { } botDock)
+        if (bot is not null && ResolveBotDock(bot.Id) is { } botDock)
         {
-            _autoOpenedInCurrentBotSession = true;
-            OpenPreferredBotChatTab(bot, botDock);
+            _autoOpenedBotIds.Add(bot.Id);
+            if (botDock.PaneCount == 0)
+            {
+                OpenPreferredBotChatTab(bot, botDock);
+            }
         }
 
         BumpRender();
@@ -3026,8 +3155,8 @@
             ? chat.DisplayTitle
             : (bot?.Name ?? AppLangResources.Get(AppLangResourceKind.BotNewChat));
         var agentId = !string.IsNullOrWhiteSpace(chat?.AgentId) ? chat.AgentId : (bot?.AgentId ?? "claude");
-        _autoOpenedInCurrentBotSession = true;
-        EffectiveBotDock?.OpenChatTab(
+        _autoOpenedBotIds.Add(botId);
+        ResolveBotDock(botId)?.OpenChatTab(
             chatId,
             title,
             agentId,
@@ -3048,8 +3177,8 @@
             ? created.DisplayTitle
             : (bot?.Name ?? AppLangResources.Get(AppLangResourceKind.BotNewChat));
         var agentId = !string.IsNullOrWhiteSpace(created?.AgentId) ? created.AgentId : (bot?.AgentId ?? "claude");
-        _autoOpenedInCurrentBotSession = true;
-        EffectiveBotDock?.OpenChatTab(
+        _autoOpenedBotIds.Add(botId);
+        ResolveBotDock(botId)?.OpenChatTab(
             chatId,
             title,
             agentId,
@@ -3061,9 +3190,9 @@
 
     private void HandleCloseBotChat(string botId, string chatId)
     {
-        _autoOpenedInCurrentBotSession = true;
+        _autoOpenedBotIds.Add(botId);
         Runtime?.BotBridge?.CloseChat(botId, chatId);
-        if (EffectiveBotDock is { } dock)
+        if (ResolveBotDock(botId) is { } dock)
         {
             _ = dock.CloseTabAsync(chatId, force: true);
         }
@@ -3082,6 +3211,13 @@
             _localBots.RemoveAll(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
         }
 
+        Runtime?.ReleaseBotDock(botId);
+        if (_localBotDocksByBotId.Remove(botId, out var localDock))
+        {
+            localDock.Dispose();
+        }
+
+        _autoOpenedBotIds.Remove(botId);
         _botAuthorizedRoots.Remove(botId);
 
         if (string.Equals(SelectedBotId, botId, StringComparison.Ordinal))
@@ -3089,6 +3225,7 @@
             SelectedBotId = EffectiveBots.FirstOrDefault()?.Id ?? "";
         }
 
+        SyncBotModeAutoOpen();
         BumpRender();
     }
 
@@ -3108,7 +3245,7 @@
                 fileName = trimmed;
             }
 
-            _autoOpenedInCurrentBotSession = true;
+            _autoOpenedBotIds.Add(botDock.BotId);
             botDock.OpenHomeFileTab(BuildBotFileTabId(trimmed), fileName, activate: true, filePath: trimmed);
             BotSubMode = "bot";
             BumpRender();
@@ -3136,9 +3273,73 @@
         ActiveBotModal = "channel-setup";
     }
 
-    private void HandleSelectBotChannel(AwBotChannelEntry _)
+    private IReadOnlyList<AwChannelProviderOption> BuildChannelSetupProviders() =>
+        AwBotUiHelpers.BuildChannelProviders(Runtime?.PluginHost?.Manager);
+
+    private void HandleToggleBotChannel(AwBotChannelEntry entry, bool enabled)
     {
-        HandleOpenChannelModal();
+        if (SelectedBot is { } bot && Runtime?.BotBridge is { } bridge)
+        {
+            var changed = bridge.BotService.MutateChannels(bot.Id, channels =>
+            {
+                var target = channels.FirstOrDefault(c => string.Equals(c.Id, entry.Id, StringComparison.Ordinal));
+                if (target is null || target.Enabled == enabled)
+                {
+                    return false;
+                }
+
+                target.Enabled = enabled;
+                return true;
+            });
+
+            if (changed)
+            {
+                bridge.BotStore.Flush();
+                bridge.PassiveSync();
+            }
+        }
+        else
+        {
+            if (SelectedBot is { } localBot
+                && localBot.Channels.FirstOrDefault(c => string.Equals(c.Id, entry.Id, StringComparison.Ordinal)) is { } binding)
+            {
+                binding.Enabled = enabled;
+            }
+
+            var index = _botChannels.FindIndex(c => string.Equals(c.Id, entry.Id, StringComparison.Ordinal));
+            if (index >= 0)
+            {
+                _botChannels[index] = _botChannels[index] with
+                {
+                    IsConnected = enabled,
+                    StatusText = enabled ? "Enabled" : "Disabled",
+                };
+            }
+        }
+
+        BumpRender();
+    }
+
+    private void HandleDeleteBotChannel(AwBotChannelEntry entry)
+    {
+        if (SelectedBot is { } bot && Runtime?.BotBridge is { } bridge)
+        {
+            var changed = bridge.BotService.MutateChannels(bot.Id, channels =>
+                channels.RemoveAll(c => string.Equals(c.Id, entry.Id, StringComparison.Ordinal)) > 0);
+
+            if (changed)
+            {
+                bridge.BotStore.Flush();
+                bridge.PassiveSync();
+            }
+        }
+        else
+        {
+            SelectedBot?.Channels.RemoveAll(c => string.Equals(c.Id, entry.Id, StringComparison.Ordinal));
+            _botChannels.RemoveAll(c => string.Equals(c.Id, entry.Id, StringComparison.Ordinal));
+        }
+
+        BumpRender();
     }
 
     private void HandleBackToProjects()
@@ -3469,10 +3670,13 @@
         SelectedBotId = persisted.Id;
         BotSubMode = "bot";
         ActiveBotModal = "";
-        if (EffectiveBotDock is { } botDock)
+        if (ResolveBotDock(persisted.Id) is { } botDock)
         {
-            _autoOpenedInCurrentBotSession = true;
-            OpenPreferredBotChatTab(persisted, botDock);
+            _autoOpenedBotIds.Add(persisted.Id);
+            if (botDock.PaneCount == 0)
+            {
+                OpenPreferredBotChatTab(persisted, botDock);
+            }
         }
 
         BumpRender();
@@ -3496,7 +3700,45 @@
 
     private void HandleBotChannelCreated(AwBotChannelEntry entry)
     {
-        _botChannels.Add(entry);
+        if (SelectedBot is { } bot && Runtime?.BotBridge is { } bridge)
+        {
+            var changed = bridge.BotService.MutateChannels(bot.Id, channels =>
+            {
+                if (channels.Any(c => string.Equals(c.Id, entry.Id, StringComparison.Ordinal)))
+                {
+                    return false;
+                }
+
+                channels.Add(new Octopus.Core.Bots.Channels.BotChannelBinding
+                {
+                    Id = entry.Id,
+                    ProviderId = entry.Platform,
+                    DisplayName = entry.DisplayName,
+                    Enabled = entry.IsConnected,
+                    Permission = Octopus.Core.Bots.Channels.ChannelPermissions.Normalize(entry.PermissionMode),
+                    Access = new Octopus.Core.Bots.Channels.ChannelAccess
+                    {
+                        GroupPolicy = Octopus.Core.Bots.Channels.ChannelGroupPolicies.Normalize(entry.GroupPolicy),
+                    },
+                    Delivery = new Octopus.Core.Bots.Channels.ChannelDelivery
+                    {
+                        StreamMode = Octopus.Core.Bots.Channels.ChannelStreamModes.Normalize(entry.DeliveryMode),
+                    },
+                });
+                return true;
+            });
+
+            if (changed)
+            {
+                bridge.BotStore.Flush();
+                bridge.PassiveSync();
+            }
+        }
+        else
+        {
+            _botChannels.Add(entry);
+        }
+
         ActiveBotModal = "";
         BumpRender();
     }

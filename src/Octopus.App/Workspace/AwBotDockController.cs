@@ -41,11 +41,19 @@ public sealed class AwBotDockController : IDisposable
 
     public string BotId { get; }
 
+    public string BotName => _backingProject.Name;
+
+    public string BotHomePath => _backingProject.Path;
+
+    public Project BackingProject => _backingProject;
+
     public DockWorkspace Workspace => _inner.Workspace;
 
     public AwWarmAgentDocking WarmDocking => _inner.WarmDocking;
 
     public DockPane? ActivePane => _inner.ActivePane;
+
+    public IReadOnlyDictionary<string, DockPane> Panes => _inner.Panes;
 
     public int PaneCount => _inner.PaneCount;
 
@@ -53,6 +61,19 @@ public sealed class AwBotDockController : IDisposable
     {
         add => _inner.Changed += value;
         remove => _inner.Changed -= value;
+    }
+
+    public void UpdateMetadata(string? botName, string? botHomePath)
+    {
+        if (!string.IsNullOrWhiteSpace(botName))
+        {
+            _backingProject.Name = botName.Trim();
+        }
+
+        if (!string.IsNullOrWhiteSpace(botHomePath))
+        {
+            _backingProject.Path = botHomePath.Trim();
+        }
     }
 
     public DockPane OpenChatTab(
