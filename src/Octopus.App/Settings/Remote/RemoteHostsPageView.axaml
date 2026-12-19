@@ -83,6 +83,11 @@
                                         <arc:Badge Size="Small" Tone="Neutral" Content="{Binding StateText}" IsVisible="{Binding !IsConnected}" VerticalAlignment="Center" />
                                     </StackPanel>
                                     <TextBlock Classes="mono" Text="{Binding Address}" TextTrimming="CharacterEllipsis" />
+                                    <arc:Checkbox IsVisible="{Binding CanPreferLan}" IsChecked="{Binding PreferLan, Mode=OneWay}"
+                                                  Content="{l:AppLangResource SettingsRemoteHostsPreferLan}"
+                                                  ToolTip.Tip="{l:AppLangResource SettingsRemoteHostsPreferLanHint}"
+                                                  Command="{Binding $parent[ItemsControl].((remote:RemoteHostsSettingsViewModel)DataContext).TogglePreferLanCommand}"
+                                                  CommandParameter="{Binding}" />
                                     <TextBlock Classes="hint" Text="{Binding ProjectsText}" IsVisible="{Binding ProjectsText, Converter={x:Static StringConverters.IsNotNullOrEmpty}}" />
                                     <TextBlock Classes="hint" Text="{Binding Error}" TextWrapping="Wrap"
                                                Foreground="{arc:ArcDesignTokenResource Danger}"

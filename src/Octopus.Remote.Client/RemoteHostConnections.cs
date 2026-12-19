@@ -62,7 +62,7 @@ public partial class RemoteHostConnections : IDisposable
         public Uri? ActiveEndpoint;
         public int? LanPort;
         public bool UsingLearnedLan;
-        public WifiLink? ProbingWifi;
+        public LanLink? ProbingLan;
         /// <summary>The person disconnected: a connection still being made is closed when it arrives rather than kept.</summary>
         public bool Closed;
         /// <summary>True when this connection is an ephemeral team cloud host (never stored in PairedPeerStore, never auto-retried).</summary>
@@ -956,8 +956,20 @@ public partial class RemoteHostConnections : IDisposable
             var ways = host.Addresses.ToList().Select(text => (Text: (string?)text, Address: ParseAddress(text)))
                 .Where(way => way.Address is { Scheme: not RelayScheme }).ToList();
             if (_relay is not null && await _relay.IsUsableAsync().ConfigureAwait(false)) ways.Add((null, RelayAddress(hostId)));
-            var cachedWifi = _wifi;
-            var cachedLan = ways.Count > 0 ? CachedLanRoute(host, cachedWifi) : null;
+            var network = _lan;
+            // A saved VPN or relay endpoint may have been used most recently. Give one configured
+            // on-link address a head start even when the usual route is down and cannot advertise it.
+            if (network is not null && Description.Kind == DeviceKind.Desktop && LanPreference(host) == true)
+            {
+                var index = ways.FindIndex(way => IsStandardEndpoint(way.Address) && network.IsLocalEndpoint(way.Address));
+                if (index > 0)
+                {
+                    var local = ways[index];
+                    ways.RemoveAt(index);
+                    ways.Insert(0, local);
+                }
+            }
+            var cachedLan = ways.Count > 0 ? CachedLanRoute(host, network) : null;
             if (cachedLan is not null && ways.Any(way => way.Address == cachedLan)) cachedLan = null;
             if (cachedLan is not null) ways.Insert(0, (null, cachedLan));
             var attempts = ways.Select((way, index) => AttemptAsync(way.Address!, way.Text, index)).ToList();
@@ -973,7 +985,7 @@ public partial class RemoteHostConnections : IDisposable
                 }
                 var (client, text, address) = done.Result;
                 var learned = ReferenceEquals(address, cachedLan);
-                if (learned && (!ReferenceEquals(cachedWifi, _wifi) || GetLanPreference(hostId) != true))
+                if (learned && (!ReferenceEquals(network, _lan) || GetLanPreference(hostId) != true))
                 {
                     await client.DisposeAsync().ConfigureAwait(false);
                     continue;
@@ -989,7 +1001,7 @@ public partial class RemoteHostConnections : IDisposable
                     }, TaskScheduler.Default);
                 }
                 Hosts.Touch(hostId, client.HostDescription.Name, text);
-                Adopt(hostId, link, client, address.Scheme == RelayScheme, address, wifi: learned ? cachedWifi : null);
+                Adopt(hostId, link, client, address.Scheme == RelayScheme, address, lan: learned ? network : null);
                 return client;
             }
             throw new IOException(last switch
@@ -1012,8 +1024,8 @@ public partial class RemoteHostConnections : IDisposable
                     }
                     using var limit = CancellationTokenSource.CreateLinkedTokenSource(all.Token);
                     var learned = ReferenceEquals(address, cachedLan);
-                    if (learned && (cachedWifi is null || !await cachedWifi.CanUseAsync().WaitAsync(all.Token).ConfigureAwait(false)
-                        || !ReferenceEquals(cachedWifi, _wifi) || GetLanPreference(hostId) != true))
+                    if (learned && (network is null || !await network.CanUseAsync().WaitAsync(all.Token).ConfigureAwait(false)
+                        || !ReferenceEquals(network, _lan) || GetLanPreference(hostId) != true))
                     {
                         throw new IOException("Local network access is unavailable.");
                     }
@@ -1058,7 +1070,7 @@ public partial class RemoteHostConnections : IDisposable
 
     // A live client for a host: remembered, listened to, and replaced when it ends.
     private bool Adopt(string hostId, Link link, RemoteHostClient client, bool throughRelay = false, Uri? endpoint = null,
-        RemoteHostClient? replacing = null, WifiLink? wifi = null)
+        RemoteHostClient? replacing = null, LanLink? lan = null)
     {
         long initialGeneration;
         var initialTcs = new TaskCompletionSource<IReadOnlyList<AgentMessage>>(TaskCreationOptions.RunContinuationsAsynchronously);
@@ -1067,7 +1079,7 @@ public partial class RemoteHostConnections : IDisposable
             // The person disconnected while it was being made: it is closed rather than kept.
             if (link.Closed || !_links.TryGetValue(hostId, out var current) || !ReferenceEquals(current, link)
                 || (replacing is not null && (_retriesPaused || GetLanPreference(hostId) != true
-                    || !ReferenceEquals(link.Client, replacing) || !ReferenceEquals(wifi, _wifi)
+                    || !ReferenceEquals(link.Client, replacing) || !ReferenceEquals(lan, _lan)
                     || !replacing.CanChangeRoute || client.Completion.IsCompleted)))
             {
                 _ = client.DisposeAsync().AsTask();
@@ -1076,8 +1088,8 @@ public partial class RemoteHostConnections : IDisposable
             link.Client = client;
             link.ActiveEndpoint = endpoint;
             link.LanPort = null;
-            link.UsingLearnedLan = wifi is not null;
-            link.ProbingWifi = null;
+            link.UsingLearnedLan = lan is not null;
+            link.ProbingLan = null;
             link.Agents = [];
             if (!link.IsEphemeralTeam)
             {

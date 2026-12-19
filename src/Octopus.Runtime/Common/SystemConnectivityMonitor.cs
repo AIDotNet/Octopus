@@ -8,6 +8,7 @@ namespace Octopus.Runtime;
 /// </summary>
 public sealed class SystemConnectivityMonitor : IDisposable
 {
+    internal const int CoalesceMilliseconds = 500;
     private readonly Lock _gate = new();
     private CancellationTokenSource? _lifecycle;
     private long _lastEventTick;
@@ -82,7 +83,7 @@ public sealed class SystemConnectivityMonitor : IDisposable
         if (Volatile.Read(ref _disposed) != 0) return;
         var now = Environment.TickCount64;
         var prev = Volatile.Read(ref _lastEventTick);
-        if (now - prev < 500 || Interlocked.CompareExchange(ref _lastEventTick, now, prev) != prev)
+        if (now - prev < CoalesceMilliseconds || Interlocked.CompareExchange(ref _lastEventTick, now, prev) != prev)
         {
             return;
         }
