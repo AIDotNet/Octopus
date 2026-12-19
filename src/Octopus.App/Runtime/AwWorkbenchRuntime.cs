@@ -24,6 +24,7 @@ using Octopus.App.Appearance;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Channels;
 using Octopus.App.Bots.Live;
+using Octopus.App.Bots.Remote;
 using Octopus.App.Collab;
 using Octopus.App.Common.Icons;
 using Octopus.App.Composition;
@@ -57,6 +58,7 @@ using Octopus.Platform;
 using Octopus.Plugins.Customizations;
 using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Security;
+using Octopus.Remote.Client;
 using Octopus.Remote.Relay;
 using Octopus.Runtime.Headless;
 using Octopus.Sandbox;
@@ -138,6 +140,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
     private readonly ConcurrentDictionary<string, (string ProjectId, string ItemId)> _runConfigTabs = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AwLspAttachmentHandle> _lspAttachments = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, IDisposable> _fileWatchHandles = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, AwFileTabState> _fileTabStates = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, string>> _previewedBackendsByTab = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, long> _modelDiscoveryVersions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, IReadOnlyList<IndexedQuickJumpFile>> _quickJumpFileIndexCache = new(StringComparer.OrdinalIgnoreCase);
@@ -570,7 +573,6 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         SyncFromProjectService();
-        ActiveProjectDock?.SetProjectVisible(true);
 
         if (_projects.Current is { } current)
         {
@@ -2286,6 +2288,305 @@ public sealed class AwWorkbenchRuntime : IDisposable
         {
             return new AwInlineAiResult(Succeeded: false, ErrorMessage: ex.Message);
         }
+    }
+
+    private async Task<string?> RunInlineCompletionForFileAsync(
+        string projectPath,
+        AwInlineCompletionRequest request,
+        CancellationToken cancellationToken)
+    {
+        var client = AwAppHost.IsInitialized ? AwAppHost.TryGet<IInlineAiClient>() : null;
+        if (client is null)
+        {
+            return null;
+        }
+
+        var inlineSettings = _settings.Current.InlineAi;
+        var completionRequest = new InlineAiCompletionRequest(
+            FilePath: request.FilePath,
+            LanguageId: string.IsNullOrWhiteSpace(request.LanguageId) ? "plaintext" : request.LanguageId,
+            Prefix: request.Prefix,
+            Suffix: request.Suffix,
+            CursorLine: Math.Max(1, request.CursorLine),
+            CursorColumn: Math.Max(1, request.CursorColumn),
+            ProjectPath: projectPath,
+            PreferredProviderId: inlineSettings?.ProviderId,
+            PreferredModelId: inlineSettings?.ModelId,
+            CandidateIndex: Math.Max(0, request.CandidateIndex),
+            PreviousCandidates: request.PreviousCandidates);
+
+        try
+        {
+            var completion = await client.CompleteAsync(completionRequest, cancellationToken).ConfigureAwait(false);
+            return string.IsNullOrEmpty(completion) ? null : completion;
+        }
+        catch (OperationCanceledException)
+        {
+            throw;
+        }
+        catch (InlineAiException)
+        {
+            return null;
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException)
+        {
+            return null;
+        }
+    }
+
+    private async Task<string> RunEditorChatForFileAsync(
+        string projectPath,
+        AwEditorChatRequest request,
+        CancellationToken cancellationToken)
+    {
+        var client = (AwAppHost.IsInitialized ? AwAppHost.TryGet<IInlineAiClient>() : null)
+            ?? throw new InvalidOperationException(AppLangResources.Get(AppLangResourceKind.InlineAiNoProviderHint));
+
+        var history = new List<InlineAiChatTurn>(request.History.Count);
+        foreach (var turn in request.History)
+        {
+            if (!string.IsNullOrWhiteSpace(turn.Content))
+            {
+                history.Add(new InlineAiChatTurn(turn.Role, turn.Content));
+            }
+        }
+
+        var cursorLine = Math.Max(1, request.CursorLine);
+        var selectedText = request.SelectedText ?? string.Empty;
+        var selectionEndLine = string.IsNullOrEmpty(selectedText)
+            ? cursorLine
+            : cursorLine + Math.Max(0, selectedText.Count(static c => c == '\n'));
+
+        var inlineSettings = _settings.Current.InlineAi;
+        var chatRequest = new InlineAiChatRequest(
+            History: history,
+            UserMessage: request.UserMessage,
+            FilePath: request.FilePath,
+            LanguageId: string.IsNullOrWhiteSpace(request.LanguageId) ? "plaintext" : request.LanguageId,
+            DocumentText: request.DocumentText ?? string.Empty,
+            SelectedText: selectedText,
+            CursorLine: cursorLine,
+            SelectionStartLine: cursorLine,
+            SelectionEndLine: selectionEndLine,
+            IncludeFileContext: request.IncludeFileContext,
+            ProjectPath: projectPath,
+            PreferredProviderId: inlineSettings?.ProviderId,
+            PreferredModelId: inlineSettings?.ModelId);
+
+        var sb = new StringBuilder(256);
+        await foreach (var chunk in client.StreamChatAsync(chatRequest, cancellationToken).ConfigureAwait(false))
+        {
+            if (!string.IsNullOrEmpty(chunk.TextDelta))
+            {
+                sb.Append(chunk.TextDelta);
+                request.OnStreamChunk?.Invoke(chunk.TextDelta);
+            }
+        }
+
+        return sb.ToString();
+    }
+
+    /// <summary>Counts active project items and bot chats currently working or waiting for user input.</summary>
+    public (int WorkingCount, int WaitingCount) GetActiveActivityCounts()
+    {
+        var working = 0;
+        var waiting = 0;
+        var activity = ActivityService;
+        var seenIds = new HashSet<string>(StringComparer.Ordinal);
+
+        if (activity is not null)
+        {
+            foreach (var project in _projects.Projects)
+            {
+                foreach (var item in project.Items)
+                {
+                    if (!seenIds.Add(item.Id))
+                    {
+                        continue;
+                    }
+
+                    switch (activity.Of(item.Id))
+                    {
+                        case ItemActivity.Working:
+                            working++;
+                            break;
+                        case ItemActivity.Waiting:
+                            waiting++;
+                            break;
+                    }
+                }
+            }
+        }
+
+        foreach (var (itemId, session) in _agentSessions)
+        {
+            if (!seenIds.Add(itemId))
+            {
+                continue;
+            }
+
+            if (session.IsBusy)
+            {
+                working++;
+            }
+        }
+
+        if (_botBridge is { Bots: { Count: > 0 } bots })
+        {
+            foreach (var bot in bots)
+            {
+                foreach (var chat in bot.Chats)
+                {
+                    if (!seenIds.Add(chat.Id))
+                    {
+                        continue;
+                    }
+
+                    if (activity is not null)
+                    {
+                        switch (activity.Of(chat.Id))
+                        {
+                            case ItemActivity.Working:
+                                working++;
+                                continue;
+                            case ItemActivity.Waiting:
+                                waiting++;
+                                continue;
+                        }
+                    }
+
+                    if (chat.Status == BotChatStatus.Working)
+                    {
+                        working++;
+                    }
+                }
+            }
+        }
+
+        return (working, waiting);
+    }
+
+    /// <summary>Resolves the connected <see cref="RemoteHostClient"/> for a Bot's <see cref="BotDefinition.HostDeviceKey"/>, if online.</summary>
+    public RemoteHostClient? ResolveRemoteHostClient(string? hostDeviceKey)
+    {
+        var remoteClientRuntime = _remoteHost?.ClientRuntime
+            ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<RemoteClientRuntime>() : null);
+        if (remoteClientRuntime is null || string.IsNullOrWhiteSpace(hostDeviceKey))
+        {
+            return null;
+        }
+
+        var trimmed = hostDeviceKey.Trim();
+        if (string.Equals(trimmed, "local", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        if (remoteClientRuntime.ClientOf(trimmed) is { } direct)
+        {
+            return direct;
+        }
+
+        var normalizedId = NormalizeRemoteHostId(trimmed);
+        return !string.Equals(normalizedId, trimmed, StringComparison.Ordinal)
+            ? remoteClientRuntime.ClientOf(normalizedId)
+            : null;
+    }
+
+    /// <summary>Resolves a human-friendly display name for a remote host device key.</summary>
+    public string ResolveRemoteHostDisplayName(string? hostDeviceKey)
+    {
+        if (string.IsNullOrWhiteSpace(hostDeviceKey))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = hostDeviceKey.Trim();
+        var normalizedId = NormalizeRemoteHostId(trimmed);
+        var remoteClientRuntime = _remoteHost?.ClientRuntime
+            ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<RemoteClientRuntime>() : null);
+        if (remoteClientRuntime is not null)
+        {
+            var peer = remoteClientRuntime.Hosts.Peers.FirstOrDefault(p =>
+                string.Equals(p.Id, trimmed, StringComparison.Ordinal)
+                || string.Equals(p.Id, normalizedId, StringComparison.Ordinal));
+            if (peer is not null && !string.IsNullOrWhiteSpace(peer.Name))
+            {
+                return peer.Name;
+            }
+        }
+
+        return AwBotUiHelpers.FormatHostLabel(trimmed);
+    }
+
+    internal static string NormalizeRemoteHostId(string? hostDeviceKey)
+    {
+        if (string.IsNullOrWhiteSpace(hostDeviceKey))
+        {
+            return string.Empty;
+        }
+
+        var trimmed = hostDeviceKey.Trim();
+        return trimmed.StartsWith("remote:", StringComparison.OrdinalIgnoreCase) && trimmed.Length > "remote:".Length
+            ? trimmed["remote:".Length..]
+            : trimmed;
+    }
+
+    private bool TryResolveBotForProject(Project project, out string botId, out BotDefinition? bot)
+    {
+        botId = string.Empty;
+        bot = null;
+        if (string.IsNullOrWhiteSpace(project.Id)
+            || !project.Id.StartsWith("bot:", StringComparison.Ordinal)
+            || project.Id.Length <= "bot:".Length)
+        {
+            return false;
+        }
+
+        botId = project.Id["bot:".Length..];
+        var resolvedId = botId;
+        bot = Bots.FirstOrDefault(b => string.Equals(b.Id, resolvedId, StringComparison.Ordinal));
+        return true;
+    }
+
+    private int? ResolveActivePullRequestNumber(string repoPath)
+    {
+        if (string.IsNullOrWhiteSpace(repoPath))
+        {
+            return null;
+        }
+
+        string normalized;
+        try
+        {
+            normalized = Path.GetFullPath(repoPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+        }
+        catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return null;
+        }
+
+        foreach (var repo in ExplorerState.GitRepositories)
+        {
+            if (repo.ActivePullRequest is not { Number: > 0 } pr || string.IsNullOrWhiteSpace(repo.RootPath))
+            {
+                continue;
+            }
+
+            try
+            {
+                var candidate = Path.GetFullPath(repo.RootPath).TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar);
+                if (string.Equals(candidate, normalized, StringComparison.OrdinalIgnoreCase))
+                {
+                    return pr.Number;
+                }
+            }
+            catch (Exception ex) when (ex is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+            }
+        }
+
+        return null;
     }
 
     /// <summary>Reveals <paramref name="path"/> in the OS file manager safely without throwing on missing or invalid paths.</summary>
@@ -5865,16 +6166,16 @@ public sealed class AwWorkbenchRuntime : IDisposable
         {
         }
 
-        foreach (var dock in _projectDocks.Values)
+        foreach (var dock in _projectDocks.Values.ToArray())
         {
-            dock.Dispose();
+            dock?.Dispose();
         }
 
         _projectDocks.Clear();
         ActiveProjectDock = null;
-        foreach (var botDock in _botDocksByBotId.Values)
+        foreach (var botDock in _botDocksByBotId.Values.ToArray())
         {
-            botDock.Dispose();
+            botDock?.Dispose();
         }
 
         _botDocksByBotId.Clear();
@@ -6335,6 +6636,44 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 onCopyMessageText: text => { _ = _platformServices.Clipboard.SetTextAsync(text); });
         }
 
+        var isBotProject = TryResolveBotForProject(project, out var botId, out var botDefinition);
+        if (isBotProject && botDefinition is not null && AwBotUiHelpers.IsRemote(botDefinition))
+        {
+            var remoteHostId = NormalizeRemoteHostId(botDefinition.HostDeviceKey);
+            var remoteHostName = ResolveRemoteHostDisplayName(botDefinition.HostDeviceKey);
+            AwRemoteBotConversationView CreateRemoteBotView() => new()
+            {
+                Bot = botDefinition,
+                Client = ResolveRemoteHostClient(botDefinition.HostDeviceKey),
+                RemoteHostId = remoteHostId,
+                RemoteItemId = item.Id,
+                BotName = botDefinition.Name,
+                HostName = remoteHostName,
+                MarkdownServices = AwMarkdownServicesFactory.Shared,
+                OnCopyMessageText = text =>
+                {
+                    if (!string.IsNullOrEmpty(text))
+                    {
+                        _ = _platformServices.Clipboard.SetTextAsync(text);
+                    }
+                },
+            };
+
+            var remoteBotView = CreateRemoteBotView();
+            return new AwTabContentHandle(
+                item.Id,
+                ProjectItemKind.Agent,
+                remoteBotView,
+                hasRunningChild: () => Task.FromResult(remoteBotView.IsWorking),
+                onRelease: () => remoteBotView.DetachAcpAsync(CancellationToken.None),
+                viewFactory: CreateRemoteBotView);
+        }
+
+        if (isBotProject)
+        {
+            _botBridge?.EnsureBotScheduleMcpStarted();
+        }
+
         var workingDir = ResolveWorkingDirectory(project, item.WorkspaceId, item.WorkingDirectory);
         var requestedAgentId = string.IsNullOrWhiteSpace(item.AgentId) ? "claude" : item.AgentId.Trim();
         var definition = _agentCatalog.Find(requestedAgentId);
@@ -6396,6 +6735,10 @@ public sealed class AwWorkbenchRuntime : IDisposable
             HasMultiAgentHistory = item.AgentSegments is { Count: > 1 },
             SessionMcpServerNames = item.Launch?.McpServers,
             McpServerResolver = (agentId, cwd) => ResolveSessionMcpServers(agentId, cwd, project, item),
+            BotScheduleMcp = isBotProject ? _botBridge?.BotScheduleMcp : null,
+            ExtraMcpServersProvider = isBotProject
+                ? () => _botBridge?.BuildBotExtraMcpServers(botId, item.Id) ?? []
+                : null,
         };
 
         // Immediately restore any persisted multi-agent or forked timeline snapshot on open so restored tabs
@@ -6679,6 +7022,16 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 };
             }
 
+            if (!string.IsNullOrWhiteSpace(project.Path) && Directory.Exists(project.Path))
+            {
+                diffState.SubmitPrReviewHandler = (verdict, summary, comments, ct) =>
+                {
+                    var prNumber = ResolveActivePullRequestNumber(project.Path);
+                    var submitter = AwPrReviewSubmitter.CreateHandler(project.Path, prNumber);
+                    return submitter(verdict, summary, comments, ct);
+                };
+            }
+
             AwDiffTabView CreateDiffView() => new()
             {
                 State = diffState,
@@ -6705,8 +7058,12 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         var location = AwFileLocation.Of(filePath, project.Path);
+        var inlineAiSettings = _settings.Current.InlineAi;
         var fileState = new AwFileTabState(location)
         {
+            AutoCompleteEnabled = inlineAiSettings.AutoCompleteEnabled,
+            AutoCompleteAllowRemote = inlineAiSettings.AutoCompleteAllowRemote,
+            AutoCompleteDebounceMs = InlineAiSettings.NormalizeDebounceMs(inlineAiSettings.AutoCompleteDebounceMs),
             SaveHandler = (content, ct) =>
             {
                 ct.ThrowIfCancellationRequested();
@@ -6724,7 +7081,10 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 return Task.FromResult(SafeReadText(filePath));
             },
             InlineAiHandler = (request, ct) => RunInlineAiForFileAsync(project.Path, request, ct),
+            InlineCompletionHandler = (request, ct) => RunInlineCompletionForFileAsync(project.Path, request, ct),
+            EditorChatHandler = (request, ct) => RunEditorChatForFileAsync(project.Path, request, ct),
         };
+        _fileTabStates[item.Id] = fileState;
 
         LoadLocalFileIntoState(filePath, fileState);
 
@@ -6742,6 +7102,13 @@ public sealed class AwWorkbenchRuntime : IDisposable
         {
             State = fileState,
             OnCopyPath = () => _ = _platformServices.Clipboard.SetTextAsync(filePath),
+            OnCopyText = text =>
+            {
+                if (!string.IsNullOrEmpty(text))
+                {
+                    _ = _platformServices.Clipboard.SetTextAsync(text);
+                }
+            },
             OnPreviewHtml = () => OpenWebPreviewTab(localFilePath: filePath),
             OnOpenExternal = () =>
             {
@@ -6791,6 +7158,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 }
 
                 _pluginHost?.UnregisterEditor(item.Id);
+                _fileTabStates.TryRemove(item.Id, out _);
                 fileState.Dispose();
                 return Task.CompletedTask;
             },
@@ -9117,17 +9485,26 @@ public sealed class AwWorkbenchRuntime : IDisposable
             SidebarState.IsPluginMarketplacePinned = _settings.Current.Sidebar.IsPluginMarketplacePinned;
             SyncBotAvatars();
 
+            var previousDock = ActiveProjectDock;
+            AwProjectDockController? nextDock;
             if (_projects.Current is { } current)
             {
                 SidebarState.ActiveProjectId = current.Id;
                 SidebarState.ActiveSessionId = current.ActiveItemId;
                 ExplorerState.ProjectName = current.Name;
-                ActiveProjectDock = GetOrCreateProjectDock(current);
+                nextDock = GetOrCreateProjectDock(current);
             }
             else
             {
                 ExplorerState.ProjectName = string.Empty;
-                ActiveProjectDock = null;
+                nextDock = null;
+            }
+
+            ActiveProjectDock = nextDock;
+            if (!ReferenceEquals(previousDock, nextDock))
+            {
+                previousDock?.SetProjectVisible(false);
+                nextDock?.SetProjectVisible(true);
             }
         }
         finally
@@ -9358,8 +9735,37 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         SidebarState.IsPluginMarketplacePinned = _settings.Current.Sidebar.IsPluginMarketplacePinned;
         SyncTerminalTheme();
+        SyncOpenFileTabsInlineAiSettings();
         SyncAccountState();
         NotifyStateChanged();
+    }
+
+    private void SyncOpenFileTabsInlineAiSettings()
+    {
+        if (_fileTabStates.IsEmpty)
+        {
+            return;
+        }
+
+        var inlineAi = _settings.Current.InlineAi;
+        var enabled = inlineAi.AutoCompleteEnabled;
+        var allowRemote = inlineAi.AutoCompleteAllowRemote;
+        var debounceMs = InlineAiSettings.NormalizeDebounceMs(inlineAi.AutoCompleteDebounceMs);
+
+        RunOnUi(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            foreach (var state in _fileTabStates.Values)
+            {
+                state.AutoCompleteEnabled = enabled;
+                state.AutoCompleteAllowRemote = allowRemote;
+                state.AutoCompleteDebounceMs = debounceMs;
+            }
+        });
     }
 
     private void OnGlobalLanguageChanged(object? sender, string language)
@@ -9392,6 +9798,11 @@ public sealed class AwWorkbenchRuntime : IDisposable
             if (_botBridge is not null && _botBridge.IsBotMode != SidebarState.IsBotMode)
             {
                 _botBridge.SetBotMode(SidebarState.IsBotMode);
+            }
+
+            if (SidebarState.IsBotMode && Bots.Count > 0)
+            {
+                _botBridge?.EnsureBotScheduleMcpStarted();
             }
 
             NotifyStateChanged();
@@ -15421,6 +15832,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
     private void DisposeTrackedResources()
     {
+        _fileTabStates.Clear();
+
         foreach (var key in _fileWatchHandles.Keys.ToList())
         {
             if (_fileWatchHandles.TryRemove(key, out var watch))

@@ -218,6 +218,7 @@
                                  OnReusePrompt="HandleReusePrompt"
                                  OnRetryTurn="@OnRetryTurn"
                                  OnForkTurn="@OnForkTurn"
+                                 OnQuoteMessage="HandleQuoteMessage"
                                  OnOpenDiff="@OnOpenDiff"
                                  OnOpenScriptPreview="HandleOpenScriptPreview"
                                  OnPreviewImage="HandleOpenImagePreview"
@@ -466,6 +467,8 @@
 
     public Action<AwTimelineMessageItem>? OnForkTurn { get; set; }
 
+    public Action<AwQuoteChip>? OnQuoteMessage { get; set; }
+
     public Action? OnOpenSettings { get; set; }
 
     public Action? OnRefreshModels { get; set; }
@@ -626,6 +629,7 @@
         OnEnqueuePrompt = next.OnEnqueuePrompt;
         OnRetryTurn = next.OnRetryTurn;
         OnForkTurn = next.OnForkTurn;
+        OnQuoteMessage = next.OnQuoteMessage;
         OnOpenSettings = next.OnOpenSettings;
         OnRefreshModels = next.OnRefreshModels;
         OnEngineTabSelected = next.OnEngineTabSelected;
@@ -921,6 +925,19 @@
         Invalidate();
     }
 
+    private void HandleQuoteMessage(AwQuoteChip quote)
+    {
+        if (quote is null || string.IsNullOrWhiteSpace(quote.Text))
+        {
+            return;
+        }
+
+        State.Composer.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
+        State.ClearPendingSelectionQuote();
+        OnQuoteMessage?.Invoke(quote);
+        Invalidate();
+    }
+
     private void HandleEditQueuedItem(AwQueuedPromptItem item)
     {
         State.QueuedPrompts.Remove(item.Id);
@@ -931,6 +948,15 @@
             foreach (var chip in queuedPayload.Attachments)
             {
                 State.Composer.AddAttachment(chip);
+            }
+
+            State.Composer.ClearQuotes();
+            if (queuedPayload.Quotes is { Count: > 0 } quotes)
+            {
+                foreach (var quote in quotes)
+                {
+                    State.Composer.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
+                }
             }
         }
         else

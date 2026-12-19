@@ -83,6 +83,16 @@
                 </div>
 
                 <div class="aw-user-turn-actions">
+                    @if (OnQuoteMessage is not null)
+                    {
+                        <span class="aw-msg-ghost-btn"
+                              data-action="quote-user-message"
+                              data-slot="timeline-quote-user-message"
+                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteLabel)"
+                              @onclick="HandleQuoteMessage">
+                            <Icon Document="@ArcIcons.Quote" Size="11px" />
+                        </span>
+                    }
                     @if (OnEditTurn is not null)
                     {
                         <span class="aw-msg-ghost-btn"
@@ -371,7 +381,8 @@
                                   ShowStreamCaret="@Item.IsStreaming"
                                   IsPaced="@Item.IsStreaming"
                                   OpensLinks="false"
-                                  OnLinkClicked="HandleMarkdownLinkClicked" />
+                                  OnLinkClicked="HandleMarkdownLinkClicked"
+                                  OnSelectionChanged="HandleMarkdownSelectionChanged" />
                     </div>
                 }
 
@@ -405,6 +416,16 @@
                 {
                     <div class="aw-assistant-actions" data-slot="timeline-assistant-actions">
                         <CopyButton Text="@Item.MarkdownText" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
+                        @if (OnQuoteMessage is not null)
+                        {
+                            <span class="aw-msg-ghost-btn"
+                                  data-action="quote-assistant-message"
+                                  data-slot="timeline-quote-assistant-message"
+                                  title="@AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteLabel)"
+                                  @onclick="HandleQuoteMessage">
+                                <Icon Document="@ArcIcons.Quote" Size="11.5px" />
+                            </span>
+                        }
                         <span class="aw-msg-ghost-btn"
                               title="@AppLangResources.Get(AppLangResourceKind.AgentGuiCopyAsMarkdown)"
                               @onclick="@(_ => OnCopyMessageText?.Invoke(Item.MarkdownText))">
@@ -685,6 +706,8 @@
 
     public Action<AwTimelineMessageItem>? OnForkTurn { get; set; }
 
+    public Action<AwQuoteChip>? OnQuoteMessage { get; set; }
+
     public Action<AwToolCallStep>? OnOpenDiff { get; set; }
 
     public Action<AwToolCallStep>? OnOpenScriptPreview { get; set; }
@@ -720,6 +743,60 @@
 
     private void HandleMarkdownLinkClicked(LinkClickedEventArgs args) =>
         OnLinkClicked?.Invoke(args.Url);
+
+    private void HandleMarkdownSelectionChanged()
+    {
+        if (HostState is null)
+        {
+            return;
+        }
+
+        var selected = Root?.Selection is { HasSelection: true } sel ? sel.SelectedText : null;
+        if (!string.IsNullOrWhiteSpace(selected))
+        {
+            var role = Item.Kind == AwTimelineItemKind.User ? "user" : "assistant";
+            HostState.SetPendingSelectionQuote(selected, role, Item.Id);
+        }
+    }
+
+    private void HandleQuoteMessage(PointerEvent e)
+    {
+        e.StopPropagation();
+        if (OnQuoteMessage is null)
+        {
+            return;
+        }
+
+        var sourceRole = Item.Kind == AwTimelineItemKind.User ? "user" : "assistant";
+        var selected = Root?.Selection is { HasSelection: true } sel && !string.IsNullOrWhiteSpace(sel.SelectedText)
+            ? sel.SelectedText
+            : null;
+        string excerpt;
+        if (!string.IsNullOrWhiteSpace(selected))
+        {
+            excerpt = AwQuoteChip.TruncateExcerpt(selected, AwQuoteChip.MaxExcerptChars);
+            Root?.Selection.Clear();
+            HostState?.ClearPendingSelectionQuote();
+        }
+        else
+        {
+            var rawText = Item.Kind == AwTimelineItemKind.User
+                ? Item.VisibleUserText
+                : (!string.IsNullOrWhiteSpace(Item.MarkdownText) ? Item.MarkdownText : Item.Text);
+            excerpt = AwQuoteChip.TruncateExcerpt(rawText, AwQuoteChip.MaxExcerptChars);
+        }
+
+        if (string.IsNullOrEmpty(excerpt))
+        {
+            return;
+        }
+
+        OnQuoteMessage.Invoke(new AwQuoteChip(
+            Id: "quote-" + Guid.NewGuid().ToString("N")[..8],
+            SourceRole: sourceRole,
+            Text: excerpt,
+            MessageId: Item.Id));
+    }
 
     private string DisplayUserText
     {
@@ -780,7 +857,8 @@
             && ReferenceEquals(Services, next.Services)
             && ReferenceEquals(StreamReveal, next.StreamReveal)
             && string.Equals(WorkingDirectory, next.WorkingDirectory, StringComparison.Ordinal)
-            && LocalPathActionsEnabled == next.LocalPathActionsEnabled;
+            && LocalPathActionsEnabled == next.LocalPathActionsEnabled
+            && (OnQuoteMessage is not null) == (next.OnQuoteMessage is not null);
     }
 
     protected override void OnMount()
@@ -811,6 +889,7 @@
         OnReusePrompt = next.OnReusePrompt;
         OnRetryTurn = next.OnRetryTurn;
         OnForkTurn = next.OnForkTurn;
+        OnQuoteMessage = next.OnQuoteMessage;
         OnOpenDiff = next.OnOpenDiff;
         OnOpenScriptPreview = next.OnOpenScriptPreview;
         OnPreviewImage = next.OnPreviewImage;

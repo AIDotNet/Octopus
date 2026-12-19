@@ -103,6 +103,7 @@ public sealed class AwAcpAgentTransportFactory : IAwAgentTransportFactory
     private readonly AcpLaunchResolver _launchResolver;
     private readonly IAcpSessionFactory _sessionFactory;
     private readonly Func<string, string, IReadOnlyList<AcpMcpServerConfig>>? _mcpServerResolver;
+    private readonly Func<IReadOnlyList<AcpMcpServerConfig>>? _extraMcpServersProvider;
 
     public AwAcpAgentTransportFactory(
         IAgentCatalog catalog,
@@ -110,7 +111,8 @@ public sealed class AwAcpAgentTransportFactory : IAwAgentTransportFactory
         ISettingsStore settings,
         AcpLaunchResolver launchResolver,
         IAcpSessionFactory sessionFactory,
-        Func<string, string, IReadOnlyList<AcpMcpServerConfig>>? mcpServerResolver = null)
+        Func<string, string, IReadOnlyList<AcpMcpServerConfig>>? mcpServerResolver = null,
+        Func<IReadOnlyList<AcpMcpServerConfig>>? extraMcpServersProvider = null)
     {
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _scanner = scanner ?? throw new ArgumentNullException(nameof(scanner));
@@ -118,10 +120,21 @@ public sealed class AwAcpAgentTransportFactory : IAwAgentTransportFactory
         _launchResolver = launchResolver ?? throw new ArgumentNullException(nameof(launchResolver));
         _sessionFactory = sessionFactory ?? throw new ArgumentNullException(nameof(sessionFactory));
         _mcpServerResolver = mcpServerResolver;
+        _extraMcpServersProvider = extraMcpServersProvider;
     }
 
+    /// <summary>Optional provider of additional session-scoped MCP server configs (e.g. <c>octopus-bot</c>).</summary>
+    public Func<IReadOnlyList<AcpMcpServerConfig>>? ExtraMcpServersProvider { get; set; }
+
     public IAwAgentTransport Create(string agentId) =>
-        new AwAcpAgentTransport(_catalog, _scanner, _settings, _launchResolver, _sessionFactory, _mcpServerResolver);
+        new AwAcpAgentTransport(
+            _catalog,
+            _scanner,
+            _settings,
+            _launchResolver,
+            _sessionFactory,
+            _mcpServerResolver,
+            ExtraMcpServersProvider ?? _extraMcpServersProvider);
 }
 
 /// <summary>
@@ -136,6 +149,7 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
     private readonly AcpLaunchResolver? _launchResolver;
     private readonly IAcpSessionFactory? _sessionFactory;
     private readonly Func<string, string, IReadOnlyList<AcpMcpServerConfig>>? _mcpServerResolver;
+    private readonly Func<IReadOnlyList<AcpMcpServerConfig>>? _extraMcpServersProvider;
     private readonly Func<AwAgentTransportStartRequest, AcpSessionCallbacks, CancellationToken, Task<IAcpSession>>? _customSessionFactory;
 
     private IAcpSession? _session;
@@ -149,7 +163,8 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
         ISettingsStore settings,
         AcpLaunchResolver launchResolver,
         IAcpSessionFactory sessionFactory,
-        Func<string, string, IReadOnlyList<AcpMcpServerConfig>>? mcpServerResolver = null)
+        Func<string, string, IReadOnlyList<AcpMcpServerConfig>>? mcpServerResolver = null,
+        Func<IReadOnlyList<AcpMcpServerConfig>>? extraMcpServersProvider = null)
     {
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _scanner = scanner ?? throw new ArgumentNullException(nameof(scanner));
@@ -157,7 +172,11 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
         _launchResolver = launchResolver ?? throw new ArgumentNullException(nameof(launchResolver));
         _sessionFactory = sessionFactory ?? throw new ArgumentNullException(nameof(sessionFactory));
         _mcpServerResolver = mcpServerResolver;
+        _extraMcpServersProvider = extraMcpServersProvider;
     }
+
+    /// <summary>Optional provider of additional MCP servers merged alongside user/team/collab servers.</summary>
+    public Func<IReadOnlyList<AcpMcpServerConfig>>? ExtraMcpServersProvider { get; set; }
 
     /// <summary>Wraps a pre-configured or custom-created <see cref="IAcpSession"/> directly.</summary>
     public AwAcpAgentTransport(Func<AwAgentTransportStartRequest, AcpSessionCallbacks, CancellationToken, Task<IAcpSession>> sessionFactory)
@@ -386,6 +405,12 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
         if (_mcpServerResolver is not null)
         {
             AddRange(_mcpServerResolver(request.AgentId, request.WorkingDirectory));
+        }
+
+        var extraProvider = ExtraMcpServersProvider ?? _extraMcpServersProvider;
+        if (extraProvider is not null)
+        {
+            AddRange(extraProvider());
         }
 
         AddRange(request.McpServers);

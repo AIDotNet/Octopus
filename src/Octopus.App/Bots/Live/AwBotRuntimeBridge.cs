@@ -8,6 +8,7 @@ using Octopus.App.Bots.Groups;
 using Octopus.App.Composition;
 using Octopus.App.Platform;
 using Octopus.App.Sidebar;
+using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Bots.Channels;
 using Octopus.Core.Projects;
@@ -33,6 +34,10 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     private readonly BotChannelRuntime? _channelRuntime;
     private readonly ISecretStore? _secretStore;
     private readonly BotScheduler? _scheduler;
+    private readonly BotScheduleMcpServer? _botScheduleMcp;
+    private BotScheduleMcpServer? _resolvedBotScheduleMcp;
+    private BotScheduleMcpServer? _ownedBotScheduleMcp;
+    private bool _botScheduleMcpStarted;
     private readonly Lock _gate = new();
     private bool _disposed;
 
@@ -45,7 +50,8 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         TimeProvider? timeProvider = null,
         BotChannelRuntime? channelRuntime = null,
         ISecretStore? secretStore = null,
-        BotScheduler? scheduler = null)
+        BotScheduler? scheduler = null,
+        BotScheduleMcpServer? botScheduleMcp = null)
     {
         _bots = bots ?? throw new ArgumentNullException(nameof(bots));
         _botStore = botStore ?? throw new ArgumentNullException(nameof(botStore));
@@ -56,6 +62,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         _channelRuntime = channelRuntime;
         _secretStore = secretStore;
         _scheduler = scheduler;
+        _botScheduleMcp = botScheduleMcp;
 
         _bots.Changed += OnBotServiceChanged;
         _groups?.Changed += OnBotGroupServiceChanged;
@@ -77,6 +84,12 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     public ISecretStore? SecretStore => _secretStore ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<ISecretStore>() : null);
 
     public BotScheduler? Scheduler => _scheduler ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<BotScheduler>() : null);
+
+    public BotScheduleMcpServer? BotScheduleMcp =>
+        _botScheduleMcp
+        ?? _resolvedBotScheduleMcp
+        ?? _ownedBotScheduleMcp
+        ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<BotScheduleMcpServer>() : null);
 
     [ObservableProperty]
     public partial IReadOnlyList<BotDefinition> Bots { get; private set; } = [];
@@ -122,7 +135,157 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         ThrowIfDisposed();
         _bots.Load();
         _groups?.Load();
+        if (_botScheduleMcp is not null || (_bots.Bots.Count > 0 && (BotScheduleMcp is not null || Scheduler is not null)))
+        {
+            EnsureBotScheduleMcpStarted();
+        }
+
         SyncSnapshots();
+    }
+
+    /// <summary>
+    /// Resolves (or lazily creates) and starts the local <see cref="BotScheduleMcpServer"/> so desktop Bot ACP
+    /// sessions can invoke <c>octopus-bot</c> schedule, calendar, work-item, and channel tools. Guarded against
+    /// headless/test socket conflicts so it never crashes startup.
+    /// </summary>
+    public bool EnsureBotScheduleMcpStarted()
+    {
+        BotScheduleMcpServer? server;
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return false;
+            }
+
+            server = _botScheduleMcp
+                ?? _resolvedBotScheduleMcp
+                ?? _ownedBotScheduleMcp
+                ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<BotScheduleMcpServer>() : null);
+
+            if (server is null && AwAppHost.IsInitialized)
+            {
+                server = AwAppHost.TryGet<BotScheduleMcpServer>();
+                _resolvedBotScheduleMcp = server;
+            }
+
+            if (server is null && Scheduler is { } scheduler)
+            {
+                _ownedBotScheduleMcp = new BotScheduleMcpServer(
+                    _bots,
+                    scheduler,
+                    _timeProvider,
+                    () => ChannelRuntime);
+                server = _ownedBotScheduleMcp;
+            }
+
+            if (server is null)
+            {
+                return false;
+            }
+
+            if (_botScheduleMcpStarted)
+            {
+                return true;
+            }
+        }
+
+        try
+        {
+            var started = server.Start();
+            if (started)
+            {
+                lock (_gate)
+                {
+                    if (!_disposed)
+                    {
+                        _botScheduleMcpStarted = true;
+                    }
+                }
+            }
+
+            return started;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException or System.Net.Sockets.SocketException)
+        {
+            return false;
+        }
+    }
+
+    /// <summary>
+    /// Builds the <c>octopus-bot</c> <see cref="AcpMcpServerConfig"/> for a Bot session (matching
+    /// <c>HeadlessAcpConversation.cs</c>). Accepts either a <paramref name="botId"/> with an optional
+    /// <paramref name="chatId"/>, or a chat id passed directly as the first argument.
+    /// </summary>
+    public AcpMcpServerConfig? BuildBotScheduleMcpConfig(string botId, string? chatId = null)
+    {
+        if (_disposed || (string.IsNullOrWhiteSpace(botId) && string.IsNullOrWhiteSpace(chatId)))
+        {
+            return null;
+        }
+
+        if (!EnsureBotScheduleMcpStarted() || BotScheduleMcp is not { } server)
+        {
+            return null;
+        }
+
+        var resolvedChatId = ResolveBotScheduleChatId(botId, chatId);
+        if (string.IsNullOrWhiteSpace(resolvedChatId))
+        {
+            return null;
+        }
+
+        try
+        {
+            return server.BuildAcpServerConfig(resolvedChatId);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+        {
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// Returns the extra session-scoped MCP server list (including <c>octopus-bot</c>) to pass into
+    /// <see cref="Octopus.App.AgentGui.Live.AwAcpSessionController.ExtraMcpServersProvider"/>.
+    /// </summary>
+    public IReadOnlyList<AcpMcpServerConfig> BuildBotExtraMcpServers(string botId, string? chatId = null) =>
+        BuildBotScheduleMcpConfig(botId, chatId) is { } config ? [config] : [];
+
+    private string? ResolveBotScheduleChatId(string botId, string? chatId)
+    {
+        if (!string.IsNullOrWhiteSpace(chatId))
+        {
+            return chatId.Trim();
+        }
+
+        var candidate = botId.Trim();
+        if (_bots.FindBotByChatId(candidate) is not null)
+        {
+            return candidate;
+        }
+
+        var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, candidate, StringComparison.Ordinal));
+        if (bot is null)
+        {
+            return null;
+        }
+
+        var active = !string.IsNullOrWhiteSpace(bot.ActiveChatId)
+            ? bot.Chats.FirstOrDefault(c =>
+                string.Equals(c.Id, bot.ActiveChatId, StringComparison.Ordinal)
+                && c.Status != BotChatStatus.Closed
+                && (c.IsOpen || c.Kind == BotChatKind.GroupMember))
+            : null;
+        if (active is not null)
+        {
+            return active.Id;
+        }
+
+        var firstEligible = bot.Chats.FirstOrDefault(static c =>
+            c.Status != BotChatStatus.Closed
+            && (c.IsOpen || c.Kind == BotChatKind.GroupMember));
+        return firstEligible?.Id;
     }
 
     /// <summary>
@@ -1556,15 +1719,24 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
 
     public void Dispose()
     {
-        if (_disposed)
+        BotScheduleMcpServer? ownedMcp;
+        lock (_gate)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _botScheduleMcpStarted = false;
+            ownedMcp = _ownedBotScheduleMcp;
+            _ownedBotScheduleMcp = null;
         }
 
-        _disposed = true;
         _bots.Changed -= OnBotServiceChanged;
         _groups?.Changed -= OnBotGroupServiceChanged;
         _channelRuntime?.StatusChanged -= OnChannelRuntimeStatusChanged;
+        ownedMcp?.Dispose();
     }
 
     private void OnBotServiceChanged(object? sender, BotChangedEventArgs e) => DispatchSync();

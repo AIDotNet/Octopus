@@ -75,6 +75,7 @@ public sealed class AwAgentTurnBridge : IDisposable
     public const int MaxRetainedCompletedStreams = 2;
     public const int MaxEditedContextChars = 24_000;
     public const int MaxSubagentTraceLines = 200;
+    private const int MaxWarmDeltaPushChars = 4_096;
     private static readonly TimeSpan ThinkingFlushInterval = TimeSpan.FromMilliseconds(120);
 
     private sealed class ImpactedFileDetail
@@ -142,6 +143,7 @@ public sealed class AwAgentTurnBridge : IDisposable
     private StringBuilder? _pendingHiddenMarkdownDelta;
     private StringBuilder? _activeThinkingBuffer;
     private long _lastThinkingFlushTimestamp;
+    private bool _hasUnflushedThinking;
     private AwTimelineMessageItem? _replayUserItem;
     private string? _replayUserMessageId;
     private AwTimelineMessageItem? _replayAssistantItem;
@@ -272,7 +274,10 @@ public sealed class AwAgentTurnBridge : IDisposable
             _spilledToolOutputIds.Clear();
             _activeAssistantItem = null;
             _activeMarkdownBuffer = null;
+            _pendingHiddenMarkdownDelta = null;
             _activeThinkingBuffer = null;
+            _lastThinkingFlushTimestamp = 0;
+            _hasUnflushedThinking = false;
             _replayUserItem = null;
             _replayUserMessageId = null;
             _replayAssistantItem = null;
@@ -1016,6 +1021,8 @@ public sealed class AwAgentTurnBridge : IDisposable
             _activeMarkdownBuffer = new StringBuilder();
             _pendingHiddenMarkdownDelta = null;
             _activeThinkingBuffer = new StringBuilder();
+            _lastThinkingFlushTimestamp = 0;
+            _hasUnflushedThinking = false;
             _uiActiveTurnEpoch = epoch;
             _state.SessionTurnCount++;
             _state.ErrorBanner = null;
@@ -2103,16 +2110,20 @@ public sealed class AwAgentTurnBridge : IDisposable
                         {
                             _activeThinkingBuffer ??= new StringBuilder(assistant.ThinkingText);
                             AppendBounded(_activeThinkingBuffer, text, MaxThinkingChars, "… (earlier thinking truncated)\n");
+                            _hasUnflushedThinking = true;
 
                             // Throttle ThinkingText property sync during streaming to avoid O(N^2) string
-                            // allocations and per-chunk row rebuilds; full buffer flushes on turn completion.
+                            // allocations and per-chunk row rebuilds; hidden agents flush only the first chunk
+                            // (so HasThinking turns true) and defer the rest until visible or turn completion.
                             var nowTicks = _timeProvider.GetTimestamp();
                             var shouldFlushThinking = assistant.ThinkingText.Length == 0
-                                || _lastThinkingFlushTimestamp == 0
-                                || _timeProvider.GetElapsedTime(_lastThinkingFlushTimestamp, nowTicks) >= ThinkingFlushInterval;
+                                || (_state.IsHostVisible
+                                    && (_lastThinkingFlushTimestamp == 0
+                                        || _timeProvider.GetElapsedTime(_lastThinkingFlushTimestamp, nowTicks) >= ThinkingFlushInterval));
                             if (shouldFlushThinking)
                             {
                                 _lastThinkingFlushTimestamp = nowTicks;
+                                _hasUnflushedThinking = false;
                                 assistant.ThinkingText = _activeThinkingBuffer.ToString();
                             }
                         }
@@ -4092,6 +4103,8 @@ public sealed class AwAgentTurnBridge : IDisposable
         _activeMarkdownBuffer = new StringBuilder();
         _pendingHiddenMarkdownDelta = null;
         _activeThinkingBuffer = new StringBuilder();
+        _lastThinkingFlushTimestamp = 0;
+        _hasUnflushedThinking = false;
         return created;
     }
 
@@ -4111,18 +4124,39 @@ public sealed class AwAgentTurnBridge : IDisposable
                 return;
             }
 
-            if (_activeThinkingBuffer is { Length: > 0 } thinking && thinking.Length != active.ThinkingText.Length)
+            if (_hasUnflushedThinking && _activeThinkingBuffer is { Length: > 0 } thinking)
             {
                 _lastThinkingFlushTimestamp = _timeProvider.GetTimestamp();
+                _hasUnflushedThinking = false;
                 active.ThinkingText = thinking.ToString();
             }
 
+            var pushedBacklog = false;
             if (active.MarkdownStream is { } existingStream)
             {
                 if (_pendingHiddenMarkdownDelta is { Length: > 0 } delta)
                 {
-                    existingStream.Push(delta.ToString());
-                    delta.Clear();
+                    if (delta.Length <= MaxWarmDeltaPushChars)
+                    {
+                        try
+                        {
+                            existingStream.Push(delta.ToString());
+                            delta.Clear();
+                            pushedBacklog = true;
+                        }
+                        catch (ArgumentOutOfRangeException)
+                        {
+                            ReplaceActiveStreamWithCatchupOnUi(active, existingStream);
+                            pushedBacklog = true;
+                        }
+                    }
+                    else
+                    {
+                        // Large hidden delta: replace with an instant catch-up stream seeded from the full buffer
+                        // rather than dumping thousands of chars into a smooth StreamPacer.
+                        ReplaceActiveStreamWithCatchupOnUi(active, existingStream);
+                        pushedBacklog = true;
+                    }
                 }
             }
             else
@@ -4133,12 +4167,35 @@ public sealed class AwAgentTurnBridge : IDisposable
                 if (backlog is not null)
                 {
                     resumedStream.Push(backlog);
+                    pushedBacklog = true;
                 }
 
                 _pendingHiddenMarkdownDelta?.Clear();
                 active.MarkdownStream = resumedStream;
             }
+
+            if (pushedBacklog)
+            {
+                _state.NotifyStreamingChunkReceived();
+            }
         });
+    }
+
+    private void ReplaceActiveStreamWithCatchupOnUi(AwTimelineMessageItem active, MarkdownStream staleStream)
+    {
+        _ownedStreams.Remove(staleStream);
+        staleStream.Dispose();
+
+        var backlog = _activeMarkdownBuffer is { Length: > 0 } buf ? buf.ToString() : null;
+        var catchupStream = AwMarkdownServicesFactory.CreateStream(_markdownServices, smooth: false);
+        _ownedStreams.Add(catchupStream);
+        if (backlog is not null)
+        {
+            catchupStream.Push(backlog);
+        }
+
+        _pendingHiddenMarkdownDelta?.Clear();
+        active.MarkdownStream = catchupStream;
     }
 
     private void CloseLingeringAssistantOnUi()
@@ -4164,11 +4221,12 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         var completedStream = item.MarkdownStream;
+        string? pendingDeltaText = null;
         if (completedStream is not null && _pendingHiddenMarkdownDelta is { Length: > 0 } pendingDelta)
         {
             if (_state.IsHostVisible)
             {
-                completedStream.Push(pendingDelta.ToString());
+                pendingDeltaText = pendingDelta.ToString();
             }
             else
             {
@@ -4186,12 +4244,17 @@ public sealed class AwAgentTurnBridge : IDisposable
         {
             try
             {
+                if (pendingDeltaText is not null)
+                {
+                    completedStream.Push(pendingDeltaText);
+                }
+
                 completedStream.Complete();
             }
             catch (ArgumentOutOfRangeException)
             {
                 // Upstream StreamMark StreamPacer can throw negative-length Array.Copy under
-                // high-frequency concurrent completion; item.MarkdownText already holds the full text.
+                // high-frequency concurrent push/completion; item.MarkdownText already holds the full text.
                 item.MarkdownStream = null;
                 _ownedStreams.Remove(completedStream);
                 completedStream.Dispose();
@@ -4227,6 +4290,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         _pendingHiddenMarkdownDelta = null;
         _activeThinkingBuffer = null;
         _lastThinkingFlushTimestamp = 0;
+        _hasUnflushedThinking = false;
         _activeToolOutputBuffers.Clear();
     }
 

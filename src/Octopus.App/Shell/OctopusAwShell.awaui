@@ -7,12 +7,14 @@
 @using global::Octopus.Core.Plugins
 @using Octopus.App.Account
 @using Octopus.App.Activity
+@using Octopus.App.AgentGui
 @using Octopus.App.AgentLauncher
 @using Octopus.App.Appearance.Overlays
 @using Octopus.App.Bots
 @using Octopus.App.Bots.Calendar
 @using Octopus.App.Bots.Channels
 @using Octopus.App.Bots.Groups
+@using Octopus.App.Bots.Remote
 @using Octopus.App.Common
 @using Octopus.App.Dialogs
 @using Octopus.App.Explorer
@@ -33,6 +35,7 @@
 @using Octopus.Core.Projects
 @using Octopus.Core.Settings
 @using Octopus.Git
+@using Octopus.Remote.Client
 @using Octopus.Storage
 
 <div class="octopus-shell octopus-shell-root"
@@ -306,26 +309,55 @@
                         <div data-slot="bots-workspace-view"
                              data-mode="@BotSubMode"
                              style="display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden;">
-                            <AwWorkspaceView @key="@($"bot-workspace-{EffectiveSelectedBotId}")"
-                                             ProjectDock="@EffectiveProjectDock"
-                                             BotDock="@ResolveEffectiveBotDockForRender()"
-                                             IsBotMode="true"
-                                             HasBots="@(EffectiveBots.Count > 0)"
-                                             SelectedBotName="@SelectedBot?.Name"
-                                             HasProject="@HasCurrentProject"
-                                             ShowTopStrip="true"
-                                             TopLeading="@BuildWorkspaceTopLeading()"
-                                             TopTrailing="@BuildWorkspaceTopTrailing()"
-                                             TopBarChromeKey="@ComputeWorkspaceChromeKey()"
-                                             OnAddTabRequested="HandleWorkspaceAddTabRequested"
-                                             OnDragStart="BeginWindowDragMove"
-                                             OnTitleDoubleClick="ToggleWindowMaximize"
-                                             OnNewProject="OpenNewProjectDialog"
-                                             OnNewTerminal="CreateNewTerminalTab"
-                                             OnNewAgent="CreateNewBotChatTab"
-                                             OnNewBot="HandleOpenNewBotModal"
-                                             OnOpenFile="CreateSampleFileTab"
-                                             OnDetachTabRequested="HandleDetachDockPaneRequested" />
+                            @if (SelectedBot is { } remoteBot && AwBotUiHelpers.IsRemote(remoteBot))
+                            {
+                                <div class="octopus-dock-strip" data-slot="octopus-topbar">
+                                    @if (BuildWorkspaceTopLeading() is { } remoteBotLeading)
+                                    {
+                                        @remoteBotLeading
+                                    }
+                                    <div class="octopus-dock-drag-spacer"
+                                         data-slot="octopus-titlebar-drag"
+                                         data-window-region="caption"
+                                         @onpointerdown="@(e => { if (e.Button == PointerButtons.Left) BeginWindowDragMove(); })"></div>
+                                    <div class="octopus-dock-strip-actions" data-window-region="client" @onpointerdown="@(e => e.StopPropagation())">
+                                        @BuildWorkspaceTopTrailing()
+                                    </div>
+                                </div>
+                                <AwRemoteBotConversationView @key="@($"remote-bot-{remoteBot.Id}-{ResolveRemoteBotItemId(remoteBot)}")"
+                                                             Bot="@remoteBot"
+                                                             Client="@ResolveRemoteBotClient(remoteBot)"
+                                                             RemoteHostId="@ResolveRemoteBotHostId(remoteBot)"
+                                                             RemoteItemId="@ResolveRemoteBotItemId(remoteBot)"
+                                                             BotName="@remoteBot.Name"
+                                                             HostName="@ResolveRemoteBotHostName(remoteBot)"
+                                                             MarkdownServices="@AwMarkdownServicesFactory.Shared"
+                                                             OnCopyMessageText="HandleCopyRemoteBotText"
+                                                             OnConfigureRemoteChannel="HandleOpenChannelModal" />
+                            }
+                            else
+                            {
+                                <AwWorkspaceView @key="@($"bot-workspace-{EffectiveSelectedBotId}")"
+                                                 ProjectDock="@EffectiveProjectDock"
+                                                 BotDock="@ResolveEffectiveBotDockForRender()"
+                                                 IsBotMode="true"
+                                                 HasBots="@(EffectiveBots.Count > 0)"
+                                                 SelectedBotName="@SelectedBot?.Name"
+                                                 HasProject="@HasCurrentProject"
+                                                 ShowTopStrip="true"
+                                                 TopLeading="@BuildWorkspaceTopLeading()"
+                                                 TopTrailing="@BuildWorkspaceTopTrailing()"
+                                                 TopBarChromeKey="@ComputeWorkspaceChromeKey()"
+                                                 OnAddTabRequested="HandleWorkspaceAddTabRequested"
+                                                 OnDragStart="BeginWindowDragMove"
+                                                 OnTitleDoubleClick="ToggleWindowMaximize"
+                                                 OnNewProject="OpenNewProjectDialog"
+                                                 OnNewTerminal="CreateNewTerminalTab"
+                                                 OnNewAgent="CreateNewBotChatTab"
+                                                 OnNewBot="HandleOpenNewBotModal"
+                                                 OnOpenFile="CreateSampleFileTab"
+                                                 OnDetachTabRequested="HandleDetachDockPaneRequested" />
+                            }
                         </div>
                     }
                     else
@@ -4261,6 +4293,36 @@
         }
 
         return activeOpen ?? homeOpen ?? firstOpen ?? homeAny ?? firstAny;
+    }
+
+    private RemoteHostClient? ResolveRemoteBotClient(BotDefinition bot) =>
+        Runtime?.ResolveRemoteHostClient(bot.HostDeviceKey);
+
+    private static string ResolveRemoteBotHostId(BotDefinition bot) =>
+        AwWorkbenchRuntime.NormalizeRemoteHostId(bot.HostDeviceKey);
+
+    private string ResolveRemoteBotHostName(BotDefinition bot) =>
+        Runtime?.ResolveRemoteHostDisplayName(bot.HostDeviceKey) ?? AwBotUiHelpers.FormatHostLabel(bot.HostDeviceKey);
+
+    private string ResolveRemoteBotItemId(BotDefinition bot)
+    {
+        var selectedChatId = Runtime?.BotBridge?.SelectedChatId;
+        if (!string.IsNullOrWhiteSpace(selectedChatId)
+            && bot.Chats.Any(c => string.Equals(c.Id, selectedChatId, StringComparison.Ordinal)))
+        {
+            return selectedChatId;
+        }
+
+        var preferred = ResolvePreferredBotChat(bot);
+        return preferred?.Id ?? bot.ActiveChatId ?? bot.HomeChatId ?? $"bot-home-{bot.Id}";
+    }
+
+    private void HandleCopyRemoteBotText(string text)
+    {
+        if (!string.IsNullOrEmpty(text) && Runtime is not null)
+        {
+            _ = Runtime.PlatformServices.Clipboard.SetTextAsync(text);
+        }
     }
 
     private string? ResolveBotWorkingDirectory(BotDefinition? bot, BotChat? chat)

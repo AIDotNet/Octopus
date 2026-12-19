@@ -1,5 +1,6 @@
 using System.Collections.ObjectModel;
 using System.Globalization;
+using System.Text;
 using AwA.Arc;
 using AwAUI.UI;
 using CommunityToolkit.Mvvm.ComponentModel;
@@ -1786,7 +1787,7 @@ public sealed partial class AwQueuedPromptsState : ObservableObject
             Id: "queued-" + Guid.NewGuid().ToString("N")[..8],
             PreviewText: preview,
             FullTooltip: raw,
-            QuoteCount: 0,
+            QuoteCount: payload.Quotes?.Count ?? 0,
             AttachmentCount: payload.Attachments.Count,
             Payload: payload);
 
@@ -2126,6 +2127,8 @@ public sealed partial class AwComposerState : ObservableObject
 
     public ObservableCollection<AwAttachmentChip> Attachments { get; } = [];
 
+    public ObservableCollection<AwQuoteChip> Quotes { get; } = [];
+
     public ObservableCollection<AwChoiceItem> ModeChoices { get; } = [];
 
     /// <summary>Alias for <see cref="ModeChoices"/>.</summary>
@@ -2153,6 +2156,13 @@ public sealed partial class AwComposerState : ObservableObject
     public AwEnginePickerState EnginePicker { get; } = new();
 
     public bool HasAttachments => Attachments.Count > 0;
+
+    public bool HasQuotes => Quotes.Count > 0;
+
+    public bool HasMultipleQuotes => Quotes.Count > 1;
+
+    public string QuotesHeaderText =>
+        AppLangResources.Format(AppLangResourceKind.AgentGuiQuoteCountHeader, Quotes.Count);
 
     public bool HasCustomAgents => CustomAgentChoices.Count > 0;
 
@@ -2212,6 +2222,11 @@ public sealed partial class AwComposerState : ObservableObject
     {
         get
         {
+            if (HasQuotes)
+            {
+                return AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteComposerPlaceholder);
+            }
+
             var template = AppLangResources.Get(AppLangResourceKind.AgentGuiComposerPlaceholder);
             var name = string.IsNullOrWhiteSpace(AgentName) ? "Agent" : AgentName;
             return template.Contains("{0}", StringComparison.Ordinal)
@@ -2326,7 +2341,7 @@ public sealed partial class AwComposerState : ObservableObject
 
     public bool CanSend =>
         IsInputEnabled
-        && (!string.IsNullOrWhiteSpace(InputText) || Attachments.Count > 0);
+        && (!string.IsNullOrWhiteSpace(InputText) || Attachments.Count > 0 || Quotes.Count > 0);
 
     public void SelectMode(string id)
     {
@@ -2412,6 +2427,135 @@ public sealed partial class AwComposerState : ObservableObject
         return false;
     }
 
+    public AwQuoteChip? AddQuote(string sourceRole, string text, string? messageId = null)
+    {
+        var normalized = AwQuoteChip.NormalizeText(text);
+        if (normalized.Length == 0)
+        {
+            return null;
+        }
+
+        var normalizedRole = string.IsNullOrWhiteSpace(sourceRole) ? "message" : sourceRole.Trim();
+        for (var i = 0; i < Quotes.Count; i++)
+        {
+            var existing = Quotes[i];
+            if (string.Equals(existing.Text, normalized, StringComparison.Ordinal)
+                && string.Equals(existing.MessageId, messageId, StringComparison.Ordinal))
+            {
+                return existing;
+            }
+        }
+
+        var chip = new AwQuoteChip(
+            Id: "quote-" + Guid.NewGuid().ToString("N")[..8],
+            SourceRole: normalizedRole,
+            Text: normalized,
+            MessageId: messageId);
+        Quotes.Add(chip);
+        NotifyQuotesChanged();
+        return chip;
+    }
+
+    public bool RemoveQuote(string id)
+    {
+        if (string.IsNullOrWhiteSpace(id))
+        {
+            return false;
+        }
+
+        for (var i = 0; i < Quotes.Count; i++)
+        {
+            if (string.Equals(Quotes[i].Id, id, StringComparison.Ordinal))
+            {
+                Quotes.RemoveAt(i);
+                NotifyQuotesChanged();
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    public void ClearQuotes()
+    {
+        if (Quotes.Count == 0)
+        {
+            return;
+        }
+
+        Quotes.Clear();
+        NotifyQuotesChanged();
+    }
+
+    public string FormatQuotedPrompt(string prompt) =>
+        FormatQuotedPrompt(Quotes, prompt);
+
+    public static string FormatQuotedPrompt(IReadOnlyList<AwQuoteChip>? quotes, string prompt)
+    {
+        var body = prompt ?? string.Empty;
+        if (quotes is null || quotes.Count == 0)
+        {
+            return body;
+        }
+
+        var blocks = new List<string>(quotes.Count);
+        for (var i = 0; i < quotes.Count; i++)
+        {
+            var quote = quotes[i];
+            if (quote is null)
+            {
+                continue;
+            }
+
+            var normalized = AwQuoteChip.NormalizeText(quote.Text);
+            if (normalized.Length == 0)
+            {
+                continue;
+            }
+
+            var role = string.IsNullOrWhiteSpace(quote.SourceRole) ? "message" : quote.SourceRole.Trim();
+            var sb = new StringBuilder(normalized.Length + 32);
+            sb.Append("> [Quoted ").Append(role).Append(']');
+            var lines = normalized.Split('\n');
+            for (var li = 0; li < lines.Length; li++)
+            {
+                sb.Append('\n');
+                var line = lines[li].TrimEnd();
+                if (line.Length == 0)
+                {
+                    sb.Append('>');
+                }
+                else
+                {
+                    sb.Append("> ").Append(line);
+                }
+            }
+
+            blocks.Add(sb.ToString());
+        }
+
+        if (blocks.Count == 0)
+        {
+            return body;
+        }
+
+        var head = string.Join("\n\n", blocks);
+        return string.IsNullOrWhiteSpace(body) ? head : head + "\n\n" + body;
+    }
+
+    internal static bool HasFormattedQuotePrefix(string? text) =>
+        !string.IsNullOrEmpty(text)
+        && text.AsSpan().TrimStart().StartsWith("> [Quoted ", StringComparison.Ordinal);
+
+    private void NotifyQuotesChanged()
+    {
+        OnPropertyChanged(nameof(HasQuotes));
+        OnPropertyChanged(nameof(HasMultipleQuotes));
+        OnPropertyChanged(nameof(QuotesHeaderText));
+        OnPropertyChanged(nameof(ComposerPlaceholder));
+        OnPropertyChanged(nameof(CanSend));
+    }
+
     public void ToggleVoiceRecording()
     {
         IsVoiceRecording = !IsVoiceRecording;
@@ -2420,6 +2564,94 @@ public sealed partial class AwComposerState : ObservableObject
             VoiceTranscriptPreview = string.Empty;
         }
     }
+}
+
+/// <summary>One quoted message excerpt staged above the composer to include as structured context on submit.</summary>
+public sealed record AwQuoteChip(
+    string Id,
+    string SourceRole,
+    string Text,
+    string? MessageId = null)
+{
+    public const int MaxExcerptChars = 600;
+    public const int MaxQuoteChars = 4000;
+
+    public bool IsUserSource =>
+        string.Equals(SourceRole, "user", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsAssistantSource =>
+        string.Equals(SourceRole, "assistant", StringComparison.OrdinalIgnoreCase);
+
+    public string PreviewText => AwAgentGuiTabState.BuildSingleLinePreview(Text, 120);
+
+    public string RoleDisplayLabel => SourceRole?.Trim().ToLowerInvariant() switch
+    {
+        "user" => AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "用户" : "User",
+        "assistant" => AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "助手" : "Assistant",
+        "selection" => AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteLabel),
+        { Length: > 0 } other => other,
+        _ => AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteLabel),
+    };
+
+    public static string NormalizeText(string? text, int maxChars = MaxQuoteChars)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return string.Empty;
+        }
+
+        var normalized = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        var rawLines = normalized.Split('\n');
+        var start = 0;
+        while (start < rawLines.Length && string.IsNullOrWhiteSpace(rawLines[start]))
+        {
+            start++;
+        }
+
+        var end = rawLines.Length - 1;
+        while (end >= start && string.IsNullOrWhiteSpace(rawLines[end]))
+        {
+            end--;
+        }
+
+        if (start > end)
+        {
+            return string.Empty;
+        }
+
+        var sb = new StringBuilder(Math.Min(normalized.Length, maxChars + 8));
+        for (var i = start; i <= end; i++)
+        {
+            if (i > start)
+            {
+                sb.Append('\n');
+            }
+
+            var trimmed = rawLines[i].TrimEnd();
+            if (trimmed.Length > 0)
+            {
+                sb.Append(trimmed);
+            }
+        }
+
+        var result = sb.ToString();
+        if (result.Length <= maxChars)
+        {
+            return result;
+        }
+
+        var cut = maxChars;
+        if (cut > 0 && char.IsHighSurrogate(result[cut - 1]))
+        {
+            cut--;
+        }
+
+        var head = result[..cut].TrimEnd();
+        return head.Length == 0 ? "…" : head + "…";
+    }
+
+    public static string TruncateExcerpt(string? text, int maxChars = MaxExcerptChars) =>
+        NormalizeText(text, maxChars);
 }
 
 public sealed record AwComposerSendPayload(
@@ -2432,7 +2664,8 @@ public sealed record AwComposerSendPayload(
     int EffortIndex,
     bool FastMode,
     bool ThinkingEnabled,
-    IReadOnlyList<CollabMentionReference>? Mentions = null);
+    IReadOnlyList<CollabMentionReference>? Mentions = null,
+    IReadOnlyList<AwQuoteChip>? Quotes = null);
 
 /// <summary>
 /// Root state model for <see cref="AwAgentGuiTabView"/>.
@@ -2592,6 +2825,41 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
 
     [ObservableProperty]
     private string _streamRevealUnit = "character";
+
+    [ObservableProperty]
+    private string? _pendingSelectionQuote;
+
+    [ObservableProperty]
+    private string? _pendingSelectionSourceRole;
+
+    [ObservableProperty]
+    private string? _pendingSelectionMessageId;
+
+    public bool HasPendingSelectionQuote => !string.IsNullOrWhiteSpace(PendingSelectionQuote);
+
+    partial void OnPendingSelectionQuoteChanged(string? value) =>
+        OnPropertyChanged(nameof(HasPendingSelectionQuote));
+
+    public void SetPendingSelectionQuote(string? text, string? sourceRole = null, string? messageId = null)
+    {
+        var normalized = AwQuoteChip.NormalizeText(text);
+        if (normalized.Length == 0)
+        {
+            ClearPendingSelectionQuote();
+            return;
+        }
+
+        PendingSelectionSourceRole = string.IsNullOrWhiteSpace(sourceRole) ? "selection" : sourceRole.Trim();
+        PendingSelectionMessageId = messageId;
+        PendingSelectionQuote = normalized;
+    }
+
+    public void ClearPendingSelectionQuote()
+    {
+        PendingSelectionQuote = null;
+        PendingSelectionSourceRole = null;
+        PendingSelectionMessageId = null;
+    }
 
     public ObservableCollection<AwTimelineMessageItem> Messages { get; } = [];
 

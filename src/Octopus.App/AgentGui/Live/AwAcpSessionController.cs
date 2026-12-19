@@ -9,6 +9,7 @@ using Octopus.Agents;
 using Octopus.Agents.Mcp;
 using Octopus.Agents.Sessions;
 using Octopus.App.Activity;
+using Octopus.App.Bots;
 using Octopus.App.Collab;
 using Octopus.App.Common.Icons;
 using Octopus.App.Localization;
@@ -70,7 +71,9 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         MarkdownServices? markdownServices = null,
         TimeProvider? timeProvider = null,
         string? itemId = null,
-        IItemActivityService? activityService = null)
+        IItemActivityService? activityService = null,
+        BotScheduleMcpServer? botScheduleMcp = null,
+        Func<IReadOnlyList<AcpMcpServerConfig>>? extraMcpServersProvider = null)
         : this(
             state,
             new SingleTransportFactory(transport ?? throw new ArgumentNullException(nameof(transport))),
@@ -82,7 +85,9 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
             markdownServices,
             timeProvider,
             itemId,
-            activityService)
+            activityService,
+            botScheduleMcp,
+            extraMcpServersProvider)
     {
     }
 
@@ -97,7 +102,9 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         MarkdownServices? markdownServices = null,
         TimeProvider? timeProvider = null,
         string? itemId = null,
-        IItemActivityService? activityService = null)
+        IItemActivityService? activityService = null,
+        BotScheduleMcpServer? botScheduleMcp = null,
+        Func<IReadOnlyList<AcpMcpServerConfig>>? extraMcpServersProvider = null)
     {
         State = state ?? throw new ArgumentNullException(nameof(state));
         _transportFactory = transportFactory ?? throw new ArgumentNullException(nameof(transportFactory));
@@ -107,6 +114,8 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         _collabBridge = collabBridge;
         _dispatcher = dispatcher;
         _activityService = activityService;
+        BotScheduleMcp = botScheduleMcp;
+        ExtraMcpServersProvider = extraMcpServersProvider;
         ItemId = string.IsNullOrWhiteSpace(itemId) ? "aw-agent-" + Guid.NewGuid().ToString("N")[..8] : itemId;
         Bridge = new AwAgentTurnBridge(State, dispatcher, markdownServices, timeProvider);
         Bridge.SetAgentDefinition(_catalog?.Find(State.AgentId));
@@ -185,6 +194,12 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
 
     /// <summary>Optional custom MCP server resolver invoked when starting an ACP session.</summary>
     public Func<string, string, IReadOnlyList<AcpMcpServerConfig>>? McpServerResolver { get; set; }
+
+    /// <summary>Optional provider of extra session-scoped MCP servers (e.g. bot schedule/team/collab servers).</summary>
+    public Func<IReadOnlyList<AcpMcpServerConfig>>? ExtraMcpServersProvider { get; set; }
+
+    /// <summary>Optional <see cref="BotScheduleMcpServer"/> injected automatically for open Bot chats.</summary>
+    public BotScheduleMcpServer? BotScheduleMcp { get; set; }
 
     /// <summary>
     /// Staged handoff context (<c>&lt;session_handoff&gt;</c>) injected automatically on the next prompt
@@ -664,8 +679,19 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
             SelectCustomAgent(payload.CustomAgentId);
         }
 
+        var promptText = payload.Text ?? string.Empty;
+        if (payload.Quotes is { Count: > 0 } quotes && !AwComposerState.HasFormattedQuotePrefix(promptText))
+        {
+            promptText = AwComposerState.FormatQuotedPrompt(quotes, promptText);
+        }
+
+        if (State.Composer.HasQuotes)
+        {
+            RunOnUi(() => State.Composer.ClearQuotes());
+        }
+
         var effectiveMentions = mentions is { Count: > 0 } ? mentions : payload.Mentions;
-        return SendPromptAsync(payload.Text, payload.Attachments, effectiveMentions, cancellationToken);
+        return SendPromptAsync(promptText, payload.Attachments, effectiveMentions, cancellationToken);
     }
 
     /// <summary>
@@ -2170,6 +2196,34 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         if (McpServerResolver is not null)
         {
             AddRange(McpServerResolver(State.AgentId, State.WorkingDirectory));
+        }
+
+        if (ExtraMcpServersProvider is { } extraProvider)
+        {
+            try
+            {
+                AddRange(extraProvider());
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or ObjectDisposedException)
+            {
+                State.AppendDiagnosticLine($"Extra MCP server provider skipped: {ex.Message}");
+            }
+        }
+
+        if (BotScheduleMcp is { } botScheduleMcp)
+        {
+            try
+            {
+                botScheduleMcp.Start();
+                if (botScheduleMcp.BuildAcpServerConfig(ItemId) is { } botConfig)
+                {
+                    AddRange([botConfig]);
+                }
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or IOException or ObjectDisposedException)
+            {
+                State.AppendDiagnosticLine($"Bot schedule MCP server skipped: {ex.Message}");
+            }
         }
 
         return merged;

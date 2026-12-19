@@ -121,6 +121,7 @@
             <AwAgentTimelineView State="@State.Session"
                                  MarkdownServices="@MarkdownServices"
                                  OnLinkClicked="@OnLinkClicked"
+                                 OnQuoteMessage="HandleQuoteMessage"
                                  OnCopyMessageText="@OnCopyMessageText" />
         }
     </div>
@@ -211,6 +212,18 @@
     {
         State.Session.Composer.InputText = prompt;
         OnQuickPromptSelected?.Invoke(prompt);
+        Invalidate();
+    }
+
+    private void HandleQuoteMessage(AwQuoteChip quote)
+    {
+        if (quote is null || string.IsNullOrWhiteSpace(quote.Text))
+        {
+            return;
+        }
+
+        State.Session.Composer.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
+        State.Session.ClearPendingSelectionQuote();
         Invalidate();
     }
 }

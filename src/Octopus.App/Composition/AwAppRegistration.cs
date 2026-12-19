@@ -20,6 +20,7 @@ using Octopus.App.Shell;
 using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
 using Octopus.App.Bots;
+using Octopus.App.Bots.Channels;
 using Octopus.App.Bots.Groups;
 using Octopus.App.Common.Abstractions;
 using Octopus.App.Services;
@@ -151,6 +152,11 @@ internal static class AwAppRegistration
             sp.GetRequiredService<AwPlatformServices>(),
             sp.GetRequiredService<AwDeferredPluginWorkbenchModule>(),
             sp.GetService<AwDeferredTextEditorBufferProvider>()));
+
+        services.TryAddSingleton(static sp => new BotScheduleMcpServer(
+            sp.GetRequiredService<IBotService>(),
+            sp.GetRequiredService<BotScheduler>(),
+            channelRuntime: () => sp.GetService<BotChannelRuntime>()));
 
         services.AddSingleton(static sp => new AwBotRuntimeBridge(
             sp.GetRequiredService<IBotService>(),

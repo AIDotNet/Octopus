@@ -63,6 +63,53 @@
             </div>
         }
 
+        @if (State.HasQuotes)
+        {
+            <div class="aw-composer-quotes-tray" data-slot="composer-quotes">
+                @if (State.HasMultipleQuotes)
+                {
+                    <div class="aw-composer-quotes-header" data-slot="composer-quotes-header">
+                        <div style="display: flex; flex-direction: row; align-items: center; gap: 5px; min-width: 0;">
+                            <span style="display: inline-flex; color: var(--arc-accent-strong); flex-shrink: 0;">
+                                <Icon Document="@ArcIcons.Quote" Size="11px" />
+                            </span>
+                            <text class="aw-composer-quotes-title">@State.QuotesHeaderText</text>
+                        </div>
+                        <span class="aw-text-link"
+                              data-slot="composer-quotes-clear-all"
+                              @onclick="HandleClearQuotes">
+                            @AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteClearAll)
+                        </span>
+                    </div>
+                }
+                <div class="aw-composer-quotes-list" data-slot="composer-quotes-list">
+                    @foreach (var quote in State.Quotes)
+                    {
+                        var capturedQuote = quote;
+                        <div @key="@capturedQuote.Id"
+                             class="aw-composer-quote-card"
+                             data-slot="composer-quote-chip"
+                             data-quote-id="@capturedQuote.Id"
+                             data-source-role="@capturedQuote.SourceRole"
+                             title="@capturedQuote.Text">
+                            <span class="@(capturedQuote.IsUserSource ? "aw-composer-quote-accent user" : "aw-composer-quote-accent")"></span>
+                            <span class="aw-composer-quote-role-badge" data-slot="composer-quote-role">
+                                <Icon Document="@(capturedQuote.IsUserSource ? ArcIcons.User : ArcIcons.Sparkles)" Size="10.5px" />
+                                <text>@capturedQuote.RoleDisplayLabel</text>
+                            </span>
+                            <text class="aw-composer-quote-preview" data-slot="composer-quote-preview">@capturedQuote.PreviewText</text>
+                            <span class="aw-composer-quote-remove"
+                                  data-slot="composer-quote-remove"
+                                  title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
+                                  @onclick="@(ev => { ev.StopPropagation(); HandleRemoveQuote(capturedQuote.Id); })">
+                                <Icon Document="@ArcIcons.X" Size="10.5px" />
+                            </span>
+                        </div>
+                    }
+                </div>
+            </div>
+        }
+
         @if (State.HasAttachments)
         {
             <div style="display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px;" data-slot="composer-attachments">
@@ -694,6 +741,7 @@
         _subscribedState = State;
         _subscribedState.PropertyChanged += HandleStateChanged;
         _subscribedState.Attachments.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.Quotes.CollectionChanged += HandleCollectionChanged;
         _subscribedState.ModeChoices.CollectionChanged += HandleCollectionChanged;
         _subscribedState.CustomAgentChoices.CollectionChanged += HandleCollectionChanged;
         _subscribedState.CustomConfigOptions.CollectionChanged += HandleCollectionChanged;
@@ -709,6 +757,7 @@
 
         _subscribedState.PropertyChanged -= HandleStateChanged;
         _subscribedState.Attachments.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.Quotes.CollectionChanged -= HandleCollectionChanged;
         _subscribedState.ModeChoices.CollectionChanged -= HandleCollectionChanged;
         _subscribedState.CustomAgentChoices.CollectionChanged -= HandleCollectionChanged;
         _subscribedState.CustomConfigOptions.CollectionChanged -= HandleCollectionChanged;
@@ -1241,10 +1290,14 @@
 
     private AwComposerSendPayload BuildSendPayload()
     {
-        var text = State.InputText ?? string.Empty;
-        var activeMentions = CollectActiveMentions(text);
+        var rawText = State.InputText ?? string.Empty;
+        var quotes = State.Quotes.Count > 0 ? State.Quotes.ToList() : null;
+        var composedText = quotes is { Count: > 0 }
+            ? AwComposerState.FormatQuotedPrompt(quotes, rawText)
+            : rawText;
+        var activeMentions = CollectActiveMentions(rawText);
         return new AwComposerSendPayload(
-            Text: text,
+            Text: composedText,
             Attachments: State.Attachments.ToList(),
             ModeId: State.SelectedModeId,
             CustomAgentId: State.SelectedCustomAgentId,
@@ -1253,7 +1306,8 @@
             EffortIndex: State.SelectedEffortIndex,
             FastMode: State.FastMode,
             ThinkingEnabled: State.ThinkingEnabled,
-            Mentions: activeMentions.Count > 0 ? activeMentions : null);
+            Mentions: activeMentions.Count > 0 ? activeMentions : null,
+            Quotes: quotes);
     }
 
     private void ClearDraftAfterSubmit()
@@ -1261,12 +1315,28 @@
         State.InputText = string.Empty;
         State.DismissPromptSuggestion();
         State.Attachments.Clear();
+        State.ClearQuotes();
         _pickedMentions.Clear();
         State.HasSessionMention = false;
         _isNavigatingHistory = false;
         _localHistoryIndex = -1;
         _localHistoryDraft = string.Empty;
         State.MentionPicker.Close();
+    }
+
+    private void HandleRemoveQuote(string id)
+    {
+        if (State.RemoveQuote(id))
+        {
+            Invalidate();
+        }
+    }
+
+    private void HandleClearQuotes(PointerEvent e)
+    {
+        e.StopPropagation();
+        State.ClearQuotes();
+        Invalidate();
     }
 
     private void TrackPickedMention(AwMentionRow row)

@@ -1474,6 +1474,90 @@
     border-radius: 999px;
 }
 
+/* Floating cross-message selection quote bar */
+.aw-selection-quote-bar {
+    position: absolute;
+    left: 0;
+    right: 0;
+    bottom: 44px;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    pointer-events: none;
+    z-index: 12;
+}
+
+.aw-selection-quote-pill {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    max-width: 540px;
+    padding: 4px 6px 4px 9px;
+    border-radius: 999px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-strong);
+    box-shadow: 0 4px 14px rgba(0, 0, 0, 0.14);
+    pointer-events: auto;
+}
+
+.aw-selection-quote-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--arc-accent-strong);
+    flex-shrink: 0;
+}
+
+.aw-selection-quote-preview {
+    font-size: 11.5px;
+    color: var(--arc-text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 280px;
+}
+
+.aw-selection-quote-action {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 8px;
+    border-radius: 999px;
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+    font-size: 11px;
+    font-weight: 600;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aw-selection-quote-action:hover {
+    background-color: var(--arc-accent);
+    color: var(--arc-accent-foreground, #ffffff);
+}
+
+.aw-selection-quote-dismiss {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 999px;
+    color: var(--arc-text-muted);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aw-selection-quote-dismiss:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
 /* ==================== Docked Bottom Trays + Composer (01, 02, 03a PNGs) ==================== */
 .aw-agent-dock {
     display: flex;
@@ -1904,6 +1988,110 @@
 .aw-composer-edit-banner-cancel:hover {
     background-color: var(--arc-surface);
     color: var(--arc-foreground);
+}
+
+/* Staged cross-message quote chips above the composer (matching Avalonia composerQuoteCard) */
+.aw-composer-quotes-tray {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    width: 100%;
+}
+
+.aw-composer-quotes-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 6px;
+    padding: 0 2px;
+}
+
+.aw-composer-quotes-title {
+    font-size: 11px;
+    font-weight: 500;
+    color: var(--arc-text-secondary);
+}
+
+.aw-composer-quotes-list {
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+    max-height: 132px;
+    overflow-y: auto;
+}
+
+.aw-composer-quote-card {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 5px 4px 7px;
+    border-radius: 7px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    transition: border-color 140ms ease, background-color 140ms ease;
+}
+
+.aw-composer-quote-card:hover {
+    border-color: var(--arc-border);
+}
+
+.aw-composer-quote-accent {
+    width: 2.5px;
+    height: 16px;
+    border-radius: 2px;
+    background-color: var(--arc-accent);
+    flex-shrink: 0;
+}
+
+.aw-composer-quote-accent.user {
+    background-color: var(--arc-text-muted);
+}
+
+.aw-composer-quote-role-badge {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 3px;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-subtle);
+    font-size: 10.5px;
+    font-weight: 500;
+    color: var(--arc-text-secondary);
+    flex-shrink: 0;
+}
+
+.aw-composer-quote-preview {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--arc-type-xs, 11.5px);
+    color: var(--arc-text-secondary);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-composer-quote-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 19px;
+    height: 19px;
+    border-radius: 4px;
+    color: var(--arc-text-muted);
+    opacity: 0.72;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, color 120ms ease, opacity 120ms ease;
+}
+
+.aw-composer-quote-remove:hover {
+    background-color: var(--arc-surface);
+    color: var(--arc-foreground);
+    opacity: 1;
 }
 
 .aw-composer-queue-btn {

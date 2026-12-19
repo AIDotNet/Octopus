@@ -7,7 +7,10 @@
 @using StreamMark.AwAUI.Extensions
 @using StreamMark.AwAUI.Rendering
 
-<div class="aw-agent-timeline" data-slot="agent-timeline-view" data-count="@State.Messages.Count">
+<div class="aw-agent-timeline"
+     data-slot="agent-timeline-view"
+     data-count="@State.Messages.Count"
+     @onpointerup="HandleTimelinePointerUp">
     <div class="aw-timeline-scroll" data-slot="agent-timeline-repeater-host">
         @if (State.IsHostVisible)
         {
@@ -22,6 +25,32 @@
                            Style="@("flex: 1; width: 100%; height: 100%; padding: 12px 18px 24px 18px;")" />
         }
     </div>
+
+    @if (!string.IsNullOrWhiteSpace(EffectivePendingSelectionQuote))
+    {
+        <div class="aw-selection-quote-bar" data-slot="agent-timeline-selection-quote-bar">
+            <div class="aw-selection-quote-pill">
+                <span class="aw-selection-quote-icon">
+                    <Icon Document="@ArcIcons.Quote" Size="12px" />
+                </span>
+                <text class="aw-selection-quote-preview" data-slot="agent-timeline-selection-quote-preview">
+                    @AwAgentGuiTabState.BuildSingleLinePreview(EffectivePendingSelectionQuote, 72)
+                </text>
+                <span class="aw-selection-quote-action"
+                      data-slot="agent-timeline-quote-selection-btn"
+                      @onclick="HandleQuotePendingSelection">
+                    <Icon Document="@ArcIcons.Reply" Size="11.5px" />
+                    <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteReply)</text>
+                </span>
+                <span class="aw-selection-quote-dismiss"
+                      data-slot="agent-timeline-quote-selection-dismiss"
+                      title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
+                      @onclick="HandleDismissPendingSelection">
+                    <Icon Document="@ArcIcons.X" Size="11px" />
+                </span>
+            </div>
+        </div>
+    }
 
     @if (ShowJumpToBottom || _isScrolledUp)
     {
@@ -54,6 +83,10 @@
     public Action<AwTimelineMessageItem>? OnRetryTurn { get; set; }
 
     public Action<AwTimelineMessageItem>? OnForkTurn { get; set; }
+
+    public Action<AwQuoteChip>? OnQuoteMessage { get; set; }
+
+    public string? PendingSelectionQuote { get; set; }
 
     public Action<AwToolCallStep>? OnOpenDiff { get; set; }
 
@@ -264,11 +297,17 @@
         }
     }
 
+    private string? EffectivePendingSelectionQuote =>
+        !string.IsNullOrWhiteSpace(PendingSelectionQuote)
+            ? PendingSelectionQuote
+            : State.PendingSelectionQuote;
+
     protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
         other is AwAgentTimelineView next
         && ReferenceEquals(State, next.State)
         && ReferenceEquals(MarkdownServices, next.MarkdownServices)
         && ShowJumpToBottom == next.ShowJumpToBottom
+        && string.Equals(PendingSelectionQuote, next.PendingSelectionQuote, StringComparison.Ordinal)
         && ReferenceEquals(PathExistsCheck, next.PathExistsCheck);
 
     protected override void AdoptProps(global::AwAUI.UI.Component other)
@@ -283,6 +322,8 @@
         OnReusePrompt = next.OnReusePrompt;
         OnRetryTurn = next.OnRetryTurn;
         OnForkTurn = next.OnForkTurn;
+        OnQuoteMessage = next.OnQuoteMessage;
+        PendingSelectionQuote = next.PendingSelectionQuote;
         OnOpenDiff = next.OnOpenDiff;
         OnOpenScriptPreview = next.OnOpenScriptPreview;
         OnPreviewImage = next.OnPreviewImage;
@@ -373,6 +414,20 @@
 
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (!State.IsHostVisible)
+        {
+            if (e.PropertyName is nameof(AwAgentGuiTabState.IsLoadingHistory)
+                or nameof(AwAgentGuiTabState.StreamRevealEffect)
+                or nameof(AwAgentGuiTabState.StreamRevealUnit)
+                or nameof(AwAgentGuiTabState.WorkingDirectory)
+                or nameof(AwAgentGuiTabState.LocalPathActionsEnabled))
+            {
+                _dirtyWhileHidden = true;
+            }
+
+            return;
+        }
+
         if (e.PropertyName is nameof(AwAgentGuiTabState.IsLoadingHistory))
         {
             if (!State.IsLoadingHistory && State.Messages.Count > 0 && (!_hasScrolledInitialHistory || _pinnedToBottom))
@@ -386,7 +441,9 @@
         if (e.PropertyName is nameof(AwAgentGuiTabState.StreamRevealEffect)
             or nameof(AwAgentGuiTabState.StreamRevealUnit)
             or nameof(AwAgentGuiTabState.WorkingDirectory)
-            or nameof(AwAgentGuiTabState.LocalPathActionsEnabled))
+            or nameof(AwAgentGuiTabState.LocalPathActionsEnabled)
+            or nameof(AwAgentGuiTabState.PendingSelectionQuote)
+            or nameof(AwAgentGuiTabState.HasPendingSelectionQuote))
         {
             Invalidate();
         }
@@ -452,10 +509,23 @@
             _hasSavedScrollOffset = false;
             Root?.RequestAfterLayout(() =>
             {
-                if (IsMounted && State.IsHostVisible && !_pinnedToBottom)
+                if (!IsMounted || !State.IsHostVisible || _pinnedToBottom)
+                {
+                    return;
+                }
+
+                _inProgrammaticJump = true;
+                try
                 {
                     _scrollController.JumpTo(0.0, restoreY);
                 }
+                finally
+                {
+                    _inProgrammaticJump = false;
+                }
+
+                _lastObservedOffsetY = _scrollController.OffsetY;
+                _lastObservedMaxY = _scrollController.MaxOffset.Y;
             });
         }
     }
@@ -602,6 +672,77 @@
         JumpToBottomInstant();
     }
 
+    private void HandleTimelinePointerUp(global::AwAUI.UI.PointerEvent e)
+    {
+        var sel = Root?.Selection;
+        if (sel is { HasSelection: true } && !string.IsNullOrWhiteSpace(sel.SelectedText))
+        {
+            State.SetPendingSelectionQuote(sel.SelectedText, "selection");
+        }
+    }
+
+    private void HandleRowQuoteMessage(AwQuoteChip quote)
+    {
+        if (quote is null || string.IsNullOrWhiteSpace(quote.Text))
+        {
+            return;
+        }
+
+        State.ClearPendingSelectionQuote();
+        if (OnQuoteMessage is not null)
+        {
+            OnQuoteMessage.Invoke(quote);
+        }
+        else
+        {
+            State.Composer.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
+        }
+    }
+
+    private void HandleQuotePendingSelection(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        var raw = EffectivePendingSelectionQuote;
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return;
+        }
+
+        var role = !string.IsNullOrWhiteSpace(State.PendingSelectionSourceRole)
+            ? State.PendingSelectionSourceRole
+            : "selection";
+        var messageId = State.PendingSelectionMessageId;
+        var chip = new AwQuoteChip(
+            Id: "quote-" + Guid.NewGuid().ToString("N")[..8],
+            SourceRole: role,
+            Text: AwQuoteChip.NormalizeText(raw),
+            MessageId: messageId);
+
+        PendingSelectionQuote = null;
+        State.ClearPendingSelectionQuote();
+        Root?.Selection.Clear();
+
+        if (OnQuoteMessage is not null)
+        {
+            OnQuoteMessage.Invoke(chip);
+        }
+        else
+        {
+            State.Composer.AddQuote(chip.SourceRole, chip.Text, chip.MessageId);
+        }
+
+        Invalidate();
+    }
+
+    private void HandleDismissPendingSelection(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        PendingSelectionQuote = null;
+        State.ClearPendingSelectionQuote();
+        Root?.Selection.Clear();
+        Invalidate();
+    }
+
     private static object ResolveItemKey(object? item) =>
         item is AwTimelineMessageItem msg ? msg.Id : (item ?? string.Empty);
 
@@ -644,6 +785,7 @@
             OnReusePrompt = OnReusePrompt,
             OnRetryTurn = OnRetryTurn,
             OnForkTurn = OnForkTurn,
+            OnQuoteMessage = HandleRowQuoteMessage,
             OnOpenDiff = OnOpenDiff,
             OnOpenScriptPreview = OnOpenScriptPreview,
             OnPreviewImage = OnPreviewImage,

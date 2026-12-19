@@ -1,3 +1,4 @@
+using System.Globalization;
 using AwA.Arc;
 using AwA.Arc.Dock;
 using AwA.Arc.Terminal;
@@ -6,6 +7,7 @@ using AwAUI.Graphics;
 using AwAUI.Imaging;
 using AwAUI.Platform;
 using AwAUI.UI;
+using Octopus.App.Activity;
 using Octopus.App.Appearance;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
@@ -14,6 +16,7 @@ using Octopus.App.Runtime;
 using Octopus.App.Services;
 using Octopus.App.Shell;
 using Octopus.App.Windows;
+using Octopus.Core.Plugins;
 using Octopus.Core.Settings;
 using Octopus.Platform;
 using Octopus.Runtime.Services;
@@ -41,10 +44,20 @@ public sealed class OctopusAwApplication : Application
     private IDisposable? _windowPlacementTracker;
     private IDisposable? _protocolServer;
     private ISettingsStore? _subscribedSettings;
+    private AwThemeService? _subscribedThemeService;
+    private IItemActivityService? _subscribedTrayActivity;
+    private AwWorkbenchRuntime? _subscribedTrayRuntime;
+    private DesktopApplicationLifetime? _trayDesktop;
+    private string? _lastTrayStatusHeader;
+    private string? _lastTrayToolTip;
+    private string? _lastTrayLanguage;
+    private bool _trayLanguageSubscribed;
     private Window? _trackedMainWindow;
     private Bitmap? _trayIconBitmap;
     private bool _explicitQuitRequested;
     private bool _hideMainWindowAfterAttach;
+    private bool _isMainWindowActive = true;
+    private bool _applyingWindowGlass;
     private bool? _lastSyncedLaunchAtLogin;
 
     public OctopusAwApplication()
@@ -116,6 +129,9 @@ public sealed class OctopusAwApplication : Application
     /// <summary>True when the desktop system tray icon has been attached and shown.</summary>
     public bool IsTrayAttached { get; private set; }
 
+    /// <summary>Optional <see cref="IWindowGlass"/> override used by tests.</summary>
+    internal IWindowGlass? WindowGlassOverride { get; set; }
+
     private ISettingsStore EffectiveSettings => Runtime?.Settings ?? _settings;
 
     private bool IsHeadlessPlatform =>
@@ -123,6 +139,9 @@ public sealed class OctopusAwApplication : Application
 
     public override void Initialize()
     {
+        // Claim the application theme before window creation so AwAUI 0.3's default Fluent theme is not injected.
+        AppTheme.Use("Arc");
+
         // Register only essential startup stylesheets (primitives, dock, terminal, theme tokens).
         // Editor and QR code controls self-register lazily when mounted; Charts/Tables/Extras are unused.
         ArcControls.RegisterPrimitives();
@@ -173,6 +192,8 @@ public sealed class OctopusAwApplication : Application
                 var effectiveSettings = EffectiveSettings;
                 _subscribedSettings = effectiveSettings;
                 effectiveSettings.Changed += OnSettingsChanged;
+                _subscribedThemeService = themeService;
+                themeService.ThemeApplied += OnThemeApplied;
 
                 desktop.ShutdownMode = _shutdownMode;
                 var startInTray = !IsHeadlessPlatform && ShouldStartInTray(desktop.Args, effectiveSettings.Current);
@@ -193,7 +214,7 @@ public sealed class OctopusAwApplication : Application
 
                     if (startInTray)
                     {
-                        // PlatformBackend attaches during ConfigureHost when booted via UsePlatformDetect();
+                        // PlatformBackend attaches during ConfigureHost when booted via AwAppBuilder;
                         // hide the main window once the tray attaches there.
                         desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                         _hideMainWindowAfterAttach = true;
@@ -224,6 +245,7 @@ public sealed class OctopusAwApplication : Application
 
         PlatformServices?.Attach(platform, root);
         ThemeService?.AttachAppearancePreference(PlatformServices?.AppearancePreference);
+        ApplyWindowGlass();
 
         if (Lifetime is DesktopApplicationLifetime desktop && !IsHeadlessPlatform)
         {
@@ -248,8 +270,8 @@ public sealed class OctopusAwApplication : Application
     }
 
     /// <summary>
-    /// Attaches the desktop system tray icon (Show / Hide / Check for Updates / Quit) and wires foreground restoration
-    /// through <see cref="ChromeController"/> (<see cref="WindowsMinimizeRestoreGuard"/>).
+    /// Attaches the desktop system tray icon (dynamic activity status header / Show / Hide / Check for Updates / Quit)
+    /// and wires foreground restoration through <see cref="ChromeController"/> (<see cref="WindowsMinimizeRestoreGuard"/>).
     /// </summary>
     public bool AttachTray(DesktopApplicationLifetime desktop)
     {
@@ -260,31 +282,183 @@ public sealed class OctopusAwApplication : Application
         }
 
         _trayIconBitmap ??= LoadTrayIconBitmap();
+        _trayDesktop = desktop;
 
-        var menu = new NativeMenu();
-        menu.Items.Add(new NativeMenuItem(
-            AppLangResources.Get(AppLangResourceKind.TrayShow),
-            RestoreMainWindowForeground));
-        menu.Items.Add(new NativeMenuItem(
-            AppLangResources.Get(AppLangResourceKind.AccountDevicesHide),
-            HideMainWindowToTray));
-        menu.Items.Add(NativeMenuItem.Separator());
-        menu.Items.Add(new NativeMenuItem(
-            AppLangResources.Get(AppLangResourceKind.SettingsUpdateCheck),
-            CheckForUpdatesFromTray));
-        menu.Items.Add(NativeMenuItem.Separator());
-        menu.Items.Add(new NativeMenuItem(
-            AppLangResources.Get(AppLangResourceKind.TrayQuit),
-            () => RequestExplicitQuit(desktop)));
+        var (workingCount, waitingCount) = GetTrayActivityCounts();
+        var (statusHeader, toolTip) = FormatTrayStatus(workingCount, waitingCount);
+        var menu = BuildTrayMenu(desktop, statusHeader);
+        _lastTrayStatusHeader = statusHeader;
+        _lastTrayToolTip = toolTip;
+        _lastTrayLanguage = AppLangResources.CurrentLanguage;
 
         tray.Clicked += RestoreMainWindowForeground;
         tray.DoubleClicked += RestoreMainWindowForeground;
         IsTrayAttached = tray.Show(
-            toolTip: "Octopus",
+            toolTip: toolTip,
             menu: menu,
             icon: _trayIconBitmap,
             isTemplateIcon: OperatingSystem.IsMacOS());
+
+        if (IsTrayAttached)
+        {
+            SubscribeTrayStatusSources();
+        }
+
         return IsTrayAttached;
+    }
+
+    /// <summary>Refreshes the system tray status header and tooltip to reflect active working/waiting counts.</summary>
+    public void RefreshTrayStatus()
+    {
+        if (!IsTrayAttached
+            || _trayDesktop is not { } desktop
+            || PlatformServices?.Tray is not { IsSupported: true } tray)
+        {
+            return;
+        }
+
+        var (workingCount, waitingCount) = GetTrayActivityCounts();
+        var (statusHeader, toolTip) = FormatTrayStatus(workingCount, waitingCount);
+        var currentLanguage = AppLangResources.CurrentLanguage;
+        var languageChanged = !string.Equals(_lastTrayLanguage, currentLanguage, StringComparison.OrdinalIgnoreCase);
+
+        if (!languageChanged
+            && string.Equals(_lastTrayStatusHeader, statusHeader, StringComparison.Ordinal)
+            && string.Equals(_lastTrayToolTip, toolTip, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _lastTrayStatusHeader = statusHeader;
+        _lastTrayToolTip = toolTip;
+        _lastTrayLanguage = currentLanguage;
+
+        var menu = BuildTrayMenu(desktop, statusHeader);
+        _ = tray.Show(
+            toolTip: toolTip,
+            menu: menu,
+            icon: _trayIconBitmap,
+            isTemplateIcon: OperatingSystem.IsMacOS());
+    }
+
+    /// <summary>
+    /// Synchronizes AwAUI <see cref="Window.Backdrop"/>, platform <see cref="IWindowGlass"/>, and
+    /// <see cref="AwThemeService.WindowGlassRuntime"/> for the active theme and OS accessibility preferences.
+    /// </summary>
+    public void ApplyWindowGlass()
+    {
+        if (_applyingWindowGlass || ThemeService is not { } themeService)
+        {
+            return;
+        }
+
+        _applyingWindowGlass = true;
+        try
+        {
+            var windowGlass = ResolveWindowGlass();
+            var accessibility = windowGlass?.GetAccessibilityState() ?? PlatformAccessibilityState.Default;
+            var glass = themeService.ActiveComposedTheme?.Effects?.Glass;
+            var (desiredBackdrop, desiredMaterial) = MapWindowGlass(glass, accessibility);
+
+            var nativeBackdropActive = false;
+            if (_trackedMainWindow is { IsClosed: false } window)
+            {
+                if (window.Backdrop != desiredBackdrop)
+                {
+                    window.Backdrop = desiredBackdrop;
+                }
+
+                if (windowGlass is not null
+                    && window.TryGetPlatformHandle() is { Handle: var handle }
+                    && handle != IntPtr.Zero)
+                {
+                    windowGlass.Apply(handle, desiredMaterial, themeService.IsDark);
+                }
+
+                nativeBackdropActive = desiredBackdrop != WindowBackdrop.None && !IsHeadlessPlatform;
+            }
+
+            themeService.UpdateWindowGlassRuntime(new AwWindowGlassRuntime(
+                NativeBackdropActive: nativeBackdropActive,
+                WindowActive: _isMainWindowActive,
+                ReduceTransparency: accessibility.ReduceTransparency,
+                ReduceMotion: accessibility.ReduceMotion));
+        }
+        finally
+        {
+            _applyingWindowGlass = false;
+        }
+    }
+
+    internal static (WindowBackdrop Backdrop, WindowGlassMaterial Material) MapWindowGlass(
+        GlassEffect? glass,
+        PlatformAccessibilityState accessibility)
+    {
+        if (glass is null
+            || accessibility.ReduceTransparency
+            || glass.Backdrop is GlassBackdropKind.None or GlassBackdropKind.Simulated)
+        {
+            return (WindowBackdrop.None, WindowGlassMaterial.None);
+        }
+
+        var backdrop = glass.Backdrop switch
+        {
+            GlassBackdropKind.Vibrancy => WindowBackdrop.Vibrancy,
+            GlassBackdropKind.Acrylic => WindowBackdrop.Acrylic,
+            GlassBackdropKind.Mica => WindowBackdrop.Mica,
+            _ => WindowBackdrop.None,
+        };
+
+        var material = glass.Material switch
+        {
+            GlassMaterialKind.Sidebar => WindowGlassMaterial.Sidebar,
+            GlassMaterialKind.UnderWindow => WindowGlassMaterial.UnderWindow,
+            GlassMaterialKind.Hud => WindowGlassMaterial.Hud,
+            GlassMaterialKind.Liquid => WindowGlassMaterial.Liquid,
+            _ => WindowGlassMaterial.UnderWindow,
+        };
+
+        return backdrop == WindowBackdrop.None
+            ? (WindowBackdrop.None, WindowGlassMaterial.None)
+            : (backdrop, material);
+    }
+
+    internal static (string StatusHeader, string ToolTip) FormatTrayStatus(int workingCount, int waitingCount)
+    {
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+
+        if (waitingCount > 0 && workingCount > 0)
+        {
+            var waitingText = string.Format(
+                CultureInfo.CurrentCulture,
+                AppLangResources.Get(AppLangResourceKind.TrayWaiting),
+                waitingCount);
+            var workingSuffix = isZh
+                ? string.Create(CultureInfo.CurrentCulture, $"{workingCount} 运行中")
+                : string.Create(CultureInfo.CurrentCulture, $"{workingCount} running");
+            var combined = $"{waitingText} · {workingSuffix}";
+            return (combined, combined);
+        }
+
+        if (waitingCount > 0)
+        {
+            var waitingText = string.Format(
+                CultureInfo.CurrentCulture,
+                AppLangResources.Get(AppLangResourceKind.TrayWaiting),
+                waitingCount);
+            return (waitingText, waitingText);
+        }
+
+        if (workingCount > 0)
+        {
+            var workingText = isZh
+                ? string.Create(CultureInfo.CurrentCulture, $"Octopus · {workingCount} 个 Agent 运行中")
+                : string.Create(CultureInfo.CurrentCulture, $"Octopus · {workingCount} active");
+            return (workingText, workingText);
+        }
+
+        var idleHeader = isZh ? "Octopus · 就绪" : "Octopus · Ready";
+        return (idleHeader, "Octopus");
     }
 
     public override void OnExit(int exitCode)
@@ -292,12 +466,16 @@ public sealed class OctopusAwApplication : Application
         _subscribedSettings?.Changed -= OnSettingsChanged;
         _subscribedSettings = null;
 
+        _subscribedThemeService?.ThemeApplied -= OnThemeApplied;
+        _subscribedThemeService = null;
+
         _protocolServer?.Dispose();
         _protocolServer = null;
 
         if (_trackedMainWindow is not null)
         {
             _trackedMainWindow.Activated -= OnMainWindowActivated;
+            _trackedMainWindow.Deactivated -= OnMainWindowDeactivated;
             _trackedMainWindow.ClosingRequested -= OnMainWindowClosingRequested;
             _trackedMainWindow = null;
         }
@@ -448,9 +626,12 @@ public sealed class OctopusAwApplication : Application
         _windowPlacementTracker?.Dispose();
         _windowPlacementTracker = AwWindowPlacementTracker.Track(mainWindow, EffectiveSettings);
         _trackedMainWindow = mainWindow;
+        _isMainWindowActive = true;
         mainWindow.Activated += OnMainWindowActivated;
+        mainWindow.Deactivated += OnMainWindowDeactivated;
         mainWindow.ClosingRequested += OnMainWindowClosingRequested;
         MemoryTrimService?.AttachWindow(mainWindow);
+        ApplyWindowGlass();
 
         desktop.MainWindow = mainWindow;
         return mainWindow;
@@ -550,6 +731,12 @@ public sealed class OctopusAwApplication : Application
 
     private void DetachTray()
     {
+        UnsubscribeTrayStatusSources();
+        _trayDesktop = null;
+        _lastTrayStatusHeader = null;
+        _lastTrayToolTip = null;
+        _lastTrayLanguage = null;
+
         if (!IsTrayAttached)
         {
             return;
@@ -565,12 +752,113 @@ public sealed class OctopusAwApplication : Application
         IsTrayAttached = false;
     }
 
+    private NativeMenu BuildTrayMenu(DesktopApplicationLifetime desktop, string statusHeader)
+    {
+        var menu = new NativeMenu();
+        menu.Items.Add(new NativeMenuItem(statusHeader) { IsEnabled = false });
+        menu.Items.Add(NativeMenuItem.Separator());
+        menu.Items.Add(new NativeMenuItem(
+            AppLangResources.Get(AppLangResourceKind.TrayShow),
+            RestoreMainWindowForeground));
+        menu.Items.Add(new NativeMenuItem(
+            AppLangResources.Get(AppLangResourceKind.AccountDevicesHide),
+            HideMainWindowToTray));
+        menu.Items.Add(NativeMenuItem.Separator());
+        menu.Items.Add(new NativeMenuItem(
+            AppLangResources.Get(AppLangResourceKind.SettingsUpdateCheck),
+            CheckForUpdatesFromTray));
+        menu.Items.Add(NativeMenuItem.Separator());
+        menu.Items.Add(new NativeMenuItem(
+            AppLangResources.Get(AppLangResourceKind.TrayQuit),
+            () => RequestExplicitQuit(desktop)));
+        return menu;
+    }
+
+    private (int WorkingCount, int WaitingCount) GetTrayActivityCounts() =>
+        Runtime?.GetActiveActivityCounts() ?? (0, 0);
+
+    private void SubscribeTrayStatusSources()
+    {
+        if (!_trayLanguageSubscribed)
+        {
+            AppLangResources.LanguageChanged += OnTrayLanguageChanged;
+            _trayLanguageSubscribed = true;
+        }
+
+        if (_subscribedTrayRuntime is null && Runtime is { } runtime)
+        {
+            _subscribedTrayRuntime = runtime;
+            runtime.StateChanged += OnTrayRuntimeStateChanged;
+        }
+
+        if (_subscribedTrayActivity is null && Runtime?.ActivityService is { } activity)
+        {
+            _subscribedTrayActivity = activity;
+            activity.Changed += OnTrayActivityChanged;
+        }
+    }
+
+    private void UnsubscribeTrayStatusSources()
+    {
+        if (_trayLanguageSubscribed)
+        {
+            AppLangResources.LanguageChanged -= OnTrayLanguageChanged;
+            _trayLanguageSubscribed = false;
+        }
+
+        _subscribedTrayRuntime?.StateChanged -= OnTrayRuntimeStateChanged;
+        _subscribedTrayRuntime = null;
+
+        _subscribedTrayActivity?.Changed -= OnTrayActivityChanged;
+        _subscribedTrayActivity = null;
+    }
+
+    private void OnTrayLanguageChanged(object? sender, string _) => ScheduleTrayStatusRefresh();
+
+    private void OnTrayRuntimeStateChanged(object? sender, EventArgs e) => ScheduleTrayStatusRefresh();
+
+    private void OnTrayActivityChanged(object? sender, string _) => ScheduleTrayStatusRefresh();
+
+    private void ScheduleTrayStatusRefresh()
+    {
+        if (!IsTrayAttached)
+        {
+            return;
+        }
+
+        if (PlatformServices?.Dispatcher is { } dispatcher)
+        {
+            dispatcher.Post(RefreshTrayStatus);
+        }
+        else
+        {
+            RefreshTrayStatus();
+        }
+    }
+
+    private IWindowGlass? ResolveWindowGlass() =>
+        WindowGlassOverride
+        ?? (_useLiveHost && AwAppHost.IsInitialized
+            ? AwAppHost.TryGetExisting<IWindowGlass>() ?? AwAppHost.TryGet<IWindowGlass>()
+            : null);
+
+    private void OnThemeApplied(object? sender, ArcThemeState e) => ApplyWindowGlass();
+
     private void OnMainWindowActivated(Window window)
     {
+        _isMainWindowActive = true;
         if (window.WindowState == WindowState.Minimized)
         {
             ChromeController?.RestoreForeground();
         }
+
+        ApplyWindowGlass();
+    }
+
+    private void OnMainWindowDeactivated(Window window)
+    {
+        _isMainWindowActive = false;
+        ApplyWindowGlass();
     }
 
     private void OnMainWindowClosingRequested(WindowClosingEventArgs e)
@@ -628,13 +916,18 @@ public sealed class OctopusAwApplication : Application
         RestoreMainWindowForeground();
         if (!_useLiveHost)
         {
+            Runtime?.OpenSettings("updates");
             return;
         }
 
-        var updater = AwAppHost.TryGetExisting<IUpdateService>();
+        var updater = AwAppHost.TryGetExisting<IUpdateService>() ?? AwAppHost.TryGet<IUpdateService>();
         if (updater is not null)
         {
             _ = CheckForUpdatesSafelyAsync(updater);
+        }
+        else
+        {
+            Runtime?.OpenSettings("updates");
         }
     }
 
