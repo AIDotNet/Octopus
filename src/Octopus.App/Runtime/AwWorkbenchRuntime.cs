@@ -189,7 +189,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         QuickJumpState = quickJumpState ?? new QuickJumpPaletteState();
         Dialogs = dialogs ?? new AwDialogCoordinator();
         ExplorerState = explorerState ?? new AwExplorerPanelState();
-        WarmDocking = warmDocking ?? new AwWarmAgentDocking();
+        WarmDocking = warmDocking ?? new AwWarmAgentDocking(maxWarmHiddenViews: 6);
         TabRegistry = new AwTabContentRegistry(CreateTabContent);
         CloseConfirmation = new AwCloseConfirmation(TabRegistry, Dialogs);
     }
@@ -2938,19 +2938,39 @@ public sealed class AwWorkbenchRuntime : IDisposable
     private DockPane OpenProjectItem(Project project, ProjectItem item)
     {
         var dock = GetOrCreateProjectDock(project);
-        if (_projects.FindItem(item.Id) is null)
+        var wasExisting = _projects.FindItem(item.Id) is not null;
+        var isCurrentProject = ReferenceEquals(_projects.Current, project);
+
+        _syncingSidebar = true;
+        try
         {
-            _projects.AddItem(project, item, activate: true);
+            if (!wasExisting)
+            {
+                _projects.AddItem(project, item, activate: true);
+            }
+            else
+            {
+                _projects.ActivateItem(item.Id);
+            }
         }
-        else
+        finally
         {
-            _projects.ActivateItem(item.Id);
+            _syncingSidebar = false;
         }
 
         var pane = dock.OpenItem(item, activate: true);
-        SyncFromProjectService();
-        RefreshQuickJumpSources();
-        NotifyStateChanged();
+        if (wasExisting && isCurrentProject)
+        {
+            SidebarState.ActiveSessionId = item.Id;
+            NotifyStateChanged();
+        }
+        else
+        {
+            SyncFromProjectService();
+            RefreshQuickJumpSources();
+            NotifyStateChanged();
+        }
+
         return pane;
     }
 
@@ -3189,7 +3209,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         };
 
         PopulateAgentCatalogEngines(state, definition, item);
-        PopulateCustomAgents(state, workingDir);
+        PopulateCustomAgentsCached(state, workingDir);
         PopulateMentionSources(state, project, item.Id);
 
         var (accountBadge, accountEnv, unsetEnv) = ResolveAgentAccountLaunch(state.AgentId, definition, item);
@@ -3390,7 +3410,14 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     RefreshExplorerCollab();
                 }
             },
-            viewFactory: CreateAgentView);
+            viewFactory: CreateAgentView,
+            onHostVisibleChanged: visible =>
+            {
+                if (visible)
+                {
+                    state.NotifyHostVisible();
+                }
+            });
     }
 
     private IAwTabContent CreateFileOrDiffTabContent(Project project, ProjectItem item)
@@ -5016,9 +5043,11 @@ public sealed class AwWorkbenchRuntime : IDisposable
         });
     }
 
-    private void PopulateCustomAgents(AwAgentGuiTabState state, string workingDirectory)
+    private readonly ConcurrentDictionary<string, (IReadOnlyList<AwChoiceItem> Choices, long TickMs)> _customAgentsCache =
+        new(StringComparer.Ordinal);
+
+    private void PopulateCustomAgentsCached(AwAgentGuiTabState state, string workingDirectory)
     {
-        state.Composer.CustomAgentChoices.Clear();
         var enabledLocations = _settings.Current.Agents.Customizations.AgentFileLocations
             .Where(static l => l.Enabled)
             .Select(static l => l.Path)
@@ -5029,15 +5058,40 @@ public sealed class AwWorkbenchRuntime : IDisposable
             enabledLocations = [.. AgentCustomizationSettings.DefaultAgentFileLocations];
         }
 
-        var discovered = _customizations.Discover(CustomizationKind.AgentFile, enabledLocations, workingDirectory);
-        foreach (var item in discovered)
+        var cacheKey = $"{workingDirectory}|{string.Join(';', enabledLocations)}";
+        var now = Environment.TickCount64;
+        IReadOnlyList<AwChoiceItem> choices;
+        if (_customAgentsCache.TryGetValue(cacheKey, out var cached) && (now - cached.TickMs) < 10_000)
         {
-            state.Composer.CustomAgentChoices.Add(new AwChoiceItem(
-                Id: item.Name,
-                Label: item.DisplayName,
-                Description: item.Description,
-                Meta: item.Scope.ToString(),
-                IsCustomAgent: true));
+            choices = cached.Choices;
+        }
+        else
+        {
+            var discovered = _customizations.Discover(CustomizationKind.AgentFile, enabledLocations, workingDirectory);
+            var list = new List<AwChoiceItem>(discovered.Count);
+            foreach (var item in discovered)
+            {
+                list.Add(new AwChoiceItem(
+                    Id: item.Name,
+                    Label: item.DisplayName,
+                    Description: item.Description,
+                    Meta: item.Scope.ToString(),
+                    IsCustomAgent: true));
+            }
+
+            choices = list;
+            if (_customAgentsCache.Count > 64)
+            {
+                _customAgentsCache.Clear();
+            }
+
+            _customAgentsCache[cacheKey] = (choices, now);
+        }
+
+        state.Composer.CustomAgentChoices.Clear();
+        foreach (var choice in choices)
+        {
+            state.Composer.CustomAgentChoices.Add(choice);
         }
     }
 
@@ -5555,8 +5609,20 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
     {
-        if (_disposed || _syncingSidebar)
+        if (_disposed || _syncingSidebar || e.Kind == ProjectChangeKind.Layout)
         {
+            return;
+        }
+
+        if (e.Kind == ProjectChangeKind.Active)
+        {
+            var nextActiveId = e.Item?.Id ?? _projects.Current?.ActiveItemId ?? string.Empty;
+            if (!string.Equals(SidebarState.ActiveSessionId, nextActiveId, StringComparison.Ordinal))
+            {
+                SidebarState.ActiveSessionId = nextActiveId;
+            }
+
+            NotifyStateChanged();
             return;
         }
 
@@ -6654,6 +6720,9 @@ public sealed class AwWorkbenchRuntime : IDisposable
         return null;
     }
 
+    private static readonly ConcurrentDictionary<string, (bool Exists, long TickMs)> AgentPathExistsCache =
+        new(StringComparer.Ordinal);
+
     private static bool CheckAgentPathExists(string? rawPath, string workingDir)
     {
         if (string.IsNullOrWhiteSpace(rawPath))
@@ -6669,7 +6738,21 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 : (!string.IsNullOrWhiteSpace(workingDir)
                     ? Path.GetFullPath(Path.Combine(workingDir, trimmed))
                     : Path.GetFullPath(trimmed));
-            return File.Exists(full) || Directory.Exists(full);
+
+            var now = Environment.TickCount64;
+            if (AgentPathExistsCache.TryGetValue(full, out var cached) && (now - cached.TickMs) < 5_000)
+            {
+                return cached.Exists;
+            }
+
+            var exists = File.Exists(full) || Directory.Exists(full);
+            if (AgentPathExistsCache.Count > 512)
+            {
+                AgentPathExistsCache.Clear();
+            }
+
+            AgentPathExistsCache[full] = (exists, now);
+            return exists;
         }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
         {

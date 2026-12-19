@@ -1939,14 +1939,47 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
 {
     public const int MaxDiagnosticsChars = 16 * 1024;
 
+    private int _messageBatchDepth;
+
     public AwAgentGuiTabState()
     {
         Messages.CollectionChanged += (_, _) =>
         {
+            if (_messageBatchDepth > 0)
+            {
+                return;
+            }
+
             OnPropertyChanged(nameof(IsEmpty));
             OnPropertyChanged(nameof(ShowLoadingPlaceholder));
         };
     }
+
+    public bool IsBatchUpdatingMessages => _messageBatchDepth > 0;
+
+    public event EventHandler? MessagesBatchCommitted;
+
+    public event EventHandler? HostBecameVisible;
+
+    public void BeginMessageBatch() => _messageBatchDepth++;
+
+    public void EndMessageBatch()
+    {
+        if (_messageBatchDepth <= 0)
+        {
+            return;
+        }
+
+        _messageBatchDepth--;
+        if (_messageBatchDepth == 0)
+        {
+            OnPropertyChanged(nameof(IsEmpty));
+            OnPropertyChanged(nameof(ShowLoadingPlaceholder));
+            MessagesBatchCommitted?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    public void NotifyHostVisible() => HostBecameVisible?.Invoke(this, EventArgs.Empty);
 
     [ObservableProperty]
     private string _agentId = "claude";

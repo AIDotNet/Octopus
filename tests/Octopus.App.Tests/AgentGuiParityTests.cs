@@ -800,16 +800,22 @@ public sealed class AgentGuiParityTests
         Assert.NotNull(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-conversation-empty"));
         Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-timeline-view"));
 
-        // Switch to paneB (same component type AwAgentGuiTabView) — must render timeline, not stay stuck on empty view.
+        // Switch to paneB (same component type AwAgentGuiTabView) — active host renders timeline while paneA stays warm-hidden.
         workspace.ActivatePane(paneB);
         session.PumpFrames(2);
-        Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-conversation-empty"));
-        Assert.NotNull(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-timeline-view"));
+        var activeHostB = FindAllByAttr(mounted.Root.RootElement, "data-slot", "octopus-dock-pane-host")
+            .Single(static el => string.Equals(el.GetAttribute("data-active"), "true", StringComparison.Ordinal));
+        Assert.Equal("pane-b", activeHostB.GetAttribute("data-pane-id"));
+        Assert.Null(FindByAttr(activeHostB, "data-slot", "agent-conversation-empty"));
+        Assert.NotNull(FindByAttr(activeHostB, "data-slot", "agent-timeline-view"));
 
         // Switch back to paneA, then asynchronously hydrate messages into stateA — must flip to timeline view.
         workspace.ActivatePane(paneA);
         session.PumpFrames(2);
-        Assert.NotNull(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-conversation-empty"));
+        var activeHostA = FindAllByAttr(mounted.Root.RootElement, "data-slot", "octopus-dock-pane-host")
+            .Single(static el => string.Equals(el.GetAttribute("data-active"), "true", StringComparison.Ordinal));
+        Assert.Equal("pane-a", activeHostA.GetAttribute("data-pane-id"));
+        Assert.NotNull(FindByAttr(activeHostA, "data-slot", "agent-conversation-empty"));
 
         stateA.Messages.Add(new AwTimelineMessageItem
         {
@@ -818,8 +824,8 @@ public sealed class AgentGuiParityTests
             Text = "Hydrated async turn",
         });
         session.PumpFrames(2);
-        Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-conversation-empty"));
-        Assert.NotNull(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-timeline-view"));
+        Assert.Null(FindByAttr(activeHostA, "data-slot", "agent-conversation-empty"));
+        Assert.NotNull(FindByAttr(activeHostA, "data-slot", "agent-timeline-view"));
     }
 
     [Fact]
@@ -1299,6 +1305,140 @@ public sealed class AgentGuiParityTests
                 CollectText(child, list);
             }
         }
+    }
+
+    [Fact]
+    public void Timeline_enters_long_variable_height_conversation_at_exact_bottom_and_jump_to_bottom_snaps_immediately()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude Code",
+            WorkingDirectory = "/tmp/scroll-test",
+        };
+
+        var longMarkdown = string.Join(
+            "\n\n",
+            Enumerable.Range(1, 8).Select(static p =>
+                $"Paragraph {p}: Detailed analysis of layout, virtualization height estimation, and instant scroll settling across variable-height markdown messages in AwAUI."));
+
+        state.BeginMessageBatch();
+        try
+        {
+            for (var i = 0; i < 36; i++)
+            {
+                state.Messages.Add(new AwTimelineMessageItem
+                {
+                    Id = $"m-{i}",
+                    Kind = i % 2 == 0 ? AwTimelineItemKind.User : AwTimelineItemKind.Assistant,
+                    AuthorName = i % 2 == 0 ? "You" : "Claude Code",
+                    Text = i % 2 == 0 ? $"User question #{i}" : string.Empty,
+                    MarkdownText = i % 2 == 0 ? string.Empty : $"### Response {i}\n\n{longMarkdown}",
+                });
+            }
+        }
+        finally
+        {
+            state.EndMessageBatch();
+        }
+
+        var timeline = new AwAgentTimelineView
+        {
+            State = state,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+        };
+
+        using var mounted = session.MountNode(timeline, new Size(880, 500));
+        session.PumpFrames(16);
+
+        Assert.True(timeline.MaxScrollOffsetY > 1000.0, $"Expected scrollable timeline, got MaxScrollOffsetY={timeline.MaxScrollOffsetY}");
+        Assert.True(
+            timeline.MaxScrollOffsetY - timeline.ScrollOffsetY <= 2.0,
+            $"Expected initial mount at exact bottom: OffsetY={timeline.ScrollOffsetY}, MaxY={timeline.MaxScrollOffsetY}");
+        Assert.True(timeline.IsPinnedToBottom);
+        Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-timeline-jump-bottom"));
+
+        // Scroll all the way up to the top -> Jump-to-Bottom pill appears and stays unpinned
+        timeline.ScrollToOffset(0.0);
+        session.PumpFrames(4);
+        Assert.True(
+            timeline.MaxScrollOffsetY - timeline.ScrollOffsetY > 120.0,
+            $"Expected scrolled-up state: OffsetY={timeline.ScrollOffsetY}, MaxY={timeline.MaxScrollOffsetY}");
+        Assert.False(timeline.IsPinnedToBottom);
+        var jumpBtn = FindByAttr(mounted.Root.RootElement, "data-slot", "agent-timeline-jump-bottom");
+        Assert.NotNull(jumpBtn);
+
+        // Clicking Jump-to-Bottom immediately snaps to exact bottom even across variable-height items
+        ClickElement(mounted, jumpBtn!);
+        session.PumpFrames(12);
+
+        Assert.True(
+            timeline.MaxScrollOffsetY - timeline.ScrollOffsetY <= 2.0,
+            $"Expected immediate snap to bottom after clicking Jump-to-Bottom: OffsetY={timeline.ScrollOffsetY}, MaxY={timeline.MaxScrollOffsetY}");
+        Assert.True(timeline.IsPinnedToBottom);
+        Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-timeline-jump-bottom"));
+    }
+
+    [Fact]
+    public void Timeline_batch_hydration_lands_at_bottom_and_caches_path_existence_checks()
+    {
+        using var session = AwTestApp.Fresh();
+        var pathChecks = 0;
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude Code",
+            WorkingDirectory = "/tmp/cache-test",
+        };
+
+        var timeline = new AwAgentTimelineView
+        {
+            State = state,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+            PathExistsCheck = _ =>
+            {
+                pathChecks++;
+                return false;
+            },
+        };
+
+        using var mounted = session.MountNode(timeline, new Size(880, 480));
+        session.PumpFrames(2);
+
+        // Simulate async transcript hydration filling an initially empty timeline via batch update
+        state.BeginMessageBatch();
+        try
+        {
+            for (var i = 0; i < 24; i++)
+            {
+                state.Messages.Add(new AwTimelineMessageItem
+                {
+                    Id = $"h-{i}",
+                    Kind = i % 2 == 0 ? AwTimelineItemKind.User : AwTimelineItemKind.Assistant,
+                    AuthorName = i % 2 == 0 ? "You" : "Claude Code",
+                    Text = i % 2 == 0 ? $"Check src/File{i}.cs please" : string.Empty,
+                    MarkdownText = i % 2 == 0 ? string.Empty : $"Checked `src/File{i}.cs`.\n\nLine 1\n\nLine 2\n\nLine 3\n\nLine 4",
+                });
+            }
+        }
+        finally
+        {
+            state.EndMessageBatch();
+        }
+
+        session.PumpFrames(16);
+        Assert.True(timeline.MaxScrollOffsetY > 400.0);
+        Assert.True(
+            timeline.MaxScrollOffsetY - timeline.ScrollOffsetY <= 2.0,
+            $"Expected batch hydration to settle at bottom: OffsetY={timeline.ScrollOffsetY}, MaxY={timeline.MaxScrollOffsetY}");
+
+        // Unrelated header/status property updates must NOT re-trigger PathExistsCheck scans on rendered rows
+        var checksAfterHydrate = pathChecks;
+        state.StatusText = "Streaming...";
+        state.IsBusy = true;
+        session.PumpFrames(3);
+        Assert.Equal(checksAfterHydrate, pathChecks);
     }
 
     private static T? FindFirstElementOfType<T>(Element root) where T : Element

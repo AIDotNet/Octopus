@@ -14,7 +14,7 @@
                        ItemTemplate="@RenderMessageRow"
                        ItemHeight="@((double?)null)"
                        EstimatedItemHeight="96"
-                       Overscan="6"
+                       Overscan="3"
                        RowGap="4"
                        ScrollController="@_scrollController"
                        Style="@("flex: 1; width: 100%; height: 100%; padding: 12px 18px 24px 18px;")" />
@@ -60,25 +60,76 @@
 
     public bool ShowJumpToBottom { get; set; }
 
+    private const int RequiredStableLayoutFrames = 3;
+
     private readonly global::AwAUI.UI.ScrollController _scrollController = new();
+    private global::AwAUI.UI.UIRoot? _subscribedRoot;
     private AwAgentGuiTabState? _subscribedState;
     private AwTimelineMessageItem? _subscribedStreamingMessage;
     private bool _hasScrolledInitialHistory;
     private bool _pinnedToBottom = true;
+    private bool _pendingBottomSnap;
+    private int _settleStableFrames;
     private bool _isScrolledUp;
-    private bool _programmaticScrollInProgress;
-    private bool _scrollScheduled;
+    private bool _inProgrammaticJump;
+    private double _lastObservedOffsetY;
+    private double _lastObservedMaxY;
+    private string? _cachedRevealEffect;
+    private string? _cachedRevealUnit;
+    private StreamRevealOptions? _cachedStreamReveal;
 
-    public void ScrollToBottom()
+    public double ScrollOffsetY => _scrollController.OffsetY;
+
+    public double MaxScrollOffsetY => _scrollController.MaxOffset.Y;
+
+    public bool IsPinnedToBottom => _pinnedToBottom;
+
+    internal void ScrollToOffset(double y) => _scrollController.JumpTo(0.0, y);
+
+    public void ScrollToBottom() => JumpToBottomInstant();
+
+    private void JumpToBottomInstant()
     {
         _pinnedToBottom = true;
+        _pendingBottomSnap = true;
+        _settleStableFrames = 0;
+        _hasScrolledInitialHistory = true;
         var hadScrolledUp = _isScrolledUp;
         _isScrolledUp = false;
-        _programmaticScrollInProgress = true;
-        _ = _scrollController.ScrollTo(0, float.MaxValue);
+
+        ApplyInstantJumpToMax();
+        Root?.RequestAfterLayout(ApplyInstantJumpToMax);
+
         if (hadScrolledUp)
         {
             Invalidate();
+        }
+    }
+
+    private void ApplyInstantJumpToMax()
+    {
+        if (!IsMounted || !_pinnedToBottom)
+        {
+            return;
+        }
+
+        _scrollController.Stop();
+        var maxY = _scrollController.MaxOffset.Y;
+        if (double.IsFinite(maxY) && maxY > 0.0)
+        {
+            _inProgrammaticJump = true;
+            try
+            {
+                _scrollController.JumpTo(0.0, maxY);
+            }
+            finally
+            {
+                _inProgrammaticJump = false;
+            }
+
+            _lastObservedOffsetY = _scrollController.OffsetY;
+            _lastObservedMaxY = _scrollController.MaxOffset.Y;
+            _settleStableFrames = 0;
         }
     }
 
@@ -87,11 +138,12 @@
         AwAgentGuiStyles.EnsureRegistered();
         _scrollController.Scrolled += HandleScrolled;
         _scrollController.ScrollEnd += HandleScrollEnd;
+        SubscribeRootLayout();
         SyncStateSubscription();
         SyncStreamingMessageSubscription();
         if (State.Messages.Count > 0)
         {
-            ScheduleAutoFollowScrollToBottom();
+            JumpToBottomInstant();
         }
     }
 
@@ -99,8 +151,103 @@
     {
         _scrollController.Scrolled -= HandleScrolled;
         _scrollController.ScrollEnd -= HandleScrollEnd;
+        UnsubscribeRootLayout();
+        _inProgrammaticJump = false;
+        _pendingBottomSnap = false;
         UnsubscribeStreamingMessage();
         UnsubscribeState();
+    }
+
+    private void SubscribeRootLayout()
+    {
+        var root = Root;
+        if (ReferenceEquals(_subscribedRoot, root))
+        {
+            return;
+        }
+
+        UnsubscribeRootLayout();
+        if (root is not null)
+        {
+            _subscribedRoot = root;
+            _subscribedRoot.LayoutCompleted += HandleRootLayoutCompleted;
+        }
+    }
+
+    private void UnsubscribeRootLayout()
+    {
+        if (_subscribedRoot is null)
+        {
+            return;
+        }
+
+        _subscribedRoot.LayoutCompleted -= HandleRootLayoutCompleted;
+        _subscribedRoot = null;
+    }
+
+    private void HandleRootLayoutCompleted(global::AwAUI.UI.UIRoot root)
+    {
+        if (!IsMounted || State.Messages.Count == 0)
+        {
+            return;
+        }
+
+        var maxY = _scrollController.MaxOffset.Y;
+        var offsetY = _scrollController.OffsetY;
+
+        var extentUnchanged = Math.Abs(maxY - _lastObservedMaxY) <= 0.5;
+        if ((!_pendingBottomSnap || extentUnchanged)
+            && offsetY < _lastObservedOffsetY - 1.0
+            && (maxY - offsetY) > 48.0)
+        {
+            // User scrolled upward (wheel, trackpad, scrollbar drag, or JumpTo) — unpin and surface Jump-to-Bottom.
+            _pendingBottomSnap = false;
+            _settleStableFrames = 0;
+            _pinnedToBottom = false;
+            _lastObservedOffsetY = offsetY;
+            _lastObservedMaxY = maxY;
+            if (!_isScrolledUp && maxY > 48.0)
+            {
+                _isScrolledUp = true;
+                Invalidate();
+            }
+
+            return;
+        }
+
+        if (!_pinnedToBottom)
+        {
+            _lastObservedOffsetY = offsetY;
+            _lastObservedMaxY = maxY;
+            return;
+        }
+
+        var contentGrew = maxY > _lastObservedMaxY + 0.5;
+        if (double.IsFinite(maxY) && maxY > 0.5 && (maxY - offsetY) > 0.5 && (_pendingBottomSnap || contentGrew))
+        {
+            // Variable-height ItemsRepeater measures newly realized rows after layout and expands MaxOffset.Y
+            // on the following frame. Snap immediately on each layout pass while pinned until MaxOffset stabilizes.
+            ApplyInstantJumpToMax();
+            if (_isScrolledUp)
+            {
+                _isScrolledUp = false;
+                Invalidate();
+            }
+
+            return;
+        }
+
+        var extentStable = Math.Abs(maxY - _lastObservedMaxY) <= 0.5;
+        _lastObservedOffsetY = offsetY;
+        _lastObservedMaxY = maxY;
+        if (_pendingBottomSnap && maxY > 0.5 && (maxY - offsetY) <= 0.5)
+        {
+            _settleStableFrames = extentStable ? _settleStableFrames + 1 : 0;
+            if (_settleStableFrames >= RequiredStableLayoutFrames)
+            {
+                _pendingBottomSnap = false;
+            }
+        }
     }
 
     protected override void AdoptProps(global::AwAUI.UI.Component other)
@@ -122,6 +269,7 @@
         ShowJumpToBottom = next.ShowJumpToBottom;
         if (IsMounted)
         {
+            SubscribeRootLayout();
             SyncStateSubscription();
             SyncStreamingMessageSubscription();
             if (stateChanged)
@@ -131,7 +279,7 @@
                 _isScrolledUp = false;
                 if (State.Messages.Count > 0)
                 {
-                    ScheduleAutoFollowScrollToBottom();
+                    JumpToBottomInstant();
                 }
             }
         }
@@ -148,6 +296,8 @@
         _subscribedState = State;
         _subscribedState.PropertyChanged += HandleStateChanged;
         _subscribedState.Messages.CollectionChanged += HandleMessagesChanged;
+        _subscribedState.MessagesBatchCommitted += HandleMessagesBatchCommitted;
+        _subscribedState.HostBecameVisible += HandleHostBecameVisible;
     }
 
     private void UnsubscribeState()
@@ -159,6 +309,8 @@
 
         _subscribedState.PropertyChanged -= HandleStateChanged;
         _subscribedState.Messages.CollectionChanged -= HandleMessagesChanged;
+        _subscribedState.MessagesBatchCommitted -= HandleMessagesBatchCommitted;
+        _subscribedState.HostBecameVisible -= HandleHostBecameVisible;
         _subscribedState = null;
     }
 
@@ -193,16 +345,55 @@
 
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
     {
-        Invalidate();
+        if (e.PropertyName is nameof(AwAgentGuiTabState.IsLoadingHistory))
+        {
+            if (!State.IsLoadingHistory && State.Messages.Count > 0 && (!_hasScrolledInitialHistory || _pinnedToBottom))
+            {
+                JumpToBottomInstant();
+            }
+
+            return;
+        }
+
+        if (e.PropertyName is nameof(AwAgentGuiTabState.StreamRevealEffect)
+            or nameof(AwAgentGuiTabState.StreamRevealUnit)
+            or nameof(AwAgentGuiTabState.WorkingDirectory)
+            or nameof(AwAgentGuiTabState.LocalPathActionsEnabled))
+        {
+            Invalidate();
+        }
     }
 
     private void HandleMessagesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        if (State.IsBatchUpdatingMessages)
+        {
+            return;
+        }
+
         SyncStreamingMessageSubscription();
         Invalidate();
         if ((!_hasScrolledInitialHistory || _pinnedToBottom) && State.Messages.Count > 0)
         {
             ScheduleAutoFollowScrollToBottom();
+        }
+    }
+
+    private void HandleMessagesBatchCommitted(object? sender, EventArgs e)
+    {
+        SyncStreamingMessageSubscription();
+        Invalidate();
+        if (State.Messages.Count > 0 && (!_hasScrolledInitialHistory || _pinnedToBottom))
+        {
+            JumpToBottomInstant();
+        }
+    }
+
+    private void HandleHostBecameVisible(object? sender, EventArgs e)
+    {
+        if (IsMounted && State.Messages.Count > 0 && (!_hasScrolledInitialHistory || _pinnedToBottom))
+        {
+            JumpToBottomInstant();
         }
     }
 
@@ -234,25 +425,28 @@
 
     private void HandleScrolled(global::AwAUI.UI.ScrollEvent e)
     {
+        if (_inProgrammaticJump)
+        {
+            return;
+        }
+
+        // Ignore VirtualizerHost extent-expansion scroll adjustments while we are still settling at the bottom.
+        if (_pendingBottomSnap && e.Delta.Y >= -1.0 && e.Offset.Y >= _lastObservedOffsetY - 1.0)
+        {
+            return;
+        }
+
         var maxY = _scrollController.MaxOffset.Y;
         var atBottom = maxY <= 1.0 || (maxY - e.Offset.Y) <= 48.0;
-        if (_programmaticScrollInProgress)
+        if (e.Delta.Y < -1.0 || !atBottom)
         {
-            if (atBottom)
-            {
-                _programmaticScrollInProgress = false;
-            }
-            else if (e.Delta.Y >= -4.0)
-            {
-                return;
-            }
-            else
-            {
-                _programmaticScrollInProgress = false;
-            }
+            _pendingBottomSnap = false;
+            _settleStableFrames = 0;
         }
 
         _pinnedToBottom = atBottom;
+        _lastObservedOffsetY = e.Offset.Y;
+        _lastObservedMaxY = maxY;
         var nextScrolledUp = !atBottom && maxY > 48.0;
         if (nextScrolledUp != _isScrolledUp)
         {
@@ -263,10 +457,16 @@
 
     private void HandleScrollEnd()
     {
-        _programmaticScrollInProgress = false;
+        if (_inProgrammaticJump || (_pendingBottomSnap && _pinnedToBottom))
+        {
+            return;
+        }
+
         var maxY = _scrollController.MaxOffset.Y;
         var atBottom = maxY <= 1.0 || (maxY - _scrollController.OffsetY) <= 48.0;
         _pinnedToBottom = atBottom;
+        _lastObservedOffsetY = _scrollController.OffsetY;
+        _lastObservedMaxY = maxY;
         var nextScrolledUp = !atBottom && maxY > 48.0;
         if (nextScrolledUp != _isScrolledUp)
         {
@@ -278,29 +478,36 @@
     private void ScheduleAutoFollowScrollToBottom()
     {
         _hasScrolledInitialHistory = true;
-        if (_scrollScheduled || Root is not { } root)
-        {
-            return;
-        }
-
-        _scrollScheduled = true;
-        root.RequestAfterLayout(() =>
-        {
-            _scrollScheduled = false;
-            if (IsMounted && _pinnedToBottom && State.Messages.Count > 0)
-            {
-                ScrollToBottom();
-            }
-        });
+        _pinnedToBottom = true;
+        _pendingBottomSnap = true;
+        _settleStableFrames = 0;
+        Root?.RequestAfterLayout(ApplyInstantJumpToMax);
     }
 
     private void HandleJumpToBottom(global::AwAUI.UI.PointerEvent e)
     {
-        ScrollToBottom();
+        JumpToBottomInstant();
     }
 
     private static object ResolveItemKey(object? item) =>
         item is AwTimelineMessageItem msg ? msg.Id : (item ?? string.Empty);
+
+    private StreamRevealOptions ResolveStreamReveal()
+    {
+        if (_cachedStreamReveal is not null
+            && string.Equals(_cachedRevealEffect, State.StreamRevealEffect, StringComparison.Ordinal)
+            && string.Equals(_cachedRevealUnit, State.StreamRevealUnit, StringComparison.Ordinal))
+        {
+            return _cachedStreamReveal;
+        }
+
+        _cachedRevealEffect = State.StreamRevealEffect;
+        _cachedRevealUnit = State.StreamRevealUnit;
+        _cachedStreamReveal = AwMarkdownServicesFactory.CreateStreamRevealOptions(
+            State.StreamRevealEffect,
+            State.StreamRevealUnit);
+        return _cachedStreamReveal;
+    }
 
     private global::AwAUI.UI.Node RenderMessageRow(object? item)
     {
@@ -309,16 +516,12 @@
             return new global::AwAUI.UI.Div();
         }
 
-        var reveal = AwMarkdownServicesFactory.CreateStreamRevealOptions(
-            State.StreamRevealEffect,
-            State.StreamRevealUnit);
-
         return new AwAgentTimelineMessageRow
         {
             Key = msg.Id,
             Item = msg,
             Services = MarkdownServices ?? AwMarkdownServicesFactory.Shared,
-            StreamReveal = reveal,
+            StreamReveal = ResolveStreamReveal(),
             WorkingDirectory = State.WorkingDirectory,
             LocalPathActionsEnabled = State.LocalPathActionsEnabled,
             PathExistsCheck = PathExistsCheck,

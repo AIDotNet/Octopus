@@ -338,6 +338,7 @@
 
     private AwAgentGuiTabState? _subscribedState;
     private AwAttachmentChip? _previewImageChip;
+    private bool _lastRenderedEmpty = true;
 
     private string EffectiveLoadingStatusText
     {
@@ -384,6 +385,7 @@
     protected override void OnMount()
     {
         AwAgentGuiStyles.EnsureRegistered();
+        _lastRenderedEmpty = State.IsEmpty;
         SyncStateSubscription();
     }
 
@@ -451,6 +453,7 @@
         _subscribedState = State;
         _subscribedState.PropertyChanged += HandleStateChanged;
         _subscribedState.Messages.CollectionChanged += HandleMessagesChanged;
+        _subscribedState.MessagesBatchCommitted += HandleMessagesBatchCommitted;
     }
 
     private void UnsubscribeState()
@@ -462,17 +465,58 @@
 
         _subscribedState.PropertyChanged -= HandleStateChanged;
         _subscribedState.Messages.CollectionChanged -= HandleMessagesChanged;
+        _subscribedState.MessagesBatchCommitted -= HandleMessagesBatchCommitted;
         _subscribedState = null;
     }
 
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
     {
-        Invalidate();
+        if (e.PropertyName is nameof(AwAgentGuiTabState.IsAuthRequired)
+            or nameof(AwAgentGuiTabState.ErrorBanner)
+            or nameof(AwAgentGuiTabState.HasErrorBanner)
+            or nameof(AwAgentGuiTabState.DiagnosticsText)
+            or nameof(AwAgentGuiTabState.HasDiagnostics)
+            or nameof(AwAgentGuiTabState.ShowDiagnostics)
+            or nameof(AwAgentGuiTabState.IsLoadingHistory)
+            or nameof(AwAgentGuiTabState.IsBusy)
+            or nameof(AwAgentGuiTabState.LoadingStatusText)
+            or nameof(AwAgentGuiTabState.ShowLoadingPlaceholder)
+            or nameof(AwAgentGuiTabState.IsEmpty)
+            or nameof(AwAgentGuiTabState.AgentId)
+            or nameof(AwAgentGuiTabState.AgentName)
+            or null
+            or "")
+        {
+            Invalidate();
+        }
     }
 
     private void HandleMessagesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        Invalidate();
+        if (State.IsBatchUpdatingMessages)
+        {
+            return;
+        }
+
+        // Only rebuild the outer tab shell when transitioning between empty <-> non-empty;
+        // AwAgentTimelineView itself handles incremental message updates without remounting Header/Composer.
+        var wasEmpty = _lastRenderedEmpty;
+        var isEmpty = State.IsEmpty;
+        if (wasEmpty != isEmpty)
+        {
+            _lastRenderedEmpty = isEmpty;
+            Invalidate();
+        }
+    }
+
+    private void HandleMessagesBatchCommitted(object? sender, EventArgs e)
+    {
+        var isEmpty = State.IsEmpty;
+        if (_lastRenderedEmpty != isEmpty)
+        {
+            _lastRenderedEmpty = isEmpty;
+            Invalidate();
+        }
     }
 
     private void HandleQuickPromptSelected(string prompt)

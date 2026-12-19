@@ -40,6 +40,7 @@ public sealed class AwTabContentHandle : IAwTabContent
 {
     private readonly Func<Node>? _viewFactory;
     private readonly Func<Task>? _onRelease;
+    private readonly Action<bool>? _onHostVisibleChanged;
 
     public AwTabContentHandle(
         string itemId,
@@ -48,12 +49,14 @@ public sealed class AwTabContentHandle : IAwTabContent
         Func<Task<bool>>? hasUnsavedChanges = null,
         Func<Task<bool>>? hasRunningChild = null,
         Func<Task>? onRelease = null,
-        Func<Node>? viewFactory = null)
+        Func<Node>? viewFactory = null,
+        Action<bool>? onHostVisibleChanged = null)
     {
         ItemId = itemId;
         Kind = kind;
         View = view;
         _viewFactory = viewFactory;
+        _onHostVisibleChanged = onHostVisibleChanged;
         HasUnsavedChangesCallback = hasUnsavedChanges;
         HasRunningChildCallback = hasRunningChild;
         _onRelease = onRelease;
@@ -77,7 +80,16 @@ public sealed class AwTabContentHandle : IAwTabContent
 
     public Func<Task<bool>>? HasRunningChildCallback { get; set; }
 
-    public void SetHostVisible(bool visible) => IsHostVisible = visible;
+    public void SetHostVisible(bool visible)
+    {
+        if (IsHostVisible == visible)
+        {
+            return;
+        }
+
+        IsHostVisible = visible;
+        _onHostVisibleChanged?.Invoke(visible);
+    }
 
     public void FocusContent() => FocusCount++;
 

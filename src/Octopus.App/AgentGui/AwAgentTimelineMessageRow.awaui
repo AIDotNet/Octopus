@@ -346,9 +346,9 @@
                                   Services="@EffectiveServices"
                                   StreamReveal="@EffectiveReveal"
                                   ShowStreamCaret="@Item.IsStreaming"
-                                  IsPaced="true"
+                                  IsPaced="@Item.IsStreaming"
                                   OpensLinks="false"
-                                  OnLinkClicked="@(args => OnLinkClicked?.Invoke(args.Url))" />
+                                  OnLinkClicked="HandleMarkdownLinkClicked" />
                     </div>
                 }
 
@@ -593,10 +593,19 @@
 
     private AwTimelineMessageItem? _subscribedItem;
     private AwApprovalCardState? _subscribedApproval;
+    private IReadOnlyList<ArcMenuItem>? _cachedContextMenuItems;
+    private AwTimelineMessageItem? _cachedMenuItemRef;
+    private string? _cachedMenuText;
+    private string? _cachedMenuWorkingDir;
+    private bool _cachedMenuLocalEnabled;
+    private bool _cachedMenuWasStreaming;
 
     private MarkdownServices EffectiveServices => Services ?? AwMarkdownServicesFactory.Shared;
 
     private StreamRevealOptions EffectiveReveal => StreamReveal ?? AwMarkdownServicesFactory.CreateStreamRevealOptions();
+
+    private void HandleMarkdownLinkClicked(LinkClickedEventArgs args) =>
+        OnLinkClicked?.Invoke(args.Url);
 
     private string DisplayUserText
     {
@@ -609,16 +618,55 @@
         }
     }
 
-    private IReadOnlyList<ArcMenuItem> ContextMenuItems =>
-        AwTimelinePathContextHelper.BuildContextMenuItems(
-            Item.EffectiveSearchableText,
-            WorkingDirectory,
-            LocalPathActionsEnabled,
-            OnCopyMessageText,
-            OnCopyFilePath,
-            OnRevealFilePath,
-            OnOpenFilePath,
-            PathExistsCheck);
+    private IReadOnlyList<ArcMenuItem> ContextMenuItems
+    {
+        get
+        {
+            var searchableText = Item.EffectiveSearchableText;
+            var isStreaming = Item.IsStreaming;
+            if (_cachedContextMenuItems is not null
+                && ReferenceEquals(_cachedMenuItemRef, Item)
+                && string.Equals(_cachedMenuText, searchableText, StringComparison.Ordinal)
+                && string.Equals(_cachedMenuWorkingDir, WorkingDirectory, StringComparison.Ordinal)
+                && _cachedMenuLocalEnabled == LocalPathActionsEnabled
+                && _cachedMenuWasStreaming == isStreaming)
+            {
+                return _cachedContextMenuItems;
+            }
+
+            // Never run regex + synchronous File.Exists scans while a turn is actively streaming.
+            var enablePathLookup = LocalPathActionsEnabled && !isStreaming;
+            _cachedMenuItemRef = Item;
+            _cachedMenuText = searchableText;
+            _cachedMenuWorkingDir = WorkingDirectory;
+            _cachedMenuLocalEnabled = LocalPathActionsEnabled;
+            _cachedMenuWasStreaming = isStreaming;
+            _cachedContextMenuItems = AwTimelinePathContextHelper.BuildContextMenuItems(
+                searchableText,
+                WorkingDirectory,
+                enablePathLookup,
+                OnCopyMessageText,
+                OnCopyFilePath,
+                OnRevealFilePath,
+                OnOpenFilePath,
+                PathExistsCheck);
+            return _cachedContextMenuItems;
+        }
+    }
+
+    protected override bool PropsEqual(global::AwAUI.UI.Component other)
+    {
+        if (other is not AwAgentTimelineMessageRow next)
+        {
+            return false;
+        }
+
+        return ReferenceEquals(Item, next.Item)
+            && ReferenceEquals(Services, next.Services)
+            && ReferenceEquals(StreamReveal, next.StreamReveal)
+            && string.Equals(WorkingDirectory, next.WorkingDirectory, StringComparison.Ordinal)
+            && LocalPathActionsEnabled == next.LocalPathActionsEnabled;
+    }
 
     protected override void OnMount()
     {

@@ -23,10 +23,14 @@ public sealed class AwDockLayoutView : Component
     /// <summary>Pointer travel distance in pixels before a tab press enters active drag mode.</summary>
     public const double DragThreshold = 6.0;
 
+    /// <summary>Maximum number of recently active panes kept mounted (hidden via <c>display: none</c>) per dock group for instant tab switching.</summary>
+    public const int MaxWarmMountedPanesPerGroup = 6;
+
     private readonly Ref<Element> _layoutRootRef = new();
     private readonly Dictionary<string, Ref<Element>> _groupStripRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Ref<Element>> _groupBodyRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Ref<Element>> _tabRefs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, List<string>> _warmPaneOrderByGroup = new(StringComparer.Ordinal);
 
     private string? _openMenuGroupId;
     private DockSplit? _draggingSplit;
@@ -246,6 +250,7 @@ public sealed class AwDockLayoutView : Component
         _groupStripRefs.Clear();
         _groupBodyRefs.Clear();
         _tabRefs.Clear();
+        _warmPaneOrderByGroup.Clear();
     }
 
     protected override Node Build()
@@ -332,6 +337,7 @@ public sealed class AwDockLayoutView : Component
             _groupStripRefs.Clear();
             _groupBodyRefs.Clear();
             _tabRefs.Clear();
+            _warmPaneOrderByGroup.Clear();
 
             Workspace = o.Workspace;
 
@@ -675,19 +681,41 @@ public sealed class AwDockLayoutView : Component
         var contentChildren = new NodeList();
         if (activePane is not null)
         {
-            var resolved = activePane.ResolveContent();
-            if (resolved is not null)
+            var warmIds = UpdateWarmPanesForGroup(group, activePane);
+            for (var i = 0; i < group.Panes.Count; i++)
             {
+                var candidate = group.Panes[i];
+                if (!warmIds.Contains(candidate.Id))
+                {
+                    continue;
+                }
+
+                var resolved = candidate.ResolveContent();
+                if (resolved is null)
+                {
+                    continue;
+                }
+
+                var isActivePane = ReferenceEquals(candidate, activePane);
                 contentChildren.Add(new Div
                 {
-                    Key = $"pane-host-{activePane.Id}",
-                    Style = "display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; width: 100%; height: 100%;",
+                    Key = $"pane-host-{candidate.Id}",
+                    Style = isActivePane
+                        ? "display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; width: 100%; height: 100%;"
+                        : "display: none;",
+                    Attributes =
+                    {
+                        ["data-slot"] = "octopus-dock-pane-host",
+                        ["data-pane-id"] = candidate.Id,
+                        ["data-active"] = isActivePane ? "true" : "false",
+                    },
                     Children = [resolved],
                 });
             }
         }
         else if (EmptyContent is not null)
         {
+            _warmPaneOrderByGroup.Remove(group.Id);
             contentChildren.Add(EmptyContent);
         }
 
@@ -852,6 +880,32 @@ public sealed class AwDockLayoutView : Component
         return r;
     }
 
+    private HashSet<string> UpdateWarmPanesForGroup(DockGroup group, DockPane activePane)
+    {
+        if (!_warmPaneOrderByGroup.TryGetValue(group.Id, out var order))
+        {
+            order = [];
+            _warmPaneOrderByGroup[group.Id] = order;
+        }
+
+        var groupPaneIds = new HashSet<string>(StringComparer.Ordinal);
+        for (var i = 0; i < group.Panes.Count; i++)
+        {
+            groupPaneIds.Add(group.Panes[i].Id);
+        }
+
+        order.RemoveAll(id => !groupPaneIds.Contains(id));
+        order.Remove(activePane.Id);
+        order.Add(activePane.Id);
+
+        while (order.Count > MaxWarmMountedPanesPerGroup)
+        {
+            order.RemoveAt(0);
+        }
+
+        return new HashSet<string>(order, StringComparer.Ordinal);
+    }
+
     private void PruneStaleRefs()
     {
         if (Workspace is null)
@@ -859,23 +913,52 @@ public sealed class AwDockLayoutView : Component
             _groupStripRefs.Clear();
             _groupBodyRefs.Clear();
             _tabRefs.Clear();
+            _warmPaneOrderByGroup.Clear();
             return;
         }
 
         var liveGroups = new HashSet<string>(StringComparer.Ordinal);
         var livePanes = new HashSet<string>(StringComparer.Ordinal);
+        var panesByGroup = new Dictionary<string, HashSet<string>>(StringComparer.Ordinal);
         foreach (var group in Workspace.AllGroups())
         {
             liveGroups.Add(group.Id);
+            var set = new HashSet<string>(StringComparer.Ordinal);
             for (var i = 0; i < group.Panes.Count; i++)
             {
-                livePanes.Add(group.Panes[i].Id);
+                var paneId = group.Panes[i].Id;
+                livePanes.Add(paneId);
+                set.Add(paneId);
             }
+
+            panesByGroup[group.Id] = set;
         }
 
         RemoveStaleKeys(_groupStripRefs, liveGroups);
         RemoveStaleKeys(_groupBodyRefs, liveGroups);
         RemoveStaleKeys(_tabRefs, livePanes);
+
+        List<string>? staleWarmGroups = null;
+        foreach (var (groupId, order) in _warmPaneOrderByGroup)
+        {
+            if (!panesByGroup.TryGetValue(groupId, out var memberSet))
+            {
+                staleWarmGroups ??= [];
+                staleWarmGroups.Add(groupId);
+            }
+            else
+            {
+                order.RemoveAll(id => !memberSet.Contains(id));
+            }
+        }
+
+        if (staleWarmGroups is not null)
+        {
+            foreach (var groupId in staleWarmGroups)
+            {
+                _warmPaneOrderByGroup.Remove(groupId);
+            }
+        }
     }
 
     private static void RemoveStaleKeys(Dictionary<string, Ref<Element>> map, HashSet<string> liveKeys)

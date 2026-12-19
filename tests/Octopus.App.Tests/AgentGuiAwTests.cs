@@ -140,11 +140,8 @@ public sealed class AgentGuiAwTests
         planApproval.Approval.PlanSteps.Add("Update models");
         planApproval.Approval.PlanSteps.Add("Run tests");
 
-        state.Messages.Add(userMsg);
-        state.Messages.Add(assistantMsg);
-        state.Messages.Add(planApproval);
-
-        // Push past 120 items to exercise ItemsRepeater virtualization with stable keys
+        // Push 120 older history checkpoints first so virtualization is exercised while the newest
+        // user/assistant/approval turns sit at the bottom where auto-follow lands.
         for (var i = 0; i < 120; i++)
         {
             state.Messages.Add(new AwTimelineMessageItem
@@ -155,7 +152,11 @@ public sealed class AgentGuiAwTests
             });
         }
 
-        session.PumpFrames(3);
+        state.Messages.Add(userMsg);
+        state.Messages.Add(assistantMsg);
+        state.Messages.Add(planApproval);
+
+        session.PumpFrames(8);
 
         Assert.Null(FindBySlot(mounted.Root.RootElement, "agent-conversation-empty"));
         var timelineEl = FindBySlot(mounted.Root.RootElement, "agent-timeline-view");

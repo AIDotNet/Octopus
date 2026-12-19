@@ -1929,6 +1929,100 @@ public sealed class ShellWorkspaceTests
         Assert.NotNull(FindByAttr(root, "data-slot", "bot-workspace-empty-first"));
     }
 
+    [Fact]
+    public void DockLayoutView_keeps_recently_active_tabs_warm_mounted_without_unmounting_on_switch()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var viewA = new MountCountingProbeComponent("probe-a");
+        var viewB = new MountCountingProbeComponent("probe-b");
+        var paneA = new DockPane("a", "Session A", viewA) { CanMove = true };
+        var paneB = new DockPane("b", "Session B", viewB) { CanMove = true };
+        var group = new DockGroup(DockGroupKind.Document, paneA, paneB);
+        var workspace = new DockWorkspace
+        {
+            Root = new DockDocumentArea(group),
+        };
+        workspace.ActivatePane(paneA);
+
+        var dockView = new AwDockLayoutView { Workspace = workspace };
+        using var mounted = session.MountNode(dockView, new Size(800, 500));
+        session.PumpFrames(2);
+
+        Assert.Equal(1, viewA.MountCount);
+        Assert.Equal(0, viewA.UnmountCount);
+        Assert.Equal(0, viewB.MountCount);
+
+        // Switch A -> B -> A -> B -> A: each visited tab mounts ONCE and stays warm (0 unmounts)
+        workspace.ActivatePane(paneB);
+        session.PumpFrames(2);
+        Assert.Equal(1, viewA.MountCount);
+        Assert.Equal(0, viewA.UnmountCount);
+        Assert.Equal(1, viewB.MountCount);
+        Assert.Equal(0, viewB.UnmountCount);
+
+        var root = mounted.Root.RootElement;
+        var hostA = FindPaneHost(root, "a");
+        var hostB = FindPaneHost(root, "b");
+        Assert.NotNull(hostA);
+        Assert.NotNull(hostB);
+        Assert.Equal("false", hostA!.GetAttribute("data-active"));
+        Assert.Equal("true", hostB!.GetAttribute("data-active"));
+
+        workspace.ActivatePane(paneA);
+        session.PumpFrames(2);
+        workspace.ActivatePane(paneB);
+        session.PumpFrames(2);
+        workspace.ActivatePane(paneA);
+        session.PumpFrames(2);
+
+        Assert.Equal(1, viewA.MountCount);
+        Assert.Equal(0, viewA.UnmountCount);
+        Assert.Equal(1, viewB.MountCount);
+        Assert.Equal(0, viewB.UnmountCount);
+
+        // Moving paneB to a right split cleanly prunes it from group 1 so there is no duplicate mount error
+        Assert.True(dockView.TrySplitDockTab(paneB, group, DockDropZone.Right));
+        session.PumpFrames(2);
+        Assert.Equal(2, workspace.AllGroups().Count());
+    }
+
+    private static Element? FindPaneHost(Element root, string paneId)
+    {
+        if (string.Equals(root.GetAttribute("data-slot"), "octopus-dock-pane-host", StringComparison.Ordinal)
+            && string.Equals(root.GetAttribute("data-pane-id"), paneId, StringComparison.Ordinal))
+        {
+            return root;
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindPaneHost(child, paneId) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private sealed class MountCountingProbeComponent(string id) : Component
+    {
+        public int MountCount { get; private set; }
+
+        public int UnmountCount { get; private set; }
+
+        protected override void OnMount() => MountCount++;
+
+        protected override void OnUnmount() => UnmountCount++;
+
+        protected override Node Build() => new Div
+        {
+            Attributes = { ["data-probe-id"] = id },
+            Children = [new Text(id)],
+        };
+    }
+
     private static Element? FindByAttr(Element root, string name, string expected)
     {
         if (string.Equals(root.GetAttribute(name), expected, StringComparison.Ordinal))
