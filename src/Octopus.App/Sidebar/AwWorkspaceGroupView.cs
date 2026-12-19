@@ -141,7 +141,16 @@ public sealed class AwWorkspaceGroupView : Component
         var addSessionBtn = new Div
         {
             Class = "octopus-panel-icon-btn",
-            OnClick = _ => State?.RequestNewSession(workspace.Id),
+            OnClick = e =>
+            {
+                if (AwSidebarStyles.IsContextMenuGesture(e))
+                {
+                    return;
+                }
+
+                e.StopPropagation();
+                State?.RequestNewSession(workspace.Id);
+            },
             Children = [new Svg(ArcIcons.Plus) { Style = "width:13px;height:13px;" }],
         };
         addSessionBtn.Attributes["data-slot"] = "workspace-add-session";
@@ -156,14 +165,31 @@ public sealed class AwWorkspaceGroupView : Component
                 {
                     Class = "octopus-row",
                     Style = "flex-direction:column;align-items:stretch;flex:1;min-width:0;padding:4px 6px;gap:2px;",
-                    OnClick = _ => State?.ToggleWorkspaceExpanded(workspace.Id),
+                    OnClick = e =>
+                    {
+                        if (AwSidebarStyles.IsContextMenuGesture(e))
+                        {
+                            return;
+                        }
+
+                        State?.ToggleWorkspaceExpanded(workspace.Id);
+                    },
                     Children = headerRows,
                 },
                 addSessionBtn,
             ],
         };
 
-        var groupChildren = new NodeList { headerBar };
+        Node headerNode = State is null
+            ? headerBar
+            : new ContextMenu
+            {
+                Key = $"ws-ctx-{workspace.Id}",
+                Items = BuildWorkspaceContextMenuItems(State, workspace),
+                Children = [headerBar],
+            };
+
+        var groupChildren = new NodeList { headerNode };
 
         if (isExpanded)
         {
@@ -204,6 +230,48 @@ public sealed class AwWorkspaceGroupView : Component
         };
         root.Attributes["data-workspace-group"] = workspace.Id;
         return root;
+    }
+
+    private static IReadOnlyList<ArcMenuItem> BuildWorkspaceContextMenuItems(AwSidebarState state, AwWorkspaceGroupItem workspace)
+    {
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var items = new List<ArcMenuItem>
+        {
+            new(
+                Id: "ws-reveal",
+                Label: AppLangResources.Get(AppLangResourceKind.WorkspaceRevealFolder),
+                Icon: ArcIcons.FolderOpen,
+                OnClick: () => state.RequestRevealWorkspace(workspace)),
+            new(
+                Id: "ws-run-configs",
+                Label: isZh ? "运行 / 测试配置" : "Run Configurations",
+                Icon: ArcIcons.Play,
+                OnClick: () => state.RequestWorkspaceRunConfigs(workspace)),
+            new(
+                Id: "ws-convergence",
+                Label: AppLangResources.Get(AppLangResourceKind.WorktreeConvergenceTip),
+                Icon: AwSidebarStyles.GitMergeIcon,
+                OnClick: () => state.RequestWorkspaceConvergence(workspace)),
+        };
+
+        if (!workspace.IsDefault)
+        {
+            items.Add(ArcMenuItem.Separator("ws-ctx-sep-pin"));
+            items.Add(new ArcMenuItem(
+                Id: "ws-pin",
+                Label: AppLangResources.Get(workspace.IsPinned ? AppLangResourceKind.WorkspaceUnpin : AppLangResourceKind.WorkspacePin),
+                Icon: workspace.IsPinned ? AwSidebarStyles.PinOffIcon : ArcIcons.Pin,
+                OnClick: () => state.RequestSetWorkspacePinned(workspace.Id, !workspace.IsPinned)));
+            items.Add(ArcMenuItem.Separator("ws-ctx-sep-danger"));
+            items.Add(new ArcMenuItem(
+                Id: "ws-remove",
+                Label: AppLangResources.Get(AppLangResourceKind.WorkspaceRemove),
+                Icon: ArcIcons.Trash2,
+                Danger: true,
+                OnClick: () => state.RequestRemoveWorkspace(workspace)));
+        }
+
+        return items;
     }
 
     protected override bool PropsEqual(Component other) =>

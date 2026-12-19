@@ -401,6 +401,58 @@ public sealed partial class AwSidebarState : ObservableObject
 
     public event EventHandler<AwDeviceEntry>? DeviceCustomizeRequested;
 
+    // Context menu events: projects
+    public event EventHandler<AwProjectChipItem>? ProjectRenameRequested;
+
+    public event EventHandler<AwProjectChipItem>? ProjectAppearanceRequested;
+
+    public event EventHandler<AwProjectChipItem>? ProjectRelocateRequested;
+
+    public event EventHandler<(string ProjectId, bool MoveUp)>? ProjectMoveRequested;
+
+    public event EventHandler<AwProjectChipItem>? ProjectSandboxRequested;
+
+    public event EventHandler<AwProjectChipItem>? ProjectRevealRequested;
+
+    public event EventHandler<(string ProjectId, bool Hidden)>? ProjectHiddenToggled;
+
+    public event EventHandler<AwProjectChipItem>? ProjectRemoveRequested;
+
+    // Context menu events: project groups
+    public event EventHandler<AwProjectGroupItem>? GroupRenameRequested;
+
+    public event EventHandler<AwProjectGroupItem>? GroupAppearanceRequested;
+
+    public event EventHandler<(string GroupId, bool MoveUp)>? GroupMoveRequested;
+
+    public event EventHandler<(string GroupId, bool MergeWorkspaces)>? GroupMergeWorkspacesToggled;
+
+    public event EventHandler<AwProjectGroupItem>? GroupRemoveRequested;
+
+    // Context menu events: workspaces / worktrees
+    public event EventHandler<AwWorkspaceGroupItem>? WorkspaceRevealRequested;
+
+    public event EventHandler<AwWorkspaceGroupItem>? WorkspaceRunConfigsRequested;
+
+    public event EventHandler<AwWorkspaceGroupItem>? WorkspaceConvergenceRequested;
+
+    public event EventHandler<(string WorkspaceId, bool Pinned)>? WorkspacePinToggled;
+
+    public event EventHandler<AwWorkspaceGroupItem>? WorkspaceRemoveRequested;
+
+    // Context menu events: sessions / items
+    public event EventHandler<AwSessionRowItem>? SessionRenameRequested;
+
+    public event EventHandler<AwSessionRowItem>? SessionRestartRequested;
+
+    public event EventHandler<AwSessionRowItem>? SessionRevealDirectoryRequested;
+
+    public event EventHandler<AwSessionRowItem>? SessionCopyDirectoryRequested;
+
+    public event EventHandler<(string SessionId, bool Pinned)>? SessionPinToggled;
+
+    public event EventHandler<(string SessionId, bool ToTop)>? SessionMoveEdgeRequested;
+
     public void SetDevices(IEnumerable<AwDeviceEntry> devices, string? activeDeviceId = null)
     {
         _devices.Clear();
@@ -495,6 +547,54 @@ public sealed partial class AwSidebarState : ObservableObject
     {
         _sessionsByProject[projectId] = sessions.ToList();
         NotifyChanged();
+    }
+
+    /// <summary>
+    /// Updates a single session's activity badge and its parent project's rolled-up activity indicator in place
+    /// without rebuilding the entire sidebar device/project/workspace tree.
+    /// </summary>
+    public bool TryUpdateSessionActivity(
+        string projectId,
+        string sessionId,
+        AwSessionActivity sessionActivity,
+        AwSessionActivity projectActivity)
+    {
+        if (!_sessionsByProject.TryGetValue(projectId, out var sessions))
+        {
+            return false;
+        }
+
+        var sessionIdx = sessions.FindIndex(s => string.Equals(s.Id, sessionId, StringComparison.Ordinal));
+        if (sessionIdx < 0)
+        {
+            return false;
+        }
+
+        var projectIdx = _projects.FindIndex(p => string.Equals(p.Id, projectId, StringComparison.Ordinal));
+        if (projectIdx < 0)
+        {
+            return false;
+        }
+
+        var changed = false;
+        if (sessions[sessionIdx].Activity != sessionActivity)
+        {
+            sessions[sessionIdx] = sessions[sessionIdx] with { Activity = sessionActivity };
+            changed = true;
+        }
+
+        if (_projects[projectIdx].Activity != projectActivity)
+        {
+            _projects[projectIdx] = _projects[projectIdx] with { Activity = projectActivity };
+            changed = true;
+        }
+
+        if (changed)
+        {
+            NotifyChanged();
+        }
+
+        return true;
     }
 
     public void AddSession(AwSessionRowItem session, bool activate = true)
@@ -1083,6 +1183,164 @@ public sealed partial class AwSidebarState : ObservableObject
     public void RequestWorktreeConvergence() => WorktreeConvergenceRequested?.Invoke(this, EventArgs.Empty);
 
     public void RequestSettings() => SettingsRequested?.Invoke(this, EventArgs.Empty);
+
+    public void RequestRenameProject(AwProjectChipItem project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ProjectRenameRequested?.Invoke(this, project);
+    }
+
+    public void RequestProjectAppearance(AwProjectChipItem project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ProjectAppearanceRequested?.Invoke(this, project);
+    }
+
+    public void RequestRelocateProject(AwProjectChipItem project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ProjectRelocateRequested?.Invoke(this, project);
+    }
+
+    public void RequestMoveProject(string projectId, bool moveUp)
+    {
+        if (!string.IsNullOrWhiteSpace(projectId))
+        {
+            ProjectMoveRequested?.Invoke(this, (projectId, moveUp));
+        }
+    }
+
+    public void RequestProjectSandbox(AwProjectChipItem project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ProjectSandboxRequested?.Invoke(this, project);
+    }
+
+    public void RequestRevealProject(AwProjectChipItem project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ProjectRevealRequested?.Invoke(this, project);
+    }
+
+    public void RequestSetProjectHidden(string projectId, bool hidden)
+    {
+        if (!string.IsNullOrWhiteSpace(projectId))
+        {
+            ProjectHiddenToggled?.Invoke(this, (projectId, hidden));
+        }
+    }
+
+    public void RequestRemoveProject(AwProjectChipItem project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ProjectRemoveRequested?.Invoke(this, project);
+    }
+
+    public void RequestRenameGroup(AwProjectGroupItem group)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+        GroupRenameRequested?.Invoke(this, group);
+    }
+
+    public void RequestGroupAppearance(AwProjectGroupItem group)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+        GroupAppearanceRequested?.Invoke(this, group);
+    }
+
+    public void RequestMoveGroup(string groupId, bool moveUp)
+    {
+        if (!string.IsNullOrWhiteSpace(groupId))
+        {
+            GroupMoveRequested?.Invoke(this, (groupId, moveUp));
+        }
+    }
+
+    public void RequestToggleGroupMergeWorkspaces(string groupId, bool mergeWorkspaces)
+    {
+        if (!string.IsNullOrWhiteSpace(groupId))
+        {
+            GroupMergeWorkspacesToggled?.Invoke(this, (groupId, mergeWorkspaces));
+        }
+    }
+
+    public void RequestRemoveGroup(AwProjectGroupItem group)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+        GroupRemoveRequested?.Invoke(this, group);
+    }
+
+    public void RequestRevealWorkspace(AwWorkspaceGroupItem workspace)
+    {
+        ArgumentNullException.ThrowIfNull(workspace);
+        WorkspaceRevealRequested?.Invoke(this, workspace);
+    }
+
+    public void RequestWorkspaceRunConfigs(AwWorkspaceGroupItem workspace)
+    {
+        ArgumentNullException.ThrowIfNull(workspace);
+        WorkspaceRunConfigsRequested?.Invoke(this, workspace);
+    }
+
+    public void RequestWorkspaceConvergence(AwWorkspaceGroupItem workspace)
+    {
+        ArgumentNullException.ThrowIfNull(workspace);
+        WorkspaceConvergenceRequested?.Invoke(this, workspace);
+    }
+
+    public void RequestSetWorkspacePinned(string workspaceId, bool pinned)
+    {
+        if (!string.IsNullOrWhiteSpace(workspaceId))
+        {
+            WorkspacePinToggled?.Invoke(this, (workspaceId, pinned));
+        }
+    }
+
+    public void RequestRemoveWorkspace(AwWorkspaceGroupItem workspace)
+    {
+        ArgumentNullException.ThrowIfNull(workspace);
+        WorkspaceRemoveRequested?.Invoke(this, workspace);
+    }
+
+    public void RequestRenameSession(AwSessionRowItem session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        SessionRenameRequested?.Invoke(this, session);
+    }
+
+    public void RequestRestartSession(AwSessionRowItem session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        SessionRestartRequested?.Invoke(this, session);
+    }
+
+    public void RequestRevealSessionDirectory(AwSessionRowItem session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        SessionRevealDirectoryRequested?.Invoke(this, session);
+    }
+
+    public void RequestCopySessionDirectory(AwSessionRowItem session)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        SessionCopyDirectoryRequested?.Invoke(this, session);
+    }
+
+    public void RequestSetSessionPinned(string sessionId, bool pinned)
+    {
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            SessionPinToggled?.Invoke(this, (sessionId, pinned));
+        }
+    }
+
+    public void RequestMoveSessionToEdge(string sessionId, bool toTop)
+    {
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            SessionMoveEdgeRequested?.Invoke(this, (sessionId, toTop));
+        }
+    }
 
     private static bool MatchesStatus(AwSessionRowItem session, SessionStatusFilter filter) => filter switch
     {

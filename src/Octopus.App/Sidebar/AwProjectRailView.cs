@@ -159,7 +159,8 @@ public sealed class AwProjectRailView : Component
                     HandleProjectClick,
                     isDragged,
                     dropKind,
-                    BeginProjectPress));
+                    BeginProjectPress,
+                    state));
             }
 
             foreach (var group in state.Groups)
@@ -179,6 +180,7 @@ public sealed class AwProjectRailView : Component
                 {
                     Group = group,
                     Members = members,
+                    State = state,
                     ActiveProjectId = activeProjectId,
                     OnToggleGroup = HandleGroupToggleClick,
                     OnSelectProject = HandleProjectClick,
@@ -640,7 +642,7 @@ public sealed class AwProjectRailView : Component
             {
                 foreach (var hidden in hiddenProjects)
                 {
-                    trayChildren.Add(BuildProjectSlot(hidden, isActive: false, state.SelectProject));
+                    trayChildren.Add(BuildProjectSlot(hidden, isActive: false, state.SelectProject, state: state));
                 }
             }
 
@@ -763,13 +765,14 @@ public sealed class AwProjectRailView : Component
         };
     }
 
-    internal static Div BuildProjectSlot(
+    internal static Node BuildProjectSlot(
         AwProjectChipItem project,
         bool isActive,
         Action<string>? onSelect,
         bool isDragging = false,
         AwRailDropKind dropMark = AwRailDropKind.None,
-        Action<string, PointerEvent>? onPointerDown = null)
+        Action<string, PointerEvent>? onPointerDown = null,
+        AwSidebarState? state = null)
     {
         var image = AwSidebarStyles.TryLoadIconImage(project.IconImagePath, project.Id);
         var chip = BuildProjectChip(project, isActive, onSelect, image, isDragging, onPointerDown);
@@ -838,7 +841,86 @@ public sealed class AwProjectRailView : Component
             slot.Attributes["data-rail-pill-target"] = "chip:" + project.Id;
         }
 
-        return slot;
+        if (state is null)
+        {
+            return slot;
+        }
+
+        return new ContextMenu
+        {
+            Key = $"rail-project-ctx-{project.Id}",
+            Items = BuildProjectContextMenuItems(state, project),
+            Children = [slot],
+        };
+    }
+
+    internal static IReadOnlyList<ArcMenuItem> BuildProjectContextMenuItems(AwSidebarState state, AwProjectChipItem project)
+    {
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var siblings = state.Projects
+            .Where(p => p.IsHidden == project.IsHidden
+                && string.Equals(p.DeviceId, project.DeviceId, StringComparison.Ordinal)
+                && string.Equals(p.GroupId ?? string.Empty, project.GroupId ?? string.Empty, StringComparison.Ordinal))
+            .ToList();
+        var siblingIndex = siblings.FindIndex(p => string.Equals(p.Id, project.Id, StringComparison.Ordinal));
+        var canMoveUp = siblingIndex > 0;
+        var canMoveDown = siblingIndex >= 0 && siblingIndex < siblings.Count - 1;
+
+        return
+        [
+            new ArcMenuItem(
+                Id: "project-rename",
+                Label: AppLangResources.Get(AppLangResourceKind.RenameProject),
+                Icon: ArcIcons.Pencil,
+                OnClick: () => state.RequestRenameProject(project)),
+            new ArcMenuItem(
+                Id: "project-appearance",
+                Label: AppLangResources.Get(AppLangResourceKind.ChangeProjectIcon),
+                Icon: ArcIcons.Image,
+                OnClick: () => state.RequestProjectAppearance(project)),
+            new ArcMenuItem(
+                Id: "project-relocate",
+                Label: AppLangResources.Get(AppLangResourceKind.RelocateProject),
+                Icon: ArcIcons.FolderOpen,
+                OnClick: () => state.RequestRelocateProject(project)),
+            ArcMenuItem.Separator("project-ctx-sep-order"),
+            new ArcMenuItem(
+                Id: "project-move-up",
+                Label: isZh ? "上移" : "Move Up",
+                Icon: ArcIcons.ArrowUp,
+                IsEnabled: canMoveUp,
+                OnClick: () => state.RequestMoveProject(project.Id, moveUp: true)),
+            new ArcMenuItem(
+                Id: "project-move-down",
+                Label: isZh ? "下移" : "Move Down",
+                Icon: ArcIcons.ArrowDown,
+                IsEnabled: canMoveDown,
+                OnClick: () => state.RequestMoveProject(project.Id, moveUp: false)),
+            ArcMenuItem.Separator("project-ctx-sep-tools"),
+            new ArcMenuItem(
+                Id: "project-sandbox",
+                Label: isZh ? "配置沙盒" : "Configure Sandbox",
+                Icon: ArcIcons.Box,
+                OnClick: () => state.RequestProjectSandbox(project)),
+            new ArcMenuItem(
+                Id: "project-reveal",
+                Label: AppLangResources.Get(AppLangResourceKind.RevealInFileManager),
+                Icon: ArcIcons.FolderOpen,
+                IsEnabled: !string.IsNullOrWhiteSpace(project.Path),
+                OnClick: () => state.RequestRevealProject(project)),
+            new ArcMenuItem(
+                Id: "project-toggle-hidden",
+                Label: AppLangResources.Get(project.IsHidden ? AppLangResourceKind.UnhideProject : AppLangResourceKind.HideProject),
+                Icon: project.IsHidden ? ArcIcons.Eye : ArcIcons.EyeOff,
+                OnClick: () => state.RequestSetProjectHidden(project.Id, !project.IsHidden)),
+            ArcMenuItem.Separator("project-ctx-sep-danger"),
+            new ArcMenuItem(
+                Id: "project-remove",
+                Label: AppLangResources.Get(AppLangResourceKind.RemoveProject),
+                Icon: ArcIcons.Trash2,
+                Danger: true,
+                OnClick: () => state.RequestRemoveProject(project)),
+        ];
     }
 
     internal static Div BuildProjectChip(
@@ -895,7 +977,17 @@ public sealed class AwProjectRailView : Component
         {
             Class = chipClass,
             Style = $"background-color:{bg};color:#FFFFFF;",
-            OnClick = _ => onSelect?.Invoke(project.Id),
+            OnClick = onSelect is null
+                ? null
+                : e =>
+                {
+                    if (AwSidebarStyles.IsContextMenuGesture(e))
+                    {
+                        return;
+                    }
+
+                    onSelect(project.Id);
+                },
             OnPointerDown = onPointerDown is null ? null : e => onPointerDown(project.Id, e),
             Children = [iconNode],
         };
@@ -1133,6 +1225,11 @@ public sealed class AwProjectRailView : Component
 
     private void BeginProjectPress(string projectId, PointerEvent e)
     {
+        if (AwSidebarStyles.IsContextMenuGesture(e))
+        {
+            return;
+        }
+
         if (e.PointerType == PointerType.Mouse
             && !e.Buttons.HasFlag(PointerButtons.Left)
             && e.Button != PointerButtons.Left)

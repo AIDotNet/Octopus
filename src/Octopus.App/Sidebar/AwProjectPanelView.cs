@@ -228,11 +228,17 @@ public sealed class AwProjectPanelView : Component
                     groupNodes.Add(mergedIcon);
                 }
 
-                contentChildren.Add(new Div
+                var groupRow = new Div
                 {
                     Class = "octopus-panel-group-row",
                     Attributes = { ["data-slot"] = "panel-group-name" },
                     Children = groupNodes,
+                };
+                contentChildren.Add(new ContextMenu
+                {
+                    Key = $"panel-group-ctx-{group.Id}",
+                    Items = AwProjectGroupView.BuildGroupContextMenuItems(state, group),
+                    Children = [groupRow],
                 });
             }
 
@@ -767,6 +773,11 @@ public sealed class AwProjectPanelView : Component
 
     private void HandleSessionListPointerDown(PointerEvent e)
     {
+        if (AwSidebarStyles.IsContextMenuGesture(e))
+        {
+            return;
+        }
+
         if (e.PointerType == PointerType.Mouse
             && !e.Buttons.HasFlag(PointerButtons.Left)
             && e.Button != PointerButtons.Left)

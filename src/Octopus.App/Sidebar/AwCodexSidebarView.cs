@@ -80,16 +80,22 @@ public sealed class AwCodexSidebarView : Component
                 var isCurrent = string.Equals(state.CurrentProject?.Id, project.Id, StringComparison.Ordinal);
                 var isExpanded = !_collapsedProjects.Contains(project.Id);
 
-                treeChildren.Add(new Div
+                var capturedProject = project;
+                var projectRow = new Div
                 {
                     Class = isCurrent ? "octopus-row selected" : "octopus-row",
-                    Style = "padding:5px 7px;gap:6px;",
-                    OnClick = _ =>
+                    Style = "padding:5px 7px;gap:6px;width:100%;box-sizing:border-box;",
+                    OnClick = e =>
                     {
-                        state.SelectProject(project.Id);
-                        if (!_collapsedProjects.Add(project.Id))
+                        if (AwSidebarStyles.IsContextMenuGesture(e))
                         {
-                            _collapsedProjects.Remove(project.Id);
+                            return;
+                        }
+
+                        state.SelectProject(capturedProject.Id);
+                        if (!_collapsedProjects.Add(capturedProject.Id))
+                        {
+                            _collapsedProjects.Remove(capturedProject.Id);
                         }
 
                         Invalidate();
@@ -97,20 +103,31 @@ public sealed class AwCodexSidebarView : Component
                     Children =
                     [
                         new Svg(ArcIcons.Folder) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);" },
-                        new Text(project.Name) { Style = "font-size:12.5px;font-weight:500;flex:1;" },
+                        new Text(capturedProject.Name) { Style = "font-size:12.5px;font-weight:500;flex:1;" },
                         new ArcButton
                         {
                             Variant = ButtonVariant.Ghost,
                             Size = ControlSize.Small,
                             OnClick = e =>
                             {
+                                if (AwSidebarStyles.IsContextMenuGesture(e))
+                                {
+                                    return;
+                                }
+
                                 e.StopPropagation();
-                                state.SelectProject(project.Id);
+                                state.SelectProject(capturedProject.Id);
                                 state.RequestNewSession(null);
                             },
                             Children = [new Svg(ArcIcons.SquarePen) { Style = "width:12px;height:12px;" }],
                         },
                     ],
+                };
+                treeChildren.Add(new ContextMenu
+                {
+                    Key = $"codex-project-ctx-{capturedProject.Id}",
+                    Items = AwProjectRailView.BuildProjectContextMenuItems(state, capturedProject),
+                    Children = [projectRow],
                 });
 
                 if (isExpanded)

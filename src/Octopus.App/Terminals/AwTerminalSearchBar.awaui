@@ -1,14 +1,18 @@
 @using ArcButton = global::AwA.Arc.Button
+@using ArcInput = global::AwA.Arc.Input
 @using Octopus.App.Localization
 @using Octopus.Terminal.AwAUI
 
 <div class="aw-terminal-search-bar" data-slot="terminal-search-bar" @onkeydown="HandleKeyDown">
     <div style="width: 210px;">
-        <SearchField Value="@EffectiveQuery"
-                     ValueChanged="HandleQueryChanged"
-                     OnSubmit="HandleSubmit"
-                     Size="ControlSize.Small"
-                     Placeholder="@AppLangResources.Get(AppLangResourceKind.TerminalSearchPlaceholder)" />
+        <ArcInput Ref="@_inputRef"
+                  Value="@EffectiveQuery"
+                  ValueChanged="HandleQueryChanged"
+                  OnSubmit="HandleSubmit"
+                  Size="ControlSize.Small"
+                  Leading="@BuildLeadingSearchIcon()"
+                  Trailing="@BuildTrailingClearButton()"
+                  Placeholder="@AppLangResources.Get(AppLangResourceKind.TerminalSearchPlaceholder)" />
     </div>
     @if (!string.IsNullOrEmpty(CountLabel))
     {
@@ -44,6 +48,8 @@
 
     public long? CurrentMatchIndex { get; set; }
 
+    public int FocusRequestVersion { get; set; }
+
     public Action<string>? OnQueryChanged { get; set; }
 
     public Action? OnNext { get; set; }
@@ -51,6 +57,10 @@
     public Action? OnPrevious { get; set; }
 
     public Action? OnClose { get; set; }
+
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _inputRef = new();
+    private TerminalControl? _subscribedTerminal;
+    private int _lastAppliedFocusVersion = -1;
 
     private string EffectiveQuery => !string.IsNullOrEmpty(Query) ? Query : (Terminal?.SearchQuery ?? string.Empty);
 
@@ -71,7 +81,7 @@
 
             return EffectiveTotal == 0
                 ? AppLangResources.Get(AppLangResourceKind.TerminalSearchNoMatches)
-                : AppLangResources.Format(AppLangResourceKind.TerminalSearchCount, (EffectivePosition ?? 0) + 1, EffectiveTotal);
+                : AppLangResources.Format(AppLangResourceKind.TerminalSearchCount, EffectivePosition ?? 0, EffectiveTotal);
         }
     }
 
@@ -80,26 +90,157 @@
             ? BadgeVariant.Danger
             : BadgeVariant.Secondary;
 
+    public void FocusInput()
+    {
+        if (TryFocusInputImmediate())
+        {
+            return;
+        }
+
+        Root?.Host?.Dispatcher?.Post(() =>
+        {
+            if (IsMounted)
+            {
+                _ = TryFocusInputImmediate();
+            }
+        });
+    }
+
+    protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
+        other is AwTerminalSearchBar next
+        && ReferenceEquals(Terminal, next.Terminal)
+        && string.Equals(Query, next.Query, StringComparison.Ordinal)
+        && TotalMatches == next.TotalMatches
+        && CurrentMatchIndex == next.CurrentMatchIndex
+        && FocusRequestVersion == next.FocusRequestVersion
+        && Equals(OnQueryChanged, next.OnQueryChanged)
+        && Equals(OnNext, next.OnNext)
+        && Equals(OnPrevious, next.OnPrevious)
+        && Equals(OnClose, next.OnClose);
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwTerminalSearchBar)other;
+        Terminal = next.Terminal;
+        Query = next.Query;
+        TotalMatches = next.TotalMatches;
+        CurrentMatchIndex = next.CurrentMatchIndex;
+        FocusRequestVersion = next.FocusRequestVersion;
+        OnQueryChanged = next.OnQueryChanged;
+        OnNext = next.OnNext;
+        OnPrevious = next.OnPrevious;
+        OnClose = next.OnClose;
+
+        if (IsMounted)
+        {
+            SyncTerminalSubscription();
+            if (FocusRequestVersion != _lastAppliedFocusVersion)
+            {
+                _lastAppliedFocusVersion = FocusRequestVersion;
+                FocusInput();
+            }
+        }
+    }
+
     protected override void OnMount()
     {
         AwTerminalStyles.EnsureRegistered();
-        if (Terminal is not null)
-        {
-            Terminal.SearchChanged += HandleTerminalSearchChanged;
-        }
+        SyncTerminalSubscription();
+        _lastAppliedFocusVersion = FocusRequestVersion;
+        FocusInput();
     }
 
     protected override void OnUnmount()
     {
+        DetachTerminalSubscription();
+    }
+
+    private void SyncTerminalSubscription()
+    {
+        if (ReferenceEquals(_subscribedTerminal, Terminal))
+        {
+            return;
+        }
+
+        DetachTerminalSubscription();
         if (Terminal is not null)
         {
-            Terminal.SearchChanged -= HandleTerminalSearchChanged;
+            Terminal.SearchChanged += HandleTerminalSearchChanged;
+            Terminal.SearchFocusRequested += HandleTerminalSearchFocusRequested;
+            _subscribedTerminal = Terminal;
         }
+    }
+
+    private void DetachTerminalSubscription()
+    {
+        if (_subscribedTerminal is not null)
+        {
+            _subscribedTerminal.SearchChanged -= HandleTerminalSearchChanged;
+            _subscribedTerminal.SearchFocusRequested -= HandleTerminalSearchFocusRequested;
+            _subscribedTerminal = null;
+        }
+    }
+
+    private bool TryFocusInputImmediate()
+    {
+        if (_inputRef.Current is not { } element)
+        {
+            return false;
+        }
+
+        element.Focus();
+        if (element is global::AwAUI.UI.InputElement inputElement)
+        {
+            inputElement.SelectAll();
+        }
+
+        return true;
+    }
+
+    private static global::AwAUI.UI.Node BuildLeadingSearchIcon() =>
+        new global::AwAUI.UI.Svg(ArcIcons.Search)
+        {
+            Style = "width: 14px; height: 14px; color: var(--arc-text-muted); pointer-events: none; flex-shrink: 0;",
+        };
+
+    private global::AwAUI.UI.Node? BuildTrailingClearButton()
+    {
+        if (string.IsNullOrEmpty(EffectiveQuery))
+        {
+            return null;
+        }
+
+        return new ArcButton
+        {
+            Variant = ButtonVariant.Ghost,
+            Size = ControlSize.Small,
+            OnClick = _ =>
+            {
+                HandleQueryChanged(string.Empty);
+                FocusInput();
+            },
+            Children = new global::AwAUI.UI.NodeList
+            {
+                new global::AwAUI.UI.Svg(ArcIcons.X)
+                {
+                    Style = "width: 12px; height: 12px;",
+                },
+            },
+        };
     }
 
     private void HandleTerminalSearchChanged(object? sender, EventArgs e)
     {
         Invalidate();
+    }
+
+    private void HandleTerminalSearchFocusRequested(object? sender, EventArgs e)
+    {
+        FocusInput();
+        if (Terminal is { } terminal && !string.IsNullOrEmpty(EffectiveQuery) && string.IsNullOrEmpty(terminal.SearchQuery))
+        {
+            terminal.SetSearchQuery(EffectiveQuery);
+        }
     }
 
     private void HandleQueryChanged(string next)
@@ -111,7 +252,7 @@
         Invalidate();
     }
 
-    private void HandleSubmit(string value)
+    private void HandleSubmit(global::AwAUI.UI.SubmitEvent e)
     {
         Terminal?.SearchNext();
         OnNext?.Invoke();
@@ -145,6 +286,7 @@
             || string.Equals(e.Key, global::AwAUI.Platform.KeyValues.Escape, StringComparison.Ordinal))
         {
             e.PreventDefault();
+            e.StopPropagation();
             Terminal?.CloseSearch();
             OnClose?.Invoke();
             Invalidate();
@@ -153,6 +295,7 @@
             || string.Equals(e.Key, global::AwAUI.Platform.KeyValues.Enter, StringComparison.Ordinal))
         {
             e.PreventDefault();
+            e.StopPropagation();
             if ((e.Modifiers & global::AwAUI.Platform.KeyModifiers.Shift) != 0)
             {
                 Terminal?.SearchPrevious();

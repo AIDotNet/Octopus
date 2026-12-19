@@ -83,6 +83,11 @@ public sealed class AwItemRowView : Component
                 Style = "display:inline-flex;align-items:center;gap:3px;height:17px;padding:0 5px;border-radius:999px;background-color:var(--arc-surface-muted);border:1px solid var(--arc-border-subtle);font-family:var(--arc-font-mono);font-size:10px;font-weight:600;color:var(--arc-text-secondary);cursor:pointer;flex-shrink:0;",
                 OnClick = e =>
                 {
+                    if (AwSidebarStyles.IsContextMenuGesture(e))
+                    {
+                        return;
+                    }
+
                     e.StopPropagation();
                     State?.ToggleSubagentsExpanded(item.Id);
                 },
@@ -213,6 +218,11 @@ public sealed class AwItemRowView : Component
             Class = item.IsDetached ? "octopus-row-action-btn detached" : "octopus-row-action-btn",
             OnClick = e =>
             {
+                if (AwSidebarStyles.IsContextMenuGesture(e))
+                {
+                    return;
+                }
+
                 e.StopPropagation();
                 State?.RequestPopout(item);
             },
@@ -226,6 +236,11 @@ public sealed class AwItemRowView : Component
             Class = "octopus-row-action-btn close",
             OnClick = e =>
             {
+                if (AwSidebarStyles.IsContextMenuGesture(e))
+                {
+                    return;
+                }
+
                 e.StopPropagation();
                 State?.CloseSession(item);
             },
@@ -244,12 +259,29 @@ public sealed class AwItemRowView : Component
         var row = new Div
         {
             Class = rowClass,
-            OnClick = _ => State?.ActivateSession(item),
+            OnClick = e =>
+            {
+                if (AwSidebarStyles.IsContextMenuGesture(e))
+                {
+                    return;
+                }
+
+                State?.ActivateSession(item);
+            },
             Children = rowChildren,
         };
         row.Attributes["data-session-row"] = item.Id;
 
-        var wrapperChildren = new NodeList { row };
+        Node rowNode = State is null
+            ? row
+            : new ContextMenu
+            {
+                Key = $"session-ctx-{item.Id}",
+                Items = BuildSessionContextMenuItems(State, item),
+                Children = [row],
+            };
+
+        var wrapperChildren = new NodeList { rowNode };
 
         if (item.SpawnedChildren is { Count: > 0 } children)
         {
@@ -288,6 +320,62 @@ public sealed class AwItemRowView : Component
             Style = "display:flex;flex-direction:column;gap:1px;",
             Children = wrapperChildren,
         };
+    }
+
+    private static IReadOnlyList<ArcMenuItem> BuildSessionContextMenuItems(AwSidebarState state, AwSessionRowItem item)
+    {
+        var canRestart = item.Kind is ProjectItemKind.Agent or ProjectItemKind.Terminal;
+        return
+        [
+            new ArcMenuItem(
+                Id: "session-rename",
+                Label: AppLangResources.Get(AppLangResourceKind.Rename),
+                Icon: ArcIcons.Pencil,
+                OnClick: () => state.RequestRenameSession(item)),
+            new ArcMenuItem(
+                Id: "session-close",
+                Label: AppLangResources.Get(AppLangResourceKind.CloseItem),
+                Icon: ArcIcons.X,
+                OnClick: () => state.CloseSession(item)),
+            new ArcMenuItem(
+                Id: "session-restart",
+                Label: AppLangResources.Get(AppLangResourceKind.Restart),
+                Icon: ArcIcons.RotateCw,
+                IsEnabled: canRestart,
+                OnClick: () => state.RequestRestartSession(item)),
+            new ArcMenuItem(
+                Id: "session-popout",
+                Label: AppLangResources.Get(AppLangResourceKind.OpenInNewWindow),
+                Icon: ArcIcons.ExternalLink,
+                OnClick: () => state.RequestPopout(item)),
+            ArcMenuItem.Separator("session-ctx-sep-dir"),
+            new ArcMenuItem(
+                Id: "session-reveal-dir",
+                Label: AppLangResources.Get(AppLangResourceKind.RevealInFileManager),
+                Icon: ArcIcons.FolderOpen,
+                OnClick: () => state.RequestRevealSessionDirectory(item)),
+            new ArcMenuItem(
+                Id: "session-copy-dir",
+                Label: AppLangResources.Get(AppLangResourceKind.ExplorerCopyPath),
+                Icon: ArcIcons.Copy,
+                OnClick: () => state.RequestCopySessionDirectory(item)),
+            ArcMenuItem.Separator("session-ctx-sep-order"),
+            new ArcMenuItem(
+                Id: "session-pin",
+                Label: AppLangResources.Get(item.IsPinned ? AppLangResourceKind.UnpinItem : AppLangResourceKind.PinItem),
+                Icon: item.IsPinned ? AwSidebarStyles.PinOffIcon : ArcIcons.Pin,
+                OnClick: () => state.RequestSetSessionPinned(item.Id, !item.IsPinned)),
+            new ArcMenuItem(
+                Id: "session-move-top",
+                Label: AppLangResources.Get(AppLangResourceKind.MoveItemToTop),
+                Icon: ArcIcons.ArrowUp,
+                OnClick: () => state.RequestMoveSessionToEdge(item.Id, toTop: true)),
+            new ArcMenuItem(
+                Id: "session-move-bottom",
+                Label: AppLangResources.Get(AppLangResourceKind.MoveItemToBottom),
+                Icon: ArcIcons.ArrowDown,
+                OnClick: () => state.RequestMoveSessionToEdge(item.Id, toTop: false)),
+        ];
     }
 
     protected override bool PropsEqual(Component other) =>

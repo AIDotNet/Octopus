@@ -16,6 +16,8 @@ public sealed class AwProjectGroupView : Component
 
     public IReadOnlyList<AwProjectChipItem> Members { get; set; } = [];
 
+    public AwSidebarState? State { get; set; }
+
     public string? ActiveProjectId { get; set; }
 
     public Action<string>? OnToggleGroup { get; set; }
@@ -107,7 +109,15 @@ public sealed class AwProjectGroupView : Component
             {
                 Class = hasActive ? "octopus-rail-tile active" : "octopus-rail-tile inactive",
                 Style = $"background-color:{folderBg};",
-                OnClick = _ => OnToggleGroup?.Invoke(group.Id),
+                OnClick = e =>
+                {
+                    if (AwSidebarStyles.IsContextMenuGesture(e))
+                    {
+                        return;
+                    }
+
+                    OnToggleGroup?.Invoke(group.Id);
+                },
                 Children =
                 [
                     new Div
@@ -175,7 +185,17 @@ public sealed class AwProjectGroupView : Component
                 slot.Attributes["data-rail-pill-target"] = "group:" + group.Id;
             }
 
-            return slot;
+            if (State is null)
+            {
+                return slot;
+            }
+
+            return new ContextMenu
+            {
+                Key = $"rail-group-ctx-{group.Id}",
+                Items = BuildGroupContextMenuItems(State, group),
+                Children = [slot],
+            };
         }
 
         var capsuleBg = AwSidebarStyles.WithAlpha(group.TintHex, 0.14);
@@ -184,14 +204,31 @@ public sealed class AwProjectGroupView : Component
         var headerBtn = new Div
         {
             Class = "octopus-rail-group-header",
-            OnClick = _ => OnToggleGroup?.Invoke(group.Id),
+            OnClick = e =>
+            {
+                if (AwSidebarStyles.IsContextMenuGesture(e))
+                {
+                    return;
+                }
+
+                OnToggleGroup?.Invoke(group.Id);
+            },
             Children = [new Svg(ArcIcons.FolderOpen) { Style = $"width:var(--octopus-project-chip-icon-size, 14px);height:var(--octopus-project-chip-icon-size, 14px);color:{group.TintHex};" }],
         };
         headerBtn.Attributes["data-rail-group-header"] = group.Id;
         headerBtn.Attributes["title"] = tip;
         headerBtn.Attributes["aria-label"] = tip;
 
-        var capsuleChildren = new NodeList { headerBtn };
+        Node headerNode = State is null
+            ? headerBtn
+            : new ContextMenu
+            {
+                Key = $"rail-group-hdr-ctx-{group.Id}",
+                Items = BuildGroupContextMenuItems(State, group),
+                Children = [headerBtn],
+            };
+
+        var capsuleChildren = new NodeList { headerNode };
         foreach (var member in Members)
         {
             var isMemberActive = string.Equals(member.Id, ActiveProjectId, StringComparison.Ordinal);
@@ -206,7 +243,8 @@ public sealed class AwProjectGroupView : Component
                 OnSelectProject,
                 isMemberDragging,
                 memberDropKind,
-                OnProjectPointerDown));
+                OnProjectPointerDown,
+                State));
         }
 
         if (groupDropKind == AwRailDropKind.MoveIntoGroup)
@@ -239,6 +277,65 @@ public sealed class AwProjectGroupView : Component
         capsule.Attributes["data-rail-slot-id"] = group.Id;
         capsule.Attributes["data-expanded"] = "true";
         return capsule;
+    }
+
+    internal static IReadOnlyList<ArcMenuItem> BuildGroupContextMenuItems(AwSidebarState state, AwProjectGroupItem group)
+    {
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var groupIndex = -1;
+        for (var i = 0; i < state.Groups.Count; i++)
+        {
+            if (string.Equals(state.Groups[i].Id, group.Id, StringComparison.Ordinal))
+            {
+                groupIndex = i;
+                break;
+            }
+        }
+
+        var canMoveUp = groupIndex > 0;
+        var canMoveDown = groupIndex >= 0 && groupIndex < state.Groups.Count - 1;
+        var mergeLabel = (group.IsMergedWorkspaces ? "✓ " : string.Empty)
+            + AppLangResources.Get(AppLangResourceKind.GroupMergeWorkspaces);
+
+        return
+        [
+            new ArcMenuItem(
+                Id: "group-rename",
+                Label: AppLangResources.Get(AppLangResourceKind.RenameGroup),
+                Icon: ArcIcons.Pencil,
+                OnClick: () => state.RequestRenameGroup(group)),
+            new ArcMenuItem(
+                Id: "group-appearance",
+                Label: AppLangResources.Get(AppLangResourceKind.GroupColor),
+                Icon: ArcIcons.Palette,
+                OnClick: () => state.RequestGroupAppearance(group)),
+            ArcMenuItem.Separator("group-ctx-sep-order"),
+            new ArcMenuItem(
+                Id: "group-move-up",
+                Label: isZh ? "上移" : "Move Up",
+                Icon: ArcIcons.ArrowUp,
+                IsEnabled: canMoveUp,
+                OnClick: () => state.RequestMoveGroup(group.Id, moveUp: true)),
+            new ArcMenuItem(
+                Id: "group-move-down",
+                Label: isZh ? "下移" : "Move Down",
+                Icon: ArcIcons.ArrowDown,
+                IsEnabled: canMoveDown,
+                OnClick: () => state.RequestMoveGroup(group.Id, moveUp: false)),
+            ArcMenuItem.Separator("group-ctx-sep-merge"),
+            new ArcMenuItem(
+                Id: "group-toggle-merge",
+                Label: mergeLabel,
+                Icon: ArcIcons.Link,
+                OnClick: () => state.RequestToggleGroupMergeWorkspaces(group.Id, !group.IsMergedWorkspaces)),
+            ArcMenuItem.Separator("group-ctx-sep-danger"),
+            new ArcMenuItem(
+                Id: "group-remove",
+                Label: AppLangResources.Get(AppLangResourceKind.RemoveGroup),
+                Icon: ArcIcons.Trash2,
+                Danger: true,
+                OnClick: () => state.RequestRemoveGroup(group)),
+        ];
     }
 
     private static AwSessionActivity AggregateActivity(IReadOnlyList<AwProjectChipItem> members)
@@ -281,6 +378,7 @@ public sealed class AwProjectGroupView : Component
         other is AwProjectGroupView o
         && Equals(o.Group, Group)
         && ReferenceEquals(o.Members, Members)
+        && ReferenceEquals(o.State, State)
         && string.Equals(o.ActiveProjectId, ActiveProjectId, StringComparison.Ordinal)
         && string.Equals(o.DraggingProjectId, DraggingProjectId, StringComparison.Ordinal)
         && Equals(o.DropPlan, DropPlan);
@@ -290,6 +388,7 @@ public sealed class AwProjectGroupView : Component
         var o = (AwProjectGroupView)other;
         Group = o.Group;
         Members = o.Members;
+        State = o.State;
         ActiveProjectId = o.ActiveProjectId;
         OnToggleGroup = o.OnToggleGroup;
         OnSelectProject = o.OnSelectProject;

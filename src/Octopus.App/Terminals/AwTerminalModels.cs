@@ -1,9 +1,11 @@
 using System.Collections.ObjectModel;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Octopus.App.Activity;
 using Octopus.App.Localization;
 using Octopus.Core.Terminals;
 using Octopus.Storage;
 using Octopus.Terminal;
+using Octopus.Terminal.AwAUI;
 
 namespace Octopus.App.Terminals;
 
@@ -54,7 +56,11 @@ public sealed record AwPendingPasteRequest(
     string PreviewLines,
     int RemainingLineCount,
     Action Confirm,
-    Action Cancel);
+    Action Cancel,
+    int LineCount = 0)
+{
+    public int EffectiveLineCount => LineCount > 0 ? LineCount : TerminalPasteGuard.CountLines(Text);
+}
 
 /// <summary>
 /// Pure C# NativeAOT-safe state model for <see cref="AwTerminalTabView"/>.
@@ -117,6 +123,24 @@ public sealed partial class AwTerminalTabState : ObservableObject
     private string _error = string.Empty;
 
     [ObservableProperty]
+    private string _statusText = string.Empty;
+
+    [ObservableProperty]
+    private bool _hasPendingBell;
+
+    [ObservableProperty]
+    private int _bellCount;
+
+    [ObservableProperty]
+    private string? _dropOverlayHint;
+
+    [ObservableProperty]
+    private bool _pathLinksEnabled = true;
+
+    [ObservableProperty]
+    private bool _isMirror;
+
+    [ObservableProperty]
     private float _terminalFontSize = 13f;
 
     [ObservableProperty]
@@ -169,7 +193,19 @@ public sealed partial class AwTerminalTabState : ObservableObject
 
     public LaunchSpec? LaunchSpec { get; set; }
 
+    public Func<string, TerminalLaunch?>? LaunchFactory { get; set; }
+
     public ITerminalConnectionFactory? ConnectionFactory { get; set; }
+
+    public TerminalSessionRegistry? SessionRegistry { get; set; }
+
+    public string? SessionKey { get; set; }
+
+    public IItemActivityService? ActivityService { get; set; }
+
+    public bool StartWhenHidden { get; set; }
+
+    public Func<IReadOnlyList<string>, Task>? OnExternalFilesDropped { get; set; }
 
     public bool HasTask => !string.IsNullOrWhiteSpace(TaskKey) || !string.IsNullOrWhiteSpace(TaskTitle);
 
@@ -178,6 +214,8 @@ public sealed partial class AwTerminalTabState : ObservableObject
     public bool HasAttachedMcpServers => AttachedMcpServers.Count > 0;
 
     public bool HasError => !string.IsNullOrWhiteSpace(Error);
+
+    public bool HasStatusText => !string.IsNullOrWhiteSpace(StatusText);
 
     public bool HasContextBar =>
         IsTeamReadOnlyViewer
@@ -214,7 +252,7 @@ public sealed partial class AwTerminalTabState : ObservableObject
 
         return SearchTotal == 0
             ? AppLangResources.Get(AppLangResourceKind.TerminalSearchNoMatches)
-            : AppLangResources.Format(AppLangResourceKind.TerminalSearchCount, (SearchPosition ?? 0) + 1, SearchTotal);
+            : AppLangResources.Format(AppLangResourceKind.TerminalSearchCount, SearchPosition ?? 0, SearchTotal);
     }
 }
 
