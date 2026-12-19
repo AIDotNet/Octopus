@@ -34,6 +34,7 @@ public sealed class MobileAwShell : Component, INavigator
     private MobileNavigationStack _stack = new();
     private readonly List<Node> _pushedPages = [];
     private MainTabsPage? _mainTabs;
+    private bool _showingMainTabs;
     private IDisposable? _backSubscription;
 
     public MobileAwShell(
@@ -97,8 +98,16 @@ public sealed class MobileAwShell : Component, INavigator
 
     private void OnAccountChanged()
     {
-        ResetRoot();
-        if (IsMounted) Invalidate();
+        MobileUiDispatcher.Post(() =>
+        {
+            var shouldShowMainTabs = _account.IsSignedIn || _account.IsLocalOnly;
+            if (shouldShowMainTabs != _showingMainTabs)
+            {
+                ResetRoot();
+            }
+
+            if (IsMounted) Invalidate();
+        });
     }
 
     private void ResetRoot()
@@ -108,7 +117,8 @@ public sealed class MobileAwShell : Component, INavigator
         _stack = new MobileNavigationStack { IsSwipeBackEnabled = true };
         _stack.Navigated += OnStackNavigated;
 
-        if (_account.IsSignedIn || _account.IsLocalOnly)
+        _showingMainTabs = _account.IsSignedIn || _account.IsLocalOnly;
+        if (_showingMainTabs)
         {
             _mainTabs = new MainTabsPage
             {
@@ -137,10 +147,14 @@ public sealed class MobileAwShell : Component, INavigator
         if (!string.Equals(uri.Scheme, "octopus", StringComparison.OrdinalIgnoreCase)) return;
 
         var host = uri.Host.ToLowerInvariant();
+        var query = ParseQuery(uri.Query);
         switch (host)
         {
             case "pair":
                 ShowAddHost(uri.AbsoluteUri, autoConnect: false);
+                break;
+            case "scan":
+                PushPage(new AddHostPage { AutoScan = true, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
                 break;
             case "relay":
                 ShowCustomServer(uri.AbsoluteUri);
@@ -156,8 +170,102 @@ public sealed class MobileAwShell : Component, INavigator
                 break;
             case "dispatch":
                 ShowTab(MainTabsPage.TabActivityId);
-                _mainTabs?.OpenQuickDispatch();
+                _mainTabs?.OpenQuickDispatch(BuildDispatchDraft(query));
                 break;
+            case "session":
+                HandleSessionDeepLink(uri, query);
+                break;
+        }
+    }
+
+    private void HandleSessionDeepLink(Uri uri, Dictionary<string, string> query)
+    {
+        var sessionId = FirstNonEmpty(
+            query.GetValueOrDefault("id"),
+            query.GetValueOrDefault("session"),
+            query.GetValueOrDefault("sessionId"),
+            uri.AbsolutePath.Trim('/'));
+        var hostId = FirstNonEmpty(
+            query.GetValueOrDefault("host"),
+            query.GetValueOrDefault("hostId"));
+
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            foreach (var h in _workspace.Hosts)
+            {
+                if (!string.IsNullOrWhiteSpace(hostId) && !string.Equals(h.Id, hostId, StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                foreach (var project in h.Projects)
+                {
+                    var match = project.Sessions.FirstOrDefault(s => string.Equals(s.Id, sessionId, StringComparison.OrdinalIgnoreCase));
+                    if (match is not null)
+                    {
+                        ShowSession(match);
+                        return;
+                    }
+                }
+            }
+        }
+
+        ShowTab(MainTabsPage.TabActivityId);
+    }
+
+    private static string? BuildDispatchDraft(Dictionary<string, string> query)
+    {
+        var title = query.GetValueOrDefault("title")?.Trim();
+        var text = query.GetValueOrDefault("text")?.Trim();
+        if (!string.IsNullOrEmpty(title) && !string.IsNullOrEmpty(text))
+        {
+            return $"{title}\n{text}";
+        }
+        return !string.IsNullOrEmpty(text) ? text : !string.IsNullOrEmpty(title) ? title : null;
+    }
+
+    private static string? FirstNonEmpty(params string?[] candidates)
+    {
+        foreach (var candidate in candidates)
+        {
+            if (!string.IsNullOrWhiteSpace(candidate))
+            {
+                return candidate.Trim();
+            }
+        }
+        return null;
+    }
+
+    private static Dictionary<string, string> ParseQuery(string? query)
+    {
+        var result = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
+        if (string.IsNullOrWhiteSpace(query)) return result;
+
+        var trimmed = query.TrimStart('?');
+        foreach (var segment in trimmed.Split('&', StringSplitOptions.RemoveEmptyEntries))
+        {
+            var eq = segment.IndexOf('=');
+            if (eq < 0)
+            {
+                result[UnescapeQueryPart(segment)] = string.Empty;
+            }
+            else
+            {
+                result[UnescapeQueryPart(segment[..eq])] = UnescapeQueryPart(segment[(eq + 1)..]);
+            }
+        }
+        return result;
+    }
+
+    private static string UnescapeQueryPart(string value)
+    {
+        try
+        {
+            return Uri.UnescapeDataString(value.Replace('+', ' '));
+        }
+        catch (UriFormatException)
+        {
+            return value;
         }
     }
 
@@ -199,14 +307,8 @@ public sealed class MobileAwShell : Component, INavigator
     public void ShowBot(RemoteBot bot, BotDetailTab initialTab = BotDetailTab.Sessions) =>
         PushPage(new BotDetailPage { Bot = bot, InitialTab = initialTab, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
 
-    public void ShowBotGroup(RemoteBotGroup group)
-    {
-        var firstBot = group.Host.Bots.FirstOrDefault();
-        if (firstBot is not null)
-        {
-            ShowBot(firstBot, BotDetailTab.Sessions);
-        }
-    }
+    public void ShowBotGroup(RemoteBotGroup group) =>
+        PushPage(new BotGroupPage { Group = group, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
 
     public void ShowBotCalendar(RemoteBot? scopeBot = null) =>
         PushPage(new BotCalendarPage { ScopeBot = scopeBot, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
@@ -220,6 +322,9 @@ public sealed class MobileAwShell : Component, INavigator
     public void ShowChanges(RemoteProject project) =>
         PushPage(new ChangesPage { Project = project, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
 
+    public void ShowDiff(RemoteProject project, RemoteChange change) =>
+        PushPage(new DiffPage { Project = project, Change = change, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
+
     public void ShowAddHost(string? initialTarget = null, bool autoConnect = false) =>
         PushPage(new AddHostPage { InitialTarget = initialTarget, AutoConnect = autoConnect, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
 
@@ -227,7 +332,7 @@ public sealed class MobileAwShell : Component, INavigator
         ShowPairing(host.Name, _workspace.BeginPairing(host));
 
     public void ShowPairing(string hostName, PairingAttempt attempt) =>
-        PushPage(new PairingPage { HostName = hostName, Attempt = attempt, Navigator = this, SafeArea = _bridge.SafeArea });
+        PushPage(new PairingPage { HostName = hostName, Attempt = attempt, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
 
     public void ShowAccessPassword(RemoteHost host) =>
         PushPage(new AccessPasswordPage { Host = host, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
@@ -238,7 +343,7 @@ public sealed class MobileAwShell : Component, INavigator
     public void ShowSignIn() => _ = _account.SignInAsync();
 
     public void ShowSettings() =>
-        PushPage(new SettingsPage { Navigator = this, SafeArea = _bridge.SafeArea });
+        PushPage(new SettingsPage { Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
 
     public void ShowVoiceSettings() =>
         PushPage(new VoiceSettingsPage { Voice = _voice, Navigator = this, SafeArea = _bridge.SafeArea });
@@ -248,6 +353,15 @@ public sealed class MobileAwShell : Component, INavigator
 
     public void ShowWallet() =>
         PushPage(new WalletPage { Account = _account, Navigator = this, SafeArea = _bridge.SafeArea });
+
+    public void ShowUsage(RemoteHost? host = null) =>
+        PushPage(new UsagePage { Host = host, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
+
+    public void ShowTunnels(RemoteHost? host = null) =>
+        PushPage(new TunnelsPage { Host = host, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
+
+    public void ShowDesktopSettings(RemoteHost? host = null) =>
+        PushPage(new DesktopSettingsPage { Host = host, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
 
     public void ShowTab(string tabId)
     {

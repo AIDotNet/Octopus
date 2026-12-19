@@ -18,6 +18,7 @@ public sealed class AddHostPage : Component
 
     public string? InitialTarget { get; set; }
     public bool AutoConnect { get; set; }
+    public bool AutoScan { get; set; }
     public IRemoteWorkspace? Workspace { get; set; }
     public INavigator? Navigator { get; set; }
     public MobileSafeAreaState? SafeArea { get; set; }
@@ -31,6 +32,10 @@ public sealed class AddHostPage : Component
             {
                 Connect();
             }
+        }
+        else if (AutoScan && MobileHost.ScanQrCode is not null)
+        {
+            _ = ScanQrAsync();
         }
         SafeArea?.SafeAreaChanged += OnSafeAreaChanged;
     }
@@ -139,8 +144,12 @@ public sealed class AddHostPage : Component
         var scanned = await MobileHost.ScanQrCode().ConfigureAwait(false);
         if (!string.IsNullOrWhiteSpace(scanned))
         {
-            _target = scanned;
-            Connect();
+            MobileUiDispatcher.Post(() =>
+            {
+                if (!IsMounted) return;
+                _target = scanned;
+                Connect();
+            });
         }
     }
 }

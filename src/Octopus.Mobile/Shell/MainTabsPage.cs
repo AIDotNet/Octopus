@@ -1,8 +1,11 @@
+using System.Text.Json;
+using System.Text.Json.Serialization;
 using AwA.Arc;
 using AwA.Arc.Mobile;
 using AwAUI.UI;
 using Octopus.Mobile.Account;
 using Octopus.Mobile.Bots;
+using Octopus.Mobile.Common;
 using Octopus.Mobile.Hosts;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Platform;
@@ -14,10 +17,48 @@ using MobileTextArea = AwA.Arc.Mobile.TextArea;
 
 namespace Octopus.Mobile.Shell;
 
+/// <summary>Target kind selectable in Quick Dispatch.</summary>
+public enum QuickDispatchTargetKind
+{
+    Bot,
+    Project,
+}
+
+/// <summary>Selectable target (Project or Bot across paired hosts) in Quick Dispatch.</summary>
+public sealed record QuickDispatchTarget(
+    string Key,
+    QuickDispatchTargetKind Kind,
+    string Label,
+    string HostId,
+    string HostName,
+    string TargetId,
+    bool IsHostOnline,
+    RemoteBot? Bot,
+    RemoteProject? Project);
+
+/// <summary>Persisted offline Quick Dispatch record stored in <c>quick-dispatch-outbox.json</c>.</summary>
+public sealed class QuickDispatchOutboxRecord
+{
+    public string Id { get; set; } = string.Empty;
+    public string TargetKey { get; set; } = string.Empty;
+    public string TargetKind { get; set; } = "project";
+    public string HostId { get; set; } = string.Empty;
+    public string HostName { get; set; } = string.Empty;
+    public string TargetId { get; set; } = string.Empty;
+    public string TargetLabel { get; set; } = string.Empty;
+    public string Prompt { get; set; } = string.Empty;
+    public long CreatedAtMs { get; set; }
+}
+
+[JsonSourceGenerationOptions(PropertyNamingPolicy = JsonKnownNamingPolicy.CamelCase, WriteIndented = true)]
+[JsonSerializable(typeof(List<QuickDispatchOutboxRecord>))]
+internal sealed partial class QuickDispatchOutboxJsonContext : JsonSerializerContext;
+
 /// <summary>
 /// Four-tab primary mobile workspace screen (<c>Activity</c>, <c>Bots</c>, <c>Devices</c>, <c>Me</c>)
 /// built on <see cref="Page"/>, <see cref="Tabbar"/>, <see cref="PullToRefresh"/>, <see cref="Sheet"/>,
-/// and <see cref="ActionSheet"/>.
+/// and <see cref="ActionSheet"/>, including Quick Dispatch with target selector, quick prompt chips,
+/// and a persisted offline Outbox (<c>quick-dispatch-outbox.json</c>).
 /// </summary>
 public sealed class MainTabsPage : Component
 {
@@ -25,28 +66,36 @@ public sealed class MainTabsPage : Component
     public const string TabBotsId = "bots";
     public const string TabHostsId = "hosts";
     public const string TabAccountId = "account";
+    public const string OutboxFileName = "quick-dispatch-outbox.json";
 
     private string _activeTabId = TabActivityId;
     private bool _searchOpen;
     private string _searchQuery = string.Empty;
     private bool _quickDispatchOpen;
     private string _quickDispatchPrompt = string.Empty;
+    private string? _selectedTargetKey;
+    private bool _dispatching;
+    private string? _dispatchError;
+    private string? _dispatchNotice;
     private bool _botsAddMenuOpen;
     private bool _isRefreshing;
     private IDisposable? _overlayBackSubscription;
     private readonly BotsTabView _botsTabView = new();
+    private readonly List<QuickDispatchOutboxRecord> _outbox = [];
 
     public IRemoteWorkspace? Workspace { get; set; }
     public IAccountSession? Account { get; set; }
     public MobileUpdater? Updater { get; set; }
     public INavigator? Navigator { get; set; }
     public MobileSafeAreaState? SafeArea { get; set; }
+    public string? OutboxDirectory { get; set; }
 
     public string ActiveTabId => _activeTabId;
-
     public bool IsSearchOpen => _searchOpen;
-
     public bool IsQuickDispatchOpen => _quickDispatchOpen;
+    public string QuickDispatchDraft => _quickDispatchPrompt;
+    public string? SelectedQuickDispatchTargetKey => _selectedTargetKey;
+    public IReadOnlyList<QuickDispatchOutboxRecord> OutboxItems => _outbox;
 
     public void SelectTab(string tabId)
     {
@@ -67,13 +116,177 @@ public sealed class MainTabsPage : Component
         {
             _quickDispatchPrompt = initialDraft;
         }
+        _dispatchError = null;
+        _dispatchNotice = null;
         _quickDispatchOpen = true;
         if (IsMounted) Invalidate();
     }
 
+    public void SelectQuickDispatchTarget(string targetKey)
+    {
+        _selectedTargetKey = targetKey;
+        _dispatchError = null;
+        if (IsMounted) Invalidate();
+    }
+
+    public void ApplyQuickPrompt(string promptText)
+    {
+        if (string.IsNullOrWhiteSpace(promptText)) return;
+        _quickDispatchPrompt = promptText.Trim();
+        _dispatchError = null;
+        if (IsMounted) Invalidate();
+    }
+
+    public void ReloadOutbox()
+    {
+        _outbox.Clear();
+        var path = ResolveOutboxPath();
+        if (path is null || !File.Exists(path)) return;
+        try
+        {
+            var json = File.ReadAllText(path);
+            var records = JsonSerializer.Deserialize(json, QuickDispatchOutboxJsonContext.Default.ListQuickDispatchOutboxRecord);
+            if (records is { Count: > 0 })
+            {
+                foreach (var rec in records)
+                {
+                    if (!string.IsNullOrWhiteSpace(rec.Prompt))
+                    {
+                        _outbox.Add(rec);
+                    }
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException)
+        {
+        }
+        if (IsMounted) Invalidate();
+    }
+
+    public IReadOnlyList<QuickDispatchTarget> BuildQuickDispatchTargets(IRemoteWorkspace workspace)
+    {
+        var targets = new List<QuickDispatchTarget>();
+        var orderedHosts = workspace.Hosts
+            .Where(static h => h.IsPaired)
+            .OrderByDescending(static h => h.IsOnline)
+            .ToList();
+
+        foreach (var host in orderedHosts)
+        {
+            foreach (var bot in host.Bots)
+            {
+                targets.Add(new QuickDispatchTarget(
+                    Key: $"bot:{host.Id}:{bot.Id}",
+                    Kind: QuickDispatchTargetKind.Bot,
+                    Label: bot.Name,
+                    HostId: host.Id,
+                    HostName: host.Name,
+                    TargetId: bot.Id,
+                    IsHostOnline: host.IsOnline,
+                    Bot: bot,
+                    Project: null));
+            }
+        }
+
+        foreach (var host in orderedHosts)
+        {
+            foreach (var project in host.Projects)
+            {
+                targets.Add(new QuickDispatchTarget(
+                    Key: $"proj:{host.Id}:{project.Id}",
+                    Kind: QuickDispatchTargetKind.Project,
+                    Label: project.Name,
+                    HostId: host.Id,
+                    HostName: host.Name,
+                    TargetId: project.Id,
+                    IsHostOnline: host.IsOnline,
+                    Bot: null,
+                    Project: project));
+            }
+        }
+
+        return targets;
+    }
+
+    public async Task DispatchOrQueueAsync(CancellationToken cancellationToken = default)
+    {
+        var workspace = Workspace ?? MobileHost.Workspace;
+        await DispatchQuickPromptAsync(workspace, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<bool> ResendOutboxItemAsync(string recordId, CancellationToken cancellationToken = default)
+    {
+        var workspace = Workspace ?? MobileHost.Workspace;
+        var record = _outbox.FirstOrDefault(r => string.Equals(r.Id, recordId, StringComparison.Ordinal));
+        if (record is null) return false;
+
+        var host = workspace.Hosts.FirstOrDefault(h => string.Equals(h.Id, record.HostId, StringComparison.Ordinal));
+        if (host is null || !host.IsOnline)
+        {
+            MobileUiDispatcher.Post(() =>
+            {
+                _dispatchError = MobileLangResources.Get(MobileLangResourceKind.QuickDispatchOutboxHostOfflineHint);
+                if (IsMounted) Invalidate();
+            });
+            return false;
+        }
+
+        try
+        {
+            RemoteSession? opened = null;
+            if (string.Equals(record.TargetKind, "bot", StringComparison.OrdinalIgnoreCase))
+            {
+                var bot = host.Bots.FirstOrDefault(b => string.Equals(b.Id, record.TargetId, StringComparison.Ordinal));
+                if (bot is null) return false;
+                opened = await DispatchToBotAsync(workspace, bot, record.Prompt, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                var project = host.Projects.FirstOrDefault(p => string.Equals(p.Id, record.TargetId, StringComparison.Ordinal));
+                if (project is null) return false;
+                opened = await DispatchToProjectAsync(workspace, project, record.Prompt, cancellationToken).ConfigureAwait(false);
+            }
+
+            _outbox.RemoveAll(r => string.Equals(r.Id, record.Id, StringComparison.Ordinal));
+            SaveOutbox();
+            MobileUiDispatcher.Post(() =>
+            {
+                _dispatchError = null;
+                if (IsMounted) Invalidate();
+                if (opened is not null)
+                {
+                    Navigator?.ShowSession(opened);
+                }
+            });
+            return true;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
+        {
+            MobileUiDispatcher.Post(() =>
+            {
+                _dispatchError = ex.Message;
+                if (IsMounted) Invalidate();
+            });
+            return false;
+        }
+    }
+
+    public void DiscardOutboxItem(string recordId)
+    {
+        if (_outbox.RemoveAll(r => string.Equals(r.Id, recordId, StringComparison.Ordinal)) > 0)
+        {
+            SaveOutbox();
+            if (IsMounted) Invalidate();
+        }
+    }
+
     protected override void OnMount()
     {
-        Workspace?.Changed += OnChanged; Account?.Changed += OnChanged; SafeArea?.SafeAreaChanged += OnSafeAreaChanged; MobileLangResources.LanguageChanged += OnLanguageChanged;
+        ReloadOutbox();
+        Workspace?.Changed += OnChanged;
+        Account?.Changed += OnChanged;
+        SafeArea?.SafeAreaChanged += OnSafeAreaChanged;
+        MobileLangResources.LanguageChanged += OnLanguageChanged;
 
         _overlayBackSubscription = MobileBackNavigation.Register(MobileBackPriority.Overlay, HandleOverlayBack);
     }
@@ -82,10 +295,13 @@ public sealed class MainTabsPage : Component
     {
         _overlayBackSubscription?.Dispose();
         _overlayBackSubscription = null;
-        Workspace?.Changed -= OnChanged; Account?.Changed -= OnChanged; SafeArea?.SafeAreaChanged -= OnSafeAreaChanged; MobileLangResources.LanguageChanged -= OnLanguageChanged;
+        Workspace?.Changed -= OnChanged;
+        Account?.Changed -= OnChanged;
+        SafeArea?.SafeAreaChanged -= OnSafeAreaChanged;
+        MobileLangResources.LanguageChanged -= OnLanguageChanged;
     }
 
-    private void OnChanged() { if (IsMounted) Invalidate(); }
+    private void OnChanged() => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
     private void OnSafeAreaChanged(AwAUI.Platform.Thickness _) { if (IsMounted) Invalidate(); }
     private void OnLanguageChanged(object? sender, string language) { if (IsMounted) Invalidate(); }
 
@@ -292,8 +508,11 @@ public sealed class MainTabsPage : Component
                         }
                         finally
                         {
-                            _isRefreshing = false;
-                            if (IsMounted) Invalidate();
+                            MobileUiDispatcher.Post(() =>
+                            {
+                                _isRefreshing = false;
+                                if (IsMounted) Invalidate();
+                            });
                         }
                     },
                     Children = [tabBody],
@@ -384,8 +603,142 @@ public sealed class MainTabsPage : Component
         };
     }
 
-    private Node BuildQuickDispatchSheet(IRemoteWorkspace workspace) =>
-        new Sheet
+    private Node BuildQuickDispatchSheet(IRemoteWorkspace workspace)
+    {
+        var targets = BuildQuickDispatchTargets(workspace);
+        var selected = ResolveSelectedTarget(targets);
+        var items = new List<Node>();
+
+        // 1. Target selector (Projects + Bots across paired hosts)
+        items.Add(new Text(MobileLangResources.Get(MobileLangResourceKind.QuickDispatchTargetLabel)) { Class = "mob-section-title" });
+        if (targets.Count == 0)
+        {
+            items.Add(new Text(MobileLangResources.Get(MobileLangResourceKind.QuickDispatchNoTargets)) { Class = "mob-card-muted" });
+        }
+        else
+        {
+            var targetChips = new List<Node>();
+            foreach (var target in targets)
+            {
+                var captured = target;
+                var isSelected = selected is not null && string.Equals(captured.Key, selected.Key, StringComparison.Ordinal);
+                var suffix = captured.IsHostOnline ? string.Empty : $" ({MobileLangResources.Get(MobileLangResourceKind.LinkOffline)})";
+                var btn = new MobileButton
+                {
+                    Label = $"{captured.Label} · {captured.HostName}{suffix}",
+                    Icon = captured.Kind == QuickDispatchTargetKind.Bot ? ArcIcons.MessageSquare : ArcIcons.Monitor,
+                    Variant = isSelected ? MobileButtonVariant.Filled : MobileButtonVariant.Tinted,
+                    OnClick = ev => SelectQuickDispatchTarget(captured.Key),
+                };
+                var btnWrap = new Div { Children = [btn] };
+                btnWrap.Attributes["data-testid"] = $"quick-dispatch-target-{captured.Key}";
+                targetChips.Add(btnWrap);
+            }
+            var targetWrap = new Div { Class = "mob-chip-wrap", Children = [.. targetChips] };
+            targetWrap.Attributes["data-testid"] = "quick-dispatch-targets";
+            items.Add(targetWrap);
+        }
+
+        // 2. Quick prompt chips
+        string[] quickChips =
+        [
+            MobileLangResources.Get(MobileLangResourceKind.QuickDispatchChipCi),
+            MobileLangResources.Get(MobileLangResourceKind.QuickDispatchChipSummary),
+            MobileLangResources.Get(MobileLangResourceKind.QuickDispatchChipTests),
+        ];
+        var chipNodes = new List<Node>(quickChips.Length);
+        for (var i = 0; i < quickChips.Length; i++)
+        {
+            var chipText = quickChips[i];
+            var chip = new MobileButton
+            {
+                Label = chipText,
+                Variant = MobileButtonVariant.Tinted,
+                OnClick = ev => ApplyQuickPrompt(chipText),
+            };
+            var chipWrap = new Div { Children = [chip] };
+            chipWrap.Attributes["data-testid"] = $"quick-dispatch-chip-{i}";
+            chipNodes.Add(chipWrap);
+        }
+        items.Add(new Div { Class = "mob-chip-wrap", Children = [.. chipNodes] });
+
+        // 3. Prompt editor
+        items.Add(new MobileTextArea
+        {
+            Label = MobileLangResources.Get(MobileLangResourceKind.NewSessionPrompt),
+            Placeholder = MobileLangResources.Get(MobileLangResourceKind.QuickDispatchPromptPlaceholder),
+            Value = _quickDispatchPrompt,
+            ValueChanged = v =>
+            {
+                _quickDispatchPrompt = v;
+                _dispatchError = null;
+                if (IsMounted) Invalidate();
+            },
+            Rows = 3,
+        });
+
+        if (!string.IsNullOrWhiteSpace(_dispatchError))
+        {
+            items.Add(new Text(_dispatchError) { Class = "mob-pill mob-pill-danger" });
+        }
+
+        if (!string.IsNullOrWhiteSpace(_dispatchNotice))
+        {
+            items.Add(new Text(_dispatchNotice) { Class = "mob-pill mob-pill-success" });
+        }
+
+        var isOfflineTarget = selected is { IsHostOnline: false };
+        var sendLabel = _dispatching
+            ? MobileLangResources.Get(MobileLangResourceKind.QuickDispatchSendingAction)
+            : isOfflineTarget
+                ? MobileLangResources.Get(MobileLangResourceKind.QuickDispatchSaveOfflineAction)
+                : MobileLangResources.Get(MobileLangResourceKind.QuickDispatchSendAction);
+
+        items.Add(new MobileButton
+        {
+            Label = sendLabel,
+            Variant = MobileButtonVariant.Filled,
+            FullWidth = true,
+            Disabled = _dispatching || selected is null || string.IsNullOrWhiteSpace(_quickDispatchPrompt),
+            IsLoading = _dispatching,
+            Class = "mob-btn-stretch",
+            OnClick = ev => { _ = DispatchQuickPromptAsync(workspace); },
+        });
+
+        // 4. Persisted Offline Outbox section
+        if (_outbox.Count > 0)
+        {
+            items.Add(new Text(MobileLangResources.Format(MobileLangResourceKind.QuickDispatchOutboxHeader, _outbox.Count)) { Class = "mob-section-title" });
+            foreach (var rec in _outbox.ToArray())
+            {
+                var captured = rec;
+                var hostOnline = workspace.Hosts.Any(h => string.Equals(h.Id, captured.HostId, StringComparison.Ordinal) && h.IsOnline);
+                var card = new Div
+                {
+                    Class = "mob-card",
+                    Children =
+                    [
+                        new Text($"{captured.TargetLabel} · {captured.HostName}") { Class = "mob-card-title" },
+                        new Text(captured.Prompt) { Class = "mob-card-muted" },
+                        ActivityTabView.BuildTwoColumnActionButtons(
+                            leftId: $"outbox-resend-{captured.Id}",
+                            leftLabel: MobileLangResources.Get(MobileLangResourceKind.QuickDispatchOutboxResendOne),
+                            leftVariant: hostOnline ? MobileButtonVariant.Filled : MobileButtonVariant.Tinted,
+                            leftDestructive: false,
+                            leftClick: () => { _ = ResendOutboxItemAsync(captured.Id); },
+                            rightId: $"outbox-discard-{captured.Id}",
+                            rightLabel: MobileLangResources.Get(MobileLangResourceKind.QuickDispatchOutboxDiscard),
+                            rightVariant: MobileButtonVariant.Tinted,
+                            rightDestructive: true,
+                            rightClick: () => DiscardOutboxItem(captured.Id)),
+                    ],
+                };
+                card.Attributes["data-testid"] = $"quick-dispatch-outbox-{captured.Id}";
+                items.Add(card);
+            }
+        }
+
+        return new Sheet
         {
             Open = true,
             OpenChanged = open =>
@@ -395,51 +748,168 @@ public sealed class MainTabsPage : Component
             },
             Title = MobileLangResources.Get(MobileLangResourceKind.QuickDispatchSheetTitle),
             ShowGrabber = true,
-            Detents = [0.75],
+            Detents = [0.85],
             Children =
             [
                 new Div
                 {
                     Class = "mob-body",
-                    Children =
-                    [
-                        new MobileTextArea
-                        {
-                            Label = MobileLangResources.Get(MobileLangResourceKind.QuickDispatchTargetLabel),
-                            Placeholder = MobileLangResources.Get(MobileLangResourceKind.QuickDispatchPromptPlaceholder),
-                            Value = _quickDispatchPrompt,
-                            ValueChanged = v =>
-                            {
-                                _quickDispatchPrompt = v;
-                                if (IsMounted) Invalidate();
-                            },
-                            Rows = 3,
-                        },
-                        new MobileButton
-                        {
-                            Label = MobileLangResources.Get(MobileLangResourceKind.QuickDispatchSendAction),
-                            Variant = MobileButtonVariant.Filled,
-                            FullWidth = true,
-                            Class = "mob-btn-stretch",
-                            OnClick = ev =>
-                            {
-                                var targetProject = workspace.Hosts.Where(static h => h.IsPaired && h.IsOnline)
-                                    .SelectMany(static h => h.Projects)
-                                    .FirstOrDefault();
-                                if (targetProject is not null && !string.IsNullOrWhiteSpace(_quickDispatchPrompt))
-                                {
-                                    var created = workspace.CreateSessionAsync(
-                                        targetProject,
-                                        new NewSessionRequest(SessionKind.Agent, "claude", Prompt: _quickDispatchPrompt)).GetAwaiter().GetResult();
-                                    _quickDispatchPrompt = string.Empty;
-                                    _quickDispatchOpen = false;
-                                    if (IsMounted) Invalidate();
-                                    Navigator?.ShowSession(created);
-                                }
-                            },
-                        },
-                    ],
+                    Children = [.. items],
                 },
             ],
         };
+    }
+
+    private QuickDispatchTarget? ResolveSelectedTarget(IReadOnlyList<QuickDispatchTarget> targets)
+    {
+        if (targets.Count == 0) return null;
+        if (!string.IsNullOrWhiteSpace(_selectedTargetKey))
+        {
+            var match = targets.FirstOrDefault(t => string.Equals(t.Key, _selectedTargetKey, StringComparison.Ordinal));
+            if (match is not null) return match;
+        }
+        _selectedTargetKey = targets[0].Key;
+        return targets[0];
+    }
+
+    private async Task DispatchQuickPromptAsync(IRemoteWorkspace workspace, CancellationToken cancellationToken = default)
+    {
+        if (_dispatching || string.IsNullOrWhiteSpace(_quickDispatchPrompt)) return;
+
+        var targets = BuildQuickDispatchTargets(workspace);
+        var target = ResolveSelectedTarget(targets);
+        if (target is null) return;
+
+        var prompt = _quickDispatchPrompt.Trim();
+
+        // Queue into persistent offline outbox when target host is offline.
+        if (!target.IsHostOnline)
+        {
+            QueueToOutbox(target, prompt);
+            return;
+        }
+
+        _dispatching = true;
+        _dispatchError = null;
+        _dispatchNotice = null;
+        if (IsMounted) Invalidate();
+
+        try
+        {
+            RemoteSession created;
+            if (target.Kind == QuickDispatchTargetKind.Bot && target.Bot is { } bot)
+            {
+                created = await DispatchToBotAsync(workspace, bot, prompt, cancellationToken).ConfigureAwait(false);
+            }
+            else if (target.Project is { } project)
+            {
+                created = await DispatchToProjectAsync(workspace, project, prompt, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                return;
+            }
+
+            MobileUiDispatcher.Post(() =>
+            {
+                _quickDispatchPrompt = string.Empty;
+                _quickDispatchOpen = false;
+                _dispatching = false;
+                if (IsMounted) Invalidate();
+                Navigator?.ShowSession(created);
+            });
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
+        {
+            QueueToOutbox(target, prompt, ex.Message);
+        }
+    }
+
+    private void QueueToOutbox(QuickDispatchTarget target, string prompt, string? reason = null)
+    {
+        var record = new QuickDispatchOutboxRecord
+        {
+            Id = Guid.NewGuid().ToString("N"),
+            TargetKey = target.Key,
+            TargetKind = target.Kind == QuickDispatchTargetKind.Bot ? "bot" : "project",
+            HostId = target.HostId,
+            HostName = target.HostName,
+            TargetId = target.TargetId,
+            TargetLabel = target.Label,
+            Prompt = prompt,
+            CreatedAtMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds(),
+        };
+        _outbox.Add(record);
+        SaveOutbox();
+
+        MobileUiDispatcher.Post(() =>
+        {
+            _dispatching = false;
+            _quickDispatchPrompt = string.Empty;
+            _dispatchError = reason;
+            _dispatchNotice = MobileLangResources.Get(MobileLangResourceKind.QuickDispatchOutboxSavedToast);
+            if (IsMounted) Invalidate();
+        });
+    }
+
+    private static async Task<RemoteSession> DispatchToBotAsync(
+        IRemoteWorkspace workspace,
+        RemoteBot bot,
+        string prompt,
+        CancellationToken cancellationToken)
+    {
+        var existing = bot.Sessions.FirstOrDefault();
+        var session = existing is not null
+            ? await workspace.OpenBotChatAsync(bot, existing, cancellationToken).ConfigureAwait(false)
+            : await workspace.CreateBotChatAsync(bot, title: null, bot.AgentId, cancellationToken).ConfigureAwait(false);
+        await workspace.SendConversationMessageAsync(session, prompt, cancellationToken).ConfigureAwait(false);
+        return session;
+    }
+
+    private static Task<RemoteSession> DispatchToProjectAsync(
+        IRemoteWorkspace workspace,
+        RemoteProject project,
+        string prompt,
+        CancellationToken cancellationToken)
+    {
+        var agentId = project.Host.Agents.FirstOrDefault()?.Id ?? "claude";
+        return workspace.CreateSessionAsync(
+            project,
+            new NewSessionRequest(SessionKind.Agent, agentId, Prompt: prompt),
+            cancellationToken);
+    }
+
+    private string? ResolveOutboxPath()
+    {
+        var dir = OutboxDirectory ?? MobilePreferences.Current.DataDirectory;
+        return string.IsNullOrWhiteSpace(dir) ? null : Path.Combine(dir, OutboxFileName);
+    }
+
+    private void SaveOutbox()
+    {
+        var path = ResolveOutboxPath();
+        if (path is null) return;
+        string? temp = null;
+        try
+        {
+            var dir = Path.GetDirectoryName(path)!;
+            Directory.CreateDirectory(dir);
+            var json = JsonSerializer.Serialize(_outbox, QuickDispatchOutboxJsonContext.Default.ListQuickDispatchOutboxRecord);
+            temp = Path.Combine(dir, $"{OutboxFileName}.{Guid.NewGuid():N}.tmp");
+            File.WriteAllText(temp, json);
+            File.Move(temp, path, overwrite: true);
+            temp = null;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+        }
+        finally
+        {
+            if (temp is not null && File.Exists(temp))
+            {
+                try { File.Delete(temp); }
+                catch (Exception ex) when (ex is IOException or UnauthorizedAccessException) { }
+            }
+        }
+    }
 }

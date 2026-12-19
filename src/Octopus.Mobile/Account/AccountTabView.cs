@@ -2,7 +2,9 @@ using AwA.Arc;
 using AwA.Arc.Mobile;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
+using Octopus.Mobile.Hosts;
 using Octopus.Mobile.Localization;
+using Octopus.Mobile.Platform;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Updates;
 using Octopus.Mobile.Workspace;
@@ -12,7 +14,7 @@ using MobileButtonVariant = AwA.Arc.Mobile.ButtonVariant;
 namespace Octopus.Mobile.Account;
 
 /// <summary>
-/// Tab 3 (Me / Account): account card, sign-in/out actions, Wallet, Voice Input,
+/// Tab 3 (Me / Account): account card, Octopus Cloud Machine card, sign-in/out actions, Wallet, Voice Input,
 /// Settings Center, App Updates row with availability badge, and paired mobile devices list.
 /// </summary>
 public sealed class AccountTabView : Component
@@ -24,15 +26,19 @@ public sealed class AccountTabView : Component
 
     protected override void OnMount()
     {
-        Account?.Changed += OnChanged; MobileLangResources.LanguageChanged += OnLanguageChanged;
+        Account?.Changed += OnChanged;
+        Workspace?.Changed += OnChanged;
+        MobileLangResources.LanguageChanged += OnLanguageChanged;
     }
 
     protected override void OnUnmount()
     {
-        Account?.Changed -= OnChanged; MobileLangResources.LanguageChanged -= OnLanguageChanged;
+        Account?.Changed -= OnChanged;
+        Workspace?.Changed -= OnChanged;
+        MobileLangResources.LanguageChanged -= OnLanguageChanged;
     }
 
-    private void OnChanged() { if (IsMounted) Invalidate(); }
+    private void OnChanged() => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
     private void OnLanguageChanged(object? sender, string language) { if (IsMounted) Invalidate(); }
 
     protected override Node Build()
@@ -143,7 +149,14 @@ public sealed class AccountTabView : Component
             ],
         };
 
-        var children = new List<Node> { accountCard, servicesGroup };
+        var children = new List<Node> { accountCard };
+
+        if (account.IsSignedIn && (workspace.IsCloudEnabled || workspace.CloudMachine is not null))
+        {
+            children.Add(DevicesTabView.BuildCloudMachineCard(workspace, Navigator, testId: "account-cloud-card"));
+        }
+
+        children.Add(servicesGroup);
 
         if (workspace.OtherDevices.Count > 0)
         {

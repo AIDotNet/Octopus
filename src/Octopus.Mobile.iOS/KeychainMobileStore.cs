@@ -1,3 +1,4 @@
+using Octopus.Mobile.Remote;
 using Security;
 
 namespace Octopus.Mobile.iOS;
@@ -6,7 +7,7 @@ namespace Octopus.Mobile.iOS;
 /// Stores sensitive mobile credentials in the iOS Keychain (<c>AfterFirstUnlockThisDeviceOnly</c>),
 /// keeping device keys non-migratable across device backups while ordinary data lives in <see cref="DataDirectory"/>.
 /// </summary>
-public sealed class KeychainMobileStore
+public sealed class KeychainMobileStore : IMobileRemoteStore
 {
     private const string Service = "com.aidotnet.octopus.mobile";
 
@@ -20,16 +21,18 @@ public sealed class KeychainMobileStore
 
     private static SecRecord Query(string name) => new(SecKind.GenericPassword) { Service = Service, Account = name };
 
-    public Task<string?> GetSecretAsync(string name)
+    public Task<string?> GetSecretAsync(string name, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         var found = SecKeyChain.QueryAsData(Query(name), wantPersistentReference: false, out var status);
         if (status == SecStatusCode.ItemNotFound || found is null) return Task.FromResult<string?>(null);
         if (status != SecStatusCode.Success) throw new IOException($"The keychain did not give the secret {name}: {status}.");
         return Task.FromResult<string?>(found.ToString(NSStringEncoding.UTF8));
     }
 
-    public Task SetSecretAsync(string name, string? value)
+    public Task SetSecretAsync(string name, string? value, CancellationToken cancellationToken = default)
     {
+        cancellationToken.ThrowIfCancellationRequested();
         if (value is null)
         {
             var removed = SecKeyChain.Remove(Query(name));

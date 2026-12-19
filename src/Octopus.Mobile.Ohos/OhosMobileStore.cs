@@ -1,5 +1,6 @@
 using System.Security.Cryptography;
 using System.Text;
+using Octopus.Mobile.Remote;
 
 namespace Octopus.Mobile.Ohos;
 
@@ -143,7 +144,7 @@ internal sealed class FileBackedAesGcmSecretCipher(string secretsDirectory) : IO
 /// HarmonyOS persistent encrypted secret store writing sealed credentials into
 /// <c>DataDirectory/secrets/</c> with 0600 permissions and atomic temp-file replacement.
 /// </summary>
-public sealed class OhosMobileStore
+public sealed class OhosMobileStore : IMobileRemoteStore
 {
     private const string SecretsFolderName = "secrets";
     private readonly string _secretsDirectory;

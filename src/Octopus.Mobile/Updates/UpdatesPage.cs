@@ -1,3 +1,4 @@
+using System.ComponentModel;
 using AwA.Arc.Mobile;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
@@ -9,8 +10,8 @@ using MobileButtonVariant = AwA.Arc.Mobile.ButtonVariant;
 
 namespace Octopus.Mobile.Updates;
 
-/// <summary>In-app update check, release notes viewer, download, and defer page.</summary>
-public sealed class UpdatesPage : Component
+/// <summary>In-app update check, release notes viewer, download progress, and defer page.</summary>
+public sealed class UpdatesPage : AwAUI.UI.Component
 {
     public MobileUpdater? Updater { get; set; }
     public INavigator? Navigator { get; set; }
@@ -18,25 +19,33 @@ public sealed class UpdatesPage : Component
 
     protected override void OnMount()
     {
+        var updater = Updater ?? MobileHost.Updater;
+        updater.PropertyChanged += OnUpdaterChanged;
         SafeArea?.SafeAreaChanged += OnSafeAreaChanged;
     }
 
     protected override void OnUnmount()
     {
+        var updater = Updater ?? MobileHost.Updater;
+        updater.PropertyChanged -= OnUpdaterChanged;
         SafeArea?.SafeAreaChanged -= OnSafeAreaChanged;
     }
+
+    private void OnUpdaterChanged(object? sender, PropertyChangedEventArgs e) =>
+        MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
 
     private void OnSafeAreaChanged(AwAUI.Platform.Thickness _) { if (IsMounted) Invalidate(); }
 
     protected override Node Build()
     {
         var updater = Updater ?? MobileHost.Updater;
+        var percent = (int)Math.Round(Math.Clamp(updater.DownloadProgress * 100.0, 0, 100));
         var stateLabel = updater.State switch
         {
             MobileUpdateState.Checking => MobileLangResources.Get(MobileLangResourceKind.UpdateChecking),
             MobileUpdateState.UpToDate => MobileLangResources.Get(MobileLangResourceKind.UpdateUpToDate),
             MobileUpdateState.Available => $"{MobileLangResources.Get(MobileLangResourceKind.UpdateAvailable)} {updater.AvailableVersion}",
-            MobileUpdateState.Downloading => MobileLangResources.Get(MobileLangResourceKind.UpdateDownloading),
+            MobileUpdateState.Downloading => $"{MobileLangResources.Get(MobileLangResourceKind.UpdateDownloading)} ({percent}%)",
             MobileUpdateState.Ready => MobileLangResources.Get(MobileLangResourceKind.UpdateReady),
             MobileUpdateState.Failed => updater.ErrorMessage ?? MobileLangResources.Get(MobileLangResourceKind.UpdateFailedNetwork),
             _ => $"v{updater.InstalledVersion}",
@@ -53,19 +62,17 @@ public sealed class UpdatesPage : Component
             cardChildren.Add(MobileMarkdownRenderer.Build(updater.ReleaseNotes));
         }
 
-        if (updater.State == MobileUpdateState.Available)
+        if (updater.State is MobileUpdateState.Available or MobileUpdateState.Ready)
         {
             cardChildren.Add(new MobileButton
             {
-                Label = MobileLangResources.Get(MobileLangResourceKind.UpdateActionDownload),
+                Label = updater.State == MobileUpdateState.Ready
+                    ? MobileLangResources.Get(MobileLangResourceKind.UpdateActionInstall)
+                    : MobileLangResources.Get(MobileLangResourceKind.UpdateActionDownload),
                 Variant = MobileButtonVariant.Filled,
                 FullWidth = true,
                 Class = "mob-btn-stretch",
-                OnClick = ev =>
-                {
-                    _ = updater.DownloadAndInstallAsync();
-                    if (IsMounted) Invalidate();
-                },
+                OnClick = ev => _ = updater.DownloadAndInstallAsync(),
             });
             cardChildren.Add(new MobileButton
             {
@@ -73,7 +80,7 @@ public sealed class UpdatesPage : Component
                 Variant = MobileButtonVariant.Tinted,
                 FullWidth = true,
                 Class = "mob-btn-stretch",
-                OnClick = ev =>
+                OnClick = _ =>
                 {
                     updater.Defer(3);
                     if (IsMounted) Invalidate();
@@ -82,17 +89,16 @@ public sealed class UpdatesPage : Component
         }
         else
         {
+            var isBusy = updater.State is MobileUpdateState.Checking or MobileUpdateState.Downloading;
             cardChildren.Add(new MobileButton
             {
                 Label = MobileLangResources.Get(MobileLangResourceKind.Refresh),
                 Variant = MobileButtonVariant.Filled,
                 FullWidth = true,
+                Disabled = isBusy,
+                IsLoading = isBusy,
                 Class = "mob-btn-stretch",
-                OnClick = ev =>
-                {
-                    updater.CheckNowAsync().GetAwaiter().GetResult();
-                    if (IsMounted) Invalidate();
-                },
+                OnClick = ev => _ = updater.CheckNowAsync(),
             });
         }
 

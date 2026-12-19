@@ -11,6 +11,7 @@ using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Demo;
+using Octopus.Mobile.Remote;
 
 namespace Octopus.Mobile.Desktop;
 
@@ -32,10 +33,11 @@ internal static class Program
         var openDevTools = HasFlag(args, "--devtools");
         var forceDark = HasFlag(args, "--dark");
         var forceLight = HasFlag(args, "--light");
+        var demoMode = HasFlag(args, "--demo") || MobileHost.IsDemoEnvironmentRequested();
         var width = ParseDimension(args, "--width", (float)MobileAwApplication.PreviewWidth, min: 320, max: 1440);
         var height = ParseDimension(args, "--height", (float)MobileAwApplication.PreviewHeight, min: 568, max: 2560);
 
-        ConfigurePreviewHost(forceDark, forceLight);
+        ConfigurePreviewHost(dataDirectory, demoMode, forceDark, forceLight);
 
         var application = new MobileAwApplication();
 
@@ -78,7 +80,7 @@ internal static class Program
         return builder.RunApplication(application, args);
     }
 
-    private static void ConfigurePreviewHost(bool forceDark, bool forceLight)
+    private static void ConfigurePreviewHost(string dataDirectory, bool demoMode, bool forceDark, bool forceLight)
     {
         if (forceDark)
         {
@@ -89,9 +91,17 @@ internal static class Program
             MobilePreferences.Current.ThemeMode = MobileThemeMode.Light;
         }
 
-        // Preview defaults to deterministic demo data while keeping real OS browser opening active.
-        MobileHost.Workspace = new DemoWorkspace();
-        MobileHost.Account = new DemoAccount();
+        MobileHost.DeviceName = $"{Environment.MachineName} (Mobile Preview)";
+        if (demoMode)
+        {
+            MobileHost.Workspace = new DemoWorkspace();
+            MobileHost.Account = new DemoAccount();
+        }
+        else
+        {
+            MobileHost.RemoteStore = new FileMobileRemoteStore(dataDirectory);
+        }
+
         MobileHost.OpenBrowser = OpenBrowser;
         MobileHost.SupportsAppleSignIn = false;
         MobileHost.SupportsExternalTopUp = true;

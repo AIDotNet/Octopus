@@ -82,6 +82,15 @@ public static class MobileHost
 
     public static bool IsBackgrounded => Volatile.Read(ref s_backgrounded) != 0;
 
+    /// <summary>Returns true when <c>OCTOPUS_DEMO=1</c> (or true/yes) explicitly opts into deterministic demo mode.</summary>
+    public static bool IsDemoEnvironmentRequested()
+    {
+        var raw = Environment.GetEnvironmentVariable("OCTOPUS_DEMO")?.Trim();
+        return string.Equals(raw, "1", StringComparison.Ordinal)
+            || string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(raw, "yes", StringComparison.OrdinalIgnoreCase);
+    }
+
     public static event Action<Uri>? DeepLinkReceived;
     public static event Action? Backgrounded;
     public static event Action? Foregrounded;
@@ -428,6 +437,11 @@ public sealed class MobileAwApplication : Application
             ? action => _platform.Dispatcher.Post(action)
             : null;
 
+        if (MobileHost.HasExplicitWorkspace && !_preferLiveRemote)
+        {
+            return;
+        }
+
         var explicitStore = _remoteStore ?? MobileHost.RemoteStore;
         if (explicitStore is not null)
         {
@@ -437,19 +451,14 @@ public sealed class MobileAwApplication : Application
                 _deviceName ?? MobileHost.DeviceName,
                 _officialServer ?? MobileHost.OfficialRelayServer,
                 dispatchToUi,
-                startBackgroundRefresh: false,
-                bindEvenWhenUnpaired: _preferLiveRemote) && bound is not null)
+                startBackgroundRefresh: true,
+                bindEvenWhenUnpaired: true) && bound is not null)
             {
                 _ownedRemoteBridge = bound;
                 RemoteBridge = bound;
                 _ = bound.LiveWorkspace.RefreshAsync();
             }
 
-            return;
-        }
-
-        if (MobileHost.HasExplicitWorkspace && !_preferLiveRemote)
-        {
             return;
         }
 

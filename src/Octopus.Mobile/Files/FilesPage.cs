@@ -5,13 +5,19 @@ using Octopus.Mobile.Localization;
 using Octopus.Mobile.Platform;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
+using MobileButton = AwA.Arc.Mobile.Button;
+using MobileButtonVariant = AwA.Arc.Mobile.ButtonVariant;
 
 namespace Octopus.Mobile.Files;
 
-/// <summary>Remote project file browser supporting directory traversal, search filtering, and multi-format preview.</summary>
+/// <summary>Remote project file browser supporting async directory traversal, search filtering, and multi-format preview.</summary>
 public sealed class FilesPage : Component
 {
     private string _query = string.Empty;
+    private IReadOnlyList<RemoteFileEntry> _entries = [];
+    private bool _loading = true;
+    private string? _error;
+    private CancellationTokenSource? _loadCts;
 
     public required RemoteProject Project { get; set; }
     public string? Folder { get; set; }
@@ -22,19 +28,77 @@ public sealed class FilesPage : Component
     protected override void OnMount()
     {
         SafeArea?.SafeAreaChanged += OnSafeAreaChanged;
+        _ = LoadEntriesAsync();
     }
 
     protected override void OnUnmount()
     {
         SafeArea?.SafeAreaChanged -= OnSafeAreaChanged;
+        CancelLoad();
     }
 
     private void OnSafeAreaChanged(AwAUI.Platform.Thickness _) { if (IsMounted) Invalidate(); }
 
+    private void CancelLoad()
+    {
+        var cts = Interlocked.Exchange(ref _loadCts, null);
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            cts.Dispose();
+        }
+    }
+
+    private async Task LoadEntriesAsync()
+    {
+        CancelLoad();
+        var cts = new CancellationTokenSource();
+        _loadCts = cts;
+        var ct = cts.Token;
+
+        _loading = true;
+        _error = null;
+        if (IsMounted) Invalidate();
+
+        try
+        {
+            var workspace = Workspace ?? MobileHost.Workspace;
+            var entries = await workspace.ListFilesAsync(Project, Folder, ct).ConfigureAwait(false);
+            if (ct.IsCancellationRequested) return;
+
+            MobileUiDispatcher.Post(() =>
+            {
+                if (!IsMounted || ct.IsCancellationRequested) return;
+                _entries = entries;
+                _loading = false;
+                _error = null;
+                Invalidate();
+            });
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
+        {
+            MobileUiDispatcher.Post(() =>
+            {
+                if (!IsMounted || ct.IsCancellationRequested) return;
+                _loading = false;
+                _error = ex.Message;
+                Invalidate();
+            });
+        }
+    }
+
     protected override Node Build()
     {
-        var workspace = Workspace ?? MobileHost.Workspace;
-        var entries = workspace.ListFilesAsync(Project, Folder).GetAwaiter().GetResult()
+        var entries = _entries
             .Where(e => string.IsNullOrWhiteSpace(_query) || e.Name.Contains(_query, StringComparison.OrdinalIgnoreCase))
             .OrderByDescending(static e => e.IsDirectory)
             .ThenBy(static e => e.Name, StringComparer.OrdinalIgnoreCase)
@@ -55,7 +119,35 @@ public sealed class FilesPage : Component
             },
         };
 
-        if (entries.Count == 0)
+        if (_loading)
+        {
+            children.Add(new Div
+            {
+                Class = "mob-card",
+                Children = [new Text(MobileLangResources.Get(MobileLangResourceKind.WorkspaceTaskLoading)) { Class = "mob-card-muted" }],
+            });
+        }
+        else if (_error is not null)
+        {
+            children.Add(new Div
+            {
+                Class = "mob-card",
+                Children =
+                [
+                    new Text(_error) { Class = "mob-card-muted" },
+                    new MobileButton
+                    {
+                        Label = MobileLangResources.Get(MobileLangResourceKind.SessionLoadingRetry),
+                        Icon = ArcIcons.RefreshCw,
+                        Variant = MobileButtonVariant.Tinted,
+                        FullWidth = true,
+                        Class = "mob-btn-stretch",
+                        OnClick = ev => _ = LoadEntriesAsync(),
+                    },
+                ],
+            });
+        }
+        else if (entries.Count == 0)
         {
             children.Add(new Div
             {

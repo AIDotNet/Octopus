@@ -129,6 +129,11 @@ public sealed class OhosAwHost : IDisposable
 
     public static bool IsDemoModeEnabled()
     {
+        if (MobileHost.IsDemoEnvironmentRequested())
+        {
+            return true;
+        }
+
         var raw = Environment.GetEnvironmentVariable(DemoModeEnvVar)?.Trim();
         return string.Equals(raw, "1", StringComparison.Ordinal)
             || string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase)
@@ -156,7 +161,7 @@ public sealed class OhosAwHost : IDisposable
         var platform = new OhosPlatform(bridge, width, height, density);
         OhosNativeHost.Attach(platform);
 
-        ConfigureMobileHost(platform);
+        ConfigureMobileHost(platform, store);
 
         var window = platform.MainWindow ?? (OhosWindow)platform.CreateWindow(new WindowOptions
         {
@@ -191,10 +196,19 @@ public sealed class OhosAwHost : IDisposable
         return new OhosAwHost(platform, window, application, lifetime, renderer, store, attachment);
     }
 
-    private static void ConfigureMobileHost(OhosPlatform platform)
+    private static void ConfigureMobileHost(OhosPlatform platform, OhosMobileStore store)
     {
-        MobileHost.Workspace = new DemoWorkspace();
-        MobileHost.Account = new DemoAccount();
+        MobileHost.DeviceName = OhosDeviceInfo.GetDeviceDisplayName();
+        if (IsDemoModeEnabled())
+        {
+            MobileHost.Workspace = new DemoWorkspace();
+            MobileHost.Account = new DemoAccount();
+        }
+        else
+        {
+            MobileHost.RemoteStore = store;
+        }
+
         MobileHost.SupportsAppleSignIn = false;
         MobileHost.SupportsExternalTopUp = true;
         MobileHost.Updater = MobileUpdater.Unsupported;

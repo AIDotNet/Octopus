@@ -118,7 +118,17 @@ public sealed record PairingAttempt(
     string HostName,
     string Code,
     string PairingUri,
-    Task<bool> Completion);
+    Task<bool> Completion,
+    Action? CancelAction = null,
+    string? TargetKey = null,
+    string? HostId = null,
+    Task<string>? CodeTask = null,
+    Func<string?>? ErrorProvider = null)
+{
+    public void Cancel() => CancelAction?.Invoke();
+
+    public string? ErrorMessage => ErrorProvider?.Invoke();
+}
 
 public sealed record PendingApproval(
     string Id,
@@ -136,13 +146,33 @@ public sealed record ConversationStep(
     string Target,
     bool Failed = false);
 
+public sealed record ConversationQuestionChoice(
+    string Id,
+    string Label,
+    string? Detail = null);
+
+public sealed record ConversationQuestionField(
+    string Id,
+    string Prompt,
+    bool MultiSelect,
+    bool AllowFreeText,
+    IReadOnlyList<ConversationQuestionChoice> Choices);
+
+public sealed record ConversationQuestion(
+    string EntryId,
+    string Title,
+    IReadOnlyList<ConversationQuestionField> Fields,
+    bool IsResolved = false,
+    string? ResolvedSummary = null);
+
 public sealed record ConversationEntry(
     string Id,
     bool IsUser,
     string Markdown,
     DateTimeOffset Timestamp,
     IReadOnlyList<ConversationStep>? Steps = null,
-    PendingApproval? Approval = null);
+    PendingApproval? Approval = null,
+    ConversationQuestion? Question = null);
 
 public sealed record BotCalendarEntry(
     string Id,
@@ -159,6 +189,65 @@ public sealed record BotChannelBinding(
     string ChannelName,
     string Status,
     bool Connected);
+
+public sealed record BotDocumentContent(
+    string FileName,
+    string Text,
+    byte[] RawBytes,
+    bool CanSave);
+
+public sealed record MobileCloudMachine(
+    string Id,
+    string Name,
+    string? DeviceId,
+    string State,
+    string Stage,
+    bool Online,
+    bool Throttled,
+    int CpuMilli,
+    int MemoryMb,
+    int DiskGb,
+    int TrafficGb,
+    long TotalTrafficBytes,
+    long TrafficLimitBytes,
+    long DiskPeakBytes,
+    long DiskLimitBytes,
+    string? LastError)
+{
+    public bool IsRunning => string.Equals(State, "running", StringComparison.OrdinalIgnoreCase);
+    public bool IsHibernated => string.Equals(State, "hibernated", StringComparison.OrdinalIgnoreCase);
+    public bool IsTransitioning => State is "provisioning" or "starting" or "stopping";
+}
+
+public sealed partial class RemoteBotWorkItem : ObservableObject
+{
+    public RemoteBotWorkItem(RemoteBot bot, string id, int number, string title, string status = "planned")
+    {
+        Bot = bot;
+        Id = id;
+        Number = number;
+        Title = title;
+        Status = status;
+    }
+
+    public RemoteBot Bot { get; }
+    public string Id { get; }
+    public int Number { get; }
+    [ObservableProperty] public partial string Title { get; set; }
+    [ObservableProperty] public partial string Status { get; set; }
+    [ObservableProperty] public partial string? Question { get; set; }
+    [ObservableProperty] public partial IReadOnlyList<string> Options { get; set; } = [];
+    [ObservableProperty] public partial string? ChatId { get; set; }
+    [ObservableProperty] public partial string? Meta { get; set; }
+    [ObservableProperty] public partial DateTimeOffset? StartAt { get; set; }
+    [ObservableProperty] public partial DateTimeOffset? DueAt { get; set; }
+    [ObservableProperty] public partial int? Progress { get; set; }
+
+    public bool IsClosed => string.Equals(Status, "done", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Status, "canceled", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsNeedsYou => string.Equals(Status, "needsYou", StringComparison.OrdinalIgnoreCase);
+}
 
 public sealed partial class RemoteHost : ObservableObject
 {
@@ -177,7 +266,9 @@ public sealed partial class RemoteHost : ObservableObject
     [ObservableProperty] public partial bool IsConnecting { get; set; }
     [ObservableProperty] public partial bool AcceptsPassword { get; set; }
     [ObservableProperty] public partial bool IsCloud { get; set; }
+    [ObservableProperty] public partial string? CloudMachineId { get; set; }
     [ObservableProperty] public partial string? CloudState { get; set; }
+    [ObservableProperty] public partial string? CloudStage { get; set; }
     public DateTimeOffset? LastSeen { get; set; }
     public string? Platform { get; set; }
     public ObservableCollection<RemoteProject> Projects { get; } = [];
@@ -186,6 +277,8 @@ public sealed partial class RemoteHost : ObservableObject
     [ObservableProperty] public partial IReadOnlyList<AgentOption> Agents { get; set; } = [];
 
     public bool IsOnline => Link != HostLink.Offline;
+
+    public bool IsCloudHibernated => IsCloud && string.Equals(CloudState, "hibernated", StringComparison.OrdinalIgnoreCase);
 }
 
 public sealed partial class RemoteProject : ObservableObject
@@ -266,9 +359,13 @@ public sealed partial class RemoteBot : ObservableObject
     [ObservableProperty] public partial string RoleSummary { get; set; }
     public string Color { get; }
     [ObservableProperty] public partial string SoulMarkdown { get; set; } = string.Empty;
+    [ObservableProperty] public partial string MemoryMarkdown { get; set; } = string.Empty;
+    [ObservableProperty] public partial string HomePath { get; set; } = string.Empty;
+    [ObservableProperty] public partial bool IsPaused { get; set; }
     [ObservableProperty] public partial bool IsOnline { get; set; } = true;
     public ObservableCollection<BotChannelBinding> Channels { get; } = [];
     public ObservableCollection<BotCalendarEntry> Schedules { get; } = [];
+    public ObservableCollection<RemoteBotWorkItem> Items { get; } = [];
     public ObservableCollection<RemoteSession> Sessions { get; } = [];
 }
 

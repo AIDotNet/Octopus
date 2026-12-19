@@ -144,7 +144,14 @@ public sealed partial class LiveRemoteWorkspace
                         {
                             added = diff.Added;
                             removed = diff.Removed;
-                            preview = string.Join("\n", diff.Lines.Take(12).Select(static l => l.Text));
+                            preview = string.Join("\n", diff.Lines.Take(400).Select(static l => l.Kind switch
+                            {
+                                0 => l.Text,
+                                2 => "+" + l.Text,
+                                3 => "-" + l.Text,
+                                4 => l.Text,
+                                _ => " " + l.Text,
+                            }));
                         }
                     }
                     catch (Exception e) when (e is IOException or RemoteException or JsonException)

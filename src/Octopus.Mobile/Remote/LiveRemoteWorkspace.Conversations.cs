@@ -37,6 +37,11 @@ public sealed partial class LiveRemoteWorkspace
         return [];
     }
 
+    Task<IReadOnlyList<ConversationEntry>> IRemoteWorkspace.AttachConversationAsync(
+        RemoteSession session,
+        CancellationToken cancellationToken) =>
+        AttachConversationAsync(session, reconnect: false, cancellationToken);
+
     /// <summary>
     /// Attaches to a host ACP GUI conversation, fetches the initial <see cref="AcpSnapshotMessage"/>,
     /// and subscribes to live <c>acp/update</c> deltas (both v1 and v2 block deltas).
@@ -138,6 +143,73 @@ public sealed partial class LiveRemoteWorkspace
 
         RaiseChanged();
         return optimistic;
+    }
+
+    public async Task CancelConversationAsync(RemoteSession session, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        var client = await EnsureClientAsync(session.Project.Host.Id, cancellationToken).ConfigureAwait(false);
+        try
+        {
+            await client.CancelTurnAsync(session.Id, cancellationToken).ConfigureAwait(false);
+        }
+        catch (RemoteException e)
+        {
+            throw new IOException(e.Message, e);
+        }
+    }
+
+    public async Task AnswerQuestionAsync(
+        RemoteSession session,
+        string entryId,
+        IReadOnlyDictionary<string, List<string>>? answers,
+        IReadOnlyDictionary<string, string>? freeText = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(session);
+        ArgumentException.ThrowIfNullOrWhiteSpace(entryId);
+        var client = await EnsureClientAsync(session.Project.Host.Id, cancellationToken).ConfigureAwait(false);
+
+        var wireAnswers = answers is { Count: > 0 }
+            ? answers.ToDictionary(static kv => kv.Key, static kv => new List<string>(kv.Value), StringComparer.Ordinal)
+            : null;
+        var wireFreeText = freeText is { Count: > 0 }
+            ? freeText.ToDictionary(static kv => kv.Key, static kv => kv.Value, StringComparer.Ordinal)
+            : null;
+
+        try
+        {
+            await client.RespondAsync(new AcpRespondMessage
+            {
+                ItemId = session.Id,
+                EntryId = entryId,
+                Answers = wireAnswers,
+                FreeText = wireFreeText,
+            }, cancellationToken).ConfigureAwait(false);
+        }
+        catch (RemoteException e)
+        {
+            throw new IOException(e.Message, e);
+        }
+
+        await UiAsync(() =>
+        {
+            if (_conversationTracks.TryGetValue(session.Id, out var track))
+            {
+                for (var i = 0; i < track.RenderedEntries.Count; i++)
+                {
+                    if (track.RenderedEntries[i].Question is { } existing && string.Equals(existing.EntryId, entryId, StringComparison.Ordinal))
+                    {
+                        track.RenderedEntries[i] = track.RenderedEntries[i] with
+                        {
+                            Question = existing with { IsResolved = true, ResolvedSummary = "Submitted" },
+                        };
+                    }
+                }
+            }
+        }).ConfigureAwait(false);
+
+        RaiseChanged();
     }
 
     public async Task ResolveApprovalAsync(PendingApproval approval, bool allow, CancellationToken cancellationToken = default)
@@ -512,11 +584,26 @@ public sealed partial class LiveRemoteWorkspace
                     break;
 
                 case AcpEntryKinds.Question when wire.Question is { } question:
+                    var mappedFields = question.Fields
+                        .Select(static f => new ConversationQuestionField(
+                            f.Id,
+                            f.Prompt,
+                            f.MultiSelect,
+                            f.AllowFreeText,
+                            [.. f.Choices.Select(static c => new ConversationQuestionChoice(c.Id, c.Label, c.Detail))]))
+                        .ToList();
+                    var mappedQuestion = new ConversationQuestion(
+                        wire.Id,
+                        question.Title,
+                        mappedFields,
+                        question.IsResolved,
+                        question.ResolvedSummary);
                     track.RenderedEntries.Add(new ConversationEntry(
                         wire.Id,
                         IsUser: false,
                         question.Title,
-                        DateTimeOffset.UtcNow));
+                        DateTimeOffset.UtcNow,
+                        Question: mappedQuestion));
                     break;
 
                 default:

@@ -26,8 +26,19 @@ internal static class IosHostBootstrap
         SecretStore = new KeychainMobileStore(directory);
         MobilePreferences.Current.Load(directory);
 
-        MobileHost.Workspace = new DemoWorkspace();
-        MobileHost.Account = new DemoAccount();
+        var deviceName = UIDevice.CurrentDevice.Name?.Trim();
+        MobileHost.DeviceName = string.IsNullOrWhiteSpace(deviceName) ? "iPhone" : deviceName;
+
+        if (MobileHost.IsDemoEnvironmentRequested())
+        {
+            MobileHost.Workspace = new DemoWorkspace();
+            MobileHost.Account = new DemoAccount();
+        }
+        else
+        {
+            MobileHost.RemoteStore = SecretStore;
+        }
+
         MobileHost.OpenBrowser = OpenBrowser;
         MobileHost.SupportsAppleSignIn = true;
         MobileHost.SupportsExternalTopUp = false;

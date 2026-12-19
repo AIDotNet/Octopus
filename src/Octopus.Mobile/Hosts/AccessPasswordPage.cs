@@ -14,6 +14,8 @@ public sealed class AccessPasswordPage : Component
 {
     private string _password = string.Empty;
     private string? _error;
+    private bool _submitting;
+    private CancellationTokenSource? _submitCts;
 
     public required RemoteHost Host { get; set; }
     public IRemoteWorkspace? Workspace { get; set; }
@@ -28,9 +30,26 @@ public sealed class AccessPasswordPage : Component
     protected override void OnUnmount()
     {
         SafeArea?.SafeAreaChanged -= OnSafeAreaChanged;
+        CancelSubmit();
     }
 
     private void OnSafeAreaChanged(AwAUI.Platform.Thickness _) { if (IsMounted) Invalidate(); }
+
+    private void CancelSubmit()
+    {
+        var cts = Interlocked.Exchange(ref _submitCts, null);
+        if (cts is not null)
+        {
+            try
+            {
+                cts.Cancel();
+            }
+            catch (ObjectDisposedException)
+            {
+            }
+            cts.Dispose();
+        }
+    }
 
     protected override Node Build() =>
         new Page
@@ -72,21 +91,25 @@ public sealed class AccessPasswordPage : Component
                                         if (IsMounted) Invalidate();
                                     },
                                     ErrorText = _error,
-                                    OnSubmit = _ => Submit(),
+                                    Disabled = _submitting,
+                                    OnSubmit = ev => _ = SubmitAsync(),
                                 },
                                 new MobileButton
                                 {
                                     Label = MobileLangResources.Get(MobileLangResourceKind.AccessPasswordSubmit),
                                     Variant = MobileButtonVariant.Filled,
                                     FullWidth = true,
+                                    Disabled = _submitting,
+                                    IsLoading = _submitting,
                                     Class = "mob-btn-stretch",
-                                    OnClick = _ => Submit(),
+                                    OnClick = ev => _ = SubmitAsync(),
                                 },
                                 new MobileButton
                                 {
                                     Label = MobileLangResources.Get(MobileLangResourceKind.AccessPasswordUsePairing),
                                     Variant = MobileButtonVariant.Plain,
                                     FullWidth = true,
+                                    Disabled = _submitting,
                                     Class = "mob-btn-stretch",
                                     OnClick = _ => Navigator?.ShowPairing(Host),
                                 },
@@ -97,23 +120,57 @@ public sealed class AccessPasswordPage : Component
             ],
         };
 
-    private void Submit()
+    private async Task SubmitAsync()
     {
-        var workspace = Workspace ?? MobileHost.Workspace;
-        var outcome = workspace.AccessWithPasswordAsync(Host, _password).GetAwaiter().GetResult();
-        if (outcome == AccessOutcome.Succeeded)
-        {
-            Navigator?.Back();
-            Navigator?.ShowHost(Host);
-            return;
-        }
+        if (_submitting) return;
 
-        _error = outcome switch
-        {
-            AccessOutcome.NotAPassword => MobileLangResources.Get(MobileLangResourceKind.AccessPasswordInvalid),
-            AccessOutcome.HostOffline => MobileLangResources.Get(MobileLangResourceKind.AccessPasswordUnreachable),
-            _ => MobileLangResources.Get(MobileLangResourceKind.AccessPasswordWrong),
-        };
+        CancelSubmit();
+        var cts = new CancellationTokenSource();
+        _submitCts = cts;
+        var ct = cts.Token;
+
+        _submitting = true;
+        _error = null;
         if (IsMounted) Invalidate();
+
+        try
+        {
+            var workspace = Workspace ?? MobileHost.Workspace;
+            var outcome = await workspace.AccessWithPasswordAsync(Host, _password, ct).ConfigureAwait(false);
+            if (ct.IsCancellationRequested) return;
+
+            MobileUiDispatcher.Post(() =>
+            {
+                if (!IsMounted || ct.IsCancellationRequested) return;
+                _submitting = false;
+                if (outcome == AccessOutcome.Succeeded)
+                {
+                    Navigator?.Back();
+                    Navigator?.ShowHost(Host);
+                    return;
+                }
+
+                _error = outcome switch
+                {
+                    AccessOutcome.NotAPassword => MobileLangResources.Get(MobileLangResourceKind.AccessPasswordInvalid),
+                    AccessOutcome.HostOffline => MobileLangResources.Get(MobileLangResourceKind.AccessPasswordUnreachable),
+                    _ => MobileLangResources.Get(MobileLangResourceKind.AccessPasswordWrong),
+                };
+                Invalidate();
+            });
+        }
+        catch (OperationCanceledException) when (ct.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
+        {
+            MobileUiDispatcher.Post(() =>
+            {
+                if (!IsMounted || ct.IsCancellationRequested) return;
+                _submitting = false;
+                _error = ex.Message;
+                Invalidate();
+            });
+        }
     }
 }

@@ -194,6 +194,7 @@ public sealed class RelayMobileAccountSession : IAccountSession, IDisposable
     private readonly RelaySession _session;
     private readonly MobileRemoteSettings _settings;
     private readonly string _deviceName;
+    private CoWorkIntegrationStatus? _cachedCoWorkStatus;
     private bool _disposed;
 
     public RelayMobileAccountSession(RelaySession session, MobileRemoteSettings settings, string deviceName)
@@ -211,13 +212,81 @@ public sealed class RelayMobileAccountSession : IAccountSession, IDisposable
     public string? Email => _session.Account?.Email;
     public string? Server => string.IsNullOrWhiteSpace(_settings.Server) ? null : _settings.Server;
     public string WalletBalanceText { get; set; } = "--";
+    public CoWorkIntegrationStatus? CachedCoWorkStatus => _cachedCoWorkStatus;
     public bool SignInEnded => _session.SignInEnded;
+    public bool IsSigningIn { get; private set; }
+    public string? PendingSignInCode { get; private set; }
+    public Uri? PendingSignInUri { get; private set; }
+    public string? LastSignInError { get; private set; }
 
     public event Action? Changed;
 
+    /// <summary>Raised during browser device-code sign-in as soon as the user code and verification URI are ready.</summary>
+    public event Action<string, Uri>? SignInVerificationReady;
+
     public async Task SignInAsync(string? server = null, CancellationToken cancellationToken = default)
     {
-        if (!string.IsNullOrWhiteSpace(server))
+        IsSigningIn = true;
+        PendingSignInCode = null;
+        PendingSignInUri = null;
+        LastSignInError = null;
+        Changed?.Invoke();
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(server))
+            {
+                if (RelayAccountClient.ParseUrl(server) is not { } parsed)
+                {
+                    throw new IOException("Invalid relay server address.");
+                }
+
+                if (parsed != RelayAccountClient.ParseUrl(_settings.Server))
+                {
+                    await _session.ForgetAsync().ConfigureAwait(false);
+                }
+
+                _settings.Use(server);
+            }
+
+            _settings.LocalOnly = false;
+            var login = await _session.BeginSignInAsync(_deviceName, cancellationToken).ConfigureAwait(false);
+            var verificationUri = login.VerificationUriComplete ?? login.VerificationUri;
+            PendingSignInCode = login.UserCode;
+            PendingSignInUri = verificationUri;
+            SignInVerificationReady?.Invoke(login.UserCode, verificationUri);
+            Changed?.Invoke();
+
+            // Open the verification URL in the OS browser before polling so sign-in never hangs invisibly.
+            MobileHost.OpenBrowser?.Invoke(verificationUri);
+
+            var result = await _session.CompleteSignInAsync(login, cancellationToken).ConfigureAwait(false);
+            if (result != RelaySignInResult.SignedIn)
+            {
+                throw new IOException($"Sign-in did not complete ({result}).");
+            }
+        }
+        catch (Exception ex) when (ex is IOException or RelayException or InvalidOperationException)
+        {
+            LastSignInError = ex.Message;
+            throw;
+        }
+        finally
+        {
+            IsSigningIn = false;
+            PendingSignInCode = null;
+            PendingSignInUri = null;
+            Changed?.Invoke();
+        }
+    }
+
+    public async Task SignInWithKeyAsync(string server, string accessKey, CancellationToken cancellationToken = default)
+    {
+        IsSigningIn = true;
+        LastSignInError = null;
+        Changed?.Invoke();
+
+        try
         {
             if (RelayAccountClient.ParseUrl(server) is not { } parsed)
             {
@@ -230,32 +299,19 @@ public sealed class RelayMobileAccountSession : IAccountSession, IDisposable
             }
 
             _settings.Use(server);
+            _settings.LocalOnly = false;
+            await _session.SignInWithKeyAsync(accessKey, _deviceName, cancellationToken).ConfigureAwait(false);
         }
-
-        _settings.LocalOnly = false;
-        var login = await _session.BeginSignInAsync(_deviceName, cancellationToken).ConfigureAwait(false);
-        var result = await _session.CompleteSignInAsync(login, cancellationToken).ConfigureAwait(false);
-        if (result != RelaySignInResult.SignedIn)
+        catch (Exception ex) when (ex is IOException or RelayException or InvalidOperationException)
         {
-            throw new IOException($"Sign-in did not complete ({result}).");
+            LastSignInError = ex.Message;
+            throw;
         }
-    }
-
-    public async Task SignInWithKeyAsync(string server, string accessKey, CancellationToken cancellationToken = default)
-    {
-        if (RelayAccountClient.ParseUrl(server) is not { } parsed)
+        finally
         {
-            throw new IOException("Invalid relay server address.");
+            IsSigningIn = false;
+            Changed?.Invoke();
         }
-
-        if (parsed != RelayAccountClient.ParseUrl(_settings.Server))
-        {
-            await _session.ForgetAsync().ConfigureAwait(false);
-        }
-
-        _settings.Use(server);
-        _settings.LocalOnly = false;
-        await _session.SignInWithKeyAsync(accessKey, _deviceName, cancellationToken).ConfigureAwait(false);
     }
 
     public Task<RelayEmailStartResult> StartEmailSignInAsync(string email, CancellationToken cancellationToken = default) =>
@@ -285,7 +341,101 @@ public sealed class RelayMobileAccountSession : IAccountSession, IDisposable
     public async Task SignOutAsync(CancellationToken cancellationToken = default)
     {
         _settings.LocalOnly = false;
+        _cachedCoWorkStatus = null;
+        WalletBalanceText = "--";
         await _session.SignOutAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<CoWorkIntegrationStatus?> GetCoWorkStatusAsync(CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _session.GetAsync(fresh: false, cancellationToken).ConfigureAwait(false);
+        if (endpoint is null)
+        {
+            _cachedCoWorkStatus = null;
+            WalletBalanceText = "--";
+            Changed?.Invoke();
+            return null;
+        }
+
+        var status = await RelayCoWorkClient.GetStatusAsync(endpoint.Url, endpoint.Token, cancellationToken).ConfigureAwait(false);
+        _cachedCoWorkStatus = status;
+        if (status?.Wallet is { } wallet)
+        {
+            WalletBalanceText = FormatWalletCurrency(wallet.Currency, wallet.AvailableBalance);
+        }
+        Changed?.Invoke();
+        return status;
+    }
+
+    public async Task<CoWorkTeamsInfo?> GetCoWorkTeamsAsync(CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _session.GetAsync(fresh: false, cancellationToken).ConfigureAwait(false);
+        return endpoint is null
+            ? null
+            : await RelayCoWorkClient.GetTeamsAsync(endpoint.Url, endpoint.Token, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<(bool Succeeded, string? SelectedTeamId, string? SelectedTeamName, string? Error)> SelectCoWorkTeamAsync(
+        string teamId,
+        CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _session.GetAsync(fresh: false, cancellationToken).ConfigureAwait(false);
+        if (endpoint is null)
+        {
+            return (false, null, null, "not_signed_in");
+        }
+
+        var result = await RelayCoWorkClient.SelectTeamAsync(endpoint.Url, endpoint.Token, teamId, cancellationToken).ConfigureAwait(false);
+        if (result.Succeeded)
+        {
+            await GetCoWorkStatusAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return result;
+    }
+
+    public async Task<CoWorkRechargeOptionsResult> GetCoWorkRechargeOptionsAsync(CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _session.GetAsync(fresh: false, cancellationToken).ConfigureAwait(false);
+        return endpoint is null
+            ? new CoWorkRechargeOptionsResult(false, null, "not_signed_in")
+            : await RelayCoWorkClient.GetRechargeOptionsAsync(endpoint.Url, endpoint.Token, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<CoWorkRechargeCheckoutResult> CreateCoWorkRechargeCheckoutAsync(
+        decimal amount,
+        string? currency = null,
+        CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _session.GetAsync(fresh: false, cancellationToken).ConfigureAwait(false);
+        return endpoint is null
+            ? new CoWorkRechargeCheckoutResult(false, null, "not_signed_in")
+            : await RelayCoWorkClient.CreateRechargeCheckoutAsync(endpoint.Url, endpoint.Token, amount, currency, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task<CoWorkRechargeOrderResult> GetCoWorkRechargeOrderAsync(
+        string orderNo,
+        CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _session.GetAsync(fresh: false, cancellationToken).ConfigureAwait(false);
+        return endpoint is null
+            ? new CoWorkRechargeOrderResult(false, null, "not_signed_in")
+            : await RelayCoWorkClient.GetRechargeOrderAsync(endpoint.Url, endpoint.Token, orderNo, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static string FormatWalletCurrency(string? currency, decimal amount)
+    {
+        var code = string.IsNullOrWhiteSpace(currency) ? "USD" : currency.Trim().ToUpperInvariant();
+        var formatted = amount.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture);
+        return code switch
+        {
+            "USD" => $"${formatted}",
+            "CNY" => $"¥{formatted}",
+            "HKD" => $"HK${formatted}",
+            "EUR" => $"€{formatted}",
+            "GBP" => $"£{formatted}",
+            _ => $"{formatted} {code}",
+        };
     }
 
     private void OnUnderlyingChanged() => Changed?.Invoke();

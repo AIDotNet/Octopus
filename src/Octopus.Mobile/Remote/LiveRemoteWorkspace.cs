@@ -5,6 +5,7 @@ using System.Net.WebSockets;
 using System.Runtime.CompilerServices;
 using System.Text;
 using Octopus.Core.Terminals;
+using Octopus.Mobile.Localization;
 using Octopus.Mobile.Workspace;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
@@ -243,8 +244,26 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
         ArgumentNullException.ThrowIfNull(host);
         var relayTarget = RemoteHostConnections.RelayAddress(host.Id).ToString();
         var pairingUri = $"octopus://pair?host={Uri.EscapeDataString(host.Id)}";
-        var completion = PairInternalAsync(relayTarget, expectedHostId: host.Id, hostToUpdate: host, onVerificationCode: null, CancellationToken.None);
-        return new PairingAttempt(host.Name, _activePairingCode ?? "------", pairingUri, completion);
+        var cts = new CancellationTokenSource();
+        var codeTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? lastError = null;
+        var completion = PairInternalAsync(
+            relayTarget,
+            expectedHostId: host.Id,
+            hostToUpdate: host,
+            onVerificationCode: code => codeTcs.TrySetResult(code),
+            onError: err => Volatile.Write(ref lastError, err),
+            cts);
+        return new PairingAttempt(
+            host.Name,
+            _activePairingCode ?? "------",
+            pairingUri,
+            completion,
+            CancelAction: () => CancelPairingCts(cts),
+            TargetKey: relayTarget,
+            HostId: host.Id,
+            CodeTask: codeTcs.Task,
+            ErrorProvider: () => Volatile.Read(ref lastError));
     }
 
     public PairingAttempt BeginPairingByTarget(string target)
@@ -258,8 +277,37 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
             ? (link.Addresses.FirstOrDefault() ?? trimmed)
             : trimmed;
         var initialCode = link is not null ? "QR" : (_activePairingCode ?? "------");
-        var completion = PairInternalAsync(trimmed, expectedHostId: null, hostToUpdate: null, onVerificationCode: null, CancellationToken.None);
-        return new PairingAttempt(displayName, initialCode, pairingUri, completion);
+        var cts = new CancellationTokenSource();
+        var codeTcs = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        string? lastError = null;
+        var completion = PairInternalAsync(
+            trimmed,
+            expectedHostId: null,
+            hostToUpdate: null,
+            onVerificationCode: code => codeTcs.TrySetResult(code),
+            onError: err => Volatile.Write(ref lastError, err),
+            cts);
+        return new PairingAttempt(
+            displayName,
+            initialCode,
+            pairingUri,
+            completion,
+            CancelAction: () => CancelPairingCts(cts),
+            TargetKey: trimmed,
+            HostId: link?.DeviceId,
+            CodeTask: codeTcs.Task,
+            ErrorProvider: () => Volatile.Read(ref lastError));
+    }
+
+    private static void CancelPairingCts(CancellationTokenSource cts)
+    {
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
     }
 
     /// <summary>
@@ -492,6 +540,7 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
                 if (relay is not null)
                 {
                     devices = await RelayAccountClient.ListDevicesAsync(relay).ConfigureAwait(false);
+                    await TryRefreshCloudAsync(relay, CancellationToken.None).ConfigureAwait(false);
                 }
             }
             catch (Exception e) when (e is RelayException or IOException or OperationCanceledException or ObjectDisposedException)
@@ -1207,15 +1256,17 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
         string? expectedHostId,
         RemoteHost? hostToUpdate,
         Action<string>? onVerificationCode,
-        CancellationToken cancellationToken)
+        Action<string>? onError,
+        CancellationTokenSource cts)
     {
         await Task.Yield();
         try
         {
-            var peer = await PairWithCodeAsync(target, onVerificationCode, cancellationToken).ConfigureAwait(false);
+            var peer = await PairWithCodeAsync(target, onVerificationCode, cts.Token).ConfigureAwait(false);
             if (expectedHostId is not null && !string.Equals(peer.Id, expectedHostId, StringComparison.Ordinal))
             {
                 await _connections.RemoveHostAsync(peer.Id).ConfigureAwait(false);
+                onError?.Invoke(MobileLangResources.Get(MobileLangResourceKind.PairingFailed));
                 return false;
             }
 
@@ -1227,11 +1278,31 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
 
             return true;
         }
-        catch (Exception e) when (e is FormatException or HandshakeException or IOException or RemoteException
-                                      or OperationCanceledException or ObjectDisposedException
-                                      or WebSocketException or SocketException)
+        catch (HandshakeException e)
+        {
+            var msg = e.Status == HandshakeStatus.PairingClosed
+                ? MobileLangResources.Get(MobileLangResourceKind.PairingNotOpen)
+                : MobileLangResources.Get(MobileLangResourceKind.PairingFailed);
+            onError?.Invoke(msg);
+            return false;
+        }
+        catch (OperationCanceledException) when (cts.IsCancellationRequested)
         {
             return false;
+        }
+        catch (Exception e) when (e is IOException or WebSocketException or SocketException or OperationCanceledException)
+        {
+            onError?.Invoke(MobileLangResources.Get(MobileLangResourceKind.PairingUnreachable));
+            return false;
+        }
+        catch (Exception e) when (e is FormatException or RemoteException or ObjectDisposedException)
+        {
+            onError?.Invoke(MobileLangResources.Get(MobileLangResourceKind.PairingFailed));
+            return false;
+        }
+        finally
+        {
+            cts.Dispose();
         }
     }
 

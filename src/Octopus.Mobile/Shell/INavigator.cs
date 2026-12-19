@@ -19,6 +19,7 @@ public interface INavigator
     void ShowFiles(RemoteProject project, string? folder = null);
     void ShowFile(RemoteProject project, string path, bool editMode = false);
     void ShowChanges(RemoteProject project);
+    void ShowDiff(RemoteProject project, RemoteChange change);
     void ShowAddHost(string? initialTarget = null, bool autoConnect = false);
     void ShowPairing(RemoteHost host);
     void ShowPairing(string hostName, PairingAttempt attempt);
@@ -29,6 +30,9 @@ public interface INavigator
     void ShowVoiceSettings();
     void ShowUpdates();
     void ShowWallet();
+    void ShowUsage(RemoteHost? host = null);
+    void ShowTunnels(RemoteHost? host = null);
+    void ShowDesktopSettings(RemoteHost? host = null);
     void ShowTab(string tabId);
     void ShowFirst();
     bool Back();

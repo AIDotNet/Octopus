@@ -139,8 +139,19 @@ public sealed class AndroidApp : global::Android.App.Application
         SecretStore = new KeystoreMobileStore(directory);
         MobilePreferences.Current.Load(directory);
 
-        MobileHost.Workspace = new DemoWorkspace();
-        MobileHost.Account = new DemoAccount();
+        var deviceName = $"{global::Android.OS.Build.Manufacturer} {global::Android.OS.Build.Model}".Trim();
+        MobileHost.DeviceName = string.IsNullOrWhiteSpace(deviceName) ? "Android Phone" : deviceName;
+
+        if (MobileHost.IsDemoEnvironmentRequested())
+        {
+            MobileHost.Workspace = new DemoWorkspace();
+            MobileHost.Account = new DemoAccount();
+        }
+        else
+        {
+            MobileHost.RemoteStore = SecretStore;
+        }
+
         MobileHost.OpenBrowser = address => OpenBrowser(context, address);
         MobileHost.SupportsAppleSignIn = false;
         MobileHost.SupportsExternalTopUp = true;

@@ -3,6 +3,7 @@ using Android.Security.Keystore;
 using Java.Security;
 using Javax.Crypto;
 using Javax.Crypto.Spec;
+using Octopus.Mobile.Remote;
 
 namespace Octopus.Mobile.Android;
 
@@ -10,7 +11,7 @@ namespace Octopus.Mobile.Android;
 /// Seals the phone's secrets (device identity, relay session tokens) inside the app's private folder using
 /// AES-256-GCM backed by an Android Keystore hardware-protected key that never leaves the keystore.
 /// </summary>
-public sealed class KeystoreMobileStore
+public sealed class KeystoreMobileStore : IMobileRemoteStore
 {
     private const string Provider = "AndroidKeyStore";
     private const string Alias = "octopus.secrets";
