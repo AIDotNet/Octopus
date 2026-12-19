@@ -40,14 +40,13 @@
                     @State.Title
                 </text>
 
-                @if (State.HasWorkflowTasks)
+                @if (State.ShowCollapsedActiveTaskPreview)
                 {
-                    <span class="aw-activity-ratio-badge" data-slot="activity-tray-progress-badge">
-                        <text>@State.WorkflowProgressBadgeText</text>
-                    </span>
+                    <text style="font-size: var(--arc-type-xs); color: var(--arc-text-secondary); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;" data-slot="activity-tray-active-task">
+                        @State.ActiveWorkflowTaskTitle
+                    </text>
                 }
-
-                @if (!string.IsNullOrEmpty(State.SummaryText))
+                else if (State.ShowHeaderSummary)
                 {
                     <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1; min-width: 0;" data-slot="activity-tray-summary">
                         · @State.SummaryText
@@ -55,7 +54,19 @@
                 }
             </div>
 
-            <div style="display: flex; flex-direction: row; align-items: center; gap: 4px; flex-shrink: 0;">
+            <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex-shrink: 0;">
+                @if (State.HasWorkflowTasks)
+                {
+                    <div class="aw-activity-mini-progress" data-slot="activity-tray-mini-progress">
+                        <div class="@(State.HasFailed ? "aw-activity-mini-progress-fill failed" : State.IsAllWorkflowTasksCompleted ? "aw-activity-mini-progress-fill done" : "aw-activity-mini-progress-fill")"
+                             style="@($"width: {WorkflowProgressPercentStyle};")"></div>
+                    </div>
+                    <span class="@(State.IsAllWorkflowTasksCompleted ? "aw-activity-ratio-badge done" : "aw-activity-ratio-badge")"
+                          data-slot="activity-tray-progress-badge"
+                          data-done="@(State.IsAllWorkflowTasksCompleted ? "true" : "false")">
+                        <text>@State.WorkflowProgressBadgeText</text>
+                    </span>
+                }
                 @if (State.HasBackgroundActivities)
                 {
                     <div data-slot="activity-tray-clear-all">
@@ -82,8 +93,9 @@
             @if (State.HasWorkflowTasks)
             {
                 <div class="aw-activity-progress-track" data-slot="activity-tray-progress-bar">
-                    <div class="@(State.HasFailed ? "aw-activity-progress-fill failed" : "aw-activity-progress-fill")"
+                    <div class="@(State.HasFailed ? "aw-activity-progress-fill failed" : State.IsAllWorkflowTasksCompleted ? "aw-activity-progress-fill done" : "aw-activity-progress-fill")"
                          data-slot="activity-tray-progress-fill"
+                         data-done="@(State.IsAllWorkflowTasksCompleted ? "true" : "false")"
                          style="@($"width: {WorkflowProgressPercentStyle};")"></div>
                 </div>
             }

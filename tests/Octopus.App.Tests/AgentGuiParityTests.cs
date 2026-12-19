@@ -1087,15 +1087,38 @@ public sealed class AgentGuiParityTests
         var root = mounted.Root.RootElement;
 
         Assert.NotNull(FindByAttr(root, "data-slot", "activity-tray-spinner"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "activity-tray-mini-progress"));
+        Assert.Null(FindByAttr(root, "data-slot", "activity-tray-summary"));
+        var activeTaskEl = FindByAttr(root, "data-slot", "activity-tray-active-task");
+        Assert.NotNull(activeTaskEl);
+        Assert.Equal("Patch views", ExtractText(activeTaskEl));
         var ratioBadge = FindByAttr(root, "data-slot", "activity-tray-progress-badge");
         Assert.NotNull(ratioBadge);
         Assert.Equal("1/3", ExtractText(ratioBadge));
+        Assert.Equal("false", ratioBadge!.GetAttribute("data-done"));
 
         var progressBar = FindByAttr(root, "data-slot", "activity-tray-progress-bar");
         var progressFill = FindByAttr(root, "data-slot", "activity-tray-progress-fill");
         Assert.NotNull(progressBar);
         Assert.NotNull(progressFill);
-        Assert.Contains("33.3%", progressFill!.InlineStyle ?? string.Empty, StringComparison.Ordinal);
+        Assert.Equal("false", progressFill!.GetAttribute("data-done"));
+        Assert.Contains("33.3%", progressFill.InlineStyle ?? string.Empty, StringComparison.Ordinal);
+
+        // When all workflow tasks finish (3/3): badge and hairline progress bar switch to green done state with no redundant summary.
+        state.WorkflowTasks[1] = new AwWorkflowTaskItem("t2", "#2", "Patch views", "completed");
+        state.WorkflowTasks[2] = new AwWorkflowTaskItem("t3", "#3", "Run tests", "completed");
+        state.NotifyDerivedChanged();
+        session.PumpFrames(2);
+
+        var doneBadge = FindByAttr(root, "data-slot", "activity-tray-progress-badge");
+        var doneFill = FindByAttr(root, "data-slot", "activity-tray-progress-fill");
+        Assert.NotNull(doneBadge);
+        Assert.NotNull(doneFill);
+        Assert.Equal("3/3", ExtractText(doneBadge));
+        Assert.Equal("true", doneBadge!.GetAttribute("data-done"));
+        Assert.Equal("true", doneFill!.GetAttribute("data-done"));
+        Assert.Null(FindByAttr(root, "data-slot", "activity-tray-summary"));
+        Assert.Null(FindByAttr(root, "data-slot", "activity-tray-active-task"));
     }
 
     [Fact]
@@ -1368,6 +1391,15 @@ public sealed class AgentGuiParityTests
         Assert.False(timeline.IsPinnedToBottom);
         var jumpBtn = FindByAttr(mounted.Root.RootElement, "data-slot", "agent-timeline-jump-bottom");
         Assert.NotNull(jumpBtn);
+
+        // Verify Jump-to-Bottom pill is horizontally centered at the bottom of the timeline (1:1 Avalonia parity)
+        var timelineRect = FindByAttr(mounted.Root.RootElement, "data-slot", "agent-timeline-view")!.GetBoundingRect();
+        var jumpRect = jumpBtn!.GetBoundingRect();
+        var timelineCenterX = timelineRect.X + (timelineRect.Width * 0.5);
+        var jumpCenterX = jumpRect.X + (jumpRect.Width * 0.5);
+        Assert.True(
+            Math.Abs(jumpCenterX - timelineCenterX) <= 6.0,
+            $"Expected Jump-to-Bottom centered horizontally: jumpCenterX={jumpCenterX:0.##}, timelineCenterX={timelineCenterX:0.##}");
 
         // Clicking Jump-to-Bottom immediately snaps to exact bottom even across variable-height items
         ClickElement(mounted, jumpBtn!);

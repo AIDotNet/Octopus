@@ -22,13 +22,15 @@
 
     @if (ShowJumpToBottom || _isScrolledUp)
     {
-        <div class="aw-jump-bottom" data-slot="agent-timeline-jump-bottom">
-            <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="HandleJumpToBottom">
-                <Icon Document="@ArcIcons.ArrowDown" Size="12px" />
-                <text style="margin-left: 4px; font-size: var(--arc-type-xs);">
-                    @AppLangResources.Get(AppLangResourceKind.AgentGuiJumpToBottom)
-                </text>
-            </ArcButton>
+        <div class="aw-jump-bottom" data-slot="agent-timeline-jump-bottom-host">
+            <div class="aw-jump-bottom-btn" data-slot="agent-timeline-jump-bottom">
+                <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="HandleJumpToBottom">
+                    <Icon Document="@ArcIcons.ArrowDown" Size="12px" />
+                    <text style="margin-left: 4px; font-size: var(--arc-type-xs);">
+                        @AppLangResources.Get(AppLangResourceKind.AgentGuiJumpToBottom)
+                    </text>
+                </ArcButton>
+            </div>
         </div>
     }
 </div>

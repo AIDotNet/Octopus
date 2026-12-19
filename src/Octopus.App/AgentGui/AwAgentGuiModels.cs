@@ -231,6 +231,29 @@ public sealed partial class AwActivityTrayState : ObservableObject
 
     public bool HasWorkflowTasks => WorkflowTasks.Count > 0;
 
+    public bool IsOnlyWorkflowTasks =>
+        HasWorkflowTasks
+        && !HasSubagents
+        && !HasBackgroundShells
+        && !HasBackgroundActivities
+        && !HasCollabSessions;
+
+    public bool IsAllWorkflowTasksCompleted =>
+        HasWorkflowTasks
+        && WorkflowCompletedCount == WorkflowTasks.Count
+        && !HasFailed;
+
+    public string ActiveWorkflowTaskTitle =>
+        WorkflowTasks.FirstOrDefault(static t => t.IsInProgress)?.DisplayTitle ?? string.Empty;
+
+    public bool ShowCollapsedActiveTaskPreview =>
+        IsOnlyWorkflowTasks
+        && !IsExpanded
+        && !string.IsNullOrWhiteSpace(ActiveWorkflowTaskTitle);
+
+    public bool ShowHeaderSummary =>
+        !IsOnlyWorkflowTasks && !string.IsNullOrEmpty(SummaryText);
+
     public bool HasAny =>
         HasSubagents
         || HasBackgroundShells
@@ -416,6 +439,11 @@ public sealed partial class AwActivityTrayState : ObservableObject
         OnPropertyChanged(nameof(IsMuted));
         OnPropertyChanged(nameof(HasBackgroundActivities));
         OnPropertyChanged(nameof(HasWorkflowTasks));
+        OnPropertyChanged(nameof(IsOnlyWorkflowTasks));
+        OnPropertyChanged(nameof(IsAllWorkflowTasksCompleted));
+        OnPropertyChanged(nameof(ActiveWorkflowTaskTitle));
+        OnPropertyChanged(nameof(ShowCollapsedActiveTaskPreview));
+        OnPropertyChanged(nameof(ShowHeaderSummary));
         OnPropertyChanged(nameof(WorkflowCompletedCount));
         OnPropertyChanged(nameof(WorkflowTotalCount));
         OnPropertyChanged(nameof(WorkflowProgressFraction));

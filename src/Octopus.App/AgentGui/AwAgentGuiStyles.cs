@@ -1292,9 +1292,28 @@ public static class AwAgentGuiStyles
 
         .aw-jump-bottom {
             position: absolute;
-            right: 18px;
-            bottom: 12px;
+            left: 0;
+            right: 0;
+            bottom: 8px;
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: center;
+            pointer-events: none;
             z-index: 10;
+        }
+
+        .aw-jump-bottom-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            pointer-events: auto;
+            border-radius: 999px;
+            box-shadow: 0 3px 10px rgba(0, 0, 0, 0.08);
+        }
+
+        .aw-jump-bottom-btn > * {
+            border-radius: 999px;
         }
 
         /* ==================== Docked Bottom Trays + Composer (01, 02, 03a PNGs) ==================== */
@@ -1343,11 +1362,11 @@ public static class AwAgentGuiStyles
             flex-direction: row;
             align-items: center;
             justify-content: space-between;
-            gap: 6px;
+            gap: 8px;
             height: 30px;
             min-height: 30px;
-            padding: 0 9px;
-            background-color: transparent;
+            padding: 0 8px;
+            background-color: var(--arc-surface-muted);
         }
 
         .aw-activity-spinner {
@@ -1357,19 +1376,47 @@ public static class AwAgentGuiStyles
             flex-shrink: 0;
         }
 
+        .aw-activity-mini-progress {
+            width: 54px;
+            height: 4px;
+            border-radius: 2px;
+            background-color: var(--arc-border);
+            overflow: hidden;
+            flex-shrink: 0;
+        }
+
+        .aw-activity-mini-progress-fill {
+            height: 100%;
+            border-radius: 2px;
+            background-color: var(--arc-accent-strong);
+            transition: width 220ms ease-out, background-color 180ms ease;
+        }
+
+        .aw-activity-mini-progress-fill.done {
+            background-color: var(--arc-success);
+        }
+
+        .aw-activity-mini-progress-fill.failed {
+            background-color: var(--arc-danger);
+        }
+
         .aw-activity-ratio-badge {
             display: inline-flex;
             align-items: center;
-            padding: 0 6px;
-            height: 16px;
+            padding: 1px 6px;
+            height: 17px;
             border-radius: 999px;
-            background-color: var(--arc-surface-muted);
-            border: 1px solid var(--arc-border-subtle);
+            background-color: var(--arc-accent-subtle);
             font-family: var(--arc-font-mono);
-            font-size: 10px;
+            font-size: 10.5px;
             font-weight: 600;
-            color: var(--arc-text-secondary);
+            color: var(--arc-accent-strong);
             flex-shrink: 0;
+        }
+
+        .aw-activity-ratio-badge.done {
+            background-color: var(--octopus-success-tint-bg);
+            color: var(--arc-success);
         }
 
         .aw-activity-progress-track {
@@ -1378,7 +1425,7 @@ public static class AwAgentGuiStyles
             right: 0;
             bottom: 0;
             height: 2px;
-            background-color: var(--arc-border-subtle);
+            background-color: transparent;
             overflow: hidden;
             pointer-events: none;
         }
@@ -1387,6 +1434,10 @@ public static class AwAgentGuiStyles
             height: 100%;
             background-color: var(--arc-accent-strong);
             transition: width 220ms ease-out, background-color 180ms ease;
+        }
+
+        .aw-activity-progress-fill.done {
+            background-color: var(--arc-success);
         }
 
         .aw-activity-progress-fill.failed {
