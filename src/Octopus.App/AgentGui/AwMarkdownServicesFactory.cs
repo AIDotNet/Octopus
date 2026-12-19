@@ -16,10 +16,15 @@ namespace Octopus.App.AgentGui;
 /// </summary>
 public static class AwMarkdownServicesFactory
 {
-    private static readonly Lazy<MarkdownServices> SharedServices = new(Create, LazyThreadSafetyMode.ExecutionAndPublication);
+    [ThreadStatic]
+    private static MarkdownServices? s_sharedServices;
 
-    /// <summary>Process-wide shared <see cref="MarkdownServices"/> instance with Highlight + Mermaid + RaTeX plugins.</summary>
-    public static MarkdownServices Shared => SharedServices.Value;
+    /// <summary>
+    /// Thread-affine shared <see cref="MarkdownServices"/> instance with Highlight + Mermaid + RaTeX plugins.
+    /// Scoped per UI thread so StreamMark's internal <c>State&lt;T&gt;</c> observers never cross UI threads
+    /// (AwAUI design/38) while keeping a single shared instance on the main desktop UI thread.
+    /// </summary>
+    public static MarkdownServices Shared => s_sharedServices ??= Create();
 
     /// <summary>Creates a fresh <see cref="MarkdownServices"/> configured with Octopus's standard plugin suite.</summary>
     public static MarkdownServices Create() => new()

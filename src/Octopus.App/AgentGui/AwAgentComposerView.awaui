@@ -16,14 +16,12 @@
                          OnItemSelected="HandleMentionSelected"
                          OnClosed="HandleMentionClosed" />
 
-    <div class="@ComposerCardClass"
-         data-slot="composer-card"
-         data-drag-over="@(IsDragOver ? "true" : "false")"
-         style="position: relative;"
-         @ondragenter="HandleDragEnter"
-         @ondragover="HandleDragOver"
-         @ondragleave="HandleDragLeave"
-         @ondrop="HandleDrop">
+    <AwComposerDropTarget Class="@ComposerCardClass"
+                          IsDragOver="@IsDragOver"
+                          OnDragEnter="HandleDragEnter"
+                          OnDragOver="HandleDragOver"
+                          OnDragLeave="HandleDragLeave"
+                          OnDrop="HandleDrop">
         <AwThemeInputGlowOverlay EffectsState="@EffectsState" IsAgentWorking="@State.IsTurnActive" />
 
         <div class="@(_isResizingComposer ? "aw-composer-resize-grip dragging" : "aw-composer-resize-grip")"
@@ -489,7 +487,7 @@
                 </div>
             </div>
         </div>
-    </div>
+    </AwComposerDropTarget>
 
     <!-- Minimal Frameless Composer Footer Strip (01, 02, 03a PNGs) -->
     <div class="aw-composer-footer" data-slot="composer-footer-metrics">

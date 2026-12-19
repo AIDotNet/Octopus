@@ -59,6 +59,8 @@ public sealed partial class QuickJumpPaletteState : ObservableObject
     public QuickJumpItem? SelectedItem =>
         SelectedIndex >= 0 && SelectedIndex < _results.Count ? _results[SelectedIndex] : null;
 
+    private readonly Lock _gate = new();
+
     public event EventHandler<QuickJumpItem>? ItemExecuted;
 
     public event EventHandler? Changed;
@@ -66,8 +68,13 @@ public sealed partial class QuickJumpPaletteState : ObservableObject
     public void SetItems(IEnumerable<QuickJumpItem> items)
     {
         ArgumentNullException.ThrowIfNull(items);
-        _sources.Clear();
-        _sources.AddRange(items);
+        var snapshot = items.Where(static i => i is not null).ToList();
+        lock (_gate)
+        {
+            _sources.Clear();
+            _sources.AddRange(snapshot);
+        }
+
         RefreshResults();
     }
 
@@ -141,12 +148,23 @@ public sealed partial class QuickJumpPaletteState : ObservableObject
 
     public void RefreshResults()
     {
+        List<QuickJumpItem> snapshot;
+        lock (_gate)
+        {
+            snapshot = [.. _sources];
+        }
+
         var commandMode = IsCommandMode;
         var q = EffectiveQuery;
-        var ranked = new List<(int Score, QuickJumpItem Item)>(_sources.Count);
+        var ranked = new List<(int Score, QuickJumpItem Item)>(snapshot.Count);
 
-        foreach (var item in _sources)
+        foreach (var item in snapshot)
         {
+            if (item is null)
+            {
+                continue;
+            }
+
             if (commandMode && item.Kind != QuickJumpItemKind.Command)
             {
                 continue;
@@ -170,8 +188,13 @@ public sealed partial class QuickJumpPaletteState : ObservableObject
             return cmp != 0 ? cmp : string.Compare(a.Item.Title, b.Item.Title, StringComparison.OrdinalIgnoreCase);
         });
 
-        _results = ranked.Take(MaxTotalResults).Select(static r => r.Item).ToList();
-        SelectedIndex = _results.Count > 0 ? 0 : -1;
+        var nextResults = ranked.Take(MaxTotalResults).Select(static r => r.Item).ToList();
+        lock (_gate)
+        {
+            _results = nextResults;
+            SelectedIndex = _results.Count > 0 ? 0 : -1;
+        }
+
         Changed?.Invoke(this, EventArgs.Empty);
     }
 

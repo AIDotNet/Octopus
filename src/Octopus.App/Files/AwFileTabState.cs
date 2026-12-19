@@ -5,6 +5,7 @@ using AwA.Arc;
 using AwA.Arc.Editor.Lsp;
 using AwAUI.Media;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Octopus.App.Files.Documents;
 using Octopus.App.Localization;
 using Octopus.Core.Settings;
 
@@ -99,6 +100,8 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
     private int _ghostAnchorOffset;
     private int _ghostAnchorLine = 1;
     private int _ghostAnchorColumn = 1;
+    private IReadOnlyList<AwMarkdownChecklistItem> _markdownChecklistItems = [];
+    private AwMarkdownFrontmatter? _markdownFrontmatter;
     private bool _disposed;
 
     public AwFileTabState(AwFileLocation location, AwFileKind? kind = null, string? languageId = null)
@@ -402,6 +405,14 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
 
     public bool CanSubmitEditorChat => !IsEditorChatStreaming && !string.IsNullOrWhiteSpace(EditorChatInput);
 
+    public IReadOnlyList<AwMarkdownChecklistItem> MarkdownChecklistItems => _markdownChecklistItems;
+
+    public bool HasMarkdownChecklists => Kind == AwFileKind.Markdown && _markdownChecklistItems.Count > 0;
+
+    public int CompletedChecklistCount { get; private set; }
+
+    public AwMarkdownFrontmatter? MarkdownFrontmatter => _markdownFrontmatter;
+
     /// <summary>Optional async writer used by <see cref="SaveAsync"/> (falls back to atomic local file write).</summary>
     public Func<string, CancellationToken, Task>? SaveHandler { get; set; }
 
@@ -558,6 +569,27 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
         DismissGhostCompletion();
         Text = content;
         SaveError = null;
+    }
+
+    /// <summary>
+    /// Toggles the Markdown task-list checkbox on the 1-based <paramref name="lineNumber"/> in-place,
+    /// preserving original line endings and formatting while marking the document dirty.
+    /// </summary>
+    public bool ToggleMarkdownChecklistItem(int lineNumber)
+    {
+        if (_disposed || IsReadOnly || Kind != AwFileKind.Markdown || lineNumber < 1)
+        {
+            return false;
+        }
+
+        var updated = AwMarkdownDocumentHelpers.ToggleChecklistItem(Text, lineNumber);
+        if (string.Equals(updated, Text, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        ApplyEditorText(updated);
+        return true;
     }
 
     /// <summary>
@@ -1543,6 +1575,9 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
         PendingDiskContent = null;
         HasDiskChanged = false;
         GitLineChanges = [];
+        _markdownChecklistItems = [];
+        CompletedChecklistCount = 0;
+        _markdownFrontmatter = null;
         EditorChatTurns.Clear();
         MediaSource = null;
         (MediaController as IDisposable)?.Dispose();
@@ -1563,6 +1598,33 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
         {
             FileSizeBytes = Encoding.UTF8.GetByteCount(value) + (_hasBom ? 3 : 0);
         }
+
+        if (Kind == AwFileKind.Markdown)
+        {
+            RefreshMarkdownMetadata(value);
+        }
+    }
+
+    private void RefreshMarkdownMetadata(string value)
+    {
+        var items = AwMarkdownDocumentHelpers.ParseChecklists(value);
+        var completed = 0;
+        for (var i = 0; i < items.Count; i++)
+        {
+            if (items[i].IsChecked)
+            {
+                completed++;
+            }
+        }
+
+        _markdownChecklistItems = items;
+        CompletedChecklistCount = completed;
+        _markdownFrontmatter = AwMarkdownDocumentHelpers.ExtractFrontmatter(value);
+
+        OnPropertyChanged(nameof(MarkdownChecklistItems));
+        OnPropertyChanged(nameof(HasMarkdownChecklists));
+        OnPropertyChanged(nameof(CompletedChecklistCount));
+        OnPropertyChanged(nameof(MarkdownFrontmatter));
     }
 
     partial void OnImageBytesChanged(byte[]? value)

@@ -441,6 +441,57 @@ public static class AwFileStyles
             justify-content: space-between;
             gap: 6px;
         }
+
+        .octo-md-checklist-bar {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            padding: 8px 16px;
+            background-color: var(--arc-surface-muted);
+            border-bottom: 1px solid var(--arc-border-subtle);
+            flex-shrink: 0;
+            box-sizing: border-box;
+        }
+
+        .octo-md-checklist-header {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+        }
+
+        .octo-md-checklist-title {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 6px;
+            font-size: var(--arc-type-xs, 11.5px);
+            font-weight: 600;
+            color: var(--arc-foreground);
+        }
+
+        .octo-md-checklist-summary {
+            font-size: var(--arc-type-xs, 11.5px);
+            color: var(--arc-text-secondary);
+        }
+
+        .octo-md-checklist-items {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            max-height: 168px;
+            overflow-y: auto;
+        }
+
+        .octo-md-checklist-row {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            align-self: flex-start;
+            gap: 6px;
+            min-width: 0;
+        }
         """;
 
     public static void EnsureRegistered()

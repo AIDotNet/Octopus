@@ -14,17 +14,16 @@
 <div class="octo-onboarding-root" data-slot="onboarding-view" data-step="@StepIndex" data-lang="@LangVersion" data-rev="@Revision">
     <!-- Top Chrome: Brand + 4-Step Stepper + Language / Skip -->
     <div class="octo-onboarding-header">
-        <div class="octo-row-inline">
+        <div class="octo-row-inline" style="flex-shrink: 0; gap: 8px;">
             <AwBrandLogoIcon Alt="Octopus" Size="20" />
             <text style="font-weight: 700; font-size: var(--arc-type-lg);">Octopus</text>
-            <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AppLangResources.Get(AppLangResourceKind.OnboardingWelcomeBadge)</AwA.Arc.Badge>
         </div>
 
         <AwA.Arc.Stepper Steps="@WizardSteps"
                          ActiveIndex="@StepIndex"
                          OnStepClick="@(idx => GoToStep(idx))" />
 
-        <div class="octo-row-inline">
+        <div class="octo-row-inline" style="flex-shrink: 0; gap: 6px;">
             <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnToggleLanguage">
                 @(AwSettingsText.IsChinese ? "EN" : "中文")
             </AwA.Arc.Button>
@@ -63,11 +62,13 @@
 
                 <AwSettingsGroup>
                     <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.NewProjectFolder)">
-                        <div class="octo-row-inline" style="gap: 6px; flex: 1; min-width: 0;">
-                            <AwA.Arc.Input Value="@ProjectPath"
-                                           ValueChanged="OnProjectPathChanged"
-                                           Placeholder="@AppLangResources.Get(AppLangResourceKind.NewProjectFolderPlaceholder)"
-                                           Size="ControlSize.Small" />
+                        <div class="octo-row-inline" style="gap: 6px; width: 420px; max-width: 100%;">
+                            <div style="flex: 1; min-width: 0;">
+                                <AwA.Arc.Input Value="@ProjectPath"
+                                               ValueChanged="OnProjectPathChanged"
+                                               Placeholder="@AppLangResources.Get(AppLangResourceKind.NewProjectFolderPlaceholder)"
+                                               Size="ControlSize.Small" />
+                            </div>
                             <AwA.Arc.Button Variant="ButtonVariant.Secondary"
                                             Size="ControlSize.Small"
                                             Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-browse-folder" })"
@@ -78,10 +79,12 @@
                         </div>
                     </AwSettingsRow>
                     <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.NewProjectName)">
-                        <AwA.Arc.Input Value="@ProjectName"
-                                       ValueChanged="@(v => { ProjectName = v; StepError = string.Empty; })"
-                                       Placeholder="@AwSettingsText.Bi("自动从目录名推断", "Auto-filled from folder name")"
-                                       Size="ControlSize.Small" />
+                        <div style="width: 420px; max-width: 100%;">
+                            <AwA.Arc.Input Value="@ProjectName"
+                                           ValueChanged="@(v => { ProjectName = v; StepError = string.Empty; })"
+                                           Placeholder="@AwSettingsText.Bi("自动从目录名推断", "Auto-filled from folder name")"
+                                           Size="ControlSize.Small" />
+                        </div>
                     </AwSettingsRow>
                 </AwSettingsGroup>
             }
@@ -192,31 +195,39 @@
 
                     <AwSettingsGroup>
                         <AwSettingsRow Header="@AwSettingsText.Bi("协议", "Protocol")">
-                            <AwA.Arc.Select Value="@ProviderProtocolKey"
-                                            ValueChanged="@(v => ProviderProtocolKey = v)"
-                                            Options="@ProtocolOptions"
-                                            Size="ControlSize.Small" />
+                            <div style="width: 360px; max-width: 100%;">
+                                <AwA.Arc.Select Value="@ProviderProtocolKey"
+                                                ValueChanged="@(v => ProviderProtocolKey = v)"
+                                                Options="@ProtocolOptions"
+                                                Size="ControlSize.Small" />
+                            </div>
                         </AwSettingsRow>
                         <AwSettingsRow Header="@AwSettingsText.Bi("提供商名称", "Provider Name")">
-                            <AwA.Arc.Input Value="@ProviderName"
-                                           ValueChanged="@(v => ProviderName = v)"
-                                           Placeholder="@AwSettingsText.Bi("例如：OpenRouter / 公司网关", "e.g. OpenRouter / Company Relay")"
-                                           Size="ControlSize.Small" />
+                            <div style="width: 360px; max-width: 100%;">
+                                <AwA.Arc.Input Value="@ProviderName"
+                                               ValueChanged="@(v => ProviderName = v)"
+                                               Placeholder="@AwSettingsText.Bi("例如：OpenRouter / 公司网关", "e.g. OpenRouter / Company Relay")"
+                                               Size="ControlSize.Small" />
+                            </div>
                         </AwSettingsRow>
                         @if (ProviderProtocolKey != nameof(ProviderProtocol.GeminiOfficialKey))
                         {
                             <AwSettingsRow Header="Base URL">
-                                <AwA.Arc.Input Value="@ProviderBaseUrl"
-                                               ValueChanged="@(v => { ProviderBaseUrl = v; StepError = string.Empty; })"
-                                               Placeholder="@BaseUrlPlaceholder"
-                                               Size="ControlSize.Small" />
+                                <div style="width: 360px; max-width: 100%;">
+                                    <AwA.Arc.Input Value="@ProviderBaseUrl"
+                                                   ValueChanged="@(v => { ProviderBaseUrl = v; StepError = string.Empty; })"
+                                                   Placeholder="@BaseUrlPlaceholder"
+                                                   Size="ControlSize.Small" />
+                                </div>
                             </AwSettingsRow>
                         }
                         <AwSettingsRow Header="API Key">
-                            <AwA.Arc.PasswordField Value="@ProviderApiKey"
-                                                   ValueChanged="@(v => { ProviderApiKey = v; StepError = string.Empty; })"
-                                                   Placeholder="sk-..."
-                                                   Size="ControlSize.Small" />
+                            <div style="width: 360px; max-width: 100%;">
+                                <AwA.Arc.PasswordField Value="@ProviderApiKey"
+                                                       ValueChanged="@(v => { ProviderApiKey = v; StepError = string.Empty; })"
+                                                       Placeholder="sk-..."
+                                                       Size="ControlSize.Small" />
+                            </div>
                         </AwSettingsRow>
                     </AwSettingsGroup>
 

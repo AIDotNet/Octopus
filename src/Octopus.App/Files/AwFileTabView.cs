@@ -9,6 +9,7 @@ using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
 using Octopus.App.AgentGui;
+using Octopus.App.Files.Documents;
 using Octopus.App.Localization;
 using ArcButton = AwA.Arc.Button;
 using ArcInput = AwA.Arc.Input;
@@ -780,35 +781,128 @@ public sealed class AwFileTabView : Component
             return BuildCodeBody();
         }
 
-        return new Div
+        var container = new Div
         {
             Attributes = { ["data-slot"] = "markdown-preview" },
-            Style = "display: flex; flex: 1; min-height: 0; width: 100%;",
+            Style = "display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%;",
+        };
+
+        if (State.HasMarkdownChecklists)
+        {
+            container.Children.Add(BuildMarkdownChecklistBar());
+        }
+
+        container.Children.Add(new ScrollArea
+        {
+            Orientation = ScrollOrientation.Vertical,
+            ShowFadeMask = false,
+            Class = "flex-1 w-full",
+            Children = new NodeList
+            {
+                new Div
+                {
+                    Style = "padding: 16px 20px; width: 100%;",
+                    Children =
+                    {
+                        new Markdown
+                        {
+                            Text = State.Text,
+                            Services = AwMarkdownServicesFactory.Shared,
+                            ImageBaseUri = AwMarkdownDocumentHelpers.ComputeBaseUri(State.Location.FilePath),
+                            Class = "w-full",
+                        },
+                    },
+                },
+            },
+        });
+
+        return container;
+    }
+
+    private Node BuildMarkdownChecklistBar()
+    {
+        var items = State.MarkdownChecklistItems;
+        var completed = State.CompletedChecklistCount;
+        var total = items.Count;
+        var summaryText = string.Create(CultureInfo.InvariantCulture, $"{completed}/{total} completed");
+
+        var listNode = new Div
+        {
+            Class = "octo-md-checklist-items",
+            Attributes = { ["data-slot"] = "file-markdown-checklist-items" },
+        };
+
+        for (var i = 0; i < items.Count; i++)
+        {
+            var item = items[i];
+            var lineNumber = item.LineNumber;
+            var indentPx = Math.Min(item.IndentLevel, 4) * 16;
+
+            listNode.Children.Add(new Div
+            {
+                Class = "octo-md-checklist-row",
+                Attributes =
+                {
+                    ["data-slot"] = string.Create(CultureInfo.InvariantCulture, $"file-markdown-checklist-item-{lineNumber}"),
+                    ["data-line"] = lineNumber.ToString(CultureInfo.InvariantCulture),
+                    ["data-checked"] = item.IsChecked ? "true" : "false",
+                },
+                Style = indentPx > 0
+                    ? string.Create(CultureInfo.InvariantCulture, $"margin-left: {indentPx}px;")
+                    : null,
+                Children =
+                {
+                    new Checkbox
+                    {
+                        Checked = item.IsChecked,
+                        Label = item.Text,
+                        Disabled = State.IsReadOnly,
+                        CheckedChanged = _ => State.ToggleMarkdownChecklistItem(lineNumber),
+                    },
+                },
+            });
+        }
+
+        return new Div
+        {
+            Class = "octo-md-checklist-bar",
+            Attributes =
+            {
+                ["data-slot"] = "file-markdown-checklist",
+                ["data-completed"] = completed.ToString(CultureInfo.InvariantCulture),
+                ["data-total"] = total.ToString(CultureInfo.InvariantCulture),
+            },
             Children =
             {
-                new ScrollArea
+                new Div
                 {
-                    Orientation = ScrollOrientation.Vertical,
-                    ShowFadeMask = false,
-                    Class = "flex-1 w-full",
-                    Children = new NodeList
+                    Class = "octo-md-checklist-header",
+                    Children =
                     {
                         new Div
                         {
-                            Style = "padding: 16px 20px; width: 100%;",
+                            Class = "octo-md-checklist-title",
                             Children =
                             {
-                                new Markdown
+                                new Icon { Document = ArcIcons.Check, Size = "13px" },
+                                new Span { Children = { new Text("Checklist") } },
+                            },
+                        },
+                        new Div
+                        {
+                            Attributes = { ["data-slot"] = "file-markdown-checklist-summary" },
+                            Children =
+                            {
+                                new Badge
                                 {
-                                    Text = State.Text,
-                                    Services = AwMarkdownServicesFactory.Shared,
-                                    ImageBaseUri = ResolveMarkdownImageBaseUri(),
-                                    Class = "w-full",
+                                    Variant = completed == total ? BadgeVariant.Secondary : BadgeVariant.Outline,
+                                    Children = new NodeList { new Text(summaryText) },
                                 },
                             },
                         },
                     },
                 },
+                listNode,
             },
         };
     }
@@ -1161,33 +1255,6 @@ public sealed class AwFileTabView : Component
         return !string.IsNullOrWhiteSpace(State.Location.FilePath)
             ? MediaSource.FromFile(State.Location.FilePath)
             : null;
-    }
-
-    private string? ResolveMarkdownImageBaseUri()
-    {
-        var filePath = State.Location.FilePath;
-        if (string.IsNullOrWhiteSpace(filePath))
-        {
-            return null;
-        }
-
-        try
-        {
-            var directory = Path.GetDirectoryName(Path.GetFullPath(filePath));
-            if (string.IsNullOrWhiteSpace(directory))
-            {
-                return null;
-            }
-
-            var normalized = directory.EndsWith(Path.DirectorySeparatorChar)
-                ? directory
-                : directory + Path.DirectorySeparatorChar;
-            return new Uri(normalized).AbsoluteUri;
-        }
-        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException or UriFormatException)
-        {
-            return null;
-        }
     }
 
     private void HandleMediaWheel(WheelEvent e)
