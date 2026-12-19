@@ -119,6 +119,8 @@ Control your desktop projects, terminals, and ACP agents from another computer o
 | **Official Relay (`octoterm.si`)** | Yes | Sign in on your devices to view online/offline hosts under your account and connect across networks through a zero-knowledge ciphertext relay. |
 | **Self-Hosted Server** | Custom | Deploy your own Octopus Server and point clients to its URL at sign-in — identical end-to-end encryption guarantees. |
 
+In **Settings → Remote hosts**, enable **Prefer direct LAN connections** for a paired desktop. Octopus verifies the host on the same private IPv4 subnet over Wi-Fi or Ethernet and falls back to your configured connection if needed. For the first connection, it needs a saved address or a working route to learn one.
+
 - **Zero-Knowledge End-to-End Encryption**: Every device generates a local **ECDSA P-256** identity key (private keys never leave the device). Sessions negotiate ephemeral **ECDH P-256** keys with **HKDF-SHA256** and encrypt all frames with **AES-256-GCM**. The relay only forwards opaque ciphertext.
 - **Device Access Password**: Signed-in desktop hosts generate an 8-character access password stored in the OS keychain (or customizable). Another device under the same account authorizes once via end-to-end **PBKDF2-SHA256 + HMAC-SHA256** proof — the password is never sent to or stored by the relay, and any paired device can be revoked immediately.
 - **Mobile Companion (`Octopus.Mobile`)**: Touch-first app built with `TKCode.Arc.Mobile` featuring remote **ACP GUI conversations** with a unified work area and sliding live ticker, remote interactive terminals, remote file browser, Git changes & Diff viewer, project search, activity filters, workspace grouping, image upload, and Android in-app updates.

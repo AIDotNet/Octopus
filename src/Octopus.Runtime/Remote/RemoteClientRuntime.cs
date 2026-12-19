@@ -1,8 +1,11 @@
+using System.Net;
+using System.Net.NetworkInformation;
 using Octopus.Agents.Providers;
 using Octopus.Core.Agents;
 using Octopus.Platform;
 using Octopus.Remote.Client;
 using Octopus.Remote.Security;
+using Octopus.Runtime;
 using Octopus.Storage;
 
 namespace Octopus.App.Remote;
@@ -117,6 +120,46 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
             LlmProxy = new RemoteLlmProxyHandler(new LocalProviderTunnelResolver(providers, cowork), grantStorePath: Path.Combine(identity.Folder, "llm-grants.tsv"));
         }
     }
+
+    // Called once by the desktop app, before connecting the current project. With no saved hosts,
+    // defer OS hooks and interface enumeration until the first pairing.
+    internal Task StartNetworkMonitoringAsync(SystemConnectivityMonitor monitor)
+    {
+        var networkGate = new Lock();
+        Task RefreshAsync(bool cancelStuckConnecting)
+        {
+            // Serialize reads so an old snapshot cannot overwrite a newer one.
+            lock (networkGate)
+            {
+                SetLanNetworks(SelectLanNetworks(RemoteHostRuntime.ReadLanCandidates()));
+            }
+            return ProbeAndReconnectAsync(cancelStuckConnecting: cancelStuckConnecting);
+        }
+
+        async Task OnNetworkChangedAsync()
+        {
+            // The monitor reports the leading edge of a burst. Invalidate pending upgrades now, then
+            // read the settled addresses after the notifications it coalesces (e.g. DHCP renewal).
+            SetLanNetworks([]);
+            await Task.Delay(SystemConnectivityMonitor.CoalesceMilliseconds).ConfigureAwait(false);
+            await RefreshAsync(cancelStuckConnecting: true).ConfigureAwait(false);
+        }
+
+        var start = new Lazy<Task>(() => Task.Run(() =>
+        {
+            monitor.ConnectivityChanged += reason => _ = OnNetworkChangedAsync();
+            monitor.EnsureStarted();
+            return RefreshAsync(cancelStuckConnecting: false);
+        }));
+        StateChanged += hostId => _ = start.Value;
+        return Hosts.Peers.Count == 0 ? Task.CompletedTask : start.Value;
+    }
+
+    internal static IEnumerable<(IPAddress Address, int PrefixLength)> SelectLanNetworks(IEnumerable<RemoteHostRuntime.LanCandidate> candidates) =>
+        candidates.Where(c => c.InterfaceType is NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.Ethernet
+                or NetworkInterfaceType.GigabitEthernet or NetworkInterfaceType.FastEthernetFx or NetworkInterfaceType.FastEthernetT)
+            .Where(c => !RemoteHostRuntime.IsVirtual(c))
+            .Select(c => (c.Address, c.PrefixLength));
 
     private sealed class LocalProviderTunnelResolver(
         IModelProviderService providers,

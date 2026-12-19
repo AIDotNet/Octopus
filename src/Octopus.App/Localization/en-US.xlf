@@ -931,6 +931,8 @@
     <unit id="SettingsRemoteRelayStateSignIn"><segment><source>Sign in to the relay first</source></segment></unit>
     <unit id="SettingsRemoteRelayInsecure"><segment><source>This address is not encrypted (http): the sign-in is sent in the clear. Use it only for a relay on this computer or a network you trust.</source></segment></unit>
     <unit id="SettingsRemoteHostsViaRelay"><segment><source>Through the relay</source></segment></unit>
+    <unit id="SettingsRemoteHostsPreferLan"><segment><source>Prefer direct LAN connections</source></segment></unit>
+    <unit id="SettingsRemoteHostsPreferLanHint"><segment><source>Try a verified local connection over Wi-Fi or Ethernet. If unavailable, use the configured route. Turn off to use only configured routes on the next connection.</source></segment></unit>
     <unit id="NewProjectRemoteDescription"><segment><source>Add a folder on {0} as a project. Terminals and agents of the project start on that computer.</source></segment></unit>
     <unit id="NewProjectSshDescription"><segment><source>Add a folder on {0} as a project. Terminals of the project open there over SSH.</source></segment></unit>
     <unit id="FolderBrowserTitle"><segment><source>Choose folder</source></segment></unit>

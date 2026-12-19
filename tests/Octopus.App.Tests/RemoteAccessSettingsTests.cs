@@ -1,8 +1,13 @@
 using System.Net;
 using System.Net.NetworkInformation;
 using System.Net.Sockets;
+using Avalonia;
+using Avalonia.Controls;
+using Avalonia.Headless;
 using Avalonia.Headless.XUnit;
+using Avalonia.Input;
 using Avalonia.Threading;
+using Avalonia.VisualTree;
 using Microsoft.Extensions.DependencyInjection;
 using Octopus.App.Composition;
 using Octopus.App.Remote;
@@ -13,6 +18,7 @@ using Octopus.Remote.Security;
 using Octopus.Remote.Transport;
 using Octopus.Storage;
 using Xunit;
+using Checkbox = TKCode.Arc.Checkbox;
 
 namespace Octopus.App.Tests;
 
@@ -235,6 +241,72 @@ public class RemoteAccessSettingsTests
         Assert.NotNull(page.PairingQrCode);
         Assert.False(page.IsPairingLinkUsed);
         Assert.NotEqual(firstLink, page.PairingLink);
+    }
+
+    [Fact]
+    public void Desktop_roaming_uses_wired_and_wireless_prefixes_but_excludes_virtual_links()
+    {
+        var wifi = IPAddress.Parse("192.168.40.12");
+        var wired = IPAddress.Parse("10.1.2.4");
+        var networks = RemoteClientRuntime.SelectLanNetworks(
+        [
+            new(IPAddress.Parse("10.9.0.2"), "tun0", "Tunnel", NetworkInterfaceType.Tunnel, true, 8),
+            new(IPAddress.Parse("172.17.0.1"), "docker0", "Bridge", NetworkInterfaceType.Ethernet, false, 16),
+            new(IPAddress.Parse("10.2.0.1"), "en3", "Virtual adapter", NetworkInterfaceType.Ethernet, true, 8),
+            new(wifi, "en0", "Wi-Fi", NetworkInterfaceType.Wireless80211, true, 22),
+            new(wired, "en1", "Ethernet", NetworkInterfaceType.Ethernet, false, 24),
+        ]);
+        Assert.Equal([(wifi, 22), (wired, 24)], networks);
+    }
+
+    [AvaloniaFact]
+    public void Remote_hosts_page_changes_LAN_preference_per_desktop_and_excludes_cloud()
+    {
+        var runtime = AppHost.Get<RemoteClientRuntime>();
+        using var first = DeviceIdentity.Create();
+        using var second = DeviceIdentity.Create();
+        using var cloud = DeviceIdentity.Create();
+        var normal = runtime.Hosts.Add(first.PublicKey, Laptop, ["ws://desktop.example.test:47600/"]);
+        var password = runtime.Hosts.Add(second.PublicKey, Laptop, ["ws://office.example.test:47600/"], PairedVia.Password);
+        var account = runtime.Hosts.Add(cloud.PublicKey, Laptop, via: PairedVia.Account);
+        using var page = ActivatorUtilities.CreateInstance<RemoteHostsSettingsViewModel>(AppHost.Services);
+        var window = new Window { Width = 900, Height = 720, Content = new RemoteHostsPageView { DataContext = page } };
+        window.Show();
+        try
+        {
+            Frames.Pump();
+            Checkbox Toggle(PairedPeer peer) => window.GetVisualDescendants().OfType<Checkbox>()
+                .Single(box => box.DataContext is RemoteHostRow row && row.Id == peer.Id);
+
+            void Click(Checkbox box)
+            {
+                Assert.True(box.IsEffectivelyVisible && box.IsEnabled);
+                Assert.True(box.Bounds.Width > 0 && box.Bounds.Height > 0);
+                Assert.Same(page.TogglePreferLanCommand, box.Command);
+                var point = box.TranslatePoint(new Point(box.Bounds.Width / 2, box.Bounds.Height / 2), window);
+                Assert.True(point.HasValue);
+                window.MouseDown(point.Value, MouseButton.Left);
+                window.MouseUp(point.Value, MouseButton.Left);
+                Frames.Pump();
+            }
+
+            Assert.True(Toggle(normal).IsChecked);
+            Assert.False(Toggle(password).IsChecked);
+            Assert.False(Toggle(account).IsVisible);
+            Click(Toggle(password));
+            Assert.True(Toggle(password).IsChecked);
+            Assert.True(password.PreferLan);
+            normal.LastLanAddress = "ws://192.168.42.5:47600/";
+            Click(Toggle(normal));
+            Assert.False(Toggle(normal).IsChecked);
+            Assert.Null(normal.LastLanAddress);
+            Assert.True(Toggle(password).IsChecked);
+            Assert.Null(account.PreferLan);
+        }
+        finally
+        {
+            window.Close();
+        }
     }
 
     [Fact]

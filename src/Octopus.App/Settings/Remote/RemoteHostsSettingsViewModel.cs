@@ -14,6 +14,9 @@ namespace Octopus.App.Settings.Remote;
 /// <summary>A paired host in the list.</summary>
 public sealed record RemoteHostRow(string Id, string Name, string Address, string StateText, bool IsConnected, bool IsConnecting, string? Error, string ProjectsText)
 {
+    public bool? PreferLan { get; init; }
+    public bool CanPreferLan => PreferLan.HasValue;
+
     /// <summary>The connection can be asked for: the host is neither connected nor on its way.</summary>
     public bool CanConnect => !IsConnected && !IsConnecting;
 
@@ -104,6 +107,13 @@ public sealed partial class RemoteHostsSettingsViewModel : ObservableObject, IDi
         if (row is null) return;
         await _runtime.DisconnectAsync(row.Id);
         Refresh();
+    }
+
+    [RelayCommand(AllowConcurrentExecutions = true)]
+    private async Task TogglePreferLanAsync(RemoteHostRow? row)
+    {
+        if (row?.PreferLan is not { } enabled) return;
+        await _runtime.SetLanPreferenceAsync(row.Id, !enabled);
     }
 
     [RelayCommand]
@@ -209,7 +219,9 @@ public sealed partial class RemoteHostsSettingsViewModel : ObservableObject, IDi
             return new RemoteHostRow(
                 peer.Id,
                 peer.Name,
-                _runtime.IsThroughRelay(peer.Id) ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsViaRelay) : peer.Addresses.FirstOrDefault() ?? "",
+                _runtime.IsThroughRelay(peer.Id)
+                    ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsViaRelay)
+                    : _runtime.ActiveLanAddress(peer.Id) ?? peer.Addresses.FirstOrDefault() ?? "",
                 AppLangResources.Get(state switch
                 {
                     RemoteHostState.Connected => AppLangResourceKind.SettingsRemoteHostsStateConnected,
@@ -219,7 +231,10 @@ public sealed partial class RemoteHostsSettingsViewModel : ObservableObject, IDi
                 state == RemoteHostState.Connected,
                 state == RemoteHostState.Connecting,
                 state == RemoteHostState.Connected ? null : _runtime.ErrorOf(peer.Id),
-                count == 0 ? "" : string.Format(AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsProjects), count));
+                count == 0 ? "" : string.Format(AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsProjects), count))
+            {
+                PreferLan = _runtime.GetLanPreference(peer.Id),
+            };
         }).ToList();
         if (!rows.SequenceEqual(Hosts))
         {

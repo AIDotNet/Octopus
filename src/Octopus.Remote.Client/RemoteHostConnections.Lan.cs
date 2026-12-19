@@ -14,9 +14,9 @@ public partial class RemoteHostConnections
     private static readonly TimeSpan LanDialLimit = TimeSpan.FromSeconds(1);
     private static readonly IPNetwork[] PrivateRanges =
         [IPNetwork.Parse("10.0.0.0/8"), IPNetwork.Parse("172.16.0.0/12"), IPNetwork.Parse("192.168.0.0/16")];
-    private volatile WifiLink? _wifi;
+    private volatile LanLink? _lan;
 
-    private sealed record WifiLink(IPAddress Address, int PrefixLength, long NetworkHandle, Func<Task<bool>>? EnsureAccessAsync)
+    private sealed record LanLink(HashSet<(IPAddress Address, int PrefixLength)> Networks, long NetworkHandle, Func<Task<bool>>? EnsureAccessAsync)
     {
         public Task<bool> CanUseAsync() => EnsureAccessAsync?.Invoke() ?? Task.FromResult(true);
 
@@ -24,33 +24,59 @@ public partial class RemoteHostConnections
 
         public bool Contains(IPAddress candidate)
         {
-            if (candidate.AddressFamily != AddressFamily.InterNetwork || candidate.Equals(Address)
-                || !PrivateRanges.Any(range => range.Contains(candidate)))
-            {
-                return false;
-            }
-            var mask = uint.MaxValue << (32 - PrefixLength);
-            var local = BinaryPrimitives.ReadUInt32BigEndian(Address.GetAddressBytes());
+            if (!IsPrivate(candidate) || Networks.Any(network => network.Address.Equals(candidate))) return false;
             var remote = BinaryPrimitives.ReadUInt32BigEndian(candidate.GetAddressBytes());
-            return (local & mask) == (remote & mask) && (remote & ~mask) != 0 && (remote & ~mask) != ~mask;
+            foreach (var (address, prefixLength) in Networks)
+            {
+                var mask = uint.MaxValue << (32 - prefixLength);
+                var local = BinaryPrimitives.ReadUInt32BigEndian(address.GetAddressBytes());
+                if ((local & mask) == (remote & mask) && (remote & ~mask) != 0 && (remote & ~mask) != ~mask) return true;
+            }
+            return false;
+        }
+
+        private static bool IsPrivate(IPAddress address) =>
+            address.AddressFamily == AddressFamily.InterNetwork && PrivateRanges.Any(range => range.Contains(address));
+
+        public static LanLink? Create(IEnumerable<(IPAddress Address, int PrefixLength)> networks, long handle = 0, Func<Task<bool>>? access = null)
+        {
+            var valid = networks.Where(network => network.PrefixLength is >= 8 and <= 30 && IsPrivate(network.Address)).ToHashSet();
+            return valid.Count > 0 ? new LanLink(valid, handle, access) : null;
+        }
+    }
+
+    /// <summary>
+    /// Supplies the desktop's current on-link networks before the first dial and each connectivity probe.
+    /// A new snapshot invalidates pending discoveries even if a different network reuses the same addresses.
+    /// </summary>
+    public void SetLanNetworks(IEnumerable<(IPAddress Address, int PrefixLength)> networks)
+    {
+        var lan = LanLink.Create(networks);
+        lock (_gate)
+        {
+            if (!_disposed) _lan = lan;
         }
     }
 
     public async Task SetWifiNetworkAsync(IPAddress? address, int prefixLength, long networkHandle = 0, Func<Task<bool>>? ensureAccessAsync = null)
     {
-        var wifi = address is { AddressFamily: AddressFamily.InterNetwork } && prefixLength is >= 8 and <= 30
-            && PrivateRanges.Any(range => range.Contains(address)) ? new WifiLink(address, prefixLength, networkHandle, ensureAccessAsync) : null;
+        var lan = address is null ? null : LanLink.Create([(address, prefixLength)], networkHandle, ensureAccessAsync);
         List<(string HostId, RemoteHostClient Client)> active;
         lock (_gate)
         {
-            if (_disposed || _wifi == wifi) return;
-            _wifi = wifi;
+            if (_disposed || (_lan is null && lan is null)
+                || (_lan is { } previous && lan is not null && previous.NetworkHandle == networkHandle
+                    && previous.EnsureAccessAsync == ensureAccessAsync && previous.Networks.SetEquals(lan.Networks)))
+            {
+                return;
+            }
+            _lan = lan;
             if (_retriesPaused) return;
             active = [];
             foreach (var (hostId, link) in _links)
             {
                 if (link.Client is not { } client || link.IsEphemeralTeam) continue;
-                if (link.UsingLearnedLan || (wifi is not null && !wifi.IsLocalEndpoint(link.ActiveEndpoint)
+                if (link.UsingLearnedLan || (lan is not null && !lan.IsLocalEndpoint(link.ActiveEndpoint)
                     && client.SupportsSystemMetrics && client.SupportsHostSettings && GetLanPreference(hostId) == true))
                 {
                     active.Add((hostId, client));
@@ -69,6 +95,15 @@ public partial class RemoteHostConnections
         return peer.PreferLan ?? (peer.Via != PairedVia.Password && peer.Addresses.All(text => IsStandardEndpoint(ParseAddress(text))));
     }
 
+    /// <summary>The verified LAN endpoint currently in use, kept separate from the configured routes.</summary>
+    public string? ActiveLanAddress(string hostId)
+    {
+        lock (_gate)
+        {
+            return _links.GetValueOrDefault(hostId) is { Client: not null, UsingLearnedLan: true } link ? link.ActiveEndpoint?.AbsoluteUri : null;
+        }
+    }
+
     public bool? GetLanPreference(string hostId) => LanPreference(Hosts.Find(hostId));
 
     public async Task SetLanPreferenceAsync(string hostId, bool enabled)
@@ -78,11 +113,11 @@ public partial class RemoteHostConnections
         if (enabled && ClientOf(hostId) is { } client) await PreferLanAsync(hostId, client).ConfigureAwait(false);
     }
 
-    private static Uri? CachedLanRoute(PairedPeer peer, WifiLink? wifi)
+    private static Uri? CachedLanRoute(PairedPeer peer, LanLink? lan)
     {
-        if (wifi is null || LanPreference(peer) != true
+        if (lan is null || LanPreference(peer) != true
             || !Uri.TryCreate(peer.LastLanAddress, UriKind.Absolute, out var route)
-            || !IsStandardEndpoint(route) || !wifi.IsLocalEndpoint(route))
+            || !IsStandardEndpoint(route) || !lan.IsLocalEndpoint(route))
         {
             return null;
         }
@@ -91,7 +126,7 @@ public partial class RemoteHostConnections
 
     private async Task PreferLanAsync(string hostId, RemoteHostClient current)
     {
-        if (_wifi is not { } wifi || !current.SupportsSystemMetrics || !current.SupportsHostSettings
+        if (_lan is not { } lan || !current.SupportsSystemMetrics || !current.SupportsHostSettings
             || current.HostDescription.Kind != DeviceKind.Desktop || GetLanPreference(hostId) != true)
         {
             return;
@@ -100,13 +135,13 @@ public partial class RemoteHostConnections
         lock (_gate)
         {
             if (_disposed || _retriesPaused || !_links.TryGetValue(hostId, out var active) || !ReferenceEquals(active.Client, current)
-                || active.IsEphemeralTeam || active.UsingLearnedLan || wifi.IsLocalEndpoint(active.ActiveEndpoint)
-                || !ReferenceEquals(_wifi, wifi) || ReferenceEquals(active.ProbingWifi, wifi))
+                || active.IsEphemeralTeam || active.UsingLearnedLan || lan.IsLocalEndpoint(active.ActiveEndpoint)
+                || !ReferenceEquals(_lan, lan) || ReferenceEquals(active.ProbingLan, lan))
             {
                 return;
             }
             link = active;
-            link.ProbingWifi = wifi;
+            link.ProbingLan = lan;
         }
         try
         {
@@ -121,8 +156,8 @@ public partial class RemoteHostConnections
             }, query.Token).ConfigureAwait(false);
             if (snapshot.Network is null) return;
             var candidates = snapshot.Network.Select(adapter => IPAddress.TryParse(adapter.Ipv4, out var ip) ? ip : null)
-                .OfType<IPAddress>().Where(wifi.Contains).Distinct().Take(2).ToArray();
-            if (candidates.Length == 0 || !StillEligible() || !await wifi.CanUseAsync().ConfigureAwait(false) || !StillEligible())
+                .OfType<IPAddress>().Where(lan.Contains).Distinct().Take(2).ToArray();
+            if (candidates.Length == 0 || !StillEligible() || !await lan.CanUseAsync().ConfigureAwait(false) || !StillEligible())
             {
                 return;
             }
@@ -156,7 +191,7 @@ public partial class RemoteHostConnections
                     await next.DisposeAsync().ConfigureAwait(false);
                     return;
                 }
-                var adopted = Adopt(hostId, link, next, endpoint: route, replacing: current, wifi: wifi);
+                var adopted = Adopt(hostId, link, next, endpoint: route, replacing: current, lan: lan);
                 if (adopted)
                 {
                     await current.DisposeAsync().ConfigureAwait(false);
@@ -164,7 +199,7 @@ public partial class RemoteHostConnections
                 }
                 else if (StillEligible())
                 {
-                    // Only cache when deferred for active streams/RPCs, never after disconnect, Wi-Fi loss, or opt-out.
+                    // Only cache when deferred for active streams/RPCs, never after disconnect, network loss, or opt-out.
                     Hosts.Touch(hostId, verifiedLanAddress: route.AbsoluteUri);
                 }
                 return;
@@ -178,7 +213,7 @@ public partial class RemoteHostConnections
         {
             lock (_gate)
             {
-                if (ReferenceEquals(link.ProbingWifi, wifi) && ReferenceEquals(link.Client, current)) link.ProbingWifi = null;
+                if (ReferenceEquals(link.ProbingLan, lan) && ReferenceEquals(link.Client, current)) link.ProbingLan = null;
             }
         }
 
@@ -202,7 +237,7 @@ public partial class RemoteHostConnections
         {
             lock (_gate)
             {
-                return !_disposed && !_retriesPaused && !link.Closed && ReferenceEquals(_wifi, wifi) && !current.Completion.IsCompleted
+                return !_disposed && !_retriesPaused && !link.Closed && ReferenceEquals(_lan, lan) && !current.Completion.IsCompleted
                     && ReferenceEquals(link.Client, current) && GetLanPreference(hostId) == true;
             }
         }

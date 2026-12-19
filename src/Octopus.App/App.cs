@@ -191,10 +191,6 @@ public class App : Application
             tray.SetWindowLifecycle(EnsureMainWindow, QuitWithoutWindowAsync);
             tray.Start(this);
             StartupTrace.Log("app:initialize:tray");
-            // Projects on other computers: kept in line with their hosts from now on; the host of the one on screen is
-            // connected in the background.
-            var remoteProjects = AppHost.Get<Remote.RemoteProjects>();
-            if (projects.Current is { RemoteHost: { } remoteHost }) _ = Task.Run(() => remoteProjects.ConnectQuietlyAsync(remoteHost));
             // Keep relay refresh tokens alive at the app level so StartInTray (--background) stays signed in even
             // when MainWindow / AccountViewModel is never created.
             var relayKeepFreshCts = new CancellationTokenSource();
@@ -208,11 +204,13 @@ public class App : Application
             // without eagerly resolving RemoteHostRuntime / HostWorkspace when hosting is disabled.
             var connectivityMonitor = AppHost.Get<Octopus.Runtime.SystemConnectivityMonitor>();
             var remoteClientRuntime = AppHost.Get<Remote.RemoteClientRuntime>();
-            connectivityMonitor.ConnectivityChanged += reason =>
+            var remoteProjects = AppHost.Get<Remote.RemoteProjects>();
+            var currentHost = projects.Current?.RemoteHost;
+            _ = Task.Run(async () =>
             {
-                _ = Task.Run(() => remoteClientRuntime.ProbeAndReconnectAsync());
-            };
-            remoteClientRuntime.StateChanged += _ => connectivityMonitor.EnsureStarted();
+                await remoteClientRuntime.StartNetworkMonitoringAsync(connectivityMonitor).ConfigureAwait(false);
+                if (currentHost is not null) await remoteProjects.ConnectQuietlyAsync(currentHost).ConfigureAwait(false);
+            });
             // Remote access that was left on listens again from the start; off, nothing of it is even created.
             if (settingsStore.Current.Remote is { LanEnabled: true } or { RelayHostEnabled: true })
             {
