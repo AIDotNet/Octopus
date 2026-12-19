@@ -10,11 +10,37 @@
                                    Actions="@HeaderActions"
                                    OnActivateCollabParent="@OnActivateCollabParent"
                                    OnOpenHistory="@OnOpenHistory"
+                                   OnRefreshHistorySessions="@OnRefreshHistorySessions"
+                                   OnSelectHistorySession="@OnSelectHistorySession"
+                                   OnCopySessionId="@OnCopySessionId"
                                    OnExportConversation="@OnExportConversation"
+                                   OnCopyConversation="@OnCopyConversation"
+                                   OnOpenMcp="@OnOpenMcp"
+                                   OnOpenMcpSettings="@OnOpenMcpSettings"
                                    OnOpenCollab="@OnOpenCollab"
+                                   OnForkSession="@OnForkSession"
                                    OnOpenPlan="@OnOpenPlan"
                                    OnNewSession="@OnNewSession"
+                                   OnDetachSession="@OnDetachSession"
+                                   OnOpenImpactedFileDiff="@OnOpenImpactedFileDiff"
+                                   OnOpenImpactedFilePath="@OnOpenImpactedFilePath"
                                    OnContinueInTerminal="@OnContinueInTerminal" />
+
+    @if (State.HasForkBanner)
+    {
+        <div class="aw-fork-banner" data-slot="agent-fork-banner">
+            <span style="display: inline-flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0; flex: 1;">
+                <Icon Document="@ArcIcons.GitBranch" Size="12px" />
+                <text style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@State.ForkBannerText</text>
+            </span>
+            <span class="aw-agent-banner-dismiss"
+                  data-slot="agent-fork-banner-dismiss"
+                  title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
+                  @onclick="@(_ => { State.ForkBannerText = null; Invalidate(); })">
+                <Icon Document="@ArcIcons.X" Size="11.5px" />
+            </span>
+        </div>
+    }
 
     <div class="aw-agent-body" data-slot="agent-gui-body">
         @if (State.IsAuthRequired || State.HasErrorBanner || (State.HasDiagnostics && State.ShowDiagnostics))
@@ -186,6 +212,8 @@
                                  PathExistsCheck="@PathExistsCheck"
                                  OnLinkClicked="@OnLinkClicked"
                                  OnReusePrompt="HandleReusePrompt"
+                                 OnRetryTurn="@OnRetryTurn"
+                                 OnForkTurn="@OnForkTurn"
                                  OnOpenDiff="@OnOpenDiff"
                                  OnOpenScriptPreview="HandleOpenScriptPreview"
                                  OnPreviewImage="HandleOpenImagePreview"
@@ -274,11 +302,35 @@
 
     public Action? OnOpenHistory { get; set; }
 
+    public Action? OnRefreshHistorySessions { get; set; }
+
+    public Action<string>? OnSelectHistorySession { get; set; }
+
+    public Action<string>? OnCopySessionId { get; set; }
+
     public Action? OnExportConversation { get; set; }
+
+    public Action? OnCopyConversation { get; set; }
+
+    public Action? OnOpenMcp { get; set; }
+
+    public Action? OnOpenMcpSettings { get; set; }
 
     public Action? OnOpenCollab { get; set; }
 
+    public Action? OnForkSession { get; set; }
+
     public Action? OnOpenPlan { get; set; }
+
+    public Action? OnDetachSession { get; set; }
+
+    public Action<AwImpactedFileItem>? OnOpenImpactedFileDiff { get; set; }
+
+    public Action<string>? OnOpenImpactedFilePath { get; set; }
+
+    public Action<AwTimelineMessageItem>? OnRetryTurn { get; set; }
+
+    public Action<AwTimelineMessageItem>? OnForkTurn { get; set; }
 
     public Action? OnOpenSettings { get; set; }
 
@@ -412,9 +464,21 @@
         OnNewSession = next.OnNewSession;
         OnContinueInTerminal = next.OnContinueInTerminal;
         OnOpenHistory = next.OnOpenHistory;
+        OnRefreshHistorySessions = next.OnRefreshHistorySessions;
+        OnSelectHistorySession = next.OnSelectHistorySession;
+        OnCopySessionId = next.OnCopySessionId;
         OnExportConversation = next.OnExportConversation;
+        OnCopyConversation = next.OnCopyConversation;
+        OnOpenMcp = next.OnOpenMcp;
+        OnOpenMcpSettings = next.OnOpenMcpSettings;
         OnOpenCollab = next.OnOpenCollab;
+        OnForkSession = next.OnForkSession;
         OnOpenPlan = next.OnOpenPlan;
+        OnDetachSession = next.OnDetachSession;
+        OnOpenImpactedFileDiff = next.OnOpenImpactedFileDiff;
+        OnOpenImpactedFilePath = next.OnOpenImpactedFilePath;
+        OnRetryTurn = next.OnRetryTurn;
+        OnForkTurn = next.OnForkTurn;
         OnOpenSettings = next.OnOpenSettings;
         OnRefreshModels = next.OnRefreshModels;
         OnEngineTabSelected = next.OnEngineTabSelected;
@@ -489,6 +553,8 @@
             or nameof(AwAgentGuiTabState.LoadingStatusText)
             or nameof(AwAgentGuiTabState.ShowLoadingPlaceholder)
             or nameof(AwAgentGuiTabState.IsEmpty)
+            or nameof(AwAgentGuiTabState.ForkBannerText)
+            or nameof(AwAgentGuiTabState.HasForkBanner)
             or nameof(AwAgentGuiTabState.AgentId)
             or nameof(AwAgentGuiTabState.AgentName)
             or null

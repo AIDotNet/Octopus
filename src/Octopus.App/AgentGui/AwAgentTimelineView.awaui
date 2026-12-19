@@ -46,6 +46,10 @@
 
     public Action<AwTimelineMessageItem>? OnReusePrompt { get; set; }
 
+    public Action<AwTimelineMessageItem>? OnRetryTurn { get; set; }
+
+    public Action<AwTimelineMessageItem>? OnForkTurn { get; set; }
+
     public Action<AwToolCallStep>? OnOpenDiff { get; set; }
 
     public Action<AwToolCallStep>? OnOpenScriptPreview { get; set; }
@@ -268,6 +272,8 @@
         PathExistsCheck = next.PathExistsCheck;
         OnLinkClicked = next.OnLinkClicked;
         OnReusePrompt = next.OnReusePrompt;
+        OnRetryTurn = next.OnRetryTurn;
+        OnForkTurn = next.OnForkTurn;
         OnOpenDiff = next.OnOpenDiff;
         OnOpenScriptPreview = next.OnOpenScriptPreview;
         OnPreviewImage = next.OnPreviewImage;
@@ -546,6 +552,8 @@
             PathExistsCheck = PathExistsCheck,
             OnLinkClicked = OnLinkClicked,
             OnReusePrompt = OnReusePrompt,
+            OnRetryTurn = OnRetryTurn,
+            OnForkTurn = OnForkTurn,
             OnOpenDiff = OnOpenDiff,
             OnOpenScriptPreview = OnOpenScriptPreview,
             OnPreviewImage = OnPreviewImage,

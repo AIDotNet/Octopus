@@ -1473,6 +1473,151 @@ public sealed class AgentGuiParityTests
         Assert.Equal(checksAfterHydrate, pathChecks);
     }
 
+    [Fact]
+    public void Conversation_header_capsules_open_impacted_files_usage_history_and_mcp_popovers_with_accurate_diff_counts()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+            StatusText = "Ready",
+        };
+
+        using var bridge = new AwAgentTurnBridge(state, dispatcher: null, markdownServices: AwMarkdownServicesFactory.Shared);
+        bridge.BeginSession(protocolVersion: 2);
+        bridge.ApplySessionStart(
+            new AcpSessionStartResult
+            {
+                SessionId = "sess-header-1",
+                McpAttachments =
+                [
+                    new AcpMcpAttachmentStatus("filesystem", "stdio", "stdio", AcpMcpAttachmentState.Loaded),
+                    new AcpMcpAttachmentStatus("broken-mcp", "http", null, AcpMcpAttachmentState.FailedAndDropped, "timeout"),
+                ],
+            });
+
+        // Construct a 120-line file where only 2 lines changed (full OldText/NewText, no GitPatch):
+        // Myers diff must report +2/-2, NOT +120/-120.
+        var oldLines = Enumerable.Range(1, 120).Select(i => $"line {i}").ToArray();
+        var newLines = oldLines.ToArray();
+        newLines[10] = "line 11 updated";
+        newLines[80] = "line 81 updated";
+        var oldText = string.Join('\n', oldLines);
+        var newText = string.Join('\n', newLines);
+
+        var epoch = bridge.BeginUserTurn("Update two lines");
+        bridge.EnqueueEvent(new AcpToolCallEvent(new AcpToolCallUpdate
+        {
+            ToolCallId = "tc-edit-1",
+            Title = "Edit",
+            Status = "completed",
+            Diffs = [new AcpToolDiff { Path = Path.Combine(session.Paths.Root, "src", "Demo.cs"), OldText = oldText, NewText = newText }],
+        }));
+        bridge.EnqueueEvent(new AcpUsageEvent(new AcpContextUsage { Used = 66_000, Size = 200_000, CostAmount = 0.042, CostCurrency = "USD" }));
+        bridge.EnqueueEvent(new AcpCumulativeUsageEvent(new AcpUsage { InputTokens = 40_000, OutputTokens = 12_000, CachedReadTokens = 14_000, TotalTokens = 52_000 }));
+        bridge.EndUserTurn(epoch, new AcpPromptResult { StopReason = "end_turn" });
+
+        Assert.Equal(1, state.ImpactedFilesCount);
+        Assert.Equal(2, state.ImpactedAdded);
+        Assert.Equal(2, state.ImpactedRemoved);
+        var impacted = Assert.Single(state.ImpactedFiles);
+        Assert.Equal("Demo.cs", impacted.FileName);
+        Assert.Equal("src", impacted.DirectoryPath);
+        Assert.Equal("M", impacted.Status);
+        Assert.True(impacted.HasDiffContent);
+        Assert.Equal(1, state.McpServerCount);
+        Assert.True(state.HasMcpIssues);
+        Assert.Equal(2, state.SessionMcpServers.Count);
+        Assert.Equal("33%", state.ContextUsageLabel);
+        Assert.Equal("66k / 200k", state.ContextUsageDetailText);
+
+        state.SessionHistoryEntries.Add(new AwSessionHistoryEntry("sess-header-1", "Current thread", "claude-sonnet", 4, "12-19 16:00", session.Paths.Root, IsCurrent: true));
+        state.SessionHistoryEntries.Add(new AwSessionHistoryEntry("sess-older-2", "Older refactor", "claude-opus", 12, "12-18 10:00", session.Paths.Root, IsCurrent: false));
+
+        AwImpactedFileItem? openedDiff = null;
+        string? selectedHistory = null;
+        var historyRefreshed = 0;
+        var openedMcpSettings = false;
+        var forked = false;
+        var copied = false;
+
+        var header = new AwAgentConversationHeaderView
+        {
+            State = state,
+            OnOpenImpactedFileDiff = item => openedDiff = item,
+            OnRefreshHistorySessions = () => historyRefreshed++,
+            OnSelectHistorySession = id => selectedHistory = id,
+            OnOpenMcpSettings = () => openedMcpSettings = true,
+            OnForkSession = () => forked = true,
+            OnCopyConversation = () => copied = true,
+            OnExportConversation = () => { },
+            OnNewSession = () => { },
+            OnContinueInTerminal = () => { },
+        };
+
+        using var mounted = session.MountNode(header, new Size(1120, 560));
+        session.PumpFrames(2);
+
+        // 1. Click impacted files chip -> popover opens and clicking row fires OnOpenImpactedFileDiff
+        var impactedChip = FindByAttr(mounted.Root.RootElement, "data-slot", "agent-header-impacted-files");
+        Assert.NotNull(impactedChip);
+        ClickElement(mounted, impactedChip!);
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-impacted-files-popover"));
+        var impactedRow = FindByAttr(mounted.Root.RootElement, "data-slot", "agent-impacted-file-row");
+        Assert.NotNull(impactedRow);
+        ClickElement(mounted, impactedRow!);
+        session.PumpFrames(2);
+        Assert.NotNull(openedDiff);
+        Assert.Equal("Demo.cs", openedDiff!.FileName);
+        Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-impacted-files-popover"));
+
+        // 2. Click context meter -> usage details popover opens with context & session cards
+        var usageChip = FindByAttr(mounted.Root.RootElement, "data-slot", "agent-header-context-meter");
+        Assert.NotNull(usageChip);
+        ClickElement(mounted, usageChip!);
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-usage-details-popover"));
+        Assert.NotNull(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-usage-context-card"));
+        Assert.NotNull(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-usage-session-card"));
+
+        // 3. Click MCP button -> MCP popover opens and lists loaded + failed servers
+        var mcpBtn = FindByAttr(mounted.Root.RootElement, "data-slot", "agent-header-mcp");
+        Assert.NotNull(mcpBtn);
+        ClickElement(mounted, mcpBtn!);
+        session.PumpFrames(2);
+        Assert.NotNull(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-session-mcp-popover"));
+        Assert.Equal(2, FindAllByAttr(mounted.Root.RootElement, "data-slot", "agent-session-mcp-row").Count);
+
+        // 4. Click History button -> inline history popover opens, refreshes, and selects a session
+        var historyBtn = FindByAttr(mounted.Root.RootElement, "data-slot", "agent-header-history");
+        Assert.NotNull(historyBtn);
+        ClickElement(mounted, historyBtn!);
+        session.PumpFrames(2);
+        Assert.Equal(1, historyRefreshed);
+        Assert.NotNull(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-session-history-popover"));
+        var historyRows = FindAllByAttr(mounted.Root.RootElement, "data-slot", "agent-session-history-row");
+        Assert.Equal(2, historyRows.Count);
+        ClickElement(mounted, historyRows[1]);
+        session.PumpFrames(2);
+        Assert.Equal("sess-older-2", selectedHistory);
+
+        // 5. Click Fork & Copy conversation buttons
+        var forkBtn = FindByAttr(mounted.Root.RootElement, "data-slot", "agent-header-fork");
+        var copyBtn = FindByAttr(mounted.Root.RootElement, "data-slot", "agent-header-copy");
+        Assert.NotNull(forkBtn);
+        Assert.NotNull(copyBtn);
+        ClickElement(mounted, forkBtn!);
+        ClickElement(mounted, copyBtn!);
+        session.PumpFrames(2);
+        Assert.True(forked);
+        Assert.True(copied);
+        Assert.False(openedMcpSettings);
+    }
+
     private static T? FindFirstElementOfType<T>(Element root) where T : Element
     {
         if (root is T match)

@@ -356,10 +356,12 @@
                                                      OnCopyRelativePath="HandleExplorerCopyRelativePath"
                                                      OnRevealFile="@(node => explorerRuntime.RevealPathInFileManager(node.FullPath))"
                                                      OnRefreshFiles="@(() => _ = explorerRuntime.RefreshExplorerFilesAsync())"
+                                                     OnUploadFiles="@(() => _ = explorerRuntime.UploadFilesToProjectAsync())"
                                                      OnLocateActiveFile="@(() => explorerRuntime.LocateActiveFileInExplorer())"
                                                      OnRevealProject="@(() => explorerRuntime.RevealPathInFileManager(explorerRuntime.ExplorerState.ProjectPath))"
                                                      OnOpenGitDiff="HandleExplorerOpenGitDiff"
                                                      OnSearchSubmitted="HandleExplorerSearch"
+                                                     OnContentReplaceAll="@(replaceText => _ = explorerRuntime.ReplaceAllInExplorerAsync(replaceText))"
                                                      OnOpenSearchMatch="HandleExplorerOpenSearchMatch"
                                                      OnToggleTunnel="HandleExplorerToggleTunnel"
                                                      OnOpenTunnelPreview="HandleExplorerOpenTunnelPreview"
@@ -375,7 +377,8 @@
                                                      OnCommitGitRepository="@((repo, msg) => _ = explorerRuntime.CommitGitRepositoryAsync(repo, msg))"
                                                      OnPullGitRepository="@(repo => _ = explorerRuntime.PullGitRepositoryAsync(repo))"
                                                      OnPushGitRepository="@(repo => _ = explorerRuntime.PushGitRepositoryAsync(repo))"
-                                                     OnRefreshGitRepository="@(repo => _ = explorerRuntime.RefreshGitRepositoryAsync(repo))" />
+                                                     OnRefreshGitRepository="@(repo => _ = explorerRuntime.RefreshGitRepositoryAsync(repo))"
+                                                     OnSwitchGitBranch="@(repo => _ = explorerRuntime.OpenGitBranchSwitcherAsync(repo))" />
                             </div>
                         }
                         else if (IsBotMode && BotSubMode != "group" && BotSubMode != "calendar")
@@ -1921,6 +1924,7 @@
         else
         {
             Runtime.StateChanged += OnShellChildStateChanged;
+            Runtime.SessionDetachRequested += OnRuntimeSessionDetachRequested;
         }
 
         if (HostWindow is { } window && ChromeController.Window is null)
@@ -2057,6 +2061,7 @@
         if (Runtime is not null)
         {
             Runtime.StateChanged -= OnShellChildStateChanged;
+            Runtime.SessionDetachRequested -= OnRuntimeSessionDetachRequested;
         }
 
         EffectiveThemeService?.ThemeApplied -= OnThemeApplied;
@@ -2254,6 +2259,31 @@
     }
 
     private void OnLanguageChanged(object? sender, string language) => BumpRender();
+
+    private void OnRuntimeSessionDetachRequested(object? sender, string itemId)
+    {
+        if (string.IsNullOrWhiteSpace(itemId))
+        {
+            return;
+        }
+
+        if (EffectiveSidebarState.CurrentProject is { } proj)
+        {
+            var row = EffectiveSidebarState.GetAllSessions(proj.Id)
+                .FirstOrDefault(s => string.Equals(s.Id, itemId, StringComparison.Ordinal));
+            if (row is not null)
+            {
+                DetachSession(row);
+                return;
+            }
+        }
+
+        DetachSession(new AwSessionRowItem(
+            Id: itemId,
+            ProjectId: EffectiveSidebarState.CurrentProject?.Id ?? string.Empty,
+            Title: itemId,
+            Kind: ProjectItemKind.Agent));
+    }
 
     private void OnShellChildStateChanged(object? sender, EventArgs e)
     {

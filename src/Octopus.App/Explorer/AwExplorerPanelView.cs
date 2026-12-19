@@ -86,9 +86,13 @@ public sealed class AwExplorerPanelView : Component
 
     public Action<AwGitRepositoryGroup>? OnRefreshGitRepository { get; set; }
 
+    public Action<AwGitRepositoryGroup>? OnSwitchGitBranch { get; set; }
+
     public Action<AwSearchResultMatch>? OnOpenSearchMatch { get; set; }
 
     public Action<string>? OnSearchSubmitted { get; set; }
+
+    public Action<string>? OnContentReplaceAll { get; set; }
 
     public Action<AwTunnelRow>? OnToggleTunnel { get; set; }
 
@@ -222,8 +226,10 @@ public sealed class AwExplorerPanelView : Component
         OnPullGitRepository = o.OnPullGitRepository;
         OnPushGitRepository = o.OnPushGitRepository;
         OnRefreshGitRepository = o.OnRefreshGitRepository;
+        OnSwitchGitBranch = o.OnSwitchGitBranch;
         OnOpenSearchMatch = o.OnOpenSearchMatch;
         OnSearchSubmitted = o.OnSearchSubmitted;
+        OnContentReplaceAll = o.OnContentReplaceAll;
         OnToggleTunnel = o.OnToggleTunnel;
         OnOpenTunnelPreview = o.OnOpenTunnelPreview;
         OnRefreshSessions = o.OnRefreshSessions;
@@ -660,6 +666,7 @@ public sealed class AwExplorerPanelView : Component
                 OnContentWholeWordChanged = v => State.SearchWholeWord = v,
                 OnContentUseRegexChanged = v => State.SearchUseRegex = v,
                 OnContentSearchSubmitted = OnSearchSubmitted,
+                OnContentReplaceAllRequested = OnContentReplaceAll,
                 OnContentMatchClicked = OnOpenSearchMatch,
                 OnNodeSelected = n => State.SelectedFilePath = n.FullPath,
                 OnOpenFile = OnOpenFile,
@@ -689,6 +696,7 @@ public sealed class AwExplorerPanelView : Component
                 OnPullRepository = OnPullGitRepository,
                 OnPushRepository = OnPushGitRepository,
                 OnRefreshRepository = OnRefreshGitRepository,
+                OnSwitchBranch = OnSwitchGitBranch,
             },
             AwExplorerTabKind.Sessions => new AwSessionsPanelView
             {

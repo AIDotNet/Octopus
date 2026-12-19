@@ -1,5 +1,10 @@
+@using System.Collections.Specialized
 @using System.ComponentModel
+@using System.Globalization
+@using ArcButton = global::AwA.Arc.Button
+@using ArcInput = global::AwA.Arc.Input
 @using Octopus.App.Localization
+@using Octopus.App.Sidebar
 
 <div class="aw-agent-header" data-slot="agent-conversation-header">
     <div class="aw-agent-header-left">
@@ -68,7 +73,10 @@
                 <div class="aw-header-capsule" data-slot="agent-header-telemetry-capsule">
                     @if (State.HasImpactedFiles)
                     {
-                        <span class="aw-header-telemetry-chip" data-slot="agent-header-impacted-files">
+                        <span class="@(_openPopover == "impacted" ? "aw-header-telemetry-chip open" : "aw-header-telemetry-chip")"
+                              data-slot="agent-header-impacted-files"
+                              title="@State.ImpactedFilesSummaryText"
+                              @onclick="ToggleImpactedFilesPopover">
                             <span style="display: inline-flex; color: var(--arc-accent-strong);">
                                 <Icon Document="@ArcIcons.FileText" Size="11.5px" />
                             </span>
@@ -91,9 +99,10 @@
 
                     @if (!string.IsNullOrWhiteSpace(State.ContextUsageLabel))
                     {
-                        <span class="aw-header-telemetry-chip"
+                        <span class="@(_openPopover == "usage" ? "aw-header-telemetry-chip open" : "aw-header-telemetry-chip")"
                               data-slot="agent-header-context-meter"
-                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiContextUsage)">
+                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiUsageDetailsTitle)"
+                              @onclick="ToggleUsagePopover">
                             @if (State.Composer.HasContextUsagePercent)
                             {
                                 <ProgressRing Value="@((float)State.ContextUsagePercent)" Size="11f" />
@@ -113,12 +122,12 @@
             @if (HasAnyCapsuleAction)
             {
                 <div class="aw-header-capsule" data-slot="agent-header-capsule">
-                    @if (State.ShowMcpCountBadge || OnOpenMcp is not null)
+                    @if (State.ShowMcpCountBadge || State.SessionMcpServers.Count > 0 || OnOpenMcp is not null || OnOpenMcpSettings is not null)
                     {
-                        <span class="aw-header-icon-btn"
+                        <span class="@(_openPopover == "mcp" ? "aw-header-icon-btn open" : "aw-header-icon-btn")"
                               data-slot="agent-header-mcp"
                               title="@AppLangResources.Get(AppLangResourceKind.SessionMcpButtonTip)"
-                              @onclick="@(_ => OnOpenMcp?.Invoke())">
+                              @onclick="HandleMcpClick">
                             <Icon Document="@ArcIcons.Cpu" Size="12px" />
                             @if (State.ShowMcpCountBadge)
                             {
@@ -130,12 +139,12 @@
                             }
                         </span>
                     }
-                    @if (OnOpenHistory is not null)
+                    @if (OnOpenHistory is not null || OnRefreshHistorySessions is not null || OnSelectHistorySession is not null)
                     {
-                        <span class="aw-header-icon-btn icon-only"
+                        <span class="@(_openPopover == "history" ? "aw-header-icon-btn icon-only open" : "aw-header-icon-btn icon-only")"
                               data-slot="agent-header-history"
                               title="@AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistory)"
-                              @onclick="@(_ => OnOpenHistory?.Invoke())">
+                              @onclick="HandleHistoryClick">
                             <Icon Document="@ArcIcons.Clock" Size="12px" />
                         </span>
                     }
@@ -143,8 +152,8 @@
                     {
                         <span class="aw-header-icon-btn icon-only"
                               data-slot="agent-header-export"
-                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiNewSession)"
-                              @onclick="@(_ => OnExportConversation?.Invoke())">
+                              title="@ExportTooltip"
+                              @onclick="@(_ => { ClosePopover(); OnExportConversation?.Invoke(); })">
                             <Icon Document="@ArcIcons.Download" Size="12px" />
                         </span>
                     }
@@ -153,23 +162,34 @@
                         <span class="aw-header-icon-btn icon-only"
                               data-slot="agent-header-copy"
                               title="@AppLangResources.Get(AppLangResourceKind.TextMenuCopy)"
-                              @onclick="@(_ => OnCopyConversation?.Invoke())">
-                            <Icon Document="@ArcIcons.Copy" Size="12px" />
+                              @onclick="HandleCopyConversationClick">
+                            <Icon Document="@(_justCopiedConversation ? ArcIcons.Check : ArcIcons.Copy)" Size="12px" />
                         </span>
                     }
                     @if (OnOpenCollab is not null)
                     {
                         <span class="aw-header-icon-btn icon-only"
                               data-slot="agent-header-collab"
-                              @onclick="@(_ => OnOpenCollab?.Invoke())">
+                              title="@CollabTooltip"
+                              @onclick="@(_ => { ClosePopover(); OnOpenCollab?.Invoke(); })">
                             <Icon Document="@ArcIcons.GitBranch" Size="12px" />
+                        </span>
+                    }
+                    @if (OnForkSession is not null)
+                    {
+                        <span class="aw-header-icon-btn icon-only"
+                              data-slot="agent-header-fork"
+                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiForkSession)"
+                              @onclick="@(_ => { ClosePopover(); OnForkSession?.Invoke(); })">
+                            <Icon Document="@AwSidebarStyles.GitForkIcon" Size="12px" />
                         </span>
                     }
                     @if (OnOpenPlan is not null)
                     {
                         <span class="aw-header-icon-btn icon-only"
                               data-slot="agent-header-plan"
-                              @onclick="@(_ => OnOpenPlan?.Invoke())">
+                              title="@PlanTooltip"
+                              @onclick="@(_ => { ClosePopover(); OnOpenPlan?.Invoke(); })">
                             <Icon Document="@ArcIcons.ListChecks" Size="12px" />
                         </span>
                     }
@@ -178,7 +198,7 @@
                         <span class="aw-header-icon-btn icon-only"
                               data-slot="agent-header-new-session"
                               title="@AppLangResources.Get(AppLangResourceKind.AgentGuiNewSession)"
-                              @onclick="@(_ => OnNewSession?.Invoke())">
+                              @onclick="@(_ => { ClosePopover(); OnNewSession?.Invoke(); })">
                             <Icon Document="@ArcIcons.SquarePen" Size="12px" />
                         </span>
                     }
@@ -186,7 +206,8 @@
                     {
                         <span class="aw-header-icon-btn icon-only"
                               data-slot="agent-header-detach"
-                              @onclick="@(_ => OnDetachSession?.Invoke())">
+                              title="@DetachTooltip"
+                              @onclick="@(_ => { ClosePopover(); OnDetachSession?.Invoke(); })">
                             <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
                         </span>
                     }
@@ -200,7 +221,7 @@
                           style="padding: 0 7px;"
                           data-slot="agent-header-terminal"
                           title="@AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal)"
-                          @onclick="@(_ => OnContinueInTerminal?.Invoke())">
+                          @onclick="@(_ => { ClosePopover(); OnContinueInTerminal?.Invoke(); })">
                         <Icon Document="@ArcIcons.Terminal" Size="12px" />
                         <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiContinueInTerminal)</text>
                     </span>
@@ -208,6 +229,305 @@
             }
         }
     </div>
+
+    @if (!string.IsNullOrEmpty(_openPopover))
+    {
+        <div class="aw-header-popover-scrim"
+             data-slot="agent-header-popover-scrim"
+             @onclick="@(_ => ClosePopover())"></div>
+    }
+
+    @if (_openPopover == "impacted")
+    {
+        <div class="aw-header-popover impacted"
+             data-slot="agent-impacted-files-popover"
+             @onclick="@(e => e.StopPropagation())">
+            <div class="aw-header-popover-head">
+                <span class="aw-header-popover-title">
+                    <Icon Document="@ArcIcons.FileText" Size="12.5px" />
+                    <text>@ImpactedTitle</text>
+                </span>
+                <span style="display: inline-flex; flex-direction: row; align-items: center; gap: 6px;">
+                    <text class="aw-header-telemetry-mono" style="color: var(--arc-text-muted);">@State.ImpactedFilesCountText</text>
+                    @if (State.ImpactedAdded > 0)
+                    {
+                        <text class="aw-header-telemetry-mono" style="color: var(--arc-success);">@State.ImpactedAddedText</text>
+                    }
+                    @if (State.ImpactedRemoved > 0)
+                    {
+                        <text class="aw-header-telemetry-mono" style="color: var(--arc-danger);">@State.ImpactedRemovedText</text>
+                    }
+                </span>
+            </div>
+
+            <div class="aw-header-popover-list" data-slot="agent-impacted-files-list">
+                @if (State.ImpactedFiles.Count == 0)
+                {
+                    <text style="font-size: 11px; color: var(--arc-text-muted); padding: 10px 4px;">@NoImpactedDetailsText</text>
+                }
+                else
+                {
+                    @foreach (var file in State.ImpactedFiles)
+                    {
+                        var capturedFile = file;
+                        var badgeClass = file.IsCreated
+                            ? "aw-impact-badge add"
+                            : (file.IsDeleted ? "aw-impact-badge del" : "aw-impact-badge mod");
+                        <div @key="@file.Path"
+                             class="aw-impact-row"
+                             data-slot="agent-impacted-file-row"
+                             data-path="@file.Path"
+                             title="@file.Path"
+                             @onclick="@(_ => HandleOpenImpactedFile(capturedFile))">
+                            <span class="@badgeClass">
+                                <text>@file.Status</text>
+                            </span>
+                            <div class="aw-impact-meta">
+                                <text class="aw-impact-name">@file.FileName</text>
+                                @if (file.HasDirectoryPath)
+                                {
+                                    <text class="aw-impact-dir">@file.DirectoryPath</text>
+                                }
+                            </div>
+                            <span style="display: inline-flex; flex-direction: row; align-items: center; gap: 4px; flex-shrink: 0;">
+                                @if (file.Added > 0)
+                                {
+                                    <text class="aw-header-telemetry-mono" style="color: var(--arc-success);">@file.AddedText</text>
+                                }
+                                @if (file.Removed > 0)
+                                {
+                                    <text class="aw-header-telemetry-mono" style="color: var(--arc-danger);">@file.RemovedText</text>
+                                }
+                                @if (OnOpenImpactedFilePath is not null)
+                                {
+                                    <span class="aw-header-icon-btn icon-only"
+                                          data-slot="agent-impacted-open-file"
+                                          title="@OpenFileTooltip"
+                                          @onclick="@(e => { e.StopPropagation(); ClosePopover(); OnOpenImpactedFilePath?.Invoke(capturedFile.Path); })">
+                                        <Icon Document="@ArcIcons.ExternalLink" Size="11px" />
+                                    </span>
+                                }
+                            </span>
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+    }
+    else if (_openPopover == "usage")
+    {
+        <div class="aw-header-popover usage"
+             data-slot="agent-usage-details-popover"
+             @onclick="@(e => e.StopPropagation())">
+            <div class="aw-header-popover-head">
+                <span class="aw-header-popover-title">
+                    <Icon Document="@ArcIcons.Gauge" Size="12.5px" />
+                    <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiUsageDetailsTitle)</text>
+                </span>
+                <text class="aw-header-telemetry-mono" style="color: var(--arc-text-muted);">@State.ContextUsageLabel</text>
+            </div>
+
+            <div class="aw-usage-card" data-slot="agent-usage-context-card">
+                <div class="aw-usage-row">
+                    <text style="font-weight: 500; color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.AgentGuiUsageDetailsContext)</text>
+                    <text class="aw-header-telemetry-mono" style="color: var(--arc-text-secondary);">@State.ContextUsageDetailText</text>
+                </div>
+                @if (State.HasContextWindowLimit || State.Composer.HasContextUsagePercent)
+                {
+                    <div style="display: flex; flex-direction: row; align-items: center; gap: 8px;">
+                        <div class="aw-usage-bar-track">
+                            <div class="aw-usage-bar-fill" style="@ContextBarFillStyle"></div>
+                        </div>
+                        <text class="aw-header-telemetry-mono" style="color: var(--arc-text-muted);">@ContextPercentText</text>
+                    </div>
+                }
+            </div>
+
+            @if (State.HasSessionStats)
+            {
+                <div class="aw-usage-card" data-slot="agent-usage-session-card">
+                    <text style="font-size: 11px; font-weight: 600; color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.AgentGuiUsageDetailsSession)</text>
+
+                    @if (State.HasSessionTokenUsage)
+                    {
+                        <div class="aw-usage-row">
+                            <text style="color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.AgentGuiUsageDetailsTokens)</text>
+                            <text class="aw-header-telemetry-mono" style="color: var(--arc-text-secondary);">@State.SessionTotalTokensText</text>
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(State.SessionTokenBreakdownText))
+                        {
+                            <text class="aw-header-telemetry-mono" style="font-size: 10px; color: var(--arc-text-muted);">@State.SessionTokenBreakdownText</text>
+                        }
+                    }
+
+                    @if (!string.IsNullOrWhiteSpace(State.SessionCostText))
+                    {
+                        <div class="aw-usage-row">
+                            <text style="color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.AgentGuiUsageDetailsCost)</text>
+                            <text class="aw-header-telemetry-mono" style="color: var(--arc-text-secondary);">@State.SessionCostText</text>
+                        </div>
+                    }
+
+                    @if (State.SessionToolCallCount > 0)
+                    {
+                        <div class="aw-usage-row">
+                            <text style="color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.AgentGuiUsageDetailsTools)</text>
+                            <text class="aw-header-telemetry-mono" style="color: var(--arc-text-secondary);">@State.SessionToolCallCount</text>
+                        </div>
+                    }
+
+                    @if (State.SessionTurnCount > 0)
+                    {
+                        <div class="aw-usage-row">
+                            <text style="color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.AgentGuiUsageDetailsTurns)</text>
+                            <text class="aw-header-telemetry-mono" style="color: var(--arc-text-secondary);">@State.SessionTurnCount</text>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+    else if (_openPopover == "history")
+    {
+        <div class="aw-header-popover history"
+             data-slot="agent-session-history-popover"
+             @onclick="@(e => e.StopPropagation())">
+            <div class="aw-header-popover-head">
+                <span class="aw-header-popover-title">
+                    <Icon Document="@ArcIcons.Clock" Size="12.5px" />
+                    <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistoryTitle)</text>
+                </span>
+                <span style="display: inline-flex; flex-direction: row; align-items: center; gap: 4px;">
+                    @if (OnRefreshHistorySessions is not null)
+                    {
+                        <span class="aw-header-icon-btn icon-only"
+                              data-slot="agent-history-refresh"
+                              title="@RefreshTooltip"
+                              @onclick="@(_ => OnRefreshHistorySessions?.Invoke())">
+                            <Icon Document="@ArcIcons.RefreshCw" Size="11.5px" />
+                        </span>
+                    }
+                </span>
+            </div>
+
+            <ArcInput Size="ControlSize.Small"
+                      Placeholder="@SearchHistoryPlaceholder"
+                      Value="@_historySearch"
+                      ValueChanged="@(v => { _historySearch = v ?? string.Empty; Invalidate(); })" />
+
+            @if (State.IsSessionHistoryLoading)
+            {
+                <div style="display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 8px; padding: 14px 0;">
+                    <ProgressRing Indeterminate="true" Size="14f" />
+                    <text style="font-size: 11.5px; color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistoryRefreshing)</text>
+                </div>
+            }
+            else if (!string.IsNullOrWhiteSpace(State.SessionHistoryError))
+            {
+                <text style="font-size: 11px; color: var(--arc-danger); padding: 6px 4px;">@State.SessionHistoryError</text>
+            }
+            else
+            {
+                var filtered = GetFilteredHistoryEntries();
+                <div class="aw-header-popover-list" data-slot="agent-session-history-list">
+                    @if (filtered.Count == 0)
+                    {
+                        <text style="font-size: 11.5px; color: var(--arc-text-muted); padding: 12px 4px; text-align: center;">@NoHistorySessionsText</text>
+                    }
+                    else
+                    {
+                        @foreach (var entry in filtered)
+                        {
+                            var captured = entry;
+                            <div @key="@entry.SessionId"
+                                 class="@(entry.IsCurrent ? "aw-history-card current" : "aw-history-card")"
+                                 data-slot="agent-session-history-row"
+                                 data-session-id="@entry.SessionId"
+                                 @onclick="@(_ => HandleSelectHistory(captured))">
+                                <div style="display: flex; flex-direction: column; gap: 2px; min-width: 0; flex: 1;">
+                                    <div style="display: flex; flex-direction: row; align-items: center; gap: 6px;">
+                                        <text style="font-size: 12px; font-weight: 500; color: var(--arc-foreground); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; flex: 1;">@entry.Title</text>
+                                        @if (entry.IsCurrent)
+                                        {
+                                            <span class="aw-acp-pill" style="background-color: var(--arc-accent-strong); color: #fff;">
+                                                <text>@CurrentSessionBadge</text>
+                                            </span>
+                                        }
+                                    </div>
+                                    <text class="aw-header-telemetry-mono" style="font-size: 10.5px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@BuildHistoryMeta(entry)</text>
+                                </div>
+                                @if (OnCopySessionId is not null)
+                                {
+                                    <span class="aw-header-icon-btn icon-only"
+                                          data-slot="agent-history-copy-id"
+                                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistoryCopyId)"
+                                          @onclick="@(e => { e.StopPropagation(); OnCopySessionId?.Invoke(captured.SessionId); })">
+                                        <Icon Document="@ArcIcons.Copy" Size="11px" />
+                                    </span>
+                                }
+                            </div>
+                        }
+                    }
+                </div>
+            }
+        </div>
+    }
+    else if (_openPopover == "mcp")
+    {
+        <div class="aw-header-popover mcp"
+             data-slot="agent-session-mcp-popover"
+             @onclick="@(e => e.StopPropagation())">
+            <div class="aw-header-popover-head">
+                <span class="aw-header-popover-title">
+                    <Icon Document="@ArcIcons.Cpu" Size="12.5px" />
+                    <text>@AppLangResources.Get(AppLangResourceKind.SessionMcpTitle)</text>
+                </span>
+                @if (OnOpenMcpSettings is not null)
+                {
+                    <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { ClosePopover(); OnOpenMcpSettings?.Invoke(); })">
+                        <text>@AppLangResources.Get(AppLangResourceKind.SessionMcpManage)</text>
+                    </ArcButton>
+                }
+            </div>
+
+            <div class="aw-header-popover-list" data-slot="agent-session-mcp-list">
+                @if (State.SessionMcpServers.Count == 0)
+                {
+                    <text style="font-size: 11.5px; color: var(--arc-text-muted); padding: 10px 4px;">@AppLangResources.Get(AppLangResourceKind.SessionMcpEmpty)</text>
+                }
+                else
+                {
+                    @foreach (var mcp in State.SessionMcpServers)
+                    {
+                        var stateLabel = mcp.IsLoaded
+                            ? AppLangResources.Get(AppLangResourceKind.SessionMcpStateLoaded)
+                            : (mcp.IsFailed
+                                ? AppLangResources.Get(AppLangResourceKind.SessionMcpStateFailed)
+                                : AppLangResources.Get(AppLangResourceKind.SessionMcpStateSkipped));
+                        var stateColor = mcp.IsLoaded
+                            ? "var(--arc-success)"
+                            : (mcp.IsFailed ? "var(--arc-danger)" : "var(--arc-warning)");
+                        <div @key="@mcp.Name" class="aw-mcp-card" data-slot="agent-session-mcp-row">
+                            <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px;">
+                                <text style="font-size: 12px; font-weight: 600; color: var(--arc-foreground);">@mcp.Name</text>
+                                <span style="display: inline-flex; flex-direction: row; align-items: center; gap: 5px;">
+                                    @if (!string.IsNullOrWhiteSpace(mcp.Transport))
+                                    {
+                                        <span class="aw-acp-pill"><text>@mcp.Transport</text></span>
+                                    }
+                                    <text style="@($"font-size: 10.5px; font-weight: 600; color: {stateColor};")">@stateLabel</text>
+                                </span>
+                            </div>
+                            @if (!string.IsNullOrWhiteSpace(mcp.Reason))
+                            {
+                                <text style="font-size: 10.5px; color: var(--arc-warning);">@mcp.Reason</text>
+                            }
+                        </div>
+                    }
+                }
+            </div>
+        </div>
+    }
 </div>
 
 @code {
@@ -223,30 +543,101 @@
 
     public Action? OnOpenHistory { get; set; }
 
+    public Action? OnRefreshHistorySessions { get; set; }
+
+    public Action<string>? OnSelectHistorySession { get; set; }
+
+    public Action<string>? OnCopySessionId { get; set; }
+
     public Action? OnExportConversation { get; set; }
 
     public Action? OnCopyConversation { get; set; }
 
     public Action? OnOpenMcp { get; set; }
 
+    public Action? OnOpenMcpSettings { get; set; }
+
     public Action? OnOpenCollab { get; set; }
+
+    public Action? OnForkSession { get; set; }
 
     public Action? OnOpenPlan { get; set; }
 
     public Action? OnDetachSession { get; set; }
 
+    public Action<AwImpactedFileItem>? OnOpenImpactedFileDiff { get; set; }
+
+    public Action<string>? OnOpenImpactedFilePath { get; set; }
+
     private bool HasAnyCapsuleAction =>
         State.ShowMcpCountBadge
+        || State.SessionMcpServers.Count > 0
         || OnOpenMcp is not null
+        || OnOpenMcpSettings is not null
         || OnOpenHistory is not null
+        || OnRefreshHistorySessions is not null
+        || OnSelectHistorySession is not null
         || OnExportConversation is not null
         || OnCopyConversation is not null
         || OnOpenCollab is not null
+        || OnForkSession is not null
         || OnOpenPlan is not null
         || OnNewSession is not null
         || OnDetachSession is not null;
 
     private AwAgentGuiTabState? _subscribedState;
+    private string? _openPopover;
+    private string _historySearch = string.Empty;
+    private bool _justCopiedConversation;
+    private IDisposable? _copyResetTimer;
+
+    private static bool IsZh => AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+
+    private static string ExportTooltip => IsZh ? "导出对话 (Markdown)" : "Export conversation (Markdown)";
+
+    private static string CollabTooltip => IsZh ? "协作面板" : "Collaboration panel";
+
+    private static string PlanTooltip => IsZh ? "任务清单" : "Task plan";
+
+    private static string DetachTooltip => IsZh ? "在独立窗口打开" : "Open in separate window";
+
+    private static string ImpactedTitle => IsZh ? "本次会话变更文件" : "Impacted files";
+
+    private static string NoImpactedDetailsText => IsZh ? "暂无详细文件变更记录" : "No file diff details recorded yet";
+
+    private static string OpenFileTooltip => IsZh ? "打开文件" : "Open file";
+
+    private static string RefreshTooltip => IsZh ? "刷新" : "Refresh";
+
+    private static string SearchHistoryPlaceholder => IsZh ? "搜索历史会话…" : "Search past sessions…";
+
+    private static string NoHistorySessionsText => IsZh ? "暂无历史会话" : "No past sessions found";
+
+    private static string CurrentSessionBadge => IsZh ? "当前" : "Current";
+
+    private string ContextPercentText =>
+        string.Create(CultureInfo.InvariantCulture, $"{Math.Round(State.ContextUsagePercent):0}%");
+
+    private string ContextBarFillStyle =>
+        string.Create(CultureInfo.InvariantCulture, $"width: {Math.Clamp(State.ContextUsagePercent, 0.0, 100.0):0.#}%;");
+
+    protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
+        other is AwAgentConversationHeaderView next
+        && ReferenceEquals(State, next.State)
+        && ReferenceEquals(Actions, next.Actions)
+        && (OnOpenHistory is not null) == (next.OnOpenHistory is not null)
+        && (OnRefreshHistorySessions is not null) == (next.OnRefreshHistorySessions is not null)
+        && (OnSelectHistorySession is not null) == (next.OnSelectHistorySession is not null)
+        && (OnExportConversation is not null) == (next.OnExportConversation is not null)
+        && (OnCopyConversation is not null) == (next.OnCopyConversation is not null)
+        && (OnOpenMcp is not null) == (next.OnOpenMcp is not null)
+        && (OnOpenMcpSettings is not null) == (next.OnOpenMcpSettings is not null)
+        && (OnOpenCollab is not null) == (next.OnOpenCollab is not null)
+        && (OnForkSession is not null) == (next.OnForkSession is not null)
+        && (OnOpenPlan is not null) == (next.OnOpenPlan is not null)
+        && (OnNewSession is not null) == (next.OnNewSession is not null)
+        && (OnDetachSession is not null) == (next.OnDetachSession is not null)
+        && (OnContinueInTerminal is not null) == (next.OnContinueInTerminal is not null);
 
     protected override void OnMount()
     {
@@ -256,6 +647,8 @@
 
     protected override void OnUnmount()
     {
+        _copyResetTimer?.Dispose();
+        _copyResetTimer = null;
         UnsubscribeState();
     }
 
@@ -268,12 +661,19 @@
         OnNewSession = next.OnNewSession;
         OnContinueInTerminal = next.OnContinueInTerminal;
         OnOpenHistory = next.OnOpenHistory;
+        OnRefreshHistorySessions = next.OnRefreshHistorySessions;
+        OnSelectHistorySession = next.OnSelectHistorySession;
+        OnCopySessionId = next.OnCopySessionId;
         OnExportConversation = next.OnExportConversation;
         OnCopyConversation = next.OnCopyConversation;
         OnOpenMcp = next.OnOpenMcp;
+        OnOpenMcpSettings = next.OnOpenMcpSettings;
         OnOpenCollab = next.OnOpenCollab;
+        OnForkSession = next.OnForkSession;
         OnOpenPlan = next.OnOpenPlan;
         OnDetachSession = next.OnDetachSession;
+        OnOpenImpactedFileDiff = next.OnOpenImpactedFileDiff;
+        OnOpenImpactedFilePath = next.OnOpenImpactedFilePath;
         if (IsMounted)
         {
             SyncStateSubscription();
@@ -291,6 +691,9 @@
         _subscribedState = State;
         _subscribedState.PropertyChanged += HandleStateChanged;
         _subscribedState.Composer.PropertyChanged += HandleStateChanged;
+        _subscribedState.ImpactedFiles.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.SessionMcpServers.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.SessionHistoryEntries.CollectionChanged += HandleCollectionChanged;
     }
 
     private void UnsubscribeState()
@@ -302,6 +705,9 @@
 
         _subscribedState.PropertyChanged -= HandleStateChanged;
         _subscribedState.Composer.PropertyChanged -= HandleStateChanged;
+        _subscribedState.ImpactedFiles.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.SessionMcpServers.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.SessionHistoryEntries.CollectionChanged -= HandleCollectionChanged;
         _subscribedState = null;
     }
 
@@ -310,8 +716,156 @@
         Invalidate();
     }
 
+    private void HandleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        Invalidate();
+    }
+
     private void HandleActivateParent(global::AwAUI.UI.PointerEvent e)
     {
+        ClosePopover();
         OnActivateCollabParent?.Invoke();
+    }
+
+    private void ToggleImpactedFilesPopover(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        _openPopover = _openPopover == "impacted" ? null : "impacted";
+        Invalidate();
+    }
+
+    private void ToggleUsagePopover(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        _openPopover = _openPopover == "usage" ? null : "usage";
+        Invalidate();
+    }
+
+    private void HandleHistoryClick(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        if (OnRefreshHistorySessions is not null || OnSelectHistorySession is not null)
+        {
+            var opening = _openPopover != "history";
+            _openPopover = opening ? "history" : null;
+            if (opening)
+            {
+                _historySearch = string.Empty;
+                OnRefreshHistorySessions?.Invoke();
+            }
+
+            Invalidate();
+            return;
+        }
+
+        ClosePopover();
+        OnOpenHistory?.Invoke();
+    }
+
+    private void HandleMcpClick(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        if (State.SessionMcpServers.Count > 0 || OnOpenMcpSettings is not null)
+        {
+            _openPopover = _openPopover == "mcp" ? null : "mcp";
+            OnOpenMcp?.Invoke();
+            Invalidate();
+            return;
+        }
+
+        ClosePopover();
+        OnOpenMcp?.Invoke();
+    }
+
+    private void HandleCopyConversationClick(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        ClosePopover();
+        OnCopyConversation?.Invoke();
+        _justCopiedConversation = true;
+        _copyResetTimer?.Dispose();
+        if (Root?.Clock is { } clock)
+        {
+            _copyResetTimer = clock.Schedule(TimeSpan.FromMilliseconds(1500), () =>
+            {
+                _justCopiedConversation = false;
+                _copyResetTimer = null;
+                Invalidate();
+            });
+        }
+        Invalidate();
+    }
+
+    private void HandleOpenImpactedFile(AwImpactedFileItem file)
+    {
+        ClosePopover();
+        if (file.HasDiffContent && OnOpenImpactedFileDiff is not null)
+        {
+            OnOpenImpactedFileDiff(file);
+        }
+        else if (OnOpenImpactedFilePath is not null)
+        {
+            OnOpenImpactedFilePath(file.Path);
+        }
+        else
+        {
+            OnOpenImpactedFileDiff?.Invoke(file);
+        }
+    }
+
+    private void HandleSelectHistory(AwSessionHistoryEntry entry)
+    {
+        ClosePopover();
+        OnSelectHistorySession?.Invoke(entry.SessionId);
+    }
+
+    private void ClosePopover()
+    {
+        if (_openPopover is null)
+        {
+            return;
+        }
+
+        _openPopover = null;
+        Invalidate();
+    }
+
+    private List<AwSessionHistoryEntry> GetFilteredHistoryEntries()
+    {
+        var query = _historySearch.Trim();
+        var list = new List<AwSessionHistoryEntry>(State.SessionHistoryEntries.Count);
+        foreach (var entry in State.SessionHistoryEntries)
+        {
+            if (string.IsNullOrEmpty(query)
+                || entry.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || entry.SessionId.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || (entry.Model?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false))
+            {
+                list.Add(entry);
+            }
+        }
+
+        return list;
+    }
+
+    private static string BuildHistoryMeta(AwSessionHistoryEntry entry)
+    {
+        var parts = new List<string>(3);
+        if (!string.IsNullOrWhiteSpace(entry.Model))
+        {
+            parts.Add(entry.Model);
+        }
+
+        if (entry.MessageCount is > 0)
+        {
+            parts.Add(IsZh ? $"{entry.MessageCount} 条消息" : $"{entry.MessageCount} msgs");
+        }
+
+        if (!string.IsNullOrWhiteSpace(entry.UpdatedAtText))
+        {
+            parts.Add(entry.UpdatedAtText);
+        }
+
+        return parts.Count > 0 ? string.Join(" · ", parts) : entry.SessionId;
     }
 }

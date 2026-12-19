@@ -64,6 +64,8 @@ public static class AwAgentGuiStyles
             background-color: var(--arc-background);
             border-bottom: 1px solid var(--arc-border-subtle);
             flex-shrink: 0;
+            position: relative;
+            z-index: 25;
         }
 
         .aw-agent-header-left {
@@ -108,6 +110,8 @@ public static class AwAgentGuiStyles
             align-items: center;
             gap: 6px;
             flex-shrink: 0;
+            position: relative;
+            z-index: 65;
         }
 
         /* Tahoe slim concentric pill capsules in header */
@@ -179,8 +183,234 @@ public static class AwAgentGuiStyles
             transition: background-color 120ms ease;
         }
 
-        .aw-header-telemetry-chip:hover {
+        .aw-header-telemetry-chip:hover,
+        .aw-header-telemetry-chip.open {
             background-color: var(--arc-surface-muted);
+        }
+
+        .aw-header-icon-btn.open {
+            background-color: var(--arc-surface-muted);
+            color: var(--arc-foreground);
+        }
+
+        /* ==================== Header Capsule Popovers (Impacted Files / Usage / History / MCP) ==================== */
+        .aw-header-popover-scrim {
+            position: fixed;
+            inset: 0;
+            z-index: 55;
+            background-color: transparent;
+        }
+
+        .aw-header-popover {
+            position: absolute;
+            top: calc(100% + 5px);
+            right: 8px;
+            z-index: 60;
+            display: flex;
+            flex-direction: column;
+            gap: 8px;
+            min-width: 320px;
+            max-width: 460px;
+            max-height: 440px;
+            padding: 10px;
+            border-radius: 10px;
+            background-color: var(--arc-surface);
+            border: 1px solid var(--arc-border);
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.18);
+            color: var(--arc-foreground);
+        }
+
+        .aw-header-popover.usage {
+            width: 320px;
+            min-width: 300px;
+        }
+
+        .aw-header-popover.impacted {
+            width: 420px;
+        }
+
+        .aw-header-popover.history {
+            width: 440px;
+        }
+
+        .aw-header-popover.mcp {
+            width: 380px;
+        }
+
+        .aw-header-popover-head {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 0 2px;
+        }
+
+        .aw-header-popover-title {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 6px;
+            font-size: var(--arc-type-xs, 11.5px);
+            font-weight: 600;
+            color: var(--arc-foreground);
+        }
+
+        .aw-header-popover-list {
+            display: flex;
+            flex-direction: column;
+            gap: 3px;
+            max-height: 320px;
+            overflow-y: auto;
+        }
+
+        .aw-impact-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 8px;
+            padding: 5px 7px;
+            border-radius: 7px;
+            cursor: pointer;
+            transition: background-color 120ms ease;
+        }
+
+        .aw-impact-row:hover {
+            background-color: var(--arc-surface-muted);
+        }
+
+        .aw-impact-badge {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 18px;
+            height: 18px;
+            border-radius: 4px;
+            background-color: var(--arc-surface-muted);
+            font-family: var(--arc-font-mono);
+            font-size: 10px;
+            font-weight: 700;
+            color: var(--arc-text-secondary);
+            flex-shrink: 0;
+        }
+
+        .aw-impact-badge.add {
+            background-color: rgba(34, 197, 94, 0.14);
+            color: var(--arc-success);
+        }
+
+        .aw-impact-badge.mod {
+            background-color: rgba(59, 130, 246, 0.14);
+            color: var(--arc-accent-strong);
+        }
+
+        .aw-impact-badge.del {
+            background-color: rgba(239, 68, 68, 0.14);
+            color: var(--arc-danger);
+        }
+
+        .aw-impact-meta {
+            display: flex;
+            flex-direction: column;
+            min-width: 0;
+            flex: 1;
+            gap: 1px;
+        }
+
+        .aw-impact-name {
+            font-size: 11.5px;
+            font-weight: 500;
+            color: var(--arc-foreground);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .aw-impact-dir {
+            font-family: var(--arc-font-mono);
+            font-size: 10px;
+            color: var(--arc-text-muted);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .aw-usage-card {
+            display: flex;
+            flex-direction: column;
+            gap: 6px;
+            padding: 8px 10px;
+            border-radius: 8px;
+            background-color: var(--arc-surface-muted);
+        }
+
+        .aw-usage-row {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 10px;
+            font-size: 11px;
+        }
+
+        .aw-usage-bar-track {
+            flex: 1;
+            height: 5px;
+            border-radius: 999px;
+            background-color: var(--arc-border-subtle);
+            overflow: hidden;
+        }
+
+        .aw-usage-bar-fill {
+            height: 100%;
+            border-radius: 999px;
+            background-color: var(--arc-accent-strong);
+        }
+
+        .aw-history-card {
+            display: flex;
+            flex-direction: row;
+            align-items: flex-start;
+            justify-content: space-between;
+            gap: 6px;
+            padding: 7px 8px;
+            border-radius: 7px;
+            border: 1px solid transparent;
+            cursor: pointer;
+            transition: background-color 120ms ease, border-color 120ms ease;
+        }
+
+        .aw-history-card:hover {
+            background-color: var(--arc-surface-muted);
+            border-color: var(--arc-border-subtle);
+        }
+
+        .aw-history-card.current {
+            background-color: var(--arc-accent-subtle);
+            border-color: var(--arc-accent-strong);
+        }
+
+        .aw-mcp-card {
+            display: flex;
+            flex-direction: column;
+            gap: 4px;
+            padding: 7px 9px;
+            border-radius: 7px;
+            background-color: var(--arc-surface-muted);
+            border: 1px solid var(--arc-border-subtle);
+        }
+
+        .aw-fork-banner {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 6px 12px;
+            background-color: var(--arc-accent-subtle);
+            border-bottom: 1px solid var(--arc-border-subtle);
+            font-size: 11.5px;
+            color: var(--arc-accent-strong);
         }
 
         .aw-header-telemetry-mono {

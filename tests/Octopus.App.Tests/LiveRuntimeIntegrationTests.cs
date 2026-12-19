@@ -1563,6 +1563,34 @@ public sealed class LiveRuntimeIntegrationTests
             view.OnCreateCustomAgent!();
             Assert.True(runtime.IsSettingsOpen);
             Assert.Equal("skills-locations", runtime.SettingsSection);
+            runtime.CloseSettings();
+
+            // 8. OnForkSession opens a forked Agent tab with cloned messages and fork banner
+            Assert.NotNull(view.OnForkSession);
+            view.OnForkSession!();
+            var forkedPane = runtime.ActiveProjectDock.ActivePane!;
+            Assert.NotEqual(pane.Id, forkedPane.Id);
+            var forkedView = Assert.IsType<AwAgentGuiTabView>(forkedPane.Content);
+            Assert.Equal(2, forkedView.State.Messages.Count);
+            Assert.True(forkedView.State.HasForkBanner);
+
+            // 9. OnContinueInTerminal launches a real CLI terminal tab with RunCommand (not an empty shell)
+            Assert.NotNull(view.OnContinueInTerminal);
+            view.OnContinueInTerminal!();
+            var termPane = runtime.ActiveProjectDock.ActivePane!;
+            var termItem = runtime.CurrentProject!.Items.First(i => string.Equals(i.Id, termPane.Id, StringComparison.Ordinal));
+            Assert.Equal(ProjectItemKind.Terminal, termItem.Kind);
+            Assert.False(string.IsNullOrWhiteSpace(termItem.RunCommand));
+            Assert.Contains("claude", termItem.RunCommand!, StringComparison.OrdinalIgnoreCase);
+
+            // 10. ReplaceAllInExplorerAsync replaces matches on disk and re-runs search cleanly
+            var targetFile = Path.Combine(projectDir, "ReplaceSample.cs");
+            File.WriteAllText(targetFile, "var alpha = 1;\nvar beta = alpha + 2;\n");
+            await runtime.SearchInProjectAsync("alpha", ct);
+            Assert.NotEmpty(runtime.ExplorerState.SearchResults);
+            var replacedCount = await runtime.ReplaceAllInExplorerAsync("omega", ct);
+            Assert.Equal(2, replacedCount);
+            Assert.Equal("var omega = 1;\nvar beta = omega + 2;\n", File.ReadAllText(targetFile));
 
             runtime.Dispose();
         }

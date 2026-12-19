@@ -9,6 +9,7 @@ using Octopus.App.Common.Icons;
 using Octopus.App.Localization;
 using Octopus.App.Platform;
 using Octopus.Core.Agents;
+using Octopus.Git;
 using StreamMark.AwAUI;
 using StreamMark.AwAUI.Extensions;
 
@@ -71,6 +72,19 @@ public sealed class AwAgentTurnBridge : IDisposable
     public const int MaxThinkingChars = 64 * 1024;
     public const int MaxRetainedCompletedStreams = 2;
 
+    private sealed class ImpactedFileDetail
+    {
+        public required string DisplayPath { get; set; }
+
+        public string Status { get; set; } = "M";
+
+        public string? DiffOriginal { get; set; }
+
+        public string? DiffModified { get; set; }
+
+        public long Sequence { get; set; }
+    }
+
     private readonly AwAgentGuiTabState _state;
     private readonly AwUiDispatcher? _dispatcher;
     private readonly MarkdownServices _markdownServices;
@@ -79,6 +93,8 @@ public sealed class AwAgentTurnBridge : IDisposable
     private readonly object _replayGate = new();
     private readonly List<AcpRuntimeEvent> _replayBuffer = [];
     private readonly Dictionary<(string StepId, string Path), (int Added, int Removed)> _impactedDiffStats = new();
+    private readonly Dictionary<string, ImpactedFileDetail> _impactedFileDetails = new(StringComparer.Ordinal);
+    private long _impactedFileSequence;
     private readonly List<string> _effortOptionValues = [];
     private readonly List<MarkdownStream> _ownedStreams = [];
     private readonly Queue<(AwTimelineMessageItem Item, MarkdownStream Stream)> _completedStreams = new();
@@ -238,6 +254,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             if (_state.Messages.Count == 0)
             {
                 _impactedDiffStats.Clear();
+                _impactedFileDetails.Clear();
                 RefreshImpactedStatsOnUi();
             }
 
@@ -312,6 +329,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _replayAssistantItem = null;
             _state.Messages.Clear();
             _impactedDiffStats.Clear();
+            _impactedFileDetails.Clear();
             RefreshImpactedStatsOnUi();
             HydrationSource = AwTimelineHydrationSource.None;
         });
@@ -349,6 +367,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                     _replayAssistantItem = null;
                     _state.Messages.Clear();
                     _impactedDiffStats.Clear();
+                    _impactedFileDetails.Clear();
                 }
 
                 var pathComparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
@@ -436,8 +455,10 @@ public sealed class AwAgentTurnBridge : IDisposable
                                         if (!string.IsNullOrWhiteSpace(savedTool.PrimaryPath) && (added > 0 || removed > 0))
                                         {
                                             var normalized = savedTool.PrimaryPath.Trim();
-                                            var key = (stepId, OperatingSystem.IsLinux() ? normalized : normalized.ToLowerInvariant());
+                                            var pathKey = OperatingSystem.IsLinux() ? normalized : normalized.ToLowerInvariant();
+                                            var key = (stepId, pathKey);
                                             _impactedDiffStats[key] = (added, removed);
+                                            RecordImpactedFileDetailOnUi(pathKey, normalized, status: added > 0 && removed == 0 ? "A" : "M", diffOriginal: step.DiffOriginal, diffModified: step.DiffModified);
                                         }
                                     }
 
@@ -560,6 +581,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                     _replayAssistantItem = null;
                     _state.Messages.Clear();
                     _impactedDiffStats.Clear();
+                    _impactedFileDetails.Clear();
                     RefreshImpactedStatsOnUi();
                 }
 
@@ -715,10 +737,34 @@ public sealed class AwAgentTurnBridge : IDisposable
                 ApplyCommandsOnUi(commands);
             }
 
+            _state.SessionMcpServers.Clear();
             if (start.McpAttachments.Count > 0)
             {
+                foreach (var mcp in start.McpAttachments)
+                {
+                    var stateText = mcp.State switch
+                    {
+                        AcpMcpAttachmentState.Loaded => "loaded",
+                        AcpMcpAttachmentState.FailedAndDropped => "failed",
+                        _ => "skipped",
+                    };
+                    var transport = !string.IsNullOrWhiteSpace(mcp.EffectiveTransport)
+                        ? mcp.EffectiveTransport
+                        : mcp.RequestedTransport;
+                    _state.SessionMcpServers.Add(new AwSessionMcpItem(
+                        Name: mcp.Name,
+                        Transport: transport,
+                        State: stateText,
+                        Reason: mcp.Reason));
+                }
+
                 _state.McpServerCount = start.McpAttachments.Count(static m => m.State == AcpMcpAttachmentState.Loaded);
                 _state.HasMcpIssues = start.McpAttachments.Any(static m => m.State != AcpMcpAttachmentState.Loaded);
+            }
+            else
+            {
+                _state.McpServerCount = 0;
+                _state.HasMcpIssues = false;
             }
 
             _state.ErrorBanner = null;
@@ -782,6 +828,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _activeMarkdownBuffer = new StringBuilder();
             _activeThinkingBuffer = new StringBuilder();
             _uiActiveTurnEpoch = epoch;
+            _state.SessionTurnCount++;
             _state.ErrorBanner = null;
             _state.IsAuthRequired = false;
             _state.IsBusy = true;
@@ -1781,6 +1828,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                     _replayAssistantItem = null;
                     _state.Messages.Clear();
                     _impactedDiffStats.Clear();
+                    _impactedFileDetails.Clear();
                     RefreshImpactedStatsOnUi();
                     HydrationSource = AwTimelineHydrationSource.LiveAcp;
                 }
@@ -2004,6 +2052,10 @@ public sealed class AwAgentTurnBridge : IDisposable
                 CommandPreview = update.Command ?? string.Empty,
             };
             assistant.ToolCalls.Add(step);
+            if (!isReplay)
+            {
+                _state.SessionToolCallCount++;
+            }
         }
         else
         {
@@ -2988,8 +3040,14 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     private void ApplyContextUsageOnUi(AcpContextUsage usage)
     {
+        if (usage.Used > 0)
+        {
+            _state.ContextUsedTokens = usage.Used;
+        }
+
         if (usage.Size > 0)
         {
+            _state.ContextWindowTokens = usage.Size;
             var pct = Math.Clamp(Math.Round(usage.Used * 100.0 / usage.Size), 0.0, 100.0);
             _state.ContextUsagePercent = pct;
             _state.ContextUsageLabel = $"{((int)pct).ToString(CultureInfo.InvariantCulture)}%";
@@ -2999,19 +3057,48 @@ public sealed class AwAgentTurnBridge : IDisposable
             _state.ContextUsagePercent = 0.0;
             _state.ContextUsageLabel = FormatTokenCount(usage.Used);
         }
+
+        if (usage.CostAmount is > 0.0)
+        {
+            _state.SessionCostAmount = usage.CostAmount.Value;
+            if (!string.IsNullOrWhiteSpace(usage.CostCurrency))
+            {
+                _state.SessionCostCurrency = usage.CostCurrency;
+            }
+        }
     }
 
     private void ApplyTokenUsageOnUi(AcpUsage usage)
     {
         var total = usage.TotalTokens > 0 ? usage.TotalTokens : usage.InputTokens + usage.OutputTokens;
-        if (total > 0 && !_state.ContextUsageLabel.EndsWith('%'))
+        if (usage.InputTokens > 0)
         {
-            _state.ContextUsageLabel = FormatTokenCount(total);
+            _state.SessionInputTokens = usage.InputTokens;
+        }
+
+        if (usage.OutputTokens > 0)
+        {
+            _state.SessionOutputTokens = usage.OutputTokens;
+        }
+
+        if (total > 0)
+        {
+            _state.SessionTotalTokens = total;
+            if (!_state.ContextUsageLabel.EndsWith('%'))
+            {
+                _state.ContextUsageLabel = FormatTokenCount(total);
+            }
         }
 
         if (usage.CachedReadTokens is > 0)
         {
+            _state.SessionCacheReadTokens = usage.CachedReadTokens.Value;
             _state.Composer.CacheUsageText = $"Cache {FormatTokenCount(usage.CachedReadTokens.Value)}";
+        }
+
+        if (usage.CachedWriteTokens is > 0)
+        {
+            _state.SessionCacheWriteTokens = usage.CachedWriteTokens.Value;
         }
     }
 
@@ -3027,12 +3114,68 @@ public sealed class AwAgentTurnBridge : IDisposable
             }
 
             var normalizedPath = diff.Path.Trim();
+            var pathKey = OperatingSystem.IsLinux() ? normalizedPath : normalizedPath.ToLowerInvariant();
             var (added, removed) = CountDiffLines(diff);
-            var key = (stepId, OperatingSystem.IsLinux() ? normalizedPath : normalizedPath.ToLowerInvariant());
+            var key = (stepId, pathKey);
             _impactedDiffStats[key] = (added, removed);
+
+            var status = string.IsNullOrEmpty(diff.OldText) && !string.IsNullOrEmpty(diff.NewText)
+                ? "A"
+                : (!string.IsNullOrEmpty(diff.OldText) && string.IsNullOrEmpty(diff.NewText) ? "D" : "M");
+            var boundedOriginal = diff.OldText is { Length: > MaxToolDiffTextChars }
+                ? diff.OldText[..MaxToolDiffTextChars]
+                : diff.OldText;
+            var boundedModified = diff.NewText is { Length: > MaxToolDiffTextChars }
+                ? diff.NewText[..MaxToolDiffTextChars]
+                : diff.NewText;
+            RecordImpactedFileDetailOnUi(pathKey, normalizedPath, status, boundedOriginal, boundedModified);
         }
 
         RefreshImpactedStatsOnUi(pathComparer);
+    }
+
+    private void RecordImpactedFileDetailOnUi(
+        string pathKey,
+        string displayPath,
+        string status,
+        string? diffOriginal,
+        string? diffModified)
+    {
+        var seq = ++_impactedFileSequence;
+        if (_impactedFileDetails.TryGetValue(pathKey, out var detail))
+        {
+            detail.DisplayPath = displayPath;
+            detail.Sequence = seq;
+            if (string.Equals(status, "D", StringComparison.Ordinal))
+            {
+                detail.Status = "D";
+            }
+            else if (!string.Equals(detail.Status, "A", StringComparison.Ordinal))
+            {
+                detail.Status = status;
+            }
+
+            if (detail.DiffOriginal is null && diffOriginal is not null)
+            {
+                detail.DiffOriginal = diffOriginal;
+            }
+
+            if (diffModified is not null)
+            {
+                detail.DiffModified = diffModified;
+            }
+        }
+        else
+        {
+            _impactedFileDetails[pathKey] = new ImpactedFileDetail
+            {
+                DisplayPath = displayPath,
+                Status = status,
+                DiffOriginal = diffOriginal,
+                DiffModified = diffModified,
+                Sequence = seq,
+            };
+        }
     }
 
     private void RefreshImpactedStatsOnUi(StringComparer? pathComparer = null)
@@ -3042,22 +3185,84 @@ public sealed class AwAgentTurnBridge : IDisposable
             _state.ImpactedFilesCount = 0;
             _state.ImpactedAdded = 0;
             _state.ImpactedRemoved = 0;
+            if (_state.ImpactedFiles.Count > 0)
+            {
+                _state.ImpactedFiles.Clear();
+            }
+
             return;
         }
 
-        var distinctFiles = new HashSet<string>(pathComparer ?? (OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase));
+        var comparer = pathComparer ?? (OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+        var perFileTotals = new Dictionary<string, (int Added, int Removed)>(comparer);
         var totalAdded = 0;
         var totalRemoved = 0;
         foreach (var (key, stats) in _impactedDiffStats)
         {
-            distinctFiles.Add(key.Path);
+            if (perFileTotals.TryGetValue(key.Path, out var existing))
+            {
+                perFileTotals[key.Path] = (existing.Added + stats.Added, existing.Removed + stats.Removed);
+            }
+            else
+            {
+                perFileTotals[key.Path] = stats;
+            }
+
             totalAdded += stats.Added;
             totalRemoved += stats.Removed;
         }
 
-        _state.ImpactedFilesCount = distinctFiles.Count;
+        _state.ImpactedFilesCount = perFileTotals.Count;
         _state.ImpactedAdded = totalAdded;
         _state.ImpactedRemoved = totalRemoved;
+
+        var rows = new List<(long Seq, AwImpactedFileItem Item)>(perFileTotals.Count);
+        var workDir = _state.WorkingDirectory;
+        foreach (var (pathKey, totals) in perFileTotals)
+        {
+            _impactedFileDetails.TryGetValue(pathKey, out var detail);
+            var rawPath = detail?.DisplayPath ?? pathKey;
+            var displayRel = rawPath;
+            if (!string.IsNullOrWhiteSpace(workDir) && Path.IsPathRooted(rawPath))
+            {
+                try
+                {
+                    var rel = Path.GetRelativePath(workDir, rawPath).Replace('\\', '/');
+                    if (!rel.StartsWith("..", StringComparison.Ordinal) && !Path.IsPathRooted(rel))
+                    {
+                        displayRel = rel;
+                    }
+                }
+                catch (ArgumentException)
+                {
+                }
+            }
+
+            var normalizedDisplay = displayRel.Replace('\\', '/');
+            var lastSlash = normalizedDisplay.LastIndexOf('/');
+            var fileName = lastSlash >= 0 ? normalizedDisplay[(lastSlash + 1)..] : normalizedDisplay;
+            var dirPath = lastSlash > 0 ? normalizedDisplay[..lastSlash] : string.Empty;
+            rows.Add((
+                detail?.Sequence ?? 0,
+                new AwImpactedFileItem(
+                    Path: rawPath,
+                    FileName: fileName,
+                    DirectoryPath: dirPath,
+                    Status: detail?.Status ?? "M",
+                    Added: totals.Added,
+                    Removed: totals.Removed,
+                    DiffOriginal: detail?.DiffOriginal,
+                    DiffModified: detail?.DiffModified)));
+        }
+
+        rows.Sort(static (a, b) => b.Seq.CompareTo(a.Seq));
+
+        _state.ImpactedFiles.Clear();
+        var limit = Math.Min(rows.Count, 200);
+        for (var i = 0; i < limit; i++)
+        {
+            _state.ImpactedFiles.Add(rows[i].Item);
+        }
     }
 
     private bool TryMapAgentPermissionToUiId(string agentPermissionValue, out string uiPermissionId)
@@ -3133,6 +3338,29 @@ public sealed class AwAgentTurnBridge : IDisposable
                 else if (raw.StartsWith('-'))
                 {
                     removed++;
+                }
+            }
+
+            return (added, removed);
+        }
+
+        if (!string.IsNullOrEmpty(diff.OldText) && !string.IsNullOrEmpty(diff.NewText))
+        {
+            var hunks = GitLineDiff.ComputeHunks(diff.OldText, diff.NewText);
+            foreach (var hunk in hunks)
+            {
+                switch (hunk.Kind)
+                {
+                    case GitLineHunkKind.Added:
+                        added += Math.Max(0, hunk.EndLine - hunk.StartLine + 1);
+                        break;
+                    case GitLineHunkKind.Deleted:
+                        removed += Math.Max(0, hunk.OldEndLine - hunk.OldStartLine + 1);
+                        break;
+                    case GitLineHunkKind.Modified:
+                        added += Math.Max(0, hunk.EndLine - hunk.StartLine + 1);
+                        removed += Math.Max(0, hunk.OldEndLine - hunk.OldStartLine + 1);
+                        break;
                 }
             }
 

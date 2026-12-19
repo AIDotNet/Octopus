@@ -79,9 +79,57 @@ public sealed class AwCollapsibleSection : Component
     }
 }
 
-/// <summary>
-/// 1:1 AwAUI model mirroring <c>Octopus.App.AgentGui.BackgroundActivity</c> (commit 314d7392).
-/// </summary>
+/// <summary>One file modified, created, or deleted by tool calls during an AgentGui session (#51).</summary>
+public sealed record AwImpactedFileItem(
+    string Path,
+    string FileName,
+    string DirectoryPath,
+    string Status,
+    int Added,
+    int Removed,
+    string? DiffOriginal = null,
+    string? DiffModified = null)
+{
+    public bool IsCreated => string.Equals(Status, "A", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsDeleted => string.Equals(Status, "D", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsModified => !IsCreated && !IsDeleted;
+
+    public bool HasDirectoryPath => !string.IsNullOrWhiteSpace(DirectoryPath);
+
+    public bool HasDiffContent => DiffOriginal is not null || DiffModified is not null;
+
+    public string AddedText => Added > 0 ? $"+{Added}" : string.Empty;
+
+    public string RemovedText => Removed > 0 ? $"-{Removed}" : string.Empty;
+}
+
+/// <summary>One MCP server attachment reported for the active AgentGui session (#333).</summary>
+public sealed record AwSessionMcpItem(
+    string Name,
+    string Transport,
+    string State,
+    string? Reason = null)
+{
+    public bool IsLoaded => string.Equals(State, "loaded", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsFailed => string.Equals(State, "failed", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsSkipped => !IsLoaded && !IsFailed;
+}
+
+/// <summary>One past session row displayed in the AgentGui header session history popover (#213).</summary>
+public sealed record AwSessionHistoryEntry(
+    string SessionId,
+    string Title,
+    string? Model = null,
+    int? MessageCount = null,
+    string? UpdatedAtText = null,
+    string? Cwd = null,
+    bool IsCurrent = false);
+
+/// <summary>1:1 AwAUI model mirroring <c>Octopus.App.AgentGui.BackgroundActivity</c> (commit 314d7392).</summary>
 public sealed record AwBackgroundActivityItem(
     string Id,
     string? Name,
@@ -2136,6 +2184,139 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
 
     [ObservableProperty]
     private bool _hasMcpIssues;
+
+    [ObservableProperty]
+    private long _contextUsedTokens;
+
+    [ObservableProperty]
+    private long _contextWindowTokens;
+
+    [ObservableProperty]
+    private long _sessionInputTokens;
+
+    [ObservableProperty]
+    private long _sessionOutputTokens;
+
+    [ObservableProperty]
+    private long _sessionCacheReadTokens;
+
+    [ObservableProperty]
+    private long _sessionCacheWriteTokens;
+
+    [ObservableProperty]
+    private long _sessionTotalTokens;
+
+    [ObservableProperty]
+    private double _sessionCostAmount;
+
+    [ObservableProperty]
+    private string _sessionCostCurrency = "USD";
+
+    [ObservableProperty]
+    private int _sessionTurnCount;
+
+    [ObservableProperty]
+    private int _sessionToolCallCount;
+
+    [ObservableProperty]
+    private bool _isSessionHistoryLoading;
+
+    [ObservableProperty]
+    private string? _sessionHistoryError;
+
+    [ObservableProperty]
+    private string? _forkBannerText;
+
+    public ObservableCollection<AwImpactedFileItem> ImpactedFiles { get; } = [];
+
+    public ObservableCollection<AwSessionMcpItem> SessionMcpServers { get; } = [];
+
+    public ObservableCollection<AwSessionHistoryEntry> SessionHistoryEntries { get; } = [];
+
+    public bool HasForkBanner => !string.IsNullOrWhiteSpace(ForkBannerText);
+
+    public bool HasContextWindowLimit => ContextWindowTokens > 0;
+
+    public string ContextUsageDetailText => ContextWindowTokens > 0
+        ? $"{FormatCompactTokens(ContextUsedTokens)} / {FormatCompactTokens(ContextWindowTokens)}"
+        : (ContextUsedTokens > 0 ? FormatCompactTokens(ContextUsedTokens) : ContextUsageLabel);
+
+    public bool HasSessionTokenUsage => SessionTotalTokens > 0 || SessionInputTokens > 0 || SessionOutputTokens > 0;
+
+    public bool HasSessionStats =>
+        HasSessionTokenUsage || SessionCostAmount > 0.0 || SessionTurnCount > 0 || SessionToolCallCount > 0;
+
+    public string SessionTotalTokensText =>
+        FormatCompactTokens(SessionTotalTokens > 0 ? SessionTotalTokens : SessionInputTokens + SessionOutputTokens);
+
+    public string SessionTokenBreakdownText
+    {
+        get
+        {
+            var parts = new List<string>(4);
+            if (SessionInputTokens > 0)
+            {
+                parts.Add($"In {FormatCompactTokens(SessionInputTokens)}");
+            }
+
+            if (SessionOutputTokens > 0)
+            {
+                parts.Add($"Out {FormatCompactTokens(SessionOutputTokens)}");
+            }
+
+            if (SessionCacheReadTokens > 0)
+            {
+                parts.Add($"Cache {FormatCompactTokens(SessionCacheReadTokens)}");
+            }
+
+            if (SessionCacheWriteTokens > 0)
+            {
+                parts.Add($"Write {FormatCompactTokens(SessionCacheWriteTokens)}");
+            }
+
+            return string.Join(" · ", parts);
+        }
+    }
+
+    public string SessionCostText => SessionCostAmount > 0.0
+        ? string.Create(
+            CultureInfo.InvariantCulture,
+            $"{(string.Equals(SessionCostCurrency, "USD", StringComparison.OrdinalIgnoreCase) ? "$" : SessionCostCurrency + " ")}{SessionCostAmount:0.####}")
+        : string.Empty;
+
+    public string ImpactedFilesSummaryText
+    {
+        get
+        {
+            var parts = new List<string>(3) { ImpactedFilesCountText };
+            if (ImpactedAdded > 0)
+            {
+                parts.Add(ImpactedAddedText);
+            }
+
+            if (ImpactedRemoved > 0)
+            {
+                parts.Add(ImpactedRemovedText);
+            }
+
+            return string.Join(" ", parts);
+        }
+    }
+
+    internal static string FormatCompactTokens(long tokens)
+    {
+        if (tokens >= 1_000_000)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{tokens / 1_000_000.0:0.##}M");
+        }
+
+        if (tokens >= 1_000)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{tokens / 1_000.0:0.#}k");
+        }
+
+        return tokens.ToString(CultureInfo.InvariantCulture);
+    }
 
     public int EditedFileCount
     {

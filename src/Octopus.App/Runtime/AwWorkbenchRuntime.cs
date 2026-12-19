@@ -2,6 +2,7 @@ using System.Collections.Concurrent;
 using System.ComponentModel;
 using System.Globalization;
 using System.Text;
+using System.Text.RegularExpressions;
 using AwA.Arc;
 using AwA.Arc.Dock;
 using AwAUI.UI;
@@ -242,6 +243,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
             dock.Dispose();
         }
     }
+
+    public event EventHandler<string>? SessionDetachRequested;
 
     public AwBotRuntimeBridge? BotBridge => _botBridge;
 
@@ -2205,6 +2208,245 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
     }
 
+    /// <summary>Replaces all current Explorer content-search matches across matched files and re-runs search.</summary>
+    public async Task<int> ReplaceAllInExplorerAsync(string replaceText, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var query = ExplorerState.SearchQuery;
+        if (string.IsNullOrEmpty(query) || ExplorerState.SearchResults.Count == 0)
+        {
+            return 0;
+        }
+
+        var replacement = replaceText ?? string.Empty;
+        var pattern = ExplorerState.SearchUseRegex
+            ? query
+            : Regex.Escape(query);
+        if (ExplorerState.SearchWholeWord)
+        {
+            pattern = $@"\b{pattern}\b";
+        }
+
+        var regexOptions = ExplorerState.SearchCaseSensitive
+            ? RegexOptions.CultureInvariant
+            : RegexOptions.IgnoreCase | RegexOptions.CultureInvariant;
+
+        Regex regex;
+        try
+        {
+            regex = new Regex(pattern, regexOptions, TimeSpan.FromSeconds(2));
+        }
+        catch (ArgumentException)
+        {
+            return 0;
+        }
+
+        var targetFiles = ExplorerState.SearchResults
+            .Select(static g => g.FilePath)
+            .Where(static p => !string.IsNullOrWhiteSpace(p) && File.Exists(p))
+            .Distinct(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase)
+            .ToArray();
+
+        var totalReplacements = 0;
+        await Task.Run(() =>
+        {
+            foreach (var filePath in targetFiles)
+            {
+                cancellationToken.ThrowIfCancellationRequested();
+                try
+                {
+                    var original = File.ReadAllText(filePath);
+                    var countInFile = 0;
+                    var updated = regex.Replace(original, _ =>
+                    {
+                        countInFile++;
+                        return replacement;
+                    });
+                    if (countInFile > 0 && !string.Equals(original, updated, StringComparison.Ordinal))
+                    {
+                        File.WriteAllText(filePath, updated, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false));
+                        totalReplacements += countInFile;
+                    }
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or RegexMatchTimeoutException)
+                {
+                }
+            }
+        }, cancellationToken).ConfigureAwait(false);
+
+        if (totalReplacements > 0)
+        {
+            await SearchInProjectAsync(query, cancellationToken).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(ExplorerState.ProjectPath))
+            {
+                await RefreshExplorerAsync(ExplorerState.ProjectPath, cancellationToken).ConfigureAwait(false);
+            }
+        }
+
+        return totalReplacements;
+    }
+
+    /// <summary>Lists branches for <paramref name="repo"/> via <see cref="IGitService"/> and opens the QuickJump switcher.</summary>
+    public async Task OpenGitBranchSwitcherAsync(AwGitRepositoryGroup repo, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(repo);
+        if (string.IsNullOrWhiteSpace(repo.RootPath))
+        {
+            return;
+        }
+
+        var branches = await _git.GetBranchesAsync(repo.RootPath, cancellationToken).ConfigureAwait(false);
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var category = isZh ? $"切换分支 · {repo.DisplayName}" : $"Switch Branch · {repo.DisplayName}";
+        var items = new List<QuickJumpItem>(branches.Count);
+
+        foreach (var branch in branches)
+        {
+            var captured = branch;
+            items.Add(new QuickJumpItem(
+                Id: "git-branch:" + repo.RootPath + ":" + branch.Name,
+                Title: branch.Name,
+                Subtitle: string.IsNullOrWhiteSpace(branch.ShortHash)
+                    ? (branch.IsRemote ? "remote" : "local")
+                    : $"{(branch.IsRemote ? "remote" : "local")} · {branch.ShortHash}",
+                Category: category,
+                Kind: QuickJumpItemKind.Command,
+                Badge: branch.IsCurrent ? (isZh ? "当前" : "Current") : null,
+                Keywords: $"{branch.Name} {branch.ShortHash} {branch.Upstream}",
+                Execute: () =>
+                {
+                    RefreshQuickJumpSources();
+                    _ = SwitchGitBranchCoreAsync(repo, captured);
+                }));
+        }
+
+        if (items.Count == 0)
+        {
+            items.Add(new QuickJumpItem(
+                Id: "git-branch:empty",
+                Title: isZh ? "未检测到可切换分支" : "No branches found",
+                Subtitle: repo.RootPath,
+                Category: category,
+                Kind: QuickJumpItemKind.Command,
+                Execute: RefreshQuickJumpSources));
+        }
+
+        RunOnUi(() =>
+        {
+            QuickJumpState.SetItems(items);
+            QuickJumpState.Open(commandMode: false);
+            NotifyStateChanged();
+        });
+    }
+
+    private async Task SwitchGitBranchCoreAsync(AwGitRepositoryGroup repo, GitBranch branch)
+    {
+        if (_disposed || branch.IsCurrent)
+        {
+            return;
+        }
+
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        await RunGitRepositoryActionAsync(
+            repo,
+            busyAction: "switch",
+            async ct =>
+            {
+                var result = await _git.SwitchBranchAsync(repo.RootPath, branch.Name, branch.IsRemote, ct).ConfigureAwait(false);
+                var message = result.Succeeded
+                    ? (isZh ? $"已切换到 {branch.Name}" : $"Switched to {branch.Name}")
+                    : (string.IsNullOrWhiteSpace(result.Error) ? "Failed to switch branch." : result.Error);
+                await RefreshGitRepositoryCoreAsync(repo, statusMessage: message, statusIsError: !result.Succeeded, ct).ConfigureAwait(false);
+                if (result.Succeeded && !string.IsNullOrWhiteSpace(ExplorerState.ProjectPath))
+                {
+                    await RefreshExplorerFilesAsync(ct).ConfigureAwait(false);
+                }
+            },
+            CancellationToken.None).ConfigureAwait(false);
+    }
+
+    /// <summary>Opens the native file picker and copies selected files into the active project root.</summary>
+    public async Task<int> UploadFilesToProjectAsync(CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var targetDir = !string.IsNullOrWhiteSpace(ExplorerState.ProjectPath)
+            ? ExplorerState.ProjectPath
+            : _projects.Current?.Path;
+        if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir))
+        {
+            return 0;
+        }
+
+        if (!_platformServices.StoragePicker.IsSupported)
+        {
+            return 0;
+        }
+
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var picked = await _platformServices.StoragePicker.OpenFilesAsync(
+            new AwAUI.Platform.FilePickerOptions
+            {
+                Title = isZh ? "选择要导入到项目的文件" : "Select files to copy into project",
+                AllowMultiple = true,
+            },
+            cancellationToken).ConfigureAwait(false);
+
+        if (picked.Count == 0)
+        {
+            return 0;
+        }
+
+        var copied = 0;
+        foreach (var file in picked)
+        {
+            var sourcePath = file?.Path;
+            if (string.IsNullOrWhiteSpace(sourcePath) || !File.Exists(sourcePath))
+            {
+                continue;
+            }
+
+            try
+            {
+                var fileName = Path.GetFileName(sourcePath);
+                if (string.IsNullOrWhiteSpace(fileName))
+                {
+                    continue;
+                }
+
+                var destPath = Path.Combine(targetDir, fileName);
+                if (string.Equals(Path.GetFullPath(sourcePath), Path.GetFullPath(destPath), StringComparison.OrdinalIgnoreCase))
+                {
+                    continue;
+                }
+
+                if (File.Exists(destPath))
+                {
+                    var stem = Path.GetFileNameWithoutExtension(fileName);
+                    var ext = Path.GetExtension(fileName);
+                    var suffix = 1;
+                    while (File.Exists(destPath))
+                    {
+                        destPath = Path.Combine(targetDir, $"{stem}-{suffix++}{ext}");
+                    }
+                }
+
+                File.Copy(sourcePath, destPath, overwrite: false);
+                copied++;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        if (copied > 0)
+        {
+            await RefreshExplorerAsync(targetDir, cancellationToken).ConfigureAwait(false);
+        }
+
+        return copied;
+    }
+
     /// <summary>Persists language to <see cref="ISettingsStore"/> and updates <see cref="AppLangResources"/> immediately.</summary>
     public void SetLanguage(string language)
     {
@@ -3330,7 +3572,20 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     }
                 },
                 OnOpenHistory = () => _ = OpenAgentSessionHistoryAsync(controller, item),
-                OnExportConversation = () => ExportAgentConversation(state),
+                OnRefreshHistorySessions = () => _ = RefreshAgentSessionHistoryIntoStateAsync(controller, item, state),
+                OnSelectHistorySession = sessionId => _ = LoadAgentHistorySessionAsync(item.Id, sessionId),
+                OnCopySessionId = sessionId =>
+                {
+                    _ = _platformServices.Clipboard.SetTextAsync(sessionId);
+                    var notice = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                        ? "已复制会话 ID"
+                        : "Session ID copied";
+                    state.StatusText = notice;
+                    _ = ClearTemporaryStatusTextAsync(state, notice);
+                },
+                OnExportConversation = () => _ = ExportAgentConversationAsync(state),
+                OnCopyConversation = () => CopyAgentConversation(state),
+                OnOpenMcpSettings = () => OpenSettings("mcp"),
                 OnOpenCollab = () =>
                 {
                     if (!LayoutState.ShowSecondarySidebar)
@@ -3342,6 +3597,29 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     RefreshExplorerCollab();
                     NotifyStateChanged();
                 },
+                OnForkSession = () => ForkAgentSession(project, item, state),
+                OnOpenPlan = () =>
+                {
+                    if (state.ActivityTray.WorkflowTasks.Count > 0 || state.ActivityTray.HasAny)
+                    {
+                        state.ActivityTray.IsExpanded = !state.ActivityTray.IsExpanded;
+                        return;
+                    }
+
+                    if (!LayoutState.ShowSecondarySidebar)
+                    {
+                        LayoutState.ToggleSecondarySidebar();
+                    }
+
+                    ExplorerState.SelectBuiltInTab(AwExplorerTabKind.Schedules);
+                    RefreshExplorerSchedules();
+                    NotifyStateChanged();
+                },
+                OnDetachSession = () => SessionDetachRequested?.Invoke(this, item.Id),
+                OnOpenImpactedFileDiff = impacted => OpenImpactedFileDiff(impacted, workingDir),
+                OnOpenImpactedFilePath = rawPath => OpenFileTab(ResolveAgentFilePath(rawPath, workingDir)),
+                OnRetryTurn = msg => RetryAgentTurn(controller, state, msg),
+                OnForkTurn = msg => ForkAgentSession(project, item, state, upToMessage: msg),
                 OnOpenSettings = () => OpenSettings("agents"),
                 OnRefreshModels = () => _ = RefreshAgentModelsOrPreviewAsync(item.Id),
                 OnEngineTabSelected = engineId => PreviewEngineInPicker(item.Id, engineId),
@@ -3349,7 +3627,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 OnReconnect = () => _ = RefreshAgentModelsAsync(item.Id),
                 OnSwitchAgent = (engineId, modelId) => _ = SwitchAgentOnTabAsync(item.Id, engineId, modelId),
                 OnNewSession = () => OpenAgentTab(state.AgentId, workingDir, item.WorkspaceId),
-                OnContinueInTerminal = () => OpenTerminalTab(workingDir, item.WorkspaceId),
+                OnContinueInTerminal = () => ContinueAgentInTerminal(project, item, controller, state, workingDir),
                 OnPickAttachment = () => _ = PickAgentAttachmentsAsync(state),
                 OnFocusTaskOwner = FocusTabOrItem,
                 OnResumeQueue = () =>
@@ -5064,6 +5342,64 @@ public sealed class AwWorkbenchRuntime : IDisposable
             QuickJumpState.Open(commandMode: false);
             NotifyStateChanged();
         });
+    }
+
+    private async Task RefreshAgentSessionHistoryIntoStateAsync(
+        AwAcpSessionController controller,
+        ProjectItem item,
+        AwAgentGuiTabState state)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        RunOnUi(() =>
+        {
+            state.IsSessionHistoryLoading = true;
+            state.SessionHistoryError = null;
+        });
+
+        try
+        {
+            var sessions = await ListAgentHistorySessionsAsync(item.Id).ConfigureAwait(false);
+            var currentId = controller.SessionId ?? item.AcpSessionId;
+            var entries = new List<AwSessionHistoryEntry>(sessions.Count);
+            foreach (var info in sessions)
+            {
+                var title = !string.IsNullOrWhiteSpace(info.Title)
+                    ? info.Title.Trim()
+                    : (!string.IsNullOrWhiteSpace(info.Summary) ? info.Summary.Trim() : info.SessionId);
+                var updatedText = info.UpdatedAt?.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
+                entries.Add(new AwSessionHistoryEntry(
+                    SessionId: info.SessionId,
+                    Title: title,
+                    Model: info.Model,
+                    MessageCount: info.MessageCount,
+                    UpdatedAtText: updatedText,
+                    Cwd: info.Cwd,
+                    IsCurrent: string.Equals(info.SessionId, currentId, StringComparison.Ordinal)));
+            }
+
+            RunOnUi(() =>
+            {
+                state.SessionHistoryEntries.Clear();
+                foreach (var entry in entries)
+                {
+                    state.SessionHistoryEntries.Add(entry);
+                }
+
+                state.IsSessionHistoryLoading = false;
+            });
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            RunOnUi(() =>
+            {
+                state.IsSessionHistoryLoading = false;
+                state.SessionHistoryError = ex.Message;
+            });
+        }
     }
 
     private readonly ConcurrentDictionary<string, (IReadOnlyList<AwChoiceItem> Choices, long TickMs)> _customAgentsCache =
@@ -6885,13 +7221,264 @@ public sealed class AwWorkbenchRuntime : IDisposable
             || ext.Equals(".bmp", StringComparison.OrdinalIgnoreCase);
     }
 
-    private void ExportAgentConversation(AwAgentGuiTabState state)
+    private static string ResolveAgentFilePath(string rawPath, string workingDir)
     {
-        if (_disposed)
+        var trimmed = rawPath.Trim();
+        if (Path.IsPathRooted(trimmed) || string.IsNullOrWhiteSpace(workingDir))
+        {
+            return trimmed;
+        }
+
+        try
+        {
+            return Path.GetFullPath(Path.Combine(workingDir, trimmed));
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return trimmed;
+        }
+    }
+
+    private void OpenImpactedFileDiff(AwImpactedFileItem impacted, string workingDir)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(impacted.Path))
         {
             return;
         }
 
+        var fullPath = ResolveAgentFilePath(impacted.Path, workingDir);
+        if (impacted.HasDiffContent)
+        {
+            OpenDiffTab(fullPath, impacted.DiffOriginal ?? string.Empty, impacted.DiffModified ?? string.Empty);
+        }
+        else
+        {
+            OpenFileTab(fullPath);
+        }
+    }
+
+    /// <summary>
+    /// Launches a real Terminal tab resuming the active Agent CLI session (honoring <see cref="AgentCapabilities.Resume"/>,
+    /// selected model, and provider environment) instead of opening a blank shell.
+    /// </summary>
+    public DockPane? ContinueAgentInTerminal(
+        Project project,
+        ProjectItem sourceItem,
+        AwAcpSessionController controller,
+        AwAgentGuiTabState state,
+        string workingDir)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var def = _agentCatalog.Find(state.AgentId);
+        if (def is null)
+        {
+            return OpenTerminalTab(workingDir, sourceItem.WorkspaceId);
+        }
+
+        var profile = _settings.Current.Agents.ProfileOf(def.Id);
+        var installedPath = _agentScanner?.Find(def.Id)?.Path;
+        var sessionId = !string.IsNullOrWhiteSpace(controller.SessionId)
+            ? controller.SessionId
+            : sourceItem.AcpSessionId;
+        var hasById = def.Capabilities.Resume?.ById is { Count: > 0 } && !string.IsNullOrWhiteSpace(sessionId);
+        var hasContinueLatest = def.Capabilities.Resume?.ContinueLatest is { Count: > 0 };
+        var launch = new AgentLaunchOptions
+        {
+            Surface = AgentSurface.Terminal,
+            Model = string.IsNullOrWhiteSpace(state.Composer.SelectedModelId) ? null : state.Composer.SelectedModelId,
+            Resume = !hasById && hasContinueLatest,
+            SessionId = hasById ? sessionId : null,
+        };
+
+        var compiler = (AwAppHost.IsInitialized ? AwAppHost.TryGet<IAgentCommandCompiler>() : null)
+            ?? new AgentCommandCompiler(
+                (AwAppHost.IsInitialized ? AwAppHost.TryGet<IShellCommandBuilder>() : null)
+                ?? FallbackShellCommandBuilder.Instance);
+        var request = new AgentCompileRequest(
+            Definition: def,
+            Profile: profile,
+            Launch: launch,
+            GlobalPermission: _settings.Current.Agents.DefaultPermission,
+            InstalledPath: installedPath);
+        var compiled = compiler.Compile(request);
+        var commandLine = compiler.Preview(request);
+        if (string.IsNullOrWhiteSpace(compiled.Executable) || string.IsNullOrWhiteSpace(commandLine))
+        {
+            return OpenTerminalTab(workingDir, sourceItem.WorkspaceId);
+        }
+
+        var runEnv = compiled.Environment.Count > 0
+            ? new Dictionary<string, string>(compiled.Environment, StringComparer.Ordinal)
+            : null;
+        var termItem = new ProjectItem
+        {
+            Id = "term-" + Guid.NewGuid().ToString("N")[..8],
+            Kind = ProjectItemKind.Terminal,
+            Title = $"{def.Name} CLI",
+            AgentId = def.Id,
+            WorkingDirectory = workingDir,
+            WorkspaceId = sourceItem.WorkspaceId,
+            RunCommand = commandLine,
+            RunEnvironment = runEnv,
+        };
+
+        return OpenProjectItem(project, termItem);
+    }
+
+    /// <summary>
+    /// Creates a new Agent tab forked from <paramref name="sourceState"/> (all messages or up to <paramref name="upToMessage"/>).
+    /// </summary>
+    public DockPane? ForkAgentSession(
+        Project project,
+        ProjectItem sourceItem,
+        AwAgentGuiTabState sourceState,
+        AwTimelineMessageItem? upToMessage = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var workingDir = !string.IsNullOrWhiteSpace(sourceState.WorkingDirectory)
+            ? sourceState.WorkingDirectory
+            : ResolveWorkingDirectory(project, sourceItem.WorkspaceId, sourceItem.WorkingDirectory);
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var baseTitle = !string.IsNullOrWhiteSpace(sourceItem.CustomTitle)
+            ? sourceItem.CustomTitle
+            : (!string.IsNullOrWhiteSpace(sourceItem.Title) ? sourceItem.Title : sourceState.AgentName);
+        var forkedTitle = isZh ? $"{baseTitle} (分叉)" : $"{baseTitle} (Fork)";
+
+        var forkedItem = new ProjectItem
+        {
+            Id = "agent-" + Guid.NewGuid().ToString("N")[..8],
+            Kind = ProjectItemKind.Agent,
+            AgentId = sourceState.AgentId,
+            Title = forkedTitle,
+            WorkingDirectory = workingDir,
+            WorkspaceId = sourceItem.WorkspaceId,
+            ParentItemId = sourceItem.Id,
+            Launch = new AgentLaunchOptions
+            {
+                Surface = AgentSurface.Gui,
+                Model = string.IsNullOrWhiteSpace(sourceState.Composer.SelectedModelId) ? null : sourceState.Composer.SelectedModelId,
+                BackendRef = string.IsNullOrWhiteSpace(sourceState.Composer.EnginePicker.SelectedBackendRef) ? null : sourceState.Composer.EnginePicker.SelectedBackendRef,
+            },
+        };
+
+        var pane = OpenProjectItem(project, forkedItem);
+        if (_agentSessions.TryGetValue(forkedItem.Id, out var newController))
+        {
+            var cloned = CloneTimelineMessages(sourceState.Messages, upToMessage);
+            RunOnUi(() =>
+            {
+                newController.State.BeginMessageBatch();
+                try
+                {
+                    newController.State.Messages.Clear();
+                    foreach (var m in cloned)
+                    {
+                        newController.State.Messages.Add(m);
+                    }
+
+                    newController.State.ForkBannerText = AppLangResources.Get(AppLangResourceKind.AgentGuiForkPendingBanner);
+                }
+                finally
+                {
+                    newController.State.EndMessageBatch();
+                }
+            });
+        }
+
+        return pane;
+    }
+
+    private void RetryAgentTurn(
+        AwAcpSessionController controller,
+        AwAgentGuiTabState state,
+        AwTimelineMessageItem targetMessage)
+    {
+        if (_disposed || controller.IsBusy || targetMessage is null)
+        {
+            return;
+        }
+
+        string? promptText = null;
+        var idx = state.Messages.IndexOf(targetMessage);
+        if (targetMessage.Kind == AwTimelineItemKind.User)
+        {
+            promptText = targetMessage.VisibleUserText;
+        }
+        else if (idx > 0)
+        {
+            for (var i = idx - 1; i >= 0; i--)
+            {
+                if (state.Messages[i].Kind == AwTimelineItemKind.User
+                    && !string.IsNullOrWhiteSpace(state.Messages[i].VisibleUserText))
+                {
+                    promptText = state.Messages[i].VisibleUserText;
+                    break;
+                }
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(promptText))
+        {
+            return;
+        }
+
+        _ = SendAgentPromptCoreAsync(controller, BuildComposerPayloadForText(state, promptText), CancellationToken.None);
+    }
+
+    private static List<AwTimelineMessageItem> CloneTimelineMessages(
+        IList<AwTimelineMessageItem> source,
+        AwTimelineMessageItem? upToMessage)
+    {
+        var result = new List<AwTimelineMessageItem>(source.Count);
+        for (var i = 0; i < source.Count; i++)
+        {
+            var msg = source[i];
+            var copy = new AwTimelineMessageItem
+            {
+                Id = "fork-" + Guid.NewGuid().ToString("N")[..8],
+                Kind = msg.Kind,
+                AgentId = msg.AgentId,
+                AuthorName = msg.AuthorName,
+                Text = msg.Text,
+                MarkdownText = msg.MarkdownText,
+                ThinkingText = msg.ThinkingText,
+                TimestampText = msg.TimestampText,
+                IsStreaming = false,
+            };
+            foreach (var att in msg.Attachments)
+            {
+                copy.Attachments.Add(att with { CanRemove = false });
+            }
+
+            foreach (var tool in msg.ToolCalls)
+            {
+                copy.ToolCalls.Add(new AwToolCallStep
+                {
+                    Id = tool.Id,
+                    Title = tool.Title,
+                    Target = tool.Target,
+                    Status = tool.Status,
+                    CommandPreview = tool.CommandPreview,
+                    TerminalOutput = tool.TerminalOutput,
+                    StderrOutput = tool.StderrOutput,
+                    DiffFilePath = tool.DiffFilePath,
+                    DiffOriginal = tool.DiffOriginal,
+                    DiffModified = tool.DiffModified,
+                });
+            }
+
+            result.Add(copy);
+            if (upToMessage is not null && ReferenceEquals(msg, upToMessage))
+            {
+                break;
+            }
+        }
+
+        return result;
+    }
+
+    private static string BuildConversationMarkdown(AwAgentGuiTabState state)
+    {
         var sb = new StringBuilder();
         var title = string.IsNullOrWhiteSpace(state.AgentName) ? "Conversation" : state.AgentName;
         sb.Append("# ").AppendLine(title);
@@ -6924,6 +7511,16 @@ public sealed class AwWorkbenchRuntime : IDisposable
             sb.AppendLine();
             sb.AppendLine();
 
+            if (!string.IsNullOrWhiteSpace(msg.ThinkingText))
+            {
+                sb.AppendLine("<details><summary>Thinking</summary>");
+                sb.AppendLine();
+                sb.AppendLine(msg.ThinkingText.TrimEnd());
+                sb.AppendLine();
+                sb.AppendLine("</details>");
+                sb.AppendLine();
+            }
+
             var body = !string.IsNullOrWhiteSpace(msg.Text)
                 ? msg.VisibleUserText
                 : msg.MarkdownText;
@@ -6955,14 +7552,84 @@ public sealed class AwWorkbenchRuntime : IDisposable
             }
         }
 
-        var markdown = sb.ToString().TrimEnd() + "\n";
-        _ = _platformServices.Clipboard.SetTextAsync(markdown);
+        return sb.ToString().TrimEnd() + "\n";
+    }
 
+    private void CopyAgentConversation(AwAgentGuiTabState state)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var markdown = BuildConversationMarkdown(state);
+        _ = _platformServices.Clipboard.SetTextAsync(markdown);
         var notice = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
-            ? "已导出为 Markdown 并复制到剪贴板"
-            : "Exported conversation as Markdown to clipboard";
+            ? "已复制完整对话 (Markdown)"
+            : "Copied full conversation (Markdown)";
         state.StatusText = notice;
         _ = ClearTemporaryStatusTextAsync(state, notice);
+    }
+
+    private async Task ExportAgentConversationAsync(AwAgentGuiTabState state)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var markdown = BuildConversationMarkdown(state);
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var slug = string.IsNullOrWhiteSpace(state.AgentId) ? "conversation" : state.AgentId.Trim();
+        _ = slug;
+        string? savedPath = null;
+        if (_platformServices.StoragePicker.IsSupported)
+        {
+            try
+            {
+                var saveFile = await _platformServices.StoragePicker.SaveFileAsync(
+                    new AwAUI.Platform.FilePickerOptions
+                    {
+                        Title = isZh ? "导出对话为 Markdown" : "Export conversation as Markdown",
+                        FileTypes = { new AwAUI.Platform.FilePickerFileType("Markdown") { Patterns = { "*.md" } } },
+                    }).ConfigureAwait(false);
+                savedPath = saveFile?.Path;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+            {
+                savedPath = null;
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(savedPath))
+        {
+            try
+            {
+                await File.WriteAllTextAsync(savedPath, markdown, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)).ConfigureAwait(false);
+                var savedNotice = isZh
+                    ? $"已导出到 {Path.GetFileName(savedPath)}"
+                    : $"Exported to {Path.GetFileName(savedPath)}";
+                RunOnUi(() =>
+                {
+                    state.StatusText = savedNotice;
+                    _ = ClearTemporaryStatusTextAsync(state, savedNotice);
+                });
+                return;
+            }
+            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        _ = _platformServices.Clipboard.SetTextAsync(markdown);
+        var notice = isZh
+            ? "已导出为 Markdown 并复制到剪贴板"
+            : "Exported conversation as Markdown to clipboard";
+        RunOnUi(() =>
+        {
+            state.StatusText = notice;
+            _ = ClearTemporaryStatusTextAsync(state, notice);
+        });
     }
 
     private async Task ClearTemporaryStatusTextAsync(AwAgentGuiTabState state, string expectedStatus)
