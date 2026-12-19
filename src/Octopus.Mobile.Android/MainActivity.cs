@@ -16,6 +16,7 @@ using Octopus.Mobile.Demo;
 using Octopus.Mobile.Updates;
 using Octopus.Mobile.Voice;
 using Octopus.Remote.Relay;
+using AndroidBuild = Android.OS.Build;
 using AndroidContext = Android.Content.Context;
 using SystemUri = System.Uri;
 
@@ -139,7 +140,7 @@ public sealed class AndroidApp : global::Android.App.Application
         SecretStore = new KeystoreMobileStore(directory);
         MobilePreferences.Current.Load(directory);
 
-        var deviceName = $"{global::Android.OS.Build.Manufacturer} {global::Android.OS.Build.Model}".Trim();
+        var deviceName = $"{AndroidBuild.Manufacturer} {AndroidBuild.Model}".Trim();
         MobileHost.DeviceName = string.IsNullOrWhiteSpace(deviceName) ? "Android Phone" : deviceName;
 
         if (MobileHost.IsDemoEnvironmentRequested())
@@ -152,15 +153,22 @@ public sealed class AndroidApp : global::Android.App.Application
             MobileHost.RemoteStore = SecretStore;
         }
 
+        var notifications = new AndroidNotificationBridge(context);
+        var liveActivity = new AndroidLiveActivityBridge(context, directory);
+
         MobileHost.OpenBrowser = address => OpenBrowser(context, address);
         MobileHost.SupportsAppleSignIn = false;
         MobileHost.SupportsExternalTopUp = true;
         MobileHost.ScanQrCode = () => AndroidQrScanner.ScanAsync(context);
         MobileHost.Updater = new MobileUpdater(new AndroidUpdatePlatform(context), MobilePreferences.Current);
+        MobileHost.OnNotificationDispatched = notifications.Dispatch;
+        MobileHost.OnLiveActivitySync = liveActivity.Sync;
         MobileHost.Voice = new MobileVoiceService
         {
-            IsAvailable = global::Android.Speech.SpeechRecognizer.IsRecognitionAvailable(context),
+            IsAvailable = AndroidVoiceBridge.IsSpeechRecognitionAvailable(context),
         };
+        MobileHost.NativeVoiceRecognizer = (language, ct) => AndroidVoiceBridge.RecognizeAsync(context, language, ct);
+        MobileHost.CaptureAudioAsync = ct => AndroidVoiceBridge.CaptureWavAsync(context, ct);
     }
 
     private static void OpenBrowser(AndroidContext context, SystemUri address)

@@ -7,6 +7,7 @@ using AwAUI.Text;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Demo;
+using Octopus.Mobile.Voice;
 
 namespace Octopus.Mobile.iOS;
 
@@ -16,6 +17,9 @@ namespace Octopus.Mobile.iOS;
 /// </summary>
 internal static class IosHostBootstrap
 {
+    private static IosNotificationBridge? s_notifications;
+    private static IosLiveActivitySyncBridge? s_liveActivitySync;
+
     public static KeychainMobileStore? SecretStore { get; private set; }
 
     public static void ConfigureProcess()
@@ -39,11 +43,23 @@ internal static class IosHostBootstrap
             MobileHost.RemoteStore = SecretStore;
         }
 
+        s_notifications = new IosNotificationBridge();
+        s_notifications.InstallDelegate();
+        s_liveActivitySync = new IosLiveActivitySyncBridge(directory);
+
         MobileHost.OpenBrowser = OpenBrowser;
         MobileHost.SupportsAppleSignIn = true;
         MobileHost.SupportsExternalTopUp = false;
         MobileHost.NativeAppleSignIn = IosAuth.SignInWithAppleAsync;
         MobileHost.ScanQrCode = IosQrScanner.ScanAsync;
+        MobileHost.OnNotificationDispatched = s_notifications.Dispatch;
+        MobileHost.OnLiveActivitySync = s_liveActivitySync.Sync;
+        MobileHost.Voice = new MobileVoiceService
+        {
+            IsAvailable = IosVoiceBridge.IsSpeechRecognitionAvailable(),
+        };
+        MobileHost.NativeVoiceRecognizer = IosVoiceBridge.RecognizeAsync;
+        MobileHost.CaptureAudioAsync = IosVoiceBridge.CaptureWavAsync;
 
         IosLiveActivityBridge.InstallTokenCallback();
         IosLiveActivityBridge.SyncControlCenterOverridesToPreferences();

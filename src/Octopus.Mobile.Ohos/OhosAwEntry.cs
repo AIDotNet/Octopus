@@ -12,6 +12,7 @@ using AwAUI.Text;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Demo;
+using Octopus.Mobile.Notifications;
 using Octopus.Mobile.Updates;
 using Octopus.Mobile.Voice;
 
@@ -30,6 +31,10 @@ public sealed class OctopusOhosHostBridge : OhosHostBridge
     public Action<OhosSystemBarsState>? SystemBarsApplied { get; set; }
     public Action<HapticFeedbackKind>? HapticsPerformed { get; set; }
     public Func<Uri, Task<bool>>? LaunchUriHandler { get; set; }
+    public Action<MobileNotificationItem>? NotificationDispatched { get; set; }
+    public Action<MobileLiveActivitySnapshot>? LiveActivitySynced { get; set; }
+    public Func<string, CancellationToken, Task<string>>? RecognizeSpeechHandler { get; set; }
+    public Func<CancellationToken, Task<byte[]>>? CaptureAudioHandler { get; set; }
     public Action? ExitRequested { get; set; }
 
     public override void RequestWakeup() => WakeupRequested?.Invoke();
@@ -161,7 +166,7 @@ public sealed class OhosAwHost : IDisposable
         var platform = new OhosPlatform(bridge, width, height, density);
         OhosNativeHost.Attach(platform);
 
-        ConfigureMobileHost(platform, store);
+        ConfigureMobileHost(platform, store, dataDirectory, bridge as OctopusOhosHostBridge);
 
         var window = platform.MainWindow ?? (OhosWindow)platform.CreateWindow(new WindowOptions
         {
@@ -196,7 +201,11 @@ public sealed class OhosAwHost : IDisposable
         return new OhosAwHost(platform, window, application, lifetime, renderer, store, attachment);
     }
 
-    private static void ConfigureMobileHost(OhosPlatform platform, OhosMobileStore store)
+    private static void ConfigureMobileHost(
+        OhosPlatform platform,
+        OhosMobileStore store,
+        string dataDirectory,
+        OctopusOhosHostBridge? hostBridge)
     {
         MobileHost.DeviceName = OhosDeviceInfo.GetDeviceDisplayName();
         if (IsDemoModeEnabled())
@@ -209,10 +218,18 @@ public sealed class OhosAwHost : IDisposable
             MobileHost.RemoteStore = store;
         }
 
+        var notifications = new OhosNotificationBridge(dataDirectory, hostBridge);
+        var liveActivity = new OhosLiveActivityBridge(dataDirectory, hostBridge);
+        var voiceBridge = new OhosVoiceBridge(hostBridge);
+
         MobileHost.SupportsAppleSignIn = false;
         MobileHost.SupportsExternalTopUp = true;
         MobileHost.Updater = MobileUpdater.Unsupported;
-        MobileHost.Voice = new MobileVoiceService { IsAvailable = false };
+        MobileHost.OnNotificationDispatched = notifications.Dispatch;
+        MobileHost.OnLiveActivitySync = liveActivity.Sync;
+        MobileHost.Voice = new MobileVoiceService { IsAvailable = voiceBridge.IsAvailable };
+        MobileHost.NativeVoiceRecognizer = voiceBridge.RecognizeAsync;
+        MobileHost.CaptureAudioAsync = voiceBridge.CaptureAudioAsync;
         MobileHost.ScanQrCode = null;
         MobileHost.OpenBrowser = uri =>
         {
