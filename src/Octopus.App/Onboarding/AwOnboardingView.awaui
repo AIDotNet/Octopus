@@ -24,8 +24,21 @@
      data-rev="@Revision"
      @onpointermove="OnOnboardingPointerMove"
      @onkeydown="OnOnboardingKeyDown">
-    <!-- Fullscreen Interactive Background Animation: Smoky InkFluid on Welcome, lens-reacting DotGrid on Steps 1..5 -->
-    @if (IsWizardStep)
+    <!-- Fullscreen Interactive Background Animation: Real Navier-Stokes InkFluid on Welcome, lens-reacting DotGrid on Steps 1..5 -->
+    @if (IsWelcomeStep)
+    {
+        <AwA.Arc.Special.InkFluid Intensity="0.48"
+                                  Tint="0.88"
+                                  Force="0.48"
+                                  IsAmbient="@(!IsMotionReduced)"
+                                  IsInteractive="@(!IsMotionReduced)"
+                                  Quality="InkFluidQuality.Medium"
+                                  MaxWidth="9999"
+                                  Class="@("octo-onb-fluid-layer")"
+                                  Style="@("position: absolute; inset: 0; width: 100%; height: 100%; max-width: none; border: none; border-radius: 0; background-color: transparent;")"
+                                  Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-backdrop-fluid" })" />
+    }
+    else
     {
         <AwA.Arc.Special.DotGrid Gap="26"
                                  DotSize="1.3"
@@ -39,7 +52,7 @@
                                  Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-backdrop-dotgrid" })" />
     }
 
-    <!-- Living GPU Smoky Fluid + Dual-Tone Radial Aurora Backdrop (interactive cursor wake on Welcome, subtle aurora veil on Steps 1..5) -->
+    <!-- Living GPU Dual-Tone Radial Aurora + Ambient Smoke Plumes layered softly over InkFluid / DotGrid -->
     <AwOnboardingBackdrop OnReady="@(b => _backdropRef = b)"
                           IsWelcomeMode="@IsWelcomeStep"
                           IsDarkTheme="@IsDarkThemeActive"
@@ -1176,8 +1189,10 @@
             }
 
             var t = Math.Clamp(StepProgress / 100.0, 0.0, 1.0);
+            // Keep opacity >= 0.45 so step transitions glide smoothly without a dark/blank flash frame.
+            var opacity = 0.45 + 0.55 * t;
             var offsetX = StepStartOffsetX * (1.0 - t);
-            return FormattableString.Invariant($"opacity: {t:0.###}; transform: translateX({offsetX:0.##}px);");
+            return FormattableString.Invariant($"opacity: {opacity:0.###}; transform: translateX({offsetX:0.##}px);");
         }
     }
 
@@ -1342,7 +1357,7 @@
         };
         _stepSlide.Arrived += () =>
         {
-            if (_mounted)
+            if (_mounted && _stepSlide is { Target: >= 99.0 })
             {
                 StepProgress = 100.0;
                 StepStartOffsetX = 0.0;
@@ -1396,7 +1411,6 @@
     {
         var target = Math.Clamp(index, StepWelcome, StepLaunch);
         var previous = StepIndex;
-        StepIndex = target;
         StepError = string.Empty;
         if (target == StepWelcome && previous != StepWelcome)
         {
@@ -1411,11 +1425,16 @@
             }
 
             var direction = target > previous ? 1 : -1;
-            TriggerStepTransition(direction);
+            PrepareStepTransition(direction);
+            StepIndex = target;
+            StartStepTransition();
+            return;
         }
+
+        StepIndex = target;
     }
 
-    private void TriggerStepTransition(int direction)
+    private void PrepareStepTransition(int direction)
     {
         if (IsMotionReduced || _stepSlide is null || Root?.Clock is null)
         {
@@ -1424,7 +1443,17 @@
             return;
         }
 
-        StepStartOffsetX = direction * 28.0;
+        StepStartOffsetX = direction * 18.0;
+        StepProgress = 0.0;
+    }
+
+    private void StartStepTransition()
+    {
+        if (IsMotionReduced || _stepSlide is null || Root?.Clock is null)
+        {
+            return;
+        }
+
         _stepSlide.Jump(0.0);
         _stepSlide.Slide(100.0);
     }

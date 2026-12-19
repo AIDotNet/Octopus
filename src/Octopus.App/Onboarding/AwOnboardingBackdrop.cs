@@ -232,6 +232,7 @@ public sealed class AwOnboardingBackdrop : Component
         var surface = new DrawingSurface(_draw)
         {
             PaintVersion = paintVersion,
+            AlwaysRepaint = NeedsAnimation(),
             ClipToBounds = true,
             Class = "octo-onb-backdrop-surface",
         };

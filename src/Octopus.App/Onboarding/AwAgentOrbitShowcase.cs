@@ -66,6 +66,11 @@ public sealed class AwAgentOrbitShowcase : Component
         if (slot == 0)
         {
             _elapsed = value;
+            if (IsMounted)
+            {
+                Invalidate();
+            }
+
             return;
         }
 
@@ -200,6 +205,7 @@ public sealed class AwAgentOrbitShowcase : Component
         var ringsSurface = new DrawingSurface(_drawRings)
         {
             PaintVersion = paintBucket,
+            AlwaysRepaint = !reduceMotion && !_pointerInside,
             ClipToBounds = true,
             Class = "octo-onb-orbit-canvas",
         };
