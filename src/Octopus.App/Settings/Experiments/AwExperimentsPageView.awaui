@@ -1,4 +1,7 @@
+@using global::Octopus.Agents
 @using global::Octopus.App.Files.Live
+@using global::Octopus.App.Platform
+@using global::Octopus.Core.Agents
 @using global::Octopus.Core.Settings
 @using global::Octopus.Platform
 @using global::Octopus.Storage
@@ -16,6 +19,16 @@
     </div>
 
     <AwA.Arc.Alert Tone="AlertTone.Info" Title="@AppLangResources.Get(AppLangResourceKind.SettingsExperimentsNotice)" />
+
+    @if (!string.IsNullOrWhiteSpace(InstallFeedback))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Success" Title="@InstallFeedback" Dismissible="true" OnDismiss="@(() => InstallFeedback = "")" />
+    }
+
+    @if (!string.IsNullOrWhiteSpace(InstallError))
+    {
+        <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@InstallError" Dismissible="true" OnDismiss="@(() => InstallError = "")" />
+    }
 
     <!-- All 5 experimental toggles matching 08-15-settings-experiments.dark.png -->
     <AwSettingsGroup>
@@ -70,12 +83,39 @@
             @foreach (var server in _servers)
             {
                 var captured = server;
+                var isInstalling = _installingIds.Contains(captured.Id);
+                _installPlans.TryGetValue(captured.Id, out var plan);
+                var fallbackCmd = GetPrimaryInstallCommand(captured.Id);
                 <div @key="@captured.Id" class="octo-settings-row" data-slot="lsp-server-row" data-server-id="@captured.Id">
                     <div class="octo-settings-row-info">
                         <text style="font-weight: 600; font-size: var(--arc-type-sm);">@captured.DisplayName</text>
                         <text class="octo-settings-mono">@captured.DetailText</text>
+                        @if (!captured.IsInstalled && (plan is not null || !string.IsNullOrWhiteSpace(fallbackCmd)))
+                        {
+                            <text class="octo-settings-row-desc">@(plan?.CommandLine ?? fallbackCmd)</text>
+                        }
                     </div>
-                    <div class="octo-settings-row-control">
+                    <div class="octo-settings-row-control" style="gap: 6px;">
+                        @if (!captured.IsInstalled && plan is not null)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                            Size="ControlSize.Small"
+                                            IsLoading="@isInstalling"
+                                            Disabled="@isInstalling"
+                                            OnClick="@(_ => OnInstallServer(captured.Id, captured.DisplayName, plan))">
+                                <Icon Document="@ArcIcons.Download" Size="12px" />
+                                <span>@AwSettingsText.Bi("一键安装", "Install")</span>
+                            </AwA.Arc.Button>
+                        }
+                        else if (!captured.IsInstalled && !string.IsNullOrWhiteSpace(fallbackCmd))
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                            Size="ControlSize.Small"
+                                            OnClick="@(_ => CopyInstallCommand(captured.DisplayName, fallbackCmd))">
+                                <Icon Document="@ArcIcons.Copy" Size="12px" />
+                                <span>@AwSettingsText.Bi("复制命令", "Copy Cmd")</span>
+                            </AwA.Arc.Button>
+                        }
                         <AwA.Arc.Badge Variant="@(captured.IsInstalled ? BadgeVariant.Success : BadgeVariant.Outline)">
                             @(captured.IsInstalled
                                 ? AppLangResources.Get(AppLangResourceKind.SettingsExpLspDetected)
@@ -95,9 +135,76 @@
         string DetailText,
         bool IsInstalled);
 
+    private static readonly IReadOnlyDictionary<string, IReadOnlyList<AgentInstallHint>> LspInstallHints =
+        new Dictionary<string, IReadOnlyList<AgentInstallHint>>(StringComparer.OrdinalIgnoreCase)
+        {
+            ["csharp-ls"] =
+            [
+                new() { Kind = "dotnet", Command = "dotnet tool install --global csharp-ls" },
+            ],
+            ["typescript-language-server"] =
+            [
+                new() { Kind = "npm", Command = "npm install -g typescript-language-server typescript" },
+                new() { Kind = "brew", Command = "brew install typescript-language-server" },
+            ],
+            ["pyright"] =
+            [
+                new() { Kind = "npm", Command = "npm install -g pyright" },
+                new() { Kind = "pipx", Command = "pipx install pyright" },
+                new() { Kind = "brew", Command = "brew install pyright" },
+            ],
+            ["pylsp"] =
+            [
+                new() { Kind = "pipx", Command = "pipx install python-lsp-server" },
+                new() { Kind = "brew", Command = "brew install python-lsp-server" },
+            ],
+            ["rust-analyzer"] =
+            [
+                new() { Kind = "rustup", Command = "rustup component add rust-analyzer" },
+                new() { Kind = "brew", Command = "brew install rust-analyzer" },
+            ],
+            ["gopls"] =
+            [
+                new() { Kind = "go", Command = "go install golang.org/x/tools/gopls@latest" },
+                new() { Kind = "brew", Command = "brew install gopls" },
+            ],
+            ["clangd"] =
+            [
+                new() { Kind = "brew", Command = "brew install llvm" },
+                new() { Kind = "winget", Command = "winget install --id LLVM.LLVM -e --silent --accept-source-agreements --accept-package-agreements" },
+            ],
+            ["vscode-json-language-server"] =
+            [
+                new() { Kind = "npm", Command = "npm install -g vscode-langservers-extracted" },
+                new() { Kind = "brew", Command = "brew install vscode-langservers-extracted" },
+            ],
+            ["vscode-css-language-server"] =
+            [
+                new() { Kind = "npm", Command = "npm install -g vscode-langservers-extracted" },
+                new() { Kind = "brew", Command = "brew install vscode-langservers-extracted" },
+            ],
+            ["vscode-html-language-server"] =
+            [
+                new() { Kind = "npm", Command = "npm install -g vscode-langservers-extracted" },
+                new() { Kind = "brew", Command = "brew install vscode-langservers-extracted" },
+            ],
+            ["yaml-language-server"] =
+            [
+                new() { Kind = "npm", Command = "npm install -g yaml-language-server" },
+                new() { Kind = "brew", Command = "brew install yaml-language-server" },
+            ],
+            ["bash-language-server"] =
+            [
+                new() { Kind = "npm", Command = "npm install -g bash-language-server" },
+                new() { Kind = "brew", Command = "brew install bash-language-server" },
+            ],
+        };
+
     public ISettingsStore? Settings { get; set; }
 
     public IExecutableLocator? ExecutableLocator { get; set; }
+
+    public IAgentInstaller? Installer { get; set; }
 
     [State]
     private int _langVersion;
@@ -124,18 +231,30 @@
     private bool _isScanning;
 
     [State]
+    private string _installFeedback = "";
+
+    [State]
+    private string _installError = "";
+
+    [State]
     private int _revision;
 
     private readonly List<LanguageServerRow> _servers = [];
+    private readonly Dictionary<string, AgentInstallPlan> _installPlans = new(StringComparer.OrdinalIgnoreCase);
+    private readonly HashSet<string> _installingIds = new(StringComparer.OrdinalIgnoreCase);
+    private CancellationTokenSource? _opCts;
     private bool _mounted;
 
     private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
 
     private IExecutableLocator? EffectiveLocator => AwSettingsServices.Resolve(ExecutableLocator);
 
+    private IAgentInstaller? EffectiveInstaller => AwSettingsServices.Resolve(Installer);
+
     protected override void OnMount()
     {
         _mounted = true;
+        _opCts = new CancellationTokenSource();
         AwSettingsStyles.EnsureRegistered();
         if (EffectiveSettings is { } store)
         {
@@ -148,6 +267,11 @@
         }
 
         PopulateServers(scanPath: EffectiveLocator is not null);
+        if (EffectiveInstaller is { } installer)
+        {
+            _ = PlanUninstalledServersAsync(installer);
+        }
+
         AppLangResources.LanguageChanged += OnLanguageChanged;
     }
 
@@ -155,6 +279,12 @@
     {
         _mounted = false;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_opCts is not null)
+        {
+            _opCts.Cancel();
+            _opCts.Dispose();
+            _opCts = null;
+        }
     }
 
     private void PopulateServers(bool scanPath)
@@ -187,7 +317,158 @@
         Revision++;
     }
 
-    private void OnRescanServers(global::AwAUI.UI.PointerEvent _)
+    private async Task PlanUninstalledServersAsync(IAgentInstaller installer)
+    {
+        var ct = _opCts?.Token ?? CancellationToken.None;
+        var uninstalledIds = _servers.Where(static s => !s.IsInstalled).Select(static s => s.Id).ToList();
+        var plans = new Dictionary<string, AgentInstallPlan>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var id in uninstalledIds)
+        {
+            if (ct.IsCancellationRequested)
+            {
+                return;
+            }
+
+            if (!LspInstallHints.TryGetValue(id, out var hints) || hints.Count == 0)
+            {
+                continue;
+            }
+
+            try
+            {
+                var plan = await installer.PlanAsync(id, hints, ct).ConfigureAwait(false);
+                if (plan is not null)
+                {
+                    plans[id] = plan;
+                }
+            }
+            catch (OperationCanceledException)
+            {
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+            {
+            }
+        }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted)
+            {
+                return;
+            }
+
+            _installPlans.Clear();
+            foreach (var kv in plans)
+            {
+                _installPlans[kv.Key] = kv.Value;
+            }
+
+            Revision++;
+        });
+    }
+
+    private void OnInstallServer(string serverId, string displayName, AgentInstallPlan plan)
+    {
+        if (_installingIds.Contains(serverId) || EffectiveInstaller is not { } installer)
+        {
+            return;
+        }
+
+        _installingIds.Add(serverId);
+        InstallError = "";
+        InstallFeedback = "";
+        Revision++;
+        _ = InstallServerAsync(installer, serverId, displayName, plan);
+    }
+
+    private async Task InstallServerAsync(IAgentInstaller installer, string serverId, string displayName, AgentInstallPlan plan)
+    {
+        var ct = _opCts?.Token ?? CancellationToken.None;
+        try
+        {
+            var result = plan.Elevation == InstallElevation.Required && installer.CanElevateInBackground
+                ? await installer.InstallElevatedAsync(plan, ct).ConfigureAwait(false)
+                : await installer.InstallAsync(plan, ct).ConfigureAwait(false);
+
+            if (!result.Succeeded && result.NeedsAdmin && installer.CanElevateInBackground)
+            {
+                result = await installer.InstallElevatedAsync(plan, ct).ConfigureAwait(false);
+            }
+
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                _installingIds.Remove(serverId);
+                if (result.Succeeded)
+                {
+                    InstallFeedback = AwSettingsText.Bi(
+                        $"已成功安装 {displayName}，正在重新检测 PATH…",
+                        $"Installed {displayName} successfully. Rescanning PATH…");
+                    PopulateServers(scanPath: true);
+                    _ = PlanUninstalledServersAsync(installer);
+                }
+                else
+                {
+                    var detail = string.IsNullOrWhiteSpace(result.Output)
+                        ? plan.CommandLine
+                        : result.Output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault() ?? result.Output;
+                    InstallError = result.NeedsAdmin
+                        ? AwSettingsText.Bi(
+                            $"安装 {displayName} 需要管理员权限，请在终端中运行：{plan.CommandLine}",
+                            $"Installing {displayName} requires elevated permissions. Run in terminal: {plan.CommandLine}")
+                        : AwSettingsText.Bi(
+                            $"安装 {displayName} 失败：{detail}",
+                            $"Failed to install {displayName}: {detail}");
+                    Revision++;
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    _installingIds.Remove(serverId);
+                    Revision++;
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    _installingIds.Remove(serverId);
+                    InstallError = ex.Message;
+                    Revision++;
+                }
+            });
+        }
+    }
+
+    private void CopyInstallCommand(string displayName, string command)
+    {
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is { Clipboard.IsSupported: true } platform)
+        {
+            _ = platform.Clipboard.SetTextAsync(command);
+            InstallFeedback = AwSettingsText.Bi(
+                $"已复制 {displayName} 安装命令：{command}",
+                $"Copied install command for {displayName}: {command}");
+        }
+    }
+
+    private static string GetPrimaryInstallCommand(string serverId) =>
+        LspInstallHints.TryGetValue(serverId, out var hints) && hints.Count > 0 ? hints[0].Command : "";
+
+    private void OnRescanServers(global::AwAUI.UI.PointerEvent e)
     {
         if (IsScanning)
         {
@@ -198,6 +479,10 @@
         try
         {
             PopulateServers(scanPath: true);
+            if (EffectiveInstaller is { } installer)
+            {
+                _ = PlanUninstalledServersAsync(installer);
+            }
         }
         finally
         {

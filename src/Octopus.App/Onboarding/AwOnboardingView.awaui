@@ -1,11 +1,21 @@
+@using global::AwAUI.Platform
+@using global::Octopus.Agents
+@using global::Octopus.Agents.Providers
+@using global::Octopus.Core.Agents
+@using global::Octopus.Core.Projects
 @using global::Octopus.Core.Settings
+@using global::Octopus.Platform
 @using global::Octopus.Storage
+@using Octopus.App.Composition
+@using Octopus.App.Platform
+@using Octopus.App.Services
+@using Octopus.App.Shell
 
-<div class="octo-onboarding-root" data-slot="onboarding-view" data-step="@StepIndex" data-lang="@LangVersion">
-    <!-- Top Chrome: Brand + 4-Step Stepper + Language / Theme / Skip -->
+<div class="octo-onboarding-root" data-slot="onboarding-view" data-step="@StepIndex" data-lang="@LangVersion" data-rev="@Revision">
+    <!-- Top Chrome: Brand + 4-Step Stepper + Language / Skip -->
     <div class="octo-onboarding-header">
         <div class="octo-row-inline">
-            <AgentIcon AgentId="claude" AgentName="Octopus" Size="20" />
+            <AwBrandLogoIcon Alt="Octopus" Size="20" />
             <text style="font-weight: 700; font-size: var(--arc-type-lg);">Octopus</text>
             <AwA.Arc.Badge Variant="BadgeVariant.Accent">@AppLangResources.Get(AppLangResourceKind.OnboardingWelcomeBadge)</AwA.Arc.Badge>
         </div>
@@ -29,74 +39,198 @@
         <div class="octo-onboarding-card">
             @if (StepIndex == 0)
             {
-                <!-- Step 1: Add Project -->
+                <!-- Step 1: Add or Pick Local Project -->
                 <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.OnboardingStepProject)</text>
                 <text class="octo-settings-subtitle">@AppLangResources.Get(AppLangResourceKind.NewProjectDescription)</text>
+
+                @if (_existingProjects.Count > 0)
+                {
+                    <div class="octo-row-inline" style="flex-wrap: wrap; gap: 6px;" data-slot="onboarding-existing-projects">
+                        @foreach (var proj in _existingProjects)
+                        {
+                            var captured = proj;
+                            var isSelected = string.Equals(ProjectPath, captured.Path, StringComparison.OrdinalIgnoreCase);
+                            <AwA.Arc.Button @key="@captured.Id"
+                                            Variant="@(isSelected ? ButtonVariant.Primary : ButtonVariant.Secondary)"
+                                            Size="ControlSize.Small"
+                                            OnClick="@(_ => SelectExistingProject(captured))">
+                                <Icon Document="@ArcIcons.Folder" Size="12px" />
+                                <span>@captured.Name</span>
+                            </AwA.Arc.Button>
+                        }
+                    </div>
+                }
+
                 <AwSettingsGroup>
                     <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.NewProjectFolder)">
-                        <AwA.Arc.Input Value="@ProjectPath"
-                                       ValueChanged="@(v => ProjectPath = v)"
-                                       Placeholder="@AppLangResources.Get(AppLangResourceKind.NewProjectFolderPlaceholder)"
-                                       Size="ControlSize.Small" />
+                        <div class="octo-row-inline" style="gap: 6px; flex: 1; min-width: 0;">
+                            <AwA.Arc.Input Value="@ProjectPath"
+                                           ValueChanged="OnProjectPathChanged"
+                                           Placeholder="@AppLangResources.Get(AppLangResourceKind.NewProjectFolderPlaceholder)"
+                                           Size="ControlSize.Small" />
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                            Size="ControlSize.Small"
+                                            Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-browse-folder" })"
+                                            OnClick="OnBrowseFolderClicked">
+                                <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                                <span>@AppLangResources.Get(AppLangResourceKind.NewProjectBrowse)</span>
+                            </AwA.Arc.Button>
+                        </div>
                     </AwSettingsRow>
                     <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.NewProjectName)">
                         <AwA.Arc.Input Value="@ProjectName"
-                                       ValueChanged="@(v => ProjectName = v)"
-                                       Placeholder="my-workspace"
+                                       ValueChanged="@(v => { ProjectName = v; StepError = string.Empty; })"
+                                       Placeholder="@AwSettingsText.Bi("自动从目录名推断", "Auto-filled from folder name")"
                                        Size="ControlSize.Small" />
                     </AwSettingsRow>
                 </AwSettingsGroup>
             }
             else if (StepIndex == 1)
             {
-                <!-- Step 2: Detect / Install Agent -->
-                <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.OnboardingStepAgent)</text>
-                <text class="octo-settings-subtitle">
-                    @AwSettingsText.Bi("选择一个本地已安装或待安装的编码智能体作为默认助手。", "Pick a detected or installable coding agent to power your first session.")
-                </text>
-                <div class="octo-settings-option-grid">
-                    @foreach (var agent in StarterAgents)
-                    {
-                        var captured = agent;
-                        var selected = SelectedAgentId == captured.Id;
-                        <div @key="@captured.Id"
-                             class="@(selected ? "octo-settings-option-card selected" : "octo-settings-option-card")"
-                             @onclick="@(() => SelectedAgentId = captured.Id)">
-                            <AgentIcon AgentId="@captured.Id" AgentName="@captured.Name" Size="22" />
-                            <div class="octo-col" style="gap: 2px;">
-                                <div class="octo-row-inline">
-                                    <text style="font-weight: 600;">@captured.Name</text>
-                                    <AwA.Arc.Badge Variant="@(captured.Installed ? BadgeVariant.Success : BadgeVariant.Outline)">
-                                        @(captured.Installed ? AwSettingsText.Bi("已检测到", "Detected") : AwSettingsText.Bi("可安装", "Installable"))
-                                    </AwA.Arc.Badge>
-                                </div>
-                                <text class="octo-settings-mono">@captured.Command</text>
-                            </div>
-                        </div>
-                    }
+                <!-- Step 2: Detect / 1-Click Install Agent -->
+                <div class="octo-row-between" style="gap: 8px;">
+                    <div class="octo-col" style="gap: 2px;">
+                        <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.OnboardingStepAgent)</text>
+                        <text class="octo-settings-subtitle">@AgentScanSummaryText</text>
+                    </div>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                    Size="ControlSize.Small"
+                                    IsLoading="@IsScanningAgents"
+                                    Disabled="@IsScanningAgents"
+                                    Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-rescan-agents" })"
+                                    OnClick="OnRescanAgentsClicked">
+                        <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                        <span>@AppLangResources.Get(AppLangResourceKind.ExternalImportRescan)</span>
+                    </AwA.Arc.Button>
                 </div>
+
+                @if (!string.IsNullOrWhiteSpace(InstallError))
+                {
+                    <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@InstallError" Dismissible="true" OnDismiss="@(() => InstallError = string.Empty)" />
+                }
+
+                @if (_agentRows.Count == 0)
+                {
+                    <AwA.Arc.EmptyState Icon="@ArcIcons.Terminal"
+                                        Title="@AwSettingsText.Bi("暂未检测到已安装的智能体", "No coding agents detected yet")"
+                                        Description="@AwSettingsText.Bi("点击重新扫描以探测本机已安装的 CLI 智能体。", "Click Rescan to probe coding agent CLIs installed on this computer.")" />
+                }
+                else
+                {
+                    <div class="octo-settings-option-grid" data-slot="onboarding-agent-grid">
+                        @foreach (var agent in _agentRows)
+                        {
+                            var captured = agent;
+                            var selected = string.Equals(SelectedAgentId, captured.Id, StringComparison.Ordinal);
+                            var isInstalling = _installingAgentIds.Contains(captured.Id);
+                            <div @key="@captured.Id"
+                                 class="@(selected ? "octo-settings-option-card selected" : "octo-settings-option-card")"
+                                 data-slot="onboarding-agent-card"
+                                 data-agent-id="@captured.Id"
+                                 @onclick="@(() => SelectAgent(captured.Id))">
+                                <AgentIcon AgentId="@captured.Id" AgentName="@captured.Name" Size="22" />
+                                <div class="octo-col" style="gap: 3px; flex: 1; min-width: 0;">
+                                    <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                                        <text style="font-weight: 600;">@captured.Name</text>
+                                        <AwA.Arc.Badge Variant="@(captured.Installed ? BadgeVariant.Success : BadgeVariant.Outline)">
+                                            @(captured.Installed
+                                                ? AppLangResources.Get(AppLangResourceKind.SettingsInstalled)
+                                                : AwSettingsText.Bi("未安装", "Not installed"))
+                                        </AwA.Arc.Badge>
+                                    </div>
+                                    <text class="octo-settings-mono">@captured.Subtitle</text>
+                                    @if (!captured.Installed && captured.CanInstall && EffectiveAgentInstaller is not null)
+                                    {
+                                        <div style="margin-top: 2px;" @onclick="@(e => e.StopPropagation())">
+                                            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                            Size="ControlSize.Small"
+                                                            IsLoading="@isInstalling"
+                                                            Disabled="@isInstalling"
+                                                            Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-install-agent", ["data-agent-id"] = captured.Id })"
+                                                            OnClick="@(ev => { _ = InstallAgentAsync(captured.Id); })">
+                                                <Icon Document="@ArcIcons.Download" Size="12px" />
+                                                <span>@AppLangResources.Get(isInstalling ? AppLangResourceKind.SettingsInstallAgentInstalling : AppLangResourceKind.SettingsInstallAgent)</span>
+                                            </AwA.Arc.Button>
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
             }
             else if (StepIndex == 2)
             {
-                <!-- Step 3: Optional Provider -->
+                <!-- Step 3: Optional Managed Provider -->
                 <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.OnboardingStepBackend)</text>
                 <text class="octo-settings-subtitle">
-                    @AwSettingsText.Bi("可直接使用智能体自带登录，或绑定托管 API 提供商 / 聚合网关（可选）。", "Use the agent's native sign-in, or optionally attach a managed API provider / aggregator.")
+                    @AwSettingsText.Bi("可直接使用智能体自带登录，或绑定托管 API 提供商（密钥仅存入系统钥匙串）。", "Use the agent's native sign-in, or optionally attach a managed API provider (API keys are stored only in your OS keychain).")
                 </text>
                 <AwA.Arc.SegmentedControl Value="@BackendChoice"
-                                          ValueChanged="@(v => BackendChoice = v)"
+                                          ValueChanged="@(v => { BackendChoice = v; StepError = string.Empty; })"
                                           Options="@BackendChoiceOptions"
                                           Size="ControlSize.Small" />
                 @if (BackendChoice == "provider")
                 {
+                    @if (_savedProviders.Count > 0)
+                    {
+                        <div class="octo-row-inline" style="flex-wrap: wrap; gap: 6px;" data-slot="onboarding-saved-providers">
+                            @foreach (var prov in _savedProviders)
+                            {
+                                var captured = prov;
+                                var provRef = AgentBackendRefs.Provider(captured.Id);
+                                var isPicked = string.Equals(SelectedBackendRef, provRef, StringComparison.Ordinal);
+                                <AwA.Arc.Button @key="@captured.Id"
+                                                Variant="@(isPicked ? ButtonVariant.Primary : ButtonVariant.Secondary)"
+                                                Size="ControlSize.Small"
+                                                OnClick="@(_ => SelectExistingProvider(captured))">
+                                    <span>@captured.Name</span>
+                                </AwA.Arc.Button>
+                            }
+                        </div>
+                    }
+
                     <AwSettingsGroup>
-                        <AwSettingsRow Header="Base URL">
-                            <AwA.Arc.Input Value="@ProviderBaseUrl" ValueChanged="@(v => ProviderBaseUrl = v)" Placeholder="https://api.anthropic.com" Size="ControlSize.Small" />
+                        <AwSettingsRow Header="@AwSettingsText.Bi("协议", "Protocol")">
+                            <AwA.Arc.Select Value="@ProviderProtocolKey"
+                                            ValueChanged="@(v => ProviderProtocolKey = v)"
+                                            Options="@ProtocolOptions"
+                                            Size="ControlSize.Small" />
                         </AwSettingsRow>
+                        <AwSettingsRow Header="@AwSettingsText.Bi("提供商名称", "Provider Name")">
+                            <AwA.Arc.Input Value="@ProviderName"
+                                           ValueChanged="@(v => ProviderName = v)"
+                                           Placeholder="@AwSettingsText.Bi("例如：OpenRouter / 公司网关", "e.g. OpenRouter / Company Relay")"
+                                           Size="ControlSize.Small" />
+                        </AwSettingsRow>
+                        @if (ProviderProtocolKey != nameof(ProviderProtocol.GeminiOfficialKey))
+                        {
+                            <AwSettingsRow Header="Base URL">
+                                <AwA.Arc.Input Value="@ProviderBaseUrl"
+                                               ValueChanged="@(v => { ProviderBaseUrl = v; StepError = string.Empty; })"
+                                               Placeholder="@BaseUrlPlaceholder"
+                                               Size="ControlSize.Small" />
+                            </AwSettingsRow>
+                        }
                         <AwSettingsRow Header="API Key">
-                            <AwA.Arc.PasswordField Value="@ProviderApiKey" ValueChanged="@(v => ProviderApiKey = v)" Placeholder="sk-..." Size="ControlSize.Small" />
+                            <AwA.Arc.PasswordField Value="@ProviderApiKey"
+                                                   ValueChanged="@(v => { ProviderApiKey = v; StepError = string.Empty; })"
+                                                   Placeholder="sk-..."
+                                                   Size="ControlSize.Small" />
                         </AwSettingsRow>
                     </AwSettingsGroup>
+
+                    <div class="octo-row-between">
+                        <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.ProvidersApiKeySavedHint)</text>
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                        Size="ControlSize.Small"
+                                        IsLoading="@IsSavingProvider"
+                                        Disabled="@IsSavingProvider"
+                                        Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-save-provider" })"
+                                        OnClick="OnSaveProviderClicked">
+                            @AppLangResources.Get(AppLangResourceKind.Save)
+                        </AwA.Arc.Button>
+                    </div>
                 }
             }
             else
@@ -106,18 +240,23 @@
                 <text class="octo-settings-subtitle">@AppLangResources.Get(AppLangResourceKind.OnboardingWelcomeSubtitle)</text>
                 <AwSettingsGroup>
                     <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.OnboardingStepProject)">
-                        <text class="octo-settings-mono">@(string.IsNullOrWhiteSpace(ProjectPath) ? "~/code/Octopus" : ProjectPath)</text>
+                        <text class="octo-settings-mono">@EffectiveProjectSummary</text>
                     </AwSettingsRow>
                     <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.OnboardingStepAgent)">
                         <div class="octo-row-inline">
-                            <AgentIcon AgentId="@SelectedAgentId" AgentName="@SelectedAgentId" Size="16" />
-                            <text style="font-weight: 600;">@SelectedAgentId</text>
+                            <AgentIcon AgentId="@SelectedAgentId" AgentName="@SelectedAgentDisplayName" Size="16" />
+                            <text style="font-weight: 600;">@SelectedAgentDisplayName</text>
                         </div>
                     </AwSettingsRow>
                     <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.OnboardingStepBackend)">
-                        <AwA.Arc.Badge Variant="BadgeVariant.Accent">@BackendChoice</AwA.Arc.Badge>
+                        <AwA.Arc.Badge Variant="BadgeVariant.Accent">@EffectiveBackendSummary</AwA.Arc.Badge>
                     </AwSettingsRow>
                 </AwSettingsGroup>
+            }
+
+            @if (!string.IsNullOrWhiteSpace(StepError))
+            {
+                <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@StepError" Dismissible="true" OnDismiss="@(() => StepError = string.Empty)" />
             }
         </div>
     </div>
@@ -137,7 +276,12 @@
         }
         else
         {
-            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Medium" OnClick="OnLaunchFirstSession">
+            <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                            Size="ControlSize.Medium"
+                            IsLoading="@IsLaunching"
+                            Disabled="@IsLaunching"
+                            Rest="@(new AttributeDictionary { ["data-slot"] = "onboarding-launch-btn" })"
+                            OnClick="OnLaunchFirstSession">
                 <Icon Document="@ArcIcons.Play" Size="14px" />
                 <span>@AppLangResources.Get(AppLangResourceKind.OnboardingWelcomeStart)</span>
             </AwA.Arc.Button>
@@ -146,11 +290,34 @@
 </div>
 
 @code {
-    private sealed record StarterAgent(string Id, string Name, string Command, bool Installed);
+    private sealed record DetectedAgentRow(
+        string Id,
+        string Name,
+        string Subtitle,
+        bool Installed,
+        bool CanInstall);
 
     public ISettingsStore? Settings { get; set; }
 
     public AwThemeService? ThemeService { get; set; }
+
+    public IProjectService? ProjectService { get; set; }
+
+    public IAgentCatalog? AgentCatalog { get; set; }
+
+    public IAgentScanner? AgentScanner { get; set; }
+
+    public IAgentInstaller? AgentInstaller { get; set; }
+
+    public IProviderStore? ProviderStore { get; set; }
+
+    public ISecretStore? SecretStore { get; set; }
+
+    public IModelProviderService? ModelProviderService { get; set; }
+
+    public AwPlatformServices? PlatformServices { get; set; }
+
+    public Action<AwOnboardingLaunchRequest>? OnFirstSessionRequested { get; set; }
 
     public Action? OnCompleted { get; set; }
 
@@ -160,13 +327,16 @@
     private int _langVersion;
 
     [State]
+    private int _revision;
+
+    [State]
     private int _stepIndex;
 
     [State]
-    private string _projectPath = "~/code/Octopus";
+    private string _projectPath = string.Empty;
 
     [State]
-    private string _projectName = "Octopus";
+    private string _projectName = string.Empty;
 
     [State]
     private string _selectedAgentId = "claude";
@@ -175,18 +345,59 @@
     private string _backendChoice = "native";
 
     [State]
-    private string _providerBaseUrl = "https://api.anthropic.com";
+    private string _selectedBackendRef = string.Empty;
 
     [State]
-    private string _providerApiKey = "";
+    private string _providerProtocolKey = nameof(ProviderProtocol.Anthropic);
 
-    private static readonly IReadOnlyList<StarterAgent> StarterAgents =
-    [
-        new("claude", "Claude Code", "claude", true),
-        new("codex", "Codex CLI", "codex", true),
-        new("gemini", "Gemini CLI", "gemini", true),
-        new("agy", "Antigravity CLI", "agy", false),
-    ];
+    [State]
+    private string _providerName = string.Empty;
+
+    [State]
+    private string _providerBaseUrl = string.Empty;
+
+    [State]
+    private string _providerApiKey = string.Empty;
+
+    [State]
+    private bool _isScanningAgents;
+
+    [State]
+    private bool _isSavingProvider;
+
+    [State]
+    private bool _isLaunching;
+
+    [State]
+    private string _installError = string.Empty;
+
+    [State]
+    private string _stepError = string.Empty;
+
+    private readonly List<Project> _existingProjects = [];
+    private readonly List<DetectedAgentRow> _agentRows = [];
+    private readonly List<ModelProviderRecord> _savedProviders = [];
+    private readonly HashSet<string> _installingAgentIds = new(StringComparer.Ordinal);
+    private IAgentScanner? _subscribedScanner;
+    private bool _mounted;
+
+    private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
+
+    private IProjectService? EffectiveProjectService => AwSettingsServices.Resolve(ProjectService);
+
+    private IAgentCatalog? EffectiveAgentCatalog => AwSettingsServices.Resolve(AgentCatalog);
+
+    private IAgentScanner? EffectiveAgentScanner => AwSettingsServices.Resolve(AgentScanner);
+
+    private IAgentInstaller? EffectiveAgentInstaller => AwSettingsServices.Resolve(AgentInstaller);
+
+    private IProviderStore? EffectiveProviderStore => AwSettingsServices.Resolve(ProviderStore);
+
+    private ISecretStore? EffectiveSecretStore => AwSettingsServices.Resolve(SecretStore);
+
+    private IModelProviderService? EffectiveModelProviderService => AwSettingsServices.Resolve(ModelProviderService);
+
+    private AwPlatformServices? EffectivePlatformServices => AwSettingsServices.Resolve(PlatformServices);
 
     private IReadOnlyList<StepItem> WizardSteps =>
     [
@@ -202,20 +413,586 @@
         new("provider", AwSettingsText.Bi("配置托管提供商", "Managed API Provider")),
     ];
 
+    private IReadOnlyList<SelectOption> ProtocolOptions =>
+    [
+        new(nameof(ProviderProtocol.Anthropic), ProviderProtocolNames.DisplayLabel(ProviderProtocol.Anthropic)),
+        new(nameof(ProviderProtocol.OpenAIResponses), ProviderProtocolNames.DisplayLabel(ProviderProtocol.OpenAIResponses)),
+        new(nameof(ProviderProtocol.OpenAIChat), ProviderProtocolNames.DisplayLabel(ProviderProtocol.OpenAIChat)),
+        new(nameof(ProviderProtocol.Gemini), ProviderProtocolNames.DisplayLabel(ProviderProtocol.Gemini)),
+        new(nameof(ProviderProtocol.GeminiOfficialKey), ProviderProtocolNames.DisplayLabel(ProviderProtocol.GeminiOfficialKey)),
+    ];
+
+    private string BaseUrlPlaceholder => ProviderProtocolKey switch
+    {
+        nameof(ProviderProtocol.OpenAIResponses) or nameof(ProviderProtocol.OpenAIChat) => "https://api.openai.com/v1",
+        nameof(ProviderProtocol.Gemini) => "https://generativelanguage.googleapis.com",
+        _ => "https://api.anthropic.com",
+    };
+
+    private string AgentScanSummaryText
+    {
+        get
+        {
+            if (IsScanningAgents)
+            {
+                return AwSettingsText.Bi("正在扫描本机已安装的编码智能体…", "Scanning for installed coding agents…");
+            }
+
+            var installedCount = _agentRows.Count(static a => a.Installed);
+            return installedCount > 0
+                ? AppLangResources.Format(AppLangResourceKind.OnboardingAgentFoundCount, installedCount)
+                : AwSettingsText.Bi("选择一个本地已安装或支持一键安装的编码智能体。", "Pick a detected coding agent or install one with a single click.");
+        }
+    }
+
+    private string SelectedAgentDisplayName =>
+        _agentRows.FirstOrDefault(a => string.Equals(a.Id, SelectedAgentId, StringComparison.Ordinal))?.Name
+        ?? EffectiveAgentCatalog?.Find(SelectedAgentId)?.Name
+        ?? SelectedAgentId;
+
+    private string EffectiveProjectSummary =>
+        !string.IsNullOrWhiteSpace(ProjectPath)
+            ? ProjectPath.Trim()
+            : (!string.IsNullOrWhiteSpace(ProjectName)
+                ? ProjectName.Trim()
+                : AwSettingsText.Bi("尚未选择项目目录", "No folder selected"));
+
+    private string EffectiveBackendSummary
+    {
+        get
+        {
+            if (BackendChoice != "provider")
+            {
+                return AwSettingsText.Bi("原生登录", "Native Sign-In");
+            }
+
+            if (!string.IsNullOrWhiteSpace(SelectedBackendRef)
+                && AgentBackendRefs.TryParseProvider(SelectedBackendRef, out var providerId)
+                && _savedProviders.FirstOrDefault(p => string.Equals(p.Id, providerId, StringComparison.Ordinal)) is { } saved)
+            {
+                return saved.Name;
+            }
+
+            if (!string.IsNullOrWhiteSpace(ProviderName))
+            {
+                return ProviderName.Trim();
+            }
+
+            if (!string.IsNullOrWhiteSpace(ProviderBaseUrl))
+            {
+                return ProviderBaseUrl.Trim();
+            }
+
+            return AwSettingsText.Bi("托管提供商", "Managed Provider");
+        }
+    }
+
     public int CurrentStepIndex => StepIndex;
+
+    public string CurrentProjectPath => ProjectPath;
+
+    public string CurrentSelectedAgentId => SelectedAgentId;
 
     protected override void OnMount()
     {
+        _mounted = true;
         AwOnboardingStyles.EnsureRegistered();
         AwSettingsStyles.EnsureRegistered();
         AppLangResources.LanguageChanged += OnLanguageChanged;
+
+        LoadExistingProjects();
+        LoadSavedProviders();
+
+        _subscribedScanner = EffectiveAgentScanner;
+        if (_subscribedScanner is not null)
+        {
+            _subscribedScanner.Changed += OnScannerChanged;
+            IsScanningAgents = _subscribedScanner.IsScanning;
+        }
+
+        RebuildAgents();
+        if (_subscribedScanner is { IsScanning: false } scanner && scanner.Current.Installations.Count == 0)
+        {
+            _ = RescanAgentsAsync();
+        }
     }
 
-    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedScanner is not null)
+        {
+            _subscribedScanner.Changed -= OnScannerChanged;
+            _subscribedScanner = null;
+        }
+    }
 
     public void GoToStep(int index)
     {
         StepIndex = Math.Clamp(index, 0, 3);
+        StepError = string.Empty;
+    }
+
+    public async Task<string?> BrowseProjectFolderAsync(CancellationToken ct = default)
+    {
+        if (EffectivePlatformServices is not { StoragePicker.IsSupported: true } platform)
+        {
+            return null;
+        }
+
+        var folder = await platform.StoragePicker.OpenFolderAsync(new FilePickerOptions
+        {
+            Title = AppLangResources.Get(AppLangResourceKind.NewProjectFolder),
+        }, ct).ConfigureAwait(false);
+
+        var picked = folder?.Path;
+        if (string.IsNullOrWhiteSpace(picked))
+        {
+            return null;
+        }
+
+        RunOnUiThread(() =>
+        {
+            if (!_mounted)
+            {
+                return;
+            }
+
+            ProjectPath = picked;
+            if (string.IsNullOrWhiteSpace(ProjectName))
+            {
+                ProjectName = InferFolderName(picked);
+            }
+
+            StepError = string.Empty;
+        });
+
+        return picked;
+    }
+
+    public async Task RescanAgentsAsync(CancellationToken ct = default)
+    {
+        if (EffectiveAgentScanner is not { } scanner || IsScanningAgents)
+        {
+            return;
+        }
+
+        RunOnUiThread(() => IsScanningAgents = true);
+        try
+        {
+            await scanner.ScanAsync(ct).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+        }
+        finally
+        {
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    IsScanningAgents = false;
+                    RebuildAgents();
+                }
+            });
+        }
+    }
+
+    public async Task<bool> InstallAgentAsync(string agentId, CancellationToken ct = default)
+    {
+        if (string.IsNullOrWhiteSpace(agentId)
+            || EffectiveAgentInstaller is not { } installer
+            || EffectiveAgentCatalog?.Find(agentId) is not { } definition
+            || !_installingAgentIds.Add(agentId))
+        {
+            return false;
+        }
+
+        RunOnUiThread(() =>
+        {
+            InstallError = string.Empty;
+            Revision++;
+        });
+
+        try
+        {
+            var plan = await installer.PlanAsync(definition, ct).ConfigureAwait(false);
+            if (plan is null)
+            {
+                RunOnUiThread(() => InstallError = AppLangResources.Get(AppLangResourceKind.SettingsInstallAgentNotFound));
+                return false;
+            }
+
+            var result = await installer.InstallAsync(plan, ct).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                var detail = AppLangResources.Format(
+                    AppLangResourceKind.SettingsInstallAgentFailed,
+                    (object)(string.IsNullOrWhiteSpace(result.Output) ? "Unknown error" : result.Output.Trim()));
+                RunOnUiThread(() => InstallError = detail);
+                return false;
+            }
+
+            if (EffectiveAgentScanner is { } scanner)
+            {
+                await scanner.ScanAsync(ct).ConfigureAwait(false);
+            }
+
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    SelectedAgentId = agentId;
+                    RebuildAgents();
+                }
+            });
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            RunOnUiThread(() => InstallError = ex.Message);
+            return false;
+        }
+        finally
+        {
+            _installingAgentIds.Remove(agentId);
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    Revision++;
+                }
+            });
+        }
+    }
+
+    public async Task<ModelProviderRecord?> PersistManagedProviderAsync(CancellationToken ct = default)
+    {
+        if (IsSavingProvider)
+        {
+            return null;
+        }
+
+        if (!Enum.TryParse<ProviderProtocol>(ProviderProtocolKey, out var protocol))
+        {
+            protocol = ProviderProtocol.Anthropic;
+        }
+
+        var trimmedKey = ProviderApiKey.Trim();
+        var trimmedUrl = ProviderBaseUrl.Trim();
+        if (string.IsNullOrWhiteSpace(trimmedKey))
+        {
+            StepError = AwSettingsText.Bi("请输入 API Key。", "Please enter an API key.");
+            return null;
+        }
+
+        if (protocol != ProviderProtocol.GeminiOfficialKey && string.IsNullOrWhiteSpace(trimmedUrl))
+        {
+            StepError = AwSettingsText.Bi("请输入 Base URL。", "Please enter a Base URL.");
+            return null;
+        }
+
+        var record = new ModelProviderRecord
+        {
+            Id = Guid.NewGuid().ToString("N")[..12],
+            Name = string.IsNullOrWhiteSpace(ProviderName) ? ProviderProtocolNames.DisplayLabel(protocol) : ProviderName.Trim(),
+            Protocol = protocol,
+            BaseUrl = protocol == ProviderProtocol.GeminiOfficialKey ? string.Empty : trimmedUrl,
+            Enabled = true,
+            Source = "onboarding",
+            CreatedAt = DateTimeOffset.UtcNow,
+        };
+
+        IsSavingProvider = true;
+        StepError = string.Empty;
+        try
+        {
+            if (EffectiveModelProviderService is { } providerService)
+            {
+                record = await providerService.SaveAsync(record, trimmedKey, ct).ConfigureAwait(false);
+            }
+            else if (EffectiveProviderStore is { } store)
+            {
+                store.Update(doc => doc.Providers.Add(record));
+                if (EffectiveSecretStore is { } secrets)
+                {
+                    await secrets.SetAsync(global::Octopus.Agents.Providers.ModelProviderService.SecretServiceName, record.Id, trimmedKey, ct).ConfigureAwait(false);
+                }
+            }
+
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    SelectedBackendRef = AgentBackendRefs.Provider(record.Id);
+                    ProviderApiKey = string.Empty;
+                    LoadSavedProviders();
+                    Revision++;
+                }
+            });
+            return record;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            RunOnUiThread(() => StepError = ex.Message);
+            return null;
+        }
+        finally
+        {
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    IsSavingProvider = false;
+                }
+            });
+        }
+    }
+
+    public async Task LaunchFirstSessionAsync(CancellationToken ct = default)
+    {
+        if (IsLaunching)
+        {
+            return;
+        }
+
+        IsLaunching = true;
+        StepError = string.Empty;
+        try
+        {
+            string? backendRef = null;
+            if (BackendChoice == "provider")
+            {
+                if (!string.IsNullOrWhiteSpace(SelectedBackendRef))
+                {
+                    backendRef = SelectedBackendRef;
+                }
+                else if (!string.IsNullOrWhiteSpace(ProviderApiKey))
+                {
+                    var saved = await PersistManagedProviderAsync(ct).ConfigureAwait(false);
+                    if (saved is null)
+                    {
+                        return;
+                    }
+
+                    backendRef = AgentBackendRefs.Provider(saved.Id);
+                }
+            }
+
+            var expandedPath = ExpandHomePath(ProjectPath);
+            var effectiveName = string.IsNullOrWhiteSpace(ProjectName)
+                ? InferFolderName(expandedPath)
+                : ProjectName.Trim();
+            string? projectId = null;
+
+            if (!string.IsNullOrWhiteSpace(expandedPath) && EffectiveProjectService is { } projectService && Directory.Exists(expandedPath))
+            {
+                var project = projectService.AddProject(
+                    expandedPath,
+                    string.IsNullOrWhiteSpace(effectiveName) ? null : effectiveName,
+                    activate: true);
+                projectId = project.Id;
+                effectiveName = project.Name;
+                if (backendRef is not null && !string.IsNullOrWhiteSpace(SelectedAgentId))
+                {
+                    projectService.SetProjectAgentBackend(project.Id, SelectedAgentId, backendRef);
+                }
+            }
+
+            EffectiveSettings?.Update(s =>
+            {
+                s.Onboarding.Status = OnboardingStatus.Completed;
+                s.Onboarding.AgentId = SelectedAgentId;
+                s.Onboarding.BackendRef = backendRef;
+            });
+
+            var launchRequest = new AwOnboardingLaunchRequest(
+                projectId,
+                expandedPath,
+                effectiveName,
+                SelectedAgentId,
+                backendRef);
+
+            RunOnUiThread(() =>
+            {
+                OnFirstSessionRequested?.Invoke(launchRequest);
+                OnCompleted?.Invoke();
+            });
+        }
+        finally
+        {
+            RunOnUiThread(() =>
+            {
+                if (_mounted)
+                {
+                    IsLaunching = false;
+                }
+            });
+        }
+    }
+
+    private void LoadExistingProjects()
+    {
+        _existingProjects.Clear();
+        if (EffectiveProjectService is not { } projects)
+        {
+            return;
+        }
+
+        foreach (var project in projects.Projects)
+        {
+            if (ProjectLocation.IsOnThisComputer(project))
+            {
+                _existingProjects.Add(project);
+            }
+        }
+
+        if (string.IsNullOrWhiteSpace(ProjectPath))
+        {
+            var initial = projects.Current is { } current && ProjectLocation.IsOnThisComputer(current)
+                ? current
+                : _existingProjects.FirstOrDefault();
+            if (initial is not null)
+            {
+                ProjectPath = initial.Path;
+                ProjectName = initial.Name;
+            }
+        }
+    }
+
+    private void LoadSavedProviders()
+    {
+        _savedProviders.Clear();
+        if (EffectiveModelProviderService is { } service)
+        {
+            _savedProviders.AddRange(service.ListProviders().Where(static p => p.Enabled));
+            return;
+        }
+
+        if (EffectiveProviderStore is { } store)
+        {
+            _savedProviders.AddRange(store.Current.Providers.Where(static p => p.Enabled));
+        }
+    }
+
+    private void RebuildAgents()
+    {
+        _agentRows.Clear();
+        var catalog = EffectiveAgentCatalog;
+        var scanner = EffectiveAgentScanner;
+        if (catalog is null)
+        {
+            Revision++;
+            return;
+        }
+
+        var installed = new List<DetectedAgentRow>();
+        var installable = new List<DetectedAgentRow>();
+
+        foreach (var def in catalog.Definitions)
+        {
+            var installation = scanner?.Find(def.Id);
+            var isInstalled = installation is not null;
+            var canInstall = def.Detect.InstallHints.Count > 0;
+            if (!isInstalled && !canInstall)
+            {
+                continue;
+            }
+
+            var command = def.Detect.Executables.FirstOrDefault() ?? def.Id;
+            var subtitle = isInstalled && !string.IsNullOrWhiteSpace(installation?.Version)
+                ? $"{command} · v{installation.Version}"
+                : command;
+            var row = new DetectedAgentRow(def.Id, def.Name, subtitle, isInstalled, canInstall);
+            if (isInstalled)
+            {
+                installed.Add(row);
+            }
+            else if (installable.Count < 8)
+            {
+                installable.Add(row);
+            }
+        }
+
+        _agentRows.AddRange(installed);
+        _agentRows.AddRange(installable);
+
+        if (_agentRows.Count > 0 && !_agentRows.Any(a => string.Equals(a.Id, SelectedAgentId, StringComparison.Ordinal)))
+        {
+            SelectedAgentId = installed.FirstOrDefault()?.Id ?? _agentRows[0].Id;
+        }
+
+        SyncDefaultProtocolForSelectedAgent();
+        Revision++;
+    }
+
+    private void SyncDefaultProtocolForSelectedAgent()
+    {
+        var def = EffectiveAgentCatalog?.Find(SelectedAgentId);
+        if (def?.ProviderSupport is { Protocols.Count: > 0 } support)
+        {
+            ProviderProtocolKey = support.Protocols[0].ToString();
+        }
+    }
+
+    private void SelectExistingProject(Project project)
+    {
+        ProjectPath = project.Path;
+        ProjectName = project.Name;
+        StepError = string.Empty;
+    }
+
+    private void SelectAgent(string agentId)
+    {
+        SelectedAgentId = agentId;
+        SyncDefaultProtocolForSelectedAgent();
+        Revision++;
+    }
+
+    private void SelectExistingProvider(ModelProviderRecord provider)
+    {
+        SelectedBackendRef = AgentBackendRefs.Provider(provider.Id);
+        ProviderName = provider.Name;
+        ProviderBaseUrl = provider.BaseUrl;
+        ProviderProtocolKey = provider.Protocol.ToString();
+        StepError = string.Empty;
+        Revision++;
+    }
+
+    private void OnProjectPathChanged(string value)
+    {
+        ProjectPath = value;
+        if (string.IsNullOrWhiteSpace(ProjectName) && !string.IsNullOrWhiteSpace(value))
+        {
+            ProjectName = InferFolderName(value);
+        }
+
+        StepError = string.Empty;
+    }
+
+    private void OnScannerChanged(object? sender, EventArgs e)
+    {
+        if (!_mounted)
+        {
+            return;
+        }
+
+        RunOnUiThread(() =>
+        {
+            if (_mounted)
+            {
+                IsScanningAgents = _subscribedScanner?.IsScanning ?? false;
+                RebuildAgents();
+            }
+        });
     }
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
@@ -226,24 +1003,60 @@
         LangVersion++;
     }
 
+    private void OnBrowseFolderClicked(global::AwAUI.UI.PointerEvent e) => _ = BrowseProjectFolderAsync();
+
+    private void OnRescanAgentsClicked(global::AwAUI.UI.PointerEvent e) => _ = RescanAgentsAsync();
+
+    private void OnSaveProviderClicked(global::AwAUI.UI.PointerEvent e) => _ = PersistManagedProviderAsync();
+
     private void OnBack(global::AwAUI.UI.PointerEvent _) => GoToStep(StepIndex - 1);
 
     private void OnNext(global::AwAUI.UI.PointerEvent _) => GoToStep(StepIndex + 1);
 
     private void OnSkip(global::AwAUI.UI.PointerEvent _)
     {
-        Settings?.Update(s => s.Onboarding.Status = OnboardingStatus.Skipped);
+        EffectiveSettings?.Update(s => s.Onboarding.Status = OnboardingStatus.Skipped);
         OnSkipped?.Invoke();
     }
 
-    private void OnLaunchFirstSession(global::AwAUI.UI.PointerEvent _)
+    private void OnLaunchFirstSession(global::AwAUI.UI.PointerEvent e) => _ = LaunchFirstSessionAsync();
+
+    private static string ExpandHomePath(string? raw)
     {
-        Settings?.Update(s =>
+        var trimmed = (raw ?? string.Empty).Trim();
+        if (trimmed.Length == 0)
         {
-            s.Onboarding.Status = OnboardingStatus.Completed;
-            s.Onboarding.AgentId = SelectedAgentId;
-            s.Onboarding.BackendRef = BackendChoice == "provider" ? "provider:custom" : null;
-        });
-        OnCompleted?.Invoke();
+            return string.Empty;
+        }
+
+        if (trimmed == "~" || trimmed.StartsWith("~/", StringComparison.Ordinal) || trimmed.StartsWith("~\\", StringComparison.Ordinal))
+        {
+            var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+            if (!string.IsNullOrWhiteSpace(home))
+            {
+                return trimmed.Length == 1
+                    ? home
+                    : Path.Combine(home, trimmed[2..]);
+            }
+        }
+
+        return trimmed;
+    }
+
+    private static string InferFolderName(string path)
+    {
+        var trimmed = Path.TrimEndingDirectorySeparator(path.Trim());
+        return trimmed.Length == 0 ? string.Empty : Path.GetFileName(trimmed);
+    }
+
+    private static void RunOnUiThread(Action action)
+    {
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { } dispatcher } && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(action);
+            return;
+        }
+
+        action();
     }
 }

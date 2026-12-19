@@ -31,21 +31,56 @@
                 <text class="octo-settings-subtitle">@AppLangResources.Get(AppLangResourceKind.SettingsAboutIntro)</text>
             </div>
 
-            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" IsLoading="@IsCheckingUpdates" Disabled="@IsCheckingUpdates" OnClick="OnCheckUpdates">
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" IsLoading="@EffectiveIsChecking" Disabled="@(EffectiveIsChecking || IsDownloading)" OnClick="OnCheckUpdates">
                 @AppLangResources.Get(AppLangResourceKind.SettingsUpdateCheck)
             </AwA.Arc.Button>
         </div>
 
-        <!-- Update status strip -->
-        <div class="octo-row-between" style="border-top: 1px solid var(--arc-border-subtle); padding-top: 10px;">
-            <div class="octo-row-inline" style="gap: 8px; flex: 1; min-width: 0;">
+        <!-- Update status strip with live actions -->
+        <div class="octo-row-between" style="border-top: 1px solid var(--arc-border-subtle); padding-top: 10px; flex-wrap: wrap; gap: 8px;">
+            <div class="octo-row-inline" style="gap: 8px; flex: 1; min-width: 180px;">
                 <div style="@StatusDotStyle"></div>
                 <text class="octo-settings-row-desc">@EffectiveUpdateStatusText</text>
             </div>
-            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnOpenChangelog">
-                <Icon Document="@ArcIcons.FileText" Size="13px" />
-                <span>@AppLangResources.Get(AppLangResourceKind.UpdateNotes)</span>
-            </AwA.Arc.Button>
+            <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                @if (_snapshot is { Status: UpdateStatus.Available } availSnap)
+                {
+                    @if (availSnap.CanInstall)
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnDownloadUpdate">
+                            <Icon Document="@ArcIcons.Download" Size="12px" />
+                            <span>@AwSettingsText.Bi("下载更新", "Download Update")</span>
+                        </AwA.Arc.Button>
+                    }
+                    else
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OpenUrl("https://github.com/AIDotNet/Octopus/releases/latest"))">
+                            <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
+                            <span>@AwSettingsText.Bi("前往下载", "Download Release")</span>
+                        </AwA.Arc.Button>
+                    }
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnSkipOffered">
+                        @AwSettingsText.Bi("跳过此版本", "Skip")
+                    </AwA.Arc.Button>
+                }
+                else if (_snapshot is { Status: UpdateStatus.Downloading })
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnCancelDownload">
+                        @AppLangResources.Get(AppLangResourceKind.Cancel)
+                    </AwA.Arc.Button>
+                }
+                else if (_snapshot is { Status: UpdateStatus.Ready })
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnInstallAndRestart">
+                        <Icon Document="@ArcIcons.RotateCcw" Size="12px" />
+                        <span>@AwSettingsText.Bi("安装并重启", "Install & Restart")</span>
+                    </AwA.Arc.Button>
+                }
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnOpenChangelog">
+                    <Icon Document="@ArcIcons.FileText" Size="13px" />
+                    <span>@AppLangResources.Get(AppLangResourceKind.UpdateNotes)</span>
+                </AwA.Arc.Button>
+            </div>
         </div>
     </div>
 
@@ -223,6 +258,8 @@
 
     public Action? OnCopyDiagnosticsRequested { get; set; }
 
+    public Action? OnRestartAndInstallRequested { get; set; }
+
     [State]
     private int _langVersion;
 
@@ -253,6 +290,9 @@
     [State]
     private int _revision;
 
+    private UpdateSnapshot? _snapshot;
+    private IUpdateService? _subscribedUpdater;
+    private CancellationTokenSource? _copyResetCts;
     private bool _mounted;
 
     private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
@@ -260,6 +300,10 @@
     private IUpdateService? EffectiveUpdateService => AwSettingsServices.Resolve(UpdateService);
 
     private IAppPaths? EffectiveAppPaths => AwSettingsServices.Resolve(AppPaths);
+
+    private bool EffectiveIsChecking => IsCheckingUpdates || _snapshot?.IsChecking == true;
+
+    private bool IsDownloading => _snapshot?.Status == UpdateStatus.Downloading;
 
     private string ResolvedVersionText
     {
@@ -295,15 +339,59 @@
             ? BadgeVariant.Warning
             : BadgeVariant.Secondary;
 
-    private string EffectiveUpdateStatusText =>
-        !string.IsNullOrWhiteSpace(StatusMessage)
-            ? StatusMessage
-            : EffectiveUpdateService is null
+    private string EffectiveUpdateStatusText
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(StatusMessage))
+            {
+                return StatusMessage;
+            }
+
+            if (_snapshot is { } snap)
+            {
+                if (snap.IsChecking)
+                {
+                    return AppLangResources.Get(AppLangResourceKind.SettingsUpdateStatusChecking);
+                }
+
+                return snap.Status switch
+                {
+                    UpdateStatus.Disabled => AppLangResources.Get(AppLangResourceKind.SettingsUpdateDisabled),
+                    UpdateStatus.Available when snap.Offer is { } offer =>
+                        AwSettingsText.Bi($"发现新版本 v{offer.Version}", $"New version available: v{offer.Version}"),
+                    UpdateStatus.Downloading => FormatDownloadStatus(snap),
+                    UpdateStatus.Ready when snap.Offer is { } readyOffer =>
+                        AwSettingsText.Bi($"v{readyOffer.Version} 已下载就绪，点击「安装并重启」完成更新。", $"v{readyOffer.Version} is ready to install."),
+                    UpdateStatus.Ready => AwSettingsText.Bi("更新已下载就绪，重启后自动安装。", "Update ready to install on restart."),
+                    UpdateStatus.Failed => string.IsNullOrWhiteSpace(snap.ErrorDetail)
+                        ? AwSettingsText.Bi("检查或下载更新失败。", "Update check or download failed.")
+                        : snap.ErrorDetail,
+                    _ => AppLangResources.Get(AppLangResourceKind.SettingsUpdateStatusUpToDate),
+                };
+            }
+
+            return EffectiveUpdateService is null
                 ? AppLangResources.Get(AppLangResourceKind.SettingsUpdateDisabled)
                 : AppLangResources.Get(AppLangResourceKind.SettingsUpdateStatusUpToDate);
+        }
+    }
 
-    private string StatusDotStyle =>
-        $"width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; background-color: {(IsCheckingUpdates ? "var(--arc-accent)" : "var(--arc-text-muted)")};";
+    private string StatusDotStyle
+    {
+        get
+        {
+            var color = EffectiveIsChecking || IsDownloading
+                ? "var(--arc-accent)"
+                : _snapshot?.Status switch
+                {
+                    UpdateStatus.Ready or UpdateStatus.Available => "var(--arc-success)",
+                    UpdateStatus.Failed => "var(--arc-danger)",
+                    _ => "var(--arc-text-muted)",
+                };
+            return $"width: 7px; height: 7px; border-radius: 999px; flex-shrink: 0; background-color: {color};";
+        }
+    }
 
     private string DataDirectory =>
         EffectiveAppPaths?.DataDirectory
@@ -363,6 +451,13 @@
             AllowRemoteRestart = updates.AllowRemoteRestart;
         }
 
+        _subscribedUpdater = EffectiveUpdateService;
+        if (_subscribedUpdater is not null)
+        {
+            _subscribedUpdater.Changed += OnUpdaterChanged;
+            _snapshot = _subscribedUpdater.Current;
+        }
+
         AppLangResources.LanguageChanged += OnLanguageChanged;
     }
 
@@ -370,6 +465,43 @@
     {
         _mounted = false;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedUpdater is not null)
+        {
+            _subscribedUpdater.Changed -= OnUpdaterChanged;
+            _subscribedUpdater = null;
+        }
+
+        CancelCopyReset();
+    }
+
+    private void OnUpdaterChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted || _subscribedUpdater is null)
+            {
+                return;
+            }
+
+            _snapshot = _subscribedUpdater.Current;
+            IsCheckingUpdates = _snapshot.IsChecking;
+            StatusMessage = "";
+            Revision++;
+        });
+
+    private static string FormatDownloadStatus(UpdateSnapshot snap)
+    {
+        var ver = snap.Offer is { } o ? $"v{o.Version} " : "";
+        if (snap.Progress is { Total: > 0 } p)
+        {
+            var pct = Math.Clamp((int)Math.Round(p.Received * 100.0 / p.Total), 0, 100);
+            var rxMb = p.Received / (1024.0 * 1024.0);
+            var totMb = p.Total / (1024.0 * 1024.0);
+            return AwSettingsText.Bi(
+                $"正在下载 {ver}({pct}% · {rxMb:0.0} / {totMb:0.0} MB)…",
+                $"Downloading {ver}({pct}% · {rxMb:0.0} / {totMb:0.0} MB)…");
+        }
+
+        return AwSettingsText.Bi($"正在下载 {ver}…", $"Downloading {ver}…");
     }
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
@@ -450,26 +582,90 @@
         try
         {
             await updater.CheckAsync(manual: true).ConfigureAwait(false);
-            if (_mounted)
+            AwSettingsUiThread.Post(() =>
             {
-                StatusMessage = updater.Current.Offer is { } offer
-                    ? AwSettingsText.Bi($"发现新版本 v{offer.Version}", $"New version available: v{offer.Version}")
-                    : AppLangResources.Get(AppLangResourceKind.SettingsUpdateStatusUpToDate);
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                _snapshot = updater.Current;
+                StatusMessage = "";
+                IsCheckingUpdates = false;
                 Revision++;
-            }
+            });
         }
         catch (Exception ex) when (ex is UpdateException or IOException or InvalidOperationException)
         {
-            if (_mounted)
+            AwSettingsUiThread.Post(() =>
             {
-                StatusMessage = ex.Message;
-            }
+                if (_mounted)
+                {
+                    StatusMessage = ex.Message;
+                    IsCheckingUpdates = false;
+                }
+            });
         }
-        finally
+    }
+
+    private void OnDownloadUpdate(global::AwAUI.UI.PointerEvent e)
+    {
+        if (EffectiveUpdateService is { } updater)
         {
-            if (_mounted)
+            _ = DownloadUpdateAsync(updater);
+        }
+    }
+
+    private async Task DownloadUpdateAsync(IUpdateService updater)
+    {
+        try
+        {
+            await updater.DownloadAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is UpdateException or IOException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
             {
-                IsCheckingUpdates = false;
+                if (_mounted)
+                {
+                    StatusMessage = ex.Message;
+                }
+            });
+        }
+    }
+
+    private void OnCancelDownload(global::AwAUI.UI.PointerEvent _)
+    {
+        EffectiveUpdateService?.CancelDownload();
+    }
+
+    private void OnSkipOffered(global::AwAUI.UI.PointerEvent _)
+    {
+        EffectiveUpdateService?.SkipOffered();
+        StatusMessage = AwSettingsText.Bi("已跳过当前版本更新提示。", "Skipped this release.");
+    }
+
+    private void OnInstallAndRestart(global::AwAUI.UI.PointerEvent _)
+    {
+        if (EffectiveUpdateService is { } updater)
+        {
+            updater.RelaunchAfterInstall = true;
+            if (OnRestartAndInstallRequested is not null)
+            {
+                OnRestartAndInstallRequested.Invoke();
+                return;
+            }
+
+            if (global::AwAUI.UI.Application.Current is OctopusAwApplication app
+                && app.Lifetime is global::AwAUI.UI.DesktopApplicationLifetime desktop)
+            {
+                desktop.Shutdown(0);
+                return;
+            }
+
+            if (updater.InstallOnExit())
+            {
+                StatusMessage = AwSettingsText.Bi("更新已就绪，关闭应用后将自动安装并重启。", "Update armed — it will install when the app exits.");
             }
         }
     }
@@ -491,6 +687,8 @@
     private void OnCopyDiagnostics(global::AwAUI.UI.PointerEvent e)
     {
         DiagnosticsCopied = true;
+        ScheduleCopyReset();
+
         if (OnCopyDiagnosticsRequested is not null)
         {
             OnCopyDiagnosticsRequested.Invoke();
@@ -508,6 +706,42 @@
         if (AwSettingsServices.Resolve<AwPlatformServices>(null) is { Clipboard.IsSupported: true } platform)
         {
             _ = platform.Clipboard.SetTextAsync(summary);
+        }
+    }
+
+    private void ScheduleCopyReset()
+    {
+        CancelCopyReset();
+        var cts = new CancellationTokenSource();
+        _copyResetCts = cts;
+        _ = ResetDiagnosticsCopiedAsync(cts.Token);
+    }
+
+    private void CancelCopyReset()
+    {
+        if (_copyResetCts is not null)
+        {
+            _copyResetCts.Cancel();
+            _copyResetCts.Dispose();
+            _copyResetCts = null;
+        }
+    }
+
+    private async Task ResetDiagnosticsCopiedAsync(CancellationToken ct)
+    {
+        try
+        {
+            await Task.Delay(1800, ct).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    DiagnosticsCopied = false;
+                }
+            });
+        }
+        catch (OperationCanceledException)
+        {
         }
     }
 

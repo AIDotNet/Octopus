@@ -2,6 +2,7 @@
 @using global::Octopus.App.Platform
 @using global::Octopus.App.Remote
 @using global::Octopus.Core.Settings
+@using global::Octopus.Remote.Host
 @using global::Octopus.Remote.Protocol
 @using global::Octopus.Remote.Relay
 @using global::Octopus.Remote.Security
@@ -164,6 +165,44 @@
                 </div>
             </div>
         }
+
+        @if (_pendingRequests.Count > 0)
+        {
+            <div class="octo-col" style="gap: 8px;" data-slot="remote-incoming-pairing-requests">
+                <text class="octo-settings-section-label">
+                    @AwSettingsText.Bi("待确认的配对请求（请核对 6 位安全码）", "Incoming Pairing Requests (Verify 6-digit SAS Code)")
+                </text>
+                @foreach (var req in _pendingRequests)
+                {
+                    var captured = req;
+                    <div @key="@captured.DeviceId" class="octo-settings-card" style="border-color: var(--arc-accent);" data-slot="remote-sas-request-row">
+                        <div class="octo-row-between" style="flex-wrap: wrap;">
+                            <div class="octo-row-inline" style="gap: 10px;">
+                                <Icon Document="@(captured.Device.Kind == DeviceKind.Phone ? ArcIcons.Smartphone : ArcIcons.Monitor)" Size="16px" />
+                                <div class="octo-col" style="gap: 2px;">
+                                    <div class="octo-row-inline">
+                                        <text style="font-weight: 600;">@(string.IsNullOrWhiteSpace(captured.Device.Name) ? captured.DeviceId : captured.Device.Name)</text>
+                                        <AwA.Arc.Badge Variant="BadgeVariant.Accent">@captured.Device.Kind.ToString()</AwA.Arc.Badge>
+                                    </div>
+                                    <text class="octo-settings-mono">@captured.DeviceId</text>
+                                </div>
+                            </div>
+                            <div class="octo-row-inline" style="gap: 10px;">
+                                <text class="octo-sas-code" data-slot="remote-sas-code">@FormatSasCode(captured.Sas)</text>
+                                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => AllowPendingRequest(captured))">
+                                    <Icon Document="@ArcIcons.Check" Size="13px" />
+                                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteAllow)</span>
+                                </AwA.Arc.Button>
+                                <AwA.Arc.Button Variant="ButtonVariant.Danger" Size="ControlSize.Small" OnClick="@(_ => RefusePendingRequest(captured))">
+                                    <Icon Document="@ArcIcons.X" Size="13px" />
+                                    <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRefuse)</span>
+                                </AwA.Arc.Button>
+                            </div>
+                        </div>
+                    </div>
+                }
+            </div>
+        }
     </div>
 
     <!-- Paired devices section matching 08-13-settings-remote.dark.png -->
@@ -260,8 +299,10 @@
     private int _revision;
 
     private readonly List<AwPairedDeviceSummary> _pairedDevices = [];
+    private readonly List<PairingRequest> _pendingRequests = [];
     private AwRemoteHostBridge? _subscribedBridge;
     private RelayAccess? _subscribedRelay;
+    private AwDevicePairingBridge? _subscribedPairingBridge;
     private bool _mounted;
 
     private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
@@ -369,6 +410,12 @@
             _subscribedRelay.Changed += OnRelayChanged;
         }
 
+        _subscribedPairingBridge = EffectivePairingBridge;
+        if (_subscribedPairingBridge is not null)
+        {
+            _subscribedPairingBridge.Changed += OnPairingBridgeChanged;
+        }
+
         ReloadPairedDevices();
         AppLangResources.LanguageChanged += OnLanguageChanged;
     }
@@ -388,6 +435,12 @@
             _subscribedRelay.Changed -= OnRelayChanged;
             _subscribedRelay = null;
         }
+
+        if (_subscribedPairingBridge is not null)
+        {
+            _subscribedPairingBridge.Changed -= OnPairingBridgeChanged;
+            _subscribedPairingBridge = null;
+        }
     }
 
     private void ReloadPairedDevices()
@@ -398,12 +451,45 @@
             _pairedDevices.AddRange(bridge.PairedDevices.Where(static p => !p.IsHostConnection));
         }
 
+        _pendingRequests.Clear();
+        if (EffectivePairingBridge is { PendingRequests.Count: > 0 } pairing)
+        {
+            _pendingRequests.AddRange(pairing.PendingRequests);
+        }
+        else if (EffectiveBridge?.HostService is { PairingRequests.Count: > 0 } service)
+        {
+            _pendingRequests.AddRange(service.PairingRequests);
+        }
+
         Revision++;
     }
 
-    private void OnBridgeChanged(object? sender, EventArgs e) => ReloadPairedDevices();
+    private void OnBridgeChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                ReloadPairedDevices();
+            }
+        });
 
-    private void OnRelayChanged() => Revision++;
+    private void OnPairingBridgeChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                ReloadPairedDevices();
+            }
+        });
+
+    private void OnRelayChanged() =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                Revision++;
+            }
+        });
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
@@ -594,6 +680,49 @@
                 PairingToken = Guid.NewGuid().ToString("N")[..8];
             }
         }
+        else
+        {
+            if (EffectivePairingBridge is { } pairing)
+            {
+                pairing.ClosePairingSession();
+            }
+            else
+            {
+                EffectiveBridge?.HostService?.ClosePairing();
+            }
+
+            ReloadPairedDevices();
+        }
+    }
+
+    private void AllowPendingRequest(PairingRequest req)
+    {
+        if (EffectivePairingBridge is { } pairing && pairing.AllowRequest(req.DeviceId))
+        {
+            ReloadPairedDevices();
+            return;
+        }
+
+        req.Allow();
+        ReloadPairedDevices();
+    }
+
+    private void RefusePendingRequest(PairingRequest req)
+    {
+        if (EffectivePairingBridge is { } pairing && pairing.RefuseRequest(req.DeviceId))
+        {
+            ReloadPairedDevices();
+            return;
+        }
+
+        req.Refuse();
+        ReloadPairedDevices();
+    }
+
+    private static string FormatSasCode(string sas)
+    {
+        var trimmed = sas?.Trim() ?? "";
+        return trimmed.Length == 6 ? $"{trimmed[..3]} {trimmed[3..]}" : trimmed;
     }
 
     private void OnRefreshPairingLink(global::AwAUI.UI.PointerEvent e)

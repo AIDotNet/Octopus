@@ -1,7 +1,9 @@
 @using System.Globalization
+@using System.Security.Cryptography
 @using Octopus.App.Composition
 @using Octopus.App.Platform
 @using Octopus.App.Remote
+@using global::Octopus.Remote.Host
 @using global::Octopus.Remote.Security
 
 <div class="octo-account-qr-panel" data-slot="account-qr-pairing-view" data-lang="@LangVersion">
@@ -77,6 +79,48 @@
             </div>
         </div>
     </div>
+
+    <!-- Incoming SAS Pairing Requests -->
+    @if (_pendingRequests.Count > 0)
+    {
+        <div data-slot="pairing-pending-requests">
+            <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.SettingsRemotePairingWaiting)">
+                @foreach (var req in _pendingRequests)
+                {
+                    var captured = req;
+                    <div @key="@captured.DeviceId" class="octo-settings-row" data-slot="pairing-request-row" data-device-id="@captured.DeviceId">
+                        <div class="octo-settings-row-info" style="gap: 4px;">
+                            <div class="octo-row-inline" style="gap: 6px;">
+                                <Icon Document="@(captured.Device.Kind == DeviceKind.Phone ? ArcIcons.Smartphone : ArcIcons.Laptop)" Size="14px" />
+                                <text style="font-weight: 600;">@captured.Device.Name</text>
+                                <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsCompare)</AwA.Arc.Badge>
+                            </div>
+                            <div class="octo-row-inline" style="gap: 8px;">
+                                <text class="octo-account-code-digits" style="font-size: 18px; letter-spacing: 2px;" data-slot="pairing-request-sas">@captured.Sas</text>
+                                <text class="octo-settings-mono">@captured.DeviceId</text>
+                            </div>
+                        </div>
+                        <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
+                            <AwA.Arc.Button Variant="ButtonVariant.Danger"
+                                            Size="ControlSize.Small"
+                                            Rest="@(new AttributeDictionary { ["data-slot"] = "pairing-request-refuse", ["data-device-id"] = captured.DeviceId })"
+                                            OnClick="@(_ => RefusePendingRequest(captured.DeviceId))">
+                                <Icon Document="@ArcIcons.X" Size="12px" />
+                                <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRefuse)</span>
+                            </AwA.Arc.Button>
+                            <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                                            Size="ControlSize.Small"
+                                            Rest="@(new AttributeDictionary { ["data-slot"] = "pairing-request-allow", ["data-device-id"] = captured.DeviceId })"
+                                            OnClick="@(_ => AllowPendingRequest(captured.DeviceId))">
+                                <Icon Document="@ArcIcons.Check" Size="12px" />
+                                <span>@AppLangResources.Get(AppLangResourceKind.SettingsRemoteAllow)</span>
+                            </AwA.Arc.Button>
+                        </div>
+                    </div>
+                }
+            </AwSettingsGroup>
+        </div>
+    }
 
     <!-- Paired Account Devices -->
     <AwSettingsGroup Header="@AppLangResources.Get(AppLangResourceKind.AccountDevicesList)">
@@ -155,6 +199,8 @@
     private bool _isRefreshing;
 
     private readonly List<PairedDeviceRow> _devices = [];
+    private readonly List<PairingRequest> _pendingRequests = [];
+    private readonly string _fallbackDeviceId = Convert.ToHexStringLower(RandomNumberGenerator.GetBytes(8));
     private AwDevicePairingBridge? _attachedBridge;
     private AwRemoteHostBridge? _attachedRemoteHost;
     private DateTimeOffset? _expiresAt;
@@ -172,6 +218,8 @@
     public bool IsLinkCopied => LinkCopied;
 
     public bool IsBridgeBound => Bridge is not null;
+
+    public IReadOnlyList<PairingRequest> CurrentPendingRequests => _pendingRequests;
 
     protected override void OnMount()
     {
@@ -266,6 +314,60 @@
         }
     }
 
+    public bool AllowPendingRequest(string deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+        {
+            return false;
+        }
+
+        if (Bridge is { } bridge)
+        {
+            var handled = bridge.AllowRequest(deviceId);
+            SyncPendingRequests(bridge);
+            LangVersion++;
+            return handled;
+        }
+
+        var existing = _pendingRequests.FirstOrDefault(r => string.Equals(r.DeviceId, deviceId, StringComparison.Ordinal));
+        if (existing is null)
+        {
+            return false;
+        }
+
+        existing.Allow();
+        _pendingRequests.Remove(existing);
+        LangVersion++;
+        return true;
+    }
+
+    public bool RefusePendingRequest(string deviceId)
+    {
+        if (string.IsNullOrWhiteSpace(deviceId))
+        {
+            return false;
+        }
+
+        if (Bridge is { } bridge)
+        {
+            var handled = bridge.RefuseRequest(deviceId);
+            SyncPendingRequests(bridge);
+            LangVersion++;
+            return handled;
+        }
+
+        var existing = _pendingRequests.FirstOrDefault(r => string.Equals(r.DeviceId, deviceId, StringComparison.Ordinal));
+        if (existing is null)
+        {
+            return false;
+        }
+
+        existing.Refuse();
+        _pendingRequests.Remove(existing);
+        LangVersion++;
+        return true;
+    }
+
     private void AttachBridges()
     {
         DetachBridges();
@@ -356,7 +458,18 @@
         }
 
         UpdateCountdownDisplay();
+        SyncPendingRequests(bridge);
         SyncDevicesFromRemoteHost(RemoteHost ?? bridge.HostBridge);
+        LangVersion++;
+    }
+
+    private void SyncPendingRequests(AwDevicePairingBridge bridge)
+    {
+        _pendingRequests.Clear();
+        foreach (var req in bridge.PendingRequests)
+        {
+            _pendingRequests.Add(req);
+        }
     }
 
     private void SyncDevicesFromRemoteHost(AwRemoteHostBridge? hostBridge)
@@ -539,8 +652,17 @@
         action();
     }
 
-    private string BuildPairingUri() =>
-        $"octopus://pair?v=1&host={Uri.EscapeDataString(HostName)}&code={Uri.EscapeDataString(AccessPassword)}";
+    private string BuildPairingUri()
+    {
+        var deviceId = !string.IsNullOrWhiteSpace(Bridge?.HostBridge.LocalDeviceId)
+            ? Bridge.HostBridge.LocalDeviceId
+            : _fallbackDeviceId;
+        var hostDisplay = string.IsNullOrWhiteSpace(HostName) ? Environment.MachineName : HostName.Trim();
+        var fingerprint = RandomNumberGenerator.GetBytes(32);
+        var token = RandomNumberGenerator.GetBytes(16);
+        var addresses = Bridge?.HostBridge.CollectReachableAddresses() ?? [];
+        return new PairingLink(deviceId, fingerprint, token, hostDisplay, addresses).ToString();
+    }
 
     private static string GenerateEightCharPassword()
     {

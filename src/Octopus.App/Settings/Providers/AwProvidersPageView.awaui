@@ -1,6 +1,10 @@
+@using global::System.Globalization
 @using global::Octopus.Agents.Providers
+@using global::Octopus.App.Platform
+@using global::Octopus.App.Remote
 @using global::Octopus.Core.Agents
 @using global::Octopus.Platform
+@using global::Octopus.Remote.Relay
 @using global::Octopus.Storage
 
 <div class="octo-settings-page" data-slot="settings-providers-page" data-lang="@LangVersion" data-rev="@Revision" data-provider-count="@_providers.Count">
@@ -28,26 +32,48 @@
         </div>
     </div>
 
-    <!-- CoWork Bound Model Quota Strip matching 08-04 -->
+    <!-- CoWork Bound Model Quota Strip wired to CoWorkIntegrationService -->
     <div class="octo-settings-card-muted" data-slot="providers-cowork-strip">
-        <div class="octo-row-between">
-            <div class="octo-col" style="gap: 3px; flex: 1; min-width: 0;">
-                <div class="octo-row-inline" style="gap: 6px;">
+        <div class="octo-row-between" style="flex-wrap: wrap;">
+            <div class="octo-col" style="gap: 3px; flex: 1; min-width: 220px;">
+                <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
                     <Icon Document="@ArcIcons.Link2" Size="13px" />
                     <text style="font-weight: 600; font-size: var(--arc-type-sm);">@AwSettingsText.Bi("CoWork 模型额度", "CoWork Model Quota")</text>
-                    <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi("未登录 Octopus", "Not Signed In")</AwA.Arc.Badge>
+                    <AwA.Arc.Badge Variant="@CoWorkBadgeVariant">@CoWorkBadgeText</AwA.Arc.Badge>
+                    @if (!string.IsNullOrWhiteSpace(CoWorkBalanceDisplay))
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Accent">@CoWorkBalanceDisplay</AwA.Arc.Badge>
+                    }
                 </div>
-                <text class="octo-settings-row-desc">
-                    @AwSettingsText.Bi("请先点击右上角登录 Octopus 账号，再在账号设置中一对一绑定 CoWork 使用模型余额。", "Sign in to your Octopus account first, then bind CoWork in Account settings to use shared credits.")
-                </text>
+                <text class="octo-settings-row-desc">@CoWorkSubtitleText</text>
             </div>
-            <div class="octo-row-inline" style="gap: 6px;">
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ReloadProviders())">
+            <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                @if (CoWorkTeamOptions.Count > 1)
+                {
+                    <div style="width: 170px;">
+                        <AwA.Arc.Select Value="@SelectedCoWorkTeamId"
+                                        ValueChanged="OnCoWorkTeamChanged"
+                                        Options="@CoWorkTeamOptions"
+                                        Disabled="@IsCoWorkBusy"
+                                        Size="ControlSize.Small" />
+                    </div>
+                }
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" IsLoading="@IsCoWorkBusy" Disabled="@IsCoWorkBusy" OnClick="OnRefreshCoWork">
                     <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
                 </AwA.Arc.Button>
-                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => StatusBanner = AwSettingsText.Bi("请在「账号与设备」登录后绑定 CoWork。", "Sign in under Account & Devices to bind CoWork."))">
-                    CoWork
-                </AwA.Arc.Button>
+                @if (IsCoWorkActive)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@IsCoWorkBusy" Disabled="@IsCoWorkBusy" OnClick="OnSyncCoWorkModels">
+                        <Icon Document="@ArcIcons.Zap" Size="12px" />
+                        <span>@AwSettingsText.Bi("同步模型", "Sync Models")</span>
+                    </AwA.Arc.Button>
+                }
+                else
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="OnOpenCoWorkBind">
+                        <span>@(IsCoWorkSignedIn ? AwSettingsText.Bi("绑定 CoWork", "Link CoWork") : "CoWork")</span>
+                    </AwA.Arc.Button>
+                }
             </div>
         </div>
     </div>
@@ -116,9 +142,15 @@
                     </div>
                 </AwSettingsRow>
                 <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.ProvidersModelsHeading)"
-                               Description="@AwSettingsText.Bi("逗号分隔的模型 ID，用于自定义聚合平台或中转站。", "Comma-separated model IDs for custom aggregators and relays.")">
-                    <div style="width: 320px;">
-                        <AwA.Arc.Input Value="@DraftModels" ValueChanged="@(v => DraftModels = v)" Placeholder="claude-sonnet-4-5, gpt-5, gemini-2.5-pro" Size="ControlSize.Small" />
+                               Description="@AwSettingsText.Bi("逗号分隔的模型 ID，可点击拉取自动从 /models 端点获取。", "Comma-separated model IDs; click Fetch Models to query /models automatically.")">
+                    <div class="octo-row-inline">
+                        <div style="width: 240px;">
+                            <AwA.Arc.Input Value="@DraftModels" ValueChanged="@(v => DraftModels = v)" Placeholder="claude-sonnet-4-5, gpt-5, gemini-2.5-pro" Size="ControlSize.Small" />
+                        </div>
+                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" IsLoading="@IsFetchingModels" Disabled="@IsFetchingModels" OnClick="OnFetchDraftModels">
+                            <Icon Document="@ArcIcons.Download" Size="12px" />
+                            <span>@AppLangResources.Get(AppLangResourceKind.ProvidersFetchModels)</span>
+                        </AwA.Arc.Button>
                     </div>
                 </AwSettingsRow>
                 <AwSettingsRow Header="@AwSettingsText.Bi("附加请求头 (Headers)", "Custom HTTP Headers")"
@@ -164,6 +196,13 @@
                     <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" IsLoading="@IsTesting" OnClick="OnTestDraftConnection">
                         @AppLangResources.Get(AppLangResourceKind.ProvidersTestConnection)
                     </AwA.Arc.Button>
+                    @if (!IsNewDraft)
+                    {
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnCopyDraftShareLink">
+                            <Icon Document="@ArcIcons.Share2" Size="12px" />
+                            <span>@AwSettingsText.Bi("复制分享链接", "Copy Share Link")</span>
+                        </AwA.Arc.Button>
+                    }
                 </div>
                 <div class="octo-row-inline">
                     <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CancelEditor())">
@@ -227,6 +266,9 @@
                             </div>
                         </div>
                         <div class="octo-settings-row-control" style="gap: 6px;">
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => CopyShareLink(captured))">
+                                <Icon Document="@ArcIcons.Share2" Size="12px" />
+                            </AwA.Arc.Button>
                             <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => TestRowConnection(captured))">
                                 @AppLangResources.Get(AppLangResourceKind.ProvidersTestConnection)
                             </AwA.Arc.Button>
@@ -276,6 +318,8 @@
 
     public IModelProviderService? ModelProviderService { get; set; }
 
+    public CoWorkIntegrationService? CoWorkService { get; set; }
+
     public int RefreshVersion { get; set; }
 
     public Action? OnImportDeepLinkRequested { get; set; }
@@ -320,6 +364,15 @@
     private bool _isTesting;
 
     [State]
+    private bool _isFetchingModels;
+
+    [State]
+    private bool _isCoWorkBusy;
+
+    [State]
+    private string _selectedCoWorkTeamId = "";
+
+    [State]
     private string _testResultMessage = "";
 
     [State]
@@ -337,6 +390,8 @@
     private readonly List<ProviderRow> _providers = [];
     private IProviderStore? _subscribedStore;
     private IModelProviderService? _subscribedService;
+    private CoWorkIntegrationService? _subscribedCoWork;
+    private bool _mounted;
 
     public IReadOnlyList<ProviderRow> Providers => _providers;
 
@@ -347,6 +402,70 @@
     private ISecretStore? EffectiveSecretStore => AwSettingsServices.Resolve(SecretStore);
 
     private IModelProviderService? EffectiveProviderService => AwSettingsServices.Resolve(ModelProviderService);
+
+    private CoWorkIntegrationService? EffectiveCoWork => AwSettingsServices.Resolve(CoWorkService);
+
+    private bool IsCoWorkSignedIn => EffectiveCoWork?.IsSignedIn == true;
+
+    private bool IsCoWorkActive => EffectiveCoWork?.IsActive == true;
+
+    private string CoWorkBadgeText => EffectiveCoWork switch
+    {
+        null or { IsSignedIn: false } => AwSettingsText.Bi("未登录 Octopus", "Not Signed In"),
+        { IsActive: true } => AwSettingsText.Bi("已绑定", "Linked"),
+        { IsBound: true } => AwSettingsText.Bi("需重新授权", "Re-auth Required"),
+        _ => AwSettingsText.Bi("未绑定 CoWork", "Not Linked"),
+    };
+
+    private BadgeVariant CoWorkBadgeVariant => EffectiveCoWork switch
+    {
+        { IsActive: true } => BadgeVariant.Success,
+        { IsBound: true } => BadgeVariant.Warning,
+        _ => BadgeVariant.Secondary,
+    };
+
+    private string CoWorkBalanceDisplay
+    {
+        get
+        {
+            if (EffectiveCoWork?.Status?.Wallet is { } w)
+            {
+                var sym = string.Equals(w.Currency, "CNY", StringComparison.OrdinalIgnoreCase) ? "¥" : "$";
+                return string.Create(CultureInfo.InvariantCulture, $"{sym}{w.AvailableBalance:0.00}");
+            }
+
+            return "";
+        }
+    }
+
+    private string CoWorkSubtitleText
+    {
+        get
+        {
+            if (EffectiveCoWork is not { IsSignedIn: true } cw)
+            {
+                return AwSettingsText.Bi(
+                    "请先点击右上角登录 Octopus 账号，再在账号设置中一对一绑定 CoWork 使用模型余额。",
+                    "Sign in to your Octopus account first, then bind CoWork in Account settings to use shared credits.");
+            }
+
+            if (cw.IsActive && cw.Status is { } st)
+            {
+                var id = st.CoWorkEmail ?? st.CoWorkDisplayName ?? "CoWork";
+                var team = string.IsNullOrWhiteSpace(st.SelectedTeamName) ? "" : $" · {st.SelectedTeamName}";
+                return AwSettingsText.Bi($"已连接：{id}{team} — 点击「同步模型」将 CoWork 托管模型同步至所有智能体。", $"Connected: {id}{team} — Click Sync Models to provision CoWork models across agents.");
+            }
+
+            return AwSettingsText.Bi(
+                "尚未绑定 CoWork 账号，绑定后可直接共享模型余额与托管端点。",
+                "CoWork account not linked yet. Link it to share model credits and managed endpoints.");
+        }
+    }
+
+    private IReadOnlyList<SelectOption> CoWorkTeamOptions =>
+        EffectiveCoWork?.Teams is { Count: > 0 } teams
+            ? [.. teams.Select(static t => new SelectOption(t.Id, t.Name))]
+            : [];
 
     private static readonly IReadOnlyList<SelectOption> ProtocolOptions =
     [
@@ -359,15 +478,34 @@
 
     protected override void OnMount()
     {
+        _mounted = true;
         AwSettingsStyles.EnsureRegistered();
         AttachStoreEvents();
+        _subscribedCoWork = EffectiveCoWork;
+        if (_subscribedCoWork is not null)
+        {
+            _subscribedCoWork.Changed += OnCoWorkChanged;
+            SelectedCoWorkTeamId = _subscribedCoWork.Status?.SelectedTeamId ?? "";
+            if (_subscribedCoWork.IsSignedIn && _subscribedCoWork.Status is null)
+            {
+                _ = RefreshCoWorkAsync(_subscribedCoWork);
+            }
+        }
+
         ReloadProviders();
         AppLangResources.LanguageChanged += OnLanguageChanged;
     }
 
     protected override void OnUnmount()
     {
+        _mounted = false;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedCoWork is not null)
+        {
+            _subscribedCoWork.Changed -= OnCoWorkChanged;
+            _subscribedCoWork = null;
+        }
+
         DetachStoreEvents();
     }
 
@@ -585,7 +723,322 @@
         }
     }
 
-    private void OnExternalStoreChanged(object? sender, EventArgs e) => ReloadProviders();
+    private void OnExternalStoreChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                ReloadProviders();
+            }
+        });
+
+    private void OnCoWorkChanged(object? sender, EventArgs e) =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (!_mounted)
+            {
+                return;
+            }
+
+            SelectedCoWorkTeamId = EffectiveCoWork?.Status?.SelectedTeamId ?? "";
+            Revision++;
+        });
+
+    private void OnRefreshCoWork(global::AwAUI.UI.PointerEvent e)
+    {
+        ReloadProviders();
+        if (EffectiveCoWork is { } cw)
+        {
+            _ = RefreshCoWorkAsync(cw);
+        }
+    }
+
+    private async Task RefreshCoWorkAsync(CoWorkIntegrationService cw)
+    {
+        if (IsCoWorkBusy)
+        {
+            return;
+        }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                IsCoWorkBusy = true;
+            }
+        });
+        try
+        {
+            await cw.RefreshStatusAsync().ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    SelectedCoWorkTeamId = cw.Status?.SelectedTeamId ?? "";
+                    Revision++;
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or RelayException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ErrorBanner = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsCoWorkBusy = false;
+                }
+            });
+        }
+    }
+
+    private void OnCoWorkTeamChanged(string teamId)
+    {
+        SelectedCoWorkTeamId = teamId;
+        if (EffectiveCoWork is { } cw)
+        {
+            _ = SwitchCoWorkTeamAsync(cw, teamId);
+        }
+    }
+
+    private async Task SwitchCoWorkTeamAsync(CoWorkIntegrationService cw, string teamId)
+    {
+        IsCoWorkBusy = true;
+        try
+        {
+            var (ok, err) = await cw.SelectTeamAsync(teamId).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                if (!ok && !string.IsNullOrWhiteSpace(err))
+                {
+                    ErrorBanner = err;
+                }
+                else
+                {
+                    StatusBanner = AwSettingsText.Bi("已切换 CoWork 计费团队。", "Switched CoWork billing team.");
+                }
+
+                Revision++;
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsCoWorkBusy = false;
+                }
+            });
+        }
+    }
+
+    private void OnSyncCoWorkModels(global::AwAUI.UI.PointerEvent e)
+    {
+        if (EffectiveCoWork is { } cw)
+        {
+            _ = SyncCoWorkModelsAsync(cw);
+        }
+    }
+
+    private async Task SyncCoWorkModelsAsync(CoWorkIntegrationService cw)
+    {
+        if (IsCoWorkBusy)
+        {
+            return;
+        }
+
+        IsCoWorkBusy = true;
+        ErrorBanner = "";
+        try
+        {
+            var res = await cw.SyncProvidersAsync().ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                switch (res)
+                {
+                    case ProviderSyncOk ok:
+                        StatusBanner = AwSettingsText.Bi($"已从 CoWork 同步 {ok.ModelCount} 个可用模型。", $"Synced {ok.ModelCount} model(s) from CoWork.");
+                        ReloadProviders();
+                        break;
+                    case ProviderSyncFailed failed:
+                        ErrorBanner = failed.Error;
+                        break;
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or RelayException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ErrorBanner = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsCoWorkBusy = false;
+                }
+            });
+        }
+    }
+
+    private void OnOpenCoWorkBind(global::AwAUI.UI.PointerEvent e)
+    {
+        if (EffectiveCoWork is { IsSignedIn: true } cw && cw.GetBindPageUrl() is { Length: > 0 } url
+            && Uri.TryCreate(url, UriKind.Absolute, out var uri)
+            && AwSettingsServices.Resolve<AwPlatformServices>(null) is { Launcher.IsSupported: true } platform)
+        {
+            _ = platform.Launcher.LaunchUriAsync(uri);
+            return;
+        }
+
+        StatusBanner = AwSettingsText.Bi("请在「账号与设备」登录后绑定 CoWork。", "Sign in under Account & Devices to bind CoWork.");
+    }
+
+    private void OnFetchDraftModels(global::AwAUI.UI.PointerEvent e) => _ = FetchDraftModelsAsync();
+
+    private async Task FetchDraftModelsAsync()
+    {
+        if (IsFetchingModels)
+        {
+            return;
+        }
+
+        if (EffectiveProviderService is not { } svc)
+        {
+            ErrorBanner = AwSettingsText.Bi("当前未初始化模型提供商服务。", "Model provider service is unavailable.");
+            return;
+        }
+
+        var protocol = Enum.TryParse<ProviderProtocol>(DraftProtocol, ignoreCase: true, out var parsed)
+            ? parsed
+            : ProviderProtocol.OpenAIChat;
+        var record = new ModelProviderRecord
+        {
+            Id = string.IsNullOrWhiteSpace(DraftId) ? "draft-fetch" : DraftId,
+            Name = DraftName.Trim(),
+            Protocol = protocol,
+            BaseUrl = DraftBaseUrl.Trim(),
+            Headers = ParseKeyValueLines(DraftHeadersText),
+        };
+
+        IsFetchingModels = true;
+        ErrorBanner = "";
+        try
+        {
+            var models = await svc.FetchRemoteModelsAsync(record, string.IsNullOrWhiteSpace(DraftApiKey) ? null : DraftApiKey.Trim()).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted)
+                {
+                    return;
+                }
+
+                if (models.Count > 0)
+                {
+                    DraftModels = string.Join(", ", models.Select(static m => m.Id));
+                    StatusBanner = AwSettingsText.Bi($"已从端点拉取 {models.Count} 个模型。", $"Fetched {models.Count} model(s) from endpoint.");
+                }
+                else
+                {
+                    StatusBanner = AwSettingsText.Bi("端点未返回模型列表。", "Endpoint returned no models.");
+                }
+            });
+        }
+        catch (Exception ex) when (ex is IOException or HttpRequestException or TaskCanceledException or InvalidOperationException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ErrorBanner = ex.Message;
+                }
+            });
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    IsFetchingModels = false;
+                }
+            });
+        }
+    }
+
+    private void OnCopyDraftShareLink(global::AwAUI.UI.PointerEvent _)
+    {
+        var protocol = Enum.TryParse<ProviderProtocol>(DraftProtocol, ignoreCase: true, out var parsed)
+            ? parsed
+            : ProviderProtocol.OpenAIChat;
+        var modelIds = DraftModels
+            .Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
+            .Distinct(StringComparer.OrdinalIgnoreCase);
+        var record = new ModelProviderRecord
+        {
+            Id = string.IsNullOrWhiteSpace(DraftId) ? Guid.NewGuid().ToString("N")[..12] : DraftId,
+            Name = DraftName.Trim(),
+            Protocol = protocol,
+            BaseUrl = DraftBaseUrl.Trim(),
+            AllowRemoteTunnel = DraftAllowTunnel,
+            Models = [.. modelIds.Select(static m => new ManagedModelSpec { Id = m, Enabled = true })],
+            Headers = ParseKeyValueLines(DraftHeadersText),
+        };
+        CopyShareUriForRecord(record);
+    }
+
+    private void CopyShareLink(ProviderRow row)
+    {
+        var record = EffectiveProviderStore?.Current.Providers.FirstOrDefault(p => string.Equals(p.Id, row.Id, StringComparison.Ordinal))
+            ?? new ModelProviderRecord
+            {
+                Id = row.Id,
+                Name = row.Name,
+                Protocol = row.Protocol,
+                BaseUrl = row.BaseUrl,
+                AllowRemoteTunnel = row.AllowRemoteTunnel,
+                Models = [.. row.ModelsCsv.Split(',', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).Select(static m => new ManagedModelSpec { Id = m, Enabled = true })],
+            };
+        CopyShareUriForRecord(record);
+    }
+
+    private void CopyShareUriForRecord(ModelProviderRecord record)
+    {
+        var uri = ProviderImportLink.BuildShareUri(record);
+        if (AwSettingsServices.Resolve<AwPlatformServices>(null) is { Clipboard.IsSupported: true } platform)
+        {
+            _ = platform.Clipboard.SetTextAsync(uri);
+        }
+
+        StatusBanner = AwSettingsText.Bi($"已复制「{record.Name}」的 OPIP v1 分享链接（不含 API 密钥）。", $"Copied OPIP v1 share link for '{record.Name}' (API key excluded).");
+    }
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 

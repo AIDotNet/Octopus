@@ -1,5 +1,6 @@
 using AwAUI.WebView;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Octopus.App.Composition;
 using Octopus.App.Platform;
 
 namespace Octopus.App.Preview;
@@ -48,9 +49,11 @@ public sealed partial class AwWebPreviewTabState : ObservableObject, IDisposable
 
         if (!string.IsNullOrWhiteSpace(localFilePath))
         {
-            SetLocalFileMetadata(localFilePath);
-            AddressText = new Uri(Path.GetFullPath(localFilePath)).AbsoluteUri;
-            CurrentUri = new Uri(Path.GetFullPath(localFilePath));
+            var fullPath = Path.GetFullPath(localFilePath);
+            SetLocalFileMetadata(fullPath);
+            var fallbackUri = new Uri(fullPath);
+            AddressText = fallbackUri.AbsoluteUri;
+            CurrentUri = TryStartLocalPreviewServer(fullPath) ?? fallbackUri;
         }
         else if (!string.IsNullOrWhiteSpace(initialUrl))
         {
@@ -63,7 +66,7 @@ public sealed partial class AwWebPreviewTabState : ObservableObject, IDisposable
             else if (decision.Kind == AwPreviewUrlDecisionKind.AllowLocalFile && decision.LocalFilePath is not null)
             {
                 SetLocalFileMetadata(decision.LocalFilePath);
-                CurrentUri = decision.NormalizedUri;
+                CurrentUri = TryStartLocalPreviewServer(decision.LocalFilePath) ?? decision.NormalizedUri;
             }
         }
     }
@@ -122,6 +125,10 @@ public sealed partial class AwWebPreviewTabState : ObservableObject, IDisposable
     public string? CurrentUrl => CurrentUri?.AbsoluteUri;
 
     public bool IsLocalHtmlFile => !string.IsNullOrWhiteSpace(LocalFilePath);
+
+    public bool IsServingViaLoopback => _localServer is not null;
+
+    public AwLocalHtmlPreviewServer? LocalServer => _localServer;
 
     public string? LocalFileName => IsLocalHtmlFile ? Path.GetFileName(LocalFilePath!) : null;
 
@@ -221,6 +228,48 @@ public sealed partial class AwWebPreviewTabState : ObservableObject, IDisposable
     {
         LoadErrorMessage = null;
         Controller.Reload();
+    }
+
+    public void StopLoading()
+    {
+        Controller.Stop();
+        IsLoading = false;
+    }
+
+    /// <summary>
+    /// Returns true when the preview is currently showing a localhost/loopback page and an in-page navigation
+    /// targets a non-loopback HTTP(S) origin that should be handed off to the system browser instead.
+    /// </summary>
+    public bool ShouldHandOffExternalNavigation(Uri? targetUri)
+    {
+        if (targetUri is null || targetUri.Scheme is not ("http" or "https"))
+        {
+            return false;
+        }
+
+        if (targetUri.IsLoopback)
+        {
+            return false;
+        }
+
+        var browsingLoopback = IsLocalHtmlFile || CurrentUri is { IsLoopback: true };
+        return browsingLoopback && CurrentUri != targetUri;
+    }
+
+    /// <summary>Hands off an external URI to the system browser via <see cref="Launcher"/>.</summary>
+    public async Task<bool> OpenExternalUriAsync(Uri targetUri, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(targetUri);
+        LastExternalUri = targetUri;
+
+        var launcher = Launcher
+            ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>()?.Launcher : null);
+        if (launcher is { IsSupported: true })
+        {
+            return await launcher.LaunchUriAsync(targetUri, ct).ConfigureAwait(false);
+        }
+
+        return false;
     }
 
     public void OpenDevTools() => Controller.OpenDevTools();
@@ -338,7 +387,8 @@ public sealed partial class AwWebPreviewTabState : ObservableObject, IDisposable
 
         try
         {
-            _localServer = new AwLocalHtmlPreviewServer(root, filePath, enableAutoReload: false);
+            _localServer = new AwLocalHtmlPreviewServer(root, filePath, enableAutoReload: true);
+            _localServer.ReloadRequested += OnLocalServerReloadRequested;
             return _localServer.EntryUri;
         }
         catch (Exception e) when (e is UnauthorizedAccessException or IOException or DirectoryNotFoundException)
@@ -347,9 +397,37 @@ public sealed partial class AwWebPreviewTabState : ObservableObject, IDisposable
         }
     }
 
+    private void OnLocalServerReloadRequested(object? sender, EventArgs e)
+    {
+        if (_disposed || IsDeferredRestore)
+        {
+            return;
+        }
+
+        if (AwAppHost.IsInitialized
+            && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { } dispatcher }
+            && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(() =>
+            {
+                if (!_disposed && !IsDeferredRestore)
+                {
+                    Reload();
+                }
+            });
+            return;
+        }
+
+        Reload();
+    }
+
     private void DisposeLocalServer()
     {
-        _localServer?.Dispose();
-        _localServer = null;
+        if (_localServer is not null)
+        {
+            _localServer.ReloadRequested -= OnLocalServerReloadRequested;
+            _localServer.Dispose();
+            _localServer = null;
+        }
     }
 }

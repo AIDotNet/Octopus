@@ -206,11 +206,16 @@
             <div class="octo-settings-content-inner">
                 @if (!CurrentDevice.IsLocal && CurrentSectionIsDeviceScoped)
                 {
-                    <AwRemoteDeviceSettingsView DeviceName="@CurrentDevice.Name"
+                    <AwRemoteDeviceSettingsView @key="@($"{CurrentDevice.Key}-{RemoteSettingsRevision}")"
+                                                HostId="@CurrentRemoteHostId"
+                                                DeviceName="@CurrentDevice.Name"
                                                 SectionKey="@SelectedKey"
                                                 IsOnline="@CurrentDevice.IsOnline"
-                                                OnPushFromLocal="@(() => IsSyncModalOpen = true)"
-                                                OnSwitchToLocal="@(() => SelectDevice(AwSettingsDeviceOption.LocalKey))" />
+                                                IsCloud="@CurrentDevice.IsCloud"
+                                                RemoteClientRuntime="@EffectiveRemoteClientRuntime"
+                                                OnPushFromLocal="@(() => { SyncError = ""; IsSyncModalOpen = true; })"
+                                                OnSwitchToLocal="@(() => SelectDevice(AwSettingsDeviceOption.LocalKey))"
+                                                OnWoken="@(() => RemoteSettingsRevision++)" />
                 }
                 else
                 {
@@ -218,6 +223,7 @@
                     {
                         case "general":
                             <AwGeneralPageView Settings="@EffectiveSettings"
+                                               ProjectRoot="@ProjectRoot"
                                                OnLanguageChanged="@(_ => LangVersion++)"
                                                OnExternalImportRequested="HandleExternalImportRequested" />
                             break;
@@ -280,11 +286,16 @@
                             <AwVoiceInputPageView Settings="@EffectiveSettings" />
                             break;
                         case "remote":
-                            <AwRemoteAccessPageView Settings="@EffectiveSettings" />
+                            <AwRemoteAccessPageView Settings="@EffectiveSettings"
+                                                    RemoteHostBridge="@EffectiveRemoteHostBridge"
+                                                    OnSignInRequested="@OnSignInRequested" />
                             break;
                         case "account-devices":
                             <AwAccountDevicesPageView Settings="@EffectiveSettings"
-                                                      RemoteHostBridge="@EffectiveRemoteHostBridge" />
+                                                      RemoteHostBridge="@EffectiveRemoteHostBridge"
+                                                      RemoteClientRuntime="@EffectiveRemoteClientRuntime"
+                                                      OnSignInRequested="@OnSignInRequested"
+                                                      OnOpenQrPairingRequested="@HandleOpenQrPairingRequested" />
                             break;
                         case "remote-hosts":
                             <AwRemoteHostsPageView Settings="@EffectiveSettings"
@@ -367,11 +378,15 @@
                 <AwA.Arc.Checkbox Checked="@SyncProviders" CheckedChanged="@(v => SyncProviders = v)" Label="@AwSettingsText.Bi("模型提供商与密钥", "Model providers & keys")" />
                 <AwA.Arc.Checkbox Checked="@SyncMcp" CheckedChanged="@(v => SyncMcp = v)" Label="@AwSettingsText.Bi("MCP 服务清单", "MCP servers")" />
                 <AwA.Arc.Checkbox Checked="@SyncAgents" CheckedChanged="@(v => SyncAgents = v)" Label="@AwSettingsText.Bi("智能体默认策略", "Agent defaults")" />
+                @if (!string.IsNullOrWhiteSpace(SyncError))
+                {
+                    <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@SyncError" Dismissible="true" OnDismiss="@(() => SyncError = "")" />
+                }
                 <div class="octo-row-between">
-                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => IsSyncModalOpen = false)">
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" Disabled="@IsSyncPushing" OnClick="@(_ => IsSyncModalOpen = false)">
                         @AppLangResources.Get(AppLangResourceKind.Cancel)
                     </AwA.Arc.Button>
-                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => IsSyncModalOpen = false)">
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@IsSyncPushing" Disabled="@IsSyncPushing" OnClick="OnConfirmPushFromLocal">
                         @AwSettingsText.Bi("立即推送", "Push Now")
                     </AwA.Arc.Button>
                 </div>
@@ -431,6 +446,10 @@
 
     public Action<string>? OnSectionChanged { get; set; }
 
+    public Action? OnSignInRequested { get; set; }
+
+    public Action? OnOpenQrPairingRequested { get; set; }
+
     [State]
     private int _langVersion;
 
@@ -460,6 +479,15 @@
 
     [State]
     private bool _syncAgents;
+
+    [State]
+    private bool _isSyncPushing;
+
+    [State]
+    private string _syncError = "";
+
+    [State]
+    private int _remoteSettingsRevision;
 
     [State]
     private bool _isExternalImportOpen;
@@ -654,6 +682,11 @@
     private bool CurrentSectionIsDeviceScoped =>
         _allNavItems.FirstOrDefault(i => string.Equals(i.Key, SelectedKey, StringComparison.Ordinal))?.IsDeviceScoped ?? true;
 
+    private string? CurrentRemoteHostId =>
+        SelectedDeviceKey.StartsWith("remote:", StringComparison.Ordinal) && SelectedDeviceKey.Length > "remote:".Length
+            ? SelectedDeviceKey["remote:".Length..]
+            : null;
+
     private string CurrentSectionTitle =>
         _allNavItems.FirstOrDefault(i => string.Equals(i.Key, SelectedKey, StringComparison.Ordinal))?.Title ?? SelectedKey;
 
@@ -746,6 +779,165 @@
     {
         ProvidersRevision++;
         CloseProviderImportDialog();
+    }
+
+    private void HandleOpenQrPairingRequested()
+    {
+        if (OnOpenQrPairingRequested is not null)
+        {
+            OnOpenQrPairingRequested.Invoke();
+            return;
+        }
+
+        SelectSection("remote");
+    }
+
+    private void OnConfirmPushFromLocal(global::AwAUI.UI.PointerEvent e) => _ = ExecuteSyncFromLocalAsync();
+
+    private async Task ExecuteSyncFromLocalAsync()
+    {
+        if (IsSyncPushing)
+        {
+            return;
+        }
+
+        var hostId = CurrentRemoteHostId;
+        var client = !string.IsNullOrWhiteSpace(hostId) ? EffectiveRemoteClientRuntime?.ClientOf(hostId) : null;
+        if (client is null)
+        {
+            SyncError = AwSettingsText.Bi("目标远端主机当前未连接，无法推送配置。", "Target remote host is not connected.");
+            return;
+        }
+
+        IsSyncPushing = true;
+        SyncError = "";
+        try
+        {
+            var update = new UpdateHostSettingsMessage();
+            var hasChanges = false;
+
+            if (SyncProviders)
+            {
+                IReadOnlyList<ModelProviderRecord> providers = EffectiveProviderService is { } provSvc
+                    ? provSvc.ListProviders()
+                    : EffectiveProviderStore is { } provStore
+                        ? provStore.Current.Providers
+                        : [];
+
+                var upsertList = new List<HostProviderUpsertMessage>();
+                foreach (var p in providers)
+                {
+                    if (CoWorkProviderIds.IsCoWorkProvider(p.Id))
+                    {
+                        continue;
+                    }
+
+                    string? secret = null;
+                    try
+                    {
+                        if (EffectiveProviderService is { } svc)
+                        {
+                            secret = await svc.ReadSecretAsync(p.Id).ConfigureAwait(false);
+                        }
+                        else if (EffectiveSecretStore is { } secrets)
+                        {
+                            secret = await secrets.GetAsync(global::Octopus.Agents.Providers.ModelProviderService.SecretServiceName, p.Id).ConfigureAwait(false);
+                        }
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+                    {
+                    }
+
+                    upsertList.Add(new HostProviderUpsertMessage
+                    {
+                        Id = p.Id,
+                        Name = p.Name,
+                        Protocol = ProviderProtocolNames.ToConfigName(p.Protocol),
+                        BaseUrl = p.BaseUrl,
+                        Enabled = p.Enabled,
+                        AllowRemoteTunnel = p.AllowRemoteTunnel,
+                        ApiKey = secret,
+                        ModelVendor = p.ModelVendor ?? "",
+                        AuthEnvPreference = p.AuthEnvPreference ?? "",
+                        IsolateConfigDir = p.IsolateConfigDir,
+                        EnableAutoModeServer = p.EnableAutoModeServer,
+                        ReplaceModels = true,
+                        ModelIds = [.. p.Models.Where(static m => m.Enabled).Select(static m => m.Id)],
+                        Models =
+                        [
+                            .. p.Models.Select(static m => new HostProviderModelMessage
+                            {
+                                Id = m.Id,
+                                DisplayName = m.DisplayName,
+                                Enabled = m.Enabled,
+                                Tier = m.Tier == ModelSlotTier.None ? null : m.Tier.ToString(),
+                            }),
+                        ],
+                    });
+                }
+
+                if (upsertList.Count > 0)
+                {
+                    update.UpsertProviders = upsertList;
+                    hasChanges = true;
+                }
+            }
+
+            if (SyncMcp && EffectiveSettings is { Current.Agents.McpServers: { Count: > 0 } mcps })
+            {
+                update.UpsertMcpServers =
+                [
+                    .. mcps.Select(static m => new HostMcpServerMessage
+                    {
+                        Id = m.Id,
+                        Name = m.Name,
+                        Description = m.Description,
+                        Transport = m.Transport,
+                        Command = m.Command,
+                        Args = [.. m.Args],
+                        Url = m.Url,
+                        Enabled = m.Enabled,
+                        AssignMode = m.AssignMode,
+                        AssignedAgentIds = [.. m.AssignedAgentIds],
+                    }),
+                ];
+                hasChanges = true;
+            }
+
+            if (SyncAgents && EffectiveSettings is { Current.Agents: { } ag })
+            {
+                update.DefaultSurface = ag.DefaultSurface == AgentSurface.Gui ? "gui" : "terminal";
+                update.DefaultPermission = ag.DefaultPermission;
+                update.DefaultModel = ag.DefaultModel;
+                update.ClearDefaultModel = string.IsNullOrWhiteSpace(ag.DefaultModel);
+                update.AcpEnableFormElicitation = ag.AcpEnableFormElicitation;
+                update.AcpEnableUrlElicitation = ag.AcpEnableUrlElicitation;
+                update.CollabEnabled = ag.Collab.Enabled;
+                update.CollabEnableTerminalBridge = ag.Collab.EnableTerminalBridge;
+                hasChanges = true;
+            }
+
+            if (!hasChanges)
+            {
+                AwSettingsUiThread.Post(() => SyncError = AwSettingsText.Bi("当前本机没有选中的可推送配置项。", "No local settings selected or available to push."));
+                return;
+            }
+
+            await client.UpdateHostSettingsAsync(update).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                IsSyncModalOpen = false;
+                RemoteSettingsRevision++;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+            AwSettingsUiThread.Post(() => SyncError = ex.Message);
+        }
+        finally
+        {
+            AwSettingsUiThread.Post(() => IsSyncPushing = false);
+        }
     }
 
     private void OnShellKeyDown(global::AwAUI.UI.KeyEvent e)

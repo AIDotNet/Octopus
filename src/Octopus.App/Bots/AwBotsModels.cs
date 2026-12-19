@@ -5,6 +5,7 @@ using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Plugins.Live;
 using Octopus.Core.Bots;
+using Octopus.Core.Bots.Channels;
 using Octopus.Core.Plugins;
 using Octopus.Plugins.Catalog;
 using Octopus.Plugins.Runtime;
@@ -64,6 +65,60 @@ public static class AwBotIcons
 
     public static SvgDocument Store { get; } = SvgDocument.Parse(
         """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m2 7 4.41-4.41A2 2 0 0 1 7.83 2h8.34a2 2 0 0 1 1.42.59L22 7"/><path d="M4 12v8a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2v-8"/><path d="M15 22v-4a2 2 0 0 0-2-2h-2a2 2 0 0 0-2 2v4"/><path d="M2 7h20"/><path d="M22 7v3a2 2 0 0 1-2 2a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 16 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 12 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 8 12a2.7 2.7 0 0 1-1.59-.63.7.7 0 0 0-.82 0A2.7 2.7 0 0 1 4 12a2 2 0 0 1-2-2V7"/></svg>""");
+
+    public static SvgDocument Cat { get; } = SvgDocument.Parse(
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 5c.67 0 1.35.09 2 .26 1.78-2 5.03-2.84 6.42-2.26 1.4.58-.42 7-.42 7 .57 1.07 1 2.24 1 3.44C21 17.9 16.97 21 12 21s-9-3-9-7.56c0-1.25.5-2.4 1-3.44 0 0-1.89-6.42-.5-7 1.39-.58 4.72.23 6.5 2.23A9.04 9.04 0 0 1 12 5Z"/><path d="M8 14v.5"/><path d="M16 14v.5"/><path d="M11.25 16.25h1.5L12 17l-.75-.75Z"/></svg>""");
+
+    public static SvgDocument Dog { get; } = SvgDocument.Parse(
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M11.25 16.25h1.5L12 17l-.75-.75Z"/><path d="M16 14v.5"/><path d="M4.42 11.247A13.152 13.152 0 0 0 4 14.556C4 18.728 7.582 21 12 21s8-2.272 8-6.444a11.702 11.702 0 0 0-.493-3.309"/><path d="M8 14v.5"/><path d="M8.5 8.5c-.384 1.05-1.083 2.028-2.344 2.5-1.931.722-3.576-.297-3.656-1-.113-.994 1.177-6.53 4-7 1.923-.321 3.651.845 3.651 2.235A7.497 7.497 0 0 1 14 5.277c0-1.39 1.844-2.598 3.767-2.277 2.823.47 4.113 6.006 4 7-.08.703-1.725 1.722-3.656 1-1.261-.472-1.855-1.45-2.239-2.5"/></svg>""");
+
+    public static SvgDocument Bird { get; } = SvgDocument.Parse(
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M16 7h.01"/><path d="M3.4 18H12a8 8 0 0 0 8-8V7a4 4 0 0 0-7.28-2.3L2 20"/><path d="m20 7 2 .5-2 .5"/><path d="M10 18v3"/><path d="M14 17.75V21"/><path d="M7 18a6 6 0 0 0 3.84-10.61"/></svg>""");
+
+    public static SvgDocument Compass { get; } = SvgDocument.Parse(
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="10"/><polygon points="16.24 7.76 14.12 14.12 7.76 16.24 9.88 9.88 16.24 7.76"/></svg>""");
+
+    public static SvgDocument Flame { get; } = SvgDocument.Parse(
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M8.5 14.5A2.5 2.5 0 0 0 11 12c0-1.38-.5-2-1-3-1.072-2.143-.224-4.054 2-6 .5 2.5 2 4.9 4 6.5 2 1.6 3 3.5 3 5.5a7 7 0 1 1-14 0c0-1.153.433-2.294 1-3a2.5 2.5 0 0 0 2.5 2.5z"/></svg>""");
+
+    public static SvgDocument Upload { get; } = SvgDocument.Parse(
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"/><polyline points="17 8 12 3 7 8"/><line x1="12" x2="12" y1="3" y2="15"/></svg>""");
+
+    public static SvgDocument StopSquare { get; } = SvgDocument.Parse(
+        """<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect width="14" height="14" x="5" y="5" rx="2"/></svg>""");
+
+    public static SvgDocument? ResolveAvatarIcon(string? iconName)
+    {
+        var key = (iconName ?? string.Empty).Trim();
+        if (key.Length == 0)
+        {
+            return null;
+        }
+
+        if (key.StartsWith("lucide:", StringComparison.OrdinalIgnoreCase))
+        {
+            key = key["lucide:".Length..];
+        }
+
+        return key.ToLowerInvariant() switch
+        {
+            "bot" => Bot,
+            "sparkles" => ArcIcons.Sparkles,
+            "cat" => Cat,
+            "dog" => Dog,
+            "bird" => Bird,
+            "bug" => ArcIcons.Bug,
+            "cpu" => ArcIcons.Cpu,
+            "terminal" => ArcIcons.Terminal,
+            "shield" => ArcIcons.Shield,
+            "compass" => Compass,
+            "flame" => Flame,
+            "gitpullrequest" or "git-pull-request" => GitPullRequest,
+            "activity" => ArcIcons.Activity,
+            "calendarclock" or "calendar-clock" => CalendarClock,
+            _ => null,
+        };
+    }
 
     public static SvgDocument ResolveChannelIcon(string? iconName)
     {
@@ -156,6 +211,51 @@ public sealed record AwBotWorkspaceFileEntry(
     string FullPath,
     string Kind,
     bool Exists);
+
+/// <summary>Selected Bot avatar appearance (color, Lucide icon, and optional custom image).</summary>
+public sealed record AwBotAvatarChoice(string Color, string? Icon, string? Image);
+
+/// <summary>Portable Bot export/import bundle backed by <see cref="BotShareCodec"/>.</summary>
+public sealed record BotShareBundle(
+    BotSharePayload Payload,
+    string ShareUri,
+    string Json,
+    IReadOnlyList<string> SecurityFindings,
+    int SoulLineCount,
+    int SkillCount,
+    int ScheduleCount,
+    int ConnectorCount,
+    bool HasMemory);
+
+/// <summary>Result of verifying channel credentials against a live channel plugin.</summary>
+public sealed record AwChannelVerifyResult(
+    bool Ok,
+    string? AccountId = null,
+    string? DisplayName = null,
+    string? Error = null);
+
+/// <summary>Result of starting a QR login flow against a channel plugin.</summary>
+public sealed record AwChannelQrSession(
+    string SessionId,
+    string QrUrl,
+    int ExpiresInSec,
+    string? Error = null);
+
+/// <summary>Result of polling a live QR login session.</summary>
+public sealed record AwChannelQrPollResult(
+    string State,
+    string? AccountId = null,
+    string? DisplayName = null,
+    string? Message = null,
+    IReadOnlyDictionary<string, string>? Credentials = null,
+    ChannelIdentity? Owner = null);
+
+/// <summary>Result returned after persisting a new Bot messaging channel and issuing its pairing code.</summary>
+public sealed record AwCreatedChannelResult(
+    AwBotChannelEntry Entry,
+    string PairingCode,
+    string? PairingDeepLink,
+    bool IsPaired);
 
 /// <summary>
 /// Compatibility shim retained for legacy test callers; returns empty collections so no fake demo Bots,
@@ -409,12 +509,27 @@ public static class AwBotUiHelpers
 
     public static string FormatDeliveryMode(string? mode) => (mode ?? string.Empty).Trim().ToLowerInvariant() switch
     {
+        "auto" => IsZh ? "自动" : "Auto",
         "stream_edit" or "edit" => IsZh ? "流式编辑" : "Stream Edit",
         "native" => IsZh ? "原生流式" : "Native Stream",
         "draft" => IsZh ? "草稿流式" : "Draft Stream",
-        "block" => IsZh ? "分段回复" : "Block Reply",
+        "block" or "blocks" => IsZh ? "分段回复" : "Block Reply",
         "final_only" or "none" or "final" => IsZh ? "完成后发送" : "Final Only",
         _ => string.IsNullOrWhiteSpace(mode) ? (IsZh ? "流式编辑" : "Stream Edit") : mode.Trim(),
+    };
+
+    public static string FormatWorkItemPriority(BotWorkItemPriority priority) => priority switch
+    {
+        BotWorkItemPriority.High => IsZh ? "高" : "High",
+        BotWorkItemPriority.Low => IsZh ? "低" : "Low",
+        _ => IsZh ? "普通" : "Normal",
+    };
+
+    public static string FormatWhoCanAsk(string? scope) => (scope ?? string.Empty).Trim().ToLowerInvariant() switch
+    {
+        "anyone" => L(AppLangResourceKind.BotSettingsWhoAnyone),
+        "members" => L(AppLangResourceKind.BotSettingsWhoMembers),
+        _ => L(AppLangResourceKind.BotSettingsWhoOnlyYou),
     };
 
     public static string FormatGroupPolicy(string? policy) => (policy ?? string.Empty).Trim().ToLowerInvariant() switch
@@ -830,7 +945,9 @@ public static class AwBotUiHelpers
                     continue;
                 }
 
-                if (depth == 0 && string.Equals(name, "bot.json", StringComparison.OrdinalIgnoreCase))
+                if (depth == 0
+                    && (string.Equals(name, "bot.json", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(name, ".octopus-authorized-roots.json", StringComparison.OrdinalIgnoreCase)))
                 {
                     continue;
                 }

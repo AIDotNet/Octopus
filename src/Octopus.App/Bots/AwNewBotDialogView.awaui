@@ -39,7 +39,10 @@
 
     <AwBotAvatarPickerView Initial="@AwBotUiHelpers.GetInitial(BotName)"
                            InitialColor="@AvatarColor"
-                           OnColorChanged="@(c => AvatarColor = c)" />
+                           InitialIcon="@AvatarIcon"
+                           InitialImage="@AvatarImage"
+                           OnColorChanged="@(c => AvatarColor = c)"
+                           OnAvatarChanged="@(choice => { AvatarColor = choice.Color; AvatarIcon = choice.Icon ?? ""; AvatarImage = choice.Image ?? ""; })" />
 
     <div class="octo-col" style="gap: 4px;">
         <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotDialogSoulLabel)</text>
@@ -87,6 +90,12 @@
 
     [State]
     private string _avatarColor = AwBotUiHelpers.DefaultAvatarColor;
+
+    [State]
+    private string _avatarIcon = "";
+
+    [State]
+    private string _avatarImage = "";
 
     [State]
     private string _soul = "";
@@ -159,6 +168,8 @@
             HostDeviceKey = HostDeviceKey,
             WorkingDirectory = string.IsNullOrWhiteSpace(WorkingDir) ? null : WorkingDir.Trim(),
             Color = AvatarColor,
+            Icon = string.IsNullOrWhiteSpace(AvatarIcon) ? null : AvatarIcon,
+            Image = string.IsNullOrWhiteSpace(AvatarImage) ? null : AvatarImage,
             Soul = Soul,
             TemplateId = TemplateId,
             HomeChatId = homeChat.Id,

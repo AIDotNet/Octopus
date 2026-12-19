@@ -1,3 +1,7 @@
+@using global::AwAUI.Platform
+@using global::Octopus.App.Bots.Live
+@using global::Octopus.App.Composition
+@using global::Octopus.App.Platform
 @using global::Octopus.Core.Bots
 
 <div class="octo-bot-dialog-card" data-slot="bot-group-dialog" data-lang="@LangVersion" data-rev="@Revision">
@@ -19,10 +23,23 @@
                            Size="ControlSize.Small" />
         </AwSettingsRow>
         <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogWorkingDirectoryLabel)">
-            <AwA.Arc.Input Value="@SharedDir"
-                           ValueChanged="@(v => SharedDir = v)"
-                           Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogWorkingDirectoryPlaceholder)"
-                           Size="ControlSize.Small" />
+            <div class="octo-row-inline" style="gap: 6px; width: 100%;">
+                <div style="flex: 1; min-width: 0;">
+                    <AwA.Arc.Input Value="@SharedDir"
+                                   ValueChanged="@(v => SharedDir = v)"
+                                   Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogWorkingDirectoryPlaceholder)"
+                                   Size="ControlSize.Small" />
+                </div>
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => HandleBrowseFolder())">
+                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                </AwA.Arc.Button>
+            </div>
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogReplyModeLabel)">
+            <AwA.Arc.Select Value="@ReplyModeKey" ValueChanged="@(v => ReplyModeKey = v)" Options="@ReplyModeOptions" Size="ControlSize.Small" />
+        </AwSettingsRow>
+        <AwSettingsRow Header="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogMaxHopsLabel)">
+            <AwA.Arc.Select Value="@MaxHopsKey" ValueChanged="@(v => MaxHopsKey = v)" Options="@MaxHopsOptions" Size="ControlSize.Small" />
         </AwSettingsRow>
     </AwSettingsGroup>
 
@@ -56,6 +73,13 @@
         }
     </div>
 
+    @if (!string.IsNullOrWhiteSpace(ErrorText))
+    {
+        <div class="octo-channel-danger-banner">
+            <text>@ErrorText</text>
+        </div>
+    }
+
     <div class="octo-row-between">
         <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
             @AwBotUiHelpers.L(AppLangResourceKind.Cancel)
@@ -67,6 +91,8 @@
 </div>
 
 @code {
+    public AwBotRuntimeBridge? Bridge { get; set; }
+    public IBotGroupService? GroupService { get; set; }
     public IReadOnlyList<BotDefinition> AvailableBots { get; set; } = [];
     public Action<AwBotGroupEntry>? OnCreated { get; set; }
     public Action? OnClose { get; set; }
@@ -78,12 +104,41 @@
     private string _sharedDir = "";
 
     [State]
+    private string _replyModeKey = "mentions";
+
+    [State]
+    private string _maxHopsKey = "6";
+
+    [State]
+    private string _errorText = "";
+
+    [State]
     private int _langVersion;
 
     [State]
     private int _revision;
 
     private readonly HashSet<string> _selectedIds = new(StringComparer.Ordinal);
+
+    private AwBotRuntimeBridge? EffectiveBridge =>
+        Bridge ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwBotRuntimeBridge>() : null);
+
+    private IBotGroupService? EffectiveGroupService =>
+        GroupService ?? EffectiveBridge?.GroupService ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<IBotGroupService>() : null);
+
+    private IReadOnlyList<SelectOption> ReplyModeOptions =>
+    [
+        new("mentions", AwBotUiHelpers.L(AppLangResourceKind.BotGroupReplyModeMentions)),
+        new("all", AwBotUiHelpers.L(AppLangResourceKind.BotGroupReplyModeAll)),
+    ];
+
+    private static IReadOnlyList<SelectOption> MaxHopsOptions =>
+    [
+        new("2", "2"),
+        new("4", "4"),
+        new("6", "6"),
+        new("10", "10"),
+    ];
 
     protected override void OnMount()
     {
@@ -111,7 +166,50 @@
             _selectedIds.Remove(id);
         }
 
+        ErrorText = "";
         Revision++;
+    }
+
+    private void HandleBrowseFolder()
+    {
+        var platform = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>() : null;
+        if (platform is not { StoragePicker.IsSupported: true })
+        {
+            return;
+        }
+
+        _ = BrowseFolderAsync(platform);
+    }
+
+    private async Task BrowseFolderAsync(AwPlatformServices platform)
+    {
+        try
+        {
+            var folder = await platform.StoragePicker.OpenFolderAsync(new FilePickerOptions
+            {
+                Title = AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogWorkingDirectoryLabel),
+            }).ConfigureAwait(false);
+            if (!string.IsNullOrWhiteSpace(folder?.Path))
+            {
+                var dispatcher = platform.Dispatcher;
+                if (!dispatcher.CheckAccess())
+                {
+                    dispatcher.Post(() =>
+                    {
+                        SharedDir = folder.Path;
+                        Revision++;
+                    });
+                }
+                else
+                {
+                    SharedDir = folder.Path;
+                    Revision++;
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+        {
+        }
     }
 
     private void OnCreateGroup(global::AwAUI.UI.PointerEvent _)
@@ -119,12 +217,65 @@
         var name = string.IsNullOrWhiteSpace(GroupName)
             ? AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogDefaultName)
             : GroupName.Trim();
+        var memberIds = _selectedIds.ToList();
+        if (memberIds.Count == 0 && AvailableBots.Count > 0)
+        {
+            ErrorText = AwBotUiHelpers.L(AppLangResourceKind.BotGroupDialogMembersRequired);
+            return;
+        }
+
+        var sharedDir = string.IsNullOrWhiteSpace(SharedDir) ? null : SharedDir.Trim();
+        var replyMode = new BotGroupReplyMode
+        {
+            Kind = string.Equals(ReplyModeKey, "all", StringComparison.OrdinalIgnoreCase)
+                ? BotGroupReplyModeKind.All
+                : BotGroupReplyModeKind.Mentions,
+        };
+        var maxHops = int.TryParse(MaxHopsKey, out var parsed) && parsed > 0 ? parsed : BotGroupDefinition.DefaultMaxHops;
+
+        try
+        {
+            var req = new CreateBotGroupRequest(
+                Name: name,
+                BotIds: memberIds,
+                ReplyMode: replyMode,
+                MaxHops: maxHops,
+                WorkingDirectory: sharedDir);
+
+            BotGroupDefinition? persisted = null;
+            if (EffectiveBridge is { } bridge)
+            {
+                persisted = bridge.CreateGroup(req);
+            }
+            else if (EffectiveGroupService is { } svc)
+            {
+                persisted = svc.CreateGroup(req);
+            }
+
+            if (persisted is not null)
+            {
+                OnCreated?.Invoke(new AwBotGroupEntry(
+                    persisted.Id,
+                    persisted.Name,
+                    string.IsNullOrWhiteSpace(persisted.HostDeviceKey) ? "local" : persisted.HostDeviceKey,
+                    [.. persisted.Members.Select(static m => m.BotId).Distinct(StringComparer.Ordinal)],
+                    persisted.WorkingDirectory ?? string.Empty,
+                    PendingApprovals: 0));
+                return;
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            ErrorText = ex.Message;
+            return;
+        }
+
         OnCreated?.Invoke(new AwBotGroupEntry(
             $"grp-{Guid.NewGuid():N}",
             name,
             "local",
-            [.. _selectedIds],
-            SharedDir.Trim(),
+            memberIds,
+            sharedDir ?? string.Empty,
             PendingApprovals: 0));
     }
 }

@@ -408,16 +408,61 @@
         new(UiDensityValues.Comfortable, AppLangResources.Get(AppLangResourceKind.DensityComfortable)),
     ];
 
-    private IReadOnlyList<SelectOption> FontOptions =>
+    private static readonly string[] CuratedUiFonts =
     [
-        new("", AppLangResources.Get(AppLangResourceKind.SettingsUiFontThemeDefault)),
-        new("Geist", "Geist"),
-        new("Inter", "Inter"),
-        new("SF Pro Text", "SF Pro Text"),
-        new("Segoe UI", "Segoe UI"),
-        new("PingFang SC", "PingFang SC"),
-        new("Noto Sans SC", "Noto Sans SC"),
+        "Geist",
+        "Inter",
+        "SF Pro Text",
+        "Segoe UI",
+        "PingFang SC",
+        "Noto Sans SC",
     ];
+
+    private IReadOnlyList<SelectOption>? _cachedFontOptions;
+    private string _cachedFontDefaultLabel = "";
+
+    private IReadOnlyList<SelectOption> FontOptions
+    {
+        get
+        {
+            var defaultLabel = AppLangResources.Get(AppLangResourceKind.SettingsUiFontThemeDefault);
+            if (_cachedFontOptions is not null && string.Equals(_cachedFontDefaultLabel, defaultLabel, StringComparison.Ordinal))
+            {
+                return _cachedFontOptions;
+            }
+
+            var options = new List<SelectOption>
+            {
+                new("", defaultLabel),
+            };
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var font in CuratedUiFonts)
+            {
+                if (seen.Add(font))
+                {
+                    options.Add(new SelectOption(font, font));
+                }
+            }
+
+            foreach (var font in AwSystemFontCatalog.Shared.GetInstalledFontFamilies())
+            {
+                if (seen.Add(font))
+                {
+                    options.Add(new SelectOption(font, font));
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(SelectedFontFamily) && seen.Add(SelectedFontFamily.Trim()))
+            {
+                var custom = SelectedFontFamily.Trim();
+                options.Add(new SelectOption(custom, custom));
+            }
+
+            _cachedFontDefaultLabel = defaultLabel;
+            _cachedFontOptions = options;
+            return options;
+        }
+    }
 
     private IReadOnlyList<SelectOption> StreamRevealEffectOptions =>
     [

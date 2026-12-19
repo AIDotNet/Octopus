@@ -1,5 +1,9 @@
 @using global::System.Globalization
+@using global::System.Text
+@using global::AwAUI.Platform
 @using global::Octopus.App.Bots.Live
+@using global::Octopus.App.Composition
+@using global::Octopus.App.Platform
 @using global::Octopus.Core.Bots
 
 @{
@@ -224,9 +228,13 @@
 
     public AwBotRuntimeBridge? Bridge { get; set; }
 
+    public AwPlatformServices? PlatformServices { get; set; }
+
     public IReadOnlyList<BotDefinition>? Bots { get; set; }
 
     public Action? OnCreateScheduleRequested { get; set; }
+
+    public string? LastExportedIcs { get; private set; }
 
     [State]
     private int _langVersion;
@@ -258,8 +266,11 @@
     private BotCalendarTaskBar? _selectedTask;
     private AwBotRuntimeBridge? _subscribedBridge;
 
+    private AwBotRuntimeBridge? EffectiveBridge =>
+        Bridge ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwBotRuntimeBridge>() : null);
+
     private IReadOnlyList<BotDefinition> EffectiveBots =>
-        Bridge is not null ? Bridge.Bots : Bots ?? [];
+        EffectiveBridge is not null ? EffectiveBridge.Bots : Bots ?? [];
 
     private IReadOnlyList<SegmentedOption> ViewOptions =>
     [
@@ -277,9 +288,9 @@
         AwBotsStyles.EnsureRegistered();
         AwSettingsStyles.EnsureRegistered();
         AppLangResources.LanguageChanged += OnLanguageChanged;
-        if (Bridge is not null)
+        if (EffectiveBridge is { } bridge)
         {
-            _subscribedBridge = Bridge;
+            _subscribedBridge = bridge;
             _subscribedBridge.Changed += OnBridgeChanged;
         }
     }
@@ -344,9 +355,9 @@
 
     private void ToggleRoutine(string botId, BotSchedule schedule, bool enabled)
     {
-        if (Bridge is not null)
+        if (EffectiveBridge is { } bridge)
         {
-            Bridge.SetScheduleEnabled(botId, schedule.Id, enabled);
+            bridge.SetScheduleEnabled(botId, schedule.Id, enabled);
         }
         else
         {
@@ -356,8 +367,63 @@
         Revision++;
     }
 
-    private void OnExportIcs(global::AwAUI.UI.PointerEvent _)
+    private void OnExportIcs(global::AwAUI.UI.PointerEvent e)
     {
+        var scope = string.IsNullOrWhiteSpace(ScopeBotId) ? null : ScopeBotId;
+        var ics = EffectiveBridge is { } bridge
+            ? bridge.ExportCalendarIcs(scope, TimeZoneInfo.Local)
+            : BotCalendarIcsExporter.Export(EffectiveBots, scope, TimeZoneInfo.Local, DateTimeOffset.UtcNow);
+        LastExportedIcs = ics;
+
+        var platform = PlatformServices ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>() : null);
+        if (platform is { StoragePicker.IsSupported: true })
+        {
+            _ = SaveIcsFileAsync(platform, ics);
+            return;
+        }
+
         ExportNotice = AwBotUiHelpers.Format(AppLangResourceKind.BotCalendarExportIcsDone, "octopus-bots.ics");
+    }
+
+    private async Task SaveIcsFileAsync(AwPlatformServices platform, string ics)
+    {
+        try
+        {
+            var file = await platform.StoragePicker.SaveFileAsync(new FilePickerOptions
+            {
+                Title = AwBotUiHelpers.L(AppLangResourceKind.BotCalendarExportIcs),
+                FileTypes = { new FilePickerFileType("iCalendar") { Patterns = { "*.ics" } } },
+            }).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(file?.Path))
+            {
+                return;
+            }
+
+            await File.WriteAllTextAsync(
+                file.Path,
+                ics,
+                new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)).ConfigureAwait(false);
+            var notice = AwBotUiHelpers.Format(AppLangResourceKind.BotCalendarExportIcsDone, Path.GetFileName(file.Path));
+            if (!platform.Dispatcher.CheckAccess())
+            {
+                platform.Dispatcher.Post(() => ExportNotice = notice);
+            }
+            else
+            {
+                ExportNotice = notice;
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
+        {
+            var err = ex.Message;
+            if (!platform.Dispatcher.CheckAccess())
+            {
+                platform.Dispatcher.Post(() => ExportNotice = err);
+            }
+            else
+            {
+                ExportNotice = err;
+            }
+        }
     }
 }

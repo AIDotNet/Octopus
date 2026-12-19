@@ -123,6 +123,8 @@ public sealed class AwLocalHtmlPreviewServer : IDisposable
 
     public event EventHandler? FilesChanged;
 
+    public event EventHandler? ReloadRequested;
+
     public static string GetMimeType(string filePath)
     {
         var ext = Path.GetExtension(filePath);
@@ -155,6 +157,7 @@ public sealed class AwLocalHtmlPreviewServer : IDisposable
         }
 
         FilesChanged?.Invoke(this, EventArgs.Empty);
+        ReloadRequested?.Invoke(this, EventArgs.Empty);
     }
 
     private async Task AcceptLoopAsync(CancellationToken ct)

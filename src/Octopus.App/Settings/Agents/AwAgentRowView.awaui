@@ -1,3 +1,5 @@
+@using global::Octopus.Agents
+@using global::Octopus.Agents.Accounts
 @using global::Octopus.Core.Agents
 @using global::Octopus.Storage
 
@@ -29,6 +31,10 @@
                     @if (AccountCount > 1)
                     {
                         <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwSettingsText.Bi($"{AccountCount} 账户", $"{AccountCount} accounts")</AwA.Arc.Badge>
+                    }
+                    @if (IsCustomDefinition)
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Outline">@AwSettingsText.Bi("自定义", "Custom")</AwA.Arc.Badge>
                     }
                 </div>
                 <text class="octo-settings-mono" style="white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@CommandSummary</text>
@@ -222,6 +228,33 @@
                     </div>
                 </div>
             </div>
+
+            @if (_rowAccounts.Count > 0)
+            {
+                <div class="octo-agent-field-row top">
+                    <div class="octo-agent-field-label" style="padding-top: 4px;">
+                        <text>@AppLangResources.Get(AppLangResourceKind.AccountSectionLabel)</text>
+                    </div>
+                    <div class="octo-agent-field-control">
+                        <div class="octo-wrap-row">
+                            @foreach (var acct in _rowAccounts)
+                            {
+                                var capturedAcct = acct;
+                                var isCurrent = string.Equals(ActiveRowAccountId, capturedAcct.Id, StringComparison.Ordinal);
+                                <AwA.Arc.Button @key="@capturedAcct.Id"
+                                                Variant="@(isCurrent ? ButtonVariant.Primary : ButtonVariant.Secondary)"
+                                                Size="ControlSize.Small"
+                                                OnClick="@(_ => SelectRowAccount(capturedAcct.Id))">
+                                    @(string.IsNullOrWhiteSpace(capturedAcct.Label) ? capturedAcct.Id : capturedAcct.Label)
+                                </AwA.Arc.Button>
+                            }
+                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnConfigure?.Invoke())">
+                                @AwSettingsText.Bi("管理账户…", "Manage Accounts…")
+                            </AwA.Arc.Button>
+                        </div>
+                    </div>
+                </div>
+            }
         </div>
     }
 </div>
@@ -238,9 +271,12 @@
     public string? AcpSummary { get; set; }
     public bool IsEnabled { get; set; } = true;
     public bool IsDefault { get; set; }
+    public bool IsCustomDefinition { get; set; }
     public int AccountCount { get; set; } = 1;
     public ISettingsStore? Settings { get; set; }
     public IProviderStore? ProviderStore { get; set; }
+    public IAgentCatalog? Catalog { get; set; }
+    public IAgentAccountService? AccountService { get; set; }
     public Action<bool>? OnEnabledChanged { get; set; }
     public Action? OnToggleDefault { get; set; }
     public Action? OnConfigure { get; set; }
@@ -280,7 +316,15 @@
     [State]
     private int _envRevision;
 
+    [State]
+    private string _activeRowAccountId = AgentAccountRecord.DefaultId;
+
     private readonly List<KeyValuePair<string, string>> _envEntries = [];
+    private readonly List<AgentAccountRecord> _rowAccounts = [];
+
+    private IAgentCatalog? EffectiveCatalog => AwSettingsServices.Resolve(Catalog);
+
+    private IAgentAccountService? EffectiveAccountService => AwSettingsServices.Resolve(AccountService);
 
     private IReadOnlyList<SegmentedOption> SurfaceOptions =>
     [
@@ -364,7 +408,52 @@
             _envEntries.Add(kv);
         }
 
+        LoadRowAccounts(profile);
         EnvRevision++;
+    }
+
+    private void LoadRowAccounts(AgentProfile profile)
+    {
+        _rowAccounts.Clear();
+        var def = EffectiveCatalog?.Find(AgentId);
+        if (def is not null && EffectiveAccountService is { } svc && def.Accounts is not null)
+        {
+            _rowAccounts.AddRange(svc.GetAccounts(def));
+            var isGlobal = string.Equals(def.Accounts.Mode, AccountModes.GlobalKeyring, StringComparison.OrdinalIgnoreCase);
+            ActiveRowAccountId = isGlobal
+                ? (svc.GetActiveGlobalAccountId(AgentId) ?? "")
+                : (string.IsNullOrWhiteSpace(profile.DefaultAccountId) ? AgentAccountRecord.DefaultId : profile.DefaultAccountId!);
+        }
+    }
+
+    private void SelectRowAccount(string accountId)
+    {
+        var def = EffectiveCatalog?.Find(AgentId);
+        if (def?.Accounts is { Mode: AccountModes.GlobalKeyring } && EffectiveAccountService is { } svc)
+        {
+            _ = SwitchGlobalRowAccountAsync(svc, def, accountId);
+            return;
+        }
+
+        ActiveRowAccountId = accountId;
+        MutateProfile(p => p.DefaultAccountId = string.Equals(accountId, AgentAccountRecord.DefaultId, StringComparison.Ordinal) ? null : accountId);
+    }
+
+    private async Task SwitchGlobalRowAccountAsync(IAgentAccountService svc, AgentDefinition def, string accountId)
+    {
+        try
+        {
+            await svc.SwitchGlobalKeyringAsync(def, accountId).ConfigureAwait(false);
+            AwSettingsUiThread.Post(() =>
+            {
+                ActiveRowAccountId = accountId;
+                EnvRevision++;
+                OnProfileChanged?.Invoke();
+            });
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+        }
     }
 
     private void ToggleExpanded()

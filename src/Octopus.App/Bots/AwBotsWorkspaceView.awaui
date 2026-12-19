@@ -32,7 +32,9 @@
                     OnNewBotRequested="@(() => ActiveModal = "new-bot")"
                     OnNewGroupRequested="@(() => ActiveModal = "new-group")"
                     OnNewCategoryRequested="@(() => ActiveModal = "category")"
-                    OnImportBotRequested="@(() => ActiveModal = "import-bot")" />
+                    OnImportBotRequested="@(() => ActiveModal = "import-bot")"
+                    OnShareBotRequested="@(_ => ActiveModal = "share-bot")"
+                    OnDeleteBot="DeleteBot" />
 
     <div class="octo-bots-center">
         @if (ActiveMode == "calendar")
@@ -58,14 +60,21 @@
         else if (ActiveMode == "channel" && _selectedChannel is { } channel)
         {
             <div style="padding: 18px 20px; flex: 1; min-height: 0; overflow-y: auto;">
-                <AwChannelDetailView Channel="@channel" OnBack="@(() => ActiveMode = "bot")" />
+                <AwChannelDetailView Bridge="@Bridge"
+                                     BotId="@selectedBot?.Id"
+                                     Channel="@channel"
+                                     OnBack="@(() => ActiveMode = "bot")" />
             </div>
         }
         else if (ActiveMode == "group")
         {
             @if (selectedGroup is { } grp)
             {
-                <AwBotGroupRoomView Group="@grp" Members="@ResolveGroupMembers(bots, grp)" />
+                <AwBotGroupRoomView Bridge="@Bridge"
+                                    Group="@grp"
+                                    Members="@ResolveGroupMembers(bots, grp)"
+                                    AvailableBots="@bots"
+                                    OnGroupDeleted="@(_ => { SelectedGroupId = ""; ActiveMode = "bot"; Revision++; })" />
             }
             else
             {
@@ -147,19 +156,19 @@
                     <AwNewBotDialogView OnCreated="OnBotCreated" OnClose="@(() => ActiveModal = "")" />
                     break;
                 case "new-group":
-                    <AwBotGroupDialogView AvailableBots="@bots" OnCreated="OnGroupCreated" OnClose="@(() => ActiveModal = "")" />
+                    <AwBotGroupDialogView Bridge="@Bridge" AvailableBots="@bots" OnCreated="OnGroupCreated" OnClose="@(() => ActiveModal = "")" />
                     break;
                 case "work-item":
-                    <AwBotWorkItemDialogView OnSaved="OnWorkItemCreated" OnClose="@(() => ActiveModal = "")" />
+                    <AwBotWorkItemDialogView Bridge="@Bridge" BotId="@selectedBot?.Id" OnSaved="OnWorkItemCreated" OnClose="@(() => ActiveModal = "")" />
                     break;
                 case "channel-setup":
-                    <AwChannelSetupDialogView IsRemoteHost="@ChannelWizardIsRemote" OnChannelCreated="OnChannelCreated" OnClose="@(() => ActiveModal = "")" />
+                    <AwChannelSetupDialogView Bridge="@Bridge" BotId="@selectedBot?.Id" IsRemoteHost="@ChannelWizardIsRemote" OnChannelCreated="OnChannelCreated" OnClose="@(() => ActiveModal = "")" />
                     break;
                 case "share-bot":
-                    <AwBotShareDialogView BotName="@(selectedBot?.Name ?? "")" OnExport="@(_ => ActiveModal = "")" OnClose="@(() => ActiveModal = "")" />
+                    <AwBotShareDialogView Bridge="@Bridge" Bot="@selectedBot" BotName="@(selectedBot?.Name ?? "")" OnExport="@(_ => ActiveModal = "")" OnClose="@(() => ActiveModal = "")" />
                     break;
                 case "import-bot":
-                    <AwBotImportDialogView OnImport="@(_ => ActiveModal = "")" OnClose="@(() => ActiveModal = "")" />
+                    <AwBotImportDialogView Bridge="@Bridge" OnBotImported="OnBotImported" OnImport="@(_ => ActiveModal = "")" OnClose="@(() => ActiveModal = "")" />
                     break;
                 case "category":
                     <AwBotCategoryDialogView OnConfirm="@(_ => ActiveModal = "")" OnClose="@(() => ActiveModal = "")" />
@@ -478,6 +487,11 @@
     {
         _authorizedRoots.Clear();
         _authorizedRoots.AddRange(roots);
+        if (Bridge is not null && SelectedBot is { } bot)
+        {
+            Bridge.SaveAuthorizedRoots(bot.Id, roots);
+        }
+
         Revision++;
     }
 
@@ -522,17 +536,32 @@
         Revision++;
     }
 
+    private void OnBotImported(BotDefinition imported)
+    {
+        SelectedBotId = imported.Id;
+        ActiveMode = "bot";
+        ActiveModal = "";
+        Revision++;
+    }
+
     private void OnGroupCreated(AwBotGroupEntry grp)
     {
         if (Bridge is not null)
         {
-            var created = Bridge.CreateGroup(new CreateBotGroupRequest(
-                grp.Name,
-                [.. grp.MemberBotIds],
-                WorkingDirectory: string.IsNullOrWhiteSpace(grp.SharedDirectory) ? null : grp.SharedDirectory));
-            if (created is not null)
+            if (Bridge.Groups.Any(g => string.Equals(g.Id, grp.Id, StringComparison.Ordinal)))
             {
-                SelectedGroupId = created.Id;
+                SelectedGroupId = grp.Id;
+            }
+            else
+            {
+                var created = Bridge.CreateGroup(new CreateBotGroupRequest(
+                    grp.Name,
+                    [.. grp.MemberBotIds],
+                    WorkingDirectory: string.IsNullOrWhiteSpace(grp.SharedDirectory) ? null : grp.SharedDirectory));
+                if (created is not null)
+                {
+                    SelectedGroupId = created.Id;
+                }
             }
         }
         else
@@ -552,18 +581,21 @@
         {
             if (Bridge is not null)
             {
-                Bridge.AddWorkItem(
-                    bot.Id,
-                    item.Title,
-                    status: item.Status,
-                    startAt: item.StartAt,
-                    dueAt: item.DueAt,
-                    isAllDay: item.IsAllDay,
-                    priority: item.Priority,
-                    progress: item.Progress,
-                    question: item.Question);
+                if (!bot.Items.Any(i => string.Equals(i.Id, item.Id, StringComparison.Ordinal)))
+                {
+                    Bridge.AddWorkItem(
+                        bot.Id,
+                        item.Title,
+                        status: item.Status,
+                        startAt: item.StartAt,
+                        dueAt: item.DueAt,
+                        isAllDay: item.IsAllDay,
+                        priority: item.Priority,
+                        progress: item.Progress,
+                        question: item.Question);
+                }
             }
-            else
+            else if (!bot.Items.Any(i => string.Equals(i.Id, item.Id, StringComparison.Ordinal)))
             {
                 item.Number = bot.Items.Count + 1;
                 bot.Items.Add(item);

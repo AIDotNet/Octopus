@@ -130,20 +130,50 @@ public sealed class AwWebPreviewTabView : Component
                     },
                     Children = new NodeList { new Icon { Document = ArcIcons.ArrowRight, Size = "14px" } },
                 },
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    OnClick = _ => State.Reload(),
-                    Rest = new AttributeDictionary
+                State.IsLoading
+                    ? new ArcButton
                     {
-                        ["data-slot"] = "web-preview-reload",
-                        ["aria-label"] = AppLangResources.Get(AppLangResourceKind.WebPreviewReload),
+                        Variant = ButtonVariant.Ghost,
+                        Size = ControlSize.Small,
+                        OnClick = _ => State.StopLoading(),
+                        Rest = new AttributeDictionary
+                        {
+                            ["data-slot"] = "web-preview-stop",
+                            ["aria-label"] = AppLangResources.Get(AppLangResourceKind.Cancel),
+                        },
+                        Children = new NodeList { new Icon { Document = ArcIcons.X, Size = "14px" } },
+                    }
+                    : new ArcButton
+                    {
+                        Variant = ButtonVariant.Ghost,
+                        Size = ControlSize.Small,
+                        OnClick = _ => State.Reload(),
+                        Rest = new AttributeDictionary
+                        {
+                            ["data-slot"] = "web-preview-reload",
+                            ["aria-label"] = AppLangResources.Get(AppLangResourceKind.WebPreviewReload),
+                        },
+                        Children = new NodeList { new Icon { Document = ArcIcons.RotateCw, Size = "14px" } },
                     },
-                    Children = new NodeList { new Icon { Document = ArcIcons.RotateCw, Size = "14px" } },
-                },
             },
         };
+
+        if (State.IsLoading)
+        {
+            navButtons.Children.Add(new Div
+            {
+                Attributes = { ["data-slot"] = "web-preview-loading-indicator" },
+                Style = "display: inline-flex; align-items: center; justify-content: center; padding: 0 4px;",
+                Children =
+                {
+                    new ProgressRing
+                    {
+                        Indeterminate = true,
+                        Size = 14f,
+                    },
+                },
+            });
+        }
 
         var addressRow = new Div
         {
@@ -390,6 +420,13 @@ public sealed class AwWebPreviewTabView : Component
                 {
                     args.Cancel = true;
                     State.PolicyErrorMessage = decision.Reason;
+                    return;
+                }
+
+                if (State.ShouldHandOffExternalNavigation(args.Uri))
+                {
+                    args.Cancel = true;
+                    _ = State.OpenExternalUriAsync(args.Uri);
                     return;
                 }
 
