@@ -64,12 +64,16 @@ public sealed class AwThemeService : IDisposable
     };
 
     private readonly ISettingsStore _settings;
-    private readonly IAppearancePreference? _appearancePreference;
     private readonly ISystemAppearance? _systemAppearance;
     private readonly Action<Action>? _dispatchToUi;
+    private IAppearancePreference? _appearancePreference;
+    private bool _subscribedToSystemAppearance;
     private ComposedTheme? _pluginLightTheme;
     private ComposedTheme? _pluginDarkTheme;
+    private int _pluginThemeVersion;
     private AwWindowGlassRuntime _glassRuntime = AwWindowGlassRuntime.Default;
+    private ThemeFingerprint? _lastAppliedFingerprint;
+    private ArcThemeState? _lastAppliedState;
     private string _appliedStreamRevealEffect;
     private string _appliedStreamRevealUnit;
     private bool _disposed;
@@ -81,21 +85,13 @@ public sealed class AwThemeService : IDisposable
         Action<Action>? dispatchToUi = null)
     {
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
-        _appearancePreference = appearancePreference;
         _systemAppearance = systemAppearance;
         _dispatchToUi = dispatchToUi;
         var appearance = _settings.Current.Appearance;
         _appliedStreamRevealEffect = StreamRevealEffectValues.Normalize(appearance.StreamRevealEffect);
         _appliedStreamRevealUnit = StreamRevealUnitValues.Normalize(appearance.StreamRevealUnit);
 
-        if (_appearancePreference is not null)
-        {
-            _appearancePreference.PrefersDarkChanged += OnAppearancePreferenceChanged;
-        }
-        else
-        {
-            _systemAppearance?.PrefersDarkChanged += OnSystemAppearanceChanged;
-        }
+        SubscribeAppearanceSource(appearancePreference);
     }
 
     /// <summary>Persisted theme mode (<c>system</c>, <c>light</c>, or <c>dark</c>).</summary>
@@ -179,6 +175,26 @@ public sealed class AwThemeService : IDisposable
         return state.ResolveTokens().ToCssVariables(allOverrides);
     }
 
+    /// <summary>
+    /// Attaches or replaces the host platform's <see cref="IAppearancePreference"/> after construction
+    /// and reconciles the active theme when following <c>system</c> appearance.
+    /// </summary>
+    public void AttachAppearancePreference(IAppearancePreference? appearancePreference)
+    {
+        if (_disposed || ReferenceEquals(_appearancePreference, appearancePreference))
+        {
+            return;
+        }
+
+        UnsubscribeAppearanceSource();
+        SubscribeAppearanceSource(appearancePreference);
+
+        if (string.Equals(ThemeMode, "system", StringComparison.Ordinal))
+        {
+            ApplyCurrent();
+        }
+    }
+
     /// <summary>Computes and pushes the current theme state to <see cref="ArcThemeManager"/> and <see cref="AppStyleSheets"/>.</summary>
     public ArcThemeState ApplyCurrent()
     {
@@ -186,9 +202,19 @@ public sealed class AwThemeService : IDisposable
         Volatile.Write(ref _appliedStreamRevealEffect, StreamRevealEffectValues.Normalize(appearance.StreamRevealEffect));
         Volatile.Write(ref _appliedStreamRevealUnit, StreamRevealUnitValues.Normalize(appearance.StreamRevealUnit));
 
+        var fingerprint = BuildFingerprint(appearance);
+        if (_lastAppliedFingerprint == fingerprint
+            && _lastAppliedState is { } cachedState
+            && ReferenceEquals(ArcThemeManager.Peek(), cachedState))
+        {
+            return cachedState;
+        }
+
         BuildThemeStateAndVariables(out var state, out var allOverrides);
         PublishDynamicStylesheet(allOverrides);
         var applied = ArcThemeManager.Apply(state);
+        _lastAppliedFingerprint = fingerprint;
+        _lastAppliedState = applied;
         ThemeApplied?.Invoke(this, applied);
         return applied;
     }
@@ -323,8 +349,14 @@ public sealed class AwThemeService : IDisposable
     /// </summary>
     public void SetPluginComposedThemes(ComposedTheme? lightTheme, ComposedTheme? darkTheme)
     {
+        if (ReferenceEquals(_pluginLightTheme, lightTheme) && ReferenceEquals(_pluginDarkTheme, darkTheme))
+        {
+            return;
+        }
+
         _pluginLightTheme = lightTheme;
         _pluginDarkTheme = darkTheme;
+        _pluginThemeVersion++;
         ApplyCurrent();
     }
 
@@ -348,14 +380,7 @@ public sealed class AwThemeService : IDisposable
         }
 
         _disposed = true;
-        if (_appearancePreference is not null)
-        {
-            _appearancePreference.PrefersDarkChanged -= OnAppearancePreferenceChanged;
-        }
-        else
-        {
-            _systemAppearance?.PrefersDarkChanged -= OnSystemAppearanceChanged;
-        }
+        UnsubscribeAppearanceSource();
     }
 
     public static string NormalizeThemeMode(string? theme) => theme?.Trim().ToLowerInvariant() switch
@@ -489,4 +514,49 @@ public sealed class AwThemeService : IDisposable
             ApplyCurrent();
         }
     }
+
+    private ThemeFingerprint BuildFingerprint(AppearanceSettings appearance) =>
+        new(
+            ResolveAppearance(appearance.Theme),
+            appearance.Accent,
+            AwUiDensityMetrics.Normalize(appearance.Density),
+            AppearanceSettings.NormalizeFontFamily(appearance.FontFamily),
+            AppearanceSettings.NormalizeFontSize(appearance.FontSize),
+            _pluginThemeVersion,
+            _glassRuntime);
+
+    private void SubscribeAppearanceSource(IAppearancePreference? appearancePreference)
+    {
+        _appearancePreference = appearancePreference;
+        if (_appearancePreference is not null)
+        {
+            _appearancePreference.PrefersDarkChanged += OnAppearancePreferenceChanged;
+        }
+        else if (_systemAppearance is not null)
+        {
+            _systemAppearance.PrefersDarkChanged += OnSystemAppearanceChanged;
+            _subscribedToSystemAppearance = true;
+        }
+    }
+
+    private void UnsubscribeAppearanceSource()
+    {
+        _appearancePreference?.PrefersDarkChanged -= OnAppearancePreferenceChanged;
+        _appearancePreference = null;
+
+        if (_subscribedToSystemAppearance && _systemAppearance is not null)
+        {
+            _systemAppearance.PrefersDarkChanged -= OnSystemAppearanceChanged;
+            _subscribedToSystemAppearance = false;
+        }
+    }
+
+    private readonly record struct ThemeFingerprint(
+        ArcAppearance ResolvedAppearance,
+        string? Accent,
+        string Density,
+        string? FontFamily,
+        double? FontSize,
+        int PluginThemeVersion,
+        AwWindowGlassRuntime GlassRuntime);
 }

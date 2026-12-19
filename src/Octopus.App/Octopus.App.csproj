@@ -9,12 +9,16 @@
         <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <!-- Disable AwAUI.Controls built-in tag namespace so Arc controls resolve unambiguously. -->
         <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
+        <!-- No INotifyPropertyChanging subscribers exist; disabling it drops source-generated Changing hooks
+             and trims CommunityToolkit.Mvvm runtime support (smaller binary and lower per-instance overhead). -->
+        <MvvmToolkitEnableINotifyPropertyChangingSupport>false</MvvmToolkitEnableINotifyPropertyChangingSupport>
     </PropertyGroup>
 
-    <!-- NativeAOT release publishing aligned with src/Octopus.App/Octopus.App.csproj. -->
+    <!-- NativeAOT release publishing: optimize for size while keeping IlcDehydrate=false so cold type metadata stays
+         file-backed read-only instead of being hydrated into private RAM at every startup. -->
     <PropertyGroup Condition="'$(RuntimeIdentifier)' != '' And '$(Configuration)' == 'Release'">
         <PublishAot>true</PublishAot>
-        <OptimizationPreference>Speed</OptimizationPreference>
+        <OptimizationPreference>Size</OptimizationPreference>
         <IlcDehydrate>false</IlcDehydrate>
         <IlcFoldIdenticalMethodBodies>true</IlcFoldIdenticalMethodBodies>
         <StripSymbols>true</StripSymbols>
@@ -23,9 +27,23 @@
         <HttpActivityPropagationSupport>false</HttpActivityPropagationSupport>
         <MetricsSupport>false</MetricsSupport>
         <MetadataUpdaterSupport>false</MetadataUpdaterSupport>
+        <StartupHookSupport>false</StartupHookSupport>
         <EnableUnsafeBinaryFormatterSerialization>false</EnableUnsafeBinaryFormatterSerialization>
         <XmlResolverIsNetworkingEnabledByDefault>false</XmlResolverIsNetworkingEnabledByDefault>
         <UseSystemResourceKeys>true</UseSystemResourceKeys>
+    </PropertyGroup>
+
+    <!-- Trim AwAUI diagnostics, design-mode paths, and runtime Metal shader source fallback in published AOT builds. -->
+    <ItemGroup Condition="'$(PublishAot)' == 'true'">
+        <RuntimeHostConfigurationOption Include="AwAUI.Diagnostics.Enabled" Value="false" Trim="true" />
+        <RuntimeHostConfigurationOption Include="AwAUI.UI.DesignMode.Enabled" Value="false" Trim="true" />
+        <RuntimeHostConfigurationOption Include="AwAUI.Rhi.Metal.RuntimeShaderCompilation.Enabled" Value="false" Trim="true" />
+    </ItemGroup>
+
+    <!-- Keep DevTools/Diagnostics available for local dev runs, but exclude them from packaged NativeAOT builds
+         to save binary size and avoid runtime DevToolsPanel attachment overhead. -->
+    <PropertyGroup Condition="'$(PublishAot)' != 'true'">
+        <DefineConstants>$(DefineConstants);OCTOPUS_ENABLE_DEVTOOLS</DefineConstants>
     </PropertyGroup>
 
     <ItemGroup>
@@ -45,8 +63,8 @@
         <PackageReference Include="AwAUI.UI" />
         <PackageReference Include="AwAUI.Markup" />
         <PackageReference Include="AwAUI.Mvvm" />
-        <PackageReference Include="AwAUI.DevTools" />
-        <PackageReference Include="AwAUI.Icons.Lucide" />
+        <PackageReference Include="AwAUI.DevTools" Condition="'$(PublishAot)' != 'true'" />
+        <PackageReference Include="AwAUI.Imaging" />
         <PackageReference Include="AwAUI.Svg" />
         <PackageReference Include="AwAUI.Charts" />
         <PackageReference Include="AwAUI.WebView" />
@@ -60,27 +78,18 @@
         <PackageReference Include="AwAUI.Media.Win32" Condition="$([MSBuild]::IsOSPlatform('Windows')) Or $(RuntimeIdentifier.StartsWith('win'))" />
         <PackageReference Include="AwAUI.Media.Linux" Condition="$([MSBuild]::IsOSPlatform('Linux')) Or $(RuntimeIdentifier.StartsWith('linux'))" />
 
-        <!-- AwAUI.Arc visual system (1:1 parity with TKCode.Arc). -->
+        <!-- AwAUI.Arc visual system (only packages actually used by Octopus.App). -->
         <PackageReference Include="AwAUI.Arc" />
         <PackageReference Include="AwAUI.Arc.Core" />
         <PackageReference Include="AwAUI.Arc.Themes.Corners" />
         <PackageReference Include="AwAUI.Arc.Fonts" />
-        <PackageReference Include="AwAUI.Arc.Blocks.App" />
-        <PackageReference Include="AwAUI.Arc.Blocks.Screens" />
-        <PackageReference Include="AwAUI.Arc.Blocks.Ai" />
-        <PackageReference Include="AwAUI.Arc.Special" />
-        <PackageReference Include="AwAUI.Arc.Special.Ai" />
-        <PackageReference Include="AwAUI.Arc.Special.Motion" />
-        <PackageReference Include="AwAUI.Arc.Special.Surfaces" />
         <PackageReference Include="AwAUI.Arc.Dock" />
         <PackageReference Include="AwAUI.Arc.Markdown" />
         <PackageReference Include="AwAUI.Arc.StreamMark" />
         <PackageReference Include="AwAUI.Arc.StreamMark.Mermaid" />
         <PackageReference Include="AwAUI.Arc.StreamMark.RaTeX" />
-        <PackageReference Include="AwAUI.Arc.RichTextEditor" />
         <PackageReference Include="AwAUI.Arc.Editor.Controls" />
         <PackageReference Include="AwAUI.Arc.Editor.Controls.Lsp" />
-        <PackageReference Include="AwAUI.Arc.Highlighting" />
         <PackageReference Include="AwAUI.Arc.Terminal" />
         <PackageReference Include="AwAUI.Arc.Video" />
         <PackageReference Include="AwAUI.Arc.QrCode" />

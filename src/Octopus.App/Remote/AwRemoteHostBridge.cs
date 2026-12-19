@@ -39,13 +39,15 @@ public sealed record AwPairedDeviceSummary(
 /// </summary>
 public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
 {
-    private readonly RemoteHostRuntime? _hostRuntime;
+    private readonly Lazy<RemoteHostRuntime>? _hostRuntimeLazy;
     private readonly RemoteClientRuntime? _clientRuntime;
     private readonly RemoteIdentityProvider? _identityProvider;
     private readonly ISettingsStore? _settings;
     private readonly AwSidebarState? _sidebarState;
     private readonly AwUiDispatcher? _dispatcher;
     private readonly Lock _gate = new();
+    private readonly bool _subscribedSettings;
+    private volatile RemoteHostRuntime? _hostRuntime;
     private RemoteHostService? _service;
     private DeviceIdentity? _ownedIdentity;
     private string? _directAccessPassword;
@@ -85,6 +87,43 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Creates a production bridge that resolves <see cref="RemoteHostRuntime"/> lazily on demand so cold startup
+    /// skips instantiating <c>HeadlessHostWorkspace</c> whenever LAN and Relay hosting are both disabled.
+    /// </summary>
+    public AwRemoteHostBridge(
+        Lazy<RemoteHostRuntime> hostRuntimeFactory,
+        RemoteIdentityProvider identityProvider,
+        ISettingsStore settings,
+        RemoteClientRuntime? clientRuntime = null,
+        AwSidebarState? sidebarState = null,
+        AwUiDispatcher? dispatcher = null)
+    {
+        _hostRuntimeLazy = hostRuntimeFactory ?? throw new ArgumentNullException(nameof(hostRuntimeFactory));
+        _identityProvider = identityProvider ?? throw new ArgumentNullException(nameof(identityProvider));
+        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        _clientRuntime = clientRuntime;
+        _sidebarState = sidebarState;
+        _dispatcher = dispatcher;
+
+        _settings.Changed += OnSettingsChanged;
+        _subscribedSettings = true;
+
+        if (_clientRuntime is not null)
+        {
+            _clientRuntime.StateChanged += OnClientStateChanged;
+            _clientRuntime.Hosts.Changed += OnClientHostsChanged;
+        }
+
+        if (ShouldActivateHostRuntime())
+        {
+            _ = EnsureHostRuntime();
+        }
+
+        DeviceName = ResolveDeviceName();
+        SyncSnapshots();
+    }
+
+    /// <summary>
     /// Creates a bridge directly around a <see cref="RemoteHostService"/> (useful for isolated headless hosts and tests
     /// without requiring relay infrastructure).
     /// </summary>
@@ -114,7 +153,23 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
         SyncSnapshots();
     }
 
-    public RemoteHostRuntime? HostRuntime => _hostRuntime;
+    /// <summary>True once the underlying <see cref="RemoteHostRuntime"/> has been materialized.</summary>
+    public bool IsHostRuntimeInitialized => _hostRuntime is not null;
+
+    public RemoteHostRuntime? HostRuntime
+    {
+        get
+        {
+            if (_hostRuntime is { } existing)
+            {
+                return existing;
+            }
+
+            return _hostRuntimeLazy is not null && ShouldActivateHostRuntime()
+                ? EnsureHostRuntime()
+                : null;
+        }
+    }
 
     public RemoteClientRuntime? ClientRuntime => _clientRuntime;
 
@@ -212,12 +267,10 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
             return ready;
         }
 
-        if (_hostRuntime is null)
-        {
-            throw new InvalidOperationException("No RemoteHostRuntime or RemoteHostService is configured for this bridge.");
-        }
+        var hostRuntime = EnsureHostRuntime()
+            ?? throw new InvalidOperationException("No RemoteHostRuntime or RemoteHostService is configured for this bridge.");
 
-        var service = await _hostRuntime.GetAsync().ConfigureAwait(false);
+        var service = await hostRuntime.GetAsync().ConfigureAwait(false);
         AttachService(service);
         await DispatchAsync(SyncSnapshots, cancellationToken).ConfigureAwait(false);
         return service;
@@ -250,12 +303,13 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
     public IReadOnlyList<string> CollectReachableAddresses()
     {
         var addresses = new List<string>();
-        if (_hostRuntime is not null)
+        var hostRuntime = _hostRuntime ?? (ShouldActivateHostRuntime() ? EnsureHostRuntime() : null);
+        if (hostRuntime is not null)
         {
-            addresses.AddRange(_hostRuntime.LanAddresses());
-            if (!string.IsNullOrWhiteSpace(_hostRuntime.RelayAddress))
+            addresses.AddRange(hostRuntime.LanAddresses());
+            if (!string.IsNullOrWhiteSpace(hostRuntime.RelayAddress))
             {
-                addresses.Add(_hostRuntime.RelayAddress);
+                addresses.Add(hostRuntime.RelayAddress);
             }
         }
         else if (HostService is { LanPort: { } port })
@@ -284,9 +338,9 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
         ThrowIfDisposed();
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (_hostRuntime is not null)
+        if (EnsureHostRuntime() is { } hostRuntime)
         {
-            return await _hostRuntime.GetAccessPasswordAsync().ConfigureAwait(false);
+            return await hostRuntime.GetAccessPasswordAsync().ConfigureAwait(false);
         }
 
         var service = await GetOrStartHostServiceAsync(cancellationToken).ConfigureAwait(false);
@@ -486,6 +540,11 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
         }
 
         _disposed = true;
+        if (_subscribedSettings && _settings is not null)
+        {
+            _settings.Changed -= OnSettingsChanged;
+        }
+
         _hostRuntime?.Changed -= OnHostRuntimeChanged;
 
         if (_clientRuntime is not null)
@@ -527,14 +586,14 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
         ThrowIfDisposed();
         cancellationToken.ThrowIfCancellationRequested();
 
-        if (_hostRuntime is not null)
+        if (EnsureHostRuntime() is { } hostRuntime)
         {
             if (_settings is not null && !_settings.Current.Remote.PasswordAccessEnabled)
             {
                 _settings.Update(static s => s.Remote.PasswordAccessEnabled = true);
             }
 
-            var updated = await _hostRuntime.ChangeAccessPasswordAsync(normalizedOrNullForRandom, revokePasswordDevices).ConfigureAwait(false);
+            var updated = await hostRuntime.ChangeAccessPasswordAsync(normalizedOrNullForRandom, revokePasswordDevices).ConfigureAwait(false);
             await DispatchAsync(SyncSnapshots, cancellationToken).ConfigureAwait(false);
             return updated;
         }
@@ -574,6 +633,65 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
             _service = service;
             _service.Changed += OnServiceChanged;
             _service.Devices.Changed += OnServiceDevicesChanged;
+        }
+    }
+
+    private bool ShouldActivateHostRuntime() =>
+        _settings is { Current.Remote: { } remote } && (remote.LanEnabled || remote.RelayHostEnabled);
+
+    private RemoteHostRuntime? EnsureHostRuntime()
+    {
+        if (_hostRuntime is { } existing)
+        {
+            return existing;
+        }
+
+        var lazy = _hostRuntimeLazy;
+        if (lazy is null || _disposed)
+        {
+            return null;
+        }
+
+        var resolved = lazy.Value;
+        var subscribed = false;
+        lock (_gate)
+        {
+            if (_disposed)
+            {
+                return null;
+            }
+
+            if (_hostRuntime is null)
+            {
+                _hostRuntime = resolved;
+                _hostRuntime.Changed += OnHostRuntimeChanged;
+                subscribed = true;
+            }
+            else
+            {
+                resolved = _hostRuntime;
+            }
+        }
+
+        if (subscribed && resolved.Service is { } svc)
+        {
+            AttachService(svc);
+        }
+
+        return resolved;
+    }
+
+    private void OnSettingsChanged(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (_hostRuntime is null && _hostRuntimeLazy is not null && ShouldActivateHostRuntime())
+        {
+            _ = EnsureHostRuntime();
+            Dispatch(SyncSnapshots);
         }
     }
 
@@ -659,10 +777,11 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
         }
         else
         {
+            var hostRuntime = _hostRuntime;
             LanPort = null;
             IsHostingLan = false;
-            AcceptsPassword = _hostRuntime?.AcceptsPassword == true;
-            PasswordAccessSuspended = _hostRuntime?.PasswordAccessSuspended == true;
+            AcceptsPassword = hostRuntime?.AcceptsPassword ?? (_settings?.Current.Remote.PasswordAccessEnabled == true);
+            PasswordAccessSuspended = hostRuntime?.PasswordAccessSuspended == true;
             ConnectedDevices = [];
         }
 

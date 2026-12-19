@@ -5,27 +5,34 @@ namespace Octopus.App.Platform;
 /// <summary>AwAUI UI-thread dispatcher adapter wrapping <see cref="IDispatcher"/> with async marshalling helpers.</summary>
 public sealed class AwUiDispatcher
 {
-    private readonly IDispatcher? _dispatcher;
+    private IDispatcher? _dispatcher;
 
     public AwUiDispatcher(IDispatcher? dispatcher)
     {
         _dispatcher = dispatcher;
     }
 
+    /// <summary>True when backed by a live <see cref="IDispatcher"/>.</summary>
+    public bool IsAttached => Volatile.Read(ref _dispatcher) is not null;
+
+    /// <summary>Attaches or swaps the underlying platform <see cref="IDispatcher"/>.</summary>
+    public void Attach(IDispatcher? dispatcher) => Volatile.Write(ref _dispatcher, dispatcher);
+
     /// <summary>Returns true when running on the owning UI thread (or when no dispatcher is bound).</summary>
-    public bool CheckAccess() => _dispatcher?.CheckAccess() ?? true;
+    public bool CheckAccess() => Volatile.Read(ref _dispatcher)?.CheckAccess() ?? true;
 
     /// <summary>Queues <paramref name="action"/> on the UI thread.</summary>
     public void Post(Action action)
     {
         ArgumentNullException.ThrowIfNull(action);
-        if (_dispatcher is null)
+        var dispatcher = Volatile.Read(ref _dispatcher);
+        if (dispatcher is null)
         {
             action();
             return;
         }
 
-        _dispatcher.Post(action);
+        dispatcher.Post(action);
     }
 
     /// <summary>Invokes <paramref name="action"/> on the UI thread, completing immediately if already on it.</summary>
@@ -37,14 +44,15 @@ public sealed class AwUiDispatcher
             return Task.FromCanceled(cancellationToken);
         }
 
-        if (_dispatcher is null || _dispatcher.CheckAccess())
+        var dispatcher = Volatile.Read(ref _dispatcher);
+        if (dispatcher is null || dispatcher.CheckAccess())
         {
             action();
             return Task.CompletedTask;
         }
 
         var tcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
-        _dispatcher.Post(() =>
+        dispatcher.Post(() =>
         {
             if (cancellationToken.IsCancellationRequested)
             {
@@ -74,13 +82,14 @@ public sealed class AwUiDispatcher
             return Task.FromCanceled<T>(cancellationToken);
         }
 
-        if (_dispatcher is null || _dispatcher.CheckAccess())
+        var dispatcher = Volatile.Read(ref _dispatcher);
+        if (dispatcher is null || dispatcher.CheckAccess())
         {
             return work();
         }
 
         var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
-        _dispatcher.Post(async () =>
+        dispatcher.Post(async () =>
         {
             if (cancellationToken.IsCancellationRequested)
             {

@@ -76,7 +76,11 @@ public sealed class AwDockLayoutView : Component
 
     public Action<DockPane>? OnActivatePane { get; set; }
 
+    public Action<DockPane>? OnHydratePane { get; set; }
+
     public Action<DockPane>? OnClosePane { get; set; }
+
+    public Action<DockPane>? OnDetachTabRequested { get; set; }
 
     public Action<DockGroup, double>? OnAddTabRequested { get; set; }
 
@@ -84,9 +88,17 @@ public sealed class AwDockLayoutView : Component
 
     public Action<DockGroup>? OnSplitDown { get; set; }
 
+    public Action<DockPane>? OnSplitPaneRight { get; set; }
+
+    public Action<DockPane>? OnSplitPaneDown { get; set; }
+
+    public Action<DockPane>? OnCloseOtherTabs { get; set; }
+
     public Action<DockGroup>? OnCloseOtherPanes { get; set; }
 
     public Action<DockGroup>? OnCloseAllPanes { get; set; }
+
+    public Func<DockPane, bool>? IsPaneActiveIndicator { get; set; }
 
     public Action? OnDragStart { get; set; }
 
@@ -313,6 +325,14 @@ public sealed class AwDockLayoutView : Component
             var ghostTop = Math.Max(4.0, _dragPointerY - rootRect.Y - 12.0);
             var title = string.IsNullOrWhiteSpace(draggedPane.Title) ? draggedPane.Id : draggedPane.Title;
 
+            var ghostChildren = new NodeList();
+            if (draggedPane.Icon is { } ghostIcon)
+            {
+                ghostChildren.Add(new Icon { Document = ghostIcon, Size = "13px" });
+            }
+
+            ghostChildren.Add(new Text(title) { Class = "octopus-dock-tab-title" });
+
             container.Children.Add(new Div
             {
                 Key = "dock-drag-ghost",
@@ -325,10 +345,7 @@ public sealed class AwDockLayoutView : Component
                     ["data-slot"] = "dock-drag-ghost",
                     ["data-pane-id"] = draggedPane.Id,
                 },
-                Children =
-                [
-                    new Text(title) { Class = "octopus-dock-tab-title" },
-                ],
+                Children = ghostChildren,
             });
         }
 
@@ -376,12 +393,18 @@ public sealed class AwDockLayoutView : Component
         DockVersion = o.DockVersion;
         EmptyContent = o.EmptyContent;
         OnActivatePane = o.OnActivatePane;
+        OnHydratePane = o.OnHydratePane;
         OnClosePane = o.OnClosePane;
+        OnDetachTabRequested = o.OnDetachTabRequested;
         OnAddTabRequested = o.OnAddTabRequested;
         OnSplitRight = o.OnSplitRight;
         OnSplitDown = o.OnSplitDown;
+        OnSplitPaneRight = o.OnSplitPaneRight;
+        OnSplitPaneDown = o.OnSplitPaneDown;
+        OnCloseOtherTabs = o.OnCloseOtherTabs;
         OnCloseOtherPanes = o.OnCloseOtherPanes;
         OnCloseAllPanes = o.OnCloseAllPanes;
+        IsPaneActiveIndicator = o.IsPaneActiveIndicator;
         OnDragStart = o.OnDragStart;
         OnTitleDoubleClick = o.OnTitleDoubleClick;
     }
@@ -508,13 +531,47 @@ public sealed class AwDockLayoutView : Component
                 tabClass += " dragging";
             }
 
-            var tabContent = new NodeList
+            var tabContent = new NodeList();
+            if (pane.Icon is { } paneIcon)
             {
-                new Text(string.IsNullOrWhiteSpace(pane.Title) ? pane.Id : pane.Title)
+                tabContent.Add(new Div
                 {
-                    Class = "octopus-dock-tab-title",
-                },
-            };
+                    Class = "octopus-dock-tab-icon",
+                    Style = "display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; opacity: 0.85;",
+                    Attributes = { ["data-slot"] = "dock-tab-icon" },
+                    Children = [new Icon { Document = paneIcon, Size = "13px" }],
+                });
+            }
+
+            var activityIndicator = ResolveActivityIndicator(pane);
+            if (activityIndicator is { } activity)
+            {
+                tabContent.Add(new Div
+                {
+                    Class = "octopus-dock-tab-activity",
+                    Style = $"width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background-color: {activity.Color};",
+                    Attributes =
+                    {
+                        ["data-slot"] = "dock-tab-activity",
+                        ["data-activity"] = activity.Slug,
+                    },
+                });
+            }
+
+            tabContent.Add(new Text(string.IsNullOrWhiteSpace(pane.Title) ? pane.Id : pane.Title)
+            {
+                Class = "octopus-dock-tab-title",
+            });
+
+            if (pane.IsDirty)
+            {
+                tabContent.Add(new Div
+                {
+                    Class = "octopus-dock-tab-dirty",
+                    Style = "width:6px;height:6px;border-radius:50%;flex-shrink:0;background-color:var(--arc-accent,var(--arc-foreground));",
+                    Attributes = { ["data-slot"] = "dock-tab-dirty" },
+                });
+            }
 
             if (pane.CanClose)
             {
@@ -552,6 +609,13 @@ public sealed class AwDockLayoutView : Component
                 },
                 OnPointerDown = e =>
                 {
+                    var isContextTrigger = e.Button == PointerButtons.Right
+                        || (e.Button == PointerButtons.Left && e.Modifiers.HasFlag(KeyModifiers.Control));
+                    if (isContextTrigger)
+                    {
+                        return;
+                    }
+
                     e.StopPropagation();
                     if (e.Button == PointerButtons.Middle && capturedPane.CanClose)
                     {
@@ -581,7 +645,13 @@ public sealed class AwDockLayoutView : Component
                 },
                 Children = tabContent,
             };
-            tabsRow.Add(tabNode);
+
+            tabsRow.Add(new ContextMenu
+            {
+                Key = $"tab-ctx-{pane.Id}",
+                Items = BuildTabContextMenuItems(capturedPane, capturedGroup),
+                Children = [tabNode],
+            });
         }
 
         stripChildren.Add(new Div
@@ -705,6 +775,7 @@ public sealed class AwDockLayoutView : Component
         var contentChildren = new NodeList();
         if (activePane is not null)
         {
+            OnHydratePane?.Invoke(activePane);
             var warmIds = UpdateWarmPanesForGroup(group, activePane);
             for (var i = 0; i < group.Panes.Count; i++)
             {
@@ -813,7 +884,7 @@ public sealed class AwDockLayoutView : Component
                 OnSplitRight?.Invoke(group);
                 Bump();
             }),
-            BuildMenuItem(ArcIcons.Rows2, AppLangResources.Get(AppLangResourceKind.SplitRight) + " ↓", enabled: hasAny, () =>
+            BuildMenuItem(ArcIcons.Rows2, AppLangResources.Get(AppLangResourceKind.TabMenuNewGroupBelow), enabled: hasAny, () =>
             {
                 _openMenuGroupId = null;
                 OnSplitDown?.Invoke(group);
@@ -865,8 +936,167 @@ public sealed class AwDockLayoutView : Component
         };
     }
 
+    private IReadOnlyList<ArcMenuItem> BuildTabContextMenuItems(DockPane pane, DockGroup group)
+    {
+        var hasOtherClosable = group.Panes.Any(p => p.CanClose && !ReferenceEquals(p, pane));
+        var hasAnyClosable = group.Panes.Any(static p => p.CanClose);
+        var canSplitRight = OnSplitPaneRight is not null
+            || OnSplitRight is not null
+            || (pane.CanMove && group.Panes.Count > 1);
+        var canSplitDown = OnSplitPaneDown is not null
+            || OnSplitDown is not null
+            || (pane.CanMove && group.Panes.Count > 1);
+
+        return
+        [
+            new ArcMenuItem(
+                Id: "split-right",
+                Label: AppLangResources.Get(AppLangResourceKind.SplitRight),
+                Icon: ArcIcons.Columns2,
+                IsEnabled: canSplitRight,
+                OnClick: () => SplitPaneRight(pane, group)),
+            new ArcMenuItem(
+                Id: "split-down",
+                Label: AppLangResources.Get(AppLangResourceKind.TabMenuNewGroupBelow),
+                Icon: ArcIcons.Rows2,
+                IsEnabled: canSplitDown,
+                OnClick: () => SplitPaneDown(pane, group)),
+            new ArcMenuItem(
+                Id: "open-in-new-window",
+                Label: AppLangResources.Get(AppLangResourceKind.OpenInNewWindow),
+                Icon: ArcIcons.ExternalLink,
+                IsEnabled: OnDetachTabRequested is not null,
+                OnClick: () => OnDetachTabRequested?.Invoke(pane)),
+            ArcMenuItem.Separator("tab-ctx-sep-close"),
+            new ArcMenuItem(
+                Id: "close-tab",
+                Label: AppLangResources.Get(AppLangResourceKind.CloseItem),
+                Icon: ArcIcons.X,
+                IsEnabled: pane.CanClose,
+                OnClick: () => ClosePane(pane)),
+            new ArcMenuItem(
+                Id: "close-other-tabs",
+                Label: AppLangResources.Get(AppLangResourceKind.TabMenuCloseOthers),
+                Icon: ArcIcons.X,
+                IsEnabled: hasOtherClosable,
+                OnClick: () => CloseOtherPanesInGroup(pane, group)),
+            new ArcMenuItem(
+                Id: "close-all-tabs",
+                Label: AppLangResources.Get(AppLangResourceKind.TabMenuCloseAll),
+                Icon: ArcIcons.X,
+                IsEnabled: hasAnyClosable,
+                OnClick: () => CloseAllPanesInGroup(group)),
+        ];
+    }
+
+    private (string Slug, string Color)? ResolveActivityIndicator(DockPane pane)
+    {
+        if (pane.Metadata.TryGetValue("activity", out var activity) && !string.IsNullOrWhiteSpace(activity))
+        {
+            if (activity.Equals("waiting", StringComparison.OrdinalIgnoreCase)
+                || activity.Equals("attention", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("attention", "var(--arc-warning, #f59e0b)");
+            }
+
+            if (activity.Equals("running", StringComparison.OrdinalIgnoreCase)
+                || activity.Equals("busy", StringComparison.OrdinalIgnoreCase)
+                || activity.Equals("active", StringComparison.OrdinalIgnoreCase)
+                || activity.Equals("true", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("running", "var(--arc-accent, #3b82f6)");
+            }
+        }
+
+        if (IsPaneActiveIndicator?.Invoke(pane) == true)
+        {
+            return ("running", "var(--arc-accent, #3b82f6)");
+        }
+
+        return null;
+    }
+
+    private void SplitPaneRight(DockPane pane, DockGroup group)
+    {
+        _openMenuGroupId = null;
+        if (OnSplitPaneRight is not null)
+        {
+            OnSplitPaneRight(pane);
+        }
+        else if (OnSplitRight is not null)
+        {
+            ActivatePane(pane);
+            OnSplitRight(group);
+        }
+        else
+        {
+            TrySplitDockTab(pane, group, DockDropZone.Right);
+        }
+
+        Bump();
+    }
+
+    private void SplitPaneDown(DockPane pane, DockGroup group)
+    {
+        _openMenuGroupId = null;
+        if (OnSplitPaneDown is not null)
+        {
+            OnSplitPaneDown(pane);
+        }
+        else if (OnSplitDown is not null)
+        {
+            ActivatePane(pane);
+            OnSplitDown(group);
+        }
+        else
+        {
+            TrySplitDockTab(pane, group, DockDropZone.Bottom);
+        }
+
+        Bump();
+    }
+
+    private void CloseOtherPanesInGroup(DockPane keepPane, DockGroup group)
+    {
+        _openMenuGroupId = null;
+        if (OnCloseOtherTabs is not null)
+        {
+            OnCloseOtherTabs(keepPane);
+        }
+        else
+        {
+            var toClose = group.Panes.Where(p => p.CanClose && !ReferenceEquals(p, keepPane)).ToArray();
+            foreach (var candidate in toClose)
+            {
+                ClosePane(candidate);
+            }
+        }
+
+        Bump();
+    }
+
+    private void CloseAllPanesInGroup(DockGroup group)
+    {
+        _openMenuGroupId = null;
+        if (OnCloseAllPanes is not null)
+        {
+            OnCloseAllPanes(group);
+        }
+        else
+        {
+            var toClose = group.Panes.Where(static p => p.CanClose).ToArray();
+            foreach (var candidate in toClose)
+            {
+                ClosePane(candidate);
+            }
+        }
+
+        Bump();
+    }
+
     private void ActivatePane(DockPane pane)
     {
+        OnHydratePane?.Invoke(pane);
         if (OnActivatePane is not null)
         {
             OnActivatePane(pane);

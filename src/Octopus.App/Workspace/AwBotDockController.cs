@@ -22,7 +22,9 @@ public sealed class AwBotDockController : IDisposable
         IAwTabContentRegistry registry,
         AwCloseConfirmation? confirmation = null,
         Func<ProjectItem?>? newChatFactory = null,
-        AwWarmAgentDocking? warmDocking = null)
+        AwWarmAgentDocking? warmDocking = null,
+        string? initialDockLayout = null,
+        Action<string?>? onLayoutSaved = null)
     {
         BotId = botId;
         _backingProject = new Project
@@ -30,13 +32,15 @@ public sealed class AwBotDockController : IDisposable
             Id = "bot:" + botId,
             Name = botName,
             Path = botHomePath,
+            DockLayout = initialDockLayout,
         };
         _inner = new AwProjectDockController(
             _backingProject,
             registry,
             confirmation,
             newChatFactory,
-            warmDocking);
+            warmDocking,
+            onLayoutSaved: onLayoutSaved);
     }
 
     public string BotId { get; }
@@ -56,6 +60,16 @@ public sealed class AwBotDockController : IDisposable
     public IReadOnlyDictionary<string, DockPane> Panes => _inner.Panes;
 
     public int PaneCount => _inner.PaneCount;
+
+    public int DeferredPaneCount => _inner.DeferredPaneCount;
+
+    public bool IsPaneDeferred(string itemId) => _inner.IsPaneDeferred(itemId);
+
+    public string SaveLayout() => _inner.SaveLayout();
+
+    public void HydrateVisiblePanes() => _inner.HydrateVisiblePanes();
+
+    public bool HydratePane(DockPane pane) => _inner.HydratePane(pane);
 
     public event EventHandler? Changed
     {

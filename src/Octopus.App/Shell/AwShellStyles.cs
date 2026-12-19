@@ -789,7 +789,225 @@ public static class AwShellStyles
             flex-shrink: 0;
         }
 
-        .octopus-indicator-pill:hover {
+        .octopus-indicator-pill:hover,
+        .octopus-indicator-pill.active {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+            color: var(--arc-foreground);
+        }
+
+        .octopus-plugin-popover {
+            display: flex;
+            flex-direction: column;
+            min-width: 260px;
+            max-width: 420px;
+            max-height: 480px;
+            border-radius: 10px;
+            background-color: var(--arc-surface-raised, var(--arc-surface));
+            border: 1px solid var(--arc-border);
+            box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.22);
+            overflow: hidden;
+            animation: octopus-popover-in 120ms ease-out;
+        }
+
+        .octopus-plugin-popover-header {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: space-between;
+            gap: 8px;
+            padding: 8px 10px;
+            border-bottom: 1px solid var(--arc-border-subtle);
+            flex-shrink: 0;
+        }
+
+        .octopus-plugin-popover-title {
+            font-size: var(--arc-type-sm, 12px);
+            font-weight: 600;
+            color: var(--arc-foreground);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            flex: 1;
+            min-width: 0;
+        }
+
+        .octopus-plugin-popover-close {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 22px;
+            height: 22px;
+            border-radius: var(--arc-radius-control, 6px);
+            color: var(--arc-text-muted);
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .octopus-plugin-popover-close:hover {
+            background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+            color: var(--arc-foreground);
+        }
+
+        .octopus-plugin-popover-body {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-height: 0;
+            padding: 10px;
+            overflow-y: auto;
+            overflow-x: hidden;
+        }
+
+        /* ---- Global In-App Toast Host ---- */
+
+        @keyframes octopus-toast-in {
+            from {
+                opacity: 0;
+                transform: translateY(8px) scale(0.98);
+            }
+            to {
+                opacity: 1;
+                transform: translateY(0px) scale(1);
+            }
+        }
+
+        .octopus-toast-host {
+            position: absolute;
+            right: 16px;
+            bottom: 36px;
+            z-index: 65;
+            display: flex;
+            flex-direction: column;
+            align-items: flex-end;
+            gap: 8px;
+            width: 360px;
+            max-width: calc(100% - 32px);
+            pointer-events: none;
+        }
+
+        .octopus-toast-host.no-statusbar {
+            bottom: 16px;
+        }
+
+        .octopus-toast-item {
+            width: 100%;
+            pointer-events: auto;
+            animation: octopus-toast-in 140ms cubic-bezier(0.16, 1, 0.3, 1);
+        }
+
+        .octopus-toast-card {
+            display: flex;
+            flex-direction: row;
+            align-items: flex-start;
+            gap: 10px;
+            width: 100%;
+            padding: 10px 12px;
+            border-radius: 10px;
+            background-color: var(--arc-surface-raised, var(--arc-surface));
+            border: 1px solid var(--arc-border);
+            border-left-width: 3px;
+            box-shadow: 0 12px 32px rgba(0, 0, 0, 0.42), 0 2px 8px rgba(0, 0, 0, 0.22);
+            box-sizing: border-box;
+        }
+
+        .octopus-toast-card.severity-info {
+            border-left-color: var(--arc-accent);
+        }
+
+        .octopus-toast-card.severity-success {
+            border-left-color: var(--arc-success);
+        }
+
+        .octopus-toast-card.severity-warning {
+            border-left-color: var(--arc-warning);
+        }
+
+        .octopus-toast-card.severity-error {
+            border-left-color: var(--arc-danger);
+        }
+
+        .octopus-toast-icon {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 18px;
+            height: 18px;
+            margin-top: 1px;
+            flex-shrink: 0;
+        }
+
+        .octopus-toast-card.severity-info .octopus-toast-icon { color: var(--arc-accent); }
+        .octopus-toast-card.severity-success .octopus-toast-icon { color: var(--arc-success); }
+        .octopus-toast-card.severity-warning .octopus-toast-icon { color: var(--arc-warning); }
+        .octopus-toast-card.severity-error .octopus-toast-icon { color: var(--arc-danger); }
+
+        .octopus-toast-content {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            flex: 1;
+            min-width: 0;
+        }
+
+        .octopus-toast-title {
+            font-size: var(--arc-type-sm, 12px);
+            font-weight: 600;
+            color: var(--arc-foreground);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .octopus-toast-message {
+            font-size: var(--arc-type-xs, 11.5px);
+            color: var(--arc-text-secondary);
+            line-height: 1.4;
+            overflow-wrap: break-word;
+        }
+
+        .octopus-toast-actions {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 4px;
+            flex-shrink: 0;
+        }
+
+        .octopus-toast-action-btn {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            height: 24px;
+            padding: 0 9px;
+            border-radius: var(--arc-radius-control, 6px);
+            border: 1px solid var(--arc-border);
+            background-color: var(--arc-surface-muted);
+            color: var(--arc-foreground);
+            font-size: var(--arc-type-xs, 11px);
+            font-weight: 500;
+            white-space: nowrap;
+            cursor: pointer;
+        }
+
+        .octopus-toast-action-btn:hover {
+            background-color: var(--arc-accent-subtle);
+            border-color: var(--arc-accent);
+            color: var(--arc-accent-strong);
+        }
+
+        .octopus-toast-close {
+            display: inline-flex;
+            align-items: center;
+            justify-content: center;
+            width: 22px;
+            height: 22px;
+            border-radius: var(--arc-radius-control, 6px);
+            color: var(--arc-text-muted);
+            cursor: pointer;
+            flex-shrink: 0;
+        }
+
+        .octopus-toast-close:hover {
             background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
             color: var(--arc-foreground);
         }

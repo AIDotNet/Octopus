@@ -77,6 +77,8 @@ public sealed class AwWorkspaceView : Component
 
     public Action<DockPane?>? OnActivePaneChanged { get; set; }
 
+    public Action<DockPane>? OnDetachTabRequested { get; set; }
+
     private DockWorkspace? ActiveWorkspace => IsBotMode ? BotDock?.Workspace : ProjectDock?.Workspace;
 
     private int ActivePaneCount => IsBotMode ? BotDock?.PaneCount ?? 0 : ProjectDock?.PaneCount ?? 0;
@@ -141,6 +143,18 @@ public sealed class AwWorkspaceView : Component
                 },
                 OnActivatePane = HandleActivatePane,
                 OnClosePane = HandleClosePane,
+                OnHydratePane = pane =>
+                {
+                    if (IsBotMode)
+                    {
+                        BotDock?.HydratePane(pane);
+                    }
+                    else
+                    {
+                        ProjectDock?.HydratePane(pane);
+                    }
+                },
+                OnDetachTabRequested = OnDetachTabRequested,
                 OnAddTabRequested = HandleAddTabRequested,
                 OnSplitRight = HandleSplitRight,
                 OnSplitDown = HandleSplitDown,

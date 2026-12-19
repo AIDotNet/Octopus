@@ -6,7 +6,7 @@ namespace Octopus.App.Platform;
 /// <summary>Platform-neutral system tray icon adapter backed by <see cref="TrayIconProvider"/>.</summary>
 public sealed class AwTrayService : IDisposable
 {
-    private readonly TrayIconProvider? _provider;
+    private TrayIconProvider? _provider;
     private TrayIcon? _trayIcon;
     private bool _disposed;
 
@@ -24,6 +24,25 @@ public sealed class AwTrayService : IDisposable
     public event Action? Clicked;
 
     public event Action? DoubleClicked;
+
+    /// <summary>Attaches or replaces the backing <see cref="TrayIconProvider"/> after construction.</summary>
+    public void Attach(TrayIconProvider? provider)
+    {
+        if (_disposed || ReferenceEquals(_provider, provider))
+        {
+            return;
+        }
+
+        if (_trayIcon is not null)
+        {
+            _trayIcon.Clicked -= OnClicked;
+            _trayIcon.DoubleClicked -= OnDoubleClicked;
+            _trayIcon.Dispose();
+            _trayIcon = null;
+        }
+
+        _provider = provider;
+    }
 
     /// <summary>Creates or updates the system tray icon when supported by the host platform.</summary>
     public bool Show(

@@ -6,12 +6,14 @@
 @using global::Octopus.Core.Bots
 @using global::Octopus.Core.Plugins
 @using Octopus.App.Account
+@using Octopus.App.Activity
 @using Octopus.App.AgentLauncher
 @using Octopus.App.Appearance.Overlays
 @using Octopus.App.Bots
 @using Octopus.App.Bots.Calendar
 @using Octopus.App.Bots.Channels
 @using Octopus.App.Bots.Groups
+@using Octopus.App.Common
 @using Octopus.App.Dialogs
 @using Octopus.App.Explorer
 @using Octopus.App.Onboarding
@@ -30,6 +32,7 @@
 @using Octopus.Core.Projects
 @using Octopus.Core.Settings
 @using Octopus.Git
+@using Octopus.Storage
 
 <div class="octopus-shell octopus-shell-root"
      tabindex="-1"
@@ -302,7 +305,8 @@
                                              OnNewTerminal="CreateNewTerminalTab"
                                              OnNewAgent="CreateNewBotChatTab"
                                              OnNewBot="HandleOpenNewBotModal"
-                                             OnOpenFile="CreateSampleFileTab" />
+                                             OnOpenFile="CreateSampleFileTab"
+                                             OnDetachTabRequested="HandleDetachDockPaneRequested" />
                         </div>
                     }
                     else
@@ -321,7 +325,8 @@
                                          OnNewProject="OpenNewProjectDialog"
                                          OnNewTerminal="CreateNewTerminalTab"
                                          OnNewAgent="CreateNewAgentTab"
-                                         OnOpenFile="CreateSampleFileTab" />
+                                         OnOpenFile="CreateSampleFileTab"
+                                         OnDetachTabRequested="HandleDetachDockPaneRequested" />
                     }
                 </div>
 
@@ -804,6 +809,102 @@
         </div>
     }
 
+    @if (HasActivePluginPopover && _activePluginPopoverSurface is { } popoverSurface)
+    {
+        <div style="position: absolute; inset: 0; z-index: 47;"
+             data-slot="plugin-indicator-popover-backdrop"
+             @onpointerdown="@(_ => ClosePluginPopover())"></div>
+        <div class="octopus-plugin-popover"
+             data-slot="plugin-indicator-popover"
+             data-popover-key="@_activePluginPopoverKey"
+             style="@PluginPopoverStyle"
+             @onpointerdown="@(e => e.StopPropagation())">
+            <div class="octopus-plugin-popover-header">
+                <text class="octopus-plugin-popover-title">@_activePluginPopoverTitle</text>
+                <div class="octopus-plugin-popover-close"
+                     data-action="close-plugin-popover"
+                     aria-label="@AwSettingsText.Bi("关闭", "Close")"
+                     @onclick="@(() => ClosePluginPopover())">
+                    <Icon Document="@ArcIcons.X" Size="13px" />
+                </div>
+            </div>
+            <div class="octopus-plugin-popover-body">
+                @if (!string.IsNullOrWhiteSpace(popoverSurface.ErrorMessage))
+                {
+                    <text style="font-size: var(--arc-type-xs, 11.5px); color: var(--arc-danger);">@popoverSurface.ErrorMessage</text>
+                }
+                else if (popoverSurface.IsLoading)
+                {
+                    <div style="display: flex; align-items: center; justify-content: center; padding: 20px;">
+                        <AwA.Arc.ProgressRing Indeterminate="true" Size="22f" />
+                    </div>
+                }
+                else
+                {
+                    @popoverSurface.RenderNode()
+                }
+            </div>
+        </div>
+    }
+
+    @{
+        var activeToasts = ActiveToasts;
+    }
+    @if (activeToasts.Count > 0)
+    {
+        <div class="@(ShowStatusBar && !IsSettingsOpen ? "octopus-toast-host" : "octopus-toast-host no-statusbar")"
+             data-slot="shell-toast-host">
+            @foreach (var toast in activeToasts)
+            {
+                var capturedToast = toast;
+                <div @key="@capturedToast.Id"
+                     class="octopus-toast-item"
+                     data-slot="shell-toast-item"
+                     data-toast-id="@capturedToast.Id"
+                     data-severity="@ToastSeverityKey(capturedToast.Severity)">
+                    @if (capturedToast.PluginBody is { } pluginBody)
+                    {
+                        @pluginBody
+                    }
+                    else
+                    {
+                        <div class="@ToastCardClass(capturedToast.Severity)">
+                            <div class="octopus-toast-icon">
+                                <Icon Document="@ToastSeverityIcon(capturedToast.Severity)" Size="15px" />
+                            </div>
+                            <div class="octopus-toast-content">
+                                @if (!string.IsNullOrWhiteSpace(capturedToast.Title))
+                                {
+                                    <text class="octopus-toast-title">@capturedToast.Title</text>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(capturedToast.Message))
+                                {
+                                    <text class="octopus-toast-message">@capturedToast.Message</text>
+                                }
+                            </div>
+                            <div class="octopus-toast-actions">
+                                @if (!string.IsNullOrWhiteSpace(capturedToast.ActionLabel) && capturedToast.ActionCallback is { } actionCb)
+                                {
+                                    <div class="octopus-toast-action-btn"
+                                         data-action="toast-action"
+                                         @onclick="@(() => HandleToastActionClicked(capturedToast.Id, actionCb))">
+                                        <text>@capturedToast.ActionLabel</text>
+                                    </div>
+                                }
+                                <div class="octopus-toast-close"
+                                     data-action="dismiss-toast"
+                                     aria-label="@AwSettingsText.Bi("关闭", "Close")"
+                                     @onclick="@(() => DismissToast(capturedToast.Id))">
+                                    <Icon Document="@ArcIcons.X" Size="12px" />
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+
     <QuickJumpPalette State="@EffectiveQuickJumpState" />
     <LayoutCustomizerPanel State="@EffectiveLayoutState" />
     <AwModalDialogHost Coordinator="@EffectiveDialogs" />
@@ -881,9 +982,9 @@
     private double _resizeStartX;
     private double _resizeStartWidth;
 
-    private readonly List<BotDefinition> _localBots = AwBotSampleData.CreateDefaultBots();
-    private readonly List<AwBotGroupEntry> _botGroups = AwBotSampleData.CreateDefaultGroups();
-    private readonly List<AwBotChannelEntry> _botChannels = AwBotSampleData.CreateDefaultChannels();
+    private List<BotDefinition>? _localBots;
+    private List<AwBotGroupEntry>? _botGroups;
+    private List<AwBotChannelEntry>? _botChannels;
     private readonly Dictionary<string, List<AwBotAuthorizedRoot>> _botAuthorizedRoots = new(StringComparer.Ordinal);
     private readonly Dictionary<string, AwBotDockController> _localBotDocksByBotId = new(StringComparer.Ordinal);
     private readonly HashSet<string> _autoOpenedBotIds = new(StringComparer.Ordinal);
@@ -892,6 +993,25 @@
     private readonly Dictionary<string, AwPluginWebviewSession> _pluginPanelWebviews = new(StringComparer.Ordinal);
     private readonly Dictionary<string, string> _pluginPanelErrors = new(StringComparer.Ordinal);
     private readonly HashSet<string> _pluginPanelLoading = new(StringComparer.Ordinal);
+
+    private AwPluginLiveSurface? _activePluginPopoverSurface;
+    private string? _activePluginPopoverKey;
+    private string _activePluginPopoverTitle = string.Empty;
+    private bool _activePluginPopoverFromStatusBar;
+    private int _pluginPopoverVersion;
+
+    private AwToastService? _toasts;
+    private AwToastService? _ownedToasts;
+    private AwToastService? _subscribedToasts;
+    private AwAgentAttentionNotifier? _attentionNotifier;
+    private global::AwAUI.UI.InputManager? _boundInputManager;
+
+    private AwWindowChromeController? _chromeController;
+    private AwSidebarState? _sidebarState;
+    private LayoutCustomizerState? _layoutState;
+    private QuickJumpPaletteState? _quickJumpState;
+    private AwDialogCoordinator? _dialogs;
+    private IAwTabContentRegistry? _tabRegistry;
 
     private AwWorkbenchRuntime? _runtime;
     private AwPluginMarketplaceState? _marketplaceState;
@@ -902,6 +1022,12 @@
     private ObservableStateAdapter<bool>? _collapsedAdapter;
     private ObservableStateAdapter<string>? _activeDeviceAdapter;
     private ObservableStateAdapter<bool>? _statusBarAdapter;
+
+    private List<BotDefinition> LocalBots => _localBots ??= AwBotSampleData.CreateDefaultBots();
+
+    private List<AwBotGroupEntry> LocalBotGroups => _botGroups ??= AwBotSampleData.CreateDefaultGroups();
+
+    private List<AwBotChannelEntry> LocalBotChannels => _botChannels ??= AwBotSampleData.CreateDefaultChannels();
 
     public AwWorkbenchRuntime? Runtime
     {
@@ -918,11 +1044,19 @@
         }
     }
 
+    public ISettingsStore? Settings { get; set; }
+
+    public IItemActivityService? ActivityService { get; set; }
+
     public AwThemeService? ThemeService { get; set; }
 
     public AwThemeEffectsState EffectsState { get; set; } = AwThemeEffectsState.Current;
 
-    public AwWindowChromeController ChromeController { get; set; } = new();
+    public AwWindowChromeController ChromeController
+    {
+        get => _chromeController ??= new AwWindowChromeController();
+        set => _chromeController = value;
+    }
 
     public DetachedSessionWindowManager DetachedWindows
     {
@@ -939,15 +1073,50 @@
         set => _detachedWindows = value;
     }
 
-    public AwSidebarState SidebarState { get; set; } = CreateDefaultSidebarState();
+    public AwToastService Toasts
+    {
+        get
+        {
+            if (_toasts is null)
+            {
+                _ownedToasts = new AwToastService();
+                _toasts = _ownedToasts;
+            }
 
-    public LayoutCustomizerState LayoutState { get; set; } = new();
+            return _toasts;
+        }
+        set => _toasts = value;
+    }
 
-    public QuickJumpPaletteState QuickJumpState { get; set; } = new();
+    public AwSidebarState SidebarState
+    {
+        get => _sidebarState ??= CreateDefaultSidebarState();
+        set => _sidebarState = value;
+    }
 
-    public AwDialogCoordinator Dialogs { get; set; } = new();
+    public LayoutCustomizerState LayoutState
+    {
+        get => _layoutState ??= new LayoutCustomizerState();
+        set => _layoutState = value;
+    }
 
-    public IAwTabContentRegistry TabRegistry { get; set; } = new AwTabContentRegistry();
+    public QuickJumpPaletteState QuickJumpState
+    {
+        get => _quickJumpState ??= new QuickJumpPaletteState();
+        set => _quickJumpState = value;
+    }
+
+    public AwDialogCoordinator Dialogs
+    {
+        get => _dialogs ??= new AwDialogCoordinator();
+        set => _dialogs = value;
+    }
+
+    public IAwTabContentRegistry TabRegistry
+    {
+        get => _tabRegistry ??= new AwTabContentRegistry();
+        set => _tabRegistry = value;
+    }
 
     public AwProjectDockController? ProjectDock { get; set; }
 
@@ -984,6 +1153,8 @@
     public Action? OnBypassBudgetOnce { get; set; }
 
     public Action? OnBypassBudget30Min { get; set; }
+
+    private ISettingsStore? EffectiveSettings => Runtime?.Settings ?? Settings;
 
     private AwThemeService? EffectiveThemeService => Runtime?.ThemeService ?? ThemeService;
 
@@ -1184,12 +1355,12 @@
                 return rt.Bots;
             }
 
-            return _localBots;
+            return LocalBots;
         }
     }
 
     private IReadOnlyList<AwBotGroupEntry> EffectiveBotGroups =>
-        Runtime?.BotBridge is { } bridge ? bridge.Groups : _botGroups;
+        Runtime?.BotBridge is { } bridge ? bridge.Groups : LocalBotGroups;
 
     private IReadOnlyList<AwBotChannelEntry> EffectiveBotChannels
     {
@@ -1206,7 +1377,7 @@
                 return bridge.Channels;
             }
 
-            return _botChannels;
+            return LocalBotChannels;
         }
     }
 
@@ -1353,14 +1524,290 @@
         BumpRender();
     }
 
+    private bool HasActivePluginPopover => _activePluginPopoverSurface is not null;
+
+    private string PluginPopoverStyle
+    {
+        get
+        {
+            if (_activePluginPopoverFromStatusBar)
+            {
+                return "position: absolute; bottom: 30px; right: 12px; z-index: 48;";
+            }
+
+            var rightOffset = ShowSecondarySidebar ? RightPanelWidth + 12.0 : 12.0;
+            return FormattableString.Invariant(
+                $"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + 4px); right: {rightOffset:0.##}px; z-index: 48;");
+        }
+    }
+
+    private IReadOnlyList<AwToastItem> ActiveToasts => _toasts is not null ? _toasts.Items : [];
+
     private void HandlePluginStatusBarItemClicked(AwPluginStatusBarItem item)
     {
+        var key = $"statusbar:{item.PluginId}:{item.Id}";
+        if (string.Equals(_activePluginPopoverKey, key, StringComparison.Ordinal))
+        {
+            ClosePluginPopover();
+            return;
+        }
+
         if (Runtime?.PluginHost is { } host)
         {
-            _ = host.StatusBar.ClickStatusBarItemAsync(item.Id);
+            var fallbackTitle = !string.IsNullOrWhiteSpace(item.Text) ? item.Text : item.Id;
+            _ = OpenPluginPopoverAsync(
+                key,
+                fallbackTitle,
+                fromStatusBar: true,
+                () => host.StatusBar.ClickStatusBarItemAsync(item.Id));
+        }
+    }
+
+    private void HandlePluginIndicatorClicked(AwPluginIndicatorSnapshot indicator)
+    {
+        var key = $"indicator:{indicator.PluginId}:{indicator.Id}";
+        if (string.Equals(_activePluginPopoverKey, key, StringComparison.Ordinal))
+        {
+            ClosePluginPopover();
+            return;
+        }
+
+        if (Runtime?.PluginHost is { } host)
+        {
+            var fallbackTitle = !string.IsNullOrWhiteSpace(indicator.Title)
+                ? indicator.Title
+                : (!string.IsNullOrWhiteSpace(indicator.Text) ? indicator.Text : indicator.Id);
+            _ = OpenPluginPopoverAsync(
+                key,
+                fallbackTitle,
+                fromStatusBar: false,
+                () => host.StatusBar.ClickIndicatorAsync(indicator.Id));
+        }
+    }
+
+    private async Task OpenPluginPopoverAsync(
+        string key,
+        string fallbackTitle,
+        bool fromStatusBar,
+        Func<Task<AwPluginLiveSurface?>> openSurfaceAsync)
+    {
+        ClosePluginPopover(bumpRender: false);
+        var requestVersion = Interlocked.Increment(ref _pluginPopoverVersion);
+
+        AwPluginLiveSurface? surface;
+        try
+        {
+            surface = await openSurfaceAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            return;
+        }
+
+        if (surface is null)
+        {
+            return;
+        }
+
+        if (_isUnmounted || requestVersion != Volatile.Read(ref _pluginPopoverVersion))
+        {
+            await surface.DisposeAsync().ConfigureAwait(false);
+            return;
+        }
+
+        DispatchUi(() =>
+        {
+            if (_isUnmounted || requestVersion != Volatile.Read(ref _pluginPopoverVersion))
+            {
+                _ = surface.DisposeAsync();
+                return;
+            }
+
+            if (_activePluginPopoverSurface is { } existing)
+            {
+                existing.Updated -= OnActivePluginPopoverUpdated;
+                _ = existing.DisposeAsync();
+            }
+
+            surface.Updated += OnActivePluginPopoverUpdated;
+            _activePluginPopoverSurface = surface;
+            _activePluginPopoverKey = key;
+            _activePluginPopoverTitle = !string.IsNullOrWhiteSpace(surface.Title) ? surface.Title : fallbackTitle;
+            _activePluginPopoverFromStatusBar = fromStatusBar;
+            BumpRender();
+        });
+    }
+
+    private void OnActivePluginPopoverUpdated(object? sender, EventArgs e)
+    {
+        if (_isUnmounted || !ReferenceEquals(sender, _activePluginPopoverSurface))
+        {
+            return;
+        }
+
+        DispatchUi(() =>
+        {
+            if (_isUnmounted || _activePluginPopoverSurface is null || !ReferenceEquals(sender, _activePluginPopoverSurface))
+            {
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(_activePluginPopoverSurface.Title))
+            {
+                _activePluginPopoverTitle = _activePluginPopoverSurface.Title;
+            }
+
+            BumpRender();
+        });
+    }
+
+    private void ClosePluginPopover(bool bumpRender = true)
+    {
+        Interlocked.Increment(ref _pluginPopoverVersion);
+        var hadPopover = _activePluginPopoverSurface is not null || _activePluginPopoverKey is not null;
+        if (_activePluginPopoverSurface is { } old)
+        {
+            old.Updated -= OnActivePluginPopoverUpdated;
+            _activePluginPopoverSurface = null;
+            _ = old.DisposeAsync();
+        }
+
+        _activePluginPopoverKey = null;
+        _activePluginPopoverTitle = string.Empty;
+        _activePluginPopoverFromStatusBar = false;
+        if (bumpRender && hadPopover)
+        {
+            BumpRender();
+        }
+    }
+
+    private void OnToastsChanged(object? sender, EventArgs e)
+    {
+        if (_isUnmounted)
+        {
+            return;
+        }
+
+        DispatchUi(() =>
+        {
+            if (!_isUnmounted)
+            {
+                BumpRender();
+            }
+        });
+    }
+
+    private void HandleToastActionClicked(string toastId, Action callback)
+    {
+        Toasts.Dismiss(toastId);
+        callback();
+    }
+
+    private void DismissToast(string toastId) => Toasts.Dismiss(toastId);
+
+    private static string ToastSeverityKey(AwToastSeverity severity) => severity switch
+    {
+        AwToastSeverity.Success => "success",
+        AwToastSeverity.Warning => "warning",
+        AwToastSeverity.Error => "error",
+        _ => "info",
+    };
+
+    private static string ToastCardClass(AwToastSeverity severity) =>
+        "octopus-toast-card severity-" + ToastSeverityKey(severity);
+
+    private static SvgDocument ToastSeverityIcon(AwToastSeverity severity) => severity switch
+    {
+        AwToastSeverity.Success => ArcIcons.CircleCheck,
+        AwToastSeverity.Warning => ArcIcons.TriangleAlert,
+        AwToastSeverity.Error => ArcIcons.CircleAlert,
+        _ => ArcIcons.Info,
+    };
+
+    private void HandleAttentionNavigateToItem(string projectId, string itemId)
+    {
+        if (IsPluginMarketplaceMode)
+        {
+            ClosePluginMarketplace();
+        }
+
+        if (IsSettingsOpen)
+        {
+            CloseSettings();
+        }
+
+        if (IsBotMode)
+        {
+            EffectiveSidebarState.IsBotMode = false;
+        }
+
+        if (Runtime is not null)
+        {
+            if (!string.Equals(Runtime.CurrentProject?.Id, projectId, StringComparison.Ordinal))
+            {
+                _ = Runtime.SelectProjectAsync(projectId);
+            }
+
+            Runtime.ProjectService.ActivateItem(itemId);
+            Runtime.ActiveProjectDock?.ActivateTab(itemId);
         }
 
         BumpRender();
+    }
+
+    private void HandleAttentionNavigateToBotChat(string botId, string? chatId)
+    {
+        if (IsPluginMarketplaceMode)
+        {
+            ClosePluginMarketplace();
+        }
+
+        if (IsSettingsOpen)
+        {
+            CloseSettings();
+        }
+
+        EffectiveSidebarState.IsBotMode = true;
+        if (!string.IsNullOrWhiteSpace(chatId))
+        {
+            HandleSelectBotChat(botId, chatId);
+        }
+        else
+        {
+            HandleSelectBot(botId);
+        }
+    }
+
+    private void HandleAttentionNavigateToBotGroup(string groupId, string? threadId)
+    {
+        _ = threadId;
+        if (IsPluginMarketplaceMode)
+        {
+            ClosePluginMarketplace();
+        }
+
+        if (IsSettingsOpen)
+        {
+            CloseSettings();
+        }
+
+        EffectiveSidebarState.IsBotMode = true;
+        HandleSelectBotGroup(groupId);
+    }
+
+    private void BringShellWindowToFront()
+    {
+        var window = ChromeController.Window ?? HostWindow;
+        if (window is not null)
+        {
+            if (!window.IsVisible)
+            {
+                window.Show();
+            }
+
+            window.BringToFront();
+            window.Activate();
+        }
     }
 
     private Node? BuildWorkspaceTopLeading()
@@ -1556,10 +2003,13 @@
             children.Add(new Text(label));
         }
 
+        var indicatorKey = $"indicator:{indicator.PluginId}:{indicator.Id}";
+        var isPopoverActive = string.Equals(_activePluginPopoverKey, indicatorKey, StringComparison.Ordinal);
+
         return new Div
         {
             Key = $"ind-{indicator.PluginId}-{indicator.Id}",
-            Class = "octopus-indicator-pill",
+            Class = isPopoverActive ? "octopus-indicator-pill active" : "octopus-indicator-pill",
             Attributes =
             {
                 ["data-slot"] = "octopus-plugin-indicator",
@@ -1571,10 +2021,7 @@
             OnClick = e =>
             {
                 e.StopPropagation();
-                if (Runtime?.PluginHost is { } host)
-                {
-                    _ = host.StatusBar.ClickIndicatorAsync(captured.Id);
-                }
+                HandlePluginIndicatorClicked(captured);
             },
             Children = children,
         };
@@ -1906,7 +2353,48 @@
     {
         if (!string.IsNullOrEmpty(ActiveResizeHandle))
         {
+            var finishedHandle = ActiveResizeHandle;
             ActiveResizeHandle = "";
+            PersistSplitterWidth(finishedHandle);
+        }
+    }
+
+    private void RestoreSplitterWidthsFromSettings()
+    {
+        if (EffectiveSettings is not { } settings)
+        {
+            return;
+        }
+
+        var savedSidebar = settings.Current.Sidebar.Width;
+        if (double.IsFinite(savedSidebar) && savedSidebar > 0)
+        {
+            SidebarPanelWidth = Math.Clamp(savedSidebar, 196.0, 420.0);
+        }
+
+        var savedRight = settings.Current.RightPanel.Width;
+        if (double.IsFinite(savedRight) && savedRight > 0)
+        {
+            RightPanelWidth = Math.Clamp(savedRight, 220.0, 520.0);
+        }
+    }
+
+    private void PersistSplitterWidth(string handle)
+    {
+        if (EffectiveSettings is not { } settings)
+        {
+            return;
+        }
+
+        if (string.Equals(handle, "left", StringComparison.Ordinal))
+        {
+            var width = Math.Round(SidebarPanelWidth, 1);
+            settings.UpdateQuiet(s => s.Sidebar.Width = width);
+        }
+        else if (string.Equals(handle, "right", StringComparison.Ordinal))
+        {
+            var width = Math.Round(RightPanelWidth, 1);
+            settings.UpdateQuiet(s => s.RightPanel.Width = width);
         }
     }
 
@@ -1915,6 +2403,7 @@
         _isUnmounted = false;
         AwShellStyles.EnsureRegistered();
         AwSidebarStyles.EnsureRegistered();
+        RestoreSplitterWidthsFromSettings();
 
         if (Runtime is null)
         {
@@ -1934,6 +2423,44 @@
 
         ChromeController.Changed += OnShellChildStateChanged;
         DetachedWindows.Changed += OnShellChildStateChanged;
+
+        if (Root?.Input is { } inputManager)
+        {
+            _boundInputManager = inputManager;
+            inputManager.PreviewKeyDown += HandlePreviewKeyDown;
+        }
+
+        var toasts = Toasts;
+        _subscribedToasts = toasts;
+        toasts.Changed += OnToastsChanged;
+
+        var activityService = ActivityService
+            ?? (Runtime is not null && Octopus.App.Composition.AwAppHost.IsInitialized
+                ? Octopus.App.Composition.AwAppHost.TryGetExisting<IItemActivityService>()
+                : null);
+        if (activityService is not null
+            || Runtime?.BotBridge is not null
+            || Runtime?.PluginHost?.WorkbenchModule is not null
+            || Runtime?.PlatformServices is not null)
+        {
+            _attentionNotifier = new AwAgentAttentionNotifier(
+                toasts: toasts,
+                activity: activityService,
+                projects: Runtime?.ProjectService,
+                bots: Runtime?.BotBridge?.BotService,
+                settings: EffectiveSettings,
+                platformServices: Runtime?.PlatformServices,
+                pluginWorkbenchApi: Runtime?.PluginHost?.WorkbenchModule,
+                resolvePluginHost: id => Runtime?.PluginHost?.Manager.Find(id),
+                isWindowFocused: () => (ChromeController.Window ?? HostWindow) is { IsActive: true, IsVisible: true },
+                isBotMode: () => IsBotMode,
+                onNavigateToItem: HandleAttentionNavigateToItem,
+                onNavigateToBotChat: HandleAttentionNavigateToBotChat,
+                onNavigateToBotGroup: HandleAttentionNavigateToBotGroup,
+                onBringWindowToFront: BringShellWindowToFront,
+                dispatchUi: DispatchUi);
+            _attentionNotifier.Start();
+        }
 
         var themeService = EffectiveThemeService;
         if (Root is not null)
@@ -2047,6 +2574,7 @@
     protected override void OnUnmount()
     {
         _isUnmounted = true;
+        ClosePluginPopover(bumpRender: false);
         EndPeekImmediate();
         _leftSlide?.Dispose();
         _leftSlide = null;
@@ -2054,6 +2582,32 @@
         _rightSlide = null;
         _peekSlide?.Dispose();
         _peekSlide = null;
+
+        if (_boundInputManager is not null)
+        {
+            _boundInputManager.PreviewKeyDown -= HandlePreviewKeyDown;
+            _boundInputManager = null;
+        }
+
+        _attentionNotifier?.Dispose();
+        _attentionNotifier = null;
+
+        if (_subscribedToasts is not null)
+        {
+            _subscribedToasts.Changed -= OnToastsChanged;
+            _subscribedToasts = null;
+        }
+
+        if (_ownedToasts is not null)
+        {
+            _ownedToasts.Dispose();
+            if (ReferenceEquals(_toasts, _ownedToasts))
+            {
+                _toasts = null;
+            }
+
+            _ownedToasts = null;
+        }
 
         ChromeController.Changed -= OnShellChildStateChanged;
         DetachedWindows.Changed -= OnShellChildStateChanged;
@@ -2474,6 +3028,72 @@
         return detached;
     }
 
+    private void HandleDetachDockPaneRequested(DockPane pane)
+    {
+        if (pane is null)
+        {
+            return;
+        }
+
+        if (EffectiveSidebarState.IsBotMode)
+        {
+            var botDock = ResolveEffectiveBotDockForRender();
+            if (botDock is null || DetachedWindows is null)
+            {
+                return;
+            }
+
+            if (DetachedWindows.IsDetached(pane.Id))
+            {
+                DetachedWindows.Focus(pane.Id);
+                return;
+            }
+
+            var botModel = new DetachedSessionWindowModel(
+                pane.Id,
+                DetachedSessionKind.BotChat,
+                pane.Title,
+                SelectedBot?.Name,
+                SelectedBot?.AgentId);
+            var ok = DetachedWindows.Detach(
+                botModel,
+                placeholder =>
+                {
+                    var live = botDock.DetachToWindow(pane.Id, placeholder);
+                    if (live is not null)
+                    {
+                        botDock.Workspace.Normalize();
+                        BumpRender();
+                    }
+
+                    return live;
+                },
+                content =>
+                {
+                    botDock.ReattachFromWindow(pane.Id, content);
+                    botDock.Workspace.Normalize();
+                    BumpRender();
+                },
+                owner: ChromeController.Window ?? HostWindow);
+            if (ok)
+            {
+                BumpRender();
+            }
+
+            return;
+        }
+
+        var projectId = EffectiveSidebarState.CurrentProject?.Id ?? string.Empty;
+        var existingSession = EffectiveSidebarState.GetAllSessions(projectId)
+            .FirstOrDefault(s => string.Equals(s.Id, pane.Id, StringComparison.Ordinal));
+        var session = existingSession ?? new AwSessionRowItem(
+            pane.Id,
+            projectId,
+            pane.Title,
+            ProjectItemKind.Agent);
+        _ = DetachSession(session);
+    }
+
     public bool ReattachSession(string sessionId)
     {
         var reattached = DetachedWindows.Reattach(sessionId);
@@ -2490,7 +3110,13 @@
         string? key,
         KeyModifiers modifiers,
         bool? useMacConventions = null) =>
-        AwShellKeyboardDispatcher.Dispatch(physicalKey, key, modifiers, CreateShortcutActions(), useMacConventions);
+        AwShellKeyboardDispatcher.Dispatch(
+            physicalKey,
+            key,
+            modifiers,
+            CreateShortcutActions(),
+            EffectiveSettings?.Current.ShortcutOverrides,
+            useMacConventions);
 
     public bool TryDismissTopmostOverlay()
     {
@@ -2503,7 +3129,8 @@
             IsDeviceSwitcherOpen: IsDeviceSwitcherOpen,
             IsLauncherOpen: IsLauncherPopoverOpen || (Runtime is { IsAgentLaunchPanelOpen: true } or { IsRunConfigsOpen: true }),
             IsQrPairingOpen: Runtime is { IsQrPairingOpen: true },
-            IsSettingsOpen: IsSettingsOpen);
+            IsSettingsOpen: IsSettingsOpen,
+            IsPluginPopoverOpen: HasActivePluginPopover);
 
         switch (AwShellKeyboardDispatcher.ResolveTopmostOverlay(in snapshot))
         {
@@ -2518,6 +3145,9 @@
                 break;
             case AwShellOverlayKind.LayoutCustomizer:
                 EffectiveLayoutState.Close();
+                break;
+            case AwShellOverlayKind.PluginPopover:
+                ClosePluginPopover(bumpRender: false);
                 break;
             case AwShellOverlayKind.AccountMenu:
                 CloseAccountMenu();
@@ -2543,8 +3173,67 @@
         return true;
     }
 
-    private void HandleShellKeyDown(global::AwAUI.UI.KeyEvent e) =>
-        AwShellKeyboardDispatcher.Dispatch(e, CreateShortcutActions());
+    private void HandlePreviewKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        if (_isUnmounted || e.DefaultPrevented || e.IsPropagationStopped || IsShortcutRecorderFocused(e.Target))
+        {
+            return;
+        }
+
+        var overrides = EffectiveSettings?.Current.ShortcutOverrides;
+        var command = AwShellKeyboardDispatcher.ResolveCommand(e, overrides);
+        if (command == AwShellShortcutCommand.None)
+        {
+            return;
+        }
+
+        if (EffectiveDialogs.IsOpen)
+        {
+            return;
+        }
+
+        if (command == AwShellShortcutCommand.Escape)
+        {
+            var hasFloatingPopover = HasActivePluginPopover
+                || IsAccountMenuOpen
+                || IsDeviceSwitcherOpen
+                || IsLauncherPopoverOpen
+                || (Runtime is { IsRunConfigsOpen: true });
+            if (!hasFloatingPopover)
+            {
+                return;
+            }
+        }
+
+        AwShellKeyboardDispatcher.Dispatch(e, CreateShortcutActions(), overrides);
+    }
+
+    private void HandleShellKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        if (e.DefaultPrevented || e.IsPropagationStopped || IsShortcutRecorderFocused(e.Target))
+        {
+            return;
+        }
+
+        AwShellKeyboardDispatcher.Dispatch(e, CreateShortcutActions(), EffectiveSettings?.Current.ShortcutOverrides);
+    }
+
+    private static bool IsShortcutRecorderFocused(global::AwAUI.UI.Element? target)
+    {
+        var current = target;
+        while (current is not null)
+        {
+            var slot = current.GetAttribute("data-slot");
+            if (!string.IsNullOrEmpty(slot) && slot.StartsWith("arc-shortcut", StringComparison.Ordinal))
+            {
+                return true;
+            }
+
+            current = current.Parent;
+        }
+
+        return false;
+    }
 
     private AwShellShortcutActions CreateShortcutActions() => new()
     {
@@ -2554,10 +3243,122 @@
         ToggleLeftSidebar = ToggleLeftSidebarShortcut,
         ToggleRightPanel = ToggleRightPanel,
         NewTab = CreateNewTabShortcut,
+        NewDefaultAgent = CreateNewDefaultAgentShortcut,
         CloseActiveTab = CloseActiveTab,
         SplitWorkspaceRight = HandleSplitActiveWorkspaceRight,
+        PreviousTab = () => CycleActiveTab(-1),
+        NextTab = () => CycleActiveTab(1),
+        SelectTab = SelectActiveTab,
+        TogglePluginMarketplace = TogglePluginMarketplaceShortcut,
+        NewBot = TriggerNewBotShortcut,
         DismissTopmostOverlay = TryDismissTopmostOverlay,
     };
+
+    private void CreateNewDefaultAgentShortcut()
+    {
+        if (IsBotMode)
+        {
+            CreateNewBotChatTab();
+            return;
+        }
+
+        if (Runtime is not null)
+        {
+            var defaultAgentId = Runtime.Settings.Current.Agents.DefaultAgentId;
+            if (string.IsNullOrWhiteSpace(defaultAgentId))
+            {
+                defaultAgentId = "claude";
+            }
+
+            Runtime.OpenAgentTab(defaultAgentId);
+            BumpRender();
+            return;
+        }
+
+        CreateNewAgentTab();
+        BumpRender();
+    }
+
+    private void CycleActiveTab(int delta)
+    {
+        var changed = false;
+        if (IsBotMode)
+        {
+            if (EffectiveBotDock is { Workspace: { ActivePane: { } active } workspace })
+            {
+                var group = workspace.FindGroupContaining(active);
+                if (group is not null && group.Panes.Count >= 2)
+                {
+                    var idx = group.IndexOf(active);
+                    if (idx >= 0)
+                    {
+                        var next = (idx + delta + group.Panes.Count) % group.Panes.Count;
+                        changed = EffectiveBotDock.ActivateTab(group.Panes[next].Id);
+                    }
+                }
+            }
+        }
+        else if (EffectiveProjectDock is { } dock)
+        {
+            changed = dock.CycleTab(delta);
+        }
+
+        if (changed)
+        {
+            BumpRender();
+        }
+    }
+
+    private void SelectActiveTab(int oneBasedIndex)
+    {
+        var changed = false;
+        if (IsBotMode)
+        {
+            if (EffectiveBotDock is { Workspace: { } workspace })
+            {
+                var group = workspace.ActivePane is { } active
+                    ? workspace.FindGroupContaining(active)
+                    : workspace.AllGroups().FirstOrDefault();
+                if (group is not null && oneBasedIndex >= 1 && oneBasedIndex <= group.Panes.Count)
+                {
+                    changed = EffectiveBotDock.ActivateTab(group.Panes[oneBasedIndex - 1].Id);
+                }
+            }
+        }
+        else if (EffectiveProjectDock is { } dock)
+        {
+            changed = dock.SelectTab(oneBasedIndex);
+        }
+
+        if (changed)
+        {
+            BumpRender();
+        }
+    }
+
+    private void TogglePluginMarketplaceShortcut()
+    {
+        if (IsPluginMarketplaceMode)
+        {
+            ClosePluginMarketplace();
+        }
+        else
+        {
+            OpenPluginMarketplace();
+        }
+    }
+
+    private void TriggerNewBotShortcut()
+    {
+        if (IsPluginMarketplaceMode)
+        {
+            ClosePluginMarketplace();
+        }
+
+        EffectiveSidebarState.IsBotMode = true;
+        HandleOpenNewBotModal();
+        BumpRender();
+    }
 
     private void ToggleSettings()
     {
@@ -3251,7 +4052,7 @@
         }
         else
         {
-            _localBots.RemoveAll(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+            LocalBots.RemoveAll(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
         }
 
         Runtime?.ReleaseBotDock(botId);
@@ -3349,10 +4150,10 @@
                 binding.Enabled = enabled;
             }
 
-            var index = _botChannels.FindIndex(c => string.Equals(c.Id, entry.Id, StringComparison.Ordinal));
+            var index = LocalBotChannels.FindIndex(c => string.Equals(c.Id, entry.Id, StringComparison.Ordinal));
             if (index >= 0)
             {
-                _botChannels[index] = _botChannels[index] with
+                LocalBotChannels[index] = LocalBotChannels[index] with
                 {
                     IsConnected = enabled,
                     StatusText = enabled ? "Enabled" : "Disabled",
@@ -3379,7 +4180,7 @@
         else
         {
             SelectedBot?.Channels.RemoveAll(c => string.Equals(c.Id, entry.Id, StringComparison.Ordinal));
-            _botChannels.RemoveAll(c => string.Equals(c.Id, entry.Id, StringComparison.Ordinal));
+            LocalBotChannels.RemoveAll(c => string.Equals(c.Id, entry.Id, StringComparison.Ordinal));
         }
 
         BumpRender();
@@ -3675,6 +4476,7 @@
         hc.Add(IsPluginMarketplaceMode);
         hc.Add(HasCurrentProject);
         hc.Add(Runtime is { IsRunConfigsOpen: true });
+        hc.Add(_activePluginPopoverKey, StringComparer.Ordinal);
         hc.Add(AppLangResources.CurrentLanguage, StringComparer.OrdinalIgnoreCase);
 
         var indicators = PluginIndicators;
@@ -3759,7 +4561,7 @@
         }
         else
         {
-            _localBots.Add(bot);
+            LocalBots.Add(bot);
         }
 
         SelectedBotId = persisted.Id;
@@ -3779,7 +4581,7 @@
 
     private void HandleBotGroupCreated(AwBotGroupEntry group)
     {
-        _botGroups.Add(group);
+        LocalBotGroups.Add(group);
         SelectedBotGroupId = group.Id;
         BotSubMode = "group";
         ActiveBotModal = "";
@@ -3831,7 +4633,7 @@
         }
         else
         {
-            _botChannels.Add(entry);
+            LocalBotChannels.Add(entry);
         }
 
         ActiveBotModal = "";

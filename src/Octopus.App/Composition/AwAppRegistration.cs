@@ -4,8 +4,6 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Acp.Process;
 using Octopus.Agents;
-using Octopus.Agents.Probes;
-using Octopus.Agents.Signals;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui.Live;
 using Octopus.App.Appearance;
@@ -29,10 +27,14 @@ using Octopus.Core.Updates;
 using Octopus.FileSystem;
 using Octopus.Git;
 using Octopus.Platform;
+using Octopus.Plugins;
+using Octopus.Plugins.Catalog;
 using Octopus.Plugins.Customizations;
 using Octopus.Plugins.Jaunt;
 using Octopus.Plugins.Runtime;
+using Octopus.Plugins.Runtime.Modules;
 using Octopus.Plugins.Security;
+using Octopus.Plugins.Usage;
 using Octopus.Runtime;
 using Octopus.Runtime.Headless;
 using Octopus.Ssh;
@@ -68,6 +70,12 @@ internal static class AwAppRegistration
 
         // Upgrade the plugin runtime factory to the real Jaunt JS engine.
         services.Replace(ServiceDescriptor.Singleton<IPluginRuntimeFactory, JauntPluginRuntimeFactory>());
+
+        // Wire the live AwAUI workbench module and text-editor buffer provider into the single shared PluginManager.
+        services.AddSingleton<AwDeferredPluginWorkbenchModule>();
+        services.AddSingleton<IPluginApiModule>(static sp => sp.GetRequiredService<AwDeferredPluginWorkbenchModule>());
+        services.TryAddSingleton<AwDeferredTextEditorBufferProvider>();
+        services.TryAddSingleton<IPluginTextEditorBufferProvider>(static sp => sp.GetRequiredService<AwDeferredTextEditorBufferProvider>());
 
         // Debounce store writes in the desktop app (flushed on exit/dispose) to avoid redundant fsyncs.
         services.Replace(ServiceDescriptor.Singleton<IPluginStateStore>(static sp =>
@@ -119,36 +127,28 @@ internal static class AwAppRegistration
             sp.GetRequiredService<AcpLaunchResolver>(),
             sp.GetRequiredService<IAcpSessionFactory>()));
 
-        services.AddSingleton(static sp => new AwPluginRuntimeHost(new AwPluginRuntimeHostOptions
-        {
-            BuiltinPluginRoots = ResolveBuiltinPluginRoots(),
-            DevPluginDirectories = static () => (Environment.GetEnvironmentVariable(DevPluginsVariable) ?? string.Empty)
-                .Split(Path.PathSeparator, StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries),
-            Paths = sp.GetRequiredService<IAppPaths>(),
-            StateStore = sp.GetRequiredService<IPluginStateStore>(),
-            Settings = sp.GetRequiredService<ISettingsStore>(),
-            ThemeService = sp.GetRequiredService<AwThemeService>(),
-            EffectsState = sp.GetRequiredService<AwThemeEffectsState>(),
-            ExplorerState = sp.GetRequiredService<AwExplorerPanelState>(),
-            ProjectService = sp.GetRequiredService<IProjectService>(),
-            ProjectContext = sp.GetService<IPluginProjectContext>(),
-            DeviceContext = sp.GetService<IPluginDeviceContext>(),
-            GitService = sp.GetRequiredService<IGitService>(),
-            AgentCatalog = sp.GetRequiredService<IAgentCatalog>(),
-            AgentScanner = sp.GetRequiredService<IAgentScanner>(),
-            TelemetryService = sp.GetService<ISessionTelemetryService>(),
-            SignalHub = sp.GetService<ISignalHub>(),
-            ProbeRunner = sp.GetService<IProbeRunner>(),
-            SecretStore = sp.GetService<ISecretStore>(),
-            FileAccessService = sp.GetRequiredService<IFileAccessService>(),
-            TrashService = sp.GetService<ITrashService>(),
-            FileOpener = sp.GetService<IFileOpener>(),
-            PlatformServices = sp.GetRequiredService<AwPlatformServices>(),
-            LoginEnvironment = sp.GetService<ILoginEnvironment>(),
-            ExecutableLocator = sp.GetService<IExecutableLocator>(),
-            UserHome = sp.GetService<UserHome>(),
-            Consent = sp.GetService<IPluginConsent>(),
-        }));
+        // Reuse the DI-registered headless PluginManager, catalog, usage/price/config stores, and ChannelsModule
+        // (shared directly with BotChannelRuntime) instead of constructing a second isolated 19-module stack.
+        services.AddSingleton(static sp => new AwPluginRuntimeHost(
+            sp.GetRequiredService<PluginPaths>(),
+            sp.GetRequiredService<PluginHostInfo>(),
+            sp.GetRequiredService<IPluginStateStore>(),
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetRequiredService<IPluginCatalog>(),
+            sp.GetRequiredService<IPluginRuntimeFactory>(),
+            sp.GetRequiredService<PluginManager>(),
+            sp.GetRequiredService<UsageRegistry>(),
+            sp.GetRequiredService<ModelPriceCatalog>(),
+            sp.GetRequiredService<PluginConfigStore>(),
+            sp.GetRequiredService<ChannelsModule>(),
+            sp.GetRequiredService<ISessionTelemetryService>(),
+            sp.GetRequiredService<IPluginProjectContext>(),
+            sp.GetRequiredService<AwThemeService>(),
+            sp.GetRequiredService<AwThemeEffectsState>(),
+            sp.GetRequiredService<AwExplorerPanelState>(),
+            sp.GetRequiredService<AwPlatformServices>(),
+            sp.GetRequiredService<AwDeferredPluginWorkbenchModule>(),
+            sp.GetService<AwDeferredTextEditorBufferProvider>()));
 
         services.AddSingleton(static sp => new AwBotRuntimeBridge(
             sp.GetRequiredService<IBotService>(),
@@ -158,8 +158,11 @@ internal static class AwAppRegistration
             sp.GetRequiredService<AwPlatformServices>().Dispatcher,
             sp.GetService<TimeProvider>()));
 
+        // Resolve RemoteHostRuntime (and its 38-dependency HeadlessHostWorkspace) lazily on demand so cold startup
+        // skips it completely when both LAN and Relay hosting are disabled.
+        services.AddSingleton(static sp => new Lazy<RemoteHostRuntime>(sp.GetRequiredService<RemoteHostRuntime>));
         services.AddSingleton(static sp => new AwRemoteHostBridge(
-            sp.GetRequiredService<RemoteHostRuntime>(),
+            sp.GetRequiredService<Lazy<RemoteHostRuntime>>(),
             sp.GetRequiredService<RemoteIdentityProvider>(),
             sp.GetRequiredService<ISettingsStore>(),
             sp.GetService<RemoteClientRuntime>(),

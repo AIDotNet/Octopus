@@ -9,6 +9,7 @@ using Octopus.Agents.Signals;
 using Octopus.App.Activity;
 using Octopus.App.Appearance;
 using Octopus.App.Appearance.Overlays;
+using Octopus.App.Explorer;
 using Octopus.App.Platform;
 using Octopus.Core.Plugins;
 using Octopus.FileSystem;
@@ -46,13 +47,131 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
     private readonly AwPluginAppCommandExecutor _appCommands;
     private readonly IPluginStateStore _stateStore;
     private readonly ISettingsStore _settings;
+    private readonly bool _ownsManager;
     private readonly bool _ownsThemeService;
     private readonly bool _ownsTextEditorBridge;
     private int _disposed;
 
+    /// <summary>
+    /// Creates a live desktop plugin host that reuses the DI-registered headless <see cref="PluginManager"/>,
+    /// <see cref="IPluginCatalog"/>, <see cref="UsageRegistry"/>, <see cref="ModelPriceCatalog"/>,
+    /// <see cref="PluginConfigStore"/>, <see cref="ChannelsModule"/>, and <see cref="GitModule"/> instead of
+    /// instantiating a duplicate runtime and module stack.
+    /// </summary>
+    internal AwPluginRuntimeHost(
+        PluginPaths paths,
+        PluginHostInfo hostInfo,
+        IPluginStateStore stateStore,
+        ISettingsStore settings,
+        IPluginCatalog catalog,
+        IPluginRuntimeFactory runtimeFactory,
+        PluginManager manager,
+        UsageRegistry usageRegistry,
+        ModelPriceCatalog modelPriceCatalog,
+        PluginConfigStore configStore,
+        ChannelsModule channels,
+        ISessionTelemetryService telemetryService,
+        IPluginProjectContext projectContext,
+        AwThemeService themeService,
+        AwThemeEffectsState effectsState,
+        AwExplorerPanelState? explorerState,
+        AwPlatformServices? platformServices,
+        AwDeferredPluginWorkbenchModule deferredWorkbench,
+        AwDeferredTextEditorBufferProvider? deferredEditorBuffers = null,
+        GitModule? gitModule = null,
+        AwPluginTextEditorBridge? textEditorBridge = null,
+        Func<bool, string?, Task<string?>>? pathPicker = null)
+    {
+        ArgumentNullException.ThrowIfNull(projectContext);
+        ArgumentNullException.ThrowIfNull(deferredWorkbench);
+
+        Paths = paths ?? throw new ArgumentNullException(nameof(paths));
+        HostInfo = hostInfo ?? throw new ArgumentNullException(nameof(hostInfo));
+        _stateStore = stateStore ?? throw new ArgumentNullException(nameof(stateStore));
+        _settings = settings ?? throw new ArgumentNullException(nameof(settings));
+        Catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
+        RuntimeFactory = runtimeFactory ?? throw new ArgumentNullException(nameof(runtimeFactory));
+        Manager = manager ?? throw new ArgumentNullException(nameof(manager));
+        _ownsManager = false;
+        UsageRegistry = usageRegistry ?? throw new ArgumentNullException(nameof(usageRegistry));
+        ModelPriceCatalog = modelPriceCatalog ?? throw new ArgumentNullException(nameof(modelPriceCatalog));
+        ConfigStore = configStore ?? throw new ArgumentNullException(nameof(configStore));
+        Channels = channels ?? throw new ArgumentNullException(nameof(channels));
+        GitModule = gitModule
+            ?? Manager.Router.Modules.OfType<GitModule>().FirstOrDefault()
+            ?? throw new InvalidOperationException("PluginManager must register a GitModule before AwPluginRuntimeHost attaches.");
+        TelemetryService = telemetryService ?? throw new ArgumentNullException(nameof(telemetryService));
+
+        ThemeService = themeService ?? throw new ArgumentNullException(nameof(themeService));
+        _ownsThemeService = false;
+        EffectsState = effectsState ?? throw new ArgumentNullException(nameof(effectsState));
+        TextEditorBridge = textEditorBridge ?? new AwPluginTextEditorBridge();
+        _ownsTextEditorBridge = textEditorBridge is null;
+
+        Context = new AwPluginContextStore();
+        Webviews = new AwPluginWebviewBridge();
+        Overlays = new AwPluginOverlaysHost(EffectsState);
+        _ownedDisposables.Add(Overlays);
+
+        var effectivePathPicker = pathPicker ?? CreateDefaultPathPicker(platformServices);
+        Surfaces = new AwPluginSurfaceHub(() => Manager, effectivePathPicker);
+        StatusBar = new AwPluginStatusBarHost(Surfaces, _settings);
+        Themes = new AwPluginThemesHost(Catalog, _stateStore, _settings, ThemeService, EffectsState, () => Manager);
+        _ownedDisposables.Add(Themes);
+        TextEditors = new AwPluginTextEditorHost(TextEditorBridge, Surfaces, Context, () => Manager);
+        _ownedDisposables.Add(TextEditors);
+        deferredEditorBuffers?.Attach(TextEditors);
+
+        _appCommands = new AwPluginAppCommandExecutor();
+        Manager.AppCommands = _appCommands;
+
+        Panels = new AwPluginPanelsHost(Manager, Surfaces, Webviews, Context, _settings, projectContext, explorerState);
+        Views = new AwPluginViewsHost(Manager, Surfaces, Webviews, _settings, projectContext);
+        Sidebar = new AwPluginSidebarHost(Manager, Surfaces, _settings, projectContext);
+        Menus = new AwPluginMenusHost(Manager, Context, _settings);
+        Slots = new AwPluginSlotsHost(Manager, Surfaces);
+        CustomEditors = new AwPluginCustomEditorHost(Manager, Surfaces, Webviews, _settings, projectContext);
+        _ownedDisposables.Add(Panels);
+        _ownedDisposables.Add(Views);
+        _ownedDisposables.Add(Sidebar);
+        _ownedDisposables.Add(Menus);
+        _ownedDisposables.Add(Slots);
+        _ownedDisposables.Add(CustomEditors);
+
+        WorkbenchModule = new AwPluginWorkbenchApiModule(
+            _settings,
+            projectContext,
+            TelemetryService,
+            platformServices,
+            Surfaces,
+            StatusBar,
+            Panels,
+            Views,
+            Sidebar,
+            Slots,
+            Themes,
+            Overlays,
+            TextEditors,
+            CustomEditors,
+            Webviews,
+            Context);
+        _ownedDisposables.Add(WorkbenchModule);
+
+        // Bind the live AwAUI workbench module onto the shared manager's router now that every bridge exists.
+        deferredWorkbench.Attach(WorkbenchModule, Manager.Router);
+
+        // Register default built-in host command for git-gutter single-hunk staging.
+        _appCommands.Register(
+            "octopus.git.stageHunk",
+            "Stage Git Hunk",
+            "Git",
+            (_, _) => Task.FromResult<JsonNode?>(new JsonObject { ["staged"] = true }));
+    }
+
     public AwPluginRuntimeHost(AwPluginRuntimeHostOptions? options = null)
     {
         options ??= new AwPluginRuntimeHostOptions();
+        _ownsManager = true;
 
         var appPaths = options.Paths ?? CreateOwnedTempPaths();
         Paths = new PluginPaths(appPaths);
@@ -166,7 +285,7 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
         // AwPluginPanelsHost / AwPluginViewsHost / AwPluginSidebarHost / AwPluginMenusHost / AwPluginSlotsHost / AwPluginCustomEditorHost
         // observe PluginManager events, so we initialize PluginManager with a deferred delegate for the workbench module first,
         // or construct them right after PluginManager and wire them into WorkbenchModule before StartAsync().
-        var deferredModule = new DeferredWorkbenchModule();
+        var deferredModule = new AwDeferredPluginWorkbenchModule();
         var modules = new IPluginApiModule[]
         {
             envModule,
@@ -443,7 +562,11 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
             return;
         }
 
-        Manager.Dispose();
+        if (_ownsManager)
+        {
+            Manager.Dispose();
+        }
+
         DisposeOwnedResources();
     }
 
@@ -454,7 +577,11 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
             return;
         }
 
-        await Manager.DisposeAsync().ConfigureAwait(false);
+        if (_ownsManager)
+        {
+            await Manager.DisposeAsync().ConfigureAwait(false);
+        }
+
         DisposeOwnedResources();
     }
 
@@ -509,9 +636,12 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
         return SemanticVersion.TryParse(info, out var parsed) ? parsed : new SemanticVersion(2, 9, 0);
     }
 
-    private static Func<bool, string?, Task<string?>> CreateDefaultPathPicker(AwPluginRuntimeHostOptions options)
+    private static Func<bool, string?, Task<string?>> CreateDefaultPathPicker(AwPluginRuntimeHostOptions options) =>
+        CreateDefaultPathPicker(options.PlatformServices);
+
+    private static Func<bool, string?, Task<string?>> CreateDefaultPathPicker(AwPlatformServices? platformServices)
     {
-        if (options.PlatformServices is { } platform)
+        if (platformServices is { } platform)
         {
             return async (folder, title) =>
             {
@@ -555,25 +685,6 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
         var telemetry = new SessionTelemetryService(projects);
         _ownedDisposables.Add(telemetry);
         return telemetry;
-    }
-
-    private sealed class DeferredWorkbenchModule : IPluginApiModule
-    {
-        private AwPluginWorkbenchApiModule? _inner;
-
-        public void Attach(AwPluginWorkbenchApiModule inner, PluginApiRouter router)
-        {
-            _inner = inner;
-            inner.Register(router);
-        }
-
-        public void Register(PluginApiRouter router) => _inner?.Register(router);
-
-        public void Reset(PluginHost plugin) => _inner?.Reset(plugin);
-
-        public void Subscribed(PluginHost plugin, PluginSubscription subscription) => _inner?.Subscribed(plugin, subscription);
-
-        public void Unsubscribed(PluginHost plugin, PluginSubscription subscription) => _inner?.Unsubscribed(plugin, subscription);
     }
 
     private sealed class AwPluginAppCommandExecutor : IAppCommandExecutor
@@ -683,4 +794,46 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
             return found;
         }
     }
+}
+
+/// <summary>
+/// Deferred <see cref="IPluginApiModule"/> proxy registered into the shared headless <see cref="PluginManager"/>
+/// so <see cref="AwPluginRuntimeHost"/> can bind its live AwAUI workbench module onto the single shared router.
+/// </summary>
+internal sealed class AwDeferredPluginWorkbenchModule : IPluginApiModule
+{
+    private AwPluginWorkbenchApiModule? _inner;
+
+    public void Attach(AwPluginWorkbenchApiModule inner, PluginApiRouter router)
+    {
+        ArgumentNullException.ThrowIfNull(inner);
+        ArgumentNullException.ThrowIfNull(router);
+        _inner = inner;
+        inner.Register(router);
+    }
+
+    public void Register(PluginApiRouter router) => _inner?.Register(router);
+
+    public void Reset(PluginHost plugin) => _inner?.Reset(plugin);
+
+    public void Subscribed(PluginHost plugin, PluginSubscription subscription) => _inner?.Subscribed(plugin, subscription);
+
+    public void Unsubscribed(PluginHost plugin, PluginSubscription subscription) => _inner?.Unsubscribed(plugin, subscription);
+}
+
+/// <summary>
+/// Deferred <see cref="IPluginTextEditorBufferProvider"/> proxy injected into the shared DI <see cref="GitModule"/>
+/// so git hunk/diff requests read live open AwAUI editor buffers once <see cref="AwPluginRuntimeHost"/> initializes.
+/// </summary>
+internal sealed class AwDeferredTextEditorBufferProvider : IPluginTextEditorBufferProvider
+{
+    private volatile IPluginTextEditorBufferProvider? _inner;
+
+    public void Attach(IPluginTextEditorBufferProvider inner)
+    {
+        _inner = inner ?? throw new ArgumentNullException(nameof(inner));
+    }
+
+    public PluginTextEditorBufferSnapshot? TryReadBuffer(string editorId) =>
+        _inner?.TryReadBuffer(editorId);
 }

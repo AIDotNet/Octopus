@@ -3252,7 +3252,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 Title = AppLangResources.Get(AppLangResourceKind.Terminals),
                 WorkingDirectory = project.Path,
             },
-            warmDocking: WarmDocking);
+            warmDocking: WarmDocking,
+            projects: _projects);
 
         dock.ActivePaneChanged += (_, pane) =>
         {
@@ -5854,6 +5855,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
     {
         _projects.Changed += OnProjectsChanged;
         _settings.Changed += OnSettingsChanged;
+        _platformServices.PlatformAttached += OnPlatformAttached;
         AppLangResources.LanguageChanged += OnGlobalLanguageChanged;
         SidebarState.Changed += OnSidebarChanged;
         SidebarState.ProjectSelected += OnSidebarProjectSelected;
@@ -5912,6 +5914,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
     {
         _projects.Changed -= OnProjectsChanged;
         _settings.Changed -= OnSettingsChanged;
+        _platformServices.PlatformAttached -= OnPlatformAttached;
         AppLangResources.LanguageChanged -= OnGlobalLanguageChanged;
         SidebarState.Changed -= OnSidebarChanged;
         SidebarState.ProjectSelected -= OnSidebarProjectSelected;
@@ -8316,19 +8319,39 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         // In live desktop runs (real PlatformBackend), trigger a background scan if cache is empty so installed ACP agents appear immediately.
-        if (_platformServices.Platform is not null && _agentScanner.Current.Installations.Count == 0 && !_agentScanner.IsScanning)
+        TriggerInitialAgentScanIfLive();
+    }
+
+    private void OnPlatformAttached()
+    {
+        if (_disposed)
         {
-            _ = Task.Run(async () =>
-            {
-                try
-                {
-                    await _agentScanner.ScanAsync(CancellationToken.None).ConfigureAwait(false);
-                }
-                catch (Exception)
-                {
-                }
-            }, CancellationToken.None);
+            return;
         }
+
+        TriggerInitialAgentScanIfLive();
+    }
+
+    private void TriggerInitialAgentScanIfLive()
+    {
+        if (_agentScanner is null
+            || _platformServices.Platform is null
+            || _agentScanner.Current.Installations.Count > 0
+            || _agentScanner.IsScanning)
+        {
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await _agentScanner.ScanAsync(CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+            }
+        }, CancellationToken.None);
     }
 
     private void OnAgentScannerChanged(object? sender, EventArgs e)
