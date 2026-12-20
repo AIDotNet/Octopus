@@ -212,12 +212,40 @@ public sealed class McpStdioBridgeTests
             using var client = await gateway.AcceptTcpClientAsync(ct);
             using var stream = client.GetStream();
             var buf = new byte[4096];
-            var n = await stream.ReadAsync(buf, ct);
-            seenRequest = Encoding.UTF8.GetString(buf, 0, n);
+            var received = new MemoryStream();
+            var headerEnd = -1;
+            var contentLength = 0;
+            while (true)
+            {
+                var n = await stream.ReadAsync(buf, ct);
+                if (n == 0) break;
+                received.Write(buf, 0, n);
+                var text = Encoding.UTF8.GetString(received.GetBuffer(), 0, (int)received.Length);
+                if (headerEnd < 0)
+                {
+                    var idx = text.IndexOf("\r\n\r\n", StringComparison.Ordinal);
+                    if (idx >= 0)
+                    {
+                        headerEnd = idx + 4;
+                        foreach (var line in text[..idx].Split("\r\n"))
+                        {
+                            if (line.StartsWith("Content-Length:", StringComparison.OrdinalIgnoreCase)
+                                && int.TryParse(line["Content-Length:".Length..].Trim(), out var len))
+                            {
+                                contentLength = len;
+                            }
+                        }
+                    }
+                }
+                if (headerEnd >= 0 && received.Length >= headerEnd + contentLength) break;
+            }
+            seenRequest = Encoding.UTF8.GetString(received.GetBuffer(), 0, (int)received.Length);
             var payload = """{"jsonrpc":"2.0","id":42,"result":{"ok":true}}""";
             var hexLen = payload.Length.ToString("X", System.Globalization.CultureInfo.InvariantCulture);
             var resp = $"HTTP/1.1 200 OK\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n{hexLen}\r\n{payload}\r\n0\r\n\r\n";
             await stream.WriteAsync(Encoding.UTF8.GetBytes(resp), ct);
+            await stream.FlushAsync(ct);
+            client.Client.Shutdown(SocketShutdown.Send);
         }, ct);
 
         using var stdin = new MemoryStream(Encoding.UTF8.GetBytes("""{"jsonrpc":"2.0","id":42,"method":"ping"}""" + "\n"));

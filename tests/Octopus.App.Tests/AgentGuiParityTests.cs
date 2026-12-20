@@ -410,8 +410,12 @@ public sealed class AgentGuiParityTests
             Assert.True(slider.IsAfterburnerTimerRunning);
 
             // Allow wall-clock UIClock spring + afterburner ticks to queue onto the headless dispatcher on the UI thread
-            Thread.Sleep(60);
-            session.PumpFrames(4);
+            var sliderDeadline = Environment.TickCount64 + 2_000;
+            while (slider.DisplayFraction <= 0.0 && Environment.TickCount64 < sliderDeadline)
+            {
+                Thread.Sleep(15);
+                session.PumpFrames(2);
+            }
             Assert.True(slider.DisplayFraction > 0.0);
             Assert.Equal("true", FindByAttr(root, "data-slot", "stepped-slider-track")?.GetAttribute("data-afterburner"));
 
@@ -444,8 +448,12 @@ public sealed class AgentGuiParityTests
         Assert.Equal(3, FindAllByAttr(permRoot, "data-slot", "permission-stop").Count);
 
         permPanel.SelectStop("bypassPermissions");
-        Thread.Sleep(60);
-        session.PumpFrames(4);
+        var permDeadline = Environment.TickCount64 + 2_000;
+        while (permPanel.DisplayFraction <= 0.0 && Environment.TickCount64 < permDeadline)
+        {
+            Thread.Sleep(15);
+            session.PumpFrames(2);
+        }
         Assert.Equal("bypassPermissions", chosenPerm);
         Assert.Equal("bypassPermissions", FindByAttr(permRoot, "data-slot", "permission-segmented-panel")?.GetAttribute("data-selected"));
         Assert.True(permPanel.DisplayFraction > 0.0);
