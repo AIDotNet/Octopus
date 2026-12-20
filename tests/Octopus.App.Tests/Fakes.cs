@@ -122,6 +122,17 @@ public sealed class FakeAgentInstaller : IAgentInstaller
     /// <summary>Called on a successful install, e.g. to make a fake scanner find the agent.</summary>
     public Action<AgentInstallPlan>? OnInstalled { get; set; }
 
+    public Dictionary<string, string?> LatestVersions { get; } = new(StringComparer.Ordinal);
+    private int _versionChecks;
+    public int VersionChecks => Volatile.Read(ref _versionChecks);
+
+    public Task<string?> CheckLatestVersionAsync(
+        AgentDefinition definition, AgentInstallation? installation = null, CancellationToken cancellationToken = default)
+    {
+        Interlocked.Increment(ref _versionChecks);
+        return Task.FromResult(LatestVersions.GetValueOrDefault(definition.Id));
+    }
+
     public Task<AgentInstallPlan?> PlanAsync(AgentDefinition definition, CancellationToken cancellationToken = default) =>
         PlanAsync(definition.Id, definition.Detect.InstallHints, cancellationToken);
 
@@ -150,6 +161,7 @@ public sealed class FakeAgentInstaller : IAgentInstaller
 
 public sealed class FakeDialogService : IDialogService
 {
+    public Action? BeforeConfirmationReturns { get; set; }
     public bool Answer { get; set; } = true;
     public int Asked { get; private set; }
     public string? LastTitle { get; private set; }
@@ -398,6 +410,7 @@ public sealed class FakeDialogService : IDialogService
         Asked++;
         LastTitle = title;
         LastDescription = description;
+        BeforeConfirmationReturns?.Invoke();
         return Task.FromResult(Answer);
     }
 

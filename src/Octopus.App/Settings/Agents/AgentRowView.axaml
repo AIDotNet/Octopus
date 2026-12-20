@@ -168,7 +168,7 @@
                     <arc:Button Variant="Secondary"
                                 Size="Small"
                                 IsVisible="{Binding ShowUpdateButton}"
-                                IsEnabled="{Binding !IsUpgrading}"
+                                IsEnabled="{Binding !IsUpdateBusy}"
                                 Content="{Binding UpdateButtonText}"
                                 Command="{Binding RunUpdateCommand}"
                                 arc:Tooltip.Tip="{Binding UpdateTooltip}"

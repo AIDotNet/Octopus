@@ -49,7 +49,9 @@ internal sealed class InstallFlow(
     public Task<InstallOutcome> RunAsync(string name, AgentInstallPlan plan, bool asAdmin) =>
         RunCoreAsync(name, plan, asAdmin, isUpgrade: false, extraNote: null);
 
-    private async Task<InstallOutcome> RunCoreAsync(string name, AgentInstallPlan plan, bool asAdmin, bool isUpgrade, string? extraNote)
+    private async Task<InstallOutcome> RunCoreAsync(
+        string name, AgentInstallPlan plan, bool asAdmin, bool isUpgrade, string? extraNote,
+        bool reviewed = false, Func<Task<bool>>? validate = null, CancellationToken cancellationToken = default)
     {
         var elevate = asAdmin || plan.Elevation == InstallElevation.Required;
         var inTerminal = !installer.CanElevateInBackground && (elevate || plan.IsScript) && CanUseTerminal;
@@ -62,7 +64,7 @@ internal sealed class InstallFlow(
         }
 
         var shownCommand = inTerminal ? installer.BuildTerminalCommand(plan, elevate).Arguments[^1] : plan.CommandLine;
-        if (dialogs is not null)
+        if (dialogs is not null && !reviewed)
         {
             var description = (elevate, inTerminal, plan.IsScript) switch
             {
@@ -88,6 +90,12 @@ internal sealed class InstallFlow(
             if (!confirmed) return new InstallOutcome(true, false, false, null);
         }
 
+        cancellationToken.ThrowIfCancellationRequested();
+        if (validate is not null && !await validate())
+        {
+            return new InstallOutcome(false, false, false, AppLangResources.Get(AppLangResourceKind.AgentCliUpdateChanged));
+        }
+
         if (inTerminal)
         {
             var command = installer.BuildTerminalCommand(plan, elevate);
@@ -104,7 +112,9 @@ internal sealed class InstallFlow(
             return done ? new InstallOutcome(false, true, false, null) : new InstallOutcome(true, false, false, null);
         }
 
-        var result = elevate ? await installer.InstallElevatedAsync(plan) : await installer.InstallAsync(plan);
+        var result = elevate
+            ? await installer.InstallElevatedAsync(plan, cancellationToken)
+            : await installer.InstallAsync(plan, cancellationToken);
         if (result.Succeeded) return new InstallOutcome(false, true, false, null);
         var needsAdmin = result.NeedsAdmin && !elevate;
         var error = needsAdmin
@@ -152,15 +162,19 @@ internal sealed class InstallFlow(
         bool usesAcpAdapter,
         IAgentScanner scanner,
         Func<bool>? clearAdapterCache = null,
-        Func<bool>? isCancelled = null)
+        string? expectedPath = null,
+        string? targetVersion = null,
+        bool reviewed = false,
+        Func<Task<bool>>? validate = null,
+        CancellationToken cancellationToken = default)
     {
         try
         {
             var note = AppLangResources.Get(usesAcpAdapter
                 ? AppLangResourceKind.SettingsUpdateSessionsAndAdapterNote
                 : AppLangResourceKind.SettingsUpdateSessionsNote);
-            var outcome = await RunCoreAsync(name, plan, asAdmin, isUpgrade: true, extraNote: note);
-            if (outcome.Cancelled || isCancelled?.Invoke() == true)
+            var outcome = await RunCoreAsync(name, plan, asAdmin, isUpgrade: true, extraNote: note, reviewed, validate, cancellationToken);
+            if (outcome.Cancelled)
             {
                 return new AgentUpgradeAttempt(true, false, false, previousVersion, null, false, null);
             }
@@ -168,19 +182,32 @@ internal sealed class InstallFlow(
             {
                 return new AgentUpgradeAttempt(false, false, outcome.NeedsAdmin, previousVersion, null, false, outcome.Error);
             }
-            var adapterCleared = clearAdapterCache?.Invoke() == true;
-            await scanner.ScanAsync();
-            if (isCancelled?.Invoke() == true)
+            var scan = await Task.Run(() => scanner.ScanForUpgradeAsync(agentId, cancellationToken), cancellationToken);
+            var updated = scan.Installations.FirstOrDefault(item => string.Equals(item.AgentId, agentId, StringComparison.OrdinalIgnoreCase));
+            var version = expectedPath is null || updated?.Path == expectedPath ? updated?.Version : null;
+            var error = AgentUpgradePlanner.GetVerificationFailure(previousVersion, version, targetVersion) switch
             {
-                return new AgentUpgradeAttempt(true, false, false, previousVersion, null, adapterCleared, null);
+                AgentUpgradeVerification.VersionUnavailable => AppLangResources.Get(AppLangResourceKind.AgentCliUpdateVersionUnavailable),
+                AgentUpgradeVerification.NoIncrease => AppLangResources.Format(AppLangResourceKind.AgentCliUpdateNoIncrease, previousVersion),
+                AgentUpgradeVerification.BelowTarget => AppLangResources.Format(AppLangResourceKind.AgentCliUpdateBelowTarget, version, targetVersion),
+                _ => null,
+            };
+            if (error is not null)
+            {
+                return new AgentUpgradeAttempt(false, false, false, previousVersion, version, false, error);
             }
-            var updated = scanner.Find(agentId);
-            return new AgentUpgradeAttempt(false, true, false, previousVersion, updated?.Version, adapterCleared, null);
+            var adapterCleared = clearAdapterCache is not null && await Task.Run(clearAdapterCache, cancellationToken);
+            return new AgentUpgradeAttempt(false, true, false, previousVersion, version, adapterCleared, null);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            return new AgentUpgradeAttempt(true, false, false, previousVersion, null, false, null);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
+            System.Diagnostics.Trace.TraceWarning("Agent CLI update failed for {0} ({1}).", agentId, ex.GetType().Name);
             return new AgentUpgradeAttempt(false, false, false, previousVersion, null, false,
-                AppLangResources.Format(AppLangResourceKind.SettingsUpdateAgentFailed, ex.Message));
+                AppLangResources.Format(AppLangResourceKind.SettingsUpdateAgentFailed, LastLine(ex.Message)));
         }
     }
 

@@ -78,6 +78,7 @@ public class MainWindow : ArcWindow
         Closed += (_, _) =>
         {
             StartupTrace.Log("window:closed");
+            _shell.AgentCliUpdates?.SetWindowVisible(false);
             _theme.DensityChanged -= OnDensityChanged;
             PluginThemes.ActiveEffectsChanged -= OnThemeEffectsChanged;
             _memoryTrim.AttachShellView(null);
@@ -264,6 +265,7 @@ public class MainWindow : ArcWindow
     {
         var visible = IsVisible && WindowState != WindowState.Minimized;
         var active = activeOverride ?? IsActive;
+        _shell.AgentCliUpdates?.SetWindowVisible(visible);
         if (visible && active)
         {
             _shellView.CancelPendingSkiaGpuPurge();

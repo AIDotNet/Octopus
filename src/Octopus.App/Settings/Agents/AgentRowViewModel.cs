@@ -69,6 +69,11 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
     [NotifyPropertyChangedFor(nameof(CanUpdate), nameof(ShowUpdateButton), nameof(UpdateButtonText), nameof(UpdateTooltip))]
     public partial AgentInstallPlan? UpgradePlan { get; set; }
 
+    internal AgentInstallPlan? ManualUpgradePlan { get; set; }
+
+    [ObservableProperty]
+    public partial bool IsUpdateBusy { get; set; }
+
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(ShowUpdateButton), nameof(UpdateButtonText))]
     public partial bool IsUpgrading { get; set; }
@@ -116,7 +121,7 @@ public sealed partial class AgentRowViewModel : ObservableObject, IDisposable
         : AppLangResources.Get(AppLangResourceKind.SettingsUpdateAgent);
 
     [RelayCommand]
-    private Task RunUpdateAsync() => CanUpdate && !IsUpgrading ? Updater!(this) : Task.CompletedTask;
+    private Task RunUpdateAsync() => CanUpdate && !IsUpdateBusy ? Updater!(this) : Task.CompletedTask;
 
     public AgentRowViewModel(AgentDefinition definition, AgentInstallation? installation, AgentServices services)
     {

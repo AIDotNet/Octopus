@@ -22,6 +22,7 @@ internal static class ShellModule
 
         // Services
         services.AddSingleton<SettingsNavigator>();
+        services.AddSingleton<Settings.Agents.AgentCliUpdates>();
         services.AddSingleton<ISettingsNavigator>(p => p.GetRequiredService<SettingsNavigator>());
         services.AddSingleton<IWindowAccessor, WindowAccessor>();
         services.AddSingleton<TrayService>();

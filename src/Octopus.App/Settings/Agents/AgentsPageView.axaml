@@ -248,7 +248,18 @@
             </StackPanel>
         </Grid>
 
-        <!-- Default open mode: two compact preview cards (GUI via ACP vs Terminal CLI) directly at top of Agents settings -->
+        <WrapPanel Orientation="Horizontal" IsVisible="{Binding HasUpdateControls}">
+            <arc:Button x:Name="CheckAgentCliUpdates" Size="Small" Variant="Secondary" Margin="0,0,8,4"
+                        Content="{l:AppLangResource AgentCliUpdateCheck}"
+                        Command="{Binding Updates.CheckCommand}" IsLoading="{Binding Updates.IsChecking}" />
+            <arc:Button x:Name="UpdateAllAgentClis" Size="Small" Variant="Primary" Margin="0,0,8,4"
+                        Content="{l:AppLangResource AgentCliUpdateAll}" Command="{Binding Updates.UpdateAllCommand}"
+                        IsEnabled="{Binding Updates.CanBatchUpdate}" />
+            <TextBlock Classes="hint" VerticalAlignment="Center" Margin="0,0,0,4"
+                       Text="{Binding Updates.StatusText}" TextWrapping="Wrap" />
+        </WrapPanel>
+
+        <!-- Default open mode: two compact preview cards (GUI via ACP vs Terminal CLI) -->
         <StackPanel Spacing="6">
             <StackPanel Orientation="Horizontal" Spacing="5" Margin="2,0,0,0">
                 <TextBlock Classes="group" Text="{l:AppLangResource SettingsSurfaceSectionTitle}" VerticalAlignment="Center" />

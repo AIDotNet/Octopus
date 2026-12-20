@@ -252,6 +252,32 @@ public class SettingsPagesTests
         agents.Dispose();
     }
 
+    [AvaloniaTheory]
+    [InlineData("0.58.0", false)]
+    [InlineData("0.57.0", false)]
+    [InlineData(null, false)]
+    [InlineData("0.59.0", true)]
+    public async Task Update_button_reports_success_only_after_a_verified_version_increase(string? after, bool expectedSuccess)
+    {
+        var scanner = new SettingsTestSupport.FakeScanner("codex");
+        var installer = new FakeAgentInstaller
+        {
+            OnInstalled = _ => Assert.Single(scanner.Current.Installations).Version = after,
+        };
+        var dialogs = new FakeDialogService { Answer = true };
+        using var agents = NewAgentsPage(scanner, installer, dialogs);
+        var codex = Assert.Single(agents.Installed);
+        await Files.FileTabHarness.WaitUntil(() => codex.ShowUpdateButton);
+
+        await codex.RunUpdateCommand.ExecuteAsync(null);
+        Dispatcher.UIThread.RunJobs();
+
+        Assert.Equal(1, dialogs.Asked);
+        Assert.Equal("codex", Assert.Single(installer.Installed).AgentId);
+        Assert.Equal(expectedSuccess, codex.HasUpgradeNotice);
+        Assert.Equal(!expectedSuccess, codex.HasUpgradeError);
+    }
+
     [AvaloniaFact]
     public async Task Install_button_confirms_runs_the_hint_and_moves_the_agent_to_installed()
     {

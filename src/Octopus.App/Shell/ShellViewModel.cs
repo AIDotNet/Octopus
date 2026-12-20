@@ -14,6 +14,7 @@ using Octopus.App.Localization;
 using Octopus.App.Plugins.Marketplace;
 using Octopus.App.RunConfigs;
 using Octopus.App.Services;
+using Octopus.App.Settings.Agents;
 using Octopus.App.Shell.Chrome;
 using Octopus.App.Shell.Keymap;
 using Octopus.App.Sidebar;
@@ -102,7 +103,8 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         Octopus.App.Onboarding.OnboardingViewModel? onboarding = null,
         ITeamConfigService? teamConfig = null,
         TeamSpaceBarViewModel? teamSpace = null,
-        Lazy<Octopus.App.Bots.Calendar.BotCalendarViewModel>? botCalendar = null)
+        Lazy<Octopus.App.Bots.Calendar.BotCalendarViewModel>? botCalendar = null,
+        AgentCliUpdates? agentCliUpdates = null)
     {
         _settings = settings;
         _theme = theme;
@@ -180,6 +182,7 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
         Launcher = launcher;
         RunConfigs = runConfigs;
         UpdateCard = updateCard;
+        AgentCliUpdates = agentCliUpdates;
         StarPrompt = starPrompt;
         CoWorkPrompt = coWorkPrompt;
         Onboarding = onboarding;
@@ -398,6 +401,15 @@ public sealed partial class ShellViewModel : ObservableObject, IRecipient<OpenSu
     public RunConfigsViewModel? RunConfigs { get; }
     /// <summary>The update card at the bottom right (design/10-自动更新.md §10).</summary>
     public Octopus.App.Updates.UpdateCardViewModel UpdateCard { get; }
+
+    public AgentCliUpdates? AgentCliUpdates { get; }
+
+    [RelayCommand]
+    private void OpenAgentCliUpdates()
+    {
+        AgentCliUpdates?.DismissNoticeCommand.Execute(null);
+        _navigator.OpenSettings(Settings.Agents.AgentCliUpdates.LocalSettingsSection);
+    }
     /// <summary>The non-intrusive GitHub Star floating pill at the bottom right (Scheme C).</summary>
     public Octopus.App.StarPrompt.StarPromptViewModel StarPrompt { get; }
     /// <summary>The non-intrusive CoWork binding reminder pill at the bottom right.</summary>

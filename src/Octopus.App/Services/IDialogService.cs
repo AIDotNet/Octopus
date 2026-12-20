@@ -8,6 +8,9 @@ public interface IDialogService
     /// <summary>True when the confirm button was pressed.</summary>
     Task<bool> ConfirmAsync(string title, string description, string confirmText, bool isDanger = false);
 
+    Task<bool> ConfirmLongTextAsync(string title, string description, string confirmText) =>
+        ConfirmAsync(title, description, confirmText);
+
     /// <summary>
     /// Asks the person to pick one of <paramref name="choices"/> (shown as buttons after a Cancel button, the last one
     /// primary); returns the chosen id, or null when dismissed. Without a window: null.

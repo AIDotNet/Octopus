@@ -351,6 +351,11 @@ public sealed partial class SettingsViewModel : ObservableObject, IDisposable
         {
             SelectDeviceByKey(SettingsDeviceOption.RemoteKey(pendingHostId));
         }
+        if (key == AgentCliUpdates.LocalSettingsSection)
+        {
+            SwitchToLocalDevice();
+            key = "agents";
+        }
         var resolved = key switch
         {
             "workspaces" => "workspace-cleanup",

@@ -387,6 +387,15 @@
                     <TextBlock Foreground="{DynamicResource OctopusThemeStatusBarMutedForeground}" Classes="hint" FontSize="11" Text="{Binding StatusModeText}"
                                IsVisible="{Binding ShowStatusModeText}"
                                Margin="0,0,4,0" VerticalAlignment="Center" />
+                    <common:DeferredContent IsRealized="{Binding AgentCliUpdates.HasOffers, FallbackValue=False}"
+                                            IsVisible="{Binding AgentCliUpdates.HasOffers, FallbackValue=False}">
+                        <DataTemplate x:DataType="vm:ShellViewModel">
+                            <Button x:Name="AgentCliStatusCount"
+                                    Classes="status-bar-btn"
+                                    Command="{Binding OpenAgentCliUpdatesCommand}"
+                                    Content="{Binding AgentCliUpdates.OffersText}" />
+                        </DataTemplate>
+                    </common:DeferredContent>
                     <Button Classes="status-bar-btn"
                             IsVisible="{Binding ShowStatusSettingsButton}"
                             Command="{Binding OpenSettingsPageCommand}"
@@ -481,6 +490,29 @@
 
         <!-- The settings page covers the whole window. -->
         <Grid x:Name="Overlay" />
+
+        <Border x:Name="AgentCliUpdateNotice"
+                HorizontalAlignment="Center" VerticalAlignment="Bottom" Margin="12,0,12,36"
+                Padding="4" CornerRadius="8" BorderThickness="1"
+                BorderBrush="{arc:ArcDesignTokenResource BorderSubtle}"
+                Background="{arc:ArcDesignTokenResource Surface}">
+            <Border.IsVisible>
+                <MultiBinding Converter="{x:Static BoolConverters.And}">
+                    <Binding Path="AgentCliUpdates.ShowNotice" FallbackValue="False" />
+                    <Binding Path="!UpdateCard.IsOpen" />
+                    <Binding Path="!Onboarding.IsOpen" FallbackValue="True" />
+                    <Binding Path="!Account.IsSignInDialogOpen" />
+                    <Binding Path="!QuickJump.IsOpen" />
+                </MultiBinding>
+            </Border.IsVisible>
+            <StackPanel Orientation="Horizontal" Spacing="4">
+                <arc:Button x:Name="OpenAgentCliUpdateNotice" Size="Small" Variant="Ghost"
+                            Content="{Binding AgentCliUpdates.OffersText}" Command="{Binding OpenAgentCliUpdatesCommand}" />
+                <arc:Button x:Name="DismissAgentCliUpdateNotice" Size="Small" Variant="Ghost"
+                            Content="{l:AppLangResource AgentCliUpdateDismiss}"
+                            Command="{Binding AgentCliUpdates.DismissNoticeCommand}" />
+            </StackPanel>
+        </Border>
 
         <!-- Global Quick Jump / Command Palette overlay (⌘P / ⌘⇧P). -->
         <vm:QuickJumpOverlay x:Name="QuickJumpModal"

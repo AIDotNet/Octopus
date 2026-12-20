@@ -97,6 +97,21 @@ public sealed class DialogService(
                 AppLangResources.Get(AppLangResourceKind.Cancel), isDanger);
         });
 
+    public Task<bool> ConfirmLongTextAsync(string title, string description, string confirmText) =>
+        OnUiAsync(async () =>
+        {
+            if (windows.Window is not { } window) return false;
+            var body = new ScrollViewer
+            {
+                MaxHeight = Math.Min(window.Bounds.Height * 0.5, 420),
+                Content = new TextBlock { Text = description, TextWrapping = Avalonia.Media.TextWrapping.Wrap },
+            };
+            var result = await Dialog.ShowAsync(window, title, body, null,
+                new DialogAction(AppLangResources.Get(AppLangResourceKind.Cancel), false),
+                new DialogAction(confirmText, true, ButtonVariant.Primary));
+            return result is true;
+        });
+
     public Task<string?> AskChoiceAsync(string title, string description, IReadOnlyList<(string Id, string Label)> choices) =>
         OnUiAsync(async () =>
         {
