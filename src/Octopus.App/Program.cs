@@ -19,6 +19,11 @@ internal static class Program
     [STAThread]
     public static int Main(string[] args)
     {
+        if (UninstallHookCleanup.TryHandleCommandLine(args))
+        {
+            return 0;
+        }
+
         _ = AwCrashLog.Install();
 
         AwSingleInstanceGuard? instanceGuard = null;
