@@ -30,7 +30,6 @@ internal static class Program
 
         using var instanceGuardScope = instanceGuard;
 
-        var preferGpu = Array.IndexOf(args, "--software") < 0;
 #if OCTOPUS_ENABLE_DEVTOOLS
         var openDevTools = Array.IndexOf(args, "--devtools") >= 0;
         var enableDevTools = openDevTools
@@ -43,8 +42,6 @@ internal static class Program
             shutdownMode: ShutdownMode.OnLastWindowClose);
 
         using var builder = AwAppBuilder.Create()
-            .UsePlatformDetect()
-            .UseGpuRenderer(preferGpu)
             .UseRenderCacheOptions(static options =>
             {
                 options.MaxGpuResourceBytes = 40 * MiB;

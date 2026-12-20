@@ -309,9 +309,6 @@ public sealed class MobileAwApplication : Application
 
     public override void Initialize()
     {
-        // Claim the application theme before window creation so AwAUI 0.3's default Fluent theme is not injected.
-        AppTheme.Use("Arc");
-
         ArcMobileControls.Register();
         ArcBundleControls.Register();
         ArcTerminalControls.Register();

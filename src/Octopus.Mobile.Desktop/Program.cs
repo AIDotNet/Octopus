@@ -29,7 +29,6 @@ internal static class Program
         Directory.CreateDirectory(dataDirectory);
         MobilePreferences.Current.Load(dataDirectory);
 
-        var preferGpu = !HasFlag(args, "--software");
         var openDevTools = HasFlag(args, "--devtools");
         var forceDark = HasFlag(args, "--dark");
         var forceLight = HasFlag(args, "--light");
@@ -42,9 +41,6 @@ internal static class Program
         var application = new MobileAwApplication();
 
         using var builder = AwAppBuilder.Create()
-            .UsePlatformDetect()
-            .UseGpuRenderer(preferGpu)
-            .UseDefaultTextEngine()
             .ConfigureFonts(static fonts => fonts.UseArcFonts())
             .UseMedia()
             .UseAppId("dev.octopus.mobile.preview")

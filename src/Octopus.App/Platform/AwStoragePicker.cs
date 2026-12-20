@@ -17,7 +17,7 @@ public sealed class AwStoragePicker
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
     }
 
-    public bool IsSupported => _provider() is not null;
+    public bool IsSupported => _provider() is { IsSupported: true };
 
     public Task<StorageFile?> OpenFileAsync(FilePickerOptions options, CancellationToken cancellationToken = default)
     {

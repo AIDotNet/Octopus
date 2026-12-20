@@ -16,8 +16,10 @@ public sealed class AwPlatformServices : IDisposable
         _root = root;
         Dispatcher = new AwUiDispatcher(platform?.Dispatcher);
         Clipboard = new AwClipboard(() => _root?.Input.Clipboard ?? _platform?.Clipboard);
-        StoragePicker = new AwStoragePicker(() => _root?.StorageProvider ?? _platform?.StorageProvider);
-        Launcher = new AwLauncher(() => _root?.Launcher ?? _platform?.Launcher);
+        StoragePicker = new AwStoragePicker(() =>
+            _root?.Platform.Files is { IsSupported: true } rootFiles ? rootFiles : _platform?.StorageProvider);
+        Launcher = new AwLauncher(() =>
+            _root?.Platform.Launcher is { IsSupported: true } rootLauncher ? rootLauncher : _platform?.Launcher);
         Tray = new AwTrayService(platform?.GetService<TrayIconProvider>());
         Notifications = new AwNotificationService(platform?.Notifications ?? platform?.GetService<NotificationService>());
         AppearancePreference = platform?.GetService<IAppearancePreference>();

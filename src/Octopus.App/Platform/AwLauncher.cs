@@ -17,7 +17,7 @@ public sealed class AwLauncher
         _provider = provider ?? throw new ArgumentNullException(nameof(provider));
     }
 
-    public bool IsSupported => _provider() is not null;
+    public bool IsSupported => _provider() is { IsSupported: true };
 
     public bool CanLaunchUri(Uri? uri) => _provider()?.CanLaunchUri(uri) ?? false;
 

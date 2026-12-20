@@ -863,7 +863,7 @@
         }
 
         if (Uri.TryCreate(e.Url, UriKind.Absolute, out var uri)
-            && Root?.Launcher is { } launcher
+            && Root?.Platform.Launcher is { IsSupported: true } launcher
             && launcher.CanLaunchUri(uri))
         {
             _ = launcher.LaunchUriAsync(uri);

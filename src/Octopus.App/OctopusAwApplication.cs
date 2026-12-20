@@ -139,9 +139,6 @@ public sealed class OctopusAwApplication : Application
 
     public override void Initialize()
     {
-        // Claim the application theme before window creation so AwAUI 0.3's default Fluent theme is not injected.
-        AppTheme.Use("Arc");
-
         // Register only essential startup stylesheets (primitives, dock, terminal, theme tokens).
         // Editor and QR code controls self-register lazily when mounted; Charts/Tables/Extras are unused.
         ArcControls.RegisterPrimitives();
