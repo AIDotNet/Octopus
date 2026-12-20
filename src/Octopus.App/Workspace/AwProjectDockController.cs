@@ -27,7 +27,9 @@ public sealed class AwProjectDockController : IDisposable
     private readonly Dictionary<string, Node> _detachedPlaceholders = new(StringComparer.Ordinal);
     private readonly HashSet<string> _deferredPaneIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _approvedClose = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _awaitingCloseReleases = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Task> _pendingCloseReleases = new(StringComparer.Ordinal);
+    private bool _isProjectVisible = true;
     private readonly Lock _layoutSaveGate = new();
     private Timer? _resizeSaveTimer;
     private bool _resizeSavePending;
@@ -288,17 +290,29 @@ public sealed class AwProjectDockController : IDisposable
             return;
         }
 
+        _isProjectVisible = visible;
+
         foreach (var group in Workspace.AllGroups())
         {
             var front = group.ActivePane;
             foreach (var member in group.Panes)
             {
-                if (_detachedPlaceholders.ContainsKey(member.Id) || _deferredPaneIds.Contains(member.Id))
+                if (_detachedPlaceholders.ContainsKey(member.Id))
                 {
                     continue;
                 }
 
-                var shouldBeVisible = visible && ReferenceEquals(member, front);
+                var isFront = ReferenceEquals(member, front);
+                if (visible && isFront)
+                {
+                    EnsurePaneHydrated(member);
+                }
+                else if (_deferredPaneIds.Contains(member.Id))
+                {
+                    continue;
+                }
+
+                var shouldBeVisible = visible && isFront;
                 _registry.Find(member.Id)?.SetHostVisible(shouldBeVisible);
             }
         }
@@ -448,14 +462,29 @@ public sealed class AwProjectDockController : IDisposable
         }
 
         _approvedClose.Add(itemId);
-        var closed = Workspace.ClosePane(pane, force: true);
-        if (!closed)
+        _awaitingCloseReleases.Add(itemId);
+        Task? releaseTask = null;
+        try
         {
-            _approvedClose.Remove(itemId);
-            return false;
+            var closed = Workspace.ClosePane(pane, force: true);
+            if (!closed)
+            {
+                _approvedClose.Remove(itemId);
+                return false;
+            }
+
+            _pendingCloseReleases.Remove(itemId, out releaseTask);
+        }
+        finally
+        {
+            _awaitingCloseReleases.Remove(itemId);
+            if (releaseTask is null)
+            {
+                _pendingCloseReleases.Remove(itemId);
+            }
         }
 
-        if (_pendingCloseReleases.Remove(itemId, out var releaseTask))
+        if (releaseTask is not null)
         {
             await releaseTask.ConfigureAwait(false);
         }
@@ -730,7 +759,7 @@ public sealed class AwProjectDockController : IDisposable
             }
 
             var handle = _registry.Find(member.Id);
-            handle?.SetHostVisible(isFront);
+            handle?.SetHostVisible(_isProjectVisible && isFront);
 
             var item = _project.Items.FirstOrDefault(i => string.Equals(i.Id, member.Id, StringComparison.Ordinal));
             if (item?.Kind == ProjectItemKind.Agent)
@@ -814,7 +843,7 @@ public sealed class AwProjectDockController : IDisposable
         _detachedPlaceholders.Remove(id);
         WarmDocking.Release(id);
         var releaseTask = _registry.ReleaseAsync(id);
-        if (!releaseTask.IsCompleted)
+        if (!releaseTask.IsCompleted && _awaitingCloseReleases.Contains(id))
         {
             _pendingCloseReleases[id] = releaseTask;
         }
@@ -969,6 +998,8 @@ public sealed class AwProjectDockController : IDisposable
         _panes.Clear();
         _deferredPaneIds.Clear();
         _detachedPlaceholders.Clear();
+        _awaitingCloseReleases.Clear();
+        _pendingCloseReleases.Clear();
         WarmDocking.Clear();
     }
 }
