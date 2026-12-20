@@ -13,8 +13,8 @@
     </PropertyGroup>
 
     <PropertyGroup Condition="'$(OpenHarmonyBuild)' == 'true'">
-        <!-- .NET 11 NativeAOT prefixes shared libraries with 'lib', emitting liboctopus_ohos_awaui.so. -->
-        <AssemblyName>octopus_ohos_awaui</AssemblyName>
+        <!-- .NET 11 NativeAOT prefixes shared libraries with 'lib', emitting libAwAUIApp.so. -->
+        <AssemblyName>AwAUIApp</AssemblyName>
         <NativeLib>Shared</NativeLib>
         <PublishAot>true</PublishAot>
         <InvariantGlobalization>true</InvariantGlobalization>

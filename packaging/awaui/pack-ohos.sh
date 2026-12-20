@@ -123,7 +123,6 @@ if [[ "${SKIP_DOTNET}" -eq 0 ]]; then
     "${VERSION_ARGS[@]}" \
     -o "${PUBLISH_DIR}" \
     -p:OpenHarmonyBuild=true \
-    -p:AssemblyName=AwAUIApp \
     -p:OpenHarmonyApiLevel="${API_LEVEL}" \
     -p:OpenHarmonyAbi="${ABI}" \
     -p:OpenHarmonySdkRoot="${OHOS_SDK_ROOT}" \
