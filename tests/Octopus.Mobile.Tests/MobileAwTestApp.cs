@@ -58,6 +58,8 @@ public sealed class MobileAwTestSession : IDisposable
         MobileHost.Account = Account;
 
         Platform = new HeadlessPlatform { DefaultScale = 1 };
+        Reactive.DefaultDispatcher = Platform.Dispatcher;
+        Reactive.CurrentThreadDispatcher = null;
         Renderer = new SoftwareRenderBackend();
         var fonts = ArcFonts.CreateFontCollection(includeSystemFonts: true);
         TextEngine = new DefaultTextEngine(fonts);
@@ -129,6 +131,7 @@ public sealed class MobileAwTestSession : IDisposable
         var lifetime = new SingleViewApplicationLifetime(window, Platform, Renderer, TextEngine);
         var application = new MobileAwApplication(platform: Platform, bridge: Bridge);
         var attachment = lifetime.Attach(application);
+        Reactive.CurrentThreadDispatcher = null;
 
         var handle = new MobileSingleViewHandle(this, application, lifetime, window, attachment);
         _owned.Add(handle);
@@ -146,6 +149,7 @@ public sealed class MobileAwTestSession : IDisposable
             Size = size ?? new Size((float)MobileAwApplication.PreviewWidth, (float)MobileAwApplication.PreviewHeight),
         });
         var host = new UIHost(window, Renderer, TextEngine, Platform.Dispatcher, Platform.HeadlessSettings);
+        Reactive.CurrentThreadDispatcher = null;
         host.Root.UseArcFonts();
         ArcTheme.Attach(host.Root);
         host.Mount(node);
@@ -190,7 +194,17 @@ public sealed class MobileAwTestSession : IDisposable
         }
         _owned.Clear();
         Bridge.Dispose();
+        // Close any orphaned overlays/stacks left in the process-scoped MobileBackNavigation if an async test's
+        // Dispose() resumed off the HeadlessPlatform UI thread and could not run an unmount frame.
+        for (var i = 0; i < 32 && MobileBackNavigation.DispatchBack(); i++)
+        {
+        }
         Renderer.Dispose();
+        if (ReferenceEquals(Reactive.DefaultDispatcher, Platform.Dispatcher))
+        {
+            Reactive.DefaultDispatcher = null;
+        }
+        Reactive.CurrentThreadDispatcher = null;
         MobilePreferences.Current.ResetToDefaults();
         MobileHost.ResetForTests();
         ArcThemeManager.Apply(ArcThemeState.Default);
@@ -236,15 +250,29 @@ public sealed class MobileSingleViewHandle : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        if (Lifetime.Host is { } host)
+        try
         {
-            Lifetime.MainView = null;
-            host.RunFrame();
-            host.Dispose();
+            if (Lifetime.Host is { } host)
+            {
+                if (Session.Platform.Dispatcher.CheckAccess())
+                {
+                    Lifetime.MainView = null;
+                    host.RunFrame();
+                }
+                else
+                {
+                    Application.Shell?.ShowFirst();
+                }
+
+                host.Dispose();
+            }
         }
-        Application.OnExit(0);
-        _attachment.Dispose();
-        Window.Close();
+        finally
+        {
+            Application.OnExit(0);
+            _attachment.Dispose();
+            Window.Close();
+        }
     }
 }
 
@@ -268,10 +296,19 @@ public sealed class MobileMountedNodeHandle : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        Host.Mount(new Div());
-        Host.RunFrame();
-        Host.Dispose();
-        Window.Close();
+        try
+        {
+            if (Session.Platform.Dispatcher.CheckAccess())
+            {
+                Host.Mount(new Div());
+                Host.RunFrame();
+            }
+        }
+        finally
+        {
+            Host.Dispose();
+            Window.Close();
+        }
     }
 }
 

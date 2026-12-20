@@ -144,7 +144,6 @@ public sealed class PerformanceGuardrailTests
             for (var c = 0; c < ConcurrentStreamCount; c++)
             {
                 var stream = AwMarkdownServicesFactory.CreateStream(services, smooth: true);
-                stream.Push($"## Stream #{c + 1}\n\n");
                 streams.Add(stream);
 
                 items.Add(new AwTimelineMessageItem
@@ -164,9 +163,19 @@ public sealed class PerformanceGuardrailTests
                 Services = services,
             };
 
+            // Mount before pushing smooth-paced chunks so MarkdownStream schedules ticks on mounted.Root.Clock
+            // instead of launching an unmounted Task.Delay fallback on an arbitrary ThreadPool thread.
             using var mounted = session.MountNode(host, new Size(1200, 820));
             var initialBuilds = host.BuildCount;
             Assert.Equal(1, initialBuilds);
+
+            for (var c = 0; c < ConcurrentStreamCount; c++)
+            {
+                streams[c].Push($"## Stream #{c + 1}\n\n");
+            }
+
+            mounted.Host.RequestFrame();
+            session.PumpFrames(1);
 
             var markdownBodies = FindAllBySlot(mounted.Root.RootElement, "timeline-markdown-body");
             Assert.Equal(ConcurrentStreamCount, markdownBodies.Count);

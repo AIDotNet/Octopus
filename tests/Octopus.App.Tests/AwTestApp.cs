@@ -47,6 +47,8 @@ public sealed class AwTestSession : IDisposable
         Paths = new TempAppPaths();
         Settings = new InMemoryTestSettingsStore();
         Platform = new HeadlessPlatform();
+        Reactive.DefaultDispatcher = Platform.Dispatcher;
+        Reactive.CurrentThreadDispatcher = null;
         Renderer = new SoftwareRenderBackend();
 
         var fonts = ArcFonts.CreateFontCollection(includeSystemFonts: true);
@@ -117,6 +119,7 @@ public sealed class AwTestSession : IDisposable
             shellFactory: shellFactory,
             initialDarkOverride: initialDark);
         var attachment = lifetime.Attach(application);
+        Reactive.CurrentThreadDispatcher = null;
         var handle = new AwSingleViewHandle(this, application, lifetime, window, attachment);
         _owned.Add(handle);
 
@@ -153,6 +156,7 @@ public sealed class AwTestSession : IDisposable
             .UseShutdownMode(ShutdownMode.OnExplicitShutdown)
             .ConfigureHost(host =>
             {
+                Reactive.CurrentThreadDispatcher = null;
                 host.Root.UseArcFonts();
                 application.ThemeService?.Attach(host.Root);
 
@@ -203,6 +207,7 @@ public sealed class AwTestSession : IDisposable
         host.RequestFrame();
 
         var handle = new AwMountedNodeHandle(this, window, host);
+        Reactive.CurrentThreadDispatcher = null;
         _owned.Add(handle);
         PumpFrames(2);
         return handle;
@@ -226,6 +231,13 @@ public sealed class AwTestSession : IDisposable
         PlatformServices.Dispose();
         Renderer.Dispose();
         Paths.Dispose();
+        if (ReferenceEquals(Reactive.DefaultDispatcher, Platform.Dispatcher))
+        {
+            Reactive.DefaultDispatcher = null;
+        }
+
+        Reactive.CurrentThreadDispatcher = null;
+
         ArcThemeManager.Apply(ArcThemeState.Default);
     }
 }
@@ -270,8 +282,19 @@ public sealed class AwSingleViewHandle : IDisposable
         }
 
         _disposed = true;
-        _attachment.Dispose();
-        Window.Close();
+        try
+        {
+            if (Lifetime.Host is { } host && Session.Platform.Dispatcher.CheckAccess())
+            {
+                Lifetime.MainView = null;
+                host.RunFrame();
+            }
+        }
+        finally
+        {
+            _attachment.Dispose();
+            Window.Close();
+        }
     }
 }
 
@@ -299,8 +322,19 @@ public sealed class AwMountedNodeHandle : IDisposable
         }
 
         _disposed = true;
-        Host.Dispose();
-        Window.Close();
+        try
+        {
+            if (Session.Platform.Dispatcher.CheckAccess())
+            {
+                Host.Mount(new Div());
+                Host.RunFrame();
+            }
+        }
+        finally
+        {
+            Host.Dispose();
+            Window.Close();
+        }
     }
 }
 
