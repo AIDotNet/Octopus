@@ -236,7 +236,13 @@ public sealed class MobileSingleViewHandle : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
-        Lifetime.Host?.Dispose();
+        if (Lifetime.Host is { } host)
+        {
+            Lifetime.MainView = null;
+            host.RunFrame();
+            host.Dispose();
+        }
+        Application.OnExit(0);
         _attachment.Dispose();
         Window.Close();
     }
@@ -262,6 +268,8 @@ public sealed class MobileMountedNodeHandle : IDisposable
     {
         if (_disposed) return;
         _disposed = true;
+        Host.Mount(new Div());
+        Host.RunFrame();
         Host.Dispose();
         Window.Close();
     }

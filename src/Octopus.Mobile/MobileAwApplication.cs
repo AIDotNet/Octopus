@@ -387,6 +387,7 @@ public sealed class MobileAwApplication : Application
             MobileHost.PlatformBridge = null;
         }
         PlatformBridge = null;
+        Shell?.DetachBackNavigation();
         Shell = null;
     }
 

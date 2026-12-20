@@ -294,13 +294,18 @@ public sealed class MainTabsPage : Component
 
     protected override void OnUnmount()
     {
-        _overlayBackSubscription?.Dispose();
-        _overlayBackSubscription = null;
+        DetachBackNavigation();
         Workspace?.Changed -= OnChanged;
         Account?.Changed -= OnChanged;
         MobileHost.Notifications.Changed -= OnChanged;
         SafeArea?.SafeAreaChanged -= OnSafeAreaChanged;
         MobileLangResources.LanguageChanged -= OnLanguageChanged;
+    }
+
+    internal void DetachBackNavigation()
+    {
+        _overlayBackSubscription?.Dispose();
+        _overlayBackSubscription = null;
     }
 
     private void OnChanged() => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });

@@ -86,10 +86,16 @@ public sealed class MobileAwShell : Component, INavigator
 
     protected override void OnUnmount()
     {
-        _backSubscription?.Dispose();
-        _backSubscription = null;
+        DetachBackNavigation();
         _account.Changed -= OnAccountChanged;
         MobileHost.DeepLinkReceived -= HandleDeepLink;
+    }
+
+    internal void DetachBackNavigation()
+    {
+        _backSubscription?.Dispose();
+        _backSubscription = null;
+        _mainTabs?.DetachBackNavigation();
     }
 
     protected override Node Build() =>
