@@ -93,7 +93,13 @@ public sealed partial class AgentScanner : IAgentScanner
         }
     }
 
-    public async Task<AgentScanResult> ScanAsync(CancellationToken cancellationToken = default)
+    public Task<AgentScanResult> ScanAsync(CancellationToken cancellationToken = default) =>
+        ScanCoreAsync(null, cancellationToken);
+
+    public Task<AgentScanResult> ScanForUpgradeAsync(string agentId, CancellationToken cancellationToken = default) =>
+        ScanCoreAsync(agentId, cancellationToken);
+
+    private async Task<AgentScanResult> ScanCoreAsync(string? freshAgentId, CancellationToken cancellationToken)
     {
         await _scanGate.WaitAsync(cancellationToken).ConfigureAwait(false);
         try
@@ -124,8 +130,10 @@ public sealed partial class AgentScanner : IAgentScanner
                     new ParallelOptions { MaxDegreeOfParallelism = MaxConcurrency, CancellationToken = cancellationToken },
                     async (i, ct) =>
                     {
-                        cachedById.TryGetValue(definitions[i].Id, out var cached);
-                        found[i] = await ProbeAsync(definitions[i], env, path, directoryIndex, cached, ct).ConfigureAwait(false);
+                        var definition = definitions[i];
+                        cachedById.TryGetValue(definition.Id, out var cached);
+                        if (string.Equals(definition.Id, freshAgentId, StringComparison.OrdinalIgnoreCase)) cached = null;
+                        found[i] = await ProbeAsync(definition, env, path, directoryIndex, cached, ct).ConfigureAwait(false);
                     })
                     .ConfigureAwait(false);
 
@@ -439,8 +447,11 @@ public sealed partial class AgentScanner : IAgentScanner
     private static partial Regex AnsiRegex();
 
     /// <summary>The first version-looking number, for a CLI whose output the definition's regex does not fit.</summary>
-    [GeneratedRegex(@"\bv?(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z][0-9A-Za-z.\-]*)?)")]
+    [GeneratedRegex(@"\bv?(\d+\.\d+\.\d+(?:[-+._][0-9A-Za-z][0-9A-Za-z.+_\-]*)?)")]
     private static partial Regex AnyVersionRegex();
+
+    [GeneratedRegex(@"\G[-+._][0-9A-Za-z][0-9A-Za-z.+_\-]*")]
+    private static partial Regex VersionSuffix();
 
     internal static string? ExtractVersion(AgentDefinition def, string output)
     {
@@ -452,7 +463,10 @@ public sealed partial class AgentScanner : IAgentScanner
                 var match = Regex.Match(output, versionRegex, RegexOptions.Multiline, TimeSpan.FromSeconds(1));
                 if (match.Success)
                 {
-                    return match.Groups.Count > 1 && match.Groups[1].Success ? match.Groups[1].Value : match.Value;
+                    var version = match.Groups.Count > 1 && match.Groups[1].Success ? match.Groups[1] : match;
+                    // Many catalog patterns capture only the version triple. Preserve the suffix for upgrade verification.
+                    var suffix = VersionSuffix().Match(output, version.Index + version.Length);
+                    return suffix.Success ? version.Value + suffix.Value : version.Value;
                 }
             }
             catch (Exception ex) when (ex is ArgumentException or RegexMatchTimeoutException)

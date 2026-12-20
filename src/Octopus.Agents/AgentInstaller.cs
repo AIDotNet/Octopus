@@ -1,4 +1,6 @@
+using System.Buffers;
 using System.Collections.Concurrent;
+using System.Text.Json;
 using Octopus.Core.Agents;
 using Octopus.Platform;
 
@@ -30,6 +32,8 @@ public sealed record AgentInstallPlan(string AgentId, AgentInstallHint Hint, str
 
     /// <summary>A <c>curl … | bash</c> or <c>irm … | iex</c> installer, rather than a package manager command.</summary>
     public bool IsScript { get; init; }
+
+    internal IReadOnlyList<string>? DirectArguments { get; init; }
 }
 
 /// <summary>
@@ -37,6 +41,8 @@ public sealed record AgentInstallPlan(string AgentId, AgentInstallHint Hint, str
 /// <see cref="NeedsAdmin"/>: it failed because of permissions, so the elevated route may succeed.
 /// </summary>
 public sealed record AgentInstallResult(bool Succeeded, string Output, bool NeedsAdmin = false);
+
+public sealed record AgentUpgradeOffer(AgentInstallPlan Plan, string AvailableVersion);
 
 /// <summary>
 /// Runs install hints (<see cref="AgentDetect.InstallHints"/>, or a language server's recipes) for the user. A plain
@@ -68,6 +74,15 @@ public interface IAgentInstaller
     Task<string?> CheckLatestVersionAsync(AgentDefinition definition, AgentInstallation? installation = null, CancellationToken cancellationToken = default) =>
         Task.FromResult<string?>(null);
 
+    async Task<AgentUpgradeOffer?> CheckForUpgradeAsync(
+        AgentDefinition definition, AgentInstallation installation, CancellationToken cancellationToken = default)
+    {
+        var version = await CheckLatestVersionAsync(definition, installation, cancellationToken).ConfigureAwait(false);
+        if (version is null || !AgentUpgradePlanner.IsNewerVersion(installation.Version, version)) return null;
+        var plan = await PlanUpgradeAsync(definition, installation, cancellationToken).ConfigureAwait(false);
+        return plan is null ? null : new AgentUpgradeOffer(plan, version);
+    }
+
     /// <summary>Runs the plan in the background, without elevation. Never throws for a failing installer.</summary>
     Task<AgentInstallResult> InstallAsync(AgentInstallPlan plan, CancellationToken cancellationToken = default);
 
@@ -95,6 +110,7 @@ public sealed class AgentInstaller : IAgentInstaller
     public static readonly TimeSpan InstallTimeout = TimeSpan.FromMinutes(10);
 
     private static readonly TimeSpan ProbeTimeout = TimeSpan.FromSeconds(10);
+    private static readonly SearchValues<char> UnsafeWindowsPathCharacters = SearchValues.Create("%!\"\r\n\0");
 
     /// <summary>Output fragments of a failure caused by missing rights, from npm, pip, sudo, macOS and Windows.</summary>
     private static readonly string[] PermissionMarkers =
@@ -149,52 +165,162 @@ public sealed class AgentInstaller : IAgentInstaller
     public Task<AgentInstallPlan?> PlanAsync(AgentDefinition definition, CancellationToken cancellationToken = default) =>
         PlanAsync(definition.Id, definition.Detect.InstallHints, cancellationToken);
 
-    public Task<AgentInstallPlan?> PlanUpgradeAsync(AgentDefinition definition, AgentInstallation? installation = null, CancellationToken cancellationToken = default) =>
-        PlanAsync(definition.Id, AgentUpgradePlanner.BuildUpgradeHints(definition.Detect.InstallHints, installation?.Path), cancellationToken);
-
-    public async Task<string?> CheckLatestVersionAsync(AgentDefinition definition, AgentInstallation? installation = null, CancellationToken cancellationToken = default)
+    public async Task<AgentInstallPlan?> PlanUpgradeAsync(
+        AgentDefinition definition, AgentInstallation? installation = null, CancellationToken cancellationToken = default)
     {
-        var npmPackage = AgentUpgradePlanner.TryExtractNpmPackage(definition.Detect.InstallHints);
-        if (npmPackage is null)
+        if (installation is null) return null;
+        if (AgentUpgradePlanner.FindSource(definition, installation, _isWindows) is { } source)
         {
-            return null;
+            return await PlanManagedUpgradeAsync(definition.Id, source, cancellationToken).ConfigureAwait(false);
         }
+        return await PlanAsync(definition.Id, AgentUpgradePlanner.ManualUpgradeHints(definition, installation), cancellationToken)
+            .ConfigureAwait(false);
+    }
 
-        var path = await SearchPathAsync(cancellationToken).ConfigureAwait(false);
-        var npmTool = _isWindows ? "npm.cmd" : "npm";
-        var npmPath = _locator.FindAll(npmTool, path).FirstOrDefault()
-            ?? (_isWindows ? _locator.FindAll("npm", path).FirstOrDefault() : null);
-        if (npmPath is null)
+    public async Task<string?> CheckLatestVersionAsync(
+        AgentDefinition definition, AgentInstallation? installation = null, CancellationToken cancellationToken = default) =>
+        installation is null
+            ? null
+            : (await CheckForUpgradeAsync(definition, installation, cancellationToken).ConfigureAwait(false))?.AvailableVersion;
+
+    public async Task<AgentUpgradeOffer?> CheckForUpgradeAsync(
+        AgentDefinition definition, AgentInstallation installation, CancellationToken cancellationToken = default)
+    {
+        if (AgentUpgradePlanner.FindSource(definition, installation, _isWindows) is not { } source
+            || !AgentUpgradePlanner.TryParseSemver(installation.Version, out _))
         {
             return null;
         }
 
         try
         {
-            var env = await InstallEnvironmentAsync(cancellationToken).ConfigureAwait(false);
-            var result = await _runner.RunAsync(
-                npmPath,
-                ["view", npmPackage, "version"],
-                env,
-                workingDirectory: null,
-                timeout: TimeSpan.FromSeconds(6),
-                cancellationToken: cancellationToken).ConfigureAwait(false);
-            if (!result.Succeeded)
-            {
-                return null;
-            }
-            var candidate = result.StandardOutput
-                .Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries)
-                .LastOrDefault();
-            return AgentUpgradePlanner.TryParseSemver(candidate, out _) ? candidate : null;
+            var plan = await PlanManagedUpgradeAsync(definition.Id, source, cancellationToken).ConfigureAwait(false);
+            if (plan?.ToolPath is not { } toolPath) return null;
+            var npm = source.Manager == AgentUpgradeManager.Npm;
+            string[] arguments = npm
+                ? ["view", source.Package + "@latest", "version", .. Words(source.Hint.Command).Where(IsRegistryOption)]
+                : ["outdated", "--json=v2", source.BrewMode, source.Package];
+            var result = await RunPackageProbeAsync(toolPath, arguments, cancellationToken).ConfigureAwait(false);
+            // Named brew outdated queries exit 1 when outdated. Require a matching, unpinned JSON entry below.
+            if (result.TimedOut || result.StandardOutput.Length > 65536 || (result.ExitCode != 0 && (npm || result.ExitCode != 1))) return null;
+            var version = npm
+                ? result.StandardOutput.Trim()
+                : ReadBrewVersion(result.StandardOutput, source, installation.Version);
+            return version is not null && AgentUpgradePlanner.IsStableRelease(version)
+                && AgentUpgradePlanner.IsNewerVersion(installation.Version, version) ? new AgentUpgradeOffer(plan, version) : null;
         }
-        catch (Exception e) when (e is not OperationCanceledException and not OutOfMemoryException)
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException or System.ComponentModel.Win32Exception or JsonException)
         {
             return null;
         }
     }
 
-    public async Task<AgentInstallPlan?> PlanAsync(string id, IReadOnlyList<AgentInstallHint> hints, CancellationToken cancellationToken = default)
+    private static bool IsRegistryOption(string argument) => argument.StartsWith("--registry=", StringComparison.Ordinal);
+
+    private async Task<AgentInstallPlan?> PlanManagedUpgradeAsync(
+        string id, AgentUpgradeSource source, CancellationToken cancellationToken)
+    {
+        var toolPath = await FindUpgradeToolAsync(source, cancellationToken).ConfigureAwait(false);
+        if (toolPath is null) return null;
+        // Windows uses the existing permission-failure/UAC retry without creating a write-test file during lookup.
+        var plan = await PlanCoreAsync(id, [source.Hint], checkNpmWritable: !_isWindows, cancellationToken, toolPath).ConfigureAwait(false);
+        if (plan is null) return null;
+
+        // Keep the executable reviewed by the probe even if the shell resolves PATH differently.
+        if (_isWindows && toolPath.AsSpan().IndexOfAny(UnsafeWindowsPathCharacters) >= 0) return null;
+        var executable = _isWindows ? '"' + toolPath + '"' : ShellQuote(toolPath);
+        var parts = Words(plan.CommandLine);
+        var sudo = parts[0] == "sudo";
+        var arguments = parts.Skip(sudo ? 2 : 1).ToArray();
+        var command = (sudo ? "sudo " : "") + executable + " " + string.Join(' ', arguments);
+        return plan with
+        {
+            Hint = new AgentInstallHint { Kind = source.Hint.Kind, Command = command },
+            ShellArguments = [.. plan.ShellArguments.Take(plan.ShellArguments.Count - 1), command],
+            DirectArguments = sudo ? null : arguments,
+        };
+    }
+
+    private async Task<string?> FindUpgradeToolAsync(AgentUpgradeSource source, CancellationToken cancellationToken)
+    {
+        var path = await SearchPathAsync(cancellationToken).ConfigureAwait(false);
+        if (source.Manager != AgentUpgradeManager.Npm)
+        {
+            var expected = source.Prefix + "/bin/brew";
+            return _locator.FindAll(expected, path).Concat(_locator.FindAll("brew", path))
+                .FirstOrDefault(tool => AgentUpgradePlanner.Normalize(tool) == expected);
+        }
+
+        var adjacent = source.Prefix + (_isWindows ? "/npm.cmd" : "/bin/npm");
+        var comparer = _isWindows ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
+        var executables = _locator.FindAll(adjacent, path).Concat(_locator.FindAll("npm", path))
+            .Distinct(comparer).OrderByDescending(tool => comparer.Equals(AgentUpgradePlanner.Normalize(tool), adjacent)).Take(3);
+        foreach (var candidate in executables)
+        {
+            if (await MatchesNpmPrefixAsync(candidate, source.Prefix, cancellationToken).ConfigureAwait(false)) return candidate;
+        }
+        return null;
+    }
+
+    private async Task<bool> MatchesNpmPrefixAsync(string toolPath, string prefix, CancellationToken cancellationToken)
+    {
+        var result = await RunPackageProbeAsync(toolPath, ["prefix", "-g"], cancellationToken).ConfigureAwait(false);
+        return result.Succeeded && string.Equals(AgentUpgradePlanner.Normalize(result.StandardOutput.Trim()), prefix,
+            _isWindows ? StringComparison.OrdinalIgnoreCase : StringComparison.Ordinal);
+    }
+
+    private async Task<ProcessResult> RunPackageProbeAsync(string toolPath, string[] arguments, CancellationToken cancellationToken)
+    {
+        var env = await InstallEnvironmentAsync(cancellationToken).ConfigureAwait(false);
+        PrioritizeToolDirectory(env, toolPath);
+        env["HOMEBREW_NO_ANALYTICS"] = "1";
+        env["NPM_CONFIG_UPDATE_NOTIFIER"] = "false";
+        env["NPM_CONFIG_FETCH_RETRIES"] = "0";
+        return await _runner.RunAsync(toolPath, arguments, env, InstallWorkingDirectory(), ProbeTimeout, cancellationToken).ConfigureAwait(false);
+    }
+
+    private static string? ReadBrewVersion(string output, AgentUpgradeSource source, string? installedVersion)
+    {
+        using var document = JsonDocument.Parse(output);
+        var isCask = source.Manager == AgentUpgradeManager.HomebrewCask;
+        if (document.RootElement.ValueKind != JsonValueKind.Object
+            || !document.RootElement.TryGetProperty(isCask ? "casks" : "formulae", out var packages)
+            || packages.ValueKind != JsonValueKind.Array)
+        {
+            return null;
+        }
+
+        var matches = packages.EnumerateArray().Where(item => item.ValueKind == JsonValueKind.Object
+            && ReadString(item, "name") == source.Package).ToArray();
+        if (matches.Length != 1) return null;
+        var package = matches[0];
+        var hasPinState = package.TryGetProperty("pinned", out var pinned);
+        if ((hasPinState ? pinned.ValueKind != JsonValueKind.False : !isCask)
+            || !package.TryGetProperty("installed_versions", out var installed)
+            || !AgentUpgradePlanner.TryParseSemver(installedVersion, out var current)
+            || !BrewMatchesInstalledVersion(installed, current))
+        {
+            return null;
+        }
+        return ReadString(package, "current_version");
+    }
+
+    private static bool BrewMatchesInstalledVersion(JsonElement installed, Version current) => installed.ValueKind switch
+    {
+        JsonValueKind.String => AgentUpgradePlanner.TryParseSemver(installed.GetString(), out var version) && version == current,
+        JsonValueKind.Array => installed.EnumerateArray().Any(item => item.ValueKind == JsonValueKind.String
+            && AgentUpgradePlanner.TryParseSemver(item.GetString(), out var version) && version == current),
+        _ => false,
+    };
+
+    private static string? ReadString(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    public Task<AgentInstallPlan?> PlanAsync(string id, IReadOnlyList<AgentInstallHint> hints, CancellationToken cancellationToken = default) =>
+        PlanCoreAsync(id, hints, checkNpmWritable: true, cancellationToken);
+
+    private async Task<AgentInstallPlan?> PlanCoreAsync(
+        string id, IReadOnlyList<AgentInstallHint> hints, bool checkNpmWritable, CancellationToken cancellationToken, string? managedTool = null)
     {
         if (hints.Count == 0) return null;
         var path = await SearchPathAsync(cancellationToken).ConfigureAwait(false);
@@ -207,7 +333,7 @@ public sealed class AgentInstaller : IAgentInstaller
             // irm/iex are PowerShell cmdlets, not files: PowerShell itself is the tool then.
             var tool = IsPowerShell(hint.Command) ? shell.Program : words.FirstOrDefault() ?? "";
             if (tool.Length == 0) continue;
-            var toolPath = _locator.FindAll(tool, path).FirstOrDefault();
+            var toolPath = managedTool ?? _locator.FindAll(tool, path).FirstOrDefault();
             if (toolPath is null) continue;
             if (_locator.FindAll(shell.Program, path).FirstOrDefault() is not { } shellPath) continue;
 
@@ -216,8 +342,8 @@ public sealed class AgentInstaller : IAgentInstaller
                 : isScript ? InstallElevation.Possible
                 : tool.Equals("winget", StringComparison.OrdinalIgnoreCase) ? InstallElevation.Possible
                 : InstallElevation.None;
-            if (elevation == InstallElevation.None && IsNpmGlobalInstall(words)
-                && !await NpmGlobalWritableAsync(toolPath, path, cancellationToken).ConfigureAwait(false))
+            if (checkNpmWritable && elevation == InstallElevation.None && IsNpmGlobalInstall(words)
+                && !await NpmGlobalWritableAsync(toolPath, managedTool is null ? path : PrependToolDirectory(path, toolPath), cancellationToken).ConfigureAwait(false))
             {
                 elevation = InstallElevation.Required;
             }
@@ -234,12 +360,13 @@ public sealed class AgentInstaller : IAgentInstaller
     public async Task<AgentInstallResult> InstallAsync(AgentInstallPlan plan, CancellationToken cancellationToken = default)
     {
         var env = await InstallEnvironmentAsync(cancellationToken).ConfigureAwait(false);
-        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        var managedTool = plan.DirectArguments is null ? null : plan.ToolPath;
+        if (managedTool is not null) PrioritizeToolDirectory(env, managedTool);
         var result = await _runner.RunAsync(
-            plan.Shell,
-            plan.ShellArguments,
+            managedTool ?? plan.Shell,
+            plan.DirectArguments ?? plan.ShellArguments,
             env,
-            Directory.Exists(home) ? home : null,
+            InstallWorkingDirectory(),
             InstallTimeout,
             cancellationToken).ConfigureAwait(false);
         var output = string.Join('\n', new[] { result.StandardOutput, result.StandardError }
@@ -258,7 +385,7 @@ public sealed class AgentInstaller : IAgentInstaller
             powerShell,
             ["-NoProfile", "-NonInteractive", "-Command", ElevatedScript(plan)],
             await InstallEnvironmentAsync(cancellationToken).ConfigureAwait(false),
-            null,
+            InstallWorkingDirectory(),
             InstallTimeout,
             cancellationToken).ConfigureAwait(false);
         var output = string.Join('\n', new[] { result.StandardOutput, result.StandardError }
@@ -320,6 +447,22 @@ public sealed class AgentInstaller : IAgentInstaller
         env["CI"] = "1";
         return env;
     }
+
+    private static string? InstallWorkingDirectory()
+    {
+        var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
+        return Directory.Exists(home) ? home : null;
+    }
+
+    private static void PrioritizeToolDirectory(Dictionary<string, string> environment, string toolPath)
+    {
+        var key = environment.Keys.FirstOrDefault(k => k.Equals("PATH", StringComparison.OrdinalIgnoreCase)) ?? "PATH";
+        if (PrependToolDirectory(environment.GetValueOrDefault(key), toolPath) is { } path) environment[key] = path;
+    }
+
+    private static string? PrependToolDirectory(string? path, string toolPath) => Path.GetDirectoryName(toolPath) is { Length: > 0 } directory
+        ? string.IsNullOrEmpty(path) ? directory : directory + Path.PathSeparator + path
+        : path;
 
     private static bool IsNpmGlobalInstall(IReadOnlyList<string> words) =>
         words.Count >= 2
