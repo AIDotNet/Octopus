@@ -137,35 +137,42 @@ public sealed class AcpAdapterInstaller(IAppPaths paths, AcpRegistryClient regis
                     psi.Environment[k] = v;
                 }
 
-                using var proc = new System.Diagnostics.Process { StartInfo = psi };
-                if (!proc.Start())
-                {
-                    throw new InvalidOperationException($"Failed to start '{npmExecutable}' to install '{adapter.NpxPackage}'.");
-                }
-
-                var stdoutTask = proc.StandardOutput.ReadToEndAsync(cancellationToken);
-                var stderrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
-
-                using var installTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-                installTimeout.CancelAfter(TimeSpan.FromMinutes(4));
+                var proc = new System.Diagnostics.Process { StartInfo = psi };
                 try
                 {
-                    await proc.WaitForExitAsync(installTimeout.Token).ConfigureAwait(false);
-                }
-                catch (OperationCanceledException)
-                {
-                    try { proc.Kill(entireProcessTree: true); } catch { }
-                    if (cancellationToken.IsCancellationRequested) throw;
-                    throw new TimeoutException($"Installing ACP adapter '{adapter.NpxPackage}' via npm timed out.");
-                }
+                    if (!proc.Start())
+                    {
+                        throw new InvalidOperationException($"Failed to start '{npmExecutable}' to install '{adapter.NpxPackage}'.");
+                    }
 
-                var stderr = (await stderrTask.ConfigureAwait(false)).Trim();
-                _ = await stdoutTask.ConfigureAwait(false);
+                    var stdoutTask = proc.StandardOutput.ReadToEndAsync(cancellationToken);
+                    var stderrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
 
-                if (proc.ExitCode != 0)
+                    using var installTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+                    installTimeout.CancelAfter(TimeSpan.FromMinutes(4));
+                    try
+                    {
+                        await proc.WaitForExitAsync(installTimeout.Token).ConfigureAwait(false);
+                    }
+                    catch (OperationCanceledException)
+                    {
+                        try { proc.Kill(entireProcessTree: true); } catch { }
+                        if (cancellationToken.IsCancellationRequested) throw;
+                        throw new TimeoutException($"Installing ACP adapter '{adapter.NpxPackage}' via npm timed out.");
+                    }
+
+                    var stderr = (await stderrTask.ConfigureAwait(false)).Trim();
+                    _ = await stdoutTask.ConfigureAwait(false);
+
+                    if (proc.ExitCode != 0)
+                    {
+                        var detail = string.IsNullOrWhiteSpace(stderr) ? $"exit code {proc.ExitCode}" : TailLines(stderr, 8);
+                        throw new InvalidOperationException($"Failed to install ACP adapter '{adapter.NpxPackage}': {detail}");
+                    }
+                }
+                finally
                 {
-                    var detail = string.IsNullOrWhiteSpace(stderr) ? $"exit code {proc.ExitCode}" : TailLines(stderr, 8);
-                    throw new InvalidOperationException($"Failed to install ACP adapter '{adapter.NpxPackage}': {detail}");
+                    ProcessDisposal.Dispose(proc);
                 }
 
                 var binDir = Path.Combine(tempDir, "node_modules", ".bin");

@@ -3,6 +3,7 @@ using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Core.SystemMetrics;
+using Octopus.Platform;
 using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
 using Octopus.Ssh;
@@ -473,6 +474,7 @@ public sealed partial class HeadlessHostWorkspace
 
         using var process = System.Diagnostics.Process.Start(start)
             ?? throw new RemoteException(RemoteMethods.StartFailed, $"{command} did not start.");
+        using var processStreams = new ProcessStreamLease(process);
         var stdoutTask = ReadCappedStreamAsync(process.StandardOutput.BaseStream, 4 * 1024 * 1024);
         var stderrTask = ReadCappedStreamAsync(process.StandardError.BaseStream, 4 * 1024 * 1024);
         try

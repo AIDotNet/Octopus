@@ -111,6 +111,7 @@ public sealed class LinuxSystemAppearance : ISystemAppearance
                 return null;
             }
 
+            using var procStreams = new ProcessStreamLease(proc);
             if (!proc.WaitForExit(500))
             {
                 try

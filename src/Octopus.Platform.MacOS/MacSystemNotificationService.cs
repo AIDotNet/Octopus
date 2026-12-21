@@ -106,6 +106,7 @@ public sealed unsafe class MacSystemNotificationService : ISystemNotificationSer
         {
             var psi = BuildStartInfo(title, body, playSound);
             using var process = Process.Start(psi);
+            using var processStreams = new ProcessStreamLease(process);
         }
         catch (Exception e) when (e is System.ComponentModel.Win32Exception or IOException or InvalidOperationException)
         {

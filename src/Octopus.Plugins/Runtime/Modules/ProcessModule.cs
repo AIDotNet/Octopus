@@ -240,37 +240,48 @@ public sealed class ProcessModule : IPluginApiModule, IDisposable
         var env = await BuildEnvironmentAsync(call["env"] as JsonObject, loginEnv, cancellationToken).ConfigureAwait(false);
         var start = CreateStartInfo(executable, call.Strings("args"), cwd, env);
 
-        using var process = Process.Start(start) ?? throw new PluginApiException("Io", $"{label} did not start.");
-        var stdout = ReadCappedAsync(process.StandardOutput.BaseStream);
-        var stderr = ReadCappedAsync(process.StandardError.BaseStream);
+        var process = Process.Start(start) ?? throw new PluginApiException("Io", $"{label} did not start.");
         try
         {
-            if (call.Text.Length > 0) await process.StandardInput.WriteAsync(call.Text.AsMemory(), cancellationToken).ConfigureAwait(false);
-            process.StandardInput.Close();
-        }
-        catch (IOException)
-        {
-        }
+            var stdout = ReadCappedAsync(process.StandardOutput.BaseStream);
+            var stderr = ReadCappedAsync(process.StandardError.BaseStream);
+            try
+            {
+                if (call.Text.Length > 0) await process.StandardInput.WriteAsync(call.Text.AsMemory(), cancellationToken).ConfigureAwait(false);
+                process.StandardInput.Close();
+            }
+            catch (IOException)
+            {
+            }
 
-        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        limit.CancelAfter(timeout);
-        try
-        {
-            await process.WaitForExitAsync(limit.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
-            if (cancellationToken.IsCancellationRequested) throw;
-            throw new PluginApiException("Timeout", $"{label} did not finish within {timeout.TotalSeconds:0} s.");
-        }
+            using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            limit.CancelAfter(timeout);
+            try
+            {
+                await process.WaitForExitAsync(limit.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try { process.Kill(entireProcessTree: true); } catch (InvalidOperationException) { }
+                if (cancellationToken.IsCancellationRequested) throw;
+                throw new PluginApiException("Timeout", $"{label} did not finish within {timeout.TotalSeconds:0} s.");
+            }
 
-        return PluginReply.Of(new JsonObject
+            var exitCode = process.ExitCode;
+            var stdoutText = await stdout.ConfigureAwait(false);
+            var stderrText = await stderr.ConfigureAwait(false);
+            return PluginReply.Of(new JsonObject
+            {
+                ["exitCode"] = exitCode,
+                ["stdout"] = stdoutText,
+                ["stderr"] = stderrText,
+            });
+        }
+        finally
         {
-            ["exitCode"] = process.ExitCode,
-            ["stdout"] = await stdout.ConfigureAwait(false),
-            ["stderr"] = await stderr.ConfigureAwait(false),
-        });
+            // Process.Dispose alone leaves the redirected stdout/stderr pipe handles open: one leaked pair per plugin command.
+            ProcessDisposal.Dispose(process);
+        }
     }
 
     // ---------------------------------------------------------------- managed spawn
@@ -466,7 +477,7 @@ public sealed class ProcessModule : IPluginApiModule, IDisposable
                     var elapsed = DateTimeOffset.UtcNow - managed.StartedAt;
                     managed.ActiveProcess = null;
                     managed.CurrentPid = 0;
-                    current.Dispose();
+                    ProcessDisposal.Dispose(current);
 
                     if (elapsed > TimeSpan.FromSeconds(30))
                     {

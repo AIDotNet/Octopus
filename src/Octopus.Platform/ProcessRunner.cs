@@ -70,70 +70,79 @@ public sealed class ProcessRunner : IProcessRunner
         if (workingDirectory is not null)
             startInfo.WorkingDirectory = workingDirectory;
 
-        using var process = new Process { StartInfo = startInfo };
+        var process = new Process { StartInfo = startInfo };
         try
         {
-            if (!process.Start())
-                return new ProcessResult(-1, "", "The process did not start.", false);
-        }
-        catch (Exception e) when (e is Win32Exception or InvalidOperationException or IOException)
-        {
-            return new ProcessResult(-1, "", e.Message, false);
-        }
+            try
+            {
+                if (!process.Start())
+                    return new ProcessResult(-1, "", "The process did not start.", false);
+            }
+            catch (Exception e) when (e is Win32Exception or InvalidOperationException or IOException)
+            {
+                return new ProcessResult(-1, "", e.Message, false);
+            }
 
-        using var timeoutSource = new CancellationTokenSource();
-        if (timeout is { } limit)
-            timeoutSource.CancelAfter(limit);
-        using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
+            using var timeoutSource = new CancellationTokenSource();
+            if (timeout is { } limit)
+                timeoutSource.CancelAfter(limit);
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
 
-        // Read both pipes concurrently: a child that fills one pipe while we wait on the other would block forever.
-        var stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-        var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
-        // The input (when there is some) is written while the child runs; without input close stdin inline to avoid
-        // queuing a thread-pool work item and allocating a WaitAsync timer per child process.
-        Task? writing;
-        if (inputStream is not null)
-        {
-            writing = WriteInputStreamAsync(process, inputStream, bytesWritten, linked.Token);
-        }
-        else if (input is { } data)
-        {
-            writing = WriteInputAsync(process, data);
-        }
-        else
-        {
-            CloseInput(process);
-            writing = null;
-        }
+            // Read both pipes concurrently: a child that fills one pipe while we wait on the other would block forever.
+            var stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
+            var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
+            // The input (when there is some) is written while the child runs; without input close stdin inline to avoid
+            // queuing a thread-pool work item and allocating a WaitAsync timer per child process.
+            Task? writing;
+            if (inputStream is not null)
+            {
+                writing = WriteInputStreamAsync(process, inputStream, bytesWritten, linked.Token);
+            }
+            else if (input is { } data)
+            {
+                writing = WriteInputAsync(process, data);
+            }
+            else
+            {
+                CloseInput(process);
+                writing = null;
+            }
 
-        var timedOut = false;
-        try
-        {
-            await process.WaitForExitAsync(linked.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            KillTree(process);
-            await DrainAsync(process, stdout, stderr).ConfigureAwait(false);
-            if (writing is not null)
+            var timedOut = false;
+            try
+            {
+                await process.WaitForExitAsync(linked.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                KillTree(process);
+                await DrainAsync(process, stdout, stderr).ConfigureAwait(false);
+                if (writing is not null)
+                {
+                    try { await writing.WaitAsync(DrainGrace).ConfigureAwait(false); }
+                    catch (Exception) { }
+                }
+                if (cancellationToken.IsCancellationRequested)
+                    throw;
+                timedOut = true;
+            }
+
+            if (!timedOut && writing is not null)
             {
                 try { await writing.WaitAsync(DrainGrace).ConfigureAwait(false); }
-                catch (Exception) { }
+                catch (TimeoutException) { }
             }
-            if (cancellationToken.IsCancellationRequested)
-                throw;
-            timedOut = true;
-        }
 
-        if (!timedOut && writing is not null)
+            var output = await WithGrace(stdout).ConfigureAwait(false);
+            var error = await WithGrace(stderr).ConfigureAwait(false);
+            return new ProcessResult(timedOut ? -1 : process.ExitCode, output, error, timedOut);
+        }
+        finally
         {
-            try { await writing.WaitAsync(DrainGrace).ConfigureAwait(false); }
-            catch (TimeoutException) { }
+            // Process.Dispose alone leaves the redirected stdout/stderr pipe handles open; one leaked pair per helper run
+            // adds up to millions of handles in a long-lived app.
+            ProcessDisposal.Dispose(process);
         }
-
-        var output = await WithGrace(stdout).ConfigureAwait(false);
-        var error = await WithGrace(stderr).ConfigureAwait(false);
-        return new ProcessResult(timedOut ? -1 : process.ExitCode, output, error, timedOut);
     }
 
     private static void CloseInput(Process process)
@@ -149,9 +158,10 @@ public sealed class ProcessRunner : IProcessRunner
             await process.StandardInput.BaseStream.WriteAsync(data).ConfigureAwait(false);
             await process.StandardInput.BaseStream.FlushAsync().ConfigureAwait(false);
         }
-        catch (IOException)
+        catch (Exception e) when (e is IOException or ObjectDisposedException or InvalidOperationException)
         {
-            // The child ended before it took all of the input: its exit code says how the run went.
+            // The child ended before it took all of the input, or the stream was closed while it was being written:
+            // its exit code says how the run went.
         }
         finally
         {

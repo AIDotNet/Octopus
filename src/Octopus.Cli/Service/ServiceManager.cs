@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Text;
+using Octopus.Platform;
 
 namespace Octopus.Cli.Service;
 
@@ -329,6 +330,7 @@ internal static class ServiceManager
             foreach (var arg in args) psi.ArgumentList.Add(arg);
             using var proc = Process.Start(psi);
             if (proc is null) return new ProcResult(-1, "", $"Failed to start {fileName}");
+            using var procStreams = new ProcessStreamLease(proc);
             var stdoutTask = proc.StandardOutput.ReadToEndAsync(ct);
             var stderrTask = proc.StandardError.ReadToEndAsync(ct);
             await proc.WaitForExitAsync(ct).ConfigureAwait(false);
