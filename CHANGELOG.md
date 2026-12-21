@@ -2,6 +2,12 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.1.1000-preview.10 — 2026-12-22
+
+### 新功能与改进
+
+- **桌面端云主机 Bot 右侧栏内嵌云桌面标签页**：在 `AwBotRightPanelView` 新增「云桌面（`desktop`）」标签页，直接内嵌 `AwCloudDesktopPaneView` 查看与操作云主机桌面，并支持一键展开/恢复右侧栏宽度（Bot 模式下右侧栏最大拖拽宽度提升至 `1100px`，展开云桌面自动扩宽至 `≥ 760px` 并记忆原宽度）；`CloudBotTargetResolver` 同步支持结合当前选中云设备（`ActiveDevice`）解析云主机目标。
+
 ## 1.1.1000-preview.9 — 2026-12-22
 
 ### 修复
