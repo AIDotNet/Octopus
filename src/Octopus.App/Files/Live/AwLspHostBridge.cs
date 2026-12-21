@@ -466,9 +466,9 @@ public sealed class AwLspHostBridge : IAsyncDisposable, IDisposable
     public async Task StopAllAsync(CancellationToken cancellationToken = default)
     {
         var keys = _servers.Keys.ToList();
-        foreach (var key in keys)
+        if (keys.Count > 0)
         {
-            await StopServerAsync(key, cancellationToken).ConfigureAwait(false);
+            await Task.WhenAll(keys.Select(key => StopServerAsync(key, cancellationToken))).ConfigureAwait(false);
         }
 
         _diagnosticsByUri.Clear();
@@ -984,13 +984,19 @@ public sealed class AwLspHostBridge : IAsyncDisposable, IDisposable
 
         try
         {
-            await client.DisposeAsync().ConfigureAwait(false);
+            await client.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
         }
-        catch (Exception e) when (e is IOException or InvalidOperationException or ObjectDisposedException)
+        catch (Exception e) when (e is TimeoutException or OperationCanceledException or IOException or InvalidOperationException or ObjectDisposedException)
         {
         }
 
-        await transport.DisposeAsync().ConfigureAwait(false);
+        try
+        {
+            await transport.DisposeAsync().AsTask().WaitAsync(TimeSpan.FromSeconds(2)).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is TimeoutException or OperationCanceledException or IOException or InvalidOperationException or ObjectDisposedException)
+        {
+        }
     }
 
     private void OnSettingsChanged(object? sender, EventArgs e)

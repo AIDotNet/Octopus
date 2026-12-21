@@ -71,9 +71,9 @@
                 }
                 else if (_snapshot is { Status: UpdateStatus.Ready })
                 {
-                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="OnInstallAndRestart">
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" Disabled="@IsRestarting" OnClick="OnInstallAndRestart">
                         <Icon Document="@ArcIcons.RotateCcw" Size="12px" />
-                        <span>@AwSettingsText.Bi("安装并重启", "Install & Restart")</span>
+                        <span data-slot="about-install-restart-label">@(IsRestarting ? AwSettingsText.Bi("正在重启…", "Restarting…") : AwSettingsText.Bi("安装并重启", "Install & Restart"))</span>
                     </AwA.Arc.Button>
                 }
                 <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnOpenChangelog">
@@ -282,6 +282,9 @@
     private bool _isCheckingUpdates;
 
     [State]
+    private bool _isRestarting;
+
+    [State]
     private bool _diagnosticsCopied;
 
     [State]
@@ -456,6 +459,7 @@
         {
             _subscribedUpdater.Changed += OnUpdaterChanged;
             _snapshot = _subscribedUpdater.Current;
+            Revision++;
         }
 
         AppLangResources.LanguageChanged += OnLanguageChanged;
@@ -647,6 +651,11 @@
 
     private void OnInstallAndRestart(global::AwAUI.UI.PointerEvent _)
     {
+        if (IsRestarting)
+        {
+            return;
+        }
+
         if (EffectiveUpdateService is { } updater)
         {
             updater.RelaunchAfterInstall = true;
@@ -656,10 +665,10 @@
                 return;
             }
 
-            if (global::AwAUI.UI.Application.Current is OctopusAwApplication app
-                && app.Lifetime is global::AwAUI.UI.DesktopApplicationLifetime desktop)
+            if (global::AwAUI.UI.Application.Current is OctopusAwApplication app && app.RequestExplicitQuit(0))
             {
-                desktop.Shutdown(0);
+                IsRestarting = true;
+                StatusMessage = AwSettingsText.Bi("正在重启并安装更新…", "Restarting to install update…");
                 return;
             }
 

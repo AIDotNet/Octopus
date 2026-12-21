@@ -392,11 +392,11 @@ public sealed class BotsParityTests
             Assert.True(dialogRect.Width >= 500f && dialogRect.Width <= 540f, $"Unexpected dialog width: {dialogRect.Width}px");
 
             var inputs = FindAllByTag(dialog, "input");
-            Assert.Equal(2, inputs.Count);
+            Assert.Equal(3, inputs.Count);
             foreach (var input in inputs)
             {
                 var r = input.GetBoundingRect();
-                Assert.True(r.Width >= 340f, $"Expected full-width NewBot input (>= 340px), got {r.Width}px.");
+                Assert.True(r.Width >= 180f, $"Expected non-collapsed NewBot input (>= 180px), got {r.Width}px.");
                 Assert.True(
                     r.X >= dialogRect.X - 1f && (r.X + r.Width) <= (dialogRect.X + dialogRect.Width + 1f),
                     $"Input ({r.X}..{r.X + r.Width}) overflowed dialog ({dialogRect.X}..{dialogRect.X + dialogRect.Width}).");
@@ -407,6 +407,12 @@ public sealed class BotsParityTests
             Assert.True(Math.Abs(agentField.Y - hostField.Y) < 4f, $"Expected Agent/Host side-by-side, got Y={agentField.Y} vs {hostField.Y}.");
             Assert.True(hostField.X >= agentField.X + agentField.Width, "Expected Host column to the right of Agent column.");
             Assert.True(agentField.Width >= 180f && hostField.Width >= 180f, $"Expected 2-column selectors >= 180px, got {agentField.Width}px / {hostField.Width}px.");
+
+            var providerField = FindByAttr(dialog, "data-field", "bot-provider")!.GetBoundingRect();
+            var modelField = FindByAttr(dialog, "data-field", "bot-model")!.GetBoundingRect();
+            Assert.True(Math.Abs(providerField.Y - modelField.Y) < 4f, $"Expected Provider/Model side-by-side, got Y={providerField.Y} vs {modelField.Y}.");
+            Assert.True(modelField.X >= providerField.X + providerField.Width, "Expected Model column to the right of Provider column.");
+            Assert.True(providerField.Width >= 180f && modelField.Width >= 180f, $"Expected 2-column provider/model fields >= 180px, got {providerField.Width}px / {modelField.Width}px.");
         }
 
         // 2. AwBotGroupDialogView: full-width name and shared directory inputs inside dialog bounds.

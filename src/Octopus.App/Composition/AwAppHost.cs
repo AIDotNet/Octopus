@@ -85,7 +85,16 @@ public static class AwAppHost
 
         if (provider.GetService<IProjectService>() is { } projects)
         {
-            projects.FlushAsync().GetAwaiter().GetResult();
+            try
+            {
+                Task.Run(() => projects.FlushAsync())
+                    .WaitAsync(TimeSpan.FromSeconds(2))
+                    .GetAwaiter()
+                    .GetResult();
+            }
+            catch (Exception e) when (e is TimeoutException or ObjectDisposedException)
+            {
+            }
         }
 
         FlushSyncStores(provider);
@@ -110,18 +119,31 @@ public static class AwAppHost
             {
                 if (previous.GetService<IProjectService>() is { } projects)
                 {
-                    projects.FlushAsync().GetAwaiter().GetResult();
+                    Task.Run(() => projects.FlushAsync())
+                        .WaitAsync(TimeSpan.FromSeconds(2))
+                        .GetAwaiter()
+                        .GetResult();
                 }
 
                 FlushSyncStores(previous);
             }
-            catch (ObjectDisposedException)
+            catch (Exception e) when (e is ObjectDisposedException or TimeoutException)
             {
             }
 
             if (previous is IAsyncDisposable asyncDisposable)
             {
-                asyncDisposable.DisposeAsync().AsTask().GetAwaiter().GetResult();
+                try
+                {
+                    Task.Run(() => asyncDisposable.DisposeAsync().AsTask())
+                        .WaitAsync(TimeSpan.FromSeconds(3))
+                        .GetAwaiter()
+                        .GetResult();
+                }
+                catch (TimeoutException)
+                {
+                    // Bounded container disposal so process exit and update relaunch never stall indefinitely.
+                }
             }
             else if (previous is IDisposable disposable)
             {

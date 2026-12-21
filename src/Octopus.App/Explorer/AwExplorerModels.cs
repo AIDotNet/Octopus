@@ -937,6 +937,9 @@ public sealed partial class AwExplorerPanelState : ObservableObject
 
     public List<string> SavedPluginOrder { get; private set; } = [];
 
+    /// <summary>Raised whenever <see cref="MovePluginPanel"/> updates <see cref="SavedPluginOrder"/> so runtime can persist it (#416).</summary>
+    public event EventHandler<IReadOnlyList<string>>? PluginOrderChanged;
+
     public AwRunConfigsState RunConfigs { get; }
 
     public AwSessionsPanelState Sessions { get; } = new();
@@ -1038,12 +1041,13 @@ public sealed partial class AwExplorerPanelState : ObservableObject
     public IReadOnlyList<AwPluginPanelTabDescriptor> GetOrderedPluginPanels() =>
         AwPluginPanelOverflowPolicy.Sort(PluginPanels, static p => p.Id, SavedPluginOrder);
 
-    /// <summary>Moves a visible plugin tab to <paramref name="targetIndex"/> and updates <see cref="SavedPluginOrder"/> (#393).</summary>
+    /// <summary>Moves a visible plugin tab to <paramref name="targetIndex"/> and updates <see cref="SavedPluginOrder"/> (#393, #416).</summary>
     public IReadOnlyList<string> MovePluginPanel(string panelId, int targetIndex)
     {
         var orderedIds = GetOrderedPluginPanels().Select(static p => p.Id).ToList();
         SavedPluginOrder = AwPluginPanelOverflowPolicy.MoveVisiblePanel(orderedIds, SavedPluginOrder, panelId, targetIndex);
         OnPropertyChanged(nameof(SavedPluginOrder));
+        PluginOrderChanged?.Invoke(this, SavedPluginOrder);
         return SavedPluginOrder;
     }
 

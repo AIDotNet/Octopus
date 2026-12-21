@@ -1626,11 +1626,21 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         }
 
         _collabBridge?.UnregisterSession(ItemId);
-        await CancelTurnAsync().ConfigureAwait(false);
+        using (var cancelCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500)))
+        {
+            try
+            {
+                await CancelTurnAsync(cancelCts.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+            }
+        }
+
         await DisposeTransportAsync().ConfigureAwait(false);
         if (_activityService is not null)
         {
-            RunOnUi(() => _activityService.ReportExit(ItemId));
+            PostOnUi(() => _activityService.ReportExit(ItemId));
         }
 
         _lifetimeCts.Dispose();
@@ -2442,13 +2452,24 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
 
     private void RunOnUi(Action action)
     {
-        if (_dispatcher is null || _dispatcher.CheckAccess())
+        if (_dispatcher is null || _dispatcher.CheckAccess() || _dispatcher.IsShutDown)
         {
             action();
             return;
         }
 
         _dispatcher.InvokeAsync(action).GetAwaiter().GetResult();
+    }
+
+    private void PostOnUi(Action action)
+    {
+        if (_dispatcher is null || _dispatcher.CheckAccess() || _dispatcher.IsShutDown)
+        {
+            action();
+            return;
+        }
+
+        _dispatcher.Post(action);
     }
 
     private static IReadOnlyList<AcpPromptAttachment>? ConvertAttachments(IReadOnlyList<AwAttachmentChip>? chips)

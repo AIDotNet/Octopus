@@ -521,7 +521,10 @@
                 Color: bot.Color,
                 TemplateId: bot.TemplateId,
                 Soul: bot.Soul,
-                WorkingDirectory: bot.WorkingDirectory));
+                HostDeviceKey: bot.HostDeviceKey,
+                Model: bot.Model,
+                WorkingDirectory: bot.WorkingDirectory,
+                BackendRef: bot.BackendRef));
             SelectedBotId = created.Id;
         }
         else

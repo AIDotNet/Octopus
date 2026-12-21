@@ -2,6 +2,7 @@
 @using global::AwA.Arc
 @using global::AwAUI.Platform
 @using global::Octopus.Agents
+@using global::Octopus.Agents.Providers
 @using global::Octopus.App.Bots.Channels
 @using global::Octopus.App.Bots.Live
 @using global::Octopus.App.Common
@@ -9,6 +10,7 @@
 @using global::Octopus.App.Explorer
 @using global::Octopus.App.Platform
 @using global::Octopus.App.Sidebar
+@using global::Octopus.Core.Agents
 @using global::Octopus.Core.Bots
 
 @{
@@ -104,6 +106,19 @@
                                         <AwA.Arc.Select Value="@bot.AgentId"
                                                         ValueChanged="@(v => PersistBotSetting(bot, b => b.AgentId = v))"
                                                         Options="@BuildAgentOptions(bot)"
+                                                        Size="ControlSize.Small" />
+                                    </div>
+                                </div>
+                                <div class="octo-bot-group-sep" />
+                                <div class="octo-bot-group-row" data-slot="bot-setting-provider">
+                                    <div class="octo-row-inline" style="gap: 8px;">
+                                        <Icon Document="@ArcIcons.Server" Size="14px" />
+                                        <text style="color: var(--arc-text-secondary);">@(AwBotUiHelpers.IsZh ? "接口平台" : "Provider")</text>
+                                    </div>
+                                    <div style="min-width: 126px;">
+                                        <AwA.Arc.Select Value="@(bot.BackendRef ?? string.Empty)"
+                                                        ValueChanged="@(v => PersistBotSetting(bot, b => b.BackendRef = string.IsNullOrWhiteSpace(v) ? null : v.Trim()))"
+                                                        Options="@BuildProviderOptions(bot)"
                                                         Size="ControlSize.Small" />
                                     </div>
                                 </div>
@@ -1001,7 +1016,7 @@
 
                                     <div class="octo-bot-row-hover-action"
                                          data-action="close-chat"
-                                         @onclick="@(() => HandleCloseChat(bot.Id, capturedChat.Id))">
+                                         @onclick="@(e => { e.StopPropagation(); HandleCloseChat(bot.Id, capturedChat.Id); })">
                                         <Icon Document="@ArcIcons.X" Size="12px" />
                                     </div>
                                 </div>
@@ -1636,6 +1651,43 @@
         "members" => "members",
         _ => "only_you",
     };
+
+    private static IReadOnlyList<SelectOption> BuildProviderOptions(BotDefinition bot)
+    {
+        var options = new List<SelectOption>
+        {
+            new(string.Empty, AwBotUiHelpers.IsZh ? "跟随智能体默认" : "Follow agent default"),
+        };
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<IModelProviderService>() is { } providerService)
+        {
+            var def = AwAppHost.TryGetExisting<IAgentCatalog>()?.Find(bot.AgentId);
+            var providers = def is not null
+                ? providerService.ListCompatibleProviders(def)
+                : providerService.ListProviders();
+            foreach (var provider in providers)
+            {
+                if (!provider.Enabled || string.IsNullOrWhiteSpace(provider.Id))
+                {
+                    continue;
+                }
+
+                var value = AgentBackendRefs.Provider(provider.Id);
+                if (seen.Add(value))
+                {
+                    var label = string.IsNullOrWhiteSpace(provider.Name) ? provider.Id : provider.Name;
+                    options.Add(new SelectOption(value, label));
+                }
+            }
+        }
+
+        if (!string.IsNullOrWhiteSpace(bot.BackendRef) && seen.Add(bot.BackendRef))
+        {
+            options.Add(new SelectOption(bot.BackendRef, bot.BackendRef));
+        }
+
+        return options;
+    }
 
     private static IReadOnlyList<SelectOption> BuildAgentOptions(BotDefinition bot)
     {

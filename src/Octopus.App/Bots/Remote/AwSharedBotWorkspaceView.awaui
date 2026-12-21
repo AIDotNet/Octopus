@@ -1,12 +1,45 @@
+@using global::Octopus.App.Composition
+@using global::Octopus.App.Platform
 @using global::Octopus.Core.Bots
 
 <div class="octo-bots-workspace" data-slot="shared-bot-workspace">
-    <AwRemoteBotConversationView Bot="@Bot" OnConfigureRemoteChannel="@OnConfigureRemoteChannel" />
+    <AwRemoteBotConversationView Bot="@Bot"
+                                 OnConfigureRemoteChannel="@OnConfigureRemoteChannel"
+                                 OnLinkClicked="@HandleLinkClicked" />
 </div>
 
 @code {
     public BotDefinition? Bot { get; set; }
     public Action? OnConfigureRemoteChannel { get; set; }
+    public Action<string>? OnLinkClicked { get; set; }
 
     protected override void OnMount() => AwBotsStyles.EnsureRegistered();
+
+    private void HandleLinkClicked(string target)
+    {
+        if (OnLinkClicked is not null)
+        {
+            OnLinkClicked.Invoke(target);
+            return;
+        }
+
+        if (string.IsNullOrWhiteSpace(target))
+        {
+            return;
+        }
+
+        var trimmed = target.Trim();
+        var candidate = trimmed.StartsWith("www.", StringComparison.OrdinalIgnoreCase)
+            ? $"https://{trimmed}"
+            : trimmed;
+        if (Uri.TryCreate(candidate, UriKind.Absolute, out var uri)
+            && (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(uri.Scheme, Uri.UriSchemeMailto, StringComparison.OrdinalIgnoreCase))
+            && AwAppHost.IsInitialized
+            && AwAppHost.TryGetExisting<AwPlatformServices>() is { } platform)
+        {
+            _ = platform.Launcher.LaunchUriAsync(uri);
+        }
+    }
 }

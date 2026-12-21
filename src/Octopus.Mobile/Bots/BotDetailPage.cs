@@ -7,6 +7,7 @@ using Octopus.Mobile.Localization;
 using Octopus.Mobile.Platform;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
+using Octopus.Remote.Protocol;
 using MobileButton = AwA.Arc.Mobile.Button;
 using MobileButtonVariant = AwA.Arc.Mobile.ButtonVariant;
 using MobileSwitch = AwA.Arc.Mobile.Switch;
@@ -29,6 +30,12 @@ public sealed class BotDetailPage : Component
     private string? _errorText;
     private string _newChatTitle = string.Empty;
     private bool _creatingChat;
+    private IReadOnlyList<RemoteHostProviderSummary> _providers = [];
+    private IReadOnlyList<AgentChoiceMessage> _availableModels = [];
+    private bool _loadingConfig;
+    private bool _savingConfig;
+    private string _modelDraft = string.Empty;
+    private string? _configStatus;
 
     public required RemoteBot Bot { get; set; }
     public BotDetailTab InitialTab { get; set; } = BotDetailTab.Home;
@@ -62,9 +69,14 @@ public sealed class BotDetailPage : Component
         };
         _docDraft = Bot.SoulMarkdown;
         _docExpectedBytes = Encoding.UTF8.GetBytes(_docDraft);
+        _modelDraft = Bot.Model ?? string.Empty;
         Workspace?.Changed += OnChanged;
         SafeArea?.SafeAreaChanged += OnSafeAreaChanged;
         _ = LoadDocumentAsync(_selectedDoc);
+        if (_activeTab == "settings")
+        {
+            _ = LoadBotConfigOptionsAsync();
+        }
     }
 
     protected override void OnUnmount()
@@ -79,7 +91,95 @@ public sealed class BotDetailPage : Component
     public void SelectTab(string tab)
     {
         _activeTab = tab is "sessions" or "channels" or "settings" ? tab : "home";
+        if (_activeTab == "settings" && !_loadingConfig && _providers.Count == 0 && _availableModels.Count == 0)
+        {
+            _ = LoadBotConfigOptionsAsync();
+        }
+
         if (IsMounted) Invalidate();
+    }
+
+    public async Task LoadBotConfigOptionsAsync(CancellationToken cancellationToken = default)
+    {
+        if (_loadingConfig) return;
+        var workspace = Workspace ?? MobileHost.Workspace;
+        _loadingConfig = true;
+        if (IsMounted) Invalidate();
+
+        IReadOnlyList<RemoteHostProviderSummary> providers = [];
+        IReadOnlyList<AgentChoiceMessage> models = [];
+        try
+        {
+            try
+            {
+                var settings = await workspace.GetHostSettingsAsync(Bot.Host, cancellationToken).ConfigureAwait(false);
+                providers = settings.Providers.Where(static p => p.Enabled).ToList();
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or NotSupportedException or TimeoutException)
+            {
+            }
+
+            try
+            {
+                models = await workspace.ListBotDefaultModelsAsync(Bot, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is IOException or InvalidOperationException or NotSupportedException or TimeoutException)
+            {
+            }
+        }
+        finally
+        {
+            MobileUiDispatcher.Post(() =>
+            {
+                _providers = providers;
+                _availableModels = models;
+                _modelDraft = Bot.Model ?? string.Empty;
+                _loadingConfig = false;
+                if (IsMounted) Invalidate();
+            });
+        }
+    }
+
+    public async Task SelectProviderAsync(string? backendRef, CancellationToken cancellationToken = default)
+    {
+        await SaveBotConfigAsync(backendRef ?? string.Empty, model: null, cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task SelectModelAsync(string? modelId, CancellationToken cancellationToken = default)
+    {
+        _modelDraft = modelId ?? string.Empty;
+        await SaveBotConfigAsync(backendRef: null, model: _modelDraft, cancellationToken).ConfigureAwait(false);
+    }
+
+    private async Task SaveBotConfigAsync(string? backendRef, string? model, CancellationToken cancellationToken)
+    {
+        if (_savingConfig) return;
+        var workspace = Workspace ?? MobileHost.Workspace;
+        _savingConfig = true;
+        _errorText = null;
+        _configStatus = null;
+        if (IsMounted) Invalidate();
+
+        try
+        {
+            await workspace.UpdateBotConfigAsync(Bot, backendRef, model, cancellationToken).ConfigureAwait(false);
+            MobileUiDispatcher.Post(() =>
+            {
+                _savingConfig = false;
+                _modelDraft = Bot.Model ?? string.Empty;
+                _configStatus = MobileLangResources.Get(MobileLangResourceKind.DesktopSettingsSavedToast);
+                if (IsMounted) Invalidate();
+            });
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or NotSupportedException or TimeoutException)
+        {
+            MobileUiDispatcher.Post(() =>
+            {
+                _savingConfig = false;
+                _errorText = ex.Message;
+                if (IsMounted) Invalidate();
+            });
+        }
     }
 
     public async Task LoadDocumentAsync(string fileName, CancellationToken cancellationToken = default)
@@ -546,6 +646,9 @@ public sealed class BotDetailPage : Component
 
     private Node BuildSettingsView()
     {
+        var isZh = MobileLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var currentProviderName = ResolveProviderDisplayName(Bot.BackendRef, isZh);
+
         var group = new ListGroup
         {
             Header = MobileLangResources.Get(MobileLangResourceKind.BotsSettingsSectionAutonomy),
@@ -572,28 +675,151 @@ public sealed class BotDetailPage : Component
                     Title = MobileLangResources.Get(MobileLangResourceKind.BotsSettingsHost),
                     Value = Bot.Host.Name,
                 },
+                new ListCell
+                {
+                    Title = MobileLangResources.Get(MobileLangResourceKind.DesktopSettingsSectionProviders),
+                    Value = currentProviderName,
+                },
             ],
         };
+
+        var providerRows = new List<Node>
+        {
+            BuildProviderChoiceCell(
+                label: isZh ? "跟随智能体默认" : "Follow agent default",
+                subtitle: isZh ? "使用主机的默认账号或配置" : "Use the host default account/profile",
+                backendRef: string.Empty,
+                selected: string.IsNullOrWhiteSpace(Bot.BackendRef)),
+        };
+
+        foreach (var provider in _providers)
+        {
+            var refValue = $"provider:{provider.Id}";
+            var isSelected = string.Equals(Bot.BackendRef, refValue, StringComparison.Ordinal);
+            var subtitle = string.IsNullOrWhiteSpace(provider.Protocol)
+                ? provider.BaseUrl ?? string.Empty
+                : $"{provider.Protocol}{(provider.ModelCount > 0 ? $" · {provider.ModelCount} models" : string.Empty)}";
+            providerRows.Add(BuildProviderChoiceCell(
+                label: string.IsNullOrWhiteSpace(provider.Name) ? provider.Id : provider.Name,
+                subtitle: subtitle,
+                backendRef: refValue,
+                selected: isSelected));
+        }
+
+        var providerGroup = new ListGroup
+        {
+            Header = MobileLangResources.Get(MobileLangResourceKind.DesktopSettingsSectionProviders),
+            Inset = true,
+            Children = [.. providerRows],
+        };
+        var providerWrap = new Div { Style = "width:100%;", Children = [providerGroup] };
+        providerWrap.Attributes["data-testid"] = "bot-provider-picker";
+
+        var modelChildren = new List<Node>
+        {
+            new TextField
+            {
+                Label = isZh ? "默认模型" : "Default Model",
+                Placeholder = isZh ? "留空则跟随默认模型，支持填自定义模型 ID" : "Leave blank for default, or enter custom model ID",
+                Value = _modelDraft,
+                ValueChanged = v => { _modelDraft = v; _configStatus = null; if (IsMounted) Invalidate(); },
+            },
+            new MobileButton
+            {
+                Label = MobileLangResources.Get(MobileLangResourceKind.BotControlDocEditorSave),
+                Variant = MobileButtonVariant.Filled,
+                FullWidth = true,
+                Disabled = _savingConfig,
+                IsLoading = _savingConfig,
+                Class = "mob-btn-stretch",
+                OnClick = ev => { _ = SelectModelAsync(_modelDraft); },
+            },
+        };
+
+        if (!string.IsNullOrWhiteSpace(_configStatus))
+        {
+            modelChildren.Add(new Text(_configStatus) { Class = "mob-pill mob-pill-success" });
+        }
+
+        var modelCard = new Div { Class = "mob-card", Children = [.. modelChildren] };
+        modelCard.Attributes["data-testid"] = "bot-model-config-card";
+
+        var children = new List<Node> { group, providerWrap, modelCard };
+
+        if (_availableModels.Count > 0)
+        {
+            var modelRows = new List<Node>();
+            foreach (var choice in _availableModels)
+            {
+                var captured = choice;
+                var selected = string.Equals(Bot.Model, captured.Id, StringComparison.Ordinal);
+                modelRows.Add(new ListItem
+                {
+                    Title = string.IsNullOrWhiteSpace(captured.Label) ? captured.Id : captured.Label,
+                    Description = captured.Id,
+                    Trailing = selected
+                        ? new Span { Class = "mob-pill mob-pill-accent", Children = [new Text(isZh ? "当前" : "Active")] }
+                        : null,
+                    OnClick = ev => { _ = SelectModelAsync(captured.Id); },
+                });
+            }
+
+            var modelGroup = new ListGroup
+            {
+                Header = isZh ? "可选模型" : "Available Models",
+                Inset = true,
+                Children = [.. modelRows],
+            };
+            var modelListWrap = new Div { Style = "width:100%;", Children = [modelGroup] };
+            modelListWrap.Attributes["data-testid"] = "bot-model-list";
+            children.Add(modelListWrap);
+        }
+
+        children.Add(new MobileButton
+        {
+            Label = MobileLangResources.Get(MobileLangResourceKind.BotCalendarTitle),
+            Icon = ArcIcons.Clock,
+            Variant = MobileButtonVariant.Tinted,
+            FullWidth = true,
+            Class = "mob-btn-stretch",
+            OnClick = _ => Navigator?.ShowBotCalendar(Bot),
+        });
 
         var container = new Div
         {
             Class = "mob-col",
             Style = "gap: 12px;",
-            Children =
-            [
-                group,
-                new MobileButton
-                {
-                    Label = MobileLangResources.Get(MobileLangResourceKind.BotCalendarTitle),
-                    Icon = ArcIcons.Clock,
-                    Variant = MobileButtonVariant.Tinted,
-                    FullWidth = true,
-                    Class = "mob-btn-stretch",
-                    OnClick = _ => Navigator?.ShowBotCalendar(Bot),
-                },
-            ],
+            Children = [.. children],
         };
         container.Attributes["data-testid"] = "bot-settings-view";
         return container;
+    }
+
+    private ListItem BuildProviderChoiceCell(string label, string subtitle, string backendRef, bool selected)
+    {
+        var isZh = MobileLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        return new ListItem
+        {
+            Title = label,
+            Description = subtitle,
+            Icon = ArcIcons.Server,
+            Trailing = selected
+                ? new Span { Class = "mob-pill mob-pill-accent", Children = [new Text(isZh ? "当前" : "Active")] }
+                : null,
+            OnClick = ev => { _ = SelectProviderAsync(backendRef); },
+        };
+    }
+
+    private string ResolveProviderDisplayName(string? backendRef, bool isZh)
+    {
+        if (string.IsNullOrWhiteSpace(backendRef))
+        {
+            return isZh ? "跟随默认" : "Default";
+        }
+
+        const string prefix = "provider:";
+        var id = backendRef.StartsWith(prefix, StringComparison.Ordinal) ? backendRef[prefix.Length..] : backendRef;
+        var matched = _providers.FirstOrDefault(p => string.Equals(p.Id, id, StringComparison.Ordinal));
+        return matched is not null && !string.IsNullOrWhiteSpace(matched.Name) ? matched.Name : id;
     }
 }

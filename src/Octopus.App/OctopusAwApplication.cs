@@ -55,6 +55,7 @@ public sealed class OctopusAwApplication : Application
     private Window? _trackedMainWindow;
     private Bitmap? _trayIconBitmap;
     private bool _explicitQuitRequested;
+    private int _shutdownRequested;
     private bool _hideMainWindowAfterAttach;
     private bool _isMainWindowActive = true;
     private bool _applyingWindowGlass;
@@ -493,12 +494,27 @@ public sealed class OctopusAwApplication : Application
         ChromeController?.Dispose();
         ChromeController = null;
 
+        // The native event loop has already stopped when OnExit runs; detach the UI dispatcher
+        // so background disposal tasks never deadlock waiting on a dead message pump.
+        PlatformServices?.Dispatcher.Shutdown();
+
         if (_useLiveHost)
         {
-            AwAppHost.TryGetExisting<SleepPreventionService>()?.Dispose();
-            (Runtime?.TunnelService ?? AwAppHost.TryGetExisting<ITunnelService>())?.StopAll();
-            Runtime?.Dispose();
-            Runtime = null;
+            try
+            {
+                AwAppHost.TryGetExisting<SleepPreventionService>()?.Dispose();
+                (Runtime?.TunnelService ?? AwAppHost.TryGetExisting<ITunnelService>())?.StopAll();
+                Runtime?.Dispose();
+            }
+            catch (Exception ex) when (AwCrashLog.ShouldRecover(ex))
+            {
+                _ = AwCrashLog.WriteUnobserved(ex);
+            }
+            finally
+            {
+                Runtime = null;
+            }
+
             AwAppHost.FlushStores();
             _ = AwAppHost.TryGetExisting<IUpdateService>()?.InstallOnExit();
             AwAppHost.Reset();
@@ -940,10 +956,40 @@ public sealed class OctopusAwApplication : Application
         }
     }
 
-    private void RequestExplicitQuit(DesktopApplicationLifetime desktop)
+    /// <summary>
+    /// Requests an explicit application shutdown (bypassing minimize-to-tray).
+    /// Defers <see cref="DesktopApplicationLifetime.Shutdown"/> onto the UI dispatcher on live desktop backends
+    /// so active pointer/click handlers unwind cleanly before native windows close and <see cref="UIRoot"/> unmounts.
+    /// </summary>
+    public bool RequestExplicitQuit(int exitCode = 0)
     {
         _explicitQuitRequested = true;
-        desktop.Shutdown(0);
+        if (Lifetime is not DesktopApplicationLifetime desktop)
+        {
+            return false;
+        }
+
+        if (Interlocked.Exchange(ref _shutdownRequested, 1) != 0)
+        {
+            return true;
+        }
+
+        if (!IsHeadlessPlatform && PlatformServices?.Dispatcher is { IsAttached: true, IsShutDown: false } dispatcher)
+        {
+            dispatcher.Post(() => desktop.Shutdown(exitCode));
+        }
+        else
+        {
+            desktop.Shutdown(exitCode);
+        }
+
+        return true;
+    }
+
+    private void RequestExplicitQuit(DesktopApplicationLifetime desktop)
+    {
+        _ = desktop;
+        _ = RequestExplicitQuit(0);
     }
 
     private static Bitmap? LoadTrayIconBitmap()

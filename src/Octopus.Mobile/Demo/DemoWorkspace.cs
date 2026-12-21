@@ -767,6 +767,39 @@ public sealed class DemoWorkspace : IRemoteWorkspace
         return Task.CompletedTask;
     }
 
+    public Task RemoveHostAsync(RemoteHost host, CancellationToken cancellationToken = default)
+    {
+        Hosts.Remove(host);
+        Changed?.Invoke();
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<AgentChoiceMessage>> ListBotDefaultModelsAsync(RemoteBot bot, CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<AgentChoiceMessage> models =
+        [
+            new() { Id = "claude-sonnet-4-6", Label = "Claude Sonnet 4.6 · Anthropic" },
+            new() { Id = "gpt-5.4", Label = "GPT-5.4 · OpenAI Gateway" },
+        ];
+        return Task.FromResult(models);
+    }
+
+    public Task UpdateBotConfigAsync(RemoteBot bot, string? backendRef, string? model, CancellationToken cancellationToken = default)
+    {
+        if (backendRef is not null)
+        {
+            bot.BackendRef = string.IsNullOrWhiteSpace(backendRef) ? null : backendRef.Trim();
+        }
+
+        if (model is not null)
+        {
+            bot.Model = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+        }
+
+        Changed?.Invoke();
+        return Task.CompletedTask;
+    }
+
     public Task ToggleBotChannelAsync(RemoteBot bot, BotChannelBinding channel, bool enabled, CancellationToken cancellationToken = default)
     {
         for (var i = 0; i < bot.Channels.Count; i++)

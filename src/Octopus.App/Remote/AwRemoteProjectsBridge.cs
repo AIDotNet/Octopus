@@ -302,7 +302,8 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         Project project,
         ProjectItem item,
         Action? onSwitchToHostDevice = null,
-        Action<string>? onCopyMessageText = null)
+        Action<string>? onCopyMessageText = null,
+        Action<string>? onLinkClicked = null)
     {
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(item);
@@ -341,6 +342,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             MarkdownServices = AwMarkdownServicesFactory.Shared,
             OnSwitchToHostDevice = onSwitchToHostDevice,
             OnCopyMessageText = onCopyMessageText,
+            OnLinkClicked = onLinkClicked,
             OnReconnect = () => { _ = AttachRemoteConversationAsync(hostId, item.Id, remoteState, reconnect: true); },
             OnSend = payload => { _ = SendRemotePromptAsync(hostId, item.Id, payload, remoteState); },
             OnStop = () => { _ = CancelRemoteTurnAsync(hostId, item.Id); },

@@ -587,11 +587,32 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
         var wanted = new Dictionary<string, (string Name, bool Paired, bool Online, DateTimeOffset? LastSeen, bool AcceptsPassword, string? Platform, bool IsCloud, string? CloudState)>(StringComparer.Ordinal);
         var order = new List<string>();
         var others = new List<AccountDevice>();
+        var serverDeviceIds = devices is not null
+            ? new HashSet<string>(devices.Select(static d => d.Id), StringComparer.Ordinal)
+            : null;
+        var staleCloudPeerIds = new List<string>();
 
         foreach (var peer in paired)
         {
-            wanted[peer.Id] = (peer.Name, true, false, peer.LastSeenAt, false, null, false, null);
+            var isPairedCloud = peer.Kind == DeviceKind.Cloud
+                || peer.Id.StartsWith("cloud:", StringComparison.Ordinal);
+            var isCurrentCloud = _cloudMachine is { } cm
+                && (string.Equals(cm.DeviceId, peer.Id, StringComparison.Ordinal)
+                    || string.Equals($"cloud:{cm.Id}", peer.Id, StringComparison.Ordinal));
+            if (isPairedCloud && serverDeviceIds is not null && !serverDeviceIds.Contains(peer.Id) && !isCurrentCloud)
+            {
+                // Cloud machine no longer exists on the server (#423): prune stale local pairing instead of showing a ghost device.
+                staleCloudPeerIds.Add(peer.Id);
+                continue;
+            }
+
+            wanted[peer.Id] = (peer.Name, true, false, peer.LastSeenAt, false, null, isPairedCloud, null);
             order.Add(peer.Id);
+        }
+
+        foreach (var staleId in staleCloudPeerIds)
+        {
+            _ = RemoveStalePairedPeerBestEffortAsync(staleId);
         }
 
         foreach (var device in devices ?? [])
@@ -657,6 +678,37 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
             }
 
             SyncHostStateLocked(state);
+        }
+    }
+
+    public async Task RemoveHostAsync(RemoteHost host, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        await _connections.RemoveHostAsync(host.Id).ConfigureAwait(false);
+        await UiAsync(() =>
+        {
+            if (_states.Remove(host.Id, out var state))
+            {
+                Hosts.Remove(state.Host);
+            }
+            else
+            {
+                Hosts.Remove(host);
+            }
+
+            RemoveHostApprovalsLocked(host.Id);
+        }).ConfigureAwait(false);
+        RaiseChanged();
+    }
+
+    private async Task RemoveStalePairedPeerBestEffortAsync(string peerId)
+    {
+        try
+        {
+            await _connections.RemoveHostAsync(peerId).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+        {
         }
     }
 

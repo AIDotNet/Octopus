@@ -1235,9 +1235,15 @@ public sealed partial class HeadlessHostWorkspace
         {
             foreach (var p in providers)
             {
+                var providerName = string.IsNullOrWhiteSpace(p.Name) ? p.Id : p.Name.Trim();
                 foreach (var m in p.Models.Where(static m => m.Enabled))
                 {
-                    Add(m.Id, string.IsNullOrWhiteSpace(m.DisplayName) ? m.Id : m.DisplayName);
+                    var baseLabel = string.IsNullOrWhiteSpace(m.DisplayName) ? m.Id : m.DisplayName.Trim();
+                    var label = !string.IsNullOrWhiteSpace(providerName)
+                        && !baseLabel.Contains(providerName, StringComparison.OrdinalIgnoreCase)
+                        ? $"{baseLabel} · {providerName}"
+                        : baseLabel;
+                    Add(m.Id, label);
                 }
             }
         }

@@ -350,6 +350,57 @@ public sealed partial class LiveRemoteWorkspace
         }
     }
 
+    public async Task<IReadOnlyList<AgentChoiceMessage>> ListBotDefaultModelsAsync(
+        RemoteBot bot,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(bot);
+        try
+        {
+            var client = await EnsureClientAsync(bot.Host.Id, cancellationToken).ConfigureAwait(false);
+            var response = await client.ListBotDefaultModelsAsync(
+                new BotDefaultModelsRequest
+                {
+                    BotId = bot.Id,
+                    AgentId = bot.AgentId,
+                },
+                cancellationToken).ConfigureAwait(false);
+            return response.Models;
+        }
+        catch (RemoteException e)
+        {
+            throw new IOException(e.Message, e);
+        }
+    }
+
+    public async Task UpdateBotConfigAsync(
+        RemoteBot bot,
+        string? backendRef,
+        string? model,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(bot);
+        try
+        {
+            var client = await EnsureClientAsync(bot.Host.Id, cancellationToken).ConfigureAwait(false);
+            var updated = await client.UpdateBotAsync(
+                new UpdateBotMessage
+                {
+                    BotId = bot.Id,
+                    AgentId = bot.AgentId,
+                    BackendRef = backendRef,
+                    Model = model,
+                },
+                cancellationToken).ConfigureAwait(false);
+            await UiAsync(() => UpsertBotLocked(bot.Host, updated)).ConfigureAwait(false);
+            RaiseChanged();
+        }
+        catch (RemoteException e)
+        {
+            throw new IOException(e.Message, e);
+        }
+    }
+
     private static void ApplyBotDocumentLocalLocked(RemoteBot bot, string fileName, string content)
     {
         if (string.Equals(fileName, "MEMORY.md", StringComparison.OrdinalIgnoreCase))
@@ -395,6 +446,8 @@ public sealed partial class LiveRemoteWorkspace
         bot.RoleSummary = msg.SoulSummary ?? msg.Slug;
         bot.SoulMarkdown = msg.SoulSummary ?? string.Empty;
         bot.HomePath = msg.HomePath;
+        bot.Model = msg.Model;
+        bot.BackendRef = msg.BackendRef;
         bot.IsPaused = msg.IsPaused;
         bot.IsOnline = !msg.IsPaused;
 

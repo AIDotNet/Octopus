@@ -493,7 +493,7 @@
 
                                                         <div class="octo-bot-row-hover-action"
                                                              data-action="close-bot-chat"
-                                                             @onclick="@(() => HandleCloseChat(capturedBot.Id, capturedChat.Id))">
+                                                             @onclick="@(e => { e.StopPropagation(); HandleCloseChat(capturedBot.Id, capturedChat.Id); })">
                                                             <Icon Document="@ArcIcons.X" Size="11px" />
                                                         </div>
                                                     }

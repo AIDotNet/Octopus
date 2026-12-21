@@ -1035,6 +1035,100 @@ public sealed class LiveAcpSessionTests
         public IAwAgentTransport Create(string agentId) => create(agentId);
     }
 
+    [Fact]
+    public async Task Live_turn_interleaves_work_clusters_and_prose_in_arrival_order()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(
+            state,
+            transport,
+            catalog: new AgentCatalog(session.Paths),
+            dispatcher: null,
+            markdownServices: AwMarkdownServicesFactory.Shared);
+        var tabView = new AwAgentGuiTabView { State = state, MarkdownServices = AwMarkdownServicesFactory.Shared };
+        controller.BindToTabView(tabView);
+        using var mounted = session.MountNode(tabView, new Size(1080, 760));
+        await controller.StartAsync(cancellationToken: ct);
+
+        transport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            transport.Emit(new AcpTextDeltaEvent("reasoning", "Looking at git state.", "m-1"));
+            EmitTool(transport, "tc-1", "execute", "git status --short");
+            transport.Emit(new AcpTextDeltaEvent("message", "First finding.", "m-1"));
+            EmitTool(transport, "tc-2", "read", "File src/Program.cs");
+            EmitTool(transport, "tc-3", "read", "File src/App.cs");
+            transport.Emit(new AcpTextDeltaEvent("message", "Second finding.", "m-1"));
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        await controller.SendPromptAsync("Review the repo", cancellationToken: ct);
+        session.PumpFrames(3);
+
+        var assistant = state.Messages[1];
+        Assert.True(assistant.UsesSegments);
+        Assert.Collection(
+            assistant.Segments,
+            s => Assert.Equal(2, Assert.IsType<AwWorkClusterSegment>(s).StepCount),
+            s => Assert.Equal("First finding.", Assert.IsType<AwMarkdownSegment>(s).Text),
+            s => Assert.Equal(2, Assert.IsType<AwWorkClusterSegment>(s).StepCount),
+            s => Assert.Equal("Second finding.", Assert.IsType<AwMarkdownSegment>(s).Text));
+
+        // The first cluster holds the thought and the git command in chronological order.
+        var first = (AwWorkClusterSegment)assistant.Segments[0];
+        Assert.True(first.Steps[0].IsThought);
+        Assert.Equal("tc-1", first.Steps[1].Tool?.Id);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.AgentGuiStepVerbExecDone), first.Steps[1].DoneVerb);
+        Assert.Equal("git status --short", first.Steps[1].Target);
+        Assert.False(first.IsActive);
+        Assert.Equal(AppLangResources.Format(AppLangResourceKind.AgentGuiWorkCompletedSteps, 2), first.Summary.Title);
+
+        var second = (AwWorkClusterSegment)assistant.Segments[2];
+        Assert.Equal(
+            "· " + AppLangResources.Format(AppLangResourceKind.AgentGuiWorkShortRead, 2),
+            second.Summary.Counts);
+
+        // The flat aggregates stay complete for copy / fork / export consumers.
+        Assert.Equal("First finding.\n\nSecond finding.", assistant.MarkdownText);
+        Assert.Equal(3, assistant.ToolCalls.Count);
+
+        // Rendered DOM keeps the same interleaving: work, prose, work, prose.
+        var row = AgentGuiWorkAreaParityTests.FindAllByAttr(mounted.Root.RootElement, "data-slot", "timeline-assistant-message").Single();
+        var order = new List<string>();
+        AgentGuiWorkAreaParityTests.CollectSlots(row, order);
+        Assert.Equal(
+            ["timeline-work-group", "timeline-markdown-body", "timeline-work-group", "timeline-markdown-body"],
+            order);
+    }
+
+    private static void EmitTool(InMemoryFakeAgentTransport transport, string id, string kind, string title)
+    {
+        transport.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+        {
+            ToolCallId = id,
+            Title = title,
+            Kind = kind,
+            Status = "in_progress",
+        }));
+        transport.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+        {
+            ToolCallId = id,
+            Status = "completed",
+        })
+        {
+            IsToolCallUpdate = true,
+        });
+    }
+
     private sealed class InMemoryFakeAgentTransport : IAwAgentTransport
     {
         public event Action<AcpRuntimeEvent>? EventReceived;

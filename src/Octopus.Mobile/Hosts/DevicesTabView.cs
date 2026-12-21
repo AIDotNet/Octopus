@@ -338,6 +338,11 @@ public sealed class DevicesTabView : Component
                     Icon: ArcIcons.RefreshCw,
                     Primary: true,
                     OnInvoke: () => _ = workspace.RefreshAsync()),
+                new SwipeRowAction(
+                    Label: MobileLangResources.Get(MobileLangResourceKind.TunnelsDelete),
+                    Icon: ArcIcons.Trash2,
+                    Destructive: true,
+                    OnInvoke: () => _ = workspace.RemoveHostAsync(host)),
             ],
             Children =
             [

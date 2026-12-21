@@ -398,19 +398,28 @@ public sealed class AwExplorerPanelView : Component
         var (inlinePlugins, overflowPlugins) = State.SplitPluginPanels();
         var tabItems = BuildTabItems(inlinePlugins);
 
-        var leftGroupChildren = new NodeList
+        var stripGroup = new Div
         {
-            new AwExplorerTabStrip
+            Style = "display: flex; flex-direction: row; align-items: center; gap: 4px; min-width: 0; overflow: hidden;",
+            Attributes = { ["data-window-region"] = "client" },
+            OnPointerDown = e => e.StopPropagation(),
+            Children = new NodeList
             {
-                Items = tabItems,
-                ActiveKey = activeTabKey,
-                ClockOverride = ClockOverride,
-                MotionLevelOverride = MotionLevelOverride,
+                new AwExplorerTabStrip
+                {
+                    Items = tabItems,
+                    ActiveKey = activeTabKey,
+                    ClockOverride = ClockOverride,
+                    MotionLevelOverride = MotionLevelOverride,
+                },
             },
         };
 
+        var leftOuterChildren = new NodeList { stripGroup };
+
         if (overflowPlugins.Count > 0)
         {
+            var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
             var overflowItems = new List<ArcMenuItem>();
             foreach (var plugin in overflowPlugins)
             {
@@ -422,7 +431,7 @@ public sealed class AwExplorerPanelView : Component
                     OnClick: () => State.SelectPluginPanel(panelId)));
                 overflowItems.Add(new ArcMenuItem(
                     Id: $"pin-first-{panelId}",
-                    Label: AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                    Label: isZh
                         ? $"置顶「{plugin.Title}」"
                         : $"Pin \"{plugin.Title}\" first",
                     Icon: ArcIcons.Pin,
@@ -430,12 +439,14 @@ public sealed class AwExplorerPanelView : Component
             }
 
             var overflowTip = AppLangResources.Get(AppLangResourceKind.ExplorerPluginOverflowTooltip);
-            leftGroupChildren.Add(new Div
+            leftOuterChildren.Add(new Div
             {
+                Style = "flex-shrink: 0;",
                 Attributes =
                 {
                     ["data-slot"] = "plugin-overflow-button",
                     ["data-overflow-count"] = overflowPlugins.Count.ToString(CultureInfo.InvariantCulture),
+                    ["data-window-region"] = "client",
                     ["title"] = overflowTip,
                 },
                 Children =
@@ -462,10 +473,9 @@ public sealed class AwExplorerPanelView : Component
         {
             new Div
             {
-                Style = "display: flex; flex-direction: row; align-items: center; gap: 4px; min-width: 0; overflow: hidden;",
+                Style = "display: flex; flex-direction: row; align-items: center; gap: 4px; min-width: 0;",
                 Attributes = { ["data-window-region"] = "client" },
-                OnPointerDown = e => e.StopPropagation(),
-                Children = leftGroupChildren,
+                Children = leftOuterChildren,
             },
             new Div
             {
@@ -577,10 +587,37 @@ public sealed class AwExplorerPanelView : Component
                 OnClick: () => State.SelectBuiltInTab(AwExplorerTabKind.Tunnels)));
         }
 
+        var totalOrderedPlugins = State.GetOrderedPluginPanels().Count;
+        var isZhOrder = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
         for (var i = 0; i < inlinePlugins.Count; i++)
         {
             var plugin = inlinePlugins[i];
             var panelId = plugin.Id;
+            var currentIndex = i;
+            var menuItems = new List<ArcMenuItem>();
+            if (currentIndex > 0)
+            {
+                menuItems.Add(new ArcMenuItem(
+                    Id: $"pin-first-{panelId}",
+                    Label: isZhOrder ? "置顶此插件标签" : "Pin plugin tab first",
+                    Icon: ArcIcons.Pin,
+                    OnClick: () => State.MovePluginPanel(panelId, 0)));
+                menuItems.Add(new ArcMenuItem(
+                    Id: $"move-left-{panelId}",
+                    Label: isZhOrder ? "向左移动" : "Move left",
+                    Icon: ArcIcons.ChevronLeft,
+                    OnClick: () => State.MovePluginPanel(panelId, currentIndex - 1)));
+            }
+
+            if (currentIndex + 1 < totalOrderedPlugins)
+            {
+                menuItems.Add(new ArcMenuItem(
+                    Id: $"move-right-{panelId}",
+                    Label: isZhOrder ? "向右移动" : "Move right",
+                    Icon: ArcIcons.ChevronRight,
+                    OnClick: () => State.MovePluginPanel(panelId, currentIndex + 1)));
+            }
+
             items.Add(new AwExplorerTabItem(
                 Key: $"plugin:{panelId}",
                 Label: plugin.Title,
@@ -588,7 +625,8 @@ public sealed class AwExplorerPanelView : Component
                 Icon: ResolvePluginIcon(plugin.IconName),
                 Slot: "explorer-plugin-tab",
                 PluginPanelId: panelId,
-                OnClick: () => State.SelectPluginPanel(panelId)));
+                OnClick: () => State.SelectPluginPanel(panelId),
+                ContextMenuItems: menuItems.Count > 0 ? menuItems : null));
         }
 
         return items;

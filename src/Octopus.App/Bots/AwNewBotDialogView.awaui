@@ -1,6 +1,9 @@
 @using global::AwAUI.Platform
+@using global::Octopus.Agents
+@using global::Octopus.Agents.Providers
 @using global::Octopus.App.Composition
 @using global::Octopus.App.Platform
+@using global::Octopus.Core.Agents
 @using global::Octopus.Core.Bots
 
 <div class="octo-bot-dialog-card" data-slot="new-bot-dialog" data-lang="@LangVersion">
@@ -42,6 +45,23 @@
                                 ValueChanged="@(v => HostDeviceKey = v)"
                                 Options="@EffectiveHostOptions"
                                 Size="ControlSize.Small" />
+            </div>
+        </div>
+
+        <div class="octo-bot-form-grid-2">
+            <div class="octo-bot-form-field" data-field="bot-provider">
+                <text class="octo-bot-form-label">@(AwBotUiHelpers.IsZh ? "接口平台" : "Provider")</text>
+                <AwA.Arc.Select Value="@BackendRef"
+                                ValueChanged="@(v => BackendRef = v)"
+                                Options="@EffectiveProviderOptions"
+                                Size="ControlSize.Small" />
+            </div>
+            <div class="octo-bot-form-field" data-field="bot-model">
+                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsDefaultModel)</text>
+                <AwA.Arc.Input Value="@Model"
+                               ValueChanged="@(v => Model = v)"
+                               Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsModelFollowAgent)"
+                               Size="ControlSize.Small" />
             </div>
         </div>
 
@@ -98,6 +118,7 @@
 @code {
     public IReadOnlyList<SelectOption>? AvailableHosts { get; set; }
     public IReadOnlyList<SelectOption>? AvailableAgents { get; set; }
+    public IReadOnlyList<SelectOption>? AvailableProviders { get; set; }
     public Action<BotDefinition>? OnCreated { get; set; }
     public Action? OnClose { get; set; }
 
@@ -112,6 +133,12 @@
 
     [State]
     private string _hostDeviceKey = "local";
+
+    [State]
+    private string _backendRef = "";
+
+    [State]
+    private string _model = "";
 
     [State]
     private string _workingDir = "";
@@ -153,6 +180,42 @@
         : [
             new("local", AwBotUiHelpers.L(AppLangResourceKind.DeviceSectionLocal)),
         ];
+
+    private IReadOnlyList<SelectOption> EffectiveProviderOptions
+    {
+        get
+        {
+            if (AvailableProviders is { Count: > 0 })
+            {
+                return AvailableProviders;
+            }
+
+            var options = new List<SelectOption>
+            {
+                new("", AwBotUiHelpers.IsZh ? "跟随智能体默认" : "Follow agent default"),
+            };
+
+            if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<IModelProviderService>() is { } providerService)
+            {
+                var def = AwAppHost.TryGetExisting<IAgentCatalog>()?.Find(AgentId);
+                var providers = def is not null
+                    ? providerService.ListCompatibleProviders(def)
+                    : providerService.ListProviders();
+                foreach (var provider in providers)
+                {
+                    if (!provider.Enabled || string.IsNullOrWhiteSpace(provider.Id))
+                    {
+                        continue;
+                    }
+
+                    var label = string.IsNullOrWhiteSpace(provider.Name) ? provider.Id : provider.Name;
+                    options.Add(new SelectOption(AgentBackendRefs.Provider(provider.Id), label));
+                }
+            }
+
+            return options;
+        }
+    }
 
     protected override void OnMount()
     {
@@ -232,6 +295,8 @@
             Slug = name.ToLowerInvariant().Replace(' ', '-'),
             AgentId = AgentId,
             HostDeviceKey = HostDeviceKey,
+            BackendRef = string.IsNullOrWhiteSpace(BackendRef) ? null : BackendRef.Trim(),
+            Model = string.IsNullOrWhiteSpace(Model) ? null : Model.Trim(),
             WorkingDirectory = string.IsNullOrWhiteSpace(WorkingDir) ? null : WorkingDir.Trim(),
             Color = AvatarColor,
             Icon = string.IsNullOrWhiteSpace(AvatarIcon) ? null : AvatarIcon,

@@ -361,6 +361,8 @@ public sealed partial class RemoteBot : ObservableObject
     [ObservableProperty] public partial string SoulMarkdown { get; set; } = string.Empty;
     [ObservableProperty] public partial string MemoryMarkdown { get; set; } = string.Empty;
     [ObservableProperty] public partial string HomePath { get; set; } = string.Empty;
+    [ObservableProperty] public partial string? Model { get; set; }
+    [ObservableProperty] public partial string? BackendRef { get; set; }
     [ObservableProperty] public partial bool IsPaused { get; set; }
     [ObservableProperty] public partial bool IsOnline { get; set; } = true;
     public ObservableCollection<BotChannelBinding> Channels { get; } = [];

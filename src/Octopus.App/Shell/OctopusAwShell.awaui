@@ -2548,6 +2548,10 @@
         else if (ActiveResizeHandle == "right")
         {
             RightPanelWidth = Math.Clamp(_resizeStartWidth - delta, 220.0, 520.0);
+            if (Runtime is not null)
+            {
+                Runtime.ExplorerState.AvailableTabBarWidth = RightPanelWidth;
+            }
         }
     }
 
@@ -2578,6 +2582,10 @@
         if (double.IsFinite(savedRight) && savedRight > 0)
         {
             RightPanelWidth = Math.Clamp(savedRight, 220.0, 520.0);
+            if (Runtime is not null)
+            {
+                Runtime.ExplorerState.AvailableTabBarWidth = RightPanelWidth;
+            }
         }
     }
 
@@ -4058,10 +4066,8 @@
         if (Runtime?.UpdateService is { } updater)
         {
             updater.RelaunchAfterInstall = true;
-            if (global::AwAUI.UI.Application.Current is OctopusAwApplication app
-                && app.Lifetime is global::AwAUI.UI.DesktopApplicationLifetime desktop)
+            if (global::AwAUI.UI.Application.Current is OctopusAwApplication app && app.RequestExplicitQuit(0))
             {
-                desktop.Shutdown(0);
                 return;
             }
 

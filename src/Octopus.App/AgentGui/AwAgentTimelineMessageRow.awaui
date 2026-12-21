@@ -3,6 +3,7 @@
 @using ArcButton = global::AwA.Arc.Button
 @using ArcInput = global::AwA.Arc.Input
 @using Octopus.App.AgentGui.Live
+@using Octopus.App.Common
 @using Octopus.App.Localization
 @using Octopus.Core.Common
 @using StreamMark.AwAUI.Extensions
@@ -161,187 +162,125 @@
                         <text style="font-size: 11px; font-weight: 600; color: var(--arc-text-secondary);">@Item.AuthorName</text>
                     </div>
                 }
-                @if (Item.HasWorkCluster)
+                @foreach (var segment in Item.GetRenderSegments())
                 {
-                    var groupExpanded = Item.IsEffectiveWorkGroupExpanded;
-                    var showLiveTicker = Item.ShowLiveTicker;
-                    var tickerLines = showLiveTicker ? Item.GetLiveTickerLines(GetSingleLinePreview) : [];
-                    <div class="aw-work-group"
-                         data-slot="timeline-work-group"
-                         data-expanded="@(groupExpanded ? "true" : "false")">
-                        <div class="aw-work-group-header" data-slot="timeline-work-group-header" @onclick="HandleToggleWorkGroup">
-                            <div class="aw-work-group-header-left">
-                                <text class="aw-work-group-title">@Item.WorkGroupHeaderTitle</text>
-                                @if (!string.IsNullOrEmpty(Item.WorkGroupHeaderCounts))
+                    @if (segment is AwWorkClusterSegment cluster)
+                    {
+                        var capturedCluster = cluster;
+                        var clusterExpanded = cluster.IsExpanded;
+                        var summary = cluster.Summary;
+                        <div @key="@cluster.Id"
+                             class="aw-work-group"
+                             data-slot="timeline-work-group"
+                             data-cluster-id="@cluster.Id"
+                             data-active="@(cluster.IsActive ? "true" : "false")"
+                             data-expanded="@(clusterExpanded ? "true" : "false")">
+                            <div class="@(cluster.CanExpand ? "aw-work-group-header" : "aw-work-group-header static")"
+                                 data-slot="timeline-work-group-header"
+                                 @onclick="@(_ => HandleToggleCluster(capturedCluster))">
+                                <text class="aw-work-group-title" data-slot="timeline-work-title">@summary.Title</text>
+                                <text class="aw-work-group-counts" data-slot="timeline-work-counts">@summary.Counts</text>
+                                @if (summary.HasFailures)
                                 {
-                                    <text class="aw-work-group-counts">@Item.WorkGroupHeaderCounts</text>
+                                    <text class="aw-work-group-failed" data-slot="timeline-work-failed">@summary.FailedText</text>
+                                }
+                                @if (cluster.ShowWaitingBadge)
+                                {
+                                    <text class="aw-work-group-waiting" data-slot="timeline-work-waiting">@AppLangResources.Get(AppLangResourceKind.AgentGuiWorkWaiting)</text>
+                                }
+                                @if (cluster.HasDuration)
+                                {
+                                    <text class="aw-work-group-duration" data-slot="timeline-work-duration">@cluster.DurationText</text>
+                                }
+                                @if (cluster.CanExpand)
+                                {
+                                    <span class="@(clusterExpanded ? "aw-disclosure-chevron expanded" : "aw-disclosure-chevron")">
+                                        <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
+                                    </span>
                                 }
                             </div>
-                            <div class="aw-work-group-header-right">
-                                @if (Item.HasFailedWorkSteps)
-                                {
-                                    <text class="aw-work-group-failed">@Item.WorkGroupFailedText</text>
-                                }
-                                @if (Item.HasWaitingWorkSteps)
-                                {
-                                    <text class="aw-work-group-waiting" data-slot="timeline-work-waiting">@Item.WorkGroupWaitingText</text>
-                                }
-                                @if (Item.HasWorkGroupDuration)
-                                {
-                                    <text class="aw-work-group-duration" data-slot="timeline-work-duration">@Item.WorkGroupDurationText</text>
-                                }
-                                <span class="@(groupExpanded ? "aw-disclosure-chevron expanded" : "aw-disclosure-chevron")">
-                                    <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
-                                </span>
-                            </div>
-                        </div>
 
-                        <AwCollapsibleSection IsExpanded="@(showLiveTicker && tickerLines.Count > 0)"
-                                              LazyMount="true"
-                                              DataSlot="work-group-ticker-collapse">
-                            <div class="aw-work-ticker" data-slot="timeline-work-ticker" @onclick="HandleToggleWorkGroup">
-                                @foreach (var line in tickerLines)
-                                {
-                                    <div @key="@($"ticker-{line.Key}")"
-                                         class="@(line.Opacity < 0.85 ? "aw-work-ticker-row dim" : "aw-work-ticker-row")"
-                                         data-slot="timeline-work-ticker-row">
-                                        <span class="aw-work-ticker-mark">
-                                            @if (line.IsRunning)
-                                            {
-                                                <ProgressRing Indeterminate="true" Size="10f" />
-                                            }
-                                            else if (line.IsFailed)
-                                            {
-                                                <Icon Document="@ArcIcons.X" Size="10.5px" />
-                                            }
-                                            else
-                                            {
-                                                <Icon Document="@ArcIcons.Check" Size="10.5px" />
-                                            }
-                                        </span>
-                                        <text class="@(line.IsFailed ? "aw-work-ticker-verb failed" : "aw-work-ticker-verb")">@line.Verb</text>
-                                        @if (!string.IsNullOrWhiteSpace(line.Target))
-                                        {
-                                            <text class="@(line.IsFailed ? "aw-work-ticker-target failed" : (line.IsRunning ? "aw-work-ticker-target active" : "aw-work-ticker-target"))">@line.Target</text>
-                                        }
-                                        @if (!string.IsNullOrWhiteSpace(line.StatText))
-                                        {
-                                            <text class="aw-work-ticker-stat">@line.StatText</text>
-                                        }
-                                    </div>
-                                }
-                            </div>
-                        </AwCollapsibleSection>
+                            @if (cluster.ShowLiveTicker)
+                            {
+                                <AwWorkTickerViewport Cluster="@capturedCluster" />
+                            }
 
-                        <AwCollapsibleSection IsExpanded="@groupExpanded"
-                                          LazyMount="true"
-                                          DataSlot="work-group-collapse">
-                            <div class="aw-work-steps-rail" data-slot="timeline-tool-calls">
-                                @if (Item.HasThinking)
-                                {
-                                    <div class="aw-work-step-row"
-                                         data-slot="timeline-thinking-block"
-                                         data-expanded="@(Item.IsThinkingExpanded ? "true" : "false")">
-                                        <div class="aw-work-step-line" data-slot="timeline-thinking-header" @onclick="HandleToggleThinking">
-                                            <div class="aw-work-step-left">
-                                                <span class="aw-work-step-mark">
-                                                    <span class="@(Item.IsThinkingExpanded ? "aw-step-chevron expanded" : "aw-step-chevron")">
-                                                        <Icon Document="@ArcIcons.ChevronRight" Size="11px" />
-                                                    </span>
-                                                </span>
-                                                <text class="aw-work-step-verb">
-                                                    @AppLangResources.Get(AppLangResourceKind.AgentGuiThinkingLabel)
-                                                </text>
-                                                <text class="aw-work-step-target prose">
-                                                    @GetSingleLinePreview(Item.ThinkingText)
-                                                </text>
-                                            </div>
-                                        </div>
-
-                                        <AwCollapsibleSection IsExpanded="@Item.IsThinkingExpanded"
-                                                          LazyMount="true"
-                                                          DataSlot="thinking-detail-collapse">
-                                            <div class="aw-tool-detail-rail">
-                                                <div class="aw-tool-scroll-body">
-                                                    <text style="font-size: 12px; line-height: 1.5; color: var(--arc-text-secondary); white-space: pre-wrap;"
-                                                          data-slot="timeline-thinking-text">
-                                                        @Item.ThinkingText
-                                                    </text>
-                                                </div>
-                                            </div>
-                                        </AwCollapsibleSection>
-                                    </div>
-                                }
-
-                                @foreach (var tool in Item.ToolCalls)
-                                {
-                                    var capturedTool = tool;
-                                    <div @key="@capturedTool.Id"
-                                         class="aw-work-step-row"
-                                         data-slot="timeline-tool-card"
-                                         data-tool-id="@capturedTool.Id"
-                                         data-expanded="@(capturedTool.IsExpanded ? "true" : "false")">
-                                        <div class="aw-work-step-line" data-slot="timeline-tool-step-header" @onclick="@(_ => HandleToggleTool(capturedTool))">
-                                            <div class="aw-work-step-left">
-                                                <span class="@ToolMarkClass(capturedTool)">
-                                                    @if (capturedTool.IsRunning)
-                                                    {
-                                                        <ProgressRing Indeterminate="true" Size="10f" />
-                                                    }
-                                                    else if (capturedTool.IsFailed)
-                                                    {
-                                                        <Icon Document="@ArcIcons.X" Size="11px" />
-                                                    }
-                                                    else if (capturedTool.IsDone)
-                                                    {
-                                                        <Icon Document="@ArcIcons.Check" Size="11px" />
-                                                    }
-                                                    else
-                                                    {
-                                                        <span class="@(capturedTool.IsExpanded ? "aw-step-chevron expanded" : "aw-step-chevron")">
+                            @if (clusterExpanded && cluster.CanExpand)
+                            {
+                                <div class="aw-work-steps-rail" data-slot="timeline-tool-calls">
+                                    @foreach (var step in cluster.Steps)
+                                    {
+                                        var capturedStep = step;
+                                        var stepExpanded = step.IsExpanded && step.CanExpand;
+                                        <div @key="@step.Key"
+                                             class="aw-work-step-row"
+                                             data-slot="@(step.IsThought ? "timeline-thinking-block" : "timeline-tool-card")"
+                                             data-tool-id="@(step.Tool?.Id ?? string.Empty)"
+                                             data-expanded="@(stepExpanded ? "true" : "false")">
+                                            <div class="@(step.CanExpand ? "aw-work-step-line" : "aw-work-step-line static")"
+                                                 data-slot="@(step.IsThought ? "timeline-thinking-header" : "timeline-tool-step-header")"
+                                                 @onclick="@(_ => HandleToggleStep(capturedStep))">
+                                                <div class="aw-work-step-left">
+                                                    <span class="@(step.IsFailed ? "aw-work-step-mark failed" : "aw-work-step-mark")">
+                                                        @if (step.IsRunning)
+                                                        {
+                                                            <AwArcSpinner Size="10f" />
+                                                        }
+                                                        else if (step.IsFailed)
+                                                        {
+                                                            <Icon Document="@ArcIcons.X" Size="11px" />
+                                                        }
+                                                        else if (stepExpanded)
+                                                        {
+                                                            <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
+                                                        }
+                                                        else if (step.CanExpand)
+                                                        {
                                                             <Icon Document="@ArcIcons.ChevronRight" Size="11px" />
+                                                        }
+                                                        else
+                                                        {
+                                                            <span class="aw-step-dot"></span>
+                                                        }
+                                                    </span>
+                                                    <text class="@(step.IsFailed ? "aw-work-step-verb failed" : "aw-work-step-verb")">@step.Verb</text>
+                                                    <text class="@StepTargetClass(step)">@step.Target</text>
+                                                </div>
+
+                                                <div class="aw-work-step-right">
+                                                    @if (step.HasAddedStats)
+                                                    {
+                                                        <text class="aw-work-step-added">@step.AddedStatsText</text>
+                                                    }
+                                                    @if (step.HasRemovedStats)
+                                                    {
+                                                        <text class="aw-work-step-removed">@step.RemovedStatsText</text>
+                                                    }
+                                                    @if (step.HasMeta)
+                                                    {
+                                                        <text class="aw-work-step-meta">@step.MetaText</text>
+                                                    }
+                                                    @if (step.Tool is { HasDetails: true } copyTool)
+                                                    {
+                                                        <span class="aw-work-step-copy" @onclick="@(e => { e.StopPropagation(); OnCopyMessageText?.Invoke(copyTool.CopyableOutput); })">
+                                                            <CopyButton Text="@copyTool.CopyableOutput"
+                                                                        Variant="ButtonVariant.Ghost"
+                                                                        Size="ControlSize.Small" />
                                                         </span>
                                                     }
-                                                </span>
-                                                <text class="@(capturedTool.IsFailed ? "aw-work-step-verb failed" : "aw-work-step-verb")">@capturedTool.Title</text>
-                                                @if (!string.IsNullOrWhiteSpace(capturedTool.Target))
-                                                {
-                                                    <text class="@(capturedTool.IsFailed ? "aw-work-step-target failed" : "aw-work-step-target")">
-                                                        @capturedTool.Target
-                                                    </text>
-                                                }
+                                                </div>
                                             </div>
 
-                                            <div class="aw-work-step-right">
-                                                @if (capturedTool.HasDiffStats)
-                                                {
-                                                    @if (capturedTool.AddedLineCount > 0)
-                                                    {
-                                                        <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-success);">@capturedTool.AddedStatsText</text>
-                                                    }
-                                                    @if (capturedTool.RemovedLineCount > 0)
-                                                    {
-                                                        <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-danger);">@capturedTool.RemovedStatsText</text>
-                                                    }
-                                                }
-                                                @if (!string.IsNullOrWhiteSpace(capturedTool.DurationText))
-                                                {
-                                                    <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted);">@capturedTool.DurationText</text>
-                                                }
-                                                @if (capturedTool.HasDetails)
-                                                {
-                                                    <span class="aw-work-step-copy" @onclick="@(e => { e.StopPropagation(); OnCopyMessageText?.Invoke(capturedTool.CopyableOutput); })">
-                                                        <CopyButton Text="@capturedTool.CopyableOutput"
-                                                                    Variant="ButtonVariant.Ghost"
-                                                                    Size="ControlSize.Small" />
-                                                    </span>
-                                                }
-                                            </div>
-                                        </div>
-
-                                        <AwCollapsibleSection IsExpanded="@capturedTool.IsExpanded"
-                                                          LazyMount="true"
-                                                          DataSlot="tool-detail-collapse">
+                                            @if (stepExpanded && step.IsThought)
+                                            {
+                                                <div class="aw-tool-detail-rail" data-slot="timeline-thinking-details">
+                                                    <div class="aw-tool-scroll-body">
+                                                        <text class="aw-thought-text" data-slot="timeline-thinking-text">@step.ThoughtText</text>
+                                                    </div>
+                                                </div>
+                                            }
+                                            else if (stepExpanded && step.Tool is { } capturedTool)
+                                            {
                                             <div class="aw-tool-detail-rail" data-slot="timeline-tool-details">
                                                 @if (HasToolActionStrip(capturedTool))
                                                 {
@@ -452,27 +391,28 @@
                                                     }
                                                 </div>
                                             </div>
-                                        </AwCollapsibleSection>
-                                    </div>
-                                }
-                            </div>
-                        </AwCollapsibleSection>
-                    </div>
-                }
-
-                @if (Item.MarkdownStream is not null || !string.IsNullOrEmpty(Item.MarkdownText))
-                {
-                    <div data-slot="timeline-markdown-body">
-                        <Markdown Stream="@Item.MarkdownStream"
-                                  Text="@(Item.MarkdownStream is null ? Item.MarkdownText : null)"
-                                  Services="@EffectiveServices"
-                                  StreamReveal="@EffectiveReveal"
-                                  ShowStreamCaret="@Item.IsStreaming"
-                                  IsPaced="@Item.IsStreaming"
-                                  OpensLinks="false"
-                                  OnLinkClicked="HandleMarkdownLinkClicked"
-                                  OnSelectionChanged="HandleMarkdownSelectionChanged" />
-                    </div>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                    else if (segment is AwMarkdownSegment markdown && markdown.HasContent)
+                    {
+                        var liveMarkdown = Item.IsStreaming && !markdown.IsSealed;
+                        <div @key="@markdown.Id" data-slot="timeline-markdown-body" data-segment-id="@markdown.Id">
+                            <Markdown Stream="@markdown.Stream"
+                                      Text="@(markdown.Stream is null ? markdown.Text : null)"
+                                      Services="@EffectiveServices"
+                                      StreamReveal="@EffectiveReveal"
+                                      ShowStreamCaret="@liveMarkdown"
+                                      IsPaced="@liveMarkdown"
+                                      OpensLinks="false"
+                                      OnLinkClicked="HandleMarkdownLinkClicked"
+                                      OnSelectionChanged="HandleMarkdownSelectionChanged" />
+                        </div>
+                    }
                 }
 
                 @if (Item.HasCompactionNotice)
@@ -525,14 +465,20 @@
                             <text class="aw-notice-strip-body">@Item.LiveNoticeText</text>
                         </div>
                     }
-                    <div class="aw-live-status-pill" data-slot="timeline-live-status">
-                        <ProgressRing Indeterminate="true" Size="11f" />
-                        <text class="aw-live-status-shimmer">@Item.EffectiveLiveStatusText</text>
-                        @if (!string.IsNullOrWhiteSpace(Item.LiveElapsedText))
-                        {
-                            <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted);">@Item.LiveElapsedText</text>
-                        }
-                    </div>
+                    @if (Item.ShowLiveStatus)
+                    {
+                        <div class="aw-live-status-pill" data-slot="timeline-live-status">
+                            <AwArcSpinner Size="11f" />
+                            <TextShimmer Text="@Item.EffectiveLiveStatusText"
+                                         IsActive="true"
+                                         BaseColor="@ArcThemeManager.Tokens.TextSecondary"
+                                         Class="@("aw-live-status-shimmer")" />
+                            @if (!string.IsNullOrWhiteSpace(Item.LiveElapsedText))
+                            {
+                                <text class="aw-live-status-elapsed" data-slot="timeline-live-elapsed">@Item.LiveElapsedText</text>
+                            }
+                        </div>
+                    }
                 }
                 else if (!string.IsNullOrWhiteSpace(Item.MarkdownText))
                 {
@@ -918,6 +864,7 @@
     private AwAgentGuiTabState? _subscribedHostState;
     private readonly List<AwToolCallStep> _subscribedToolSteps = [];
     private bool _dirtyWhileHidden;
+    private IDisposable? _elapsedTimer;
 
     private bool IsHostCurrentlyVisible => HostState?.IsHostVisible ?? true;
     private IReadOnlyList<ArcMenuItem>? _cachedContextMenuItems;
@@ -1056,10 +1003,12 @@
         AwAgentGuiStyles.EnsureRegistered();
         SyncItemSubscription();
         SyncHostStateSubscription();
+        SyncElapsedTicker();
     }
 
     protected override void OnUnmount()
     {
+        StopElapsedTicker();
         UnsubscribeHostState();
         UnsubscribeItem();
     }
@@ -1092,6 +1041,7 @@
         {
             SyncItemSubscription();
             SyncHostStateSubscription();
+            SyncElapsedTicker();
         }
     }
 
@@ -1209,6 +1159,11 @@
             SyncItemSubscription();
         }
 
+        if (string.Equals(e.PropertyName, nameof(AwTimelineMessageItem.IsStreaming), StringComparison.Ordinal))
+        {
+            SyncElapsedTicker();
+        }
+
         if (!IsHostCurrentlyVisible)
         {
             _dirtyWhileHidden = true;
@@ -1234,43 +1189,63 @@
         Invalidate();
     }
 
-    private void HandleToggleWorkGroup(global::AwAUI.UI.PointerEvent e)
+    private void HandleToggleCluster(AwWorkClusterSegment cluster)
     {
-        var currentlyExpanded = Item.IsEffectiveWorkGroupExpanded;
-        if (currentlyExpanded)
-        {
-            Item.IsWorkGroupExpanded = false;
-            Item.IsThinkingExpanded = false;
-            foreach (var tool in Item.ToolCalls)
-            {
-                tool.IsExpanded = false;
-            }
-        }
-        else
-        {
-            Item.IsWorkGroupExpanded = true;
-        }
-
+        Item.ToggleClusterExpanded(cluster);
         Invalidate();
     }
 
-    private void HandleToggleThinking(global::AwAUI.UI.PointerEvent e)
+    private void HandleToggleStep(AwWorkStep step)
     {
-        Item.IsWorkGroupExpanded = true;
-        Item.IsThinkingExpanded = !Item.IsThinkingExpanded;
+        Item.ToggleStepExpanded(step);
         Invalidate();
+    }
+
+    private static string StepTargetClass(AwWorkStep step)
+    {
+        var cls = step.IsThought ? "aw-work-step-target prose" : "aw-work-step-target";
+        return step.IsFailed ? cls + " failed" : cls;
+    }
+
+    private void SyncElapsedTicker()
+    {
+        if (!IsMounted || !Item.IsStreaming || Item.Kind != AwTimelineItemKind.Assistant)
+        {
+            StopElapsedTicker();
+            return;
+        }
+
+        if (_elapsedTimer is not null || Root?.Clock is not { } clock)
+        {
+            return;
+        }
+
+        _elapsedTimer = clock.Schedule(TimeSpan.FromSeconds(1), HandleElapsedTick);
+    }
+
+    private void StopElapsedTicker()
+    {
+        _elapsedTimer?.Dispose();
+        _elapsedTimer = null;
+    }
+
+    private void HandleElapsedTick()
+    {
+        _elapsedTimer = null;
+        if (!IsMounted || !Item.IsStreaming)
+        {
+            return;
+        }
+
+        // One shared 1 Hz tick per streaming turn: advances the live elapsed text, the active cluster duration
+        // and the rotating working phrase (Avalonia TickElapsed).
+        Item.TickElapsed();
+        SyncElapsedTicker();
     }
 
     private void HandleToggleUserCollapse(global::AwAUI.UI.PointerEvent e)
     {
         Item.IsCollapsedUserTurn = !Item.IsCollapsedUserTurn;
-        Invalidate();
-    }
-
-    private void HandleToggleTool(AwToolCallStep tool)
-    {
-        Item.IsWorkGroupExpanded = true;
-        tool.IsExpanded = !tool.IsExpanded;
         Invalidate();
     }
 
@@ -1484,26 +1459,6 @@
         || tool.HasStderrOutput
         || tool.HasFullOutputFile
         || tool.HasDetails;
-
-    private static string GetSingleLinePreview(string text)
-    {
-        if (string.IsNullOrWhiteSpace(text))
-        {
-            return string.Empty;
-        }
-
-        var trimmed = text.Trim();
-        var nl = trimmed.IndexOfAny(['\r', '\n']);
-        var line = nl >= 0 ? trimmed[..nl] : trimmed;
-        return line.Length > 120 ? line[..120] + "…" : line;
-    }
-
-    private static string ToolMarkClass(AwToolCallStep tool)
-    {
-        if (tool.IsFailed) return "aw-work-step-mark failed";
-        if (tool.IsDone) return "aw-work-step-mark done";
-        return "aw-work-step-mark";
-    }
 
     private static string DiffLineClass(AwDiffLineKind kind) => kind switch
     {

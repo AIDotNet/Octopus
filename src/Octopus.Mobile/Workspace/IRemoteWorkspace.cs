@@ -104,6 +104,10 @@ public interface IRemoteWorkspace
     Task<RemoteBot> CreateBotAsync(RemoteHost host, string name, string agentId, string soul, CancellationToken cancellationToken = default);
     Task ToggleScheduleAsync(BotCalendarEntry schedule, bool enabled, CancellationToken cancellationToken = default);
 
+    /// <summary>Removes a paired host (including stale cloud hosts) from the mobile device list (#423).</summary>
+    Task RemoveHostAsync(RemoteHost host, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
     // Interactive Bot management
     Task<RemoteSession> CreateBotChatAsync(RemoteBot bot, string? title = null, string? agentId = null, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("Bot chat creation is not supported by this workspace.");
@@ -114,6 +118,10 @@ public interface IRemoteWorkspace
     Task WriteBotDocumentAsync(RemoteBot bot, string fileName, byte[] expectedBytes, string content, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
     Task SetBotPausedAsync(RemoteBot bot, bool isPaused, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+    Task<IReadOnlyList<AgentChoiceMessage>> ListBotDefaultModelsAsync(RemoteBot bot, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<AgentChoiceMessage>>([]);
+    Task UpdateBotConfigAsync(RemoteBot bot, string? backendRef, string? model, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
     Task ToggleBotChannelAsync(RemoteBot bot, BotChannelBinding channel, bool enabled, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
