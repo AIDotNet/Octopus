@@ -145,7 +145,10 @@ internal sealed class AndroidMediaCodecH264Decoder : IOdpVideoDecoder
             var codec = MediaCodec.CreateDecoderByType(AvcMime);
             var format = MediaFormat.CreateVideoFormat(AvcMime, width, height);
             format.SetInteger(MediaFormat.KeyColorFormat, (int)MediaCodecCapabilities.Formatyuv420flexible);
-            format.SetInteger(MediaFormat.KeyLowLatency, 1);
+            if (OperatingSystem.IsAndroidVersionAtLeast(30))
+            {
+                format.SetInteger(MediaFormat.KeyLowLatency, 1);
+            }
             codec.Configure(format, surface: null, crypto: null, flags: MediaCodecConfigFlags.None);
             codec.Start();
 
