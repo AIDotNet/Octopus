@@ -2,6 +2,12 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.1.1000-preview.9 — 2026-12-22
+
+### 修复
+
+- **修复 Android Release 构建 `CA1416` 编译错误**：在 `AndroidMediaCodecH264Decoder` 中为 `MediaFormat.KeyLowLatency` 增加 `OperatingSystem.IsAndroidVersionAtLeast(30)` 版本守卫，补发包含完整 Android APK 的预览版。
+
 ## 1.1.1000-preview.8 — 2026-12-22
 
 ### 新功能与改进
