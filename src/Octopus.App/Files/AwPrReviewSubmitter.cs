@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Diagnostics;
 using System.Globalization;
 using System.Text;
+using Octopus.Platform;
 
 namespace Octopus.App.Files;
 
@@ -298,6 +299,7 @@ public static class AwPrReviewSubmitter
                 ex);
         }
 
+        using var procStreams = new ProcessStreamLease(process);
         var stdOutTask = process.StandardOutput.ReadToEndAsync(ct);
         var stdErrTask = process.StandardError.ReadToEndAsync(ct);
 

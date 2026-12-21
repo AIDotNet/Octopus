@@ -401,31 +401,38 @@ public sealed class AcpAdapterInstaller(IAppPaths paths, AcpRegistryClient regis
             psi.Environment[k] = v;
         }
 
-        using var proc = new System.Diagnostics.Process { StartInfo = psi };
-        if (!proc.Start())
-        {
-            throw new InvalidOperationException($"Failed to start '{npmExecutable}' to install '{adapter.NpxPackage}'.");
-        }
-
-        var stdoutTask = proc.StandardOutput.ReadToEndAsync(cancellationToken);
-        var stderrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
-
-        using var installTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-        installTimeout.CancelAfter(TimeSpan.FromMinutes(4));
+        var proc = new System.Diagnostics.Process { StartInfo = psi };
         try
         {
-            await proc.WaitForExitAsync(installTimeout.Token).ConfigureAwait(false);
-        }
-        catch (OperationCanceledException)
-        {
-            try { proc.Kill(entireProcessTree: true); } catch { }
-            if (cancellationToken.IsCancellationRequested) throw;
-            throw new TimeoutException($"Installing ACP adapter '{adapter.NpxPackage}' via npm timed out.");
-        }
+            if (!proc.Start())
+            {
+                throw new InvalidOperationException($"Failed to start '{npmExecutable}' to install '{adapter.NpxPackage}'.");
+            }
 
-        var stderr = (await stderrTask.ConfigureAwait(false)).Trim();
-        _ = await stdoutTask.ConfigureAwait(false);
-        return (proc.ExitCode, stderr);
+            var stdoutTask = proc.StandardOutput.ReadToEndAsync(cancellationToken);
+            var stderrTask = proc.StandardError.ReadToEndAsync(cancellationToken);
+
+            using var installTimeout = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            installTimeout.CancelAfter(TimeSpan.FromMinutes(4));
+            try
+            {
+                await proc.WaitForExitAsync(installTimeout.Token).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException)
+            {
+                try { proc.Kill(entireProcessTree: true); } catch { }
+                if (cancellationToken.IsCancellationRequested) throw;
+                throw new TimeoutException($"Installing ACP adapter '{adapter.NpxPackage}' via npm timed out.");
+            }
+
+            var stderr = (await stderrTask.ConfigureAwait(false)).Trim();
+            _ = await stdoutTask.ConfigureAwait(false);
+            return (proc.ExitCode, stderr);
+        }
+        finally
+        {
+            ProcessDisposal.Dispose(proc);
+        }
     }
 
     private static string SanitizeSegment(string id) =>

@@ -178,7 +178,7 @@ public sealed class HostLspProcess : ILspProcessAttachment
         catch (Exception)
         {
         }
-        try { _process.Dispose(); } catch (Exception) { }
+        try { ProcessDisposal.Dispose(_process); } catch (Exception) { }
         _cts.Dispose();
         _stdinGate.Dispose();
         return ValueTask.CompletedTask;

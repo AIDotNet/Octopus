@@ -484,6 +484,7 @@ public static class ThirdPartyModelDiscovery
             return [];
         }
 
+        using var procStreams = new ProcessStreamLease(proc);
         _ = Task.Run(async () =>
         {
             try

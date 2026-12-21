@@ -345,7 +345,7 @@ public sealed class LinuxSleepInhibitor : ISleepInhibitor
             }
             finally
             {
-                process.Dispose();
+                ProcessDisposal.Dispose(process);
             }
         }
     }

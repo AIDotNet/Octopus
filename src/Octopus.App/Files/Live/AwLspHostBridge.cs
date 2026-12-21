@@ -870,13 +870,13 @@ public sealed class AwLspHostBridge : IAsyncDisposable, IDisposable
         {
             if (!process.Start())
             {
-                process.Dispose();
+                ProcessDisposal.Dispose(process);
                 return null;
             }
         }
         catch (Exception e) when (e is IOException or InvalidOperationException or System.ComponentModel.Win32Exception)
         {
-            process.Dispose();
+            ProcessDisposal.Dispose(process);
             return null;
         }
 
@@ -897,7 +897,7 @@ public sealed class AwLspHostBridge : IAsyncDisposable, IDisposable
                 }
                 finally
                 {
-                    process.Dispose();
+                    ProcessDisposal.Dispose(process);
                 }
 
                 return ValueTask.CompletedTask;

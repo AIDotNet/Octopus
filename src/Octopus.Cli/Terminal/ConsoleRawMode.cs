@@ -1,5 +1,6 @@
 using System.Diagnostics;
 using System.Runtime.InteropServices;
+using Octopus.Platform;
 
 namespace Octopus.Cli.Terminal;
 
@@ -118,6 +119,7 @@ internal sealed class ConsoleRawMode : IDisposable
             psi.ArgumentList.Add($"stty {arguments} </dev/tty");
             using var proc = Process.Start(psi);
             if (proc is null) return null;
+            using var procStreams = new ProcessStreamLease(proc);
             var output = proc.StandardOutput.ReadToEnd();
             proc.WaitForExit(1000);
             return proc.ExitCode == 0 ? output : null;
