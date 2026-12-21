@@ -6,7 +6,9 @@
 #include <cstring>
 #include <string>
 
+#undef LOG_TAG
 #define LOG_TAG "OctopusAwAUI"
+#undef LOG_DOMAIN
 #define LOG_DOMAIN 0x0204
 
 extern "C" {
