@@ -2,6 +2,22 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.1.1000-preview.4 — 2026-12-21
+
+### 新功能与改进
+
+- **AgentGui 工作区与流式渲染对齐**：新增 `AwAssistantSegments`、`AwWorkTickerViewport` 与 `AwArcSpinner`，还原流式回合初始「准备中」聚类（纯文本回复时自动收起）、工具未结束前保留实时工作 ticker、正文开始输出时自动折叠、每 4 秒轮换状态文案与耗时递增，以及行退出快照与弹簧位移效果；切换 Bot 会话时保留各自时间线滚动位置。
+- **桌面端与移动端 Bot 接口平台及默认模型配置**：桌面端新建 Bot 对话框（`AwNewBotDialogView`）与右侧设置面板新增「接口平台（Provider）」与默认模型选择器；移动端 Bot 详情设置页新增接口平台切换与默认模型配置（支持选择可选模型或填写自定义模型 ID），无头宿主返回的可选模型标签同步附带接口平台名称。
+- **Codex 模型目录补充 GPT-6.3 Astra 音频输入声明**（#427）：在生成的 Codex catalog 中声明 GPT-6.3 Astra 支持音频输入。
+
+### 修复
+
+- **更新「安装并重启」与退出流程加固**：统一通过 `OctopusAwApplication.RequestExplicitQuit(0)` 处理关于页、更新卡片与主壳的「安装并重启」，关于页增加重启中状态防止重复触发；`AwAppHost` 退出刷盘增加超时保护并改进 `AwUiDispatcher` 调度，新增 `UpdateRestartShutdownTests`。
+- **右侧插件栏排序持久化与溢出按钮修复**（#416）：`AwExplorerPanelState.MovePluginPanel` 触发 `PluginOrderChanged` 供运行时持久化；修复标签栏裁剪与溢出按钮 `flex-shrink: 0` / `data-window-region="client"`，拖动或恢复右侧栏宽度时同步 `AvailableTabBarWidth`。
+- **Bot 关闭会话、链接打开与移动端失效云主机清理**：修复 Bot 面板与右侧栏关闭按钮点击事件冒泡，补齐远程 Bot 关闭会话时的远端同步通知；`AwSharedBotWorkspaceView` 转发并打开 Markdown 中的 HTTP(S)/`mailto:` 链接；移动端设备页支持移除失效的云主机。
+- **文件标签滚动位置与宿主可见性**：`AwFileTabState` 跟踪宿主可见性与 Markdown 滚动位置，`AwFileTabView` 与 `AwLspHostBridge` 同步优化。
+- **进程释放时关闭重定向 stdio 句柄**（#430）：修复 `Platform` 进程释放时未关闭重定向标准输入输出句柄的问题。
+
 ## 1.1.1000-preview.3 — 2026-12-21
 
 ### 新功能与改进
