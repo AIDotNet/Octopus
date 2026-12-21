@@ -27,6 +27,7 @@
 @using Octopus.App.RunConfigs
 @using Octopus.App.Runtime
 @using Octopus.App.Settings
+@using Octopus.App.Settings.Agents
 @using Octopus.App.Sidebar
 @using Octopus.App.Updates
 @using Octopus.App.Windows
@@ -80,7 +81,8 @@
             <div style="display: flex; flex-direction: row; flex: 1; min-width: 0; min-height: 0; overflow: hidden;">
                 @if (Runtime is { } settingsRuntime)
                 {
-                    <AwSettingsView Settings="@settingsRuntime.Settings"
+                    <AwSettingsView AgentUpdates="@AgentUpdates"
+                                    Settings="@settingsRuntime.Settings"
                                     ThemeService="@EffectiveThemeService"
                                     AgentCatalog="@settingsRuntime.AgentCatalog"
                                     CustomizationService="@settingsRuntime.CustomizationService"
@@ -92,7 +94,8 @@
                 }
                 else
                 {
-                    <AwSettingsView ThemeService="@EffectiveThemeService"
+                    <AwSettingsView AgentUpdates="@AgentUpdates"
+                                    ThemeService="@EffectiveThemeService"
                                     ProjectRoot="@(Runtime?.CurrentProject?.Path)"
                                     InitialSection="@LocalSettingsSection"
                                     OnSignInRequested="OpenAccountSignIn"
@@ -902,6 +905,14 @@
             </div>
 
             <div style="display: flex; flex-direction: row; align-items: center; gap: 10px; flex-shrink: 0;">
+                @if (AgentUpdates is { Count: > 0 } updates)
+                {
+                    <div style="display: flex; flex-direction: row; align-items: center; gap: 5px; cursor: pointer;"
+                         data-slot="agent-cli-status" @onclick="OpenAgentUpdates">
+                        <Icon Document="@ArcIcons.Terminal" Size="11px" />
+                        <text>@updates.OffersText</text>
+                    </div>
+                }
                 @if (PluginStatusBarItems.Count > 0)
                 {
                     <AwPluginStatusBar Items="@PluginStatusBarItems" OnItemClicked="HandlePluginStatusBarItemClicked" />
@@ -1016,11 +1027,35 @@
 
     @{
         var activeToasts = ActiveToasts;
+        var showCliNotice = AgentUpdates is { ShowNotice: true, IsUpdating: false } && !IsSettingsOpen
+            && Runtime?.IsOnboardingOpen != true && !EffectiveDialogs.IsOpen && !ShowCoWorkPrompt && !ShowStarPrompt;
     }
-    @if (activeToasts.Count > 0)
+    @if (activeToasts.Count > 0 || showCliNotice)
     {
         <div class="@(ShowStatusBar && !IsSettingsOpen ? "octopus-toast-host" : "octopus-toast-host no-statusbar")"
              data-slot="shell-toast-host">
+            @if (showCliNotice && AgentUpdates is { } notice)
+            {
+                <div class="octopus-toast-item" data-slot="agent-cli-notice">
+                    <div class="@ToastCardClass(AwToastSeverity.Info)">
+                        <div class="octopus-toast-icon">
+                            <Icon Document="@ArcIcons.Terminal" Size="15px" />
+                        </div>
+                        <div class="octopus-toast-content">
+                            <text class="octopus-toast-title">@notice.OffersText</text>
+                        </div>
+                        <div class="octopus-toast-actions">
+                            <div class="octopus-toast-action-btn" data-slot="agent-cli-open" @onclick="OpenAgentUpdates">
+                                <text>@AppLangResources.Get(AppLangResourceKind.SettingsKeyOpenSettings)</text>
+                            </div>
+                            <div class="octopus-toast-close" data-slot="agent-cli-dismiss"
+                                 aria-label="@AppLangResources.Get(AppLangResourceKind.AgentCliUpdateDismiss)" @onclick="@(() => notice.Dismiss())">
+                                <Icon Document="@ArcIcons.X" Size="13px" />
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
             @foreach (var toast in activeToasts)
             {
                 var capturedToast = toast;
@@ -1081,6 +1116,19 @@
 @code {
     [State]
     private int _renderVersion;
+
+    public AgentCliUpdates? AgentUpdates { get; set; }
+
+    private void OpenAgentUpdates()
+    {
+        AgentUpdates?.Dismiss();
+        OpenSettings("agents");
+    }
+
+    private void OnAgentUpdatesChanged(object? sender, EventArgs e)
+    {
+        if (!_isUnmounted) BumpRender();
+    }
 
     [State]
     private bool _localSettingsOpen;
@@ -2603,6 +2651,7 @@
     protected override void OnMount()
     {
         _isUnmounted = false;
+        if (AgentUpdates is not null) AgentUpdates.Changed += OnAgentUpdatesChanged;
         AwShellStyles.EnsureRegistered();
         AwSidebarStyles.EnsureRegistered();
         RestoreSplitterWidthsFromSettings();
@@ -2814,6 +2863,7 @@
     protected override void OnUnmount()
     {
         _isUnmounted = true;
+        if (AgentUpdates is not null) AgentUpdates.Changed -= OnAgentUpdatesChanged;
         _promptScheduler?.Dispose();
         _promptScheduler = null;
 

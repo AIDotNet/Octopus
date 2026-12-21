@@ -84,6 +84,16 @@ public sealed class AwModalDialogHost : Component
 
         Node dialogBody = kind switch
         {
+            AwDialogKind.AgentUpdateTerminal when coordinator.ActivePayload is AwUpdateTerminalRequest term =>
+                new Div
+                {
+                    Class = "octo-dialog-body",
+                    Children =
+                    [
+                        AwDialogUiHelper.BuildHeader(term.Title, term.Hint, coordinator.Cancel),
+                        new Div { Style = "display:flex;flex-direction:column;height:300px;min-height:0;", Children = [term.Terminal] },
+                    ],
+                },
             AwDialogKind.Confirm when coordinator.ActivePayload is AwConfirmDialogRequest req =>
                 new AwConfirmDialogView
                 {
@@ -262,6 +272,7 @@ public sealed class AwModalDialogHost : Component
                 or AwDialogKind.CreatePullRequest
                 or AwDialogKind.InspectWorkspaces
                 or AwDialogKind.SandboxLogs
+                or AwDialogKind.AgentUpdateTerminal
                 or AwDialogKind.LongText
                 or AwDialogKind.FolderBrowser => "octopus-modal-card octo-dialog-card wide",
             _ => "octopus-modal-card octo-dialog-card",

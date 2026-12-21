@@ -8,7 +8,11 @@ using Octopus.App.Activity;
 using Octopus.App.AgentGui.Live;
 using Octopus.App.Appearance;
 using Octopus.App.Appearance.Overlays;
+using Octopus.App.Bots;
+using Octopus.App.Bots.Channels;
+using Octopus.App.Bots.Groups;
 using Octopus.App.Bots.Live;
+using Octopus.App.Common.Abstractions;
 using Octopus.App.Dialogs;
 using Octopus.App.Explorer;
 using Octopus.App.Files.Live;
@@ -16,20 +20,16 @@ using Octopus.App.Platform;
 using Octopus.App.Plugins.Live;
 using Octopus.App.Remote;
 using Octopus.App.Runtime;
+using Octopus.App.Services;
+using Octopus.App.Settings.Agents;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
-using Octopus.App.Bots;
-using Octopus.App.Bots.Channels;
-using Octopus.App.Bots.Groups;
-using Octopus.App.Common.Abstractions;
-using Octopus.App.Services;
 using Octopus.Core.Updates;
 using Octopus.FileSystem;
 using Octopus.Git;
 using Octopus.Platform;
 using Octopus.Plugins;
-using Octopus.Terminal.AwAUI;
 using Octopus.Plugins.Catalog;
 using Octopus.Plugins.Customizations;
 using Octopus.Plugins.Jaunt;
@@ -42,6 +42,7 @@ using Octopus.Runtime.Headless;
 using Octopus.Ssh;
 using Octopus.Storage;
 using Octopus.Terminal;
+using Octopus.Terminal.AwAUI;
 using Octopus.Updates;
 
 namespace Octopus.App.Composition;
@@ -114,6 +115,17 @@ internal static class AwAppRegistration
 
         services.AddSingleton(static _ => AwThemeEffectsState.Current);
         services.AddSingleton<AwDialogCoordinator>();
+        services.AddSingleton(static sp => new AgentCliUpdates(
+            sp.GetRequiredService<IAgentCatalog>(),
+            sp.GetRequiredService<IAgentScanner>(),
+            sp.GetRequiredService<IAgentInstaller>(),
+            sp.GetRequiredService<ISettingsStore>(),
+            sp.GetRequiredService<AwDialogCoordinator>(),
+            sp.GetRequiredService<AwPlatformServices>().Dispatcher,
+            sp.GetService<TimeProvider>() ?? TimeProvider.System,
+            sp.GetService<AcpAdapterInstaller>(),
+            sp.GetService<ITerminalLaunchPlanner>(),
+            sp.GetService<ITerminalConnectionFactory>()));
         services.AddSingleton<IAwDialogService>(static sp => sp.GetRequiredService<AwDialogCoordinator>());
         services.AddSingleton<AwSidebarState>();
         services.AddSingleton(static sp => new LayoutCustomizerState(sp.GetRequiredService<ISettingsStore>()));

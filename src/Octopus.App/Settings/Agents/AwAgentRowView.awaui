@@ -24,6 +24,10 @@
                     {
                         <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AcpBadgeText</AwA.Arc.Badge>
                     }
+                    @if (Update?.Target is { } target)
+                    {
+                        <AwA.Arc.Badge Variant="BadgeVariant.Accent">→ @target</AwA.Arc.Badge>
+                    }
                     @if (IsDefault)
                     {
                         <AwA.Arc.Badge Variant="BadgeVariant.Success">@AppLangResources.Get(AppLangResourceKind.SettingsDefaultBadge)</AwA.Arc.Badge>
@@ -43,6 +47,13 @@
 
         <!-- Right compact action strip -->
         <div class="octo-settings-row-control" style="gap: 6px;">
+            @if (Update is { HasPlan: true } update)
+            {
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small"
+                                Disabled="@(!update.CanUpdate)" IsLoading="@update.IsRunning" OnClick="@(_ => OnUpdate?.Invoke())">
+                    <span data-slot="agent-cli-update">@AppLangResources.Get(update.NeedsAdmin ? AppLangResourceKind.SettingsUpdateAsAdmin : AppLangResourceKind.SettingsUpdateAgent)</span>
+                </AwA.Arc.Button>
+            }
             @if (SupportsAcp)
             {
                 <AwA.Arc.SegmentedControl Value="@SurfaceKey"
@@ -81,6 +92,14 @@
             </div>
         </div>
     </div>
+
+    @if (Update is { Message: { Length: > 0 } message } result)
+    {
+        <div style="padding: 0 16px 10px 50px; min-width: 0;">
+            <text data-slot="agent-cli-result" data-error="@result.IsError" class="octo-settings-row-desc"
+                  style="@(result.IsError ? "color: var(--arc-danger);" : "color: var(--arc-success);")">@message</text>
+        </div>
+    }
 
     <!-- Expand-in-place Detail Config Panel matching 08-03-settings-agents-full.dark.png -->
     @if (IsExpanded)
@@ -260,6 +279,8 @@
 </div>
 
 @code {
+    public AgentCliUpdateRow? Update { get; set; }
+    public Action? OnUpdate { get; set; }
     public string AgentId { get; set; } = "";
     public string DisplayName { get; set; } = "";
     public string CommandSummary { get; set; } = "";

@@ -3,7 +3,10 @@ using Octopus.App.Common.Abstractions;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Platform;
+using Octopus.Core.Terminals;
 using Octopus.FileSystem;
+using Octopus.Terminal;
+using Octopus.Terminal.AwAUI;
 
 namespace Octopus.App.Dialogs;
 
@@ -27,9 +30,12 @@ public enum AwDialogKind
     AccessPassword,
     SandboxLogs,
     LongText,
+    AgentUpdateTerminal,
     FolderBrowser,
     CloseWindowAction,
 }
+
+internal sealed record AwUpdateTerminalRequest(string Title, string Hint, TerminalControl Terminal);
 
 public sealed record AwConfirmDialogRequest(
     string Title,
@@ -602,6 +608,40 @@ public sealed class AwDialogCoordinator : IAwDialogService
         ArgumentNullException.ThrowIfNull(loadLogsAsync);
         var req = new AwSandboxLogsDialogRequest(title, loadLogsAsync);
         return EnqueueAsync<bool>(AwDialogKind.SandboxLogs, req, fallbackOnCancel: false, ct);
+    }
+
+    internal async Task<int?> RunUpdateTerminalAsync(
+        string title, string hint, LaunchSpec spec, ITerminalConnectionFactory factory, AwUiDispatcher ui, CancellationToken cancellationToken)
+    {
+        // Keep a single terminal across modal renders. A cancelled review must never restart the command.
+        var terminal = new TerminalControl { PathLinksEnabled = false };
+        var request = new AwUpdateTerminalRequest(title, hint, terminal);
+        var completed = EnqueueAsync<int?>(AwDialogKind.AgentUpdateTerminal, request, fallbackOnCancel: null, CancellationToken.None);
+        void OnExited(object? sender, int? code) => ui.Post(() =>
+        {
+            if (ReferenceEquals(ActivePayload, request)) Complete(code ?? -1);
+        });
+
+        void OnStartFailed(object? sender, Exception error) => OnExited(sender, -1);
+
+        terminal.StartFailed += OnStartFailed;
+        terminal.Exited += OnExited;
+        try
+        {
+            terminal.Start(spec, factory);
+            return await completed.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        finally
+        {
+            await ui.InvokeAsync(async () =>
+            {
+                terminal.StartFailed -= OnStartFailed;
+                terminal.Exited -= OnExited;
+                if (ReferenceEquals(ActivePayload, request)) Cancel();
+                await terminal.CloseAsync().ConfigureAwait(false);
+                return true;
+            }).ConfigureAwait(false);
+        }
     }
 
     public Task<bool> ShowLongTextAsync(
