@@ -2,6 +2,12 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.1.1000-preview.6 — 2026-12-21
+
+### 修复
+
+- **HarmonyOS HAP `main_pages.json` 移除遗留 `AvaloniaChildWindow` 页面**：在 `packaging/awaui/pack-ohos.sh` 的 staging 阶段覆写 `entry/src/main/resources/base/profile/main_pages.json` 仅保留 `pages/Index`，并消除 `awaui_ohos_bridge.cpp` 中 `LOG_TAG` / `LOG_DOMAIN` 宏重定义警告。
+
 ## 1.1.1000-preview.5 — 2026-12-21
 
 ### 修复
