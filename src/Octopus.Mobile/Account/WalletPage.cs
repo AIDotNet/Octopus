@@ -143,7 +143,7 @@ public sealed class WalletPage : Component
         {
             MobileUiDispatcher.Post(() =>
             {
-                _errorText = result.Error ?? MobileLangResources.Get(MobileLangResourceKind.WalletErrorGeneric);
+                _errorText = FormatWalletError(null, result.Error);
                 if (IsMounted) Invalidate();
             });
             return;
@@ -186,7 +186,7 @@ public sealed class WalletPage : Component
             {
                 MobileUiDispatcher.Post(() =>
                 {
-                    _errorText = res.Detail ?? res.Error ?? MobileLangResources.Get(MobileLangResourceKind.WalletErrorGeneric);
+                    _errorText = FormatWalletError(res.Detail, res.Error);
                     _isCheckingOut = false;
                     if (IsMounted) Invalidate();
                 });
@@ -241,7 +241,7 @@ public sealed class WalletPage : Component
         {
             MobileUiDispatcher.Post(() =>
             {
-                _errorText = res.Detail ?? res.Error ?? MobileLangResources.Get(MobileLangResourceKind.WalletErrorGeneric);
+                _errorText = FormatWalletError(res.Detail, res.Error);
                 if (IsMounted) Invalidate();
             });
             return;
@@ -633,6 +633,13 @@ public sealed class WalletPage : Component
 
         return MobileLangResources.Format(MobileLangResourceKind.WalletTopUpButtonFormat, [baseText]);
     }
+
+    private static string FormatWalletError(string? detail, string? error) =>
+        !string.IsNullOrWhiteSpace(detail)
+            ? detail
+            : !string.IsNullOrWhiteSpace(error)
+                ? error
+                : MobileLangResources.Format(MobileLangResourceKind.WalletErrorGeneric, (object)"unknown");
 
     private static Node BuildStatTile(string label, string value) =>
         new Div

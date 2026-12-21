@@ -1,3 +1,4 @@
+using System.Net;
 using AwA.Arc;
 using AwA.Arc.Mobile;
 using AwA.Arc.QrCode;
@@ -45,11 +46,18 @@ public sealed record NativeAppleSignInResult(
 public static class MobileHost
 {
     private static readonly object DeepLinkGate = new();
+    private static readonly Lock WifiGate = new();
     private static Uri? s_pendingDeepLink;
     private static int s_backgrounded;
     private static IRemoteWorkspace s_workspace = new DemoWorkspace();
     private static IAccountSession s_account = new DemoAccount();
+    private static MobileRemoteClientBridge? s_remoteBridge;
     private static bool s_workspaceExplicitlySet;
+    private static bool s_supportsLanRoaming;
+    private static IPAddress? s_wifiAddress;
+    private static int s_wifiPrefixLength;
+    private static long s_wifiNetworkHandle;
+    private static Func<Task<bool>>? s_wifiEnsureAccessAsync;
 
     public static IRemoteWorkspace Workspace
     {
@@ -67,7 +75,42 @@ public static class MobileHost
         set => s_account = value ?? throw new ArgumentNullException(nameof(value));
     }
 
-    public static MobileRemoteClientBridge? RemoteBridge { get; set; }
+    public static MobileRemoteClientBridge? RemoteBridge
+    {
+        get => s_remoteBridge;
+        set
+        {
+            if (ReferenceEquals(s_remoteBridge, value)) return;
+            s_remoteBridge = value;
+            if (value is not null)
+            {
+                ApplyLanRoamingState(value);
+            }
+        }
+    }
+
+    public static bool SupportsLanRoaming
+    {
+        get
+        {
+            lock (WifiGate)
+            {
+                return s_supportsLanRoaming;
+            }
+        }
+        set
+        {
+            lock (WifiGate)
+            {
+                s_supportsLanRoaming = value;
+            }
+
+            if (s_remoteBridge is { } bridge)
+            {
+                bridge.SupportsLanRoaming = value;
+            }
+        }
+    }
     public static IMobileRemoteStore? RemoteStore { get; set; }
     public static string? DeviceName { get; set; }
     public static string? OfficialRelayServer { get; set; }
@@ -199,6 +242,62 @@ public static class MobileHost
         Workspace.OnNetworkChanged();
     }
 
+    public static Task UpdateWifiNetworkAsync(
+        IPAddress? address,
+        int prefixLength,
+        long networkHandle = 0,
+        Func<Task<bool>>? ensureAccessAsync = null)
+    {
+        lock (WifiGate)
+        {
+            s_wifiAddress = address;
+            s_wifiPrefixLength = address is null ? 0 : prefixLength;
+            s_wifiNetworkHandle = address is null ? 0 : networkHandle;
+            s_wifiEnsureAccessAsync = address is null ? null : ensureAccessAsync;
+        }
+
+        return s_remoteBridge is { } bridge
+            ? bridge.SetWifiNetworkAsync(address, prefixLength, networkHandle, ensureAccessAsync)
+            : Task.CompletedTask;
+    }
+
+    private static void ApplyLanRoamingState(MobileRemoteClientBridge bridge)
+    {
+        bool supportsLan;
+        IPAddress? address;
+        int prefixLength;
+        long networkHandle;
+        Func<Task<bool>>? ensureAccessAsync;
+        lock (WifiGate)
+        {
+            supportsLan = s_supportsLanRoaming;
+            address = s_wifiAddress;
+            prefixLength = s_wifiPrefixLength;
+            networkHandle = s_wifiNetworkHandle;
+            ensureAccessAsync = s_wifiEnsureAccessAsync;
+        }
+
+        if (supportsLan)
+        {
+            bridge.SupportsLanRoaming = true;
+        }
+
+        if (address is not null)
+        {
+            _ = Task.Run(async () =>
+            {
+                try
+                {
+                    await bridge.SetWifiNetworkAsync(address, prefixLength, networkHandle, ensureAccessAsync).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    Diagnostics.Warn("NETWORK", $"Wi-Fi LAN state sync failed: {ex.Message}");
+                }
+            });
+        }
+    }
+
     public static void HandleDeepLink(Uri uri)
     {
         ArgumentNullException.ThrowIfNull(uri);
@@ -232,11 +331,19 @@ public static class MobileHost
         {
             s_pendingDeepLink = null;
         }
+        lock (WifiGate)
+        {
+            s_supportsLanRoaming = false;
+            s_wifiAddress = null;
+            s_wifiPrefixLength = 0;
+            s_wifiNetworkHandle = 0;
+            s_wifiEnsureAccessAsync = null;
+        }
         Interlocked.Exchange(ref s_backgrounded, 0);
         s_workspace = new DemoWorkspace();
         s_account = new DemoAccount();
         s_workspaceExplicitlySet = false;
-        RemoteBridge = null;
+        s_remoteBridge = null;
         RemoteStore = null;
         DeviceName = null;
         OfficialRelayServer = null;

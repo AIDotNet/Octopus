@@ -119,9 +119,7 @@
                 </div>
             }
 
-            @if (HasAnyCapsuleAction)
-            {
-                <div class="aw-header-capsule" data-slot="agent-header-capsule">
+            <div class="aw-header-capsule" data-slot="agent-header-capsule">
                     @if (State.ShowMcpCountBadge || State.SessionMcpServers.Count > 0 || OnOpenMcp is not null || OnOpenMcpSettings is not null)
                     {
                         <span class="@(_openPopover == "mcp" ? "aw-header-icon-btn open" : "aw-header-icon-btn")"
@@ -150,13 +148,46 @@
                     }
                     @if (OnExportConversation is not null)
                     {
-                        <span class="aw-header-icon-btn icon-only"
+                        <span class="@(_openPopover == "export" ? "aw-header-icon-btn icon-only open" : "aw-header-icon-btn icon-only")"
                               data-slot="agent-header-export"
                               title="@ExportTooltip"
-                              @onclick="@(_ => { ClosePopover(); OnExportConversation?.Invoke(); })">
+                              @onclick="HandleExportClick">
                             <Icon Document="@ArcIcons.Download" Size="12px" />
                         </span>
                     }
+                    @if (OnClearTimeline is not null)
+                    {
+                        <span class="aw-header-icon-btn icon-only"
+                              data-slot="agent-header-clear"
+                              title="@(IsZh ? "清空时间线" : "Clear timeline")"
+                              @onclick="@(_ => { ClosePopover(); OnClearTimeline?.Invoke(); })">
+                            <Icon Document="@ArcIcons.Eraser" Size="12px" />
+                        </span>
+                    }
+                    @if (State.HasDiagnostics)
+                    {
+                        <span class="@(State.ShowDiagnostics ? "aw-header-icon-btn icon-only open" : "aw-header-icon-btn icon-only")"
+                              data-slot="agent-header-diagnostics"
+                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiStderrToggle)"
+                              @onclick="HandleToggleDiagnosticsClick">
+                            <Icon Document="@ArcIcons.Terminal" Size="12px" />
+                        </span>
+                    }
+                    @if (State.CanLogout && OnLogout is not null)
+                    {
+                        <span class="aw-header-icon-btn icon-only"
+                              data-slot="agent-header-logout"
+                              title="@(IsZh ? "退出登录" : "Log out")"
+                              @onclick="@(_ => { ClosePopover(); OnLogout?.Invoke(); })">
+                            <Icon Document="@ArcIcons.LogOut" Size="12px" />
+                        </span>
+                    }
+                    <span class="@(State.IsSearchBarOpen ? "aw-header-icon-btn icon-only open" : "aw-header-icon-btn icon-only")"
+                          data-slot="agent-header-search"
+                          title="@(IsZh ? "搜索对话" : "Search timeline")"
+                          @onclick="HandleToggleSearchClick">
+                        <Icon Document="@ArcIcons.Search" Size="12px" />
+                    </span>
                     @if (OnCopyConversation is not null)
                     {
                         <span class="aw-header-icon-btn icon-only"
@@ -212,7 +243,6 @@
                         </span>
                     }
                 </div>
-            }
 
             @if (OnContinueInTerminal is not null)
             {
@@ -598,6 +628,46 @@
             </div>
         </div>
     }
+    @if (_openPopover == "export")
+    {
+        <div class="aw-header-popover" data-slot="agent-header-export-popover">
+            <div class="aw-header-popover-header">
+                <text style="font-size: 12px; font-weight: 600;">@(IsZh ? "导出对话" : "Export conversation")</text>
+            </div>
+            <div class="aw-header-popover-body" style="display: flex; flex-direction: column; gap: 8px; padding: 10px 12px;">
+                <div class="aw-history-segmented" data-slot="agent-export-format">
+                    <span class="@(State.ExportFormat == "markdown" ? "aw-history-seg-btn active" : "aw-history-seg-btn")"
+                          @onclick="@(_ => { State.ExportFormat = "markdown"; Invalidate(); })">
+                        <text>Markdown</text>
+                    </span>
+                    <span class="@(State.ExportFormat == "json" ? "aw-history-seg-btn active" : "aw-history-seg-btn")"
+                          @onclick="@(_ => { State.ExportFormat = "json"; Invalidate(); })">
+                        <text>JSON</text>
+                    </span>
+                    <span class="@(State.ExportFormat == "html" ? "aw-history-seg-btn active" : "aw-history-seg-btn")"
+                          @onclick="@(_ => { State.ExportFormat = "html"; Invalidate(); })">
+                        <text>HTML</text>
+                    </span>
+                </div>
+                <div class="aw-telemetry-row">
+                    <text style="font-size: 11.5px;">@(IsZh ? "隐藏密钥与令牌" : "Redact secrets")</text>
+                    <Switch Checked="@State.ExportRedactSecrets" CheckedChanged="@(val => { State.ExportRedactSecrets = val; Invalidate(); })" />
+                </div>
+                <div class="aw-telemetry-row">
+                    <text style="font-size: 11.5px;">@(IsZh ? "包含完整工具输出" : "Include full tool output")</text>
+                    <Switch Checked="@State.ExportIncludeFullToolOutput" CheckedChanged="@(val => { State.ExportIncludeFullToolOutput = val; Invalidate(); })" />
+                </div>
+                <div class="aw-telemetry-row">
+                    <text style="font-size: 11.5px;">@(IsZh ? "包含代码变更 Diff" : "Include diffs")</text>
+                    <Switch Checked="@State.ExportIncludeDiffs" CheckedChanged="@(val => { State.ExportIncludeDiffs = val; Invalidate(); })" />
+                </div>
+                <ArcButton Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => { ClosePopover(); OnExportConversation?.Invoke(); })">
+                    <Icon Document="@ArcIcons.Download" Size="12px" />
+                    <text style="margin-left: 4px;">@(IsZh ? "立即导出" : "Export")</text>
+                </ArcButton>
+            </div>
+        </div>
+    }
 </div>
 
 @code {
@@ -625,6 +695,10 @@
 
     public Action? OnExportConversation { get; set; }
 
+    public Action? OnClearTimeline { get; set; }
+
+    public Action? OnLogout { get; set; }
+
     public Action? OnCopyConversation { get; set; }
 
     public Action? OnOpenMcp { get; set; }
@@ -643,22 +717,6 @@
 
     public Action<string>? OnOpenImpactedFilePath { get; set; }
 
-    private bool HasAnyCapsuleAction =>
-        State.ShowMcpCountBadge
-        || State.SessionMcpServers.Count > 0
-        || OnOpenMcp is not null
-        || OnOpenMcpSettings is not null
-        || OnOpenHistory is not null
-        || OnRefreshHistorySessions is not null
-        || OnSelectHistorySession is not null
-        || OnExportConversation is not null
-        || OnCopyConversation is not null
-        || OnOpenCollab is not null
-        || OnForkSession is not null
-        || OnOpenPlan is not null
-        || OnNewSession is not null
-        || OnDetachSession is not null;
-
     private AwAgentGuiTabState? _subscribedState;
     private string? _openPopover;
     private string _historySearch = string.Empty;
@@ -667,7 +725,28 @@
 
     private static bool IsZh => AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
 
-    private static string ExportTooltip => IsZh ? "导出对话 (Markdown)" : "Export conversation (Markdown)";
+    private void HandleExportClick(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        _openPopover = _openPopover == "export" ? null : "export";
+        Invalidate();
+    }
+
+    private void HandleToggleDiagnosticsClick(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        State.ShowDiagnostics = !State.ShowDiagnostics;
+        Invalidate();
+    }
+
+    private void HandleToggleSearchClick(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        State.IsSearchBarOpen = !State.IsSearchBarOpen;
+        Invalidate();
+    }
+
+    private static string ExportTooltip => IsZh ? "导出对话" : "Export conversation";
 
     private static string CollabTooltip => IsZh ? "协作面板" : "Collaboration panel";
 

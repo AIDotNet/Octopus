@@ -72,8 +72,8 @@ public sealed class DevicesTabView : Component
             children.Add(teamsWrap);
         }
 
-        var online = workspace.Hosts.Where(static h => h.IsPaired && h.IsOnline).ToList();
-        var offline = workspace.Hosts.Where(static h => h.IsPaired && !h.IsOnline).ToList();
+        var online = workspace.Hosts.Where(static h => h.IsPaired && (h.IsOnline || h.IsConnecting)).ToList();
+        var offline = workspace.Hosts.Where(static h => h.IsPaired && !h.IsOnline && !h.IsConnecting).ToList();
         var unpaired = workspace.Hosts.Where(static h => !h.IsPaired).ToList();
 
         if (online.Count > 0)
@@ -302,15 +302,23 @@ public sealed class DevicesTabView : Component
         }
     }
 
-    private Node BuildPairedHostRow(IRemoteWorkspace workspace, RemoteHost host)
-    {
-        var linkText = host.Link switch
+    internal static string FormatHostLinkText(RemoteHost host) => host.IsConnecting
+        ? MobileLangResources.Get(MobileLangResourceKind.LinkConnecting)
+        : host.Link switch
         {
             HostLink.Lan => MobileLangResources.Get(MobileLangResourceKind.LinkLan),
             HostLink.Relay => MobileLangResources.Get(MobileLangResourceKind.LinkRelay),
             _ => MobileLangResources.Get(MobileLangResourceKind.LinkOffline),
         };
-        var pillClass = host.IsOnline ? "mob-pill mob-pill-success" : "mob-pill";
+
+    private Node BuildPairedHostRow(IRemoteWorkspace workspace, RemoteHost host)
+    {
+        var linkText = FormatHostLinkText(host);
+        var pillClass = host.IsConnecting
+            ? "mob-pill mob-pill-warning"
+            : host.IsOnline
+                ? "mob-pill mob-pill-success"
+                : "mob-pill";
         var muted = MobilePreferences.Current.IsHostNotificationMuted(host.Id);
 
         return new SwipeableRow

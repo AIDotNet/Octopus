@@ -36,7 +36,7 @@
 @using global::Octopus.Ssh
 @using global::Octopus.Storage
 
-<div class="octo-settings-shell" data-slot="settings-view" data-active-section="@SelectedKey" data-lang="@LangVersion" style="flex: 1; min-width: 0; min-height: 0;" @onkeydown="OnShellKeyDown">
+<div class="octo-settings-shell" data-slot="settings-view" data-active-section="@SelectedKey" data-lang="@LangVersion" data-devices-rev="@DevicesRevision" style="flex: 1; min-width: 0; min-height: 0;" @onkeydown="OnShellKeyDown">
     <!-- Left Settings Sidebar -->
     <div class="octo-settings-sidebar" data-slot="settings-sidebar">
         <div class="octo-settings-sidebar-header">
@@ -504,6 +504,12 @@
     [State]
     private int _providersRevision;
 
+    [State]
+    private int _devicesRevision;
+
+    private AwRemoteHostBridge? _subscribedBridge;
+    private RemoteClientRuntime? _subscribedClient;
+    private bool _mounted;
     private ProviderImportPayload? _pendingProviderPayload;
     private readonly IReadOnlyList<AwSettingsNavItem> _allNavItems;
 
@@ -609,11 +615,14 @@
                 foreach (var peer in client.Hosts.Peers)
                 {
                     var state = client.StateOf(peer.Id);
-                    var isCloud = peer.Kind == DeviceKind.Cloud;
+                    var isCloud = peer.Kind == DeviceKind.Cloud || string.Equals(peer.Via, PairedVia.Account, StringComparison.Ordinal);
                     var isOnline = state == RemoteHostState.Connected;
                     var isConnecting = state == RemoteHostState.Connecting;
+                    var throughRelay = client.IsThroughRelay(peer.Id);
                     var subtitle = isOnline
-                        ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateConnected)
+                        ? (throughRelay
+                            ? AwSettingsText.Bi("中继在线", "Online via Relay")
+                            : AwSettingsText.Bi("局域网直连", "Online via LAN"))
                         : isConnecting
                             ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateConnecting)
                             : AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateOffline);
@@ -632,13 +641,18 @@
             {
                 foreach (var peer in bridge.PairedDevices.Where(static p => p.IsHostConnection))
                 {
-                    var isCloud = peer.Kind == DeviceKind.Cloud;
+                    var isCloud = peer.Kind == DeviceKind.Cloud || string.Equals(peer.Via, PairedVia.Account, StringComparison.Ordinal);
+                    var subtitle = peer.IsOnline
+                        ? (peer.IsThroughRelay
+                            ? AwSettingsText.Bi("中继在线", "Online via Relay")
+                            : AwSettingsText.Bi("局域网直连", "Online via LAN"))
+                        : peer.IsConnecting
+                            ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateConnecting)
+                            : AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateOffline);
                     list.Add(new AwSettingsDeviceOption(
                         AwSettingsDeviceOption.RemoteKey(peer.DeviceId),
                         peer.Name,
-                        peer.IsOnline
-                            ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateConnected)
-                            : AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateOffline),
+                        subtitle,
                         isCloud ? "Cloud" : peer.Kind.ToString(),
                         IsLocal: false,
                         IsCloud: isCloud,
@@ -692,6 +706,7 @@
 
     protected override void OnMount()
     {
+        _mounted = true;
         AwSettingsStyles.EnsureRegistered();
         AwShellStyles.EnsureRegistered();
         if (!string.IsNullOrWhiteSpace(InitialSection))
@@ -699,10 +714,54 @@
             SelectSection(InitialSection);
         }
 
+        _subscribedBridge = EffectiveRemoteHostBridge;
+        if (_subscribedBridge is not null)
+        {
+            _subscribedBridge.Changed += OnRemoteBridgeChanged;
+        }
+
+        _subscribedClient = EffectiveRemoteClientRuntime;
+        if (_subscribedClient is not null)
+        {
+            _subscribedClient.StateChanged += OnRemoteClientStateChanged;
+            _subscribedClient.Hosts.Changed += OnRemoteClientHostsChanged;
+        }
+
         AppLangResources.LanguageChanged += OnLanguageChanged;
     }
 
-    protected override void OnUnmount() => AppLangResources.LanguageChanged -= OnLanguageChanged;
+    protected override void OnUnmount()
+    {
+        _mounted = false;
+        AppLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_subscribedBridge is not null)
+        {
+            _subscribedBridge.Changed -= OnRemoteBridgeChanged;
+            _subscribedBridge = null;
+        }
+
+        if (_subscribedClient is not null)
+        {
+            _subscribedClient.StateChanged -= OnRemoteClientStateChanged;
+            _subscribedClient.Hosts.Changed -= OnRemoteClientHostsChanged;
+            _subscribedClient = null;
+        }
+    }
+
+    private void OnRemoteBridgeChanged(object? sender, EventArgs e) => NotifyDevicesChanged();
+
+    private void OnRemoteClientStateChanged(string _) => NotifyDevicesChanged();
+
+    private void OnRemoteClientHostsChanged() => NotifyDevicesChanged();
+
+    private void NotifyDevicesChanged() =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                DevicesRevision++;
+            }
+        });
 
     public void SelectSection(string key)
     {

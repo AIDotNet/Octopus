@@ -4,6 +4,7 @@ using AwAUI.UI;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Platform;
+using Octopus.Mobile.Remote;
 using Octopus.Mobile.Workspace;
 using Octopus.Remote.Relay;
 using MobileButton = AwA.Arc.Mobile.Button;
@@ -80,13 +81,18 @@ public sealed class WelcomePage : Component
         var pendingCode = account.PendingSignInCode;
         var pendingUri = account.PendingSignInUri;
 
+        var officialHost = FormatServerHost(account.Server ?? MobileHost.OfficialRelayServer ?? MobileRemoteBuild.ServiceUrl);
+        var signInLabel = isBusy
+            ? MobileLangResources.Get(MobileLangResourceKind.SignInStarting)
+            : officialHost is { Length: > 0 }
+                ? MobileLangResources.Format(MobileLangResourceKind.SignInWithOfficial, (object)officialHost)
+                : MobileLangResources.Get(MobileLangResourceKind.SignInStart);
+
         var actions = new List<Node>
         {
             new MobileButton
             {
-                Label = isBusy
-                    ? MobileLangResources.Get(MobileLangResourceKind.SignInStarting)
-                    : MobileLangResources.Get(MobileLangResourceKind.SignInWithOfficial),
+                Label = signInLabel,
                 Icon = ArcIcons.Globe,
                 Variant = MobileButtonVariant.Filled,
                 FullWidth = true,
@@ -201,5 +207,13 @@ public sealed class WelcomePage : Component
                 },
             ],
         };
+    }
+
+    internal static string? FormatServerHost(string? url)
+    {
+        if (string.IsNullOrWhiteSpace(url)) return null;
+        return Uri.TryCreate(url.Trim(), UriKind.Absolute, out var uri) && !string.IsNullOrWhiteSpace(uri.Host)
+            ? uri.Host
+            : url.Trim();
     }
 }

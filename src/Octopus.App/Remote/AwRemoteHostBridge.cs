@@ -1,5 +1,6 @@
 using System.Net;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Octopus.App.Localization;
 using Octopus.App.Platform;
 using Octopus.App.Sidebar;
 using Octopus.Remote.Client;
@@ -28,7 +29,9 @@ public sealed record AwPairedDeviceSummary(
     bool IsHostConnection,
     string? Via,
     DateTimeOffset PairedAt,
-    DateTimeOffset? LastSeenAt);
+    DateTimeOffset? LastSeenAt,
+    bool IsThroughRelay = false,
+    string? PrimaryAddress = null);
 
 /// <summary>
 /// Live bridge over <see cref="RemoteHostRuntime"/>, <see cref="RemoteHostService"/>, <see cref="RemoteClientRuntime"/>,
@@ -136,7 +139,6 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
         bool ownsService = false)
     {
         ArgumentNullException.ThrowIfNull(hostService);
-        _service = hostService;
         _ownsService = ownsService;
         _clientRuntime = clientRuntime;
         _sidebarState = sidebarState;
@@ -461,43 +463,21 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
             BackgroundHex: "#3B82F6",
             ProjectCount: localProjectCount));
 
-        var seenIds = new HashSet<string>(StringComparer.Ordinal);
         if (_clientRuntime is not null)
         {
             foreach (var peer in _clientRuntime.Hosts.Peers)
             {
-                seenIds.Add(peer.Id);
                 var state = _clientRuntime.StateOf(peer.Id);
+                var throughRelay = _clientRuntime.IsThroughRelay(peer.Id);
                 var isCloud = peer.Kind == DeviceKind.Cloud || string.Equals(peer.Via, PairedVia.Account, StringComparison.Ordinal);
                 entries.Add(new AwDeviceEntry(
                     Id: peer.Id,
                     Name: string.IsNullOrWhiteSpace(peer.Name) ? peer.Id : peer.Name,
-                    Subtitle: BuildPeerSubtitle(peer, state),
+                    Subtitle: BuildPeerSubtitle(peer, isCloud, throughRelay),
                     Kind: isCloud ? AwDeviceKind.Cloud : AwDeviceKind.Remote,
                     Status: MapConnectionStatus(state),
-                    BackgroundHex: isCloud ? "#0284C7" : "#6366F1"));
-            }
-        }
-
-        if (HostService is { } service)
-        {
-            var connectedIds = service.Connections.Select(static c => c.DeviceId).ToHashSet(StringComparer.Ordinal);
-            foreach (var peer in service.Devices.Peers)
-            {
-                if (!seenIds.Add(peer.Id))
-                {
-                    continue;
-                }
-
-                var online = connectedIds.Contains(peer.Id);
-                var isCloud = peer.Kind == DeviceKind.Cloud || string.Equals(peer.Via, PairedVia.Account, StringComparison.Ordinal);
-                entries.Add(new AwDeviceEntry(
-                    Id: peer.Id,
-                    Name: string.IsNullOrWhiteSpace(peer.Name) ? peer.Id : peer.Name,
-                    Subtitle: online ? $"Connected · {peer.Kind}" : $"Paired · {peer.Kind}",
-                    Kind: isCloud ? AwDeviceKind.Cloud : AwDeviceKind.Remote,
-                    Status: online ? AwDeviceConnectionStatus.Online : AwDeviceConnectionStatus.Offline,
-                    BackgroundHex: peer.Kind == DeviceKind.Phone ? "#10B981" : "#6366F1"));
+                    BackgroundHex: isCloud ? "#0284C7" : "#6366F1",
+                    IsThroughRelay: throughRelay));
             }
         }
 
@@ -805,6 +785,7 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
             {
                 seen.Add(peer.Id);
                 var state = _clientRuntime.StateOf(peer.Id);
+                var throughRelay = _clientRuntime.IsThroughRelay(peer.Id);
                 list.Add(new AwPairedDeviceSummary(
                     peer.Id,
                     string.IsNullOrWhiteSpace(peer.Name) ? peer.Id : peer.Name,
@@ -814,7 +795,9 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
                     IsHostConnection: true,
                     peer.Via,
                     peer.PairedAt,
-                    peer.LastSeenAt));
+                    peer.LastSeenAt,
+                    IsThroughRelay: throughRelay,
+                    PrimaryAddress: peer.Addresses.FirstOrDefault()));
             }
         }
 
@@ -866,15 +849,16 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
         _ => AwDeviceConnectionStatus.Offline,
     };
 
-    private static string BuildPeerSubtitle(PairedPeer peer, RemoteHostState state)
+    private static string BuildPeerSubtitle(PairedPeer peer, bool isCloud, bool throughRelay)
     {
-        var stateLabel = state switch
+        if (isCloud)
         {
-            RemoteHostState.Connected => "Online",
-            RemoteHostState.Connecting => "Connecting",
-            _ => "Offline",
-        };
-        return peer.Kind == DeviceKind.Cloud ? $"Cloud · {stateLabel}" : $"{peer.Kind} · {stateLabel}";
+            return AppLangResources.Get(AppLangResourceKind.AccountCloudDeviceBadge);
+        }
+
+        return throughRelay || peer.Addresses.Count == 0
+            ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsViaRelay)
+            : peer.Addresses.FirstOrDefault() ?? peer.Id;
     }
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);

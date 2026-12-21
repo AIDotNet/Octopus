@@ -610,10 +610,11 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         {
             Bridge.FinishHistoryReplay(generation, discard: true);
             await DisposeTransportAsync().ConfigureAwait(false);
+            var message = FormatControllerError(ex.Message);
             RunOnUi(() =>
             {
-                State.AppendDiagnosticLine(ex.Message);
-                var summary = FormatErrorBannerSummary(ex.Message);
+                State.AppendDiagnosticLine(message);
+                var summary = FormatErrorBannerSummary(message);
                 State.ErrorBanner = summary;
                 State.StatusText = AwAgentTurnBridge.FormatErrorStatusText(summary);
                 _activityService?.ReportStatus(ItemId, ItemActivity.Error);
@@ -2469,6 +2470,20 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         }
 
         return list;
+    }
+
+    private static string FormatControllerError(string message)
+    {
+        if (AcpAdapterInstaller.IsIncompatibleNativeExecutableError(message))
+        {
+            var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+            var hint = isZh
+                ? "检测到本机 Claude Code 版本过旧，与当前 ACP 适配器不兼容。请先执行 `claude update` 升级后再重试。"
+                : "Your local Claude Code CLI is too old for the installed ACP adapter. Run `claude update` and try again.";
+            return $"{hint}\n{message}";
+        }
+
+        return message;
     }
 
     internal static string FormatErrorBannerSummary(string? rawError) =>

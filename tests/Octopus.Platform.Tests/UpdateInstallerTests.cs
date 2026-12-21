@@ -288,7 +288,9 @@ public sealed class UpdateInstallerTests : IDisposable
         var installer = new MacUpdateInstaller(new ProcessRunner(), Path.Combine(app, "Contents", "MacOS"));
         var request = Request();
         var script = Path.Combine(request.WorkDirectory, "install.sh");
-        UpdateHelper.WriteShellScript(script, installer.BuildScript(fresh, request));
+        var scriptText = installer.BuildScript(fresh, request);
+        Assert.Contains("lsregister -f \"$app\"", scriptText, StringComparison.Ordinal);
+        UpdateHelper.WriteShellScript(script, scriptText);
         Assert.Equal(0, await RunShAsync(script));
         Assert.Equal("new", File.ReadAllText(Path.Combine(app, "Contents", "MacOS", "Octopus")));
         Assert.Equal(["Octopus.app"], Directory.EnumerateFileSystemEntries(apps).Select(Path.GetFileName));

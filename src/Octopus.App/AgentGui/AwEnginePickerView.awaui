@@ -21,9 +21,51 @@
               data-slot="engine-picker-refresh"
               title="@AppLangResources.Get(AppLangResourceKind.EnginePickerRefresh)"
               @onclick="@(_ => OnRefreshModels?.Invoke())">
-            <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+            @if (State.IsRefreshing)
+            {
+                <ProgressRing Indeterminate="true" Size="12f" />
+            }
+            else
+            {
+                <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+            }
         </span>
     </div>
+
+    @if (State.ShowPreviewHeader && !string.IsNullOrWhiteSpace(State.PreviewAgentName))
+    {
+        <div class="aw-notice-strip info" style="margin: 4px 8px;" data-slot="engine-picker-preview-banner">
+            <text class="aw-notice-strip-body">@AppLangResources.Format(AppLangResourceKind.EnginePickerWillSwitch, (object?)State.PreviewAgentName)</text>
+        </div>
+    }
+
+    @if (State.ShowActiveRunGuard)
+    {
+        <div class="aw-notice-strip warning" style="margin: 4px 8px; display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px;" data-slot="engine-picker-active-guard">
+            <text class="aw-notice-strip-body">@AppLangResources.Get(AppLangResourceKind.AgentGuiToolRunning)</text>
+            @if (OnStopActiveRun is not null)
+            {
+                <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnStopActiveRun?.Invoke())">
+                    @AppLangResources.Get(AppLangResourceKind.AgentGuiStop)
+                </ArcButton>
+            }
+        </div>
+    }
+
+    @if (State.ShowProviderLock && !string.IsNullOrWhiteSpace(State.ProviderLockText))
+    {
+        <div class="aw-notice-strip subtle" style="margin: 4px 8px;" data-slot="engine-picker-provider-lock">
+            <text class="aw-notice-strip-body">@State.ProviderLockText</text>
+        </div>
+    }
+
+    @if (State.ShowCarryContext)
+    {
+        <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; padding: 4px 10px; border-bottom: 1px solid var(--arc-border-subtle);" data-slot="engine-picker-carry-context">
+            <text style="font-size: 11px; color: var(--arc-text-secondary);">@(AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "切换时携带对话上下文" : "Carry conversation context")</text>
+            <Switch Checked="@State.CarryContextOnSwitch" CheckedChanged="@(val => { State.CarryContextOnSwitch = val; Invalidate(); })" />
+        </div>
+    }
 
     <!-- Section 2: Horizontal category & agent icon bar (★ | Agent Icons... | +) -->
     <div class="aw-engine-bar" data-slot="engine-picker-tabs">
@@ -322,6 +364,8 @@
     public Action<string>? OnPermissionSelected { get; set; }
 
     public Action? OnRefreshModels { get; set; }
+
+    public Action? OnStopActiveRun { get; set; }
 
     public Action? OnAddProviderRequested { get; set; }
 

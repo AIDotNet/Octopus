@@ -1653,6 +1653,7 @@
     <unit id="AgentGuiStopReasonMaxTokens"><segment><source>Stopped: reached maximum output tokens.</source><target state="translated">已停止：达到单轮最大输出 Token 限制。</target></segment></unit>
     <unit id="AgentGuiStopReasonMaxTurnRequests"><segment><source>Stopped: reached maximum tool requests for this turn.</source><target state="translated">已停止：达到单轮最大工具调用次数限制。</target></segment></unit>
     <unit id="AgentGuiStopReasonRefusal"><segment><source>Stopped: the agent declined to complete this request.</source><target state="translated">已停止：智能体拒绝继续处理该请求。</target></segment></unit>
+    <unit id="AgentGuiEmptyTurnError"><segment><source>No response returned by the agent. Check your API key, model, or diagnostics log.</source><target state="translated">智能体未返回任何内容，请检查 API Key、模型配置或诊断日志。</target></segment></unit>
     <unit id="AgentGuiCompactionNotice"><segment><source>Context compacted</source><target state="translated">上下文已压缩</target></segment></unit>
     <unit id="BotsTitle"><segment><source>Bots</source><target state="translated">Bots</target></segment></unit>
     <unit id="BotDefaultName"><segment><source>New Bot</source><target state="translated">新 Bot</target></segment></unit>

@@ -1681,6 +1681,7 @@ public enum AppLangResourceKind
     AgentGuiStopReasonMaxTokens,
     AgentGuiStopReasonMaxTurnRequests,
     AgentGuiStopReasonRefusal,
+    AgentGuiEmptyTurnError,
     AgentGuiCompactionNotice,
 
     // Bots

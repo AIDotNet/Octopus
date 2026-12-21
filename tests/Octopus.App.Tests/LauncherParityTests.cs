@@ -4,6 +4,9 @@ using AwAUI.UI;
 using Octopus.Agents;
 using Octopus.App.AgentLauncher;
 using Octopus.App.Localization;
+using Octopus.App.Sidebar;
+using Octopus.App.Workspace;
+using Octopus.Core.Projects;
 using Octopus.Core.Agents;
 using Octopus.Core.Mcp;
 using Octopus.Storage;
@@ -299,6 +302,163 @@ public sealed class LauncherParityTests
         Assert.Equal(string.Empty, menu.CurrentExpandedAgentId);
         Assert.Null(FindByAttr(handle.Root.RootElement, "data-slot", "launcher-sub-panel"));
         Assert.Equal([true, false], events);
+    }
+
+    [Fact]
+    public void EmptyProjectView_new_agent_tile_invokes_anchored_launcher_callback()
+    {
+        using var session = AwTestApp.Fresh();
+        var fallbackCalls = 0;
+        var anchoredCalls = new List<(double X, double Y)>();
+
+        var view = new AwEmptyProjectView
+        {
+            OnNewAgent = () => fallbackCalls++,
+            OnNewAgentAnchored = (x, y) => anchoredCalls.Add((x, y)),
+        };
+
+        using var handle = session.MountNode(view, new Size(800, 600));
+
+        var agentTile = FindByAttr(handle.Root.RootElement, "data-action", "empty-new-agent");
+        Assert.NotNull(agentTile);
+        var rect = agentTile!.GetBoundingRect();
+        ClickElement(handle, agentTile);
+
+        Assert.Equal(0, fallbackCalls);
+        var anchor = Assert.Single(anchoredCalls);
+        Assert.Equal(rect.Left, anchor.X, 1);
+        Assert.Equal(rect.Bottom + 6.0, anchor.Y, 1);
+    }
+
+    [Fact]
+    public void LauncherMenuView_shows_empty_scanning_and_remote_states_when_agents_empty()
+    {
+        using var session = AwTestApp.Fresh();
+        var onboardingClicks = 0;
+
+        // Explicit empty list must show NoAgents state instead of hallucinating fallback agents.
+        var emptyMenu = new AwLauncherMenuView
+        {
+            Agents = [],
+            CanOpenOnboarding = true,
+            OnOpenOnboarding = () => onboardingClicks++,
+        };
+        using (var handle = session.MountNode(emptyMenu, new Size(420, 520)))
+        {
+            Assert.Empty(FindAllByAttr(handle.Root.RootElement, "data-slot", "launcher-agent-row"));
+            Assert.NotNull(FindByAttr(handle.Root.RootElement, "data-slot", "launcher-no-agents"));
+            var onboardingBtn = FindByAttr(handle.Root.RootElement, "data-action", "launcher-open-onboarding");
+            Assert.NotNull(onboardingBtn);
+            ClickElement(handle, onboardingBtn!);
+            Assert.Equal(1, onboardingClicks);
+        }
+
+        // Scanning state replaces NoAgents.
+        var scanningMenu = new AwLauncherMenuView
+        {
+            Agents = [],
+            IsScanning = true,
+        };
+        using (var handle = session.MountNode(scanningMenu, new Size(420, 520)))
+        {
+            Assert.NotNull(FindByAttr(handle.Root.RootElement, "data-slot", "launcher-scanning"));
+            Assert.Null(FindByAttr(handle.Root.RootElement, "data-slot", "launcher-no-agents"));
+        }
+
+        // SSH-remote note replaces both Scanning and NoAgents.
+        var remoteMenu = new AwLauncherMenuView
+        {
+            Agents = [],
+            IsScanning = true,
+            ShowRemoteNote = true,
+        };
+        using (var handle = session.MountNode(remoteMenu, new Size(420, 520)))
+        {
+            Assert.NotNull(FindByAttr(handle.Root.RootElement, "data-slot", "launcher-remote-note"));
+            Assert.Null(FindByAttr(handle.Root.RootElement, "data-slot", "launcher-scanning"));
+        }
+    }
+
+    [Fact]
+    public void LauncherMenuView_applies_panel_on_left_class_and_attribute()
+    {
+        using var session = AwTestApp.Fresh();
+        var menu = new AwLauncherMenuView
+        {
+            Agents = [new AwLauncherAgentItem("claude", "Claude Code", SupportsAcp: true, IsDefault: true)],
+            PanelOnLeft = true,
+        };
+
+        using var handle = session.MountNode(menu, new Size(420, 520));
+        var root = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-menu-view");
+        Assert.NotNull(root);
+        Assert.Equal("true", root!.GetAttribute("data-panel-on-left"));
+        Assert.Contains("panel-left", root.GetAttribute("class") ?? string.Empty, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void LandingViews_render_and_invoke_star_and_onboarding_buttons()
+    {
+        using var session = AwTestApp.Fresh();
+        var starCount = 0;
+        var onboardingCount = 0;
+
+        var noProj = new AwNoProjectView
+        {
+            OnNewProject = static () => { },
+            OnOpenOnboarding = () => onboardingCount++,
+            OnStarOnGitHub = () => starCount++,
+        };
+        using (var handle = session.MountNode(noProj, new Size(800, 600)))
+        {
+            var onboardingBtn = FindByAttr(handle.Root.RootElement, "data-action", "welcome-open-onboarding");
+            var starBtn = FindByAttr(handle.Root.RootElement, "data-action", "welcome-star-github");
+            Assert.NotNull(onboardingBtn);
+            Assert.NotNull(starBtn);
+            ClickElement(handle, onboardingBtn!);
+            ClickElement(handle, starBtn!);
+        }
+
+        var emptyProj = new AwEmptyProjectView
+        {
+            OnStarOnGitHub = () => starCount++,
+        };
+        using (var handle = session.MountNode(emptyProj, new Size(800, 600)))
+        {
+            var starBtn = FindByAttr(handle.Root.RootElement, "data-action", "empty-star-github");
+            Assert.NotNull(starBtn);
+            ClickElement(handle, starBtn!);
+        }
+
+        Assert.Equal(1, onboardingCount);
+        Assert.Equal(2, starCount);
+    }
+
+    [Fact]
+    public void ItemRowView_toggles_spawned_children_via_pill()
+    {
+        using var session = AwTestApp.Fresh();
+        var child = new AwSessionRowItem("child-1", "proj-1", "Worker", ProjectItemKind.Agent, Activity: AwSessionActivity.Waiting);
+        var parent = new AwSessionRowItem(
+            "parent-1",
+            "proj-1",
+            "Main",
+            ProjectItemKind.Agent,
+            SpawnedChildren: [child]);
+
+        var view = new AwItemRowView { Item = parent };
+        using var handle = session.MountNode(view, new Size(320, 200));
+
+        // Collapsed by default; toggle pill is visible.
+        Assert.Null(FindByAttr(handle.Root.RootElement, "data-session-row", "child-1"));
+        var toggle = FindByAttr(handle.Root.RootElement, "data-slot", "session-spawned-toggle");
+        Assert.NotNull(toggle);
+        Assert.Equal("false", toggle!.GetAttribute("aria-expanded"));
+
+        ClickElement(handle, toggle);
+        Assert.NotNull(FindByAttr(handle.Root.RootElement, "data-session-row", "child-1"));
+        toggle = FindByAttr(handle.Root.RootElement, "data-slot", "session-spawned-toggle");
+        Assert.Equal("true", toggle!.GetAttribute("aria-expanded"));
     }
 
     private sealed class StubProviderStore : IProviderStore

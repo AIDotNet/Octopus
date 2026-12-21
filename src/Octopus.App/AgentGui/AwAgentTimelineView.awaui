@@ -1,6 +1,7 @@
 @using System.Collections.Specialized
 @using System.ComponentModel
 @using ArcButton = global::AwA.Arc.Button
+@using ArcInput = global::AwA.Arc.Input
 @using ItemsRepeater = global::AwAUI.Controls.ItemsRepeater
 @using Octopus.App.Localization
 @using Octopus.Core.Common
@@ -11,10 +12,48 @@
      data-slot="agent-timeline-view"
      data-count="@State.Messages.Count"
      @onpointerup="HandleTimelinePointerUp">
+    @if (State.IsSearchBarOpen)
+    {
+        var matches = ComputeSearchMatches();
+        <div class="aw-timeline-search-bar" data-slot="agent-timeline-search-bar">
+            <Icon Document="@ArcIcons.Search" Size="12.5px" />
+            <div style="flex: 1; min-width: 120px;">
+                <ArcInput Value="@State.SearchQuery"
+                          ValueChanged="HandleSearchQueryChanged"
+                          Placeholder="@(AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "搜索对话内容…" : "Search timeline…")"
+                          Size="ControlSize.Small" />
+            </div>
+            <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted); flex-shrink: 0;">
+                @(matches.Count == 0 ? "0/0" : $"{Math.Clamp(State.ActiveSearchMatchIndex, 0, matches.Count - 1) + 1}/{matches.Count}")
+            </text>
+            <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => JumpSearchMatch(-1))">
+                <Icon Document="@ArcIcons.ChevronUp" Size="12px" />
+            </ArcButton>
+            <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => JumpSearchMatch(1))">
+                <Icon Document="@ArcIcons.ChevronDown" Size="12px" />
+            </ArcButton>
+            <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleCloseSearchBar">
+                <Icon Document="@ArcIcons.X" Size="12px" />
+            </ArcButton>
+        </div>
+    }
+
+    @if (HasHiddenEarlierMessages)
+    {
+        <div class="aw-timeline-load-earlier" data-slot="agent-timeline-load-earlier">
+            <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="HandleLoadEarlier">
+                <Icon Document="@ArcIcons.ChevronUp" Size="11.5px" />
+                <text style="margin-left: 4px; font-size: 11px;">
+                    @(AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? $"加载更早消息（{HiddenEarlierCount} 条）" : $"Load earlier ({HiddenEarlierCount})")
+                </text>
+            </ArcButton>
+        </div>
+    }
+
     <div class="aw-timeline-scroll" data-slot="agent-timeline-repeater-host">
         @if (State.IsHostVisible)
         {
-            <ItemsRepeater ItemsSource="@State.Messages"
+            <ItemsRepeater ItemsSource="@VisibleMessages"
                            ItemKey="@ResolveItemKey"
                            ItemTemplate="@RenderMessageRow"
                            ItemHeight="@((double?)null)"
@@ -42,6 +81,15 @@
                     <Icon Document="@ArcIcons.Reply" Size="11.5px" />
                     <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteReply)</text>
                 </span>
+                @if (OnSideQuest is not null)
+                {
+                    <span class="aw-selection-quote-action"
+                          data-slot="agent-timeline-sidequest-btn"
+                          @onclick="HandleSideQuestSelection">
+                        <Icon Document="@ArcIcons.GitBranch" Size="11.5px" />
+                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiSideQuest)</text>
+                    </span>
+                }
                 <span class="aw-selection-quote-dismiss"
                       data-slot="agent-timeline-quote-selection-dismiss"
                       title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
@@ -94,6 +142,10 @@
 
     public Action<AwAttachmentChip>? OnPreviewImage { get; set; }
 
+    public Action<AwApprovalCardState>? OnExpandPlan { get; set; }
+
+    public Action<string>? OnSideQuest { get; set; }
+
     public Action<string>? OnCopyMessageText { get; set; }
 
     public Action<FilePathReference>? OnCopyFilePath { get; set; }
@@ -113,6 +165,7 @@
     private bool _hasScrolledInitialHistory;
     private bool _pinnedToBottom = true;
     private bool _pendingBottomSnap;
+    private bool _afterLayoutSnapQueued;
     private int _settleStableFrames;
     private bool _isScrolledUp;
     private bool _inProgrammaticJump;
@@ -155,6 +208,7 @@
 
     private void ApplyInstantJumpToMax()
     {
+        _afterLayoutSnapQueued = false;
         if (!IsMounted || !_pinnedToBottom)
         {
             return;
@@ -327,6 +381,8 @@
         OnOpenDiff = next.OnOpenDiff;
         OnOpenScriptPreview = next.OnOpenScriptPreview;
         OnPreviewImage = next.OnPreviewImage;
+        OnExpandPlan = next.OnExpandPlan;
+        OnSideQuest = next.OnSideQuest;
         OnCopyMessageText = next.OnCopyMessageText;
         OnCopyFilePath = next.OnCopyFilePath;
         OnRevealFilePath = next.OnRevealFilePath;
@@ -586,7 +642,8 @@
             or nameof(AwTimelineMessageItem.LiveStatusText)
             or nameof(AwTimelineMessageItem.IsStreaming)
             or nameof(AwTimelineMessageItem.CompactionNotice)
-            or nameof(AwTimelineMessageItem.SessionNotice))
+            or nameof(AwTimelineMessageItem.SessionNotice)
+            or nameof(AwTimelineMessageItem.SessionNoticeSeverity))
         {
             ScheduleAutoFollowScrollToBottom();
         }
@@ -664,7 +721,11 @@
         _pinnedToBottom = true;
         _pendingBottomSnap = true;
         _settleStableFrames = 0;
-        Root?.RequestAfterLayout(ApplyInstantJumpToMax);
+        if (!_afterLayoutSnapQueued && Root is { } root)
+        {
+            _afterLayoutSnapQueued = true;
+            root.RequestAfterLayout(ApplyInstantJumpToMax);
+        }
     }
 
     private void HandleJumpToBottom(global::AwAUI.UI.PointerEvent e)
@@ -789,10 +850,98 @@
             OnOpenDiff = OnOpenDiff,
             OnOpenScriptPreview = OnOpenScriptPreview,
             OnPreviewImage = OnPreviewImage,
+            OnExpandPlan = OnExpandPlan,
             OnCopyMessageText = OnCopyMessageText,
             OnCopyFilePath = OnCopyFilePath,
             OnRevealFilePath = OnRevealFilePath,
             OnOpenFilePath = OnOpenFilePath,
         };
+    }
+
+    private int HiddenEarlierCount => Math.Max(0, State.Messages.Count - Math.Max(1, State.VisibleTailCount));
+
+    private bool HasHiddenEarlierMessages => HiddenEarlierCount > 0;
+
+    private System.Collections.IList VisibleMessages =>
+        HiddenEarlierCount == 0 ? State.Messages : State.Messages.Skip(HiddenEarlierCount).ToList();
+
+    private void HandleLoadEarlier(global::AwAUI.UI.PointerEvent e)
+    {
+        State.VisibleTailCount += AwAgentGuiTabState.DefaultVisibleTailCount;
+        Invalidate();
+    }
+
+    private void HandleSearchQueryChanged(string value)
+    {
+        State.SearchQuery = value ?? string.Empty;
+        State.ActiveSearchMatchIndex = 0;
+        Invalidate();
+    }
+
+    private void HandleCloseSearchBar(global::AwAUI.UI.PointerEvent e)
+    {
+        State.IsSearchBarOpen = false;
+        State.SearchQuery = string.Empty;
+        Invalidate();
+    }
+
+    private List<int> ComputeSearchMatches()
+    {
+        var q = State.SearchQuery?.Trim();
+        var results = new List<int>();
+        if (string.IsNullOrEmpty(q))
+        {
+            return results;
+        }
+
+        for (var i = 0; i < State.Messages.Count; i++)
+        {
+            var m = State.Messages[i];
+            if ((!string.IsNullOrEmpty(m.Text) && m.Text.Contains(q, StringComparison.OrdinalIgnoreCase))
+                || (!string.IsNullOrEmpty(m.MarkdownText) && m.MarkdownText.Contains(q, StringComparison.OrdinalIgnoreCase)))
+            {
+                results.Add(i);
+            }
+        }
+
+        return results;
+    }
+
+    private void JumpSearchMatch(int delta)
+    {
+        var matches = ComputeSearchMatches();
+        if (matches.Count == 0)
+        {
+            return;
+        }
+
+        var next = (State.ActiveSearchMatchIndex + delta) % matches.Count;
+        if (next < 0)
+        {
+            next += matches.Count;
+        }
+
+        State.ActiveSearchMatchIndex = next;
+        var msgIdx = matches[next];
+        var hidden = HiddenEarlierCount;
+        if (msgIdx < hidden)
+        {
+            State.VisibleTailCount = State.Messages.Count - msgIdx + 16;
+        }
+
+        Invalidate();
+    }
+
+    private void HandleSideQuestSelection(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        var selected = EffectivePendingSelectionQuote;
+        if (!string.IsNullOrWhiteSpace(selected))
+        {
+            OnSideQuest?.Invoke(selected);
+        }
+
+        State.ClearPendingSelectionQuote();
+        Invalidate();
     }
 }

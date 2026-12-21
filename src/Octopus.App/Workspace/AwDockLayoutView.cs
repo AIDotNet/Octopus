@@ -88,9 +88,28 @@ public sealed class AwDockLayoutView : Component
 
     public Action<DockGroup>? OnSplitDown { get; set; }
 
+    public Action<DockPane>? OnSplitPaneLeft { get; set; }
+
     public Action<DockPane>? OnSplitPaneRight { get; set; }
 
+    public Action<DockPane>? OnSplitPaneUp { get; set; }
+
     public Action<DockPane>? OnSplitPaneDown { get; set; }
+
+    public Action<DockPane, string>? OnRenamePane { get; set; }
+
+    public Action<DockPane>? OnOpenPaneExternal { get; set; }
+
+    public Action<DockPane>? OnRevealPaneFile { get; set; }
+
+    public Action<DockPane>? OnCopyPanePath { get; set; }
+
+    public Func<DockPane, bool>? IsPaneFileTab { get; set; }
+
+    public Func<DockPane, bool>? IsPaneDetached { get; set; }
+
+    private string? _renamingPaneId;
+    private string _renameDraft = "";
 
     public Action<DockPane>? OnCloseOtherTabs { get; set; }
 
@@ -399,8 +418,16 @@ public sealed class AwDockLayoutView : Component
         OnAddTabRequested = o.OnAddTabRequested;
         OnSplitRight = o.OnSplitRight;
         OnSplitDown = o.OnSplitDown;
+        OnSplitPaneLeft = o.OnSplitPaneLeft;
         OnSplitPaneRight = o.OnSplitPaneRight;
+        OnSplitPaneUp = o.OnSplitPaneUp;
         OnSplitPaneDown = o.OnSplitPaneDown;
+        OnRenamePane = o.OnRenamePane;
+        OnOpenPaneExternal = o.OnOpenPaneExternal;
+        OnRevealPaneFile = o.OnRevealPaneFile;
+        OnCopyPanePath = o.OnCopyPanePath;
+        IsPaneFileTab = o.IsPaneFileTab;
+        IsPaneDetached = o.IsPaneDetached;
         OnCloseOtherTabs = o.OnCloseOtherTabs;
         OnCloseOtherPanes = o.OnCloseOtherPanes;
         OnCloseAllPanes = o.OnCloseAllPanes;
@@ -558,10 +585,47 @@ public sealed class AwDockLayoutView : Component
                 });
             }
 
-            tabContent.Add(new Text(string.IsNullOrWhiteSpace(pane.Title) ? pane.Id : pane.Title)
+            var isRenaming = string.Equals(_renamingPaneId, pane.Id, StringComparison.Ordinal);
+            if (isRenaming)
             {
-                Class = "octopus-dock-tab-title",
-            });
+                var renameInput = new AwAUI.UI.Input
+                {
+                    Key = $"tab-rename-{pane.Id}",
+                    Value = _renameDraft,
+                    Style = "height: 20px; width: 120px; min-width: 60px; padding: 0 4px; font-size: 12px; border-radius: 3px; border: 1px solid var(--arc-accent, #3b82f6); background: var(--arc-surface, transparent); color: var(--arc-foreground);",
+                    Attributes =
+                    {
+                        ["data-slot"] = "dock-tab-rename-input",
+                        ["data-pane-id"] = pane.Id,
+                        ["data-window-region"] = "client",
+                    },
+                    OnInput = e => _renameDraft = e.Value,
+                    OnPointerDown = e => e.StopPropagation(),
+                    OnClick = e => e.StopPropagation(),
+                    OnKeyDown = e =>
+                    {
+                        if (string.Equals(e.Key, "Enter", StringComparison.Ordinal))
+                        {
+                            e.PreventDefault();
+                            CommitTabRename(capturedPane);
+                        }
+                        else if (string.Equals(e.Key, "Escape", StringComparison.Ordinal))
+                        {
+                            e.PreventDefault();
+                            CancelTabRename();
+                        }
+                    },
+                    OnBlur = _ => CommitTabRename(capturedPane),
+                };
+                tabContent.Add(renameInput);
+            }
+            else
+            {
+                tabContent.Add(new Text(string.IsNullOrWhiteSpace(pane.Title) ? pane.Id : pane.Title)
+                {
+                    Class = "octopus-dock-tab-title",
+                });
+            }
 
             if (pane.IsDirty)
             {
@@ -642,6 +706,16 @@ public sealed class AwDockLayoutView : Component
                     }
 
                     ActivatePane(capturedPane);
+                },
+                OnDoubleClick = e =>
+                {
+                    if (OnRenamePane is null)
+                    {
+                        return;
+                    }
+
+                    e.StopPropagation();
+                    BeginTabRename(capturedPane);
                 },
                 Children = tabContent,
             };
@@ -940,53 +1014,112 @@ public sealed class AwDockLayoutView : Component
     {
         var hasOtherClosable = group.Panes.Any(p => p.CanClose && !ReferenceEquals(p, pane));
         var hasAnyClosable = group.Panes.Any(static p => p.CanClose);
+        var canSplitLeft = OnSplitPaneLeft is not null
+            || (pane.CanMove && group.Panes.Count > 1);
         var canSplitRight = OnSplitPaneRight is not null
             || OnSplitRight is not null
+            || (pane.CanMove && group.Panes.Count > 1);
+        var canSplitUp = OnSplitPaneUp is not null
             || (pane.CanMove && group.Panes.Count > 1);
         var canSplitDown = OnSplitPaneDown is not null
             || OnSplitDown is not null
             || (pane.CanMove && group.Panes.Count > 1);
+        var isFileTab = IsPaneFileTab?.Invoke(pane) == true;
+        var isDetached = IsPaneDetached?.Invoke(pane) == true;
 
-        return
-        [
-            new ArcMenuItem(
-                Id: "split-right",
-                Label: AppLangResources.Get(AppLangResourceKind.SplitRight),
-                Icon: ArcIcons.Columns2,
-                IsEnabled: canSplitRight,
-                OnClick: () => SplitPaneRight(pane, group)),
-            new ArcMenuItem(
-                Id: "split-down",
-                Label: AppLangResources.Get(AppLangResourceKind.TabMenuNewGroupBelow),
-                Icon: ArcIcons.Rows2,
-                IsEnabled: canSplitDown,
-                OnClick: () => SplitPaneDown(pane, group)),
-            new ArcMenuItem(
-                Id: "open-in-new-window",
-                Label: AppLangResources.Get(AppLangResourceKind.OpenInNewWindow),
-                Icon: ArcIcons.ExternalLink,
-                IsEnabled: OnDetachTabRequested is not null,
-                OnClick: () => OnDetachTabRequested?.Invoke(pane)),
-            ArcMenuItem.Separator("tab-ctx-sep-close"),
-            new ArcMenuItem(
-                Id: "close-tab",
-                Label: AppLangResources.Get(AppLangResourceKind.CloseItem),
-                Icon: ArcIcons.X,
-                IsEnabled: pane.CanClose,
-                OnClick: () => ClosePane(pane)),
-            new ArcMenuItem(
-                Id: "close-other-tabs",
-                Label: AppLangResources.Get(AppLangResourceKind.TabMenuCloseOthers),
-                Icon: ArcIcons.X,
-                IsEnabled: hasOtherClosable,
-                OnClick: () => CloseOtherPanesInGroup(pane, group)),
-            new ArcMenuItem(
-                Id: "close-all-tabs",
-                Label: AppLangResources.Get(AppLangResourceKind.TabMenuCloseAll),
-                Icon: ArcIcons.X,
-                IsEnabled: hasAnyClosable,
-                OnClick: () => CloseAllPanesInGroup(group)),
-        ];
+        var items = new List<ArcMenuItem>();
+        if (OnRenamePane is not null)
+        {
+            items.Add(new ArcMenuItem(
+                Id: "rename-tab",
+                Label: AppLangResources.Get(AppLangResourceKind.Rename),
+                Icon: ArcIcons.Pencil,
+                OnClick: () => BeginTabRename(pane)));
+            items.Add(ArcMenuItem.Separator("tab-ctx-sep-rename"));
+        }
+
+        if (isFileTab && (OnOpenPaneExternal is not null || OnRevealPaneFile is not null || OnCopyPanePath is not null))
+        {
+            if (OnOpenPaneExternal is not null)
+            {
+                items.Add(new ArcMenuItem(
+                    Id: "open-external",
+                    Label: AppLangResources.Get(AppLangResourceKind.ExplorerOpenExternal),
+                    Icon: ArcIcons.ExternalLink,
+                    OnClick: () => OnOpenPaneExternal(pane)));
+            }
+
+            if (OnRevealPaneFile is not null)
+            {
+                items.Add(new ArcMenuItem(
+                    Id: "reveal-file",
+                    Label: AppLangResources.Get(AppLangResourceKind.RevealInFileManager),
+                    Icon: ArcIcons.FolderOpen,
+                    OnClick: () => OnRevealPaneFile(pane)));
+            }
+
+            if (OnCopyPanePath is not null)
+            {
+                items.Add(new ArcMenuItem(
+                    Id: "copy-path",
+                    Label: AppLangResources.Get(AppLangResourceKind.ExplorerCopyPath),
+                    Icon: ArcIcons.Copy,
+                    OnClick: () => OnCopyPanePath(pane)));
+            }
+
+            items.Add(ArcMenuItem.Separator("tab-ctx-sep-file"));
+        }
+
+        items.Add(new ArcMenuItem(
+            Id: "split-left",
+            Label: AppLangResources.Get(AppLangResourceKind.TabMenuNewGroupLeft),
+            Icon: ArcIcons.Columns2,
+            IsEnabled: canSplitLeft,
+            OnClick: () => SplitPaneLeft(pane, group)));
+        items.Add(new ArcMenuItem(
+            Id: "split-right",
+            Label: AppLangResources.Get(AppLangResourceKind.SplitRight),
+            Icon: ArcIcons.Columns2,
+            IsEnabled: canSplitRight,
+            OnClick: () => SplitPaneRight(pane, group)));
+        items.Add(new ArcMenuItem(
+            Id: "split-up",
+            Label: AppLangResources.Get(AppLangResourceKind.TabMenuNewGroupAbove),
+            Icon: ArcIcons.Rows2,
+            IsEnabled: canSplitUp,
+            OnClick: () => SplitPaneUp(pane, group)));
+        items.Add(new ArcMenuItem(
+            Id: "split-down",
+            Label: AppLangResources.Get(AppLangResourceKind.TabMenuNewGroupBelow),
+            Icon: ArcIcons.Rows2,
+            IsEnabled: canSplitDown,
+            OnClick: () => SplitPaneDown(pane, group)));
+        items.Add(new ArcMenuItem(
+            Id: "open-in-new-window",
+            Label: AppLangResources.Get(isDetached ? AppLangResourceKind.FocusDetachedWindow : AppLangResourceKind.OpenInNewWindow),
+            Icon: ArcIcons.ExternalLink,
+            IsEnabled: OnDetachTabRequested is not null,
+            OnClick: () => OnDetachTabRequested?.Invoke(pane)));
+        items.Add(ArcMenuItem.Separator("tab-ctx-sep-close"));
+        items.Add(new ArcMenuItem(
+            Id: "close-tab",
+            Label: AppLangResources.Get(AppLangResourceKind.CloseItem),
+            Icon: ArcIcons.X,
+            IsEnabled: pane.CanClose,
+            OnClick: () => ClosePane(pane)));
+        items.Add(new ArcMenuItem(
+            Id: "close-other-tabs",
+            Label: AppLangResources.Get(AppLangResourceKind.TabMenuCloseOthers),
+            Icon: ArcIcons.X,
+            IsEnabled: hasOtherClosable,
+            OnClick: () => CloseOtherPanesInGroup(pane, group)));
+        items.Add(new ArcMenuItem(
+            Id: "close-all-tabs",
+            Label: AppLangResources.Get(AppLangResourceKind.TabMenuCloseAll),
+            Icon: ArcIcons.X,
+            IsEnabled: hasAnyClosable,
+            OnClick: () => CloseAllPanesInGroup(group)));
+        return items;
     }
 
     private (string Slug, string Color)? ResolveActivityIndicator(DockPane pane)
@@ -1031,6 +1164,75 @@ public sealed class AwDockLayoutView : Component
         else
         {
             TrySplitDockTab(pane, group, DockDropZone.Right);
+        }
+
+        Bump();
+    }
+
+    public void BeginTabRename(DockPane pane)
+    {
+        _openMenuGroupId = null;
+        _renamingPaneId = pane.Id;
+        _renameDraft = pane.Title;
+        Bump();
+    }
+
+    private void CommitTabRename(DockPane pane)
+    {
+        if (!string.Equals(_renamingPaneId, pane.Id, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        var next = _renameDraft.Trim();
+        _renamingPaneId = null;
+        _renameDraft = "";
+        if (!string.IsNullOrEmpty(next) && !string.Equals(next, pane.Title, StringComparison.Ordinal))
+        {
+            pane.Title = next;
+            OnRenamePane?.Invoke(pane, next);
+        }
+
+        Bump();
+    }
+
+    private void CancelTabRename()
+    {
+        if (_renamingPaneId is null)
+        {
+            return;
+        }
+
+        _renamingPaneId = null;
+        _renameDraft = "";
+        Bump();
+    }
+
+    private void SplitPaneLeft(DockPane pane, DockGroup group)
+    {
+        _openMenuGroupId = null;
+        if (OnSplitPaneLeft is not null)
+        {
+            OnSplitPaneLeft(pane);
+        }
+        else
+        {
+            TrySplitDockTab(pane, group, DockDropZone.Left);
+        }
+
+        Bump();
+    }
+
+    private void SplitPaneUp(DockPane pane, DockGroup group)
+    {
+        _openMenuGroupId = null;
+        if (OnSplitPaneUp is not null)
+        {
+            OnSplitPaneUp(pane);
+        }
+        else
+        {
+            TrySplitDockTab(pane, group, DockDropZone.Top);
         }
 
         Bump();

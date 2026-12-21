@@ -4,7 +4,7 @@
 @using AwAUI.Imaging
 @using AwAUI.Platform
 @using ArcButton = global::AwA.Arc.Button
-@using ArcTextarea = global::AwA.Arc.Textarea
+@using NativeTextArea = global::AwAUI.UI.TextArea
 @using Octopus.App.Appearance.Overlays
 @using Octopus.App.Collab
 @using Octopus.App.Localization
@@ -31,9 +31,18 @@
              @onpointerdown="HandleResizeGripPointerDown"
              @onpointermove="HandleResizeGripPointerMove"
              @onpointerup="HandleResizeGripPointerUp"
-             @onpointercancel="HandleResizeGripPointerCancel">
+             @onpointercancel="HandleResizeGripPointerCancel"
+             @ondblclick="HandleResizeGripDoubleClick">
             <span class="aw-composer-resize-pill"></span>
         </div>
+
+        @if (IsDragOver)
+        {
+            <div class="aw-composer-drop-overlay" data-slot="composer-drop-overlay">
+                <Icon Document="@ArcIcons.Paperclip" Size="18px" />
+                <text style="font-size: 12.5px; font-weight: 500;">@AppLangResources.Get(AppLangResourceKind.AgentGuiDropFilesHint)</text>
+            </div>
+        }
 
         @if (State.IsEditingTurn)
         {
@@ -84,21 +93,38 @@
                     @foreach (var quote in State.Quotes)
                     {
                         var capturedQuote = quote;
+                        var isQuoteExpanded = _expandedQuoteIds.Contains(capturedQuote.Id);
                         <div @key="@capturedQuote.Id"
-                             class="aw-composer-quote-card"
+                             class="@(isQuoteExpanded ? "aw-composer-quote-card expanded" : "aw-composer-quote-card")"
                              data-slot="composer-quote-chip"
                              data-quote-id="@capturedQuote.Id"
                              data-source-role="@capturedQuote.SourceRole"
-                             title="@capturedQuote.Text">
+                             title="@capturedQuote.Text"
+                             @onclick="@(_ => { if (capturedQuote.CanExpand) ToggleQuoteExpanded(capturedQuote.Id); })">
                             <span class="@(capturedQuote.IsUserSource ? "aw-composer-quote-accent user" : "aw-composer-quote-accent")"></span>
-                            <span class="aw-composer-quote-role-badge" data-slot="composer-quote-role">
-                                <Icon Document="@(capturedQuote.IsUserSource ? ArcIcons.User : ArcIcons.Sparkles)" Size="10.5px" />
-                                <text>@capturedQuote.RoleDisplayLabel</text>
-                            </span>
-                            <text class="aw-composer-quote-preview" data-slot="composer-quote-preview">@capturedQuote.PreviewText</text>
+                            <div style="display: flex; flex-direction: column; gap: 3px; flex: 1; min-width: 0;">
+                                <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0;">
+                                    <span class="aw-composer-quote-role-badge" data-slot="composer-quote-role">
+                                        <Icon Document="@(capturedQuote.IsUserSource ? ArcIcons.User : ArcIcons.Sparkles)" Size="10.5px" />
+                                        <text>@capturedQuote.RoleDisplayLabel</text>
+                                    </span>
+                                    @if (!string.IsNullOrEmpty(capturedQuote.MetaText))
+                                    {
+                                        <text style="font-family: var(--arc-font-mono); font-size: 10px; color: var(--arc-text-muted);">@capturedQuote.MetaText</text>
+                                    }
+                                    @if (!isQuoteExpanded)
+                                    {
+                                        <text class="aw-composer-quote-preview" data-slot="composer-quote-preview">@capturedQuote.PreviewText</text>
+                                    }
+                                </div>
+                                @if (isQuoteExpanded)
+                                {
+                                    <text class="aw-composer-quote-full" data-slot="composer-quote-full">@capturedQuote.Text</text>
+                                }
+                            </div>
                             <span class="aw-composer-quote-remove"
                                   data-slot="composer-quote-remove"
-                                  title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
+                                  title="@AppLangResources.Get(AppLangResourceKind.AccountRemove)"
                                   @onclick="@(ev => { ev.StopPropagation(); HandleRemoveQuote(capturedQuote.Id); })">
                                 <Icon Document="@ArcIcons.X" Size="10.5px" />
                             </span>
@@ -116,7 +142,9 @@
                     <div @key="@chip.Id">
                         @if (chip.HasThumbnail)
                         {
-                            <AwAttachmentThumbnailCard Attachment="@chip" OnRemove="HandleRemoveAttachment" />
+                            <AwAttachmentThumbnailCard Attachment="@chip"
+                                                       OnRemove="HandleRemoveAttachment"
+                                                       OnPreviewImage="@OnPreviewImage" />
                         }
                         else
                         {
@@ -151,34 +179,28 @@
             </div>
         }
 
-        @if (State.HasPromptSuggestion)
-        {
-            <div class="aw-composer-prompt-suggestion"
-                 data-slot="composer-prompt-suggestion"
-                 title="@PromptSuggestionTooltip"
-                 @onclick="HandleAcceptPromptSuggestion">
-                <span class="aw-composer-prompt-suggestion-icon">
-                    <Icon Document="@ArcIcons.Sparkles" Size="11.5px" />
-                </span>
-                <text class="aw-composer-prompt-suggestion-text" data-slot="composer-prompt-suggestion-text">@State.PromptSuggestion</text>
-                <span class="aw-composer-prompt-suggestion-kbd" data-slot="composer-prompt-suggestion-tab">
+        <div class="aw-composer-input-host" data-slot="composer-input-host" @onkeydown="HandleComposerKeyDown">
+            <div class="aw-composer-input-grow">
+                <NativeTextArea Ref="@_composerInputRef"
+                                Value="@State.InputText"
+                                Disabled="@(!State.IsInputEnabled)"
+                                Placeholder="@State.EffectiveComposerPlaceholder"
+                                HighlightSpans="@BuildMentionHighlightSpans()"
+                                Style="@($"min-height: {Math.Max(1, State.ComposerRows) * 22 + 20}px; width: 100%;")"
+                                OnInput="HandleNativeInputChanged"
+                                OnSelectionChange="HandleComposerSelectionChanged"
+                                OnPaste="HandleComposerPaste" />
+            </div>
+            @if (State.HasPromptSuggestion)
+            {
+                <span class="aw-prompt-suggestion-tab-badge"
+                      data-slot="composer-prompt-suggestion-tab"
+                      tabindex="-1"
+                      title="@AppLangResources.Get(AppLangResourceKind.AgentGuiAcceptPromptSuggestion)"
+                      @onclick="HandleAcceptPromptSuggestion">
                     <text>Tab</text>
                 </span>
-                <span class="aw-composer-prompt-suggestion-dismiss"
-                      data-slot="composer-prompt-suggestion-dismiss"
-                      title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
-                      @onclick="HandleDismissPromptSuggestion">
-                    <Icon Document="@ArcIcons.X" Size="10.5px" />
-                </span>
-            </div>
-        }
-
-        <div class="aw-composer-input-host" data-slot="composer-input-host" @onkeydown="HandleComposerKeyDown">
-            <ArcTextarea Value="@State.InputText"
-                         ValueChanged="HandleInputChanged"
-                         Rows="@State.ComposerRows"
-                         Disabled="@(!State.IsInputEnabled)"
-                         Placeholder="@State.ComposerPlaceholder" />
+            }
         </div>
 
         <div class="aw-composer-toolbar" data-slot="composer-toolbar">
@@ -309,7 +331,7 @@
                             </span>
                         </PopoverTrigger>
                         <PopoverContent Class="@("aw-composer-popover-content")">
-                            <div style="width: 240px; display: flex; flex-direction: column; gap: 3px; padding: 6px;" data-slot="composer-mode-popover">
+                            <div style="width: 260px; max-height: 300px; overflow-y: auto; display: flex; flex-direction: column; gap: 3px; padding: 6px;" data-slot="composer-mode-popover">
                                 @if (State.ShowModeSelector && State.ModeChoices.Count > 0)
                                 {
                                     <text style="font-size: 10.5px; color: var(--arc-text-muted); padding: 2px 6px;">
@@ -353,18 +375,27 @@
                                              data-agent-id="@capturedAgent.Id">
                                             <div class="@(capturedAgent.IsSelected ? "aw-mention-row selected" : "aw-mention-row")"
                                                  style="flex: 1;"
+                                                 title="@capturedAgent.Description"
                                                  @onclick="@(_ => HandleSelectCustomAgent(capturedAgent.Id))">
-                                                <text style="font-size: var(--arc-type-xs); font-weight: 500;">@capturedAgent.Label</text>
+                                                <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1;">
+                                                    <text style="font-size: var(--arc-type-xs); font-weight: 500;">@capturedAgent.Label</text>
+                                                    @if (capturedAgent.HasDescription)
+                                                    {
+                                                        <text style="font-size: 10.5px; color: var(--arc-text-muted);">@capturedAgent.Description</text>
+                                                    }
+                                                </div>
                                                 @if (capturedAgent.IsSelected)
                                                 {
                                                     <Icon Document="@ArcIcons.Check" Size="12px" />
                                                 }
                                             </div>
-                                            <ArcButton Variant="ButtonVariant.Ghost"
-                                                       Size="ControlSize.Small"
-                                                       OnClick="@(_ => OnEditCustomAgent?.Invoke(capturedAgent.Id))">
-                                                <Icon Document="@ArcIcons.Pencil" Size="11px" />
-                                            </ArcButton>
+                                            <span title="@AppLangResources.Get(AppLangResourceKind.AgentGuiEditCustomAgent)">
+                                                <ArcButton Variant="ButtonVariant.Ghost"
+                                                           Size="ControlSize.Small"
+                                                           OnClick="@(_ => OnEditCustomAgent?.Invoke(capturedAgent.Id))">
+                                                    <Icon Document="@ArcIcons.Pencil" Size="11px" />
+                                                </ArcButton>
+                                            </span>
                                         </div>
                                     }
                                 }
@@ -403,7 +434,10 @@
                             </span>
                         </PopoverTrigger>
                         <PopoverContent Class="@("aw-composer-popover-content")">
-                            <div style="width: 260px; padding: 8px; display: flex; flex-direction: column; gap: 6px;" data-slot="composer-custom-options-popover">
+                            <div style="width: 268px; max-height: 280px; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px;" data-slot="composer-custom-options-popover">
+                                <text style="font-size: 11px; font-weight: 600; color: var(--arc-text-secondary); padding-bottom: 2px;">
+                                    @AppLangResources.Get(AppLangResourceKind.AgentGuiCustomOptionsLabel)
+                                </text>
                                 @foreach (var opt in State.CustomConfigOptions)
                                 {
                                     var capturedOpt = opt;
@@ -415,6 +449,10 @@
                                                 <Switch Checked="@capturedOpt.BoolValue" CheckedChanged="@(val => HandleCustomBoolChanged(capturedOpt, val))" />
                                             }
                                         </div>
+                                        @if (!string.IsNullOrWhiteSpace(capturedOpt.Description))
+                                        {
+                                            <text style="font-size: 10.5px; color: var(--arc-text-muted);">@capturedOpt.Description</text>
+                                        }
                                         @if (capturedOpt.IsSelect)
                                         {
                                             <div style="display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px;">
@@ -466,11 +504,11 @@
 
                 <div class="@SendButtonClass"
                      data-slot="composer-send-btn"
-                     data-loading="@(State.IsTurnActive ? "true" : "false")"
-                     title="@AppLangResources.Get(State.IsTurnActive ? AppLangResourceKind.AgentGuiStop : AppLangResourceKind.AgentGuiSend)"
+                     data-loading="@(State.ShowComposerLoading ? "true" : "false")"
+                     title="@SendButtonTooltip"
                      @onclick="HandleSendOrStop">
                     <div class="aw-send-btn-visual">
-                        @if (State.IsTurnActive)
+                        @if (State.ShowComposerLoading)
                         {
                             <span class="aw-send-loading-ring" data-slot="composer-send-loading-ring">
                                 <ProgressRing Indeterminate="true" Size="13f" />
@@ -491,14 +529,121 @@
 
     <!-- Minimal Frameless Composer Footer Strip (01, 02, 03a PNGs) -->
     <div class="aw-composer-footer" data-slot="composer-footer-metrics">
-        @if (State.HasFooterTelemetry || !string.IsNullOrWhiteSpace(State.ContextUsageText))
+        @if (State.HasDetailedTelemetry)
         {
-            <span class="aw-composer-footer-metric"
-                  data-slot="composer-context-ring"
-                  title="@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryTitle)">
-                <Icon Document="@ArcIcons.Zap" Size="10.5px" />
-                <text>@(State.HasFooterTelemetry ? State.FooterTelemetryText : State.ContextUsageText)</text>
-            </span>
+            <Popover Open="@IsTelemetryOpen" OpenChanged="HandleTelemetryOpenChanged">
+                <PopoverTrigger>
+                    <span class="aw-composer-footer-metric"
+                          data-slot="composer-context-ring"
+                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryTitle)">
+                        <Icon Document="@ArcIcons.Zap" Size="10.5px" />
+                        <text>@(State.HasFooterTelemetry ? State.FooterTelemetryText : State.ContextUsageText)</text>
+                    </span>
+                </PopoverTrigger>
+                <PopoverContent Class="@("aw-composer-popover-content")">
+                    <div class="aw-telemetry-hover-card" data-slot="composer-telemetry-card">
+                        <div class="aw-telemetry-header">
+                            <text class="aw-telemetry-title">@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryTitle)</text>
+                            @if (!string.IsNullOrWhiteSpace(State.TelemetryStatusText))
+                            {
+                                <Badge Variant="BadgeVariant.Secondary">@State.TelemetryStatusText</Badge>
+                            }
+                            else if (State.IsTurnActive)
+                            {
+                                <Badge Variant="BadgeVariant.Accent">@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryStatusStreaming)</Badge>
+                            }
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(State.TelemetryCurrentTpsText) || !string.IsNullOrWhiteSpace(State.TelemetryAverageTpsText) || !string.IsNullOrWhiteSpace(State.TelemetrySpeedText))
+                        {
+                            <div class="aw-telemetry-section">
+                                <text class="aw-telemetry-section-label">@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetrySpeedSection)</text>
+                                @if (!string.IsNullOrWhiteSpace(State.TelemetryCurrentTpsText))
+                                {
+                                    <div class="aw-telemetry-row"><text>@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryCurrentTps)</text><text class="aw-telemetry-val">@State.TelemetryCurrentTpsText</text></div>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(State.TelemetryAverageTpsText))
+                                {
+                                    <div class="aw-telemetry-row"><text>@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryAverageTps)</text><text class="aw-telemetry-val">@State.TelemetryAverageTpsText</text></div>
+                                }
+                                @if (string.IsNullOrWhiteSpace(State.TelemetryCurrentTpsText) && !string.IsNullOrWhiteSpace(State.TelemetrySpeedText))
+                                {
+                                    <div class="aw-telemetry-row"><text>@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryCurrentTps)</text><text class="aw-telemetry-val">@State.TelemetrySpeedText</text></div>
+                                }
+                            </div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(State.TelemetryCacheHitText) || !string.IsNullOrWhiteSpace(State.TelemetrySessionCacheHitText) || !string.IsNullOrWhiteSpace(State.TelemetryCacheReadText) || !string.IsNullOrWhiteSpace(State.TelemetryCacheWriteText) || !string.IsNullOrWhiteSpace(State.CacheUsageText))
+                        {
+                            <div class="aw-telemetry-section">
+                                <text class="aw-telemetry-section-label">@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryCacheHit)</text>
+                                @if (!string.IsNullOrWhiteSpace(State.TelemetryCacheHitText))
+                                {
+                                    <div class="aw-telemetry-row"><text>@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryCacheHit)</text><text class="aw-telemetry-val">@State.TelemetryCacheHitText</text></div>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(State.TelemetrySessionCacheHitText))
+                                {
+                                    <div class="aw-telemetry-row"><text>@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetrySessionCacheHit)</text><text class="aw-telemetry-val">@State.TelemetrySessionCacheHitText</text></div>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(State.TelemetryCacheReadText))
+                                {
+                                    <div class="aw-telemetry-row"><text>@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryCacheRead)</text><text class="aw-telemetry-val">@State.TelemetryCacheReadText</text></div>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(State.TelemetryCacheWriteText))
+                                {
+                                    <div class="aw-telemetry-row"><text>@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryCacheWrite)</text><text class="aw-telemetry-val">@State.TelemetryCacheWriteText</text></div>
+                                }
+                                @if (string.IsNullOrWhiteSpace(State.TelemetryCacheHitText) && !string.IsNullOrWhiteSpace(State.CacheUsageText))
+                                {
+                                    <div class="aw-telemetry-row"><text>@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryCacheRead)</text><text class="aw-telemetry-val">@State.CacheUsageText</text></div>
+                                }
+                            </div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(State.TelemetryInputTokensText) || !string.IsNullOrWhiteSpace(State.TelemetryOutputTokensText) || !string.IsNullOrWhiteSpace(State.TelemetryThoughtTokensText) || !string.IsNullOrWhiteSpace(State.TelemetryLastDurationText))
+                        {
+                            <div class="aw-telemetry-section">
+                                <text class="aw-telemetry-section-label">@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryTokensSection)</text>
+                                @if (!string.IsNullOrWhiteSpace(State.TelemetryInputTokensText))
+                                {
+                                    <div class="aw-telemetry-row"><text>@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryInput)</text><text class="aw-telemetry-val">@State.TelemetryInputTokensText</text></div>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(State.TelemetryOutputTokensText))
+                                {
+                                    <div class="aw-telemetry-row"><text>@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryOutput)</text><text class="aw-telemetry-val">@State.TelemetryOutputTokensText</text></div>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(State.TelemetryThoughtTokensText))
+                                {
+                                    <div class="aw-telemetry-row"><text>@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryThought)</text><text class="aw-telemetry-val">@State.TelemetryThoughtTokensText</text></div>
+                                }
+                                @if (!string.IsNullOrWhiteSpace(State.TelemetryLastDurationText))
+                                {
+                                    <div class="aw-telemetry-row"><text>@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryLastDuration)</text><text class="aw-telemetry-val">@State.TelemetryLastDurationText</text></div>
+                                }
+                            </div>
+                        }
+                        @if (State.HasContextUsagePercent || !string.IsNullOrWhiteSpace(State.ContextUsageText))
+                        {
+                            <div class="aw-telemetry-section">
+                                <div class="aw-telemetry-row">
+                                    <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetryContextWindow)</text>
+                                    <text class="aw-telemetry-val">@State.ContextUsageText</text>
+                                </div>
+                                @if (State.HasContextUsagePercent)
+                                {
+                                    <div class="aw-telemetry-bar-track">
+                                        <div class="aw-telemetry-bar-fill" style="@($"width: {Math.Clamp(State.ContextUsagePercent, 0, 100):0.#}%;")"></div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(State.TelemetrySessionCostText))
+                        {
+                            <div class="aw-telemetry-row" style="padding-top: 2px;">
+                                <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiTelemetrySessionCost)</text>
+                                <text class="aw-telemetry-val">@State.TelemetrySessionCostText</text>
+                            </div>
+                        }
+                    </div>
+                </PopoverContent>
+            </Popover>
         }
         else
         {
@@ -507,12 +652,54 @@
 
         <div class="aw-composer-footer-right">
             <text class="aw-composer-footer-shortcut">@State.FooterShortcutHint</text>
-            <span class="aw-composer-footer-gear"
-                  data-slot="composer-settings-btn"
-                  title="@AppLangResources.Get(AppLangResourceKind.AgentGuiComposerSettingsTooltip)"
-                  @onclick="@(_ => OnOpenSettings?.Invoke())">
-                <Icon Document="@ArcIcons.Settings" Size="12px" />
-            </span>
+            <Popover Open="@IsComposerSettingsOpen" OpenChanged="HandleComposerSettingsOpenChanged">
+                <PopoverTrigger>
+                    <span class="aw-composer-footer-gear"
+                          data-slot="composer-settings-btn"
+                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiComposerSettingsTooltip)">
+                        <Icon Document="@ArcIcons.Settings" Size="12px" />
+                    </span>
+                </PopoverTrigger>
+                <PopoverContent Class="@("aw-composer-popover-content")">
+                    <div class="aw-composer-settings-popover" data-slot="composer-settings-popover">
+                        <div class="aw-telemetry-row">
+                            <text style="font-size: 11.5px; color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptSuggestionsGlobalLabel)</text>
+                            <Switch Checked="@State.EnablePromptSuggestions" CheckedChanged="HandleGlobalPromptSuggestionsChanged" />
+                        </div>
+                        <div style="display: flex; flex-direction: column; gap: 4px;">
+                            <text style="font-size: 11px; color: var(--arc-text-secondary);">@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptSuggestionsAgentLabel)</text>
+                            <div class="aw-history-segmented" data-slot="composer-prompt-suggestion-agent-mode">
+                                <span class="@(State.PromptSuggestionsAgentMode == "follow" ? "aw-history-seg-btn active" : "aw-history-seg-btn")"
+                                      @onclick="@(_ => HandleAgentPromptSuggestionsMode("follow"))">
+                                    <text>@(IsZh ? "跟随全局" : "Default")</text>
+                                </span>
+                                <span class="@(State.PromptSuggestionsAgentMode == "on" ? "aw-history-seg-btn active" : "aw-history-seg-btn")"
+                                      @onclick="@(_ => HandleAgentPromptSuggestionsMode("on"))">
+                                    <text>@(IsZh ? "开启" : "On")</text>
+                                </span>
+                                <span class="@(State.PromptSuggestionsAgentMode == "off" ? "aw-history-seg-btn active" : "aw-history-seg-btn")"
+                                      @onclick="@(_ => HandleAgentPromptSuggestionsMode("off"))">
+                                    <text>@(IsZh ? "关闭" : "Off")</text>
+                                </span>
+                            </div>
+                        </div>
+                        @if (!string.IsNullOrWhiteSpace(State.PromptSuggestionsStatusHint))
+                        {
+                            <text style="font-size: 10.5px; color: var(--arc-text-muted);">@State.PromptSuggestionsStatusHint</text>
+                        }
+                        @if (OnOpenSettings is not null)
+                        {
+                            <div style="height: 1px; background-color: var(--arc-border-subtle); margin: 2px 0;"></div>
+                            <div class="aw-mention-row"
+                                 data-slot="composer-open-full-settings"
+                                 @onclick="@(_ => { IsComposerSettingsOpen = false; OnOpenSettings?.Invoke(); })">
+                                <Icon Document="@ArcIcons.Settings" Size="12px" />
+                                <text style="font-size: var(--arc-type-xs); margin-left: 4px;">@AppLangResources.Get(AppLangResourceKind.AgentGuiComposerSettingsTooltip)</text>
+                            </div>
+                        }
+                    </div>
+                </PopoverContent>
+            </Popover>
         </div>
     </div>
 </div>
@@ -538,6 +725,8 @@
 
     public Action? OnPickAttachment { get; set; }
 
+    public Action<AwAttachmentChip>? OnPreviewImage { get; set; }
+
     public Action? OnOpenFanOutDispatch { get; set; }
 
     public Action<string>? OnEditCustomAgent { get; set; }
@@ -558,6 +747,12 @@
 
     public Action<string, string?>? OnSwitchAgent { get; set; }
 
+    public Action<int>? OnComposerRowsChanged { get; set; }
+
+    public Action<bool>? OnPromptSuggestionsGlobalChanged { get; set; }
+
+    public Action<string>? OnPromptSuggestionsAgentModeChanged { get; set; }
+
     [State]
     private bool _isModePickerOpen;
 
@@ -568,7 +763,17 @@
     private bool _isCustomOptionsOpen;
 
     [State]
+    private bool _isTelemetryOpen;
+
+    [State]
+    private bool _isComposerSettingsOpen;
+
+    [State]
     private bool _isDragOver;
+
+    private readonly HashSet<string> _expandedQuoteIds = new(StringComparer.Ordinal);
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _composerInputRef = new();
+    private bool _plainPasteRequested;
 
     private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -604,7 +809,31 @@
 
     private static string ResizeGripTooltip => IsZh ? "拖拽调整输入框高度" : "Drag to resize composer";
 
-    private static string PromptSuggestionTooltip => IsZh ? "按 Tab 采纳建议，按 Esc 关闭" : "Press Tab to accept, Esc to dismiss";
+    private string SendButtonTooltip
+    {
+        get
+        {
+            if (State.IsStoppingFromComposerButton)
+            {
+                return AppLangResources.Get(AppLangResourceKind.AgentGuiStopping);
+            }
+
+            if (State.CanStopFromComposerButton)
+            {
+                return AppLangResources.Get(AppLangResourceKind.AgentGuiStop);
+            }
+
+            if (State.IsTurnActive && State.CanSend)
+            {
+                var keyLabel = string.Equals(ComposerSendShortcuts.Normalize(State.SendShortcut), ComposerSendShortcuts.ModEnter, StringComparison.Ordinal)
+                    ? (OperatingSystem.IsMacOS() ? "⌘Enter" : "Ctrl+Enter")
+                    : "Enter";
+                return AppLangResources.Format(AppLangResourceKind.AgentGuiQueuePromptTipWithKey, (object?)keyLabel);
+            }
+
+            return AppLangResources.Get(AppLangResourceKind.AgentGuiSend);
+        }
+    }
 
     private string ComposerCardClass => IsDragOver ? "aw-composer-card drag-over" : "aw-composer-card";
 
@@ -612,7 +841,12 @@
     {
         get
         {
-            if (State.IsTurnActive)
+            if (State.IsStoppingFromComposerButton)
+            {
+                return "aw-composer-send-btn active loading stopping";
+            }
+
+            if (State.CanStopFromComposerButton)
             {
                 return "aw-composer-send-btn active loading can-stop";
             }
@@ -666,16 +900,27 @@
     {
         ArgumentNullException.ThrowIfNull(row);
         var text = State.InputText ?? string.Empty;
+        var inputEl = _composerInputRef.Current as global::AwAUI.UI.InputElement;
+        var caret = inputEl is not null ? Math.Clamp(inputEl.SelectionEnd, 0, text.Length) : text.Length;
         var triggerChar = State.MentionPicker.Mode == AwMentionPickerMode.SlashCommand ? '/' : '@';
-        var lastTrigger = text.LastIndexOf(triggerChar);
-        if (lastTrigger >= 0 && (lastTrigger == 0 || char.IsWhiteSpace(text[lastTrigger - 1])))
+        var lastTrigger = FindActiveTriggerIndex(text, caret, triggerChar);
+        var inserted = row.InsertText + " ";
+        if (lastTrigger >= 0)
         {
-            State.InputText = text[..lastTrigger] + row.InsertText + " ";
+            if (inputEl is not null && inputEl.IsAttached)
+            {
+                inputEl.ReplaceRange(lastTrigger, caret, inserted, preserveHistory: true);
+                State.InputText = inputEl.Value;
+            }
+            else
+            {
+                State.InputText = text[..lastTrigger] + inserted + text[caret..];
+            }
         }
         else
         {
             var sep = text.Length == 0 || char.IsWhiteSpace(text[^1]) ? string.Empty : " ";
-            State.InputText = text + sep + row.InsertText + " ";
+            State.InputText = text + sep + inserted;
         }
 
         if (row.Category == AwMentionCategory.Sessions)
@@ -712,6 +957,7 @@
         ReadClipboardImageAsync = next.ReadClipboardImageAsync;
         ReadClipboardFilesAsync = next.ReadClipboardFilesAsync;
         OnPickAttachment = next.OnPickAttachment;
+        OnPreviewImage = next.OnPreviewImage;
         OnOpenFanOutDispatch = next.OnOpenFanOutDispatch;
         OnEditCustomAgent = next.OnEditCustomAgent;
         OnCreateCustomAgent = next.OnCreateCustomAgent;
@@ -722,6 +968,9 @@
         OnEngineTabSelected = next.OnEngineTabSelected;
         OnBackendSelected = next.OnBackendSelected;
         OnSwitchAgent = next.OnSwitchAgent;
+        OnComposerRowsChanged = next.OnComposerRowsChanged;
+        OnPromptSuggestionsGlobalChanged = next.OnPromptSuggestionsGlobalChanged;
+        OnPromptSuggestionsAgentModeChanged = next.OnPromptSuggestionsAgentModeChanged;
         if (IsMounted)
         {
             SyncStateSubscription();
@@ -738,6 +987,7 @@
         UnsubscribeState();
         _subscribedState = State;
         _subscribedState.PropertyChanged += HandleStateChanged;
+        _subscribedState.MentionPicker.PropertyChanged += HandleMentionPickerChanged;
         _subscribedState.Attachments.CollectionChanged += HandleCollectionChanged;
         _subscribedState.Quotes.CollectionChanged += HandleCollectionChanged;
         _subscribedState.ModeChoices.CollectionChanged += HandleCollectionChanged;
@@ -754,6 +1004,7 @@
         }
 
         _subscribedState.PropertyChanged -= HandleStateChanged;
+        _subscribedState.MentionPicker.PropertyChanged -= HandleMentionPickerChanged;
         _subscribedState.Attachments.CollectionChanged -= HandleCollectionChanged;
         _subscribedState.Quotes.CollectionChanged -= HandleCollectionChanged;
         _subscribedState.ModeChoices.CollectionChanged -= HandleCollectionChanged;
@@ -768,9 +1019,139 @@
         Invalidate();
     }
 
+    private void HandleMentionPickerChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName is nameof(AwMentionPickerState.IsOpen))
+        {
+            State.NotifyMentionPickerStateChanged();
+            Invalidate();
+        }
+    }
+
     private void HandleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         Invalidate();
+    }
+
+    private void HandleNativeInputChanged(global::AwAUI.UI.InputEvent e)
+    {
+        HandleInputChanged(e.Value);
+    }
+
+    private void HandleComposerSelectionChanged(global::AwAUI.UI.TextSelectionEvent e)
+    {
+        if (!State.IsInputEnabled || string.IsNullOrEmpty(State.InputText))
+        {
+            return;
+        }
+
+        UpdateMentionPickerAtCaret(State.InputText, e.SelectionEnd);
+        Invalidate();
+    }
+
+    private void HandleComposerPaste(global::AwAUI.UI.ClipboardEvent e)
+    {
+        if (_plainPasteRequested)
+        {
+            _plainPasteRequested = false;
+            return;
+        }
+
+        if (!State.SupportsImageAttachments || (ReadClipboardImageAsync is null && ReadClipboardFilesAsync is null))
+        {
+            return;
+        }
+
+        if (ReadClipboardImageAsync is { } readImage)
+        {
+            var imgTask = readImage();
+            if (imgTask.IsCompletedSuccessfully && imgTask.Result is { } bmp)
+            {
+                e.PreventDefault();
+                AttachPastedBitmap(bmp);
+                return;
+            }
+        }
+    }
+
+    private IReadOnlyList<global::AwAUI.UI.InputHighlightSpan>? BuildMentionHighlightSpans()
+    {
+        var text = State.InputText;
+        if (string.IsNullOrEmpty(text) || !text.Contains('@', StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var segments = AwMentionHighlighter.Parse(text);
+        List<global::AwAUI.UI.InputHighlightSpan>? spans = null;
+        var offset = 0;
+        var highlightBg = new global::AwAUI.Color(0.31f, 0.55f, 0.97f, 0.18f);
+        for (var i = 0; i < segments.Count; i++)
+        {
+            var seg = segments[i];
+            if (seg.IsMention && seg.Text.Length > 0)
+            {
+                spans ??= [];
+                spans.Add(new global::AwAUI.UI.InputHighlightSpan(offset, offset + seg.Text.Length, Background: highlightBg));
+            }
+
+            offset += seg.Text.Length;
+        }
+
+        return spans;
+    }
+
+    private static int FindActiveTriggerIndex(string text, int caret, char trigger)
+    {
+        var limit = Math.Clamp(caret, 0, text.Length);
+        for (var i = limit - 1; i >= 0; i--)
+        {
+            var ch = text[i];
+            if (ch == trigger)
+            {
+                if (trigger == '/' && i != 0)
+                {
+                    return -1;
+                }
+
+                if (i == 0 || char.IsWhiteSpace(text[i - 1]))
+                {
+                    return i;
+                }
+
+                return -1;
+            }
+
+            if (char.IsWhiteSpace(ch))
+            {
+                return -1;
+            }
+        }
+
+        return -1;
+    }
+
+    private void UpdateMentionPickerAtCaret(string text, int caret)
+    {
+        var limit = Math.Clamp(caret, 0, text.Length);
+        var slashIdx = FindActiveTriggerIndex(text, limit, '/');
+        if (slashIdx == 0)
+        {
+            State.MentionPicker.OpenSlashCommands(text[1..limit]);
+            return;
+        }
+
+        var atIdx = FindActiveTriggerIndex(text, limit, '@');
+        if (atIdx >= 0)
+        {
+            State.MentionPicker.OpenMention(text[(atIdx + 1)..limit]);
+            return;
+        }
+
+        if (State.MentionPicker.IsOpen)
+        {
+            State.MentionPicker.Close();
+        }
     }
 
     private void HandleInputChanged(string value)
@@ -789,44 +1170,56 @@
             _localHistoryDraft = string.Empty;
         }
 
-        if (next.StartsWith('/') && !next.Contains(' ', StringComparison.Ordinal))
-        {
-            State.MentionPicker.OpenSlashCommands(next[1..]);
-        }
-        else
-        {
-            var lastAt = next.LastIndexOf('@');
-            if (lastAt >= 0 && (lastAt == 0 || char.IsWhiteSpace(next[lastAt - 1])))
-            {
-                var token = next[(lastAt + 1)..];
-                if (!token.Contains(' ', StringComparison.Ordinal) && !token.Contains('\n', StringComparison.Ordinal))
-                {
-                    State.MentionPicker.OpenMention(token);
-                }
-                else if (State.MentionPicker.IsOpen)
-                {
-                    State.MentionPicker.Close();
-                }
-            }
-            else if (State.MentionPicker.IsOpen)
-            {
-                State.MentionPicker.Close();
-            }
-        }
-
+        var caret = _composerInputRef.Current is global::AwAUI.UI.InputElement inputEl
+            ? Math.Clamp(inputEl.SelectionEnd, 0, next.Length)
+            : next.Length;
+        UpdateMentionPickerAtCaret(next, caret);
         Invalidate();
     }
 
     private void HandleComposerKeyDown(global::AwAUI.UI.KeyEvent e)
     {
+        // Never intercept Enter/Tab/Escape while an IME composition (e.g. CJK preedit) is active.
+        if (e.IsComposing)
+        {
+            return;
+        }
+
         var isUp = e.PhysicalKey == PhysicalKey.ArrowUp || string.Equals(e.Key, "ArrowUp", StringComparison.Ordinal);
         var isDown = e.PhysicalKey == PhysicalKey.ArrowDown || string.Equals(e.Key, "ArrowDown", StringComparison.Ordinal);
+        var isLeft = e.PhysicalKey == PhysicalKey.ArrowLeft || string.Equals(e.Key, "ArrowLeft", StringComparison.Ordinal);
+        var isRight = e.PhysicalKey == PhysicalKey.ArrowRight || string.Equals(e.Key, "ArrowRight", StringComparison.Ordinal);
+        var isBackspace = e.PhysicalKey == PhysicalKey.Backspace || string.Equals(e.Key, "Backspace", StringComparison.Ordinal);
         var isEnter = e.PhysicalKey is PhysicalKey.Enter or PhysicalKey.NumpadEnter || string.Equals(e.Key, "Enter", StringComparison.Ordinal);
         var isTab = e.PhysicalKey == PhysicalKey.Tab || string.Equals(e.Key, "Tab", StringComparison.Ordinal);
         var isEscape = e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal);
 
         if (State.MentionPicker.IsOpen)
         {
+            if (isRight && !State.MentionPicker.IsInCategory && State.MentionPicker.Mode == AwMentionPickerMode.Mention)
+            {
+                var selected = State.MentionPicker.GetSelectedRow();
+                if (selected is { IsCategoryEntry: true })
+                {
+                    State.MentionPicker.EnterCategory(selected.Category);
+                    e.PreventDefault();
+                    e.StopPropagation();
+                    Invalidate();
+                    return;
+                }
+            }
+
+            if ((isLeft || (isBackspace && string.IsNullOrEmpty(State.MentionPicker.Query)))
+                && State.MentionPicker.IsInCategory
+                && State.MentionPicker.Mode == AwMentionPickerMode.Mention)
+            {
+                State.MentionPicker.GoBack();
+                e.PreventDefault();
+                e.StopPropagation();
+                Invalidate();
+                return;
+            }
+
             if (isUp)
             {
                 if (State.MentionPicker.MoveSelection(-1))
@@ -904,6 +1297,27 @@
         if (isPrimaryMod
             && !isAlt
             && !isShift
+            && (e.PhysicalKey == PhysicalKey.KeyM || string.Equals(e.Key, "m", StringComparison.OrdinalIgnoreCase)))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            IsEnginePickerOpen = !IsEnginePickerOpen;
+            Invalidate();
+            return;
+        }
+
+        if (isPrimaryMod
+            && !isAlt
+            && isShift
+            && (e.PhysicalKey == PhysicalKey.KeyV || string.Equals(e.Key, "v", StringComparison.OrdinalIgnoreCase)))
+        {
+            _plainPasteRequested = true;
+            return;
+        }
+
+        if (isPrimaryMod
+            && !isAlt
+            && !isShift
             && (e.PhysicalKey == PhysicalKey.KeyV || string.Equals(e.Key, "v", StringComparison.OrdinalIgnoreCase)))
         {
             TryHandleClipboardPaste(e);
@@ -912,6 +1326,33 @@
 
         if (isEscape)
         {
+            if (IsEnginePickerOpen)
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+                IsEnginePickerOpen = false;
+                Invalidate();
+                return;
+            }
+
+            if (IsComposerSettingsOpen)
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+                IsComposerSettingsOpen = false;
+                Invalidate();
+                return;
+            }
+
+            if (IsTelemetryOpen)
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+                IsTelemetryOpen = false;
+                Invalidate();
+                return;
+            }
+
             if (State.IsEditingTurn)
             {
                 e.PreventDefault();
@@ -943,24 +1384,41 @@
         if (isEnter)
         {
             var mode = ComposerSendShortcuts.Normalize(State.SendShortcut);
+            var isModEnter = OperatingSystem.IsMacOS()
+                ? (e.Modifiers & (KeyModifiers.Meta | KeyModifiers.Control)) != 0
+                : (e.Modifiers & KeyModifiers.Control) != 0;
             var shouldSubmit = string.Equals(mode, ComposerSendShortcuts.ModEnter, StringComparison.Ordinal)
-                ? isPrimaryMod && !isShift && !isAlt
+                ? isModEnter && !isShift && !isAlt
                 : !hasAnyModifier;
 
             if (shouldSubmit)
             {
-                e.PreventDefault();
-                e.StopPropagation();
                 if (State.IsTurnActive)
                 {
                     if (State.CanSend)
                     {
+                        e.PreventDefault();
+                        e.StopPropagation();
                         EnqueueCurrentDraft();
+                    }
+                    else if (string.Equals(mode, ComposerSendShortcuts.ModEnter, StringComparison.Ordinal))
+                    {
+                        // Prevent Ctrl/Cmd+Enter from inserting a stray newline when empty.
+                        e.PreventDefault();
+                        e.StopPropagation();
                     }
                 }
                 else if (State.CanSend)
                 {
+                    e.PreventDefault();
+                    e.StopPropagation();
                     Submit();
+                }
+                else if (string.Equals(mode, ComposerSendShortcuts.ModEnter, StringComparison.Ordinal))
+                {
+                    // Prevent Ctrl/Cmd+Enter from inserting a stray newline when empty.
+                    e.PreventDefault();
+                    e.StopPropagation();
                 }
             }
 
@@ -969,7 +1427,8 @@
 
         if (!hasAnyModifier && (isUp || isDown))
         {
-            var canNavigate = string.IsNullOrEmpty(State.InputText) || _isNavigatingHistory;
+            var currentText = State.InputText ?? string.Empty;
+            var canNavigate = !currentText.Contains('\n', StringComparison.Ordinal) || _isNavigatingHistory;
             if (!canNavigate)
             {
                 return;
@@ -1305,7 +1764,8 @@
             FastMode: State.FastMode,
             ThinkingEnabled: State.ThinkingEnabled,
             Mentions: activeMentions.Count > 0 ? activeMentions : null,
-            Quotes: quotes);
+            Quotes: quotes,
+            RawText: rawText);
     }
 
     private void ClearDraftAfterSubmit()
@@ -1677,7 +2137,17 @@
     {
         if (State.IsTurnActive)
         {
-            OnStop?.Invoke();
+            if (State.CanSend && OnEnqueue is not null)
+            {
+                EnqueueCurrentDraft();
+                return;
+            }
+
+            if (State.CanStopFromComposerButton)
+            {
+                OnStop?.Invoke();
+            }
+
             return;
         }
 
@@ -1691,13 +2161,6 @@
         {
             Invalidate();
         }
-    }
-
-    private void HandleDismissPromptSuggestion(global::AwAUI.UI.PointerEvent e)
-    {
-        e.StopPropagation();
-        State.DismissPromptSuggestion();
-        Invalidate();
     }
 
     private void HandleResizeGripPointerDown(global::AwAUI.UI.PointerEvent e)
@@ -1760,6 +2223,54 @@
         e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
         _isResizingComposer = false;
         _resizePointerId = -1;
+        OnComposerRowsChanged?.Invoke(State.ComposerRows);
+        Invalidate();
+    }
+
+    private void HandleResizeGripDoubleClick(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        if (State.ComposerRows != AwComposerState.DefaultComposerRows)
+        {
+            State.ComposerRows = AwComposerState.DefaultComposerRows;
+            OnComposerRowsChanged?.Invoke(State.ComposerRows);
+            Invalidate();
+        }
+    }
+
+    private void ToggleQuoteExpanded(string id)
+    {
+        if (!_expandedQuoteIds.Add(id))
+        {
+            _expandedQuoteIds.Remove(id);
+        }
+
+        Invalidate();
+    }
+
+    private void HandleTelemetryOpenChanged(bool open)
+    {
+        IsTelemetryOpen = open;
+        Invalidate();
+    }
+
+    private void HandleComposerSettingsOpenChanged(bool open)
+    {
+        IsComposerSettingsOpen = open;
+        Invalidate();
+    }
+
+    private void HandleGlobalPromptSuggestionsChanged(bool enabled)
+    {
+        State.EnablePromptSuggestions = enabled;
+        OnPromptSuggestionsGlobalChanged?.Invoke(enabled);
+        Invalidate();
+    }
+
+    private void HandleAgentPromptSuggestionsMode(string mode)
+    {
+        State.PromptSuggestionsAgentMode = mode;
+        OnPromptSuggestionsAgentModeChanged?.Invoke(mode);
         Invalidate();
     }
 }

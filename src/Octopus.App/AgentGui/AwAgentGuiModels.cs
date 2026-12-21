@@ -277,12 +277,34 @@ public sealed record AwBubbledApprovalItem(
     public bool HasDetail => !string.IsNullOrWhiteSpace(Detail);
 }
 
+public sealed record AwBackgroundShellLogLine(
+    string Text,
+    string? Timestamp = null,
+    string Severity = "normal")
+{
+    public bool IsError => string.Equals(Severity, "error", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsSuccess => string.Equals(Severity, "success", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsInfo => string.Equals(Severity, "info", StringComparison.OrdinalIgnoreCase);
+}
+
 public sealed record AwBackgroundShellItem(
     string Id,
     string Command,
     string StatusText,
     bool IsRunning,
-    bool IsFailed = false);
+    bool IsFailed = false,
+    IReadOnlyList<AwBackgroundShellLogLine>? Logs = null,
+    int? Port = null,
+    int UnreadCount = 0)
+{
+    public bool HasLogs => Logs is { Count: > 0 };
+
+    public bool HasPort => Port is > 0;
+
+    public bool HasUnread => UnreadCount > 0;
+}
 
 public sealed record AwCollabActivityItem(
     string Id,
@@ -290,7 +312,11 @@ public sealed record AwCollabActivityItem(
     string AgentId,
     string StatusText,
     bool IsRunning,
-    bool IsWaiting = false);
+    bool IsWaiting = false,
+    string? MetaText = null)
+{
+    public bool HasMeta => !string.IsNullOrWhiteSpace(MetaText);
+}
 
 public sealed record AwWorkflowTaskItem(
     string Id,
@@ -487,7 +513,8 @@ public sealed partial class AwActivityTrayState : ObservableObject
 
             if (HasSubagents)
             {
-                parts.Add(AppLangResources.Format(AppLangResourceKind.AgentGuiActivityTraySubagentsSummary, Subagents.Count));
+                var runningSubagents = Subagents.Count(static s => s.IsRunning);
+                parts.Add(AppLangResources.Format(AppLangResourceKind.AgentGuiActivityTraySubagentsSummary, runningSubagents, Subagents.Count));
             }
 
             if (HasBackgroundShells)
@@ -666,6 +693,9 @@ public sealed partial class AwToolCallStep : ObservableObject
     public bool IsRunning => string.Equals(Status, "running", StringComparison.OrdinalIgnoreCase);
 
     public bool IsFailed => string.Equals(Status, "failed", StringComparison.OrdinalIgnoreCase);
+
+    public bool IsWaiting => string.Equals(Status, "waiting", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Status, "awaiting_approval", StringComparison.OrdinalIgnoreCase);
 
     public bool IsDone => string.Equals(Status, "done", StringComparison.OrdinalIgnoreCase)
         || string.Equals(Status, "completed", StringComparison.OrdinalIgnoreCase);
@@ -848,6 +878,11 @@ public sealed partial class AwApprovalQuestionState : ObservableObject
     }
 }
 
+public sealed record AwApprovalActionOption(
+    string Id,
+    string Label,
+    string Variant = "secondary");
+
 public sealed partial class AwApprovalCardState : ObservableObject
 {
     public required string Id { get; init; }
@@ -893,17 +928,40 @@ public sealed partial class AwApprovalCardState : ObservableObject
     [ObservableProperty]
     private string _resolutionText = string.Empty;
 
+    [ObservableProperty]
+    private string _planMarkdown = string.Empty;
+
+    [ObservableProperty]
+    private string _warningMessage = string.Empty;
+
+    [ObservableProperty]
+    private string _forwardedChannelNotice = string.Empty;
+
+    public ObservableCollection<AwApprovalActionOption> ActionOptions { get; } = [];
+
     public ObservableCollection<string> PlanSteps { get; } = [];
 
     public ObservableCollection<string> QuestionOptions { get; } = [];
 
     public ObservableCollection<AwApprovalQuestionState> Questions { get; } = [];
 
+    public bool HasPlanMarkdown => !string.IsNullOrWhiteSpace(PlanMarkdown);
+
+    public bool HasWarningMessage => !string.IsNullOrWhiteSpace(WarningMessage);
+
+    public bool HasForwardedChannelNotice => !string.IsNullOrWhiteSpace(ForwardedChannelNotice);
+
+    public bool HasActionOptions => ActionOptions.Count > 0;
+
     public Action<AwApprovalCardState>? OnApprove { get; set; }
 
     public Action<AwApprovalCardState>? OnApproveAlways { get; set; }
 
     public Action<AwApprovalCardState>? OnReject { get; set; }
+
+    public Action<AwApprovalCardState>? OnDecline { get; set; }
+
+    public Action<AwApprovalCardState, string>? OnSelectActionOption { get; set; }
 
     public Action<AwApprovalCardState, string>? OnSubmitAnswer { get; set; }
 
@@ -1042,6 +1100,15 @@ public static class AwTimelinePathContextHelper
     }
 }
 
+public readonly record struct AwWorkTickerLine(
+    string Key,
+    bool IsRunning,
+    bool IsFailed,
+    string Verb,
+    string Target,
+    string StatText,
+    double Opacity);
+
 public sealed partial class AwTimelineMessageItem : ObservableObject
 {
     public required string Id { get; init; }
@@ -1097,18 +1164,65 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
     private string? _sessionNotice;
 
     [ObservableProperty]
+    private string _sessionNoticeSeverity = "info";
+
+    [ObservableProperty]
     private string? _beforeTurnCursorId;
 
     [ObservableProperty]
     private bool _isBeingEdited;
 
+    [ObservableProperty]
+    private string _workGroupDurationText = string.Empty;
+
+    [ObservableProperty]
+    private bool _showAgentBadge;
+
+    [ObservableProperty]
+    private string _liveNoticeText = string.Empty;
+
+    [ObservableProperty]
+    private string _channelLabel = string.Empty;
+
+    [ObservableProperty]
+    private bool _isGuest;
+
+    [ObservableProperty]
+    private bool _isCollabTaskMessage;
+
+    [ObservableProperty]
+    private bool _isCollabSignal;
+
+    public DateTimeOffset? WorkGroupStartedAtUtc { get; set; }
+
+    public ObservableCollection<AwQuoteChip> SentQuotes { get; } = [];
+
     public ObservableCollection<AwAttachmentChip> Attachments { get; } = [];
 
     public ObservableCollection<AwToolCallStep> ToolCalls { get; } = [];
 
+    public bool HasSentQuotes => SentQuotes.Count > 0;
+
+    public bool HasLiveNotice => !string.IsNullOrWhiteSpace(LiveNoticeText);
+
+    public bool HasChannelLabel => !string.IsNullOrWhiteSpace(ChannelLabel);
+
     public bool HasCompactionNotice => !string.IsNullOrWhiteSpace(CompactionNotice);
 
     public bool HasSessionNotice => !string.IsNullOrWhiteSpace(SessionNotice);
+
+    public bool HasWorkGroupDuration => !string.IsNullOrWhiteSpace(WorkGroupDurationText);
+
+    public bool HasWaitingWorkSteps => ToolCalls.Any(static t => t.IsWaiting);
+
+    public string WorkGroupWaitingText => HasWaitingWorkSteps
+        ? AppLangResources.Get(AppLangResourceKind.AgentGuiWorkWaiting)
+        : string.Empty;
+
+    partial void OnWorkGroupDurationTextChanged(string value)
+    {
+        OnPropertyChanged(nameof(HasWorkGroupDuration));
+    }
 
     partial void OnCompactionNoticeChanged(string? value)
     {
@@ -1137,18 +1251,91 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
         || IsThinkingExpanded
         || ToolCalls.Any(static t => t.IsExpanded);
 
+    public const int MaxLiveTickerRows = 5;
+
+    // Continuous resting opacities indexed by distance above the bottom-most visible row (0 = newest/bottom),
+    // matching Avalonia WorkTickerViewport (1: [1.00], 2: [0.76,1.00], ..., 5: [0.28,0.40,0.56,0.76,1.00]).
+    private static readonly double[] LiveTickerDistanceOpacities = [1.00, 0.76, 0.56, 0.40, 0.28];
+
+    public bool ShowLiveTicker => IsStreaming && HasWorkCluster && !IsEffectiveWorkGroupExpanded;
+
     public string WorkGroupHeaderTitle
     {
         get
         {
             var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
-            if (IsStreaming && ToolCalls.Any(static t => t.IsRunning))
+            if (IsStreaming)
             {
                 return isZh ? "工作区" : "Workspace";
             }
 
             return isZh ? $"已完成 {TotalWorkSteps} 步" : $"Completed {TotalWorkSteps} steps";
         }
+    }
+
+    public IReadOnlyList<AwWorkTickerLine> GetLiveTickerLines(Func<string, string> singleLinePreview)
+    {
+        if (!ShowLiveTicker)
+        {
+            return [];
+        }
+
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var entries = new List<(string Key, bool IsRunning, bool IsFailed, string Verb, string Target, string StatText)>(ToolCalls.Count + 1);
+
+        if (HasThinking)
+        {
+            var thinkingRunning = IsStreaming && ToolCalls.Count == 0;
+            entries.Add((
+                "thinking",
+                thinkingRunning,
+                false,
+                thinkingRunning
+                    ? (isZh ? "正在思考" : "Thinking")
+                    : (isZh ? "已思考" : "Thought"),
+                singleLinePreview(ThinkingText),
+                ThinkingText.Length > 0 ? ThinkingText.Length.ToString(CultureInfo.InvariantCulture) : string.Empty));
+        }
+
+        foreach (var tool in ToolCalls)
+        {
+            var verb = tool.IsFailed
+                ? (isZh ? "失败" : "Failed")
+                : tool.IsRunning
+                    ? (isZh ? "正在执行" : "Running")
+                    : (!string.IsNullOrWhiteSpace(tool.Title) ? tool.Title : (isZh ? "已执行" : "Ran"));
+            var target = !string.IsNullOrWhiteSpace(tool.Target)
+                ? tool.Target
+                : (!string.IsNullOrWhiteSpace(tool.CommandPreview) ? singleLinePreview(tool.CommandPreview) : string.Empty);
+            entries.Add((tool.Id, tool.IsRunning, tool.IsFailed, verb, target, tool.DurationText));
+        }
+
+        if (entries.Count == 0)
+        {
+            return [];
+        }
+
+        var start = Math.Max(0, entries.Count - MaxLiveTickerRows);
+        var visibleCount = entries.Count - start;
+        var result = new AwWorkTickerLine[visibleCount];
+        for (var i = 0; i < visibleCount; i++)
+        {
+            var entry = entries[start + i];
+            var distanceFromBottom = visibleCount - 1 - i;
+            var opacity = distanceFromBottom < LiveTickerDistanceOpacities.Length
+                ? LiveTickerDistanceOpacities[distanceFromBottom]
+                : LiveTickerDistanceOpacities[^1];
+            result[i] = new AwWorkTickerLine(
+                entry.Key,
+                entry.IsRunning,
+                entry.IsFailed,
+                entry.Verb,
+                entry.Target,
+                entry.StatText,
+                opacity);
+        }
+
+        return result;
     }
 
     public string WorkGroupHeaderCounts
@@ -1646,6 +1833,30 @@ public sealed partial class AwEnginePickerState : ObservableObject
     private bool _isLoadingModels;
 
     [ObservableProperty]
+    private bool _isRefreshing;
+
+    [ObservableProperty]
+    private bool _showPreviewHeader;
+
+    [ObservableProperty]
+    private string _previewAgentName = string.Empty;
+
+    [ObservableProperty]
+    private bool _showActiveRunGuard;
+
+    [ObservableProperty]
+    private bool _showCarryContext;
+
+    [ObservableProperty]
+    private bool _carryContextOnSwitch = true;
+
+    [ObservableProperty]
+    private bool _showProviderLock;
+
+    [ObservableProperty]
+    private string _providerLockText = string.Empty;
+
+    [ObservableProperty]
     private string _previewEffortModelLabel = string.Empty;
 
     [ObservableProperty]
@@ -1983,6 +2194,12 @@ public sealed partial class AwComposerState : ObservableObject
     private bool _isTurnActive;
 
     [ObservableProperty]
+    private bool _isCancelling;
+
+    [ObservableProperty]
+    private bool _hasQueuedPrompts;
+
+    [ObservableProperty]
     private bool _supportsSlashCommands = true;
 
     [ObservableProperty]
@@ -2093,6 +2310,59 @@ public sealed partial class AwComposerState : ObservableObject
     [ObservableProperty]
     private bool _enablePromptSuggestions = true;
 
+    [ObservableProperty]
+    private string _promptSuggestionsAgentMode = "follow";
+
+    [ObservableProperty]
+    private string? _promptSuggestionsStatusHint;
+
+    [ObservableProperty]
+    private string _telemetryStatusText = string.Empty;
+
+    [ObservableProperty]
+    private string _telemetryCurrentTpsText = string.Empty;
+
+    [ObservableProperty]
+    private string _telemetryAverageTpsText = string.Empty;
+
+    [ObservableProperty]
+    private string _telemetryCacheHitText = string.Empty;
+
+    [ObservableProperty]
+    private string _telemetrySessionCacheHitText = string.Empty;
+
+    [ObservableProperty]
+    private string _telemetryInputTokensText = string.Empty;
+
+    [ObservableProperty]
+    private string _telemetryCacheReadText = string.Empty;
+
+    [ObservableProperty]
+    private string _telemetryCacheWriteText = string.Empty;
+
+    [ObservableProperty]
+    private string _telemetryOutputTokensText = string.Empty;
+
+    [ObservableProperty]
+    private string _telemetryThoughtTokensText = string.Empty;
+
+    [ObservableProperty]
+    private string _telemetryLastDurationText = string.Empty;
+
+    [ObservableProperty]
+    private string _telemetrySessionCostText = string.Empty;
+
+    public bool HasDetailedTelemetry =>
+        !string.IsNullOrWhiteSpace(TelemetryCurrentTpsText)
+        || !string.IsNullOrWhiteSpace(TelemetryAverageTpsText)
+        || !string.IsNullOrWhiteSpace(TelemetryCacheHitText)
+        || !string.IsNullOrWhiteSpace(TelemetryInputTokensText)
+        || !string.IsNullOrWhiteSpace(TelemetryOutputTokensText)
+        || !string.IsNullOrWhiteSpace(TelemetrySessionCostText)
+        || !string.IsNullOrWhiteSpace(ContextUsageText)
+        || !string.IsNullOrWhiteSpace(CacheUsageText)
+        || !string.IsNullOrWhiteSpace(TelemetrySpeedText);
+
     public int ComposerRows
     {
         get => _composerRows;
@@ -2102,7 +2372,17 @@ public sealed partial class AwComposerState : ObservableObject
     public bool HasPromptSuggestion =>
         EnablePromptSuggestions
         && !string.IsNullOrWhiteSpace(PromptSuggestion)
-        && string.IsNullOrEmpty(InputText);
+        && string.IsNullOrEmpty(InputText)
+        && !IsEditingTurn
+        && !IsTurnActive
+        && !HasQueuedPrompts
+        && !MentionPicker.IsOpen;
+
+    public bool ShowComposerLoading => IsTurnActive && !CanSend;
+
+    public bool CanStopFromComposerButton => ShowComposerLoading && !IsCancelling;
+
+    public bool IsStoppingFromComposerButton => ShowComposerLoading && IsCancelling;
 
     public bool AcceptPromptSuggestion()
     {
@@ -2227,15 +2507,40 @@ public sealed partial class AwComposerState : ObservableObject
                 return AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteComposerPlaceholder);
             }
 
-            var template = AppLangResources.Get(AppLangResourceKind.AgentGuiComposerPlaceholder);
             var name = string.IsNullOrWhiteSpace(AgentName) ? "Agent" : AgentName;
+            if (string.Equals(ComposerSendShortcuts.Normalize(SendShortcut), ComposerSendShortcuts.ModEnter, StringComparison.Ordinal))
+            {
+                var modTemplate = AppLangResources.Get(AppLangResourceKind.AgentGuiComposerPlaceholderModEnter);
+                var keyLabel = OperatingSystem.IsMacOS() ? "⌘Enter" : "Ctrl+Enter";
+                return string.Format(CultureInfo.CurrentCulture, modTemplate, name, keyLabel);
+            }
+
+            var template = AppLangResources.Get(AppLangResourceKind.AgentGuiComposerPlaceholder);
             return template.Contains("{0}", StringComparison.Ordinal)
                 ? string.Format(CultureInfo.CurrentCulture, template, name)
                 : template;
         }
     }
 
-    public string ComposerHint => AppLangResources.Get(AppLangResourceKind.AgentGuiComposerHint);
+    public string EffectiveComposerPlaceholder =>
+        HasPromptSuggestion && !string.IsNullOrWhiteSpace(PromptSuggestion)
+            ? PromptSuggestion.Trim()
+            : ComposerPlaceholder;
+
+    public string ComposerHint
+    {
+        get
+        {
+            if (string.Equals(ComposerSendShortcuts.Normalize(SendShortcut), ComposerSendShortcuts.ModEnter, StringComparison.Ordinal))
+            {
+                var modTemplate = AppLangResources.Get(AppLangResourceKind.AgentGuiComposerHintModEnter);
+                var keyLabel = OperatingSystem.IsMacOS() ? "⌘Enter" : "Ctrl+Enter";
+                return string.Format(CultureInfo.CurrentCulture, modTemplate, keyLabel);
+            }
+
+            return AppLangResources.Get(AppLangResourceKind.AgentGuiComposerHint);
+        }
+    }
 
     public string FooterShortcutHint => AppLangResources.Get(
         OperatingSystem.IsMacOS()
@@ -2282,22 +2587,77 @@ public sealed partial class AwComposerState : ObservableObject
     partial void OnAgentNameChanged(string value)
     {
         OnPropertyChanged(nameof(ComposerPlaceholder));
+        OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
     }
 
     partial void OnInputTextChanged(string value)
     {
         OnPropertyChanged(nameof(CanSend));
+        OnPropertyChanged(nameof(ShowComposerLoading));
+        OnPropertyChanged(nameof(CanStopFromComposerButton));
+        OnPropertyChanged(nameof(IsStoppingFromComposerButton));
         OnPropertyChanged(nameof(HasPromptSuggestion));
+        OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
+    }
+
+    partial void OnIsTurnActiveChanged(bool value)
+    {
+        OnPropertyChanged(nameof(ShowComposerLoading));
+        OnPropertyChanged(nameof(CanStopFromComposerButton));
+        OnPropertyChanged(nameof(IsStoppingFromComposerButton));
+        OnPropertyChanged(nameof(HasPromptSuggestion));
+        OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
+    }
+
+    partial void OnIsCancellingChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanStopFromComposerButton));
+        OnPropertyChanged(nameof(IsStoppingFromComposerButton));
+    }
+
+    partial void OnIsEditingTurnChanged(bool value)
+    {
+        OnPropertyChanged(nameof(HasPromptSuggestion));
+        OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
+    }
+
+    partial void OnHasQueuedPromptsChanged(bool value)
+    {
+        OnPropertyChanged(nameof(HasPromptSuggestion));
+        OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
+    }
+
+    partial void OnSendShortcutChanged(string value)
+    {
+        OnPropertyChanged(nameof(ComposerPlaceholder));
+        OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
+        OnPropertyChanged(nameof(ComposerHint));
+    }
+
+    partial void OnIsInputEnabledChanged(bool value)
+    {
+        OnPropertyChanged(nameof(CanSend));
+        OnPropertyChanged(nameof(ShowComposerLoading));
+        OnPropertyChanged(nameof(CanStopFromComposerButton));
+        OnPropertyChanged(nameof(IsStoppingFromComposerButton));
+    }
+
+    public void NotifyMentionPickerStateChanged()
+    {
+        OnPropertyChanged(nameof(HasPromptSuggestion));
+        OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
     }
 
     partial void OnPromptSuggestionChanged(string? value)
     {
         OnPropertyChanged(nameof(HasPromptSuggestion));
+        OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
     }
 
     partial void OnEnablePromptSuggestionsChanged(bool value)
     {
         OnPropertyChanged(nameof(HasPromptSuggestion));
+        OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
     }
 
     partial void OnShowModeSelectorChanged(bool value)
@@ -2409,6 +2769,8 @@ public sealed partial class AwComposerState : ObservableObject
         Attachments.Add(chip);
         OnPropertyChanged(nameof(HasAttachments));
         OnPropertyChanged(nameof(CanSend));
+        OnPropertyChanged(nameof(ShowComposerLoading));
+        OnPropertyChanged(nameof(CanStopFromComposerButton));
     }
 
     public bool RemoveAttachment(string id)
@@ -2420,6 +2782,8 @@ public sealed partial class AwComposerState : ObservableObject
                 Attachments.RemoveAt(i);
                 OnPropertyChanged(nameof(HasAttachments));
                 OnPropertyChanged(nameof(CanSend));
+                OnPropertyChanged(nameof(ShowComposerLoading));
+                OnPropertyChanged(nameof(CanStopFromComposerButton));
                 return true;
             }
         }
@@ -2553,7 +2917,11 @@ public sealed partial class AwComposerState : ObservableObject
         OnPropertyChanged(nameof(HasMultipleQuotes));
         OnPropertyChanged(nameof(QuotesHeaderText));
         OnPropertyChanged(nameof(ComposerPlaceholder));
+        OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
         OnPropertyChanged(nameof(CanSend));
+        OnPropertyChanged(nameof(ShowComposerLoading));
+        OnPropertyChanged(nameof(CanStopFromComposerButton));
+        OnPropertyChanged(nameof(IsStoppingFromComposerButton));
     }
 
     public void ToggleVoiceRecording()
@@ -2581,6 +2949,10 @@ public sealed record AwQuoteChip(
 
     public bool IsAssistantSource =>
         string.Equals(SourceRole, "assistant", StringComparison.OrdinalIgnoreCase);
+
+    public bool CanExpand => Text.Contains('\n', StringComparison.Ordinal) || Text.Length > 120;
+
+    public string MetaText => string.IsNullOrWhiteSpace(MessageId) ? string.Empty : $"#{MessageId[..Math.Min(6, MessageId.Length)]}";
 
     public string PreviewText => AwAgentGuiTabState.BuildSingleLinePreview(Text, 120);
 
@@ -2665,7 +3037,8 @@ public sealed record AwComposerSendPayload(
     bool FastMode,
     bool ThinkingEnabled,
     IReadOnlyList<CollabMentionReference>? Mentions = null,
-    IReadOnlyList<AwQuoteChip>? Quotes = null);
+    IReadOnlyList<AwQuoteChip>? Quotes = null,
+    string? RawText = null);
 
 /// <summary>
 /// Root state model for <see cref="AwAgentGuiTabView"/>.
@@ -2711,6 +3084,10 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
         BubbledApprovals.CollectionChanged += (_, _) =>
         {
             OnPropertyChanged(nameof(HasBubbledApprovals));
+        };
+        QueuedPrompts.QueuedPrompts.CollectionChanged += (_, _) =>
+        {
+            Composer.HasQueuedPrompts = QueuedPrompts.HasQueuedPrompts;
         };
     }
 
@@ -2875,6 +3252,56 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
     public AwQueuedPromptsState QueuedPrompts { get; } = new();
 
     public AwComposerState Composer { get; } = new();
+
+    [ObservableProperty]
+    private bool _isSearchBarOpen;
+
+    [ObservableProperty]
+    private string _searchQuery = string.Empty;
+
+    [ObservableProperty]
+    private int _activeSearchMatchIndex;
+
+    [ObservableProperty]
+    private int _visibleTailCount = 256;
+
+    [ObservableProperty]
+    private bool _isPlanPreviewModalOpen;
+
+    [ObservableProperty]
+    private string _expandedPlanTitle = string.Empty;
+
+    [ObservableProperty]
+    private string _expandedPlanMarkdown = string.Empty;
+
+    [ObservableProperty]
+    private string _exportFormat = "markdown";
+
+    [ObservableProperty]
+    private bool _exportRedactSecrets = true;
+
+    [ObservableProperty]
+    private bool _exportIncludeFullToolOutput;
+
+    [ObservableProperty]
+    private bool _exportIncludeDiffs = true;
+
+    [ObservableProperty]
+    private bool _canLogout;
+
+    public const int DefaultVisibleTailCount = 256;
+
+    public void OpenPlanPreview(string title, string markdown)
+    {
+        ExpandedPlanTitle = title ?? string.Empty;
+        ExpandedPlanMarkdown = markdown ?? string.Empty;
+        IsPlanPreviewModalOpen = true;
+    }
+
+    public void ClosePlanPreview()
+    {
+        IsPlanPreviewModalOpen = false;
+    }
 
     public AwScriptPreviewState ScriptPreview { get; } = new();
 
@@ -3543,13 +3970,71 @@ public sealed partial class AwRemoteAgentGuiTabState : ObservableObject
     [ObservableProperty]
     private string _parentSessionTitle = string.Empty;
 
+    [ObservableProperty]
+    private bool _isTeamReadOnlyViewer;
+
+    [ObservableProperty]
+    private bool _hasDeviceWorkspace;
+
+    [ObservableProperty]
+    private string _workspaceBranch = string.Empty;
+
+    [ObservableProperty]
+    private string _workspaceBaseRef = string.Empty;
+
+    [ObservableProperty]
+    private string _workspaceSyncStatus = string.Empty;
+
+    [ObservableProperty]
+    private string? _errorBanner;
+
+    public bool HasErrorBanner => !string.IsNullOrWhiteSpace(ErrorBanner);
+
+    partial void OnErrorBannerChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasErrorBanner));
+    }
+
+    partial void OnHostNameChanged(string value)
+    {
+        OnPropertyChanged(nameof(LifecycleBannerText));
+    }
+
+    partial void OnIsCloudHostChanged(bool value)
+    {
+        OnPropertyChanged(nameof(LifecycleBannerText));
+    }
+
+    partial void OnLifecycleStateChanged(AwRemoteLifecycleState value)
+    {
+        OnPropertyChanged(nameof(ShowLifecycleBanner));
+        OnPropertyChanged(nameof(LifecycleBannerText));
+    }
+
     public bool ShowLifecycleBanner => LifecycleState != AwRemoteLifecycleState.Connected;
 
-    public string LifecycleBannerText => LifecycleState switch
+    public string LifecycleBannerText
     {
-        AwRemoteLifecycleState.Connecting => AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsConnectingTitle),
-        AwRemoteLifecycleState.Hibernated => AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsCloudHibernatedBody),
-        AwRemoteLifecycleState.Offline => AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsOfflineTitle),
-        _ => AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateConnected),
-    };
+        get
+        {
+            var hostDisplay = !string.IsNullOrWhiteSpace(HostName)
+                ? HostName.Trim()
+                : IsCloudHost
+                    ? AppLangResources.Get(AppLangResourceKind.AccountCloudDeviceBadge)
+                    : AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                        ? "远端主机"
+                        : "Remote Host";
+            return LifecycleState switch
+            {
+                AwRemoteLifecycleState.Connecting => AppLangResources.Format(
+                    AppLangResourceKind.RemoteHostSettingsConnectingTitle,
+                    (object)hostDisplay),
+                AwRemoteLifecycleState.Hibernated => AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsCloudHibernatedBody),
+                AwRemoteLifecycleState.Offline => AppLangResources.Format(
+                    AppLangResourceKind.RemoteHostSettingsOfflineTitle,
+                    (object)hostDisplay),
+                _ => AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateConnected),
+            };
+        }
+    }
 }

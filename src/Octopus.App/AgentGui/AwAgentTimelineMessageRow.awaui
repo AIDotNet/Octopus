@@ -17,6 +17,31 @@
                 <div class="@(Item.IsBeingEdited ? "aw-user-bubble editing" : "aw-user-bubble")"
                      data-slot="timeline-user-message"
                      data-editing="@(Item.IsBeingEdited ? "true" : "false")">
+                    @if (Item.HasChannelLabel || Item.IsGuest)
+                    {
+                        <div style="display: flex; flex-direction: row; align-items: center; gap: 5px; margin-bottom: 2px;" data-slot="timeline-user-source">
+                            @if (Item.HasChannelLabel)
+                            {
+                                <Badge Variant="BadgeVariant.Secondary">@Item.ChannelLabel</Badge>
+                            }
+                            @if (Item.IsGuest)
+                            {
+                                <Badge Variant="BadgeVariant.Warning">@(AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "访客" : "Guest")</Badge>
+                            }
+                        </div>
+                    }
+                    @if (Item.HasSentQuotes)
+                    {
+                        <div class="aw-sent-quotes-list" data-slot="timeline-user-sent-quotes">
+                            @foreach (var sq in Item.SentQuotes)
+                            {
+                                <div @key="@sq.Id" class="aw-sent-quote-card">
+                                    <span class="@(sq.IsUserSource ? "aw-composer-quote-accent user" : "aw-composer-quote-accent")"></span>
+                                    <text class="aw-sent-quote-text">@sq.PreviewText</text>
+                                </div>
+                            }
+                        </div>
+                    }
                     @if (Item.HasAttachments)
                     {
                         <div style="display: flex; flex-direction: row; flex-wrap: wrap; align-items: center;" data-slot="timeline-user-attachments">
@@ -112,6 +137,16 @@
                             <Icon Document="@(OnEditTurn is not null ? ArcIcons.RotateCw : ArcIcons.Pencil)" Size="11px" />
                         </span>
                     }
+                    @if (OnForkTurn is not null)
+                    {
+                        <span class="aw-msg-ghost-btn"
+                              data-action="fork-user-message"
+                              data-slot="timeline-fork-user-message"
+                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiForkFromTurn)"
+                              @onclick="@(_ => OnForkTurn?.Invoke(Item))">
+                            <Icon Document="@ArcIcons.GitBranch" Size="11px" />
+                        </span>
+                    }
                     <CopyButton Text="@Item.Text" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
                 </div>
             </div>
@@ -119,9 +154,18 @@
         else if (Item.Kind == AwTimelineItemKind.Assistant)
         {
             <div class="aw-assistant-block" data-slot="timeline-assistant-message">
+                @if (Item.ShowAgentBadge && !string.IsNullOrWhiteSpace(Item.AuthorName))
+                {
+                    <div class="aw-agent-turn-badge" data-slot="timeline-agent-badge">
+                        <AgentIcon AgentId="@Item.AgentId" AgentName="@Item.AuthorName" Size="13" />
+                        <text style="font-size: 11px; font-weight: 600; color: var(--arc-text-secondary);">@Item.AuthorName</text>
+                    </div>
+                }
                 @if (Item.HasWorkCluster)
                 {
                     var groupExpanded = Item.IsEffectiveWorkGroupExpanded;
+                    var showLiveTicker = Item.ShowLiveTicker;
+                    var tickerLines = showLiveTicker ? Item.GetLiveTickerLines(GetSingleLinePreview) : [];
                     <div class="aw-work-group"
                          data-slot="timeline-work-group"
                          data-expanded="@(groupExpanded ? "true" : "false")">
@@ -138,11 +182,56 @@
                                 {
                                     <text class="aw-work-group-failed">@Item.WorkGroupFailedText</text>
                                 }
+                                @if (Item.HasWaitingWorkSteps)
+                                {
+                                    <text class="aw-work-group-waiting" data-slot="timeline-work-waiting">@Item.WorkGroupWaitingText</text>
+                                }
+                                @if (Item.HasWorkGroupDuration)
+                                {
+                                    <text class="aw-work-group-duration" data-slot="timeline-work-duration">@Item.WorkGroupDurationText</text>
+                                }
                                 <span class="@(groupExpanded ? "aw-disclosure-chevron expanded" : "aw-disclosure-chevron")">
                                     <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
                                 </span>
                             </div>
                         </div>
+
+                        <AwCollapsibleSection IsExpanded="@(showLiveTicker && tickerLines.Count > 0)"
+                                              LazyMount="true"
+                                              DataSlot="work-group-ticker-collapse">
+                            <div class="aw-work-ticker" data-slot="timeline-work-ticker" @onclick="HandleToggleWorkGroup">
+                                @foreach (var line in tickerLines)
+                                {
+                                    <div @key="@($"ticker-{line.Key}")"
+                                         class="@(line.Opacity < 0.85 ? "aw-work-ticker-row dim" : "aw-work-ticker-row")"
+                                         data-slot="timeline-work-ticker-row">
+                                        <span class="aw-work-ticker-mark">
+                                            @if (line.IsRunning)
+                                            {
+                                                <ProgressRing Indeterminate="true" Size="10f" />
+                                            }
+                                            else if (line.IsFailed)
+                                            {
+                                                <Icon Document="@ArcIcons.X" Size="10.5px" />
+                                            }
+                                            else
+                                            {
+                                                <Icon Document="@ArcIcons.Check" Size="10.5px" />
+                                            }
+                                        </span>
+                                        <text class="@(line.IsFailed ? "aw-work-ticker-verb failed" : "aw-work-ticker-verb")">@line.Verb</text>
+                                        @if (!string.IsNullOrWhiteSpace(line.Target))
+                                        {
+                                            <text class="@(line.IsFailed ? "aw-work-ticker-target failed" : (line.IsRunning ? "aw-work-ticker-target active" : "aw-work-ticker-target"))">@line.Target</text>
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(line.StatText))
+                                        {
+                                            <text class="aw-work-ticker-stat">@line.StatText</text>
+                                        }
+                                    </div>
+                                }
+                            </div>
+                        </AwCollapsibleSection>
 
                         <AwCollapsibleSection IsExpanded="@groupExpanded"
                                           LazyMount="true"
@@ -237,7 +326,7 @@
                                                 }
                                                 @if (!string.IsNullOrWhiteSpace(capturedTool.DurationText))
                                                 {
-                                                    <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted); opacity: 0.78;">@capturedTool.DurationText</text>
+                                                    <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted);">@capturedTool.DurationText</text>
                                                 }
                                                 @if (capturedTool.HasDetails)
                                                 {
@@ -396,16 +485,49 @@
 
                 @if (Item.HasSessionNotice)
                 {
-                    <div class="aw-notice-strip info" data-slot="timeline-session-notice">
+                    <div class="@($"aw-notice-strip {Item.SessionNoticeSeverity}")" data-slot="timeline-session-notice">
                         <text class="aw-notice-strip-body">@Item.SessionNotice</text>
+                    </div>
+                }
+
+                @if (Item.HasAttachments)
+                {
+                    <div class="aw-assistant-attachments" data-slot="timeline-assistant-attachments">
+                        @foreach (var chip in Item.Attachments)
+                        {
+                            var capturedChip = chip;
+                            <div @key="@capturedChip.Id">
+                                @if (capturedChip.HasThumbnail)
+                                {
+                                    <AwAttachmentThumbnailCard Attachment="@(capturedChip with { CanRemove = false })"
+                                                               OnPreviewImage="@OnPreviewImage" />
+                                }
+                                else
+                                {
+                                    <span class="aw-attachment-plain-chip"
+                                          data-slot="timeline-assistant-attachment-chip"
+                                          data-attachment-id="@capturedChip.Id"
+                                          title="@capturedChip.Tooltip">
+                                        <Icon Document="@(capturedChip.IsImage ? ArcIcons.FileImage : ArcIcons.FileText)" Size="11px" />
+                                        <text class="aw-attachment-plain-chip-label">@capturedChip.Label</text>
+                                    </span>
+                                }
+                            </div>
+                        }
                     </div>
                 }
 
                 @if (Item.IsStreaming)
                 {
+                    @if (Item.HasLiveNotice)
+                    {
+                        <div class="aw-notice-strip warning" data-slot="timeline-live-notice">
+                            <text class="aw-notice-strip-body">@Item.LiveNoticeText</text>
+                        </div>
+                    }
                     <div class="aw-live-status-pill" data-slot="timeline-live-status">
                         <ProgressRing Indeterminate="true" Size="11f" />
-                        <text>@Item.EffectiveLiveStatusText</text>
+                        <text class="aw-live-status-shimmer">@Item.EffectiveLiveStatusText</text>
                         @if (!string.IsNullOrWhiteSpace(Item.LiveElapsedText))
                         {
                             <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted);">@Item.LiveElapsedText</text>
@@ -479,7 +601,16 @@
                             <text style="font-size: var(--arc-type-xs); color: var(--arc-text-secondary); white-space: pre-wrap;">@approval.Description</text>
                         }
 
-                        @if (approval.Kind == AwApprovalKind.Plan && approval.PlanSteps.Count > 0)
+                        @if (approval.Kind == AwApprovalKind.Plan && approval.HasPlanMarkdown)
+                        {
+                            <div class="aw-approval-plan-md" data-slot="approval-plan-markdown">
+                                <Markdown Text="@approval.PlanMarkdown"
+                                          Services="@EffectiveServices"
+                                          OpensLinks="false"
+                                          OnLinkClicked="HandleMarkdownLinkClicked" />
+                            </div>
+                        }
+                        else if (approval.Kind == AwApprovalKind.Plan && approval.PlanSteps.Count > 0)
                         {
                             <div style="display: flex; flex-direction: column; gap: 3px;" data-slot="approval-plan-steps">
                                 @for (var pi = 0; pi < approval.PlanSteps.Count; pi++)
@@ -487,6 +618,20 @@
                                     var step = approval.PlanSteps[pi];
                                     <text @key="@($"ps-{pi}")" style="font-size: var(--arc-type-xs); color: var(--arc-text-secondary);">@(pi + 1). @step</text>
                                 }
+                            </div>
+                        }
+
+                        @if (approval.Kind == AwApprovalKind.ToolPermission && approval.HasWarningMessage)
+                        {
+                            <div class="aw-notice-strip warning" data-slot="approval-warning-message">
+                                <text class="aw-notice-strip-body">@approval.WarningMessage</text>
+                            </div>
+                        }
+
+                        @if (approval.Kind == AwApprovalKind.ToolPermission && approval.HasForwardedChannelNotice)
+                        {
+                            <div class="aw-notice-strip info" data-slot="approval-forwarded-notice">
+                                <text class="aw-notice-strip-body">@approval.ForwardedChannelNotice</text>
                             </div>
                         }
 
@@ -532,22 +677,26 @@
                                             }
                                             @if (capturedQuestion.HasOptions)
                                             {
-                                                <div style="display: flex; flex-direction: row; flex-wrap: wrap; gap: 5px;">
+                                                <div style="display: flex; flex-direction: column; gap: 4px;">
                                                     @for (var oi = 0; oi < capturedQuestion.Options.Count; oi++)
                                                     {
                                                         var opt = capturedQuestion.Options[oi];
                                                         var capturedOpt = opt;
                                                         var selected = capturedQuestion.IsOptionSelected(capturedOpt.Id);
-                                                        <span @key="@($"qo-{capturedQuestion.Id}-{oi}-{capturedOpt.Id}")"
-                                                              class="@(selected ? "aw-chip-choice selected" : "aw-chip-choice")"
-                                                              data-slot="approval-choice-chip"
-                                                              data-question-id="@capturedQuestion.Id"
-                                                              data-option-id="@capturedOpt.Id"
-                                                              data-selected="@(selected ? "true" : "false")"
-                                                              title="@(capturedOpt.Description ?? capturedOpt.Label)"
-                                                              @onclick="@(_ => HandleToggleMultiQuestionOption(approval, capturedQuestion, capturedOpt))">
-                                                            <text>@capturedOpt.Label</text>
-                                                        </span>
+                                                        <div @key="@($"qo-{capturedQuestion.Id}-{oi}-{capturedOpt.Id}")"
+                                                             class="@(selected ? "aw-chip-choice selected" : "aw-chip-choice")"
+                                                             style="display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 5px 9px;"
+                                                             data-slot="approval-choice-chip"
+                                                             data-question-id="@capturedQuestion.Id"
+                                                             data-option-id="@capturedOpt.Id"
+                                                             data-selected="@(selected ? "true" : "false")"
+                                                             @onclick="@(_ => HandleToggleMultiQuestionOption(approval, capturedQuestion, capturedOpt))">
+                                                            <text style="font-size: var(--arc-type-xs); font-weight: 500;">@capturedOpt.Label</text>
+                                                            @if (capturedOpt.HasDescription)
+                                                            {
+                                                                <text style="font-size: 10.5px; color: var(--arc-text-muted);">@capturedOpt.Description</text>
+                                                            }
+                                                        </div>
                                                     }
                                                 </div>
                                             }
@@ -614,29 +763,67 @@
                         }
 
                         <div style="display: flex; flex-direction: row; gap: 6px; align-items: center; flex-wrap: wrap;" data-slot="approval-actions">
-                            <ArcButton Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => HandleApprove(approval))">
-                                @AppLangResources.Get(approval.Kind switch
-                                {
-                                    AwApprovalKind.UserInput => AppLangResourceKind.AgentGuiQuestionSubmit,
-                                    AwApprovalKind.ToolPermission => AppLangResourceKind.CollabBubbleAllow,
-                                    _ => AppLangResourceKind.AgentGuiSend,
-                                })
-                            </ArcButton>
-                            @if (approval.Kind == AwApprovalKind.ToolPermission && (approval.SupportsApproveAlways || approval.OnApproveAlways is not null))
+                            @if (approval.Kind == AwApprovalKind.ToolPermission && approval.HasActionOptions)
                             {
-                                <div data-slot="approval-allow-always">
-                                    <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => HandleApproveAlways(approval))">
-                                        <Icon Document="@ArcIcons.ShieldCheck" Size="12px" />
-                                        <text style="margin-left: 4px;">@AllowAlwaysLabel</text>
-                                    </ArcButton>
-                                </div>
+                                @foreach (var act in approval.ActionOptions)
+                                {
+                                    var capturedAct = act;
+                                    <div @key="@capturedAct.Id" data-slot="approval-dynamic-option" data-option-id="@capturedAct.Id">
+                                        <ArcButton Variant="@(capturedAct.Variant == "primary" ? ButtonVariant.Primary : (capturedAct.Variant == "ghost" ? ButtonVariant.Ghost : ButtonVariant.Secondary))"
+                                                   Size="ControlSize.Small"
+                                                   OnClick="@(_ => HandleSelectActionOption(approval, capturedAct.Id))">
+                                            @capturedAct.Label
+                                        </ArcButton>
+                                    </div>
+                                }
+                            }
+                            else
+                            {
+                                <ArcButton Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => HandleApprove(approval))">
+                                    @AppLangResources.Get(approval.Kind switch
+                                    {
+                                        AwApprovalKind.UserInput => AppLangResourceKind.AgentGuiQuestionSubmit,
+                                        AwApprovalKind.ToolPermission => AppLangResourceKind.CollabBubbleAllow,
+                                        _ => AppLangResourceKind.AgentGuiSend,
+                                    })
+                                </ArcButton>
+                                @if (approval.Kind == AwApprovalKind.ToolPermission && (approval.SupportsApproveAlways || approval.OnApproveAlways is not null))
+                                {
+                                    <div data-slot="approval-allow-always">
+                                        <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => HandleApproveAlways(approval))">
+                                            <Icon Document="@ArcIcons.ShieldCheck" Size="12px" />
+                                            <text style="margin-left: 4px;">@AllowAlwaysLabel</text>
+                                        </ArcButton>
+                                    </div>
+                                }
                             }
                             @if (approval.Kind == AwApprovalKind.Plan)
                             {
+                                @if (approval.HasPlanMarkdown)
+                                {
+                                    <CopyButton Text="@approval.PlanMarkdown" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
+                                    @if (OnExpandPlan is not null)
+                                    {
+                                        <div data-slot="approval-plan-expand">
+                                            <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnExpandPlan?.Invoke(approval))">
+                                                <Icon Document="@ArcIcons.Maximize2" Size="11.5px" />
+                                                <text style="margin-left: 4px;">@(AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "展开" : "Expand")</text>
+                                            </ArcButton>
+                                        </div>
+                                    }
+                                }
                                 <div data-slot="approval-plan-revise-toggle">
                                     <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => HandleTogglePlanRevision(approval))">
                                         <Icon Document="@ArcIcons.Pencil" Size="11.5px" />
                                         <text style="margin-left: 4px;">@AppLangResources.Get(AppLangResourceKind.AgentGuiPlanReviseToggle)</text>
+                                    </ArcButton>
+                                </div>
+                            }
+                            @if (approval.Kind == AwApprovalKind.UserInput)
+                            {
+                                <div data-slot="approval-question-decline">
+                                    <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => HandleDecline(approval))">
+                                        @AppLangResources.Get(AppLangResourceKind.AgentGuiQuestionDecline)
                                     </ArcButton>
                                 </div>
                             }
@@ -714,6 +901,8 @@
 
     public Action<AwAttachmentChip>? OnPreviewImage { get; set; }
 
+    public Action<AwApprovalCardState>? OnExpandPlan { get; set; }
+
     public Action<string>? OnCopyMessageText { get; set; }
 
     public Action<FilePathReference>? OnCopyFilePath { get; set; }
@@ -727,6 +916,7 @@
     private AwTimelineMessageItem? _subscribedItem;
     private AwApprovalCardState? _subscribedApproval;
     private AwAgentGuiTabState? _subscribedHostState;
+    private readonly List<AwToolCallStep> _subscribedToolSteps = [];
     private bool _dirtyWhileHidden;
 
     private bool IsHostCurrentlyVisible => HostState?.IsHostVisible ?? true;
@@ -893,6 +1083,7 @@
         OnOpenDiff = next.OnOpenDiff;
         OnOpenScriptPreview = next.OnOpenScriptPreview;
         OnPreviewImage = next.OnPreviewImage;
+        OnExpandPlan = next.OnExpandPlan;
         OnCopyMessageText = next.OnCopyMessageText;
         OnCopyFilePath = next.OnCopyFilePath;
         OnRevealFilePath = next.OnRevealFilePath;
@@ -951,6 +1142,7 @@
         _subscribedItem.PropertyChanged += HandleItemChanged;
         _subscribedItem.ToolCalls.CollectionChanged += HandleCollectionChanged;
         _subscribedItem.Attachments.CollectionChanged += HandleCollectionChanged;
+        SyncToolStepSubscriptions();
         _subscribedApproval = Item.Approval;
         if (_subscribedApproval is not null)
         {
@@ -958,8 +1150,41 @@
         }
     }
 
+    private void SyncToolStepSubscriptions()
+    {
+        foreach (var step in _subscribedToolSteps)
+        {
+            step.PropertyChanged -= HandleToolStepChanged;
+        }
+
+        _subscribedToolSteps.Clear();
+        foreach (var step in Item.ToolCalls)
+        {
+            step.PropertyChanged += HandleToolStepChanged;
+            _subscribedToolSteps.Add(step);
+        }
+    }
+
+    private void HandleToolStepChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!IsHostCurrentlyVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+
+        Invalidate();
+    }
+
     private void UnsubscribeItem()
     {
+        foreach (var step in _subscribedToolSteps)
+        {
+            step.PropertyChanged -= HandleToolStepChanged;
+        }
+
+        _subscribedToolSteps.Clear();
+
         if (_subscribedApproval is not null)
         {
             _subscribedApproval.PropertyChanged -= HandleItemChanged;
@@ -995,6 +1220,11 @@
 
     private void HandleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        if (ReferenceEquals(sender, Item.ToolCalls))
+        {
+            SyncToolStepSubscriptions();
+        }
+
         if (!IsHostCurrentlyVisible)
         {
             _dirtyWhileHidden = true;
@@ -1320,6 +1550,26 @@
         AwApprovalKind.UrlAuth => ArcIcons.ExternalLink,
         _ => ArcIcons.Info,
     };
+
+    private void HandleSelectActionOption(AwApprovalCardState approval, string optionId)
+    {
+        approval.OnSelectActionOption?.Invoke(approval, optionId);
+        Invalidate();
+    }
+
+    private void HandleDecline(AwApprovalCardState approval)
+    {
+        if (approval.OnDecline is not null)
+        {
+            approval.OnDecline(approval);
+        }
+        else
+        {
+            approval.OnReject?.Invoke(approval);
+        }
+
+        Invalidate();
+    }
 
     private static string ApprovalHeader(AwApprovalCardState approval)
     {

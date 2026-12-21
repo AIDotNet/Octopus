@@ -81,7 +81,7 @@ public sealed class BotsTabView : Component
                 FullWidth = true,
                 Items =
                 [
-                    new SegmentedItem("all", MobileLangResources.Get(MobileLangResourceKind.BotsFilterAll)),
+                    new SegmentedItem("all", MobileLangResources.Format(MobileLangResourceKind.BotsFilterAll, bots.Count + groups.Count)),
                     new SegmentedItem("bots", MobileLangResources.Get(MobileLangResourceKind.TabBots)),
                     new SegmentedItem("groups", MobileLangResources.Get(MobileLangResourceKind.GlobalSearchGroupsHeader)),
                 ],

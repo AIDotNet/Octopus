@@ -4,7 +4,6 @@ using System.Text;
 using AwA.Arc.Terminal;
 using AwAUI;
 using AwAUI.Graphics;
-using AwAUI.Graphics.Text;
 using AwAUI.Platform;
 using AwAUI.Text;
 using AwAUI.Threading;
@@ -29,10 +28,17 @@ public sealed class TerminalControl : Component
     private static readonly Stroke CursorHollowStroke = new(1.25f);
     private static readonly KeyMods ModifierMask = KeyMods.Shift | KeyMods.Ctrl | KeyMods.Alt | KeyMods.Super;
 
+    private static readonly Func<uint, bool> IsRecordCircleGlyph = static cp => RecordCircleGlyph.Instance.Handles((int)cp);
+    private static readonly Action<DrawingContext, uint, Rect, Color> DrawRecordCircleGlyph = static (dc, _, rect, fg) => RecordCircleGlyph.Instance.Draw(dc, rect, fg);
+
     private readonly Ref<Element> _surfaceRef = new();
     private readonly Ref<Element> _markCleanButtonRef = new();
     private readonly Ref<Element> _restartButtonRef = new();
     private readonly TerminalRowCache _rowCache = new(512);
+    private readonly TerminalRowRenderCache _rowRenderCache = new(512);
+    private readonly TerminalGlyphLayoutCache _glyphLayoutCache = new();
+    private TerminalTextMetrics? _resolvedTextMetrics;
+    private string? _resolvedMetricsFontFamily;
     private readonly TerminalInlineImageLayer _inlineImagesBelow;
     private readonly TerminalInlineImageLayer _inlineImagesAbove;
     private readonly TerminalCommandBlockLayer _commandBlocksLayer;
@@ -631,6 +637,10 @@ public sealed class TerminalControl : Component
         _inlineImagesBelow.ClearBitmaps();
         _inlineImagesAbove.ClearBitmaps();
         _rowCache.Clear();
+        _rowRenderCache.Clear();
+        _glyphLayoutCache.Clear();
+        _resolvedTextMetrics = null;
+        _resolvedMetricsFontFamily = null;
     }
 
     public TerminalSize GridSizeFor(Size size)
@@ -847,8 +857,22 @@ public sealed class TerminalControl : Component
         // 1. Below-text inline images (Kitty zIndex < 0)
         _inlineImagesBelow.Render(dc, renderCtx);
 
-        // 2. Terminal rows (24-bit color, attributes, wide chars, RecordCircleGlyph U+23FA)
-        PaintRows(dc, ctx.TextEngine, frame, palette, box);
+        // 2. Terminal rows (24-bit color, attributes, wide chars, RecordCircleGlyph U+23FA via cached GlyphRun fast path)
+        TerminalRowRenderer.DrawRows(
+            dc,
+            box,
+            frame,
+            _metrics,
+            _padding,
+            _rowCache,
+            _rowRenderCache,
+            _resolvedTextMetrics,
+            _glyphLayoutCache,
+            BoldIsBright,
+            MinimumContrastRatio,
+            customGlyphs: true,
+            isExternalCustomGlyph: IsRecordCircleGlyph,
+            drawExternalCustomGlyph: DrawRecordCircleGlyph);
 
         // 3. Above-text inline images (Kitty zIndex >= 0, iTerm2 OSC 1337)
         _inlineImagesAbove.Render(dc, renderCtx);
@@ -864,147 +888,6 @@ public sealed class TerminalControl : Component
 
         // 7. Scrollbar thumb (when scrollback exists and not in alternate screen)
         PaintScrollbar(dc, frame, palette, box);
-    }
-
-    private void PaintRows(DrawingContext dc, TextEngine? textEngine, FrameSnapshot frame, TerminalPalette palette, Rect box)
-    {
-        var originX = box.X + _padding;
-        var originY = box.Y + _padding;
-        var cellW = _metrics.CellWidth;
-        var cellH = _metrics.CellHeight;
-        var rows = frame.Rows;
-
-        for (var r = 0; r < rows.Length; r++)
-        {
-            var row = rows[r];
-            var rowY = originY + (r * cellH);
-            var cached = _rowCache.GetOrBuild(row, palette, BoldIsBright, MinimumContrastRatio);
-
-            for (var i = 0; i < cached.Runs.Length; i++)
-            {
-                var run = cached.Runs[i];
-                var runX = originX + (run.StartCol * cellW);
-                var runW = run.SpanCols * cellW;
-
-                if (run.HasCustomBackground)
-                {
-                    dc.FillRect(new Rect(runX, rowY, runW, cellH), ToColor(run.Background));
-                }
-
-                if (run.Flags.HasFlag(StyleFlags.Invisible))
-                {
-                    continue;
-                }
-
-                var fg = ToColor(run.Foreground);
-                if (run.Flags.HasFlag(StyleFlags.Faint))
-                {
-                    fg = fg.WithAlpha(0.6f);
-                }
-
-                // Draw text cells within this run, intercepting U+23FA for RecordCircleGlyph.
-                var endCol = Math.Min(row.Cells.Length, run.StartCol + run.SpanCols);
-                var textRunStart = -1;
-                var sb = new StringBuilder(run.SpanCols);
-
-                for (var c = run.StartCol; c < endCol; c++)
-                {
-                    var cell = row.Cells[c];
-                    var width = TCell.Width(cell);
-                    if (width is CellWidth.SpacerTail or CellWidth.SpacerHead) continue;
-
-                    var cp = TCell.HasGrapheme(cell) ? 0u : TCell.Codepoint(cell);
-                    if (!TCell.HasGrapheme(cell) && RecordCircleGlyph.Instance.Handles((int)cp))
-                    {
-                        FlushTextRun(dc, textEngine, sb, textRunStart, originX, rowY, cellW, fg, run.Flags);
-                        textRunStart = -1;
-                        sb.Clear();
-                        RecordCircleGlyph.Instance.Draw(dc, new Rect(originX + (c * cellW), rowY, cellW, cellH), fg);
-                        continue;
-                    }
-
-                    if (textRunStart < 0) textRunStart = c;
-                    if (TCell.HasGrapheme(cell))
-                    {
-                        sb.Append(row.TextAt(c) ?? " ");
-                    }
-                    else if (cp == 0)
-                    {
-                        sb.Append(' ');
-                    }
-                    else if (cp <= 0xFFFF)
-                    {
-                        sb.Append((char)cp);
-                    }
-                    else
-                    {
-                        sb.Append(char.ConvertFromUtf32((int)cp));
-                    }
-                }
-
-                FlushTextRun(dc, textEngine, sb, textRunStart, originX, rowY, cellW, fg, run.Flags);
-
-                // Underline / strikethrough / overline decorations
-                if (run.Underline != UnderlineStyle.None)
-                {
-                    var ulColor = ToColor(run.UnderlineColor);
-                    var ulY = rowY + _metrics.UnderlineY;
-                    if (run.Underline == UnderlineStyle.Double)
-                    {
-                        dc.DrawLine(new Point(runX, ulY - 1f), new Point(runX + runW, ulY - 1f), ulColor, ThinStroke);
-                        dc.DrawLine(new Point(runX, ulY + 1f), new Point(runX + runW, ulY + 1f), ulColor, ThinStroke);
-                    }
-                    else
-                    {
-                        dc.DrawLine(new Point(runX, ulY), new Point(runX + runW, ulY), ulColor, ThinStroke);
-                    }
-                }
-                if (run.Flags.HasFlag(StyleFlags.Strikethrough))
-                {
-                    var stY = rowY + _metrics.StrikethroughY;
-                    dc.DrawLine(new Point(runX, stY), new Point(runX + runW, stY), fg, ThinStroke);
-                }
-                if (run.Flags.HasFlag(StyleFlags.Overline))
-                {
-                    dc.DrawLine(new Point(runX, rowY + 0.5f), new Point(runX + runW, rowY + 0.5f), fg, ThinStroke);
-                }
-            }
-        }
-    }
-
-    private void FlushTextRun(
-        DrawingContext dc,
-        TextEngine? textEngine,
-        StringBuilder sb,
-        int startCol,
-        float originX,
-        float rowY,
-        float cellW,
-        Color fg,
-        StyleFlags flags)
-    {
-        if (textEngine is null || startCol < 0 || sb.Length == 0) return;
-        var hasVisible = false;
-        for (var i = 0; i < sb.Length; i++)
-        {
-            if (sb[i] != ' ') { hasVisible = true; break; }
-        }
-        if (!hasVisible) return;
-
-        var style = new ParagraphStyle
-        {
-            TextStyle = new TextStyle
-            {
-                FontFamilies = _fontFamilyList,
-                FontSize = _fontSize,
-                FontWeight = flags.HasFlag(StyleFlags.Bold) ? FontWeight.Bold : FontWeight.Normal,
-                FontStyle = flags.HasFlag(StyleFlags.Italic) ? FontStyle.Italic : FontStyle.Normal,
-                Color = fg,
-            },
-            MaxLines = 1,
-        };
-        var layout = textEngine.CreateLayout(sb.ToString(), style);
-        layout.Paint(dc, new Point(originX + (startCol * cellW), rowY));
     }
 
     private void PaintCursorAndIme(DrawingContext dc, TextEngine? textEngine, FrameSnapshot frame, TerminalPalette palette, Rect box)
@@ -1734,31 +1617,27 @@ public sealed class TerminalControl : Component
 
     private void RecomputeMetrics(TextEngine? textEngine = null)
     {
-        var baseMetrics = CellMetrics.FromFont(_fontSize, _lineHeight);
-        var engine = textEngine ?? Root?.TextEngine;
+        var engine = textEngine ?? (_surfaceRef.Current as DrawingSurfaceElement)?.TextEngine ?? Root?.TextEngine;
         if (engine is not null)
         {
-            var layout = engine.CreateLayout("M", new ParagraphStyle
+            var fs = Math.Clamp(_fontSize, 8f, 48f);
+            var lh = Math.Clamp(_lineHeight, 0.9, 2.5);
+            if (_resolvedTextMetrics is { } cached
+                && ReferenceEquals(cached.Engine, engine)
+                && string.Equals(_resolvedMetricsFontFamily, _fontFamily, StringComparison.Ordinal)
+                && MathF.Abs(cached.FontSize - fs) < 0.001f
+                && Math.Abs(cached.LineHeightRatio - lh) < 0.0001)
             {
-                TextStyle = new TextStyle
-                {
-                    FontFamilies = _fontFamilyList,
-                    FontSize = _fontSize,
-                },
-                MaxLines = 1,
-            });
-            if (layout.Width > 0.5f && layout.Height > 0.5f)
-            {
-                var cellH = MathF.Max(layout.Height, (float)(_fontSize * _lineHeight));
-                _metrics = baseMetrics with
-                {
-                    CellWidth = MathF.Max(4f, layout.Width),
-                    CellHeight = MathF.Max(8f, cellH),
-                };
+                _metrics = cached.CellMetrics;
                 return;
             }
+
+            _resolvedMetricsFontFamily = _fontFamily;
+            _resolvedTextMetrics = TerminalTextMetrics.GetOrCreate(engine, _fontFamily, fs, lh);
+            _metrics = _resolvedTextMetrics.CellMetrics;
+            return;
         }
-        _metrics = baseMetrics;
+        _metrics = CellMetrics.FromFont(_fontSize, _lineHeight);
     }
 
     private bool IsOnScreen() => _hostVisible && IsMounted;

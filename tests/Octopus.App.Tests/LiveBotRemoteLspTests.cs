@@ -305,18 +305,22 @@ public sealed class LiveBotRemoteLspTests
             Assert.NotNull(hostPeers.Find(clientIdentity.Id));
             Assert.NotNull(clientHosts.Find(hostIdentity1.Id));
 
-            // Sync hostBridge -> AwDeviceSwitcherView mounts and renders the local + paired device rows.
+            // Inbound phone clients remain in PairedDevices (IsHostConnection: false) for Remote Access management,
+            // while AwDeviceSwitcherView only lists switchable hosts (local + outbound remote/cloud hosts).
             pairingBridge.SyncDeviceSwitcher(sidebarState);
             session.PumpFrames(2);
+            Assert.Contains(
+                hostBridge.PairedDevices,
+                p => string.Equals(p.DeviceId, clientIdentity.Id, StringComparison.Ordinal) && !p.IsHostConnection);
             Assert.Contains(sidebarState.Devices, d => string.Equals(d.Id, "local", StringComparison.Ordinal));
-            Assert.Contains(sidebarState.Devices, d => string.Equals(d.Id, clientIdentity.Id, StringComparison.Ordinal));
+            Assert.DoesNotContain(sidebarState.Devices, d => string.Equals(d.Id, clientIdentity.Id, StringComparison.Ordinal));
 
             var switcher = pairingBridge.CreateDeviceSwitcherView(sidebarState);
             using (var swHandle = session.MountNode(switcher, new Size(380, 480)))
             {
                 Assert.NotNull(FindByAttr(swHandle.Root.RootElement, "data-slot", "device-switcher"));
                 Assert.NotNull(FindByAttr(swHandle.Root.RootElement, "data-device-row", "local"));
-                Assert.NotNull(FindByAttr(swHandle.Root.RootElement, "data-device-row", clientIdentity.Id));
+                Assert.Null(FindByAttr(swHandle.Root.RootElement, "data-device-row", clientIdentity.Id));
             }
 
             // 6. Real E2E encrypted handshake using the 8-char AccessPassword (and reject wrong password).

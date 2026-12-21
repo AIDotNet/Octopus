@@ -95,7 +95,9 @@ public sealed class CustomServerPage : Component
         var server = _serverUrl.Trim();
         if (string.IsNullOrWhiteSpace(server))
         {
-            _error = MobileLangResources.Get(MobileLangResourceKind.SignInFailed);
+            _error = MobileLangResources.Format(
+                MobileLangResourceKind.SignInFailed,
+                (object)MobileLangResources.Get(MobileLangResourceKind.SignInServerHint));
             if (IsMounted) Invalidate();
             return;
         }

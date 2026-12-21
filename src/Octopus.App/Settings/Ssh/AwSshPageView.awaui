@@ -181,7 +181,7 @@
                                 }
                                 @if (hasRowTest && rowTest is not null)
                                 {
-                                    <AwA.Arc.Badge Variant="@MapTestBadgeVariant(rowTest.Outcome)">@FormatTestOutcome(rowTest.Outcome)</AwA.Arc.Badge>
+                                    <AwA.Arc.Badge Variant="@MapTestBadgeVariant(rowTest.Outcome)">@FormatTestOutcome(rowTest)</AwA.Arc.Badge>
                                 }
                             </div>
                             @if (!string.IsNullOrWhiteSpace(captured.Endpoint))
@@ -568,8 +568,11 @@
                     : result.Outcome == SshTestOutcome.AuthenticationNeeded
                         ? AlertTone.Warning
                         : AlertTone.Danger;
-                var label = FormatTestOutcome(result.Outcome);
-                EditorTestMessage = string.IsNullOrWhiteSpace(result.Detail) ? label : $"{label}: {result.Detail}";
+                var label = FormatTestOutcome(result);
+                EditorTestMessage = result.Outcome is SshTestOutcome.CommandRejected or SshTestOutcome.Failed
+                    || string.IsNullOrWhiteSpace(result.Detail)
+                    ? label
+                    : $"{label}: {result.Detail.Trim()}";
             }
         }
         finally
@@ -686,14 +689,20 @@
         _ => BadgeVariant.Danger,
     };
 
-    private static string FormatTestOutcome(SshTestOutcome outcome) => outcome switch
+    internal static string FormatTestOutcome(SshTestResult result)
     {
-        SshTestOutcome.Connected => AppLangResources.Get(AppLangResourceKind.SettingsSshTestOk),
-        SshTestOutcome.AuthenticationNeeded => AppLangResources.Get(AppLangResourceKind.SettingsSshTestAuth),
-        SshTestOutcome.MoshServerMissing => AppLangResources.Get(AppLangResourceKind.SettingsSshTestMoshMissing),
-        SshTestOutcome.CommandRejected => AppLangResources.Get(AppLangResourceKind.SettingsSshTestCommandRejected),
-        _ => AppLangResources.Get(AppLangResourceKind.SettingsSshTestFailed),
-    };
+        var detail = string.IsNullOrWhiteSpace(result.Detail)
+            ? AwSettingsText.Bi("未知错误", "Unknown error")
+            : result.Detail.Trim();
+        return result.Outcome switch
+        {
+            SshTestOutcome.Connected => AppLangResources.Get(AppLangResourceKind.SettingsSshTestOk),
+            SshTestOutcome.AuthenticationNeeded => AppLangResources.Get(AppLangResourceKind.SettingsSshTestAuth),
+            SshTestOutcome.MoshServerMissing => AppLangResources.Get(AppLangResourceKind.SettingsSshTestMoshMissing),
+            SshTestOutcome.CommandRejected => AppLangResources.Format(AppLangResourceKind.SettingsSshTestCommandRejected, (object)detail),
+            _ => AppLangResources.Format(AppLangResourceKind.SettingsSshTestFailed, (object)detail),
+        };
+    }
 
     private static string FormatIssue(SshHostIssue issue) => issue.Problem switch
     {

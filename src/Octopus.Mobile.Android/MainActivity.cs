@@ -215,8 +215,23 @@ public sealed class MainActivity : AwAUIAndroidActivity
 {
     private ConnectivityManager? _connectivityManager;
     private ConnectivityManager.NetworkCallback? _networkCallback;
+    private WifiNetworkObserver? _wifiObserver;
 
     internal static WeakReference<MainActivity>? Current { get; private set; }
+
+    internal static Task<bool> EnsureLanAccessAsync()
+    {
+        if (!OperatingSystem.IsAndroidVersionAtLeast(37)) return Task.FromResult(true);
+        if (MobileHost.IsBackgrounded || Current is not { } current || !current.TryGetTarget(out var activity)
+            || activity.IsFinishing || activity.IsDestroyed)
+        {
+            return Task.FromResult(false);
+        }
+
+        const string permission = global::Android.Manifest.Permission.AccessLocalNetwork;
+        if (activity.ShouldShowRequestPermissionRationale(permission)) return Task.FromResult(false);
+        return AndroidPermissions.EnsureAsync(permission);
+    }
 
     protected override IDisposable? OnAttachPlatform(AndroidPlatform platform, Bundle? savedInstanceState)
     {
@@ -287,6 +302,8 @@ public sealed class MainActivity : AwAUIAndroidActivity
 
     private void RegisterNetworkCallback()
     {
+        _wifiObserver ??= WifiNetworkObserver.Register(ApplicationContext ?? this, EnsureLanAccessAsync);
+
         if (_networkCallback is not null || !OperatingSystem.IsAndroidVersionAtLeast(24)) return;
         try
         {
@@ -303,6 +320,12 @@ public sealed class MainActivity : AwAUIAndroidActivity
 
     private void UnregisterNetworkCallback()
     {
+        if (_wifiObserver is { } wifiObserver)
+        {
+            _wifiObserver = null;
+            wifiObserver.Stop();
+        }
+
         if (_connectivityManager is { } manager && _networkCallback is { } callback)
         {
             try

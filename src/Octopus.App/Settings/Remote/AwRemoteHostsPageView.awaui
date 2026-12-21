@@ -233,8 +233,11 @@
                 }
 
                 var state = client.StateOf(peer.Id);
+                var throughRelay = client.IsThroughRelay(peer.Id);
                 var isCloud = peer.Kind == DeviceKind.Cloud || string.Equals(peer.Via, PairedVia.Account, StringComparison.Ordinal);
-                var route = peer.Addresses.FirstOrDefault() ?? (isCloud ? "Octopus Relay" : peer.Kind.ToString());
+                var route = throughRelay || peer.Addresses.Count == 0
+                    ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsViaRelay)
+                    : peer.Addresses.FirstOrDefault() ?? string.Empty;
                 _hosts.Add(new RemoteHostRow(
                     peer.Id,
                     string.IsNullOrWhiteSpace(peer.Name) ? peer.Id : peer.Name,
@@ -255,10 +258,13 @@
                 }
 
                 var isCloud = peer.Kind == DeviceKind.Cloud || string.Equals(peer.Via, PairedVia.Account, StringComparison.Ordinal);
+                var route = peer.IsThroughRelay || string.IsNullOrWhiteSpace(peer.PrimaryAddress)
+                    ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsViaRelay)
+                    : peer.PrimaryAddress!;
                 _hosts.Add(new RemoteHostRow(
                     peer.DeviceId,
                     peer.Name,
-                    isCloud ? "Octopus Cloud" : peer.Kind.ToString(),
+                    route,
                     isCloud,
                     Online: peer.IsOnline,
                     Connecting: peer.IsConnecting));

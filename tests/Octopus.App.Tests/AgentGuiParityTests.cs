@@ -7,6 +7,7 @@ using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
 using Octopus.App.AgentGui.Live;
 using Octopus.App.Explorer;
+using Octopus.App.Localization;
 using Octopus.App.Settings;
 using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
@@ -766,6 +767,102 @@ public sealed class AgentGuiParityTests
             queueCollapse = FindByAttr(root, "data-slot", "queue-tray-collapse");
             Assert.Equal("true", queueCollapse?.GetAttribute("data-expanded"));
             Assert.NotNull(FindByAttr(root, "data-slot", "queue-items-list"));
+        }
+        finally
+        {
+            ArcThemeManager.Apply(b => b.Motion(ArcMotionLevel.Full));
+        }
+    }
+
+    [Fact]
+    public void Streaming_work_group_shows_latest_five_ticker_rows_and_collapses_on_expand_or_finish()
+    {
+        using var session = AwTestApp.Fresh();
+        ArcThemeManager.Apply(b => b.Motion(ArcMotionLevel.Off));
+        try
+        {
+            var tabState = new AwAgentGuiTabState
+            {
+                AgentId = "claude",
+                AgentName = "Claude Code",
+                WorkingDirectory = session.Paths.Root,
+            };
+
+            var assistant = new AwTimelineMessageItem
+            {
+                Id = "a-ticker",
+                Kind = AwTimelineItemKind.Assistant,
+                AgentId = "claude",
+                AuthorName = "Claude Code",
+                ThinkingText = "Checking workspace structure first.",
+                IsStreaming = true,
+            };
+            for (var i = 1; i <= 6; i++)
+            {
+                assistant.ToolCalls.Add(new AwToolCallStep
+                {
+                    Id = $"tc-{i}",
+                    Title = "Bash",
+                    Target = $"step-{i}",
+                    Status = i == 6 ? "running" : "completed",
+                });
+            }
+
+            tabState.Messages.Add(assistant);
+
+            var lines = assistant.GetLiveTickerLines(static s => s);
+            Assert.Equal(AwTimelineMessageItem.MaxLiveTickerRows, lines.Count);
+            Assert.Equal("tc-2", lines[0].Key);
+            Assert.Equal("tc-6", lines[^1].Key);
+            Assert.Equal(0.28, lines[0].Opacity, precision: 2);
+            Assert.Equal(0.40, lines[1].Opacity, precision: 2);
+            Assert.Equal(0.56, lines[2].Opacity, precision: 2);
+            Assert.Equal(0.76, lines[3].Opacity, precision: 2);
+            Assert.Equal(1.00, lines[4].Opacity, precision: 2);
+
+            var tabView = new AwAgentGuiTabView
+            {
+                State = tabState,
+                MarkdownServices = AwMarkdownServicesFactory.Shared,
+            };
+
+            using var mounted = session.MountNode(tabView, new Size(960, 720));
+            session.PumpFrames(2);
+            var root = mounted.Root.RootElement;
+
+            var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(isZh ? "工作区" : "Workspace", assistant.WorkGroupHeaderTitle);
+
+            var tickerCollapse = FindByAttr(root, "data-slot", "work-group-ticker-collapse");
+            Assert.NotNull(tickerCollapse);
+            Assert.Equal("true", tickerCollapse!.GetAttribute("data-expanded"));
+
+            var tickerRows = FindAllByAttr(root, "data-slot", "timeline-work-ticker-row");
+            Assert.Equal(5, tickerRows.Count);
+
+            // Expanding full work group dynamically collapses the 5-row live ticker.
+            assistant.IsWorkGroupExpanded = true;
+            session.PumpFrames(2);
+            tickerCollapse = FindByAttr(root, "data-slot", "work-group-ticker-collapse");
+            Assert.Equal("false", tickerCollapse?.GetAttribute("data-expanded"));
+
+            // Finishing the turn collapses the live ticker even when the work group is collapsed.
+            assistant.IsWorkGroupExpanded = false;
+            assistant.IsStreaming = false;
+            session.PumpFrames(2);
+            tickerCollapse = FindByAttr(root, "data-slot", "work-group-ticker-collapse");
+            Assert.Equal("false", tickerCollapse?.GetAttribute("data-expanded"));
+            Assert.Equal(isZh ? "已完成 7 步" : "Completed 7 steps", assistant.WorkGroupHeaderTitle);
+
+            // In-place tool step status/duration mutation must immediately re-render the row (live subscription).
+            assistant.IsStreaming = true;
+            assistant.ToolCalls[5].Status = "waiting";
+            session.PumpFrames(2);
+            Assert.NotNull(FindByAttr(root, "data-slot", "timeline-work-waiting"));
+
+            assistant.WorkGroupDurationText = "1.2s";
+            session.PumpFrames(2);
+            Assert.Equal("1.2s", ExtractText(FindByAttr(root, "data-slot", "timeline-work-duration")));
         }
         finally
         {

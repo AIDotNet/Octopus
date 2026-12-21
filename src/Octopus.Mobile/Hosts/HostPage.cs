@@ -365,11 +365,7 @@ public sealed class HostPage : Component
             Header = new Navbar
             {
                 Title = Host.Name,
-                Subtitle = Host.Link == HostLink.Lan
-                    ? MobileLangResources.Get(MobileLangResourceKind.LinkLan)
-                    : Host.Link == HostLink.Relay
-                        ? MobileLangResources.Get(MobileLangResourceKind.LinkRelay)
-                        : MobileLangResources.Get(MobileLangResourceKind.LinkOffline),
+                Subtitle = DevicesTabView.FormatHostLinkText(Host),
                 ShowBackButton = true,
                 BackLabel = MobileLangResources.Get(MobileLangResourceKind.Back),
                 OnBack = () => Navigator?.Back(),
