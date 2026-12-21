@@ -25,9 +25,15 @@ public sealed class BotsTabView : Component
 
     public IRemoteWorkspace? Workspace { get; set; }
     public INavigator? Navigator { get; set; }
+    public Action? OnOpenNewBot { get; set; }
 
     public void OpenNewBotSheet()
     {
+        if (OnOpenNewBot is { } openExternal)
+        {
+            openExternal();
+            return;
+        }
         _newBotOpen = true;
         if (IsMounted) Invalidate();
     }
@@ -109,6 +115,7 @@ public sealed class BotsTabView : Component
             {
                 Header = MobileLangResources.Get(MobileLangResourceKind.GlobalSearchBotsHeader),
                 Inset = true,
+                Class = "mob-list-group",
                 Children = [.. rows],
             });
         }
@@ -132,7 +139,30 @@ public sealed class BotsTabView : Component
             {
                 Header = MobileLangResources.Get(MobileLangResourceKind.GlobalSearchGroupsHeader),
                 Inset = true,
+                Class = "mob-list-group",
                 Children = [.. rows],
+            });
+        }
+
+        if (bots.Count == 0 && groups.Count == 0)
+        {
+            children.Add(new Div
+            {
+                Class = "mob-card",
+                Children =
+                [
+                    new Text(MobileLangResources.Get(MobileLangResourceKind.BotsEmptyTitle)) { Class = "mob-card-title" },
+                    new Text(MobileLangResources.Get(MobileLangResourceKind.BotsEmptyHint)) { Class = "mob-card-muted" },
+                    new MobileButton
+                    {
+                        Label = MobileLangResources.Get(MobileLangResourceKind.BotsNewButton),
+                        Icon = ArcIcons.Plus,
+                        Variant = MobileButtonVariant.Filled,
+                        FullWidth = true,
+                        Class = "mob-btn-stretch",
+                        OnClick = _ => OpenNewBotSheet(),
+                    },
+                ],
             });
         }
 
@@ -201,7 +231,7 @@ public sealed class BotsTabView : Component
             });
         }
 
-        var root = new Div { Class = "mob-body", Children = [.. children] };
+        var root = new Div { Class = "mob-body mob-body-tabbed", Children = [.. children] };
         root.Attributes["data-testid"] = "bots-tab-view";
         return root;
     }

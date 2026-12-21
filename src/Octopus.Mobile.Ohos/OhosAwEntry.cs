@@ -4,6 +4,7 @@ using System.Runtime.InteropServices;
 using System.Text;
 using AwA.Arc;
 using AwA.Arc.Fonts;
+using AwAUI.Graphics;
 using AwAUI.HarmonyOS;
 using AwAUI.HarmonyOS.Interop;
 using AwAUI.Platform;
@@ -174,7 +175,18 @@ public sealed class OhosAwHost : IDisposable
         });
         window.SetExpectedFrameRateRange(OhosFrameRateRange.Adaptive);
 
+        MobileHost.PreferReducedGlassEffects = true;
+        MobileHost.PreferReducedMotion = true;
+        const long mib = 1024L * 1024L;
         var renderer = new SoftwareRenderBackend();
+        renderer.ConfigureCacheOptions(new RenderCacheOptions
+        {
+            MaxGpuResourceBytes = 32 * mib,
+            MaxGpuImageCacheBytes = 12 * mib,
+            MaxGpuLayerCacheBytes = 10 * mib,
+            MaxRasterImageCacheBytes = 12 * mib,
+            MaxGlyphCacheBytes = 4 * mib,
+        });
         var fonts = ArcFonts.CreateFontCollection(includeSystemFonts: true);
         var textEngine = new DefaultTextEngine(fonts);
 

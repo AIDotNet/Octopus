@@ -709,8 +709,12 @@ public sealed class ShellWorkspaceTests
         {
             var root = mountedEmpty.Root.RootElement;
             Assert.NotNull(FindByAttr(root, "data-slot", "octopus-sidebar-island"));
-            Assert.NotNull(FindByAttr(root, "data-slot", "octopus-sidebar-lead"));
-            Assert.NotNull(FindByAttr(root, "data-slot", "octopus-account-capsule"));
+            var sidebarLead = FindByAttr(root, "data-slot", "octopus-sidebar-lead");
+            Assert.NotNull(sidebarLead);
+            Assert.Null(FindByAttr(sidebarLead!, "data-slot", "octopus-brand-logo"));
+            Assert.Null(FindByAttr(root, "data-slot", "rail-device-badge"));
+            var leadDeviceMenu = FindByAttr(sidebarLead!, "data-slot", "panel-device-echo");
+            Assert.NotNull(leadDeviceMenu);
             Assert.NotNull(FindByAttr(root, "data-slot", "octopus-workspace-island"));
             Assert.NotNull(FindByAttr(root, "data-slot", "no-project-view"));
             Assert.Null(FindByAttr(root, "data-slot", "bot-panel-view"));
@@ -2038,6 +2042,110 @@ public sealed class ShellWorkspaceTests
         Assert.NotNull(FindByAttr(root, "data-probe-id", "codex-acp-probe"));
     }
 
+    [Fact]
+    public void Sidebar_lead_hosts_device_switcher_without_brand_logo_or_rail_avatar()
+    {
+        using var session = AwTestApp.Fresh();
+        Octopus.App.Localization.AppLangResources.SetLanguage("zh-CN");
+
+        var sidebar = new AwSidebarState();
+        sidebar.SetDevices(
+        [
+            new AwDeviceEntry("local", "Token的Mac", "Local", AwDeviceKind.Local, AwDeviceConnectionStatus.Online, ProjectCount: 1),
+            new AwDeviceEntry("remote:dev", "Linux Dev", "Desktop", AwDeviceKind.Remote, AwDeviceConnectionStatus.Online, ProjectCount: 2),
+        ], activeDeviceId: "local");
+        sidebar.SetProjects(
+        [
+            new AwProjectChipItem("p1", "Octopus", "/Users/token/code/Octopus/Octopus", "local"),
+        ], []);
+        sidebar.SelectProject("p1");
+
+        var shell = new OctopusAwShell
+        {
+            ThemeService = session.ThemeService,
+            SidebarState = sidebar,
+        };
+
+        using var mounted = session.MountNode(shell, new Size(1280, 800));
+        session.PumpFrames(2);
+        var root = mounted.Root.RootElement;
+
+        var sidebarLead = FindByAttr(root, "data-slot", "octopus-sidebar-lead");
+        var rail = FindByAttr(root, "data-slot", "octopus-rail");
+        var panel = FindByAttr(root, "data-slot", "octopus-project-panel");
+        Assert.NotNull(sidebarLead);
+        Assert.NotNull(rail);
+        Assert.NotNull(panel);
+
+        // Brand logo/name removed from top-left sidebar lead
+        Assert.Null(FindByAttr(sidebarLead!, "data-slot", "octopus-brand-logo"));
+        Assert.Null(FindByAttr(sidebarLead!, "data-slot", "octopus-account-capsule"));
+        var leadText = CollectText(sidebarLead!);
+        Assert.DoesNotContain("Octopus", leadText);
+        Assert.Contains("Token的Mac", leadText);
+        Assert.Contains("本机", leadText);
+
+        // Circular device/account avatar removed from left rail; duplicate row removed from project panel
+        Assert.Null(FindByAttr(rail!, "data-slot", "rail-device-badge"));
+        Assert.Null(FindByAttr(panel!, "data-slot", "panel-device-echo"));
+
+        // Device menu lives in sidebar lead above the project panel and rail bot chip, left of toggle-sidebar
+        var deviceMenu = FindByAttr(sidebarLead!, "data-slot", "panel-device-echo");
+        var toggleBtn = FindByAttr(sidebarLead!, "data-action", "toggle-sidebar");
+        var projectName = FindByAttr(panel!, "data-slot", "panel-project-name");
+        var botChip = FindByAttr(rail!, "data-slot", "rail-bot-chip");
+        Assert.NotNull(deviceMenu);
+        Assert.NotNull(toggleBtn);
+        Assert.NotNull(projectName);
+        Assert.NotNull(botChip);
+
+        var leadRect = sidebarLead!.GetBoundingRect();
+        var deviceRect = deviceMenu!.GetBoundingRect();
+        var toggleRect = toggleBtn!.GetBoundingRect();
+        var projectRect = projectName!.GetBoundingRect();
+        var botRect = botChip!.GetBoundingRect();
+
+        Assert.True(deviceRect.Width > 0 && deviceRect.Height > 0);
+        Assert.True(deviceRect.Y >= leadRect.Y - 1 && deviceRect.Y + deviceRect.Height <= leadRect.Y + leadRect.Height + 1);
+        Assert.True(deviceRect.X + deviceRect.Width <= toggleRect.X + 1);
+        Assert.True(deviceRect.Y + deviceRect.Height <= projectRect.Y + 1);
+        Assert.True(deviceRect.Y + deviceRect.Height <= botRect.Y + 1);
+
+        // Clicking the moved device menu opens the device switcher popover
+        Assert.False(sidebar.IsDeviceSwitcherOpen);
+        var clickPoint = new Point(deviceRect.X + deviceRect.Width / 2, deviceRect.Y + deviceRect.Height / 2);
+        mounted.Root.Input.DispatchPointer(
+            new RawPointerEvent(
+                RawPointerEventType.Down,
+                PointerType.Mouse,
+                0,
+                clickPoint,
+                PointerButtons.Left,
+                PointerButtons.Left,
+                KeyModifiers.None,
+                TimeSpan.Zero),
+            deviceMenu);
+        mounted.Root.Input.DispatchPointer(
+            new RawPointerEvent(
+                RawPointerEventType.Up,
+                PointerType.Mouse,
+                0,
+                clickPoint,
+                PointerButtons.Left,
+                PointerButtons.None,
+                KeyModifiers.None,
+                TimeSpan.FromMilliseconds(10)),
+            deviceMenu);
+        session.PumpFrames(2);
+
+        Assert.True(sidebar.IsDeviceSwitcherOpen);
+        var popover = FindByAttr(root, "data-slot", "octopus-device-popover");
+        Assert.NotNull(popover);
+        var popoverText = CollectText(popover!);
+        Assert.Contains("Token的Mac", popoverText);
+        Assert.Contains("Linux Dev", popoverText);
+    }
+
     private static Element? FindPaneHost(Element root, string paneId)
     {
         if (string.Equals(root.GetAttribute("data-slot"), "octopus-dock-pane-host", StringComparison.Ordinal)
@@ -2090,5 +2198,25 @@ public sealed class ShellWorkspaceTests
         }
 
         return null;
+    }
+
+    private static string CollectText(Element root)
+    {
+        var sb = new System.Text.StringBuilder();
+        CollectTextCore(root, sb);
+        return sb.ToString();
+    }
+
+    private static void CollectTextCore(Element node, System.Text.StringBuilder sb)
+    {
+        if (!string.IsNullOrWhiteSpace(node.TextContent))
+        {
+            sb.Append(node.TextContent).Append(' ');
+        }
+
+        foreach (var child in node.Children)
+        {
+            CollectTextCore(child, sb);
+        }
     }
 }

@@ -62,7 +62,7 @@ public sealed class AgentGuiParityTests
         using var mounted = session.MountNode(host, new Size(340, 720));
         var root = mounted.Root.RootElement;
 
-        // Rail parity slots
+        // Rail parity slots (device avatar removed from rail; device switcher moved to sidebar top bar)
         Assert.NotNull(FindByAttr(root, "data-slot", "octopus-rail"));
         Assert.NotNull(FindByAttr(root, "data-project-chip", "proj-1"));
         Assert.NotNull(FindByAttr(root, "data-slot", "rail-active-pill"));
@@ -70,10 +70,10 @@ public sealed class AgentGuiParityTests
         Assert.NotNull(FindByAttr(root, "data-slot", "rail-bot-chip"));
         Assert.NotNull(FindByAttr(root, "data-slot", "rail-marketplace-btn"));
         Assert.NotNull(FindByAttr(root, "data-slot", "rail-settings-btn"));
-        Assert.NotNull(FindByAttr(root, "data-slot", "rail-device-badge"));
+        Assert.Null(FindByAttr(root, "data-slot", "rail-device-badge"));
 
-        // Panel parity slots: remote device selector, dirty pill, compact session row with hover close/popout
-        Assert.NotNull(FindByAttr(root, "data-slot", "panel-device-echo"));
+        // Panel parity slots: dirty pill, compact session row with hover close/popout (device echo moved to sidebar lead)
+        Assert.Null(FindByAttr(root, "data-slot", "panel-device-echo"));
         Assert.NotNull(FindByAttr(root, "data-slot", "panel-new-session-btn"));
         Assert.NotNull(FindByAttr(root, "data-slot", "workspace-dirty-pill"));
         Assert.NotNull(FindByAttr(root, "data-session-row", "s-1"));

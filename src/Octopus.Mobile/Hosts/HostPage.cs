@@ -120,16 +120,24 @@ public sealed class HostPage : Component
         var workspace = Workspace ?? MobileHost.Workspace;
         var children = new List<Node>();
 
-        // Platform management shortcuts (Usage, Tunnels, Desktop Settings)
+        // Platform management shortcuts (Remote Desktop for Cloud hosts, Usage, Tunnels, Desktop Settings)
+        var shortcutButtons = new List<Node>();
+        if (Host.IsCloud)
+        {
+            shortcutButtons.Add(BuildPlatformShortcutButton(
+                "host-open-cloud-desktop",
+                MobileLangResources.Get(MobileLangResourceKind.CloudDesktopTitle),
+                ArcIcons.Monitor,
+                () => Navigator?.ShowCloudDesktop(Host)));
+        }
+        shortcutButtons.Add(BuildPlatformShortcutButton("host-open-usage", MobileLangResources.Get(MobileLangResourceKind.UsageTitle), ArcIcons.Sparkles, () => Navigator?.ShowUsage(Host)));
+        shortcutButtons.Add(BuildPlatformShortcutButton("host-open-tunnels", MobileLangResources.Get(MobileLangResourceKind.TunnelsTitle), ArcIcons.Link2, () => Navigator?.ShowTunnels(Host)));
+        shortcutButtons.Add(BuildPlatformShortcutButton("host-open-desktop-settings", MobileLangResources.Get(MobileLangResourceKind.DesktopSettingsTitle), ArcIcons.Settings, () => Navigator?.ShowDesktopSettings(Host)));
+
         var platformShortcuts = new Div
         {
             Class = "mob-chip-wrap",
-            Children =
-            [
-                BuildPlatformShortcutButton("host-open-usage", MobileLangResources.Get(MobileLangResourceKind.UsageTitle), ArcIcons.Sparkles, () => Navigator?.ShowUsage(Host)),
-                BuildPlatformShortcutButton("host-open-tunnels", MobileLangResources.Get(MobileLangResourceKind.TunnelsTitle), ArcIcons.Link2, () => Navigator?.ShowTunnels(Host)),
-                BuildPlatformShortcutButton("host-open-desktop-settings", MobileLangResources.Get(MobileLangResourceKind.DesktopSettingsTitle), ArcIcons.Settings, () => Navigator?.ShowDesktopSettings(Host)),
-            ],
+            Children = [.. shortcutButtons],
         };
         platformShortcuts.Attributes["data-testid"] = "host-platform-actions";
         children.Add(platformShortcuts);
@@ -337,6 +345,7 @@ public sealed class HostPage : Component
 
         var sheet = new Sheet
         {
+            Class = "mob-overlay-interactive",
             Open = _newSessionOpen,
             OpenChanged = open =>
             {

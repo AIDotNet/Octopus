@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Serialization;
 using AwA.Arc;
 using AwA.Arc.Mobile;
+using AwA.Arc.Special;
 using AwAUI.UI;
 using Octopus.Mobile.Account;
 using Octopus.Mobile.Bots;
@@ -56,7 +57,7 @@ internal sealed partial class QuickDispatchOutboxJsonContext : JsonSerializerCon
 
 /// <summary>
 /// Four-tab primary mobile workspace screen (<c>Activity</c>, <c>Bots</c>, <c>Devices</c>, <c>Me</c>)
-/// built on <see cref="Page"/>, <see cref="Tabbar"/>, <see cref="Sheet"/>,
+/// built on <see cref="Page"/>, <see cref="Tabbar"/>, <see cref="PullToRefresh"/>, <see cref="Sheet"/>,
 /// and <see cref="ActionSheet"/>, including Quick Dispatch with target selector, quick prompt chips,
 /// and a persisted offline Outbox (<c>quick-dispatch-outbox.json</c>).
 /// </summary>
@@ -78,10 +79,18 @@ public sealed class MainTabsPage : Component
     private string? _dispatchError;
     private string? _dispatchNotice;
     private bool _botsAddMenuOpen;
+    private bool _newBotOpen;
+    private string _newBotName = string.Empty;
+    private string _newBotSoul = string.Empty;
     private bool _isRefreshing;
     private IDisposable? _overlayBackSubscription;
-    private readonly BotsTabView _botsTabView = new();
     private readonly List<QuickDispatchOutboxRecord> _outbox = [];
+    private int _invalidateQueued;
+    private GlassTab[]? _cachedGlassTabs;
+    private int _cachedActivityBadge = -1;
+    private int _cachedBotsBadge = -1;
+    private int _cachedMeBadge = -1;
+    private string? _cachedTabsLanguage;
 
     public IRemoteWorkspace? Workspace { get; set; }
     public IAccountSession? Account { get; set; }
@@ -308,9 +317,19 @@ public sealed class MainTabsPage : Component
         _overlayBackSubscription = null;
     }
 
-    private void OnChanged() => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
-    private void OnSafeAreaChanged(AwAUI.Platform.Thickness _) => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
-    private void OnLanguageChanged(object? sender, string language) => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
+    private void OnChanged()
+    {
+        // Coalesce rapid workspace/account bursts into a single UI invalidation frame.
+        if (Interlocked.Exchange(ref _invalidateQueued, 1) != 0) return;
+        MobileUiDispatcher.Post(() =>
+        {
+            Volatile.Write(ref _invalidateQueued, 0);
+            if (IsMounted) Invalidate();
+        });
+    }
+
+    private void OnSafeAreaChanged(AwAUI.Platform.Thickness _) => OnChanged();
+    private void OnLanguageChanged(object? sender, string language) => OnChanged();
 
     private async Task RefreshWorkspaceAsync(IRemoteWorkspace workspace)
     {
@@ -351,6 +370,12 @@ public sealed class MainTabsPage : Component
             if (IsMounted) Invalidate();
             return true;
         }
+        if (_newBotOpen)
+        {
+            _newBotOpen = false;
+            if (IsMounted) Invalidate();
+            return true;
+        }
         return false;
     }
 
@@ -360,91 +385,137 @@ public sealed class MainTabsPage : Component
         var account = Account ?? MobileHost.Account;
         var updater = Updater ?? MobileHost.Updater;
 
-        var activityBadge = workspace.PendingApprovals.Count
-            + workspace.Hosts.SelectMany(static h => h.Projects).SelectMany(static p => p.Sessions).Count(static s => s.Activity == SessionActivity.Waiting);
-        var botsBadge = workspace.Hosts.SelectMany(static h => h.Bots).Count();
+        var waitingCount = 0;
+        var botsCount = 0;
+        var onlineHostsCount = 0;
+        foreach (var host in workspace.Hosts)
+        {
+            if (host.IsPaired && host.IsOnline)
+            {
+                onlineHostsCount++;
+            }
+
+            botsCount += host.Bots.Count;
+            foreach (var project in host.Projects)
+            {
+                foreach (var session in project.Sessions)
+                {
+                    if (session.Activity == SessionActivity.Waiting)
+                    {
+                        waitingCount++;
+                    }
+                }
+            }
+        }
+
+        var activityBadge = workspace.PendingApprovals.Count + waitingCount;
         var meBadge = updater.State == MobileUpdateState.Available ? 1 : 0;
 
         var (title, subtitle) = _activeTabId switch
         {
-            TabBotsId => (MobileLangResources.Get(MobileLangResourceKind.TabBots), $"{botsBadge} bots"),
-            TabHostsId => (MobileLangResources.Get(MobileLangResourceKind.TabHosts), $"{workspace.Hosts.Count(static h => h.IsOnline)} online"),
-            TabAccountId => (MobileLangResources.Get(MobileLangResourceKind.TabMe), account.DisplayName),
-            _ => (MobileLangResources.Get(MobileLangResourceKind.TabActivity), $"{workspace.PendingApprovals.Count} pending"),
+            TabBotsId => (
+                MobileLangResources.Get(MobileLangResourceKind.TabBots),
+                botsCount > 0 ? MobileLangResources.Format(MobileLangResourceKind.BotsFilterAll, botsCount) : MobileLangResources.Get(MobileLangResourceKind.BotsEmptyTitle)),
+            TabHostsId => (
+                MobileLangResources.Get(MobileLangResourceKind.TabHosts),
+                onlineHostsCount > 0
+                    ? $"{onlineHostsCount} {MobileLangResources.Get(MobileLangResourceKind.HostsOnline)}"
+                    : MobileLangResources.Get(MobileLangResourceKind.HostsOffline)),
+            TabAccountId => (
+                MobileLangResources.Get(MobileLangResourceKind.TabMe),
+                account.IsSignedIn ? (account.Email ?? account.DisplayName) : MobileLangResources.Get(MobileLangResourceKind.MeStatusLocal)),
+            _ => (
+                MobileLangResources.Get(MobileLangResourceKind.TabActivity),
+                activityBadge > 0
+                    ? $"{activityBadge} · {MobileLangResources.Get(MobileLangResourceKind.ActivityWaitingHeader)}"
+                    : MobileLangResources.Get(MobileLangResourceKind.ActivityAllClearTitle)),
         };
 
-        var headerActions = new List<Node>
-        {
-            new IconButton
-            {
-                Icon = ArcIcons.RefreshCw,
-                Variant = IconButtonVariant.Tinted,
-                Disabled = _isRefreshing,
-                AriaLabel = MobileLangResources.Get(MobileLangResourceKind.Refresh),
-                OnClick = ev => { _ = RefreshWorkspaceAsync(workspace); },
-            },
-        };
-        if (_activeTabId is TabActivityId or TabHostsId)
-        {
-            headerActions.Add(new IconButton
-            {
-                Icon = ArcIcons.Search,
-                Variant = IconButtonVariant.Tinted,
-                AriaLabel = MobileLangResources.Get(MobileLangResourceKind.GlobalSearchTitle),
-                OnClick = _ => OpenQuickSearch(),
-            });
-        }
+        var headerActions = new List<Node>();
         if (_activeTabId == TabActivityId)
         {
-            var notifBtn = new IconButton
-            {
-                Icon = ArcIcons.Bell,
-                Variant = MobileHost.Notifications.UnreadCount > 0 ? IconButtonVariant.Filled : IconButtonVariant.Tinted,
-                AriaLabel = MobileLangResources.Get(MobileLangResourceKind.SettingsSectionNotifications),
-                OnClick = _ => Navigator?.ShowNotifications(),
-            };
-            var notifWrap = new Div { Children = [notifBtn] };
-            notifWrap.Attributes["data-testid"] = "main-tabs-notifications-btn";
-            headerActions.Add(notifWrap);
-
-            headerActions.Add(new IconButton
-            {
-                Icon = ArcIcons.Mic,
-                Variant = IconButtonVariant.Filled,
-                AriaLabel = MobileLangResources.Get(MobileLangResourceKind.QuickDispatchSheetTitle),
-                OnClick = _ => OpenQuickDispatch(),
-            });
+            headerActions.Add(BuildGlassHeaderButton(
+                icon: ArcIcons.RefreshCw,
+                ariaLabel: MobileLangResources.Get(MobileLangResourceKind.Refresh),
+                disabled: _isRefreshing,
+                accent: false,
+                badgeCount: 0,
+                testId: null,
+                onClick: () => { _ = RefreshWorkspaceAsync(workspace); }));
+            headerActions.Add(BuildGlassHeaderButton(
+                icon: ArcIcons.Search,
+                ariaLabel: MobileLangResources.Get(MobileLangResourceKind.GlobalSearchTitle),
+                disabled: false,
+                accent: false,
+                badgeCount: 0,
+                testId: null,
+                onClick: OpenQuickSearch));
+            headerActions.Add(BuildGlassHeaderButton(
+                icon: ArcIcons.Bell,
+                ariaLabel: MobileLangResources.Get(MobileLangResourceKind.SettingsSectionNotifications),
+                disabled: false,
+                accent: MobileHost.Notifications.UnreadCount > 0,
+                badgeCount: MobileHost.Notifications.UnreadCount,
+                testId: "main-tabs-notifications-btn",
+                onClick: () => Navigator?.ShowNotifications()));
         }
         else if (_activeTabId == TabBotsId)
         {
-            headerActions.Add(new IconButton
-            {
-                Icon = ArcIcons.Clock,
-                Variant = IconButtonVariant.Tinted,
-                AriaLabel = MobileLangResources.Get(MobileLangResourceKind.BotCalendarTitle),
-                OnClick = _ => Navigator?.ShowBotCalendar(),
-            });
-            headerActions.Add(new IconButton
-            {
-                Icon = ArcIcons.Plus,
-                Variant = IconButtonVariant.Filled,
-                AriaLabel = MobileLangResources.Get(MobileLangResourceKind.BotsAddMenuTitle),
-                OnClick = ev =>
+            headerActions.Add(BuildGlassHeaderButton(
+                icon: ArcIcons.Clock,
+                ariaLabel: MobileLangResources.Get(MobileLangResourceKind.BotCalendarTitle),
+                disabled: false,
+                accent: false,
+                badgeCount: 0,
+                testId: null,
+                onClick: () => Navigator?.ShowBotCalendar()));
+            headerActions.Add(BuildGlassHeaderButton(
+                icon: ArcIcons.Plus,
+                ariaLabel: MobileLangResources.Get(MobileLangResourceKind.BotsAddMenuTitle),
+                disabled: false,
+                accent: true,
+                badgeCount: 0,
+                testId: null,
+                onClick: () =>
                 {
                     _botsAddMenuOpen = true;
                     if (IsMounted) Invalidate();
-                },
-            });
+                }));
         }
         else if (_activeTabId == TabHostsId)
         {
-            headerActions.Add(new IconButton
+            headerActions.Add(BuildGlassHeaderButton(
+                icon: ArcIcons.Search,
+                ariaLabel: MobileLangResources.Get(MobileLangResourceKind.GlobalSearchTitle),
+                disabled: false,
+                accent: false,
+                badgeCount: 0,
+                testId: null,
+                onClick: OpenQuickSearch));
+            headerActions.Add(BuildGlassHeaderButton(
+                icon: ArcIcons.Plus,
+                ariaLabel: MobileLangResources.Get(MobileLangResourceKind.AddHost),
+                disabled: false,
+                accent: true,
+                badgeCount: 0,
+                testId: null,
+                onClick: () => Navigator?.ShowAddHost()));
+        }
+        else if (_activeTabId == TabAccountId)
+        {
+            headerActions.Add(new Span
             {
-                Icon = ArcIcons.Plus,
-                Variant = IconButtonVariant.Filled,
-                AriaLabel = MobileLangResources.Get(MobileLangResourceKind.AddHost),
-                OnClick = _ => Navigator?.ShowAddHost(),
+                Class = account.IsSignedIn ? "mob-pill mob-pill-success" : "mob-pill",
+                Children = [new Text(MobileLangResources.Get(account.IsSignedIn ? MobileLangResourceKind.MeStatusOnline : MobileLangResourceKind.MeStatusLocal))],
             });
+            headerActions.Add(BuildGlassHeaderButton(
+                icon: ArcIcons.RefreshCw,
+                ariaLabel: MobileLangResources.Get(MobileLangResourceKind.Refresh),
+                disabled: _isRefreshing,
+                accent: false,
+                badgeCount: 0,
+                testId: null,
+                onClick: () => { _ = RefreshWorkspaceAsync(workspace); }));
         }
 
         var header = new Div
@@ -465,35 +536,40 @@ public sealed class MainTabsPage : Component
             ],
         };
 
-        _botsTabView.Workspace = workspace;
-        _botsTabView.Navigator = Navigator;
-
         Node tabBody = _activeTabId switch
         {
-            TabBotsId => _botsTabView,
-            TabHostsId => new DevicesTabView { Workspace = workspace, Navigator = Navigator },
-            TabAccountId => new AccountTabView { Account = account, Workspace = workspace, Updater = updater, Navigator = Navigator },
-            _ => new ActivityTabView { Workspace = workspace, Navigator = Navigator, OnOpenQuickDispatch = () => OpenQuickDispatch() },
-        };
-
-        var tabbar = new Tabbar
-        {
-            ActiveId = _activeTabId,
-            ActiveIdChanged = id =>
+            TabBotsId => new BotsTabView
             {
-                _activeTabId = id;
-                if (IsMounted) Invalidate();
+                Key = TabBotsId,
+                Workspace = workspace,
+                Navigator = Navigator,
+                OnOpenNewBot = () =>
+                {
+                    _newBotOpen = true;
+                    if (IsMounted) Invalidate();
+                },
             },
-            Items =
-            [
-                new TabbarItem(TabActivityId, MobileLangResources.Get(MobileLangResourceKind.TabActivity), ArcIcons.Sparkles, activityBadge),
-                new TabbarItem(TabBotsId, MobileLangResources.Get(MobileLangResourceKind.TabBots), ArcIcons.MessageSquare, botsBadge),
-                new TabbarItem(TabHostsId, MobileLangResources.Get(MobileLangResourceKind.TabHosts), ArcIcons.Monitor),
-                new TabbarItem(TabAccountId, MobileLangResources.Get(MobileLangResourceKind.TabMe), ArcIcons.User, meBadge),
-            ],
+            TabHostsId => new DevicesTabView { Key = TabHostsId, Workspace = workspace, Navigator = Navigator },
+            TabAccountId => new AccountTabView
+            {
+                Key = TabAccountId,
+                Account = account,
+                Workspace = workspace,
+                Updater = updater,
+                Navigator = Navigator,
+                OnOpenQuickSearch = OpenQuickSearch,
+            },
+            _ => new ActivityTabView { Key = TabActivityId, Workspace = workspace, Navigator = Navigator, OnOpenQuickDispatch = () => OpenQuickDispatch() },
         };
 
-        var overlayNodes = new List<Node>();
+        var tabbar = BuildFloatingTabbar(activityBadge, botsCount, meBadge);
+
+        var hasModalOverlay = _searchOpen || _quickDispatchOpen || _botsAddMenuOpen || _newBotOpen;
+        var overlayNodes = new List<Node> { tabbar };
+        if (_activeTabId == TabActivityId && !hasModalOverlay)
+        {
+            overlayNodes.Add(BuildQuickDispatchFab());
+        }
         if (_searchOpen)
         {
             overlayNodes.Add(BuildSearchSheet(workspace));
@@ -506,6 +582,7 @@ public sealed class MainTabsPage : Component
         {
             overlayNodes.Add(new ActionSheet
             {
+                Class = "mob-overlay-interactive",
                 Open = true,
                 OpenChanged = open =>
                 {
@@ -519,7 +596,7 @@ public sealed class MainTabsPage : Component
                     new ActionSheetItem(MobileLangResources.Get(MobileLangResourceKind.BotsNewButton), ArcIcons.Plus, OnClick: () =>
                     {
                         _botsAddMenuOpen = false;
-                        _botsTabView.OpenNewBotSheet();
+                        _newBotOpen = true;
                         if (IsMounted) Invalidate();
                     }),
                     new ActionSheetItem(MobileLangResources.Get(MobileLangResourceKind.BotCalendarTitle), ArcIcons.CalendarDays, OnClick: () =>
@@ -530,6 +607,10 @@ public sealed class MainTabsPage : Component
                 ],
             });
         }
+        if (_newBotOpen)
+        {
+            overlayNodes.Add(BuildNewBotSheet(workspace));
+        }
 
         return new Page
         {
@@ -538,13 +619,237 @@ public sealed class MainTabsPage : Component
             SafeAreaBottom = SafeArea?.Bottom ?? 0,
             Scrollable = true,
             Header = header,
-            Footer = tabbar,
-            Overlay = overlayNodes.Count > 0 ? new Div { Children = [.. overlayNodes] } : null,
-            // Mount tabBody directly in Page's scroll container: AwA.Arc.Mobile 0.3.0-preview.5 PullToRefresh
-            // unconditionally captures PointerDown (swallowing child ListItem/Button clicks) and omits shrink-0
-            // with overflow-hidden (collapsing the scrollable area to viewport height).
-            Children = [tabBody],
+            Overlay = new Div { Style = "position: relative; width: 100%; height: 100%;", Children = [.. overlayNodes] },
+            Children =
+            [
+                new PullToRefresh
+                {
+                    IsRefreshing = _isRefreshing,
+                    OnRefreshAsync = () => RefreshWorkspaceAsync(workspace),
+                    Children = [tabBody],
+                },
+            ],
         };
+    }
+
+    private static Node BuildGlassHeaderButton(
+        AwAUI.Svg.SvgDocument icon,
+        string ariaLabel,
+        bool disabled,
+        bool accent,
+        int badgeCount,
+        string? testId,
+        Action onClick)
+    {
+        var btnChildren = new List<Node>
+        {
+            new Svg(icon) { Style = "width: 17px; height: 17px; pointer-events: none;" },
+        };
+        if (badgeCount > 0)
+        {
+            btnChildren.Add(new Span
+            {
+                Class = "mob-glass-badge",
+                Children = [new Text(badgeCount > 99 ? "99+" : badgeCount.ToString())],
+            });
+        }
+
+        var btn = new AwAUI.UI.Button
+        {
+            Class = accent ? "mob-glass-btn mob-glass-btn-accent" : "mob-glass-btn",
+            Disabled = disabled,
+            AriaLabel = ariaLabel,
+            Children = [.. btnChildren],
+            OnClick = _ => onClick(),
+        };
+        if (!string.IsNullOrEmpty(testId))
+        {
+            btn.Attributes["data-testid"] = testId;
+        }
+        return btn;
+    }
+
+    private void HandleGlassTabSelect(int _, GlassTab tab)
+    {
+        Haptics.Trigger(HapticKind.Selection);
+        SelectTab(tab.Id);
+    }
+
+    private Node BuildFloatingTabbar(int activityBadge, int botsBadge, int meBadge)
+    {
+        var currentLanguage = MobileLangResources.CurrentLanguage;
+        if (_cachedGlassTabs is null
+            || _cachedActivityBadge != activityBadge
+            || _cachedBotsBadge != botsBadge
+            || _cachedMeBadge != meBadge
+            || !string.Equals(_cachedTabsLanguage, currentLanguage, StringComparison.Ordinal))
+        {
+            _cachedGlassTabs =
+            [
+                new()
+                {
+                    Id = TabActivityId,
+                    Label = MobileLangResources.Get(MobileLangResourceKind.TabActivity),
+                    Icon = ArcIcons.Sparkles,
+                    Badge = FormatTabBadge(activityBadge),
+                },
+                new()
+                {
+                    Id = TabBotsId,
+                    Label = MobileLangResources.Get(MobileLangResourceKind.TabBots),
+                    Icon = ArcIcons.MessageSquare,
+                    Badge = FormatTabBadge(botsBadge),
+                },
+                new()
+                {
+                    Id = TabHostsId,
+                    Label = MobileLangResources.Get(MobileLangResourceKind.TabHosts),
+                    Icon = ArcIcons.Monitor,
+                },
+                new()
+                {
+                    Id = TabAccountId,
+                    Label = MobileLangResources.Get(MobileLangResourceKind.TabMe),
+                    Icon = ArcIcons.User,
+                    Badge = FormatTabBadge(meBadge),
+                },
+            ];
+            _cachedActivityBadge = activityBadge;
+            _cachedBotsBadge = botsBadge;
+            _cachedMeBadge = meBadge;
+            _cachedTabsLanguage = currentLanguage;
+        }
+
+        var selectedIndex = _activeTabId switch
+        {
+            TabBotsId => 1,
+            TabHostsId => 2,
+            TabAccountId => 3,
+            _ => 0,
+        };
+
+        // On software/emulated mobile renderers, use ReduceTransparency (crisp opaque floating pill +
+        // active capsule) so scrolling keeps FramebufferShift active with zero text bleed-through and zero
+        // per-frame blur overhead. On real hardware GPUs, keep frosted glass with a tuned 14px blur and
+        // disabled pointer-hover sheen.
+        var reducedGlass = MobileHost.PreferReducedGlassEffects;
+        var glassBar = new GlassTabBar
+        {
+            Tabs = _cachedGlassTabs,
+            SelectedIndex = selectedIndex,
+            ShowLabels = true,
+            ReduceTransparency = reducedGlass,
+            NoBackdrop = reducedGlass,
+            BlurRadius = reducedGlass ? 0 : 14,
+            SheenIntensity = 0,
+            Class = "mob-glass-tabbar",
+            OnSelect = HandleGlassTabSelect,
+        };
+
+        var bottomPadding = (SafeArea?.Bottom ?? 0) + 10;
+        var dockShell = new Div
+        {
+            Class = "mob-dock-shell",
+            Style = $"padding-bottom: {bottomPadding:0}px;",
+            Children = [glassBar],
+        };
+        dockShell.Attributes["data-active-id"] = _activeTabId;
+        dockShell.Attributes["data-testid"] = "main-floating-tabbar";
+        return dockShell;
+    }
+
+    private static string? FormatTabBadge(int count) =>
+        count <= 0 ? null : count > 99 ? "99+" : count.ToString();
+
+    private Node BuildQuickDispatchFab()
+    {
+        var bottomOffset = (SafeArea?.Bottom ?? 0) + 78;
+        var fabBtn = new AwAUI.UI.Button
+        {
+            Class = "mob-fab-btn",
+            AriaLabel = MobileLangResources.Get(MobileLangResourceKind.QuickDispatchSheetTitle),
+            Children =
+            [
+                new Svg(ArcIcons.Mic) { Style = "width: 16px; height: 16px; pointer-events: none;" },
+                new Text(MobileLangResources.Get(MobileLangResourceKind.QuickDispatchFabLabel)),
+            ],
+            OnClick = _ => OpenQuickDispatch(),
+        };
+        fabBtn.Attributes["data-testid"] = "quick-dispatch-fab";
+
+        return new Div
+        {
+            Class = "mob-fab-wrap",
+            Style = $"bottom: {bottomOffset:0}px;",
+            Children = [fabBtn],
+        };
+    }
+
+    private Node BuildNewBotSheet(IRemoteWorkspace workspace) =>
+        new Sheet
+        {
+            Class = "mob-overlay-interactive",
+            Open = true,
+            OpenChanged = open =>
+            {
+                _newBotOpen = open;
+                if (IsMounted) Invalidate();
+            },
+            Title = MobileLangResources.Get(MobileLangResourceKind.BotsNewButton),
+            ShowGrabber = true,
+            Detents = [0.7],
+            Children =
+            [
+                new Div
+                {
+                    Class = "mob-body",
+                    Children =
+                    [
+                        new TextField
+                        {
+                            Label = MobileLangResources.Get(MobileLangResourceKind.BotsNewBotNameLabel),
+                            Placeholder = MobileLangResources.Get(MobileLangResourceKind.BotsNewBotNamePlaceholder),
+                            Value = _newBotName,
+                            ValueChanged = v =>
+                            {
+                                _newBotName = v;
+                                if (IsMounted) Invalidate();
+                            },
+                        },
+                        new MobileTextArea
+                        {
+                            Label = MobileLangResources.Get(MobileLangResourceKind.BotsNewBotSoulLabel),
+                            Placeholder = MobileLangResources.Get(MobileLangResourceKind.BotsNewBotSoulPlaceholder),
+                            Value = _newBotSoul,
+                            ValueChanged = v =>
+                            {
+                                _newBotSoul = v;
+                                if (IsMounted) Invalidate();
+                            },
+                            Rows = 3,
+                        },
+                        new MobileButton
+                        {
+                            Label = MobileLangResources.Get(MobileLangResourceKind.BotsNewBotCreate),
+                            Variant = MobileButtonVariant.Filled,
+                            FullWidth = true,
+                            Class = "mob-btn-stretch",
+                            OnClick = _ => CreateNewBot(workspace),
+                        },
+                    ],
+                },
+            ],
+        };
+
+    private void CreateNewBot(IRemoteWorkspace workspace)
+    {
+        var host = workspace.Hosts.FirstOrDefault(static h => h.IsPaired && h.IsOnline);
+        if (host is null || string.IsNullOrWhiteSpace(_newBotName)) return;
+        _ = workspace.CreateBotAsync(host, _newBotName.Trim(), "claude", _newBotSoul);
+        _newBotName = string.Empty;
+        _newBotSoul = string.Empty;
+        _newBotOpen = false;
+        if (IsMounted) Invalidate();
     }
 
     private Node BuildSearchSheet(IRemoteWorkspace workspace)
@@ -593,6 +898,7 @@ public sealed class MainTabsPage : Component
 
         return new Sheet
         {
+            Class = "mob-overlay-interactive",
             Open = true,
             OpenChanged = open =>
             {
@@ -607,21 +913,49 @@ public sealed class MainTabsPage : Component
                 new Div
                 {
                     Class = "mob-body",
+                    Style = "padding-left: 0; padding-right: 0;",
                     Children =
                     [
-                        new Searchbar
+                        new Div
                         {
-                            Value = _searchQuery,
-                            ValueChanged = v =>
-                            {
-                                _searchQuery = v;
-                                if (IsMounted) Invalidate();
-                            },
-                            Placeholder = MobileLangResources.Get(MobileLangResourceKind.GlobalSearchPlaceholder),
-                            Clearable = true,
+                            Class = "mob-row",
+                            Style = "gap: 8px;",
+                            Children =
+                            [
+                                new Div
+                                {
+                                    Style = "flex: 1 1 0; min-width: 0;",
+                                    Children =
+                                    [
+                                        new Searchbar
+                                        {
+                                            Value = _searchQuery,
+                                            ValueChanged = v =>
+                                            {
+                                                _searchQuery = v;
+                                                if (IsMounted) Invalidate();
+                                            },
+                                            Placeholder = MobileLangResources.Get(MobileLangResourceKind.GlobalSearchPlaceholder),
+                                            Clearable = true,
+                                        },
+                                    ],
+                                },
+                                BuildGlassHeaderButton(
+                                    icon: ArcIcons.X,
+                                    ariaLabel: MobileLangResources.Get(MobileLangResourceKind.Cancel),
+                                    disabled: false,
+                                    accent: false,
+                                    badgeCount: 0,
+                                    testId: "search-sheet-close-btn",
+                                    onClick: () =>
+                                    {
+                                        _searchOpen = false;
+                                        if (IsMounted) Invalidate();
+                                    }),
+                            ],
                         },
                         results.Count > 0
-                            ? new ListGroup { Inset = true, Children = [.. results] }
+                            ? new ListGroup { Inset = true, Class = "mob-list-group", Children = [.. results] }
                             : new Text(MobileLangResources.Get(MobileLangResourceKind.GlobalSearchEmpty)) { Class = "mob-card-muted" },
                     ],
                 },
@@ -636,7 +970,27 @@ public sealed class MainTabsPage : Component
         var items = new List<Node>();
 
         // 1. Target selector (Projects + Bots across paired hosts)
-        items.Add(new Text(MobileLangResources.Get(MobileLangResourceKind.QuickDispatchTargetLabel)) { Class = "mob-section-title" });
+        items.Add(new Div
+        {
+            Class = "mob-row",
+            Style = "justify-content: space-between;",
+            Children =
+            [
+                new Text(MobileLangResources.Get(MobileLangResourceKind.QuickDispatchTargetLabel)) { Class = "mob-section-title" },
+                BuildGlassHeaderButton(
+                    icon: ArcIcons.X,
+                    ariaLabel: MobileLangResources.Get(MobileLangResourceKind.Cancel),
+                    disabled: false,
+                    accent: false,
+                    badgeCount: 0,
+                    testId: "quick-dispatch-close-btn",
+                    onClick: () =>
+                    {
+                        _quickDispatchOpen = false;
+                        if (IsMounted) Invalidate();
+                    }),
+            ],
+        });
         if (targets.Count == 0)
         {
             items.Add(new Text(MobileLangResources.Get(MobileLangResourceKind.QuickDispatchNoTargets)) { Class = "mob-card-muted" });
@@ -766,6 +1120,7 @@ public sealed class MainTabsPage : Component
 
         return new Sheet
         {
+            Class = "mob-overlay-interactive",
             Open = true,
             OpenChanged = open =>
             {

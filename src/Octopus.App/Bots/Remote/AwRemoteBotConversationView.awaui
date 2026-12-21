@@ -78,6 +78,17 @@
                         <span>@AwBotUiHelpers.L(AppLangResourceKind.BotChannelsAddButton)</span>
                     </AwA.Arc.Button>
                 }
+                @if (ShowCloudDesktopToggle && OnToggleCloudDesktop is not null)
+                {
+                    <div data-slot="remote-bot-cloud-desktop-toggle">
+                        <AwA.Arc.Button Variant="@(IsCloudDesktopOpen ? ButtonVariant.Primary : ButtonVariant.Secondary)"
+                                        Size="ControlSize.Small"
+                                        OnClick="@(_ => OnToggleCloudDesktop?.Invoke())">
+                            <Icon Document="@ArcIcons.Monitor" Size="13px" />
+                            <span style="margin-left: 4px;">@AppLangResources.Get(AppLangResourceKind.CloudDesktopShow)</span>
+                        </AwA.Arc.Button>
+                    </div>
+                }
             </div>
         </div>
 
@@ -192,6 +203,9 @@
     public BotDefinition? Bot { get; set; }
 
     public Action? OnConfigureRemoteChannel { get; set; }
+    public bool ShowCloudDesktopToggle { get; set; }
+    public bool IsCloudDesktopOpen { get; set; }
+    public Action? OnToggleCloudDesktop { get; set; }
 
     public RemoteHostClient? Client { get; set; }
 
@@ -332,6 +346,9 @@
         var next = (AwRemoteBotConversationView)other;
         Bot = next.Bot;
         OnConfigureRemoteChannel = next.OnConfigureRemoteChannel;
+        ShowCloudDesktopToggle = next.ShowCloudDesktopToggle;
+        IsCloudDesktopOpen = next.IsCloudDesktopOpen;
+        OnToggleCloudDesktop = next.OnToggleCloudDesktop;
         Client = next.Client;
         RemoteHostId = next.RemoteHostId;
         RemoteItemId = next.RemoteItemId;

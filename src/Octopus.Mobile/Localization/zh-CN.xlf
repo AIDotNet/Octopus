@@ -1581,5 +1581,19 @@
     <unit id="ConversationQuotesCount"><segment><source>{0} quotes</source><target state="translated">已引用 {0} 段</target></segment></unit>
     <unit id="ConversationClearQuotes"><segment><source>Clear</source><target state="translated">清空</target></segment></unit>
     <unit id="ConversationQuoteLineCount"><segment><source>{0} lines</source><target state="translated">{0} 行</target></segment></unit>
+    <unit id="CloudDesktopTitle"><segment><source>Remote Desktop</source><target state="translated">远程桌面</target></segment></unit>
+    <unit id="CloudDesktopSubtitle"><segment><source>XFCE desktop &amp; built-in Chrome</source><target state="translated">轻量桌面环境与内置 Chrome 浏览器</target></segment></unit>
+    <unit id="CloudDesktopOpenAction"><segment><source>Open Desktop</source><target state="translated">打开桌面</target></segment></unit>
+    <unit id="CloudDesktopUpgradeTitle"><segment><source>Cloud Desktop requires a paid plan</source><target state="translated">云端远程桌面仅限付费套餐</target></segment></unit>
+    <unit id="CloudDesktopUpgradeHint"><segment><source>Upgrade to Go, Pro, or Max to use the remote desktop and built-in Chrome browser on Octopus Cloud.</source><target state="translated">升级至 Go、Pro 或 Max 套餐后，即可在手机端使用 Octopus Cloud 远程桌面与内置 Chrome 浏览器。</target></segment></unit>
+    <unit id="CloudDesktopConnecting"><segment><source>Starting desktop &amp; browser…</source><target state="translated">正在启动桌面与浏览器…</target></segment></unit>
+    <unit id="CloudDesktopConnected"><segment><source>Connected</source><target state="translated">已连接</target></segment></unit>
+    <unit id="CloudDesktopDisconnected"><segment><source>Disconnected</source><target state="translated">未连接</target></segment></unit>
+    <unit id="CloudDesktopModeTrackpad"><segment><source>Trackpad</source><target state="translated">触控板</target></segment></unit>
+    <unit id="CloudDesktopModeDirect"><segment><source>Direct</source><target state="translated">直点</target></segment></unit>
+    <unit id="CloudDesktopOpenChrome"><segment><source>Chrome</source><target state="translated">浏览器</target></segment></unit>
+    <unit id="CloudDesktopInputPlaceholder"><segment><source>Type text to send (supports Chinese IME)…</source><target state="translated">输入文字发送到远程桌面（支持中文）…</target></segment></unit>
+    <unit id="CloudDesktopSendText"><segment><source>Send</source><target state="translated">发送</target></segment></unit>
+    <unit id="CloudDesktopRightClick"><segment><source>Right Click</source><target state="translated">右键</target></segment></unit>
   </file>
 </xliff>

@@ -416,6 +416,7 @@ public sealed class AwWindowChromeController : IDisposable
             || string.Equals(slot, "arc-caption-close", StringComparison.Ordinal)
             || string.Equals(slot, "strip-add-button", StringComparison.Ordinal)
             || string.Equals(slot, "octopus-account-capsule", StringComparison.Ordinal)
+            || string.Equals(slot, "panel-device-echo", StringComparison.Ordinal)
             || string.Equals(slot, "octopus-collapsed-lead", StringComparison.Ordinal))
         {
             return true;

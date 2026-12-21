@@ -358,6 +358,7 @@ public sealed class TunnelsPage : Component
 
         var createSheet = new Sheet
         {
+            Class = "mob-overlay-interactive",
             Open = _createOpen,
             OpenChanged = open =>
             {

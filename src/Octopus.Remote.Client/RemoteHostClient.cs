@@ -23,6 +23,7 @@ public sealed class RemoteHostClient : IAsyncDisposable
     private readonly ConcurrentDictionary<uint, ClientStreamReader> _streamReaders = new();
     private readonly ConcurrentDictionary<uint, ClientStreamWindow> _streamWindows = new();
     private readonly ConcurrentDictionary<uint, RemoteLspStream> _lspStreams = new();
+    private readonly ConcurrentDictionary<uint, RemoteDesktopStream> _desktopStreams = new();
     private FrozenSet<string> _sharedCapabilities = FrozenSet<string>.Empty;
     private int _nextChannel;
 
@@ -87,6 +88,12 @@ public sealed class RemoteHostClient : IAsyncDisposable
                     return;
                 }
                 if (header.Type is FrameType.StreamData or FrameType.StreamEnd
+                    && client._desktopStreams.TryGetValue(header.Channel, out var desktopStream))
+                {
+                    desktopStream.OnFrame(header.Type, payload);
+                    return;
+                }
+                if (header.Type is FrameType.StreamData or FrameType.StreamEnd
                     && client._streamReaders.TryGetValue(header.Channel, out var reader))
                 {
                     reader.OnFrame(header.Type, payload);
@@ -110,6 +117,7 @@ public sealed class RemoteHostClient : IAsyncDisposable
                 foreach (var terminal in client._terminals.Values) terminal.OnConnectionLost();
                 foreach (var reader in client._streamReaders.Values) reader.OnConnectionLost();
                 foreach (var lsp in client._lspStreams.Values) lsp.OnConnectionLost();
+                foreach (var desktop in client._desktopStreams.Values) desktop.OnConnectionLost();
                 foreach (var window in client._streamWindows.Values) window.Abort();
             }, TaskScheduler.Default);
             client.HostHello = await RemoteHello.SendAsync(client._connection, hello, cancellationToken).ConfigureAwait(false);
@@ -1495,6 +1503,93 @@ public sealed class RemoteHostClient : IAsyncDisposable
         }
     }
 
+    // ---- Cloud Remote Desktop (XFCE4 + Xvnc + Chromium over encrypted RFB stream) ----
+
+    public Task<DesktopStatusMessage> GetDesktopStatusAsync(CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.DesktopStatus, new Nothing(), RemoteJsonContext.Default.Nothing, RemoteJsonContext.Default.DesktopStatusMessage, cancellationToken);
+
+    public Task<DesktopStatusMessage> EnsureDesktopAsync(
+        int width = 1280,
+        int height = 800,
+        bool launchChrome = true,
+        string? initialUrl = null,
+        CancellationToken cancellationToken = default) =>
+        CallAsync(
+            RemoteMethods.DesktopEnsure,
+            new DesktopEnsureMessage { Width = width, Height = height, LaunchChrome = launchChrome, InitialUrl = initialUrl },
+            RemoteJsonContext.Default.DesktopEnsureMessage,
+            RemoteJsonContext.Default.DesktopStatusMessage,
+            cancellationToken);
+
+    public async Task<RemoteDesktopStream> AttachDesktopAsync(
+        int width = 1280,
+        int height = 800,
+        bool launchChrome = true,
+        string? initialUrl = null,
+        CancellationToken cancellationToken = default)
+    {
+        var channel = AllocateStreamChannel();
+        var stream = new RemoteDesktopStream(this, channel);
+        if (!_desktopStreams.TryAdd(channel, stream))
+        {
+            throw new IOException("Could not allocate a remote desktop stream channel.");
+        }
+        try
+        {
+            var result = await CallAsync(
+                RemoteMethods.DesktopAttach,
+                new DesktopAttachMessage
+                {
+                    Channel = channel,
+                    Width = width,
+                    Height = height,
+                    LaunchChrome = launchChrome,
+                    InitialUrl = initialUrl,
+                },
+                RemoteJsonContext.Default.DesktopAttachMessage,
+                RemoteJsonContext.Default.DesktopAttachResultMessage,
+                cancellationToken).ConfigureAwait(false);
+            stream.AttachSession(result.SessionId, result.Width, result.Height, result.ChromeRunning);
+            return stream;
+        }
+        catch
+        {
+            _desktopStreams.TryRemove(channel, out _);
+            await stream.DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+    }
+
+    public Task StopDesktopAsync(CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.DesktopStop, new Nothing(), RemoteJsonContext.Default.Nothing, RemoteJsonContext.Default.Nothing, cancellationToken);
+
+    public Task<DesktopStatusMessage> OpenDesktopUrlAsync(string url, CancellationToken cancellationToken = default) =>
+        CallAsync(
+            RemoteMethods.DesktopOpenUrl,
+            new DesktopOpenUrlMessage { Url = url },
+            RemoteJsonContext.Default.DesktopOpenUrlMessage,
+            RemoteJsonContext.Default.DesktopStatusMessage,
+            cancellationToken);
+
+    internal ValueTask SendDesktopInputAsync(uint channel, ReadOnlyMemory<byte> data, CancellationToken cancellationToken) =>
+        _connection.SendDataAsync(FrameType.StreamData, channel, data, cancellationToken);
+
+    internal async Task CloseDesktopStreamAsync(uint channel, string? sessionId)
+    {
+        _desktopStreams.TryRemove(channel, out _);
+        try { await _connection.SendDataAsync(FrameType.StreamEnd, channel, new byte[] { 0 }).ConfigureAwait(false); }
+        catch (Exception) { }
+        if (!string.IsNullOrWhiteSpace(sessionId))
+        {
+            try
+            {
+                using var limit = new CancellationTokenSource(TimeSpan.FromSeconds(3));
+                await CallAsync(RemoteMethods.DesktopDetach, new DesktopDetachMessage { SessionId = sessionId }, RemoteJsonContext.Default.DesktopDetachMessage, RemoteJsonContext.Default.Nothing, limit.Token).ConfigureAwait(false);
+            }
+            catch (Exception) { }
+        }
+    }
+
     // ---- Global ACP Inbox Approvals, Usage, SSH Tunnels & Remote Host Settings ----
 
     public async Task<IReadOnlyList<PendingApprovalMessage>> ListPendingApprovalsAsync(CancellationToken cancellationToken = default) =>
@@ -1861,6 +1956,141 @@ public sealed class RemoteLspStream : IAsyncDisposable
             _buffered = 0;
             if (Volatile.Read(ref owner._disposed) != 0) return;
             await owner._client.SendLspInputAsync(owner._channel, _buffer.AsMemory(0, count), cancellationToken).ConfigureAwait(false);
+        }
+    }
+}
+
+/// <summary>Bidirectional encrypted RFB byte stream to a remote cloud desktop (<c>Xvnc</c> over <see cref="RemoteConnection"/>).</summary>
+public sealed class RemoteDesktopStream : IAsyncDisposable
+{
+    private readonly RemoteHostClient _client;
+    private readonly uint _channel;
+    private readonly Channel<byte[]> _incoming = Channel.CreateUnbounded<byte[]>(new UnboundedChannelOptions { SingleReader = true });
+    private string? _sessionId;
+    private int _disposed;
+
+    internal RemoteDesktopStream(RemoteHostClient client, uint channel)
+    {
+        _client = client;
+        _channel = channel;
+        Input = new InboundStream(_incoming.Reader);
+        Output = new OutboundStream(this);
+    }
+
+    public string SessionId => _sessionId ?? "";
+    public int Width { get; private set; }
+    public int Height { get; private set; }
+    public bool ChromeRunning { get; private set; }
+    public Stream Input { get; }
+    public Stream Output { get; }
+
+    internal void AttachSession(string sessionId, int width, int height, bool chromeRunning)
+    {
+        _sessionId = sessionId;
+        Width = width;
+        Height = height;
+        ChromeRunning = chromeRunning;
+    }
+
+    internal void OnFrame(FrameType type, ReadOnlyMemory<byte> payload)
+    {
+        if (type == FrameType.StreamData)
+        {
+            if (!payload.IsEmpty) _incoming.Writer.TryWrite(payload.ToArray());
+        }
+        else if (type == FrameType.StreamEnd)
+        {
+            _incoming.Writer.TryComplete();
+        }
+    }
+
+    internal void OnConnectionLost() => _incoming.Writer.TryComplete();
+
+    public async ValueTask DisposeAsync()
+    {
+        if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+        _incoming.Writer.TryComplete();
+        await _client.CloseDesktopStreamAsync(_channel, _sessionId).ConfigureAwait(false);
+    }
+
+    private sealed class InboundStream(ChannelReader<byte[]> reader) : Stream
+    {
+        private byte[]? _current;
+        private int _offset;
+
+        public override bool CanRead => true;
+        public override bool CanSeek => false;
+        public override bool CanWrite => false;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override int Read(byte[] buffer, int offset, int count) => ReadAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+
+        public override async ValueTask<int> ReadAsync(Memory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            while (true)
+            {
+                if (_current is not null && _offset < _current.Length)
+                {
+                    var take = Math.Min(buffer.Length, _current.Length - _offset);
+                    _current.AsMemory(_offset, take).CopyTo(buffer);
+                    _offset += take;
+                    if (_offset >= _current.Length) _current = null;
+                    return take;
+                }
+                if (!await reader.WaitToReadAsync(cancellationToken).ConfigureAwait(false)) return 0;
+                if (reader.TryRead(out var next) && next.Length > 0)
+                {
+                    _current = next;
+                    _offset = 0;
+                }
+            }
+        }
+
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+    }
+
+    private sealed class OutboundStream(RemoteDesktopStream owner) : Stream
+    {
+        private readonly SemaphoreSlim _writeGate = new(1, 1);
+
+        public override bool CanRead => false;
+        public override bool CanSeek => false;
+        public override bool CanWrite => true;
+        public override long Length => throw new NotSupportedException();
+        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
+        public override void Flush() { }
+        public override Task FlushAsync(CancellationToken cancellationToken) => Task.CompletedTask;
+        public override int Read(byte[] buffer, int offset, int count) => throw new NotSupportedException();
+        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
+        public override void SetLength(long value) => throw new NotSupportedException();
+        public override void Write(byte[] buffer, int offset, int count) =>
+            WriteAsync(buffer.AsMemory(offset, count)).AsTask().GetAwaiter().GetResult();
+        public override Task WriteAsync(byte[] buffer, int offset, int count, CancellationToken cancellationToken) =>
+            WriteAsync(buffer.AsMemory(offset, count), cancellationToken).AsTask();
+
+        public override async ValueTask WriteAsync(ReadOnlyMemory<byte> buffer, CancellationToken cancellationToken = default)
+        {
+            if (buffer.IsEmpty || Volatile.Read(ref owner._disposed) != 0) return;
+            await _writeGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+            try
+            {
+                if (Volatile.Read(ref owner._disposed) != 0) return;
+                var maxChunk = Math.Clamp(owner._client.Connection.MaxChunkBytes, 16 * 1024, RemoteMethods.FilePieceBytes);
+                var remaining = buffer;
+                while (!remaining.IsEmpty)
+                {
+                    var take = Math.Min(remaining.Length, maxChunk);
+                    await owner._client.SendDesktopInputAsync(owner._channel, remaining[..take], cancellationToken).ConfigureAwait(false);
+                    remaining = remaining[take..];
+                }
+            }
+            finally
+            {
+                _writeGate.Release();
+            }
         }
     }
 }

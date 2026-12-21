@@ -212,7 +212,8 @@ public sealed record MobileCloudMachine(
     long TrafficLimitBytes,
     long DiskPeakBytes,
     long DiskLimitBytes,
-    string? LastError)
+    string? LastError,
+    bool DesktopEnabled = false)
 {
     public bool IsRunning => string.Equals(State, "running", StringComparison.OrdinalIgnoreCase);
     public bool IsHibernated => string.Equals(State, "hibernated", StringComparison.OrdinalIgnoreCase);
@@ -266,6 +267,7 @@ public sealed partial class RemoteHost : ObservableObject
     [ObservableProperty] public partial bool IsConnecting { get; set; }
     [ObservableProperty] public partial bool AcceptsPassword { get; set; }
     [ObservableProperty] public partial bool IsCloud { get; set; }
+    [ObservableProperty] public partial bool DesktopEnabled { get; set; }
     [ObservableProperty] public partial string? CloudMachineId { get; set; }
     [ObservableProperty] public partial string? CloudState { get; set; }
     [ObservableProperty] public partial string? CloudStage { get; set; }

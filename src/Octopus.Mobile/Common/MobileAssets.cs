@@ -22,6 +22,22 @@ public static class MobileAssets
     private static readonly Assembly ResourceAssembly = typeof(MobileAssets).Assembly;
     private static readonly Lock LogoCacheGate = new();
     private static readonly Dictionary<string, SvgDocument?> LogoCache = new(StringComparer.Ordinal);
+    private static readonly Lazy<ImageSource?> AppLogoSourceLazy = new(() =>
+    {
+        try
+        {
+            using var stream = ResourceAssembly.GetManifestResourceStream("Octopus.Mobile.Assets.logo.png");
+            if (stream is null) return null;
+            using var ms = new MemoryStream();
+            stream.CopyTo(ms);
+            var bytes = ms.ToArray();
+            return bytes.Length > 0 ? ImageSource.FromBytes(bytes, "logo.png") : null;
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException)
+        {
+            return null;
+        }
+    });
 
     private static readonly Lazy<IReadOnlyList<string>> AgentLogoIdsLazy = new(() =>
     {
@@ -75,6 +91,29 @@ public static class MobileAssets
             LogoCache[normalized] = loaded;
             return loaded;
         }
+    }
+
+    public static Node BuildAppLogoTile(double tileSize = 68, double imageSize = 46)
+    {
+        var tilePx = $"{Math.Max(32, tileSize):0}px";
+        var imgPx = $"{Math.Max(20, imageSize):0}px";
+        Node content = AppLogoSourceLazy.Value is { } logoSource
+            ? new Image
+            {
+                Source = logoSource,
+                Alt = "Octopus",
+                Style = $"width: {imgPx}; height: {imgPx}; object-fit: contain; display: block;",
+            }
+            : new Text("O") { Style = "font-size: 28px; font-weight: 700; color: var(--arc-accent);" };
+
+        var tile = new Div
+        {
+            Class = "mob-brand-tile",
+            Style = $"width: {tilePx}; height: {tilePx};",
+            Children = [content],
+        };
+        tile.Attributes["data-testid"] = "octopus-brand-logo";
+        return tile;
     }
 
     public static Node BuildAgentBadge(string? agentId, string? agentName, string? fallbackColor = null, double size = 32)

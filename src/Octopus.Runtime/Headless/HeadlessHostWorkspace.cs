@@ -84,6 +84,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     private readonly IPluginCatalog? _pluginCatalog;
     private readonly PluginManager? _pluginManager;
     private readonly IGitHubTaskProvider? _taskProvider;
+    private readonly ICloudDesktopHostService? _desktop;
     private readonly HostAgentModels _agentModels;
     private readonly HeadlessTerminalRegistry _sessions = new();
     private readonly Lock _projectsGate = new();
@@ -141,7 +142,8 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         IGitHubTaskProvider? taskProvider = null,
         ISubagentService? subagents = null,
         BotChannelRuntime? channels = null,
-        IBotChannelStore? channelStore = null)
+        IBotChannelStore? channelStore = null,
+        ICloudDesktopHostService? desktop = null)
     {
         _projectsStore = projectsStore;
         _settings = settings;
@@ -173,6 +175,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _groupMemberRuntime = groupMemberRuntime;
         _icons = icons;
         _activity = activity;
+        _desktop = desktop;
         _subagents = subagents;
         _usage = usage;
         _accounts = accounts;

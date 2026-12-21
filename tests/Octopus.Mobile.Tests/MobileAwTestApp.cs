@@ -4,7 +4,6 @@ using AwA.Arc.Mobile;
 using AwA.Arc.QrCode;
 using AwA.Arc.Special;
 using AwA.Arc.Terminal;
-using AwA.Arc.Video;
 using AwAUI;
 using AwAUI.Headless;
 using AwAUI.Platform;
@@ -40,11 +39,10 @@ public sealed class MobileAwTestSession : IDisposable
     public MobileAwTestSession(bool signedIn = true, bool localOnly = false)
     {
         ArcMobileControls.Register();
-        ArcBundleControls.Register();
+        ArcControls.RegisterPrimitives();
+        ArcSpecialSurfacesControls.Register();
         ArcTerminalControls.Register();
-        ArcVideoControls.Register();
         ArcQrCodeControls.Register();
-        ArcSpecialControls.Register();
         ArcTheme.Register();
         MobileThemeStyles.Register();
 

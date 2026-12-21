@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Octopus.Mobile.Teams;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Relay;
+using Octopus.RemoteDesktop.AwAUI;
 using Octopus.Terminal;
 
 namespace Octopus.Mobile.Workspace;
@@ -137,6 +138,17 @@ public interface IRemoteWorkspace
         Task.CompletedTask;
     Task<RemoteHost?> ConnectCloudHostAsync(RemoteHost host, CancellationToken cancellationToken = default) =>
         Task.FromResult<RemoteHost?>(host);
+    Task<RemoteDesktopSession> AttachCloudDesktopAsync(
+        RemoteHost host,
+        int width = 1280,
+        int height = 800,
+        bool launchChrome = true,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Cloud remote desktop is not supported by this workspace.");
+    Task OpenCloudDesktopUrlAsync(RemoteHost host, string url, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+    Task StopCloudDesktopAsync(RemoteHost host, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
 
     // Remote Platform Management (Usage, SSH Tunnels, Desktop Settings)
     Task<RemoteUsageSummary> GetUsageSummaryAsync(RemoteHost host, bool forceRefresh = false, CancellationToken cancellationToken = default) =>

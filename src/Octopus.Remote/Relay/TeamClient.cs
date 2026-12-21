@@ -35,7 +35,9 @@ public sealed record TeamCloudMachineInfo(
     string? PlanId,
     string? ImageVersion,
     DateTimeOffset? CreatedAt,
-    DateTimeOffset? UpdatedAt);
+    DateTimeOffset? UpdatedAt,
+    bool DesktopEnabled = true,
+    int DesktopPort = 6080);
 
 public sealed record TeamUsageDailyRollupInfo(
     string Day,
@@ -271,7 +273,9 @@ public static partial class RelayTeamClient
             PlanId: string.IsNullOrWhiteSpace(item.PlanId) ? null : item.PlanId.Trim(),
             ImageVersion: string.IsNullOrWhiteSpace(item.ImageVersion) ? null : item.ImageVersion.Trim(),
             CreatedAt: item.CreatedAt,
-            UpdatedAt: item.UpdatedAt);
+            UpdatedAt: item.UpdatedAt,
+            DesktopEnabled: item.DesktopEnabled ?? true,
+            DesktopPort: item.DesktopPort is > 0 ? item.DesktopPort.Value : 6080);
     }
 
     private static TeamUsageDailyRollupInfo ToUsageRollup(TeamUsageRollupWireItem item)
@@ -493,6 +497,8 @@ internal sealed class TeamCloudMachineWireItem
     public string? ImageVersion { get; set; }
     public DateTimeOffset? CreatedAt { get; set; }
     public DateTimeOffset? UpdatedAt { get; set; }
+    public bool? DesktopEnabled { get; set; }
+    public int? DesktopPort { get; set; }
 }
 
 internal sealed class CreateTeamCloudMachineWireRequest

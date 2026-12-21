@@ -453,6 +453,47 @@ public sealed class BotDetailPage : Component
             ],
         });
 
+        if (Bot.Host.IsCloud)
+        {
+            var desktopCard = new Div
+            {
+                Class = "mob-card",
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "mob-row",
+                        Children =
+                        [
+                            new Icon { Document = ArcIcons.Monitor, Size = "20px" },
+                            new Div
+                            {
+                                Class = "mob-col",
+                                Children =
+                                [
+                                    new Text(MobileLangResources.Get(MobileLangResourceKind.CloudDesktopTitle)) { Class = "mob-card-title" },
+                                    new Text(Bot.Host.DesktopEnabled
+                                        ? MobileLangResources.Get(MobileLangResourceKind.CloudDesktopSubtitle)
+                                        : MobileLangResources.Get(MobileLangResourceKind.CloudDesktopUpgradeTitle))
+                                    {
+                                        Class = "mob-card-muted",
+                                    },
+                                ],
+                            },
+                            new MobileButton
+                            {
+                                Label = MobileLangResources.Get(MobileLangResourceKind.CloudDesktopOpenAction),
+                                Variant = Bot.Host.DesktopEnabled ? MobileButtonVariant.Filled : MobileButtonVariant.Tinted,
+                                OnClick = _ => Navigator?.ShowCloudDesktop(Bot.Host),
+                            },
+                        ],
+                    },
+                ],
+            };
+            desktopCard.Attributes["data-testid"] = "bot-cloud-desktop-card";
+            sections.Add(desktopCard);
+        }
+
         // Editable SOUL.md & MEMORY.md card
         var docChildren = new List<Node>
         {

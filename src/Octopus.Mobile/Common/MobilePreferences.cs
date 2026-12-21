@@ -465,13 +465,20 @@ public sealed class MobilePreferences
     public void ApplyTheme(bool systemPrefersDark = false)
     {
         var dark = ResolveDark(systemPrefersDark);
-        ArcTheme.Apply(builder => builder
-            .Dark(dark)
-            .Accent(ArcAccentPreset.Blue)
-            .Compact(_compactDensity)
-            .CornerScale(ArcCornerScale)
-            .HalfCorners()
-            .UseArcFonts());
+        ArcTheme.Apply(builder =>
+        {
+            builder
+                .Dark(dark)
+                .Accent(ArcAccentPreset.Blue)
+                .Compact(_compactDensity)
+                .CornerScale(ArcCornerScale)
+                .HalfCorners()
+                .UseArcFonts();
+            if (MobileHost.PreferReducedMotion)
+            {
+                builder.Motion(ArcMotionLevel.Off);
+            }
+        });
         MobileHost.PlatformBridge?.SyncSystemBars(dark);
     }
 

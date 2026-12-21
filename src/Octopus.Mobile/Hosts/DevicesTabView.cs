@@ -53,6 +53,7 @@ public sealed class DevicesTabView : Component
             {
                 Header = "Teams",
                 Inset = true,
+                Class = "mob-list-group",
                 Children =
                 [
                     new ListItem
@@ -87,6 +88,7 @@ public sealed class DevicesTabView : Component
             {
                 Header = MobileLangResources.Get(MobileLangResourceKind.HostsOnline),
                 Inset = true,
+                Class = "mob-list-group",
                 Children = [.. rows],
             });
         }
@@ -102,6 +104,7 @@ public sealed class DevicesTabView : Component
             {
                 Header = MobileLangResources.Get(MobileLangResourceKind.HostsOffline),
                 Inset = true,
+                Class = "mob-list-group",
                 Children = [.. rows],
             });
         }
@@ -139,21 +142,46 @@ public sealed class DevicesTabView : Component
             {
                 Header = MobileLangResources.Get(MobileLangResourceKind.HostsNotPaired),
                 Inset = true,
+                Class = "mob-list-group",
                 Children = [.. rows],
             });
         }
 
-        children.Add(new MobileButton
+        if (online.Count == 0 && offline.Count == 0 && unpaired.Count == 0)
         {
-            Label = MobileLangResources.Get(MobileLangResourceKind.AddHost),
-            Icon = ArcIcons.Plus,
-            Variant = MobileButtonVariant.Tinted,
-            FullWidth = true,
-            Class = "mob-btn-stretch",
-            OnClick = _ => Navigator?.ShowAddHost(),
-        });
+            children.Add(new Div
+            {
+                Class = "mob-card",
+                Children =
+                [
+                    new Text(MobileLangResources.Get(MobileLangResourceKind.HostsEmpty)) { Class = "mob-card-title" },
+                    new Text(MobileLangResources.Get(MobileLangResourceKind.AddHostHint)) { Class = "mob-card-muted" },
+                    new MobileButton
+                    {
+                        Label = MobileLangResources.Get(MobileLangResourceKind.AddHost),
+                        Icon = ArcIcons.Plus,
+                        Variant = MobileButtonVariant.Filled,
+                        FullWidth = true,
+                        Class = "mob-btn-stretch",
+                        OnClick = _ => Navigator?.ShowAddHost(),
+                    },
+                ],
+            });
+        }
+        else
+        {
+            children.Add(new MobileButton
+            {
+                Label = MobileLangResources.Get(MobileLangResourceKind.AddHost),
+                Icon = ArcIcons.Plus,
+                Variant = MobileButtonVariant.Tinted,
+                FullWidth = true,
+                Class = "mob-btn-stretch",
+                OnClick = _ => Navigator?.ShowAddHost(),
+            });
+        }
 
-        var root = new Div { Class = "mob-body", Children = [.. children] };
+        var root = new Div { Class = "mob-body mob-body-tabbed", Children = [.. children] };
         root.Attributes["data-testid"] = "devices-tab-view";
         return root;
     }

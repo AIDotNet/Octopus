@@ -21,7 +21,8 @@ public sealed record CloudPlanInfo(
     string Period,
     int MaxMachines,
     bool Available,
-    long MonthlyCredits = 0);
+    long MonthlyCredits = 0,
+    bool DesktopEnabled = false);
 
 public sealed record CloudUsageInfo(
     string Period,
@@ -65,7 +66,9 @@ public sealed record CloudMachineInfo(
     string? LatestBaseImageVersion = null,
     string? UpdateState = null,
     string? UpdateTargetVersion = null,
-    string? UpdateError = null);
+    string? UpdateError = null,
+    bool DesktopEnabled = false,
+    int DesktopPort = 6080);
 
 public sealed record CloudDefaultBotConfigInfo(
     string AgentId,
@@ -239,9 +242,23 @@ public static class RelayCloudClient
         ThrowOnFailure(status, bytes, "delete cloud machine");
     }
 
-    public static async Task<CloudPreviewInfo> CreatePreviewAsync(RelayEndpoint relay, string machineId, int port, CancellationToken cancellationToken = default)
+    public static Task<CloudPreviewInfo> CreatePreviewAsync(
+        RelayEndpoint relay,
+        string machineId,
+        int port,
+        CancellationToken cancellationToken = default) =>
+        CreatePreviewAsync(relay, machineId, port, path: null, cancellationToken);
+
+    public static async Task<CloudPreviewInfo> CreatePreviewAsync(
+        RelayEndpoint relay,
+        string machineId,
+        int port,
+        string? path,
+        CancellationToken cancellationToken = default)
     {
-        var body = JsonSerializer.SerializeToUtf8Bytes(new CreateCloudPreviewPayload { Port = port }, CloudClientJsonContext.Default.CreateCloudPreviewPayload);
+        var body = JsonSerializer.SerializeToUtf8Bytes(
+            new CreateCloudPreviewPayload { Port = port, Path = path },
+            CloudClientJsonContext.Default.CreateCloudPreviewPayload);
         var (status, bytes) = await SendAsync(HttpMethod.Post, relay, $"v1/cloud/machines/{Uri.EscapeDataString(machineId)}/previews", body, cancellationToken).ConfigureAwait(false);
         ThrowOnFailure(status, bytes, "create cloud preview");
         var parsed = Parse(bytes, CloudClientJsonContext.Default.CloudPreviewResponse);
@@ -314,7 +331,8 @@ public static class RelayCloudClient
         p.Period ?? "month",
         p.MaxMachines,
         p.Available,
-        p.MonthlyCredits);
+        p.MonthlyCredits,
+        p.DesktopEnabled);
 
     private static CloudDefaultBotConfigInfo? ToDefaultBotConfig(CloudDefaultBotConfigPayload? p)
     {
@@ -360,7 +378,9 @@ public static class RelayCloudClient
         m.LatestBaseImageVersion,
         m.UpdateState,
         m.UpdateTargetVersion,
-        m.UpdateError);
+        m.UpdateError,
+        m.DesktopEnabled,
+        m.DesktopPort > 0 ? m.DesktopPort : 6080);
 }
 
 internal sealed class CreateCloudMachinePayload
@@ -398,6 +418,7 @@ internal sealed class CloudPlanPayload
     public int MaxMachines { get; set; }
     public bool Available { get; set; }
     public long MonthlyCredits { get; set; }
+    public bool DesktopEnabled { get; set; }
 }
 
 internal sealed class CloudUsagePayload
@@ -446,6 +467,8 @@ internal sealed class CloudMachinePayload
     public string? UpdateState { get; set; }
     public string? UpdateTargetVersion { get; set; }
     public string? UpdateError { get; set; }
+    public bool DesktopEnabled { get; set; }
+    public int DesktopPort { get; set; }
 }
 
 internal sealed class CloudPlansResponse
@@ -478,6 +501,7 @@ internal sealed class CloudMachineEnvelopeResponse
 internal sealed class CreateCloudPreviewPayload
 {
     public int Port { get; set; }
+    public string? Path { get; set; }
 }
 
 internal sealed class CloudPreviewResponse

@@ -3204,5 +3204,23 @@
     <unit id="BotChannelsRemoteUnsupportedHint"><segment><source>This remote host version does not support managing messaging channels remotely. Update the host to add or configure channels.</source></segment></unit>
     <unit id="BotChannelsRemoteOfflineHint"><segment><source>The host is currently offline. Reconnect the host to add or manage messaging channels.</source></segment></unit>
     <unit id="BotChannelsRemoteReadOnlyHint"><segment><source>You have read-only access on this host and cannot add or modify messaging channels.</source></segment></unit>
+    <unit id="CloudDesktopTitle"><segment><source>Remote Desktop</source></segment></unit>
+    <unit id="CloudDesktopConnect"><segment><source>Connect Desktop</source></segment></unit>
+    <unit id="CloudDesktopDisconnect"><segment><source>Disconnect</source></segment></unit>
+    <unit id="CloudDesktopStop"><segment><source>Stop Desktop</source></segment></unit>
+    <unit id="CloudDesktopOpenChrome"><segment><source>Chrome</source></segment></unit>
+    <unit id="CloudDesktopUpgradeTitle"><segment><source>Cloud Desktop requires a paid plan</source></segment></unit>
+    <unit id="CloudDesktopUpgradeDescription"><segment><source>Upgrade to Go, Pro, or Max to unlock the lightweight XFCE desktop environment and built-in Chrome browser on Octopus Cloud.</source></segment></unit>
+    <unit id="CloudDesktopUpgradeAction"><segment><source>Upgrade Plan</source></segment></unit>
+    <unit id="CloudDesktopWaking"><segment><source>Waking cloud machine…</source></segment></unit>
+    <unit id="CloudDesktopConnecting"><segment><source>Starting desktop &amp; browser…</source></segment></unit>
+    <unit id="CloudDesktopConnected"><segment><source>Connected</source></segment></unit>
+    <unit id="CloudDesktopOfflineHint"><segment><source>Connect or wake the Octopus Cloud machine to view its desktop and built-in Chrome browser.</source></segment></unit>
+    <unit id="CloudDesktopWakeAction"><segment><source>Wake &amp; Connect</source></segment></unit>
+    <unit id="CloudDesktopMaximize"><segment><source>Maximize</source></segment></unit>
+    <unit id="CloudDesktopRestore"><segment><source>Split View</source></segment></unit>
+    <unit id="CloudDesktopHide"><segment><source>Hide Desktop</source></segment></unit>
+    <unit id="CloudDesktopShow"><segment><source>Show Desktop</source></segment></unit>
+    <unit id="CloudDesktopSyncClipboard"><segment><source>Send Clipboard</source></segment></unit>
   </file>
 </xliff>

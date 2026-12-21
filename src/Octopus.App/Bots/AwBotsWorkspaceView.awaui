@@ -100,7 +100,7 @@
         {
             @if (AwBotUiHelpers.IsRemote(bot))
             {
-                <AwSharedBotWorkspaceView Bot="@bot" OnConfigureRemoteChannel="@(() => OpenChannelWizard(isRemote: true))" />
+                <AwSharedBotWorkspaceView Bridge="@Bridge" Bot="@bot" OnConfigureRemoteChannel="@(() => OpenChannelWizard(isRemote: true))" />
             }
             else
             {

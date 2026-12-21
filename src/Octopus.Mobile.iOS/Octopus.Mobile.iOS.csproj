@@ -43,6 +43,7 @@
     <ItemGroup>
         <PackageReference Include="AwAUI" />
         <PackageReference Include="AwAUI.iOS" />
+        <PackageReference Include="AwAUI.Rhi.Metal" />
     </ItemGroup>
 
     <ItemGroup>

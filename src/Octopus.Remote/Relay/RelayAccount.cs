@@ -83,7 +83,7 @@ public sealed record RelayDevice(
 public sealed record RelayCloudMachinePreview(string Slug, string OriginTemplate);
 
 /// <summary>A cloud machine of the account, as the relay describes it at <c>GET /v1/cloud/machines/{id}</c>.</summary>
-public sealed record RelayCloudMachine(string Id, string State, string Stage, RelayCloudMachinePreview? Preview);
+public sealed record RelayCloudMachine(string Id, string State, string Stage, RelayCloudMachinePreview? Preview, bool DesktopEnabled = false);
 
 public enum RelayLoginStatus
 {
@@ -435,6 +435,7 @@ internal sealed class RelayCloudMachineBody
     public string? State { get; set; }
     public string? Stage { get; set; }
     public RelayCloudMachinePreviewBody? Preview { get; set; }
+    public bool DesktopEnabled { get; set; }
 }
 
 internal sealed class RelayCloudMachineEnvelope
@@ -985,7 +986,8 @@ public static class RelayAccountClient
         return new RelayCloudMachine(machine.Id!, machine.State ?? "", machine.Stage ?? "",
             machine.Preview is { Slug.Length: > 0, OriginTemplate.Length: > 0 } preview
                 ? new RelayCloudMachinePreview(preview.Slug!, preview.OriginTemplate!)
-                : null);
+                : null,
+            machine.DesktopEnabled);
     }
 
     /// <summary>The most bytes the relay takes for an account picture. Larger files are not sent at all.</summary>

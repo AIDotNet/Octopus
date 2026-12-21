@@ -3205,5 +3205,23 @@
     <unit id="BotChannelsRemoteUnsupportedHint"><segment><source>This remote host version does not support managing messaging channels remotely. Update the host to add or configure channels.</source><target state="translated">当前远程主机/云主机版本暂不支持远程接入消息频道，请先升级主机后再添加或管理频道。</target></segment></unit>
     <unit id="BotChannelsRemoteOfflineHint"><segment><source>The host is currently offline. Reconnect the host to add or manage messaging channels.</source><target state="translated">主机当前离线，请重新连接后再添加或管理消息频道。</target></segment></unit>
     <unit id="BotChannelsRemoteReadOnlyHint"><segment><source>You have read-only access on this host and cannot add or modify messaging channels.</source><target state="translated">当前在该主机上只有只读权限，无法添加或修改消息频道。</target></segment></unit>
+    <unit id="CloudDesktopTitle"><segment><source>Remote Desktop</source><target state="translated">远程桌面</target></segment></unit>
+    <unit id="CloudDesktopConnect"><segment><source>Connect Desktop</source><target state="translated">连接桌面</target></segment></unit>
+    <unit id="CloudDesktopDisconnect"><segment><source>Disconnect</source><target state="translated">断开</target></segment></unit>
+    <unit id="CloudDesktopStop"><segment><source>Stop Desktop</source><target state="translated">停止桌面</target></segment></unit>
+    <unit id="CloudDesktopOpenChrome"><segment><source>Chrome</source><target state="translated">浏览器</target></segment></unit>
+    <unit id="CloudDesktopUpgradeTitle"><segment><source>Cloud Desktop requires a paid plan</source><target state="translated">云端远程桌面仅限付费套餐</target></segment></unit>
+    <unit id="CloudDesktopUpgradeDescription"><segment><source>Upgrade to Go, Pro, or Max to unlock the lightweight XFCE desktop environment and built-in Chrome browser on Octopus Cloud.</source><target state="translated">升级至 Go、Pro 或 Max 套餐，即可在 Octopus Cloud 上使用完整的轻量桌面环境与内置 Chrome 浏览器。</target></segment></unit>
+    <unit id="CloudDesktopUpgradeAction"><segment><source>Upgrade Plan</source><target state="translated">升级套餐</target></segment></unit>
+    <unit id="CloudDesktopWaking"><segment><source>Waking cloud machine…</source><target state="translated">正在唤醒云主机…</target></segment></unit>
+    <unit id="CloudDesktopConnecting"><segment><source>Starting desktop &amp; browser…</source><target state="translated">正在启动桌面与浏览器…</target></segment></unit>
+    <unit id="CloudDesktopConnected"><segment><source>Connected</source><target state="translated">已连接</target></segment></unit>
+    <unit id="CloudDesktopOfflineHint"><segment><source>Connect or wake the Octopus Cloud machine to view its desktop and built-in Chrome browser.</source><target state="translated">唤醒或连接 Octopus Cloud 云主机后，即可查看远程桌面与内置 Chrome 浏览器。</target></segment></unit>
+    <unit id="CloudDesktopWakeAction"><segment><source>Wake &amp; Connect</source><target state="translated">唤醒并连接</target></segment></unit>
+    <unit id="CloudDesktopMaximize"><segment><source>Maximize</source><target state="translated">最大化</target></segment></unit>
+    <unit id="CloudDesktopRestore"><segment><source>Split View</source><target state="translated">分栏视图</target></segment></unit>
+    <unit id="CloudDesktopHide"><segment><source>Hide Desktop</source><target state="translated">收起桌面</target></segment></unit>
+    <unit id="CloudDesktopShow"><segment><source>Show Desktop</source><target state="translated">远程桌面</target></segment></unit>
+    <unit id="CloudDesktopSyncClipboard"><segment><source>Send Clipboard</source><target state="translated">同步剪贴板</target></segment></unit>
   </file>
 </xliff>

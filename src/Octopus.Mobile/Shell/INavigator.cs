@@ -36,6 +36,7 @@ public interface INavigator
     void ShowUsage(RemoteHost? host = null);
     void ShowTunnels(RemoteHost? host = null);
     void ShowDesktopSettings(RemoteHost? host = null);
+    void ShowCloudDesktop(RemoteHost host) { }
     void ShowTab(string tabId);
     void ShowFirst();
     bool Back();

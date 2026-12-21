@@ -463,28 +463,43 @@ public sealed class ConversationPage : AwAUI.UI.Component
                 Trailing = new Div
                 {
                     Class = "mob-header-actions",
-                    Children =
-                    [
-                        new IconButton
-                        {
-                            Icon = ArcIcons.Terminal,
-                            Variant = IconButtonVariant.Plain,
-                            AriaLabel = MobileLangResources.Get(MobileLangResourceKind.Terminal),
-                            OnClick = _ => Navigator?.ShowTerminal(Session),
-                        },
-                        new IconButton
-                        {
-                            Icon = ArcIcons.Ellipsis,
-                            Variant = IconButtonVariant.Plain,
-                            AriaLabel = MobileLangResources.Get(MobileLangResourceKind.ConversationMode),
-                            OnClick = _ => Navigator?.ShowSessionDetails(Session),
-                        },
-                    ],
+                    Children = BuildHeaderActions(),
                 },
             },
             Footer = composer,
             Children = [new Div { Class = "mob-body", Children = [.. timelineNodes] }],
         };
+    }
+
+    private NodeList BuildHeaderActions()
+    {
+        var actions = new NodeList();
+        if (Session.Project.Host.IsCloud)
+        {
+            actions.Add(new IconButton
+            {
+                Icon = ArcIcons.Monitor,
+                Variant = IconButtonVariant.Plain,
+                AriaLabel = MobileLangResources.Get(MobileLangResourceKind.CloudDesktopTitle),
+                OnClick = _ => Navigator?.ShowCloudDesktop(Session.Project.Host),
+            });
+        }
+
+        actions.Add(new IconButton
+        {
+            Icon = ArcIcons.Terminal,
+            Variant = IconButtonVariant.Plain,
+            AriaLabel = MobileLangResources.Get(MobileLangResourceKind.Terminal),
+            OnClick = _ => Navigator?.ShowTerminal(Session),
+        });
+        actions.Add(new IconButton
+        {
+            Icon = ArcIcons.Ellipsis,
+            Variant = IconButtonVariant.Plain,
+            AriaLabel = MobileLangResources.Get(MobileLangResourceKind.ConversationMode),
+            OnClick = _ => Navigator?.ShowSessionDetails(Session),
+        });
+        return actions;
     }
 
     private Node BuildStopButton(IRemoteWorkspace workspace)

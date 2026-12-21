@@ -75,21 +75,47 @@ RUN if id -u ubuntu >/dev/null 2>&1; then \
     && echo "octo ALL=(ALL) NOPASSWD:ALL" > /etc/sudoers.d/octo \
     && chmod 0440 /etc/sudoers.d/octo
 
-# Install fnm + Node LTS, uv + latest stable Python, and coding agent CLIs into /usr/local/share/octo-tools.
+# Install lightweight full desktop environment (XFCE4 minimal + TigerVNC Xvnc + CJK fonts) for paid cloud plans.
+# Intentionally excludes xfce4-screensaver, light-locker, and xfce4-power-manager so containers never lock/blank.
+# Processes are NOT started at container boot; Octopus.Host lazily starts Xvnc/XFCE4/Chromium only for entitled plans.
+RUN apt-get update && apt-get install -y --no-install-recommends \
+        tigervnc-standalone-server \
+        tigervnc-common \
+        xfwm4 \
+        xfce4-panel \
+        xfce4-session \
+        xfce4-settings \
+        xfdesktop4 \
+        xfce4-terminal \
+        thunar \
+        dbus-x11 \
+        x11-xserver-utils \
+        xclip \
+        autocutsel \
+        adwaita-icon-theme \
+        fonts-noto-cjk \
+        fonts-noto-color-emoji \
+    && rm -rf /var/lib/apt/lists/*
+
+# Install fnm + Node LTS, uv + latest stable Python, Playwright Chromium (amd64 + arm64, zero snapd), and coding agent CLIs into /usr/local/share/octo-tools.
 # Placed before COPY --from=build so host code rebuilds reuse this toolchain layer from BuildKit cache.
 # Note: in production, mounting a persistent XFS volume over /home/octo hides files baked inside /home/octo,
 # so tool binaries live under /usr/local/share/octo-tools and are added to PATH.
 ENV FNM_DIR=/usr/local/share/octo-tools/fnm \
     UV_INSTALL_DIR=/usr/local/bin \
     UV_PYTHON_INSTALL_DIR=/usr/local/share/octo-tools/python \
-    NPM_CONFIG_PREFIX=/usr/local/share/octo-tools/npm
-RUN mkdir -p "${FNM_DIR}" "${NPM_CONFIG_PREFIX}" "${UV_PYTHON_INSTALL_DIR}" \
+    NPM_CONFIG_PREFIX=/usr/local/share/octo-tools/npm \
+    PLAYWRIGHT_BROWSERS_PATH=/usr/local/share/octo-tools/playwright
+RUN mkdir -p "${FNM_DIR}" "${NPM_CONFIG_PREFIX}" "${UV_PYTHON_INSTALL_DIR}" "${PLAYWRIGHT_BROWSERS_PATH}" \
     && curl -fsSL https://fnm.vercel.app/install | bash -s -- --install-dir /usr/local/bin --skip-shell \
     && fnm install --lts \
     && fnm default lts-latest \
     && ln -sf "$(fnm exec --using=lts-latest which node)" /usr/local/bin/node \
     && ln -sf "$(fnm exec --using=lts-latest which npm)" /usr/local/bin/npm \
     && ln -sf "$(fnm exec --using=lts-latest which npx)" /usr/local/bin/npx \
+    && npx --yes playwright install-deps chromium \
+    && npx --yes playwright install chromium \
+    && rm -rf /var/lib/apt/lists/* /root/.npm \
     && curl -LsSf https://astral.sh/uv/install.sh | sh \
     && uv python install \
     && PY_BIN="$(ls -d "${UV_PYTHON_INSTALL_DIR}"/cpython-3*/bin | sort -V | tail -1)" \
@@ -115,10 +141,15 @@ RUN npm install -g \
 
 COPY --from=build /out/host /opt/octopus-host
 COPY deploy/cloud-host/octopus-supervisor.sh /usr/local/bin/octopus-supervisor
+COPY deploy/cloud-host/octopus-chrome /usr/local/bin/octopus-chrome
+COPY deploy/cloud-host/octopus-desktop-xstartup /usr/local/bin/octopus-desktop-xstartup
+COPY deploy/cloud-host/xfwm4.xml /etc/xdg/xfce4/xfconf/xfce-perchannel-xml/xfwm4.xml
+COPY deploy/cloud-host/octopus-chrome.desktop /usr/share/applications/octopus-chrome.desktop
 RUN printf '%s\n' "${APP_VERSION}" > /opt/octopus-host/version.txt \
     && printf '%s\n' "${BASE_IMAGE_VERSION}" > /etc/octopus-base-image-version \
     && ln -sf /opt/octopus-host/octopus-host /usr/local/bin/octopus-host \
-    && chmod +x /opt/octopus-host/octopus-host /opt/octopus-host/octopus-signal /usr/local/bin/octopus-supervisor \
+    && chmod +x /opt/octopus-host/octopus-host /opt/octopus-host/octopus-signal \
+        /usr/local/bin/octopus-supervisor /usr/local/bin/octopus-chrome /usr/local/bin/octopus-desktop-xstartup \
     && mkdir -p /var/lib/octopus/runtime/releases /var/lib/octopus/runtime/staging \
     && chown -R octo:octo /var/lib/octopus \
     && chmod 0700 /var/lib/octopus

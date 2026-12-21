@@ -135,33 +135,29 @@
                                     <AwWindowCaptionHost Chrome="@ChromeController" />
                                 }
 
-                                <div class="octopus-account-capsule"
-                                     data-slot="octopus-account-capsule"
-                                     data-action="open-account-menu"
+                                <div class="octopus-sidebar-device-btn"
+                                     data-slot="panel-device-echo"
+                                     data-action="toggle-device-switcher"
                                      data-window-region="client"
-                                     aria-label="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayAccount)"
+                                     title="@AppLangResources.Get(AppLangResourceKind.DeviceSwitchHeader)"
+                                     aria-label="@AppLangResources.Get(AppLangResourceKind.DeviceSwitchHeader)"
                                      @onpointerdown="@(e => e.StopPropagation())"
-                                     @onclick="ToggleAccountMenu">
-                                    @if (ShowAccountInCapsule)
+                                     @onclick="ToggleDeviceSwitcherFromLead">
+                                    <div class="@ActiveDeviceDotClass" style="@ActiveDeviceDotStyle"></div>
+                                    <text class="octopus-sidebar-device-name">@ActiveDeviceLabel</text>
+                                    @if (!string.IsNullOrWhiteSpace(ActiveDeviceStatusText))
                                     {
-                                        <div class="octopus-account-avatar-badge">
-                                            <text style="font-size: 10.5px; font-weight: 700; color: #FFFFFF;">@AccountInitial</text>
-                                            <div class="@AccountRelayDotClass"></div>
+                                        <text class="octopus-sidebar-device-status">@ActiveDeviceStatusText</text>
+                                    }
+                                    @if (OtherDevicesWaitingCount > 0)
+                                    {
+                                        <div class="octopus-sidebar-device-badge">
+                                            <text>@(OtherDevicesWaitingCount > 9 ? "9+" : OtherDevicesWaitingCount.ToString(System.Globalization.CultureInfo.InvariantCulture))</text>
                                         </div>
-                                        <text style="font-size: var(--arc-type-sm, 12px); font-weight: 600; color: var(--arc-foreground); white-space: nowrap; overflow: hidden;">@EffectiveAccountDisplayName</text>
+                                    }
+                                    <div class="octopus-sidebar-device-chevron">
                                         <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
-                                    }
-                                    else
-                                    {
-                                        <AwBrandLogoIcon Alt="Octopus" Size="17" />
-                                        <text class="octopus-titlebar-brand-text">Octopus</text>
-                                        @if (!EffectiveIsAccountSignedIn)
-                                        {
-                                            <div class="octopus-account-chip" data-slot="octopus-account-signin-chip">
-                                                <text>@AppLangResources.Get(AppLangResourceKind.AccountLogin)</text>
-                                            </div>
-                                        }
-                                    }
+                                    </div>
                                 </div>
                             </div>
 
@@ -653,7 +649,7 @@
             @if (IsDeviceSwitcherOpen)
             {
                 <div @key="@("workbench-device-scrim")" style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => EffectiveSidebarState.CloseDeviceSwitcher())"></div>
-                <div @key="@("workbench-device-popover")" style="position: absolute; top: 40px; left: 52px; z-index: 48;" data-slot="octopus-device-popover">
+                <div @key="@("workbench-device-popover")" style="@DevicePopoverStyle" data-slot="octopus-device-popover">
                     <AwDeviceSwitcherView State="@EffectiveSidebarState"
                                           IsAccountSignedIn="@EffectiveIsAccountSignedIn"
                                           AccountDisplayName="@EffectiveAccountDisplayName"
@@ -1405,7 +1401,52 @@
 
     private bool EffectiveIsAccountSignedIn => Runtime?.IsAccountSignedIn ?? IsAccountSignedIn;
 
-    private bool ShowAccountInCapsule => EffectiveIsAccountSignedIn && !ShowActivityBar;
+    private AwDeviceConnectionStatus EffectiveCurrentDeviceStatus
+    {
+        get
+        {
+            var device = EffectiveSidebarState.CurrentDevice;
+            var status = device?.Status ?? AwDeviceConnectionStatus.Online;
+            if (EffectiveIsAccountSignedIn && device?.Kind == AwDeviceKind.Local && EffectiveSidebarState.IsRelayConnecting)
+            {
+                status = AwDeviceConnectionStatus.Connecting;
+            }
+
+            return status;
+        }
+    }
+
+    private string ActiveDeviceDotClass => EffectiveCurrentDeviceStatus switch
+    {
+        AwDeviceConnectionStatus.Online => "octopus-status-dot online",
+        AwDeviceConnectionStatus.Connecting => "octopus-status-dot waiting",
+        AwDeviceConnectionStatus.SshReady => "octopus-status-dot",
+        _ => "octopus-status-dot offline",
+    };
+
+    private string ActiveDeviceDotStyle => EffectiveCurrentDeviceStatus switch
+    {
+        AwDeviceConnectionStatus.SshReady => "background-color: var(--arc-accent);",
+        AwDeviceConnectionStatus.Offline => "opacity: 0.55;",
+        _ => string.Empty,
+    };
+
+    private string ActiveDeviceStatusText =>
+        EffectiveSidebarState.CurrentDevice?.StatusText ?? string.Empty;
+
+    private int OtherDevicesWaitingCount =>
+        EffectiveSidebarState.Devices
+            .Where(d => !string.Equals(d.Id, EffectiveSidebarState.ActiveDeviceId, StringComparison.Ordinal))
+            .Sum(static d => d.WaitingCount);
+
+    private string DevicePopoverStyle
+    {
+        get
+        {
+            var left = LeftTrafficLightInset > 0 ? LeftTrafficLightInset : 12.0;
+            return FormattableString.Invariant($"position: absolute; top: 38px; left: {left:0.##}px; z-index: 48;");
+        }
+    }
 
     private bool IsLauncherPopoverOpen => (Runtime?.IsLauncherOpen ?? false) || LocalLauncherOpen;
 
@@ -1548,16 +1589,6 @@
             return _marketplaceState;
         }
     }
-
-    private string AccountInitial =>
-        string.IsNullOrWhiteSpace(EffectiveAccountDisplayName) ? "O" : EffectiveAccountDisplayName.Trim()[..1].ToUpperInvariant();
-
-    private string AccountRelayDotClass => EffectiveAccountRelayState switch
-    {
-        "online" => "octopus-account-relay-dot online",
-        "connecting" => "octopus-account-relay-dot connecting",
-        _ => "octopus-account-relay-dot offline",
-    };
 
     private IReadOnlyList<BotDefinition> EffectiveBots
     {
@@ -3890,15 +3921,10 @@
         }
     }
 
-    private void ToggleAccountMenu()
+    private void ToggleDeviceSwitcherFromLead()
     {
-        if (Runtime is not null)
-        {
-            Runtime.OpenAccountMenu();
-            return;
-        }
-
-        LocalAccountMenuOpen = !LocalAccountMenuOpen;
+        CloseAccountMenu();
+        EffectiveSidebarState.ToggleDeviceSwitcher();
     }
 
     private void CloseAccountMenu()

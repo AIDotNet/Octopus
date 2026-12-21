@@ -51,6 +51,7 @@ public sealed class SessionDetailPage : Component
                 if (IsMounted) Invalidate();
             },
             Title = Session.Title,
+            Class = "mob-overlay-interactive",
             Message = "Close this remote session on the host?",
             Actions =
             [

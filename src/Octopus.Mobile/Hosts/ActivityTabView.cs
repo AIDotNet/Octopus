@@ -45,7 +45,9 @@ public sealed class ActivityTabView : Component
         if (workspace.Hosts.Count == 0)
         {
             children.Add(BuildNoDevicesCard());
-            return new Div { Class = "mob-body", Children = [.. children] };
+            var emptyRoot = new Div { Class = "mob-body mob-body-tabbed", Children = [.. children] };
+            emptyRoot.Attributes["data-testid"] = "activity-tab-view";
+            return emptyRoot;
         }
 
         // 1. Pending approvals requiring immediate decision.
@@ -95,6 +97,7 @@ public sealed class ActivityTabView : Component
             children.Add(new ListGroup
             {
                 Inset = true,
+                Class = "mob-list-group",
                 Children = [.. groupChildren],
             });
         }
@@ -125,10 +128,10 @@ public sealed class ActivityTabView : Component
                     OnClick = _ => Navigator?.ShowHost(captured),
                 });
             }
-            children.Add(new ListGroup { Inset = true, Children = [.. hostItems] });
+            children.Add(new ListGroup { Inset = true, Class = "mob-list-group", Children = [.. hostItems] });
         }
 
-        var root = new Div { Class = "mob-body", Children = [.. children] };
+        var root = new Div { Class = "mob-body mob-body-tabbed", Children = [.. children] };
         root.Attributes["data-testid"] = "activity-tab-view";
         return root;
     }

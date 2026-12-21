@@ -122,6 +122,7 @@
         <ProjectReference Include="../Octopus.Terminal/Octopus.Terminal.csproj" />
         <ProjectReference Include="../Octopus.Terminal.MiniPty/Octopus.Terminal.MiniPty.csproj" />
         <ProjectReference Include="../Octopus.Terminal.AwAUI/Octopus.Terminal.AwAUI.csproj" />
+        <ProjectReference Include="../Octopus.RemoteDesktop.AwAUI/Octopus.RemoteDesktop.AwAUI.csproj" />
         <ProjectReference Include="../Octopus.Updates/Octopus.Updates.csproj" />
         <ProjectReference Include="../Octopus.Remote/Octopus.Remote.csproj" />
         <ProjectReference Include="../Octopus.Remote.Host/Octopus.Remote.Host.csproj" />

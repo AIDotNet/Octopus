@@ -5,6 +5,7 @@
     <Project Path="src/Octopus.Platform/Octopus.Platform.csproj" />
     <Project Path="src/Octopus.Remote/Octopus.Remote.csproj" />
     <Project Path="src/Octopus.Remote.Client/Octopus.Remote.Client.csproj" />
+    <Project Path="src/Octopus.RemoteDesktop.AwAUI/Octopus.RemoteDesktop.AwAUI.csproj" />
     <Project Path="src/Octopus.Terminal/Octopus.Terminal.csproj" />
     <Project Path="src/Octopus.Terminal.AwAUI/Octopus.Terminal.AwAUI.csproj" />
     <Project Path="src/Octopus.Updates/Octopus.Updates.csproj" />

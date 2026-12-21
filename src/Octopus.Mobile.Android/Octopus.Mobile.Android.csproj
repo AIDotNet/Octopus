@@ -20,10 +20,18 @@
         <IsPackable>false</IsPackable>
     </PropertyGroup>
 
+    <!-- Use native Mono JIT in Debug instead of slow IL interpreter so emulator/device testing stays responsive. -->
+    <PropertyGroup Condition="'$(Configuration)' == 'Debug'">
+        <UseInterpreter>false</UseInterpreter>
+    </PropertyGroup>
+
     <!-- Release APKs target arm64-v8a by default; override with -p:RuntimeIdentifiers=... if needed. -->
     <PropertyGroup Condition="'$(Configuration)' == 'Release'">
         <RuntimeIdentifiers Condition="'$(RuntimeIdentifiers)' == ''">android-arm64</RuntimeIdentifiers>
         <AndroidLinkTool>r8</AndroidLinkTool>
+        <AndroidEnableProfiledAot>true</AndroidEnableProfiledAot>
+        <OptimizationPreference>Speed</OptimizationPreference>
+        <TieredCompilation>true</TieredCompilation>
         <HybridGlobalization>true</HybridGlobalization>
         <EventSourceSupport>false</EventSourceSupport>
         <DebuggerSupport>false</DebuggerSupport>

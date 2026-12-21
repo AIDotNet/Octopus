@@ -1,7 +1,7 @@
 using AwA.Arc;
 using AwA.Arc.Mobile;
+using AwAUI.Svg;
 using AwAUI.UI;
-using Octopus.Mobile.Common;
 using Octopus.Mobile.Hosts;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Platform;
@@ -14,8 +14,9 @@ using MobileButtonVariant = AwA.Arc.Mobile.ButtonVariant;
 namespace Octopus.Mobile.Account;
 
 /// <summary>
-/// Tab 3 (Me / Account): account card, Octopus Cloud Machine card, sign-in/out actions, Wallet, Voice Input,
-/// Settings Center, App Updates row with availability badge, and paired mobile devices list.
+/// Tab 3 (Me / Account): circular-avatar profile card, CoWork Wallet card, Octopus Cloud Machine card,
+/// 2x2 Desktop Feature Modules grid (Usage, Tunnels, Desktop Settings, Quick Search),
+/// Account &amp; Workspace group, Preferences &amp; About group, paired mobile devices, and bottom Sign Out.
 /// </summary>
 public sealed class AccountTabView : Component
 {
@@ -23,6 +24,7 @@ public sealed class AccountTabView : Component
     public IRemoteWorkspace? Workspace { get; set; }
     public MobileUpdater? Updater { get; set; }
     public INavigator? Navigator { get; set; }
+    public Action? OnOpenQuickSearch { get; set; }
 
     protected override void OnMount()
     {
@@ -41,83 +43,38 @@ public sealed class AccountTabView : Component
     }
 
     private void OnChanged() => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
-    private void OnLanguageChanged(object? sender, string language) { if (IsMounted) Invalidate(); }
+    private void OnLanguageChanged(object? sender, string language) => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
 
     protected override Node Build()
     {
         var account = Account ?? MobileHost.Account;
         var workspace = Workspace ?? MobileHost.Workspace;
         var updater = Updater ?? MobileHost.Updater;
+        var children = new List<Node>();
 
-        var statusPill = account.IsSignedIn
-            ? new Span { Class = "mob-pill mob-pill-success", Children = [new Text(account.Server ?? "octoterm.si")] }
-            : new Span { Class = "mob-pill", Children = [new Text(MobileLangResources.Get(MobileLangResourceKind.UseLocal))] };
+        // 1. Identity / Local-mode card
+        children.Add(BuildProfileCard(account));
 
-        var accountCard = new Div
+        // 2. CoWork Wallet card (matches Avalonia MeWalletCard)
+        children.Add(BuildWalletCard(account));
+
+        // 3. Octopus Cloud Machine card (when signed in and cloud enabled/present)
+        if (account.IsSignedIn && (workspace.IsCloudEnabled || workspace.CloudMachine is not null))
         {
-            Class = "mob-card",
-            Children =
-            [
-                new Div
-                {
-                    Class = "mob-row",
-                    Children =
-                    [
-                        MobileAssets.BuildAgentBadge(null, account.DisplayName, "#2563EB", 42),
-                        new Div
-                        {
-                            Class = "mob-col",
-                            Children =
-                            [
-                                new Text(account.DisplayName) { Class = "mob-card-title" },
-                                new Text(account.Email ?? MobileLangResources.Get(MobileLangResourceKind.UseLocalHint)) { Class = "mob-card-muted" },
-                            ],
-                        },
-                        statusPill,
-                    ],
-                },
-                account.IsSignedIn
-                    ? new MobileButton
-                    {
-                        Label = MobileLangResources.Get(MobileLangResourceKind.SignOut),
-                        Variant = MobileButtonVariant.Tinted,
-                        Destructive = true,
-                        FullWidth = true,
-                        Class = "mob-btn-stretch",
-                        OnClick = ev => { _ = account.SignOutAsync(); },
-                    }
-                    : new MobileButton
-                    {
-                        Label = MobileLangResources.Get(MobileLangResourceKind.SignInTitle),
-                        Variant = MobileButtonVariant.Filled,
-                        FullWidth = true,
-                        Class = "mob-btn-stretch",
-                        OnClick = _ => Navigator?.ShowSignIn(),
-                    },
-            ],
-        };
+            children.Add(DevicesTabView.BuildCloudMachineCard(workspace, Navigator, testId: "account-cloud-card"));
+        }
 
-        var updateBadge = updater.State == MobileUpdateState.Available
-            ? new Span { Class = "mob-pill mob-pill-accent", Children = [new Text(updater.AvailableVersion ?? "NEW")] }
-            : null;
+        // 4. 2x2 Desktop Feature Modules Grid (Usage, Tunnels, Desktop Settings, Quick Search)
+        children.Add(BuildQuickModulesGrid());
+
+        // 5. Account & Workspace ListGroup
         var unreadNotifs = MobileHost.Notifications.UnreadCount;
         var notifBadge = unreadNotifs > 0
             ? new Span { Class = "mob-pill mob-pill-accent", Children = [new Text(unreadNotifs.ToString())] }
             : null;
         var activeTeamName = workspace.Teams.FirstOrDefault(t => string.Equals(t.Id, workspace.ActiveTeamId, StringComparison.Ordinal))?.Name;
 
-        var serviceRows = new List<Node>
-        {
-            new ListItem
-            {
-                Title = MobileLangResources.Get(MobileLangResourceKind.WalletTitle),
-                Description = account.WalletBalanceText,
-                Icon = ArcIcons.CreditCard,
-                ShowChevron = true,
-                OnClick = _ => Navigator?.ShowWallet(),
-            },
-        };
-
+        var accountRows = new List<Node>();
         if (account.IsSignedIn)
         {
             var teamsWrap = new Div
@@ -136,7 +93,7 @@ public sealed class AccountTabView : Component
                 ],
             };
             teamsWrap.Attributes["data-testid"] = "account-teams-row";
-            serviceRows.Add(teamsWrap);
+            accountRows.Add(teamsWrap);
         }
 
         var notificationsWrap = new Div
@@ -147,7 +104,9 @@ public sealed class AccountTabView : Component
                 new ListItem
                 {
                     Title = MobileLangResources.Get(MobileLangResourceKind.SettingsSectionNotifications),
-                    Description = unreadNotifs > 0 ? $"{unreadNotifs} unread" : MobileLangResources.Get(MobileLangResourceKind.SettingsBackgroundNotificationsHint),
+                    Description = unreadNotifs > 0
+                        ? $"{unreadNotifs} · {MobileLangResources.Get(MobileLangResourceKind.BotControlInboxHeader)}"
+                        : MobileLangResources.Get(MobileLangResourceKind.SettingsBackgroundNotificationsHint),
                     Icon = ArcIcons.Bell,
                     Trailing = notifBadge,
                     ShowChevron = true,
@@ -156,58 +115,86 @@ public sealed class AccountTabView : Component
             ],
         };
         notificationsWrap.Attributes["data-testid"] = "account-notifications-row";
-        serviceRows.Add(notificationsWrap);
+        accountRows.Add(notificationsWrap);
 
-        serviceRows.Add(new ListItem
+        accountRows.Add(new ListItem
         {
-            Title = MobileLangResources.Get(MobileLangResourceKind.MeVoiceInput),
-            Description = MobileHost.Voice.Engine.ToString(),
-            Icon = ArcIcons.Mic,
-            ShowChevron = true,
-            OnClick = _ => Navigator?.ShowVoiceSettings(),
-        });
-        serviceRows.Add(new ListItem
-        {
-            Title = MobileLangResources.Get(MobileLangResourceKind.SettingsTitle),
-            Description = $"{MobilePreferences.Current.ThemeMode} · {MobileLangResources.CurrentLanguage}",
-            Icon = ArcIcons.Settings,
-            ShowChevron = true,
-            OnClick = _ => Navigator?.ShowSettings(),
-        });
-        serviceRows.Add(new ListItem
-        {
-            Title = MobileLangResources.Get(MobileLangResourceKind.UpdateRowTitle),
-            Description = $"v{updater.InstalledVersion}",
-            Icon = ArcIcons.Download,
-            Trailing = updateBadge,
-            ShowChevron = true,
-            OnClick = _ => Navigator?.ShowUpdates(),
-        });
-        serviceRows.Add(new ListItem
-        {
-            Title = MobileLangResources.Get(MobileLangResourceKind.SignInServer),
-            Description = account.Server ?? "https://octoterm.si",
+            Title = MobileLangResources.Get(MobileLangResourceKind.MeSwitchCustom),
+            Description = WelcomePage.FormatServerHost(account.Server) ?? MobileLangResources.Get(MobileLangResourceKind.MeSwitchCustomHint),
             Icon = ArcIcons.Server,
             ShowChevron = true,
             OnClick = _ => Navigator?.ShowCustomServer(),
         });
 
-        var servicesGroup = new ListGroup
+        children.Add(new ListGroup
         {
-            Header = MobileLangResources.Get(MobileLangResourceKind.Account),
+            Header = MobileLangResources.Get(MobileLangResourceKind.MeSectionAccount),
             Inset = true,
-            Children = [.. serviceRows],
+            Class = "mob-list-group",
+            Children = [.. accountRows],
+        });
+
+        // 6. Preferences, Diagnostics & Updates ListGroup
+        var updateBadge = updater.State == MobileUpdateState.Available
+            ? new Span { Class = "mob-pill mob-pill-accent", Children = [new Text(updater.AvailableVersion ?? "NEW")] }
+            : null;
+
+        var settingsWrap = new Div
+        {
+            Style = "width:100%;",
+            Children =
+            [
+                new ListItem
+                {
+                    Title = MobileLangResources.Get(MobileLangResourceKind.SettingsTitle),
+                    Description = MobileLangResources.Get(MobileLangResourceKind.SettingsEntrySubtitle),
+                    Icon = ArcIcons.Settings,
+                    ShowChevron = true,
+                    OnClick = _ => Navigator?.ShowSettings(),
+                },
+            ],
+        };
+        settingsWrap.Attributes["data-testid"] = "account-settings-row";
+
+        var aboutRows = new List<Node>
+        {
+            settingsWrap,
+            new ListItem
+            {
+                Title = MobileLangResources.Get(MobileLangResourceKind.MeVoiceInput),
+                Description = MobileHost.Voice.Engine.ToString(),
+                Icon = ArcIcons.Mic,
+                ShowChevron = true,
+                OnClick = _ => Navigator?.ShowVoiceSettings(),
+            },
+            new ListItem
+            {
+                Title = MobileLangResources.Get(MobileLangResourceKind.DiagnosticsTitle),
+                Description = MobileLangResources.Get(MobileLangResourceKind.DiagnosticsEntrySubtitle),
+                Icon = ArcIcons.FileCode,
+                ShowChevron = true,
+                OnClick = _ => Navigator?.ShowDiagnostics(),
+            },
+            new ListItem
+            {
+                Title = MobileLangResources.Get(MobileLangResourceKind.UpdateRowTitle),
+                Description = $"v{updater.InstalledVersion}",
+                Icon = ArcIcons.Download,
+                Trailing = updateBadge,
+                ShowChevron = true,
+                OnClick = _ => Navigator?.ShowUpdates(),
+            },
         };
 
-        var children = new List<Node> { accountCard };
-
-        if (account.IsSignedIn && (workspace.IsCloudEnabled || workspace.CloudMachine is not null))
+        children.Add(new ListGroup
         {
-            children.Add(DevicesTabView.BuildCloudMachineCard(workspace, Navigator, testId: "account-cloud-card"));
-        }
+            Header = MobileLangResources.Get(MobileLangResourceKind.MeSectionAbout),
+            Inset = true,
+            Class = "mob-list-group",
+            Children = [.. aboutRows],
+        });
 
-        children.Add(servicesGroup);
-
+        // 7. Other mobile devices on this account
         if (workspace.OtherDevices.Count > 0)
         {
             var deviceRows = new List<Node>();
@@ -217,7 +204,11 @@ public sealed class AccountTabView : Component
                 {
                     Title = device.Name,
                     Subtitle = device.Platform ?? "Mobile",
-                    Value = device.IsCurrent ? "This device" : (device.IsOnline ? "Online" : "Offline"),
+                    Value = device.IsCurrent
+                        ? MobileLangResources.Get(MobileLangResourceKind.ThisPhone)
+                        : (device.IsOnline
+                            ? MobileLangResources.Get(MobileLangResourceKind.MeStatusOnline)
+                            : MobileLangResources.Get(MobileLangResourceKind.LinkOffline)),
                     Icon = ArcIcons.Smartphone,
                 });
             }
@@ -225,12 +216,227 @@ public sealed class AccountTabView : Component
             {
                 Header = MobileLangResources.Get(MobileLangResourceKind.SettingsSectionDevices),
                 Inset = true,
+                Class = "mob-list-group",
                 Children = [.. deviceRows],
             });
         }
 
-        var root = new Div { Class = "mob-body", Children = [.. children] };
+        // 8. Quiet bottom Sign Out action (when signed in, matching Avalonia reference)
+        if (account.IsSignedIn)
+        {
+            children.Add(new MobileButton
+            {
+                Label = MobileLangResources.Get(MobileLangResourceKind.SignOut),
+                Variant = MobileButtonVariant.Tinted,
+                Destructive = true,
+                FullWidth = true,
+                Class = "mob-btn-stretch",
+                OnClick = ev => { _ = account.SignOutAsync(); },
+            });
+        }
+
+        var root = new Div { Class = "mob-body mob-body-tabbed", Children = [.. children] };
         root.Attributes["data-testid"] = "account-tab-view";
         return root;
+    }
+
+    private Node BuildProfileCard(IAccountSession account)
+    {
+        var initial = !string.IsNullOrWhiteSpace(account.DisplayName)
+            ? char.ToUpperInvariant(account.DisplayName.Trim()[0]).ToString()
+            : "O";
+        var serverHost = WelcomePage.FormatServerHost(account.Server) ?? "octoterm.si";
+
+        if (account.IsSignedIn)
+        {
+            return new Div
+            {
+                Class = "mob-card",
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "mob-row",
+                        Children =
+                        [
+                            new Div { Class = "mob-avatar-circle", Children = [new Text(initial)] },
+                            new Div
+                            {
+                                Class = "mob-col",
+                                Children =
+                                [
+                                    new Text(account.DisplayName) { Class = "mob-card-title" },
+                                    new Text(account.Email ?? serverHost) { Class = "mob-card-muted" },
+                                ],
+                            },
+                            new Span
+                            {
+                                Class = "mob-pill mob-pill-success",
+                                Children = [new Text(MobileLangResources.Get(MobileLangResourceKind.MeStatusOnline))],
+                            },
+                        ],
+                    },
+                ],
+            };
+        }
+
+        return new Div
+        {
+            Class = "mob-card",
+            Children =
+            [
+                new Div
+                {
+                    Class = "mob-row",
+                    Children =
+                    [
+                        new Div { Class = "mob-avatar-circle", Children = [new Text(initial)] },
+                        new Div
+                        {
+                            Class = "mob-col",
+                            Children =
+                            [
+                                new Text(MobileLangResources.Get(MobileLangResourceKind.MeSignInCardTitle)) { Class = "mob-card-title" },
+                                new Text(MobileLangResources.Get(MobileLangResourceKind.MeSignInCardHint)) { Class = "mob-card-muted" },
+                            ],
+                        },
+                    ],
+                },
+                new MobileButton
+                {
+                    Label = MobileLangResources.Get(MobileLangResourceKind.SignInTitle),
+                    Variant = MobileButtonVariant.Filled,
+                    FullWidth = true,
+                    Class = "mob-btn-stretch",
+                    OnClick = _ => Navigator?.ShowSignIn(),
+                },
+            ],
+        };
+    }
+
+    private Node BuildWalletCard(IAccountSession account)
+    {
+        var walletCard = new Div
+        {
+            Class = "mob-card",
+            Children =
+            [
+                new Div
+                {
+                    Class = "mob-row",
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "mob-wallet-icon",
+                            Children = [new Svg(ArcIcons.CreditCard) { Style = "width: 18px; height: 18px; pointer-events: none;" }],
+                        },
+                        new AwAUI.UI.Button
+                        {
+                            Class = "mob-wallet-tap-area",
+                            OnClick = _ => Navigator?.ShowWallet(),
+                            Children =
+                            [
+                                new Div
+                                {
+                                    Class = "mob-row",
+                                    Style = "gap: 8px;",
+                                    Children =
+                                    [
+                                        new Text(MobileLangResources.Get(MobileLangResourceKind.WalletTitle)) { Class = "mob-card-title" },
+                                        new Text(account.WalletBalanceText) { Class = "mob-wallet-balance" },
+                                    ],
+                                },
+                                new Text(MobileLangResources.Get(MobileLangResourceKind.WalletSubtitle)) { Class = "mob-card-muted" },
+                            ],
+                        },
+                        new MobileButton
+                        {
+                            Label = MobileLangResources.Get(MobileLangResourceKind.WalletTopUpAction),
+                            Variant = MobileButtonVariant.Filled,
+                            OnClick = _ => Navigator?.ShowWallet(),
+                        },
+                    ],
+                },
+            ],
+        };
+        walletCard.Attributes["data-testid"] = "account-wallet-card";
+        return walletCard;
+    }
+
+    private Node BuildQuickModulesGrid() =>
+        new Div
+        {
+            Style = "display: flex; flex-direction: column; gap: 10px; width: 100%;",
+            Children =
+            [
+                new Div
+                {
+                    Class = "mob-me-grid-row",
+                    Children =
+                    [
+                        BuildModuleTile(
+                            testId: "me-module-usage",
+                            icon: ArcIcons.ChartBar,
+                            title: MobileLangResources.Get(MobileLangResourceKind.MeModuleUsage),
+                            hint: MobileLangResources.Get(MobileLangResourceKind.MeModuleUsageHint),
+                            onClick: () => Navigator?.ShowUsage()),
+                        BuildModuleTile(
+                            testId: "me-module-tunnels",
+                            icon: ArcIcons.Link,
+                            title: MobileLangResources.Get(MobileLangResourceKind.MeModuleTunnels),
+                            hint: MobileLangResources.Get(MobileLangResourceKind.MeModuleTunnelsHint),
+                            onClick: () => Navigator?.ShowTunnels()),
+                    ],
+                },
+                new Div
+                {
+                    Class = "mob-me-grid-row",
+                    Children =
+                    [
+                        BuildModuleTile(
+                            testId: "me-module-desktop-settings",
+                            icon: ArcIcons.SlidersHorizontal,
+                            title: MobileLangResources.Get(MobileLangResourceKind.MeModuleDesktopSettings),
+                            hint: MobileLangResources.Get(MobileLangResourceKind.MeModuleDesktopSettingsHint),
+                            onClick: () => Navigator?.ShowDesktopSettings()),
+                        BuildModuleTile(
+                            testId: "me-module-quick-search",
+                            icon: ArcIcons.Search,
+                            title: MobileLangResources.Get(MobileLangResourceKind.MeModuleQuickSearch),
+                            hint: MobileLangResources.Get(MobileLangResourceKind.MeModuleQuickSearchHint),
+                            onClick: () => OnOpenQuickSearch?.Invoke()),
+                    ],
+                },
+            ],
+        };
+
+    private static Node BuildModuleTile(string testId, SvgDocument icon, string title, string hint, Action onClick)
+    {
+        var tile = new AwAUI.UI.Button
+        {
+            Class = "mob-me-tile",
+            OnClick = _ => onClick(),
+            Children =
+            [
+                new Div
+                {
+                    Class = "mob-me-tile-icon",
+                    Children = [new Svg(icon) { Style = "width: 17px; height: 17px; pointer-events: none;" }],
+                },
+                new Div
+                {
+                    Class = "mob-col",
+                    Style = "gap: 2px; width: 100%;",
+                    Children =
+                    [
+                        new Text(title) { Class = "mob-me-tile-title" },
+                        new Text(hint) { Class = "mob-me-tile-hint" },
+                    ],
+                },
+            ],
+        };
+        tile.Attributes["data-testid"] = testId;
+        return tile;
     }
 }

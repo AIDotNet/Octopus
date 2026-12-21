@@ -1581,5 +1581,19 @@
     <unit id="ConversationQuotesCount"><segment><source>{0} quotes</source></segment></unit>
     <unit id="ConversationClearQuotes"><segment><source>Clear</source></segment></unit>
     <unit id="ConversationQuoteLineCount"><segment><source>{0} lines</source></segment></unit>
+    <unit id="CloudDesktopTitle"><segment><source>Remote Desktop</source></segment></unit>
+    <unit id="CloudDesktopSubtitle"><segment><source>XFCE desktop &amp; built-in Chrome</source></segment></unit>
+    <unit id="CloudDesktopOpenAction"><segment><source>Open Desktop</source></segment></unit>
+    <unit id="CloudDesktopUpgradeTitle"><segment><source>Cloud Desktop requires a paid plan</source></segment></unit>
+    <unit id="CloudDesktopUpgradeHint"><segment><source>Upgrade to Go, Pro, or Max to use the remote desktop and built-in Chrome browser on Octopus Cloud.</source></segment></unit>
+    <unit id="CloudDesktopConnecting"><segment><source>Starting desktop &amp; browser…</source></segment></unit>
+    <unit id="CloudDesktopConnected"><segment><source>Connected</source></segment></unit>
+    <unit id="CloudDesktopDisconnected"><segment><source>Disconnected</source></segment></unit>
+    <unit id="CloudDesktopModeTrackpad"><segment><source>Trackpad</source></segment></unit>
+    <unit id="CloudDesktopModeDirect"><segment><source>Direct</source></segment></unit>
+    <unit id="CloudDesktopOpenChrome"><segment><source>Chrome</source></segment></unit>
+    <unit id="CloudDesktopInputPlaceholder"><segment><source>Type text to send (supports Chinese IME)…</source></segment></unit>
+    <unit id="CloudDesktopSendText"><segment><source>Send</source></segment></unit>
+    <unit id="CloudDesktopRightClick"><segment><source>Right Click</source></segment></unit>
   </file>
 </xliff>

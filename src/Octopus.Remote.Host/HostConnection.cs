@@ -44,6 +44,8 @@ internal sealed class HostConnection : IAsyncDisposable
     private readonly ConcurrentDictionary<string, IDisposable> _sessionPresenceSubs = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, LspSession> _lspBySession = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<uint, LspSession> _lspByChannel = new();
+    private readonly ConcurrentDictionary<string, DesktopSession> _desktopBySession = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<uint, DesktopSession> _desktopByChannel = new();
     private readonly Action? _onUserInput;
     private readonly Lock _workspaceNotifyLock = new();
     private readonly Lock _ticketTimerLock = new();
@@ -402,6 +404,28 @@ internal sealed class HostConnection : IAsyncDisposable
             });
         _connection.Handle(RemoteMethods.LspStart, json.LspStartMessage, json.LspStartResultMessage, StartLspSessionAsync);
         _connection.Handle(RemoteMethods.LspStop, json.LspStopMessage, json.Nothing, StopLspSessionAsync);
+        _connection.Handle(RemoteMethods.DesktopStatus, json.Nothing, json.DesktopStatusMessage,
+            (_, ct) => _workspace.GetDesktopStatusAsync(ct));
+        _connection.Handle(RemoteMethods.DesktopEnsure, json.DesktopEnsureMessage, json.DesktopStatusMessage,
+            (request, ct) =>
+            {
+                _onUserInput?.Invoke();
+                return _workspace.EnsureDesktopAsync(request, ct);
+            });
+        _connection.Handle(RemoteMethods.DesktopAttach, json.DesktopAttachMessage, json.DesktopAttachResultMessage, AttachDesktopSessionAsync);
+        _connection.Handle(RemoteMethods.DesktopDetach, json.DesktopDetachMessage, json.Nothing, DetachDesktopSessionAsync);
+        _connection.Handle(RemoteMethods.DesktopStop, json.Nothing, json.Nothing,
+            async (_, ct) =>
+            {
+                await _workspace.StopDesktopAsync(ct).ConfigureAwait(false);
+                return new Nothing();
+            });
+        _connection.Handle(RemoteMethods.DesktopOpenUrl, json.DesktopOpenUrlMessage, json.DesktopStatusMessage,
+            (request, ct) =>
+            {
+                _onUserInput?.Invoke();
+                return _workspace.OpenDesktopUrlAsync(request, ct);
+            });
         if (_onP2pHandshake is { } p2p)
         {
             _connection.Handle(RemoteMethods.TransportP2pHandshake, json.P2pHandshakeMessage, json.P2pHandshakeMessage,
@@ -443,6 +467,14 @@ internal sealed class HostConnection : IAsyncDisposable
             {
                 _lspByChannel.TryRemove(lsp.Channel, out _);
                 _ = DisposeQuietlyAsync(lsp);
+            }
+        }
+        foreach (var kv in _desktopBySession)
+        {
+            if (_desktopBySession.TryRemove(kv.Key, out var desktop))
+            {
+                _desktopByChannel.TryRemove(desktop.Channel, out _);
+                _ = DisposeQuietlyAsync(desktop);
             }
         }
         lock (_workspaceNotifyLock)
@@ -1309,6 +1341,22 @@ internal sealed class HostConnection : IAsyncDisposable
             case FrameType.StreamEnd when _lspByChannel.TryRemove(header.Channel, out var endedLsp):
                 _lspBySession.TryRemove(endedLsp.SessionId, out _);
                 _ = DisposeQuietlyAsync(endedLsp);
+                break;
+            case FrameType.StreamData when _desktopByChannel.TryGetValue(header.Channel, out var desktop):
+                _onUserInput?.Invoke();
+                if (!desktop.EnqueueInput(payload.ToArray()))
+                {
+                    if (_desktopByChannel.TryRemove(header.Channel, out var overflowed))
+                    {
+                        _desktopBySession.TryRemove(overflowed.SessionId, out _);
+                        _ = DisposeQuietlyAsync(overflowed);
+                        if (!_released) _ = SendLspEndAsync(header.Channel);
+                    }
+                }
+                break;
+            case FrameType.StreamEnd when _desktopByChannel.TryRemove(header.Channel, out var endedDesktop):
+                _desktopBySession.TryRemove(endedDesktop.SessionId, out _);
+                _ = DisposeQuietlyAsync(endedDesktop);
                 break;
             case FrameType.StreamData when _streamReceivers.TryGetValue(header.Channel, out var receiver):
                 receiver.OnData(payload);
@@ -2449,6 +2497,161 @@ internal sealed class HostConnection : IAsyncDisposable
             await DisposeQuietlyAsync(lsp).ConfigureAwait(false);
         }
         return new Nothing();
+    }
+
+    private async Task<DesktopAttachResultMessage> AttachDesktopSessionAsync(DesktopAttachMessage request, CancellationToken cancellationToken)
+    {
+        if (request.Channel == 0) throw new RemoteException(RemoteProtocol.InvalidParams, "A stream channel is needed.");
+        if (_desktopByChannel.ContainsKey(request.Channel) || _lspByChannel.ContainsKey(request.Channel))
+        {
+            throw new RemoteException(RemoteProtocol.InvalidParams, "The channel is in use.");
+        }
+        _onUserInput?.Invoke();
+        var channel = request.Channel;
+        string? sessionId = null;
+        var closedEarly = false;
+        var attachment = await _workspace.AttachDesktopAsync(
+            request,
+            onOutput: (data, ct) => _released
+                ? ValueTask.CompletedTask
+                : _connection.SendDataAsync(FrameType.StreamData, channel, data, ct),
+            onClosed: () =>
+            {
+                Volatile.Write(ref closedEarly, true);
+                var sid = Volatile.Read(ref sessionId);
+                if (sid is not null && _desktopBySession.TryRemove(sid, out var removed))
+                {
+                    _desktopByChannel.TryRemove(channel, out _);
+                    removed.CompleteInput();
+                }
+                else if (_desktopByChannel.TryRemove(channel, out var removedByChannel))
+                {
+                    removedByChannel.CompleteInput();
+                }
+                if (!_released) _ = SendLspEndAsync(channel);
+            },
+            cancellationToken).ConfigureAwait(false);
+        Volatile.Write(ref sessionId, attachment.SessionId);
+        var session = new DesktopSession(this, attachment.SessionId, channel, attachment);
+        if (!_desktopByChannel.TryAdd(channel, session))
+        {
+            await DisposeQuietlyAsync(session).ConfigureAwait(false);
+            throw new RemoteException(RemoteProtocol.InvalidParams, "The channel is in use.");
+        }
+        _desktopBySession[attachment.SessionId] = session;
+        if (_released || Volatile.Read(ref closedEarly))
+        {
+            if (_desktopByChannel.TryRemove(channel, out _))
+            {
+                _desktopBySession.TryRemove(attachment.SessionId, out _);
+                await DisposeQuietlyAsync(session).ConfigureAwait(false);
+            }
+        }
+        else
+        {
+            session.Start();
+        }
+        return new DesktopAttachResultMessage
+        {
+            SessionId = attachment.SessionId,
+            Width = attachment.Width,
+            Height = attachment.Height,
+            ChromeRunning = attachment.ChromeRunning,
+        };
+    }
+
+    private async Task<Nothing> DetachDesktopSessionAsync(DesktopDetachMessage request, CancellationToken cancellationToken)
+    {
+        _ = cancellationToken;
+        if (!string.IsNullOrWhiteSpace(request.SessionId) && _desktopBySession.TryRemove(request.SessionId, out var desktop))
+        {
+            _desktopByChannel.TryRemove(desktop.Channel, out _);
+            await DisposeQuietlyAsync(desktop).ConfigureAwait(false);
+        }
+        return new Nothing();
+    }
+
+    private sealed class DesktopSession(HostConnection owner, string sessionId, uint channel, IDesktopStreamAttachment attachment) : IAsyncDisposable
+    {
+        private const int InputQueueCapacity = 512;
+        private const int MaxOverflowWrites = 256;
+
+        private readonly Channel<byte[]> _input = System.Threading.Channels.Channel.CreateBounded<byte[]>(
+            new BoundedChannelOptions(InputQueueCapacity)
+            {
+                SingleReader = true,
+                FullMode = BoundedChannelFullMode.Wait,
+            });
+        private Task _pendingWrite = Task.CompletedTask;
+        private int _overflowCount;
+        private int _disposed;
+
+        public string SessionId => sessionId;
+        public uint Channel => channel;
+
+        public void Start() => _ = Task.Run(DrainInputAsync);
+
+        public bool EnqueueInput(byte[] data)
+        {
+            if (Volatile.Read(ref _disposed) != 0) return false;
+            if (_pendingWrite.IsCompleted && _input.Writer.TryWrite(data))
+            {
+                return true;
+            }
+
+            if (Interlocked.Increment(ref _overflowCount) > MaxOverflowWrites)
+            {
+                Interlocked.Decrement(ref _overflowCount);
+                return false;
+            }
+
+            var previous = _pendingWrite;
+            _pendingWrite = EnqueueSlowAsync(previous, data);
+            return true;
+        }
+
+        private async Task EnqueueSlowAsync(Task previous, byte[] data)
+        {
+            try
+            {
+                await previous.ConfigureAwait(false);
+                await _input.Writer.WriteAsync(data).ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+            }
+            finally
+            {
+                Interlocked.Decrement(ref _overflowCount);
+            }
+        }
+
+        public void CompleteInput() => _input.Writer.TryComplete();
+
+        private async Task DrainInputAsync()
+        {
+            try
+            {
+                await foreach (var chunk in _input.Reader.ReadAllAsync().ConfigureAwait(false))
+                {
+                    await attachment.WriteInputAsync(chunk).ConfigureAwait(false);
+                }
+            }
+            catch (Exception)
+            {
+                owner._desktopBySession.TryRemove(sessionId, out _);
+                owner._desktopByChannel.TryRemove(channel, out _);
+                await DisposeAsync().ConfigureAwait(false);
+                if (!owner._released) await owner.SendLspEndAsync(channel).ConfigureAwait(false);
+            }
+        }
+
+        public async ValueTask DisposeAsync()
+        {
+            if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            _input.Writer.TryComplete();
+            await DisposeQuietlyAsync(attachment).ConfigureAwait(false);
+        }
     }
 
     private async Task SendLspEndAsync(uint channel)
