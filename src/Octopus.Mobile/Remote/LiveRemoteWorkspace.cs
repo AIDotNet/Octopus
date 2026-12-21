@@ -1485,7 +1485,16 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
         }
     }
 
-    private void RaiseChanged() => Changed?.Invoke();
+    private void RaiseChanged()
+    {
+        if (_dispatchToUi is { } dispatch)
+        {
+            dispatch(() => Changed?.Invoke());
+            return;
+        }
+
+        Changed?.Invoke();
+    }
 
     private static DateTimeOffset? Later(DateTimeOffset? a, DateTimeOffset? b) =>
         a is null ? b : b is null ? a : a > b ? a : b;

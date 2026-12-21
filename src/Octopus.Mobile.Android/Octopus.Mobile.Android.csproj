@@ -45,6 +45,7 @@
     <ItemGroup>
         <PackageReference Include="AwAUI" />
         <PackageReference Include="AwAUI.Android" />
+        <PackageReference Include="AwAUI.Rhi.Gles" />
         <!-- Bundled on-device Google ML Kit barcode scanner (native C++ libbarhopper_v3, offline, zero GMS dependency). -->
         <PackageReference Include="Xamarin.Google.MLKit.BarcodeScanning" />
     </ItemGroup>

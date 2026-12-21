@@ -2,6 +2,7 @@ using AwAUI;
 using AwAUI.UI;
 using Octopus.Agents.Providers;
 using Octopus.App.Import;
+using Octopus.App.Remote;
 using Octopus.App.Settings;
 using Octopus.App.Settings.Appearance;
 using Octopus.App.Settings.Budget;
@@ -20,6 +21,7 @@ using Octopus.Core.Sandboxes;
 using Octopus.Core.Settings;
 using Octopus.Core.Updates;
 using Octopus.Platform;
+using Octopus.Remote.Relay;
 using Octopus.Ssh;
 using Octopus.Storage;
 using Xunit;
@@ -493,6 +495,112 @@ public sealed class SettingsPagesTests
         session.PumpFrames(2);
         Assert.True(handled);
         Assert.True(settingsView.IsProviderImportDialogOpen);
+    }
+
+    [Fact]
+    public void Wallet_page_renders_octopus_credits_overage_and_usage_tabs()
+    {
+        using var session = AwTestApp.Fresh();
+        var fakeWallet = new FakeBillingWalletService();
+        var wallet = new AwWalletPageView
+        {
+            Settings = session.Settings,
+            WalletService = fakeWallet,
+        };
+        using var handle = session.MountNode(wallet, new Size(980, 760));
+        session.PumpFrames(2);
+
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "wallet-credits-hero"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "wallet-overage-card"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "wallet-not-bound-card"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "wallet-ledger-card"));
+
+        var billingText = CollectText(handle.Root.RootElement);
+        Assert.Contains("499.69 / 500 Credits", billingText, StringComparison.Ordinal);
+        Assert.Contains("Free", billingText, StringComparison.Ordinal);
+        Assert.Contains("1,000 Credits", billingText, StringComparison.Ordinal);
+
+        wallet.SelectTab("usage");
+        session.PumpFrames(2);
+
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "wallet-sandbox-quota-card"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "wallet-usage-overview"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "wallet-usage-models-card"));
+
+        var usageText = CollectText(handle.Root.RootElement);
+        Assert.Contains("claude-haiku-4-5", usageText, StringComparison.Ordinal);
+        Assert.Contains("0.31 Credits", usageText, StringComparison.Ordinal);
+    }
+
+    private sealed class FakeBillingWalletService : ICoWorkWalletService
+    {
+        public event EventHandler? Changed;
+        public CoWorkIntegrationStatus? Status => null;
+        public bool IsSignedIn => true;
+        public string? AccountId => "acc_test";
+        public bool IsBound => false;
+        public IReadOnlyList<CoWorkTeamInfo> Teams => [];
+        public CoWorkRechargeOptionsInfo? CachedRechargeOptions => null;
+
+        public BillingSummaryInfo? BillingSummary { get; } = new(
+            "account",
+            "acc_test",
+            "free",
+            "Free",
+            false,
+            1000,
+            499.69m,
+            500m,
+            0m,
+            new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            0.31m,
+            0m,
+            true,
+            null,
+            1.0000m,
+            null,
+            null);
+
+        public UsageSummaryInfo? UsageSummary { get; } = new(
+            new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            1000,
+            new SandboxResourceQuotaInfo(2, 2, 20, 20, 2, 2),
+            [new UsageModelRowInfo("claude-haiku-4-5", "chat", 666, 1074, 0, 0, 0, 0, 0, 0, 0.31m, 0m, 1)],
+            new UsageOverviewInfo(666, 1074, 0, 0, 0, 0.31m, 0m, 1));
+
+        public IReadOnlyList<CreditBatchInfo> CreditBatches { get; } =
+        [
+            new CreditBatchInfo(
+                "bat_free",
+                "free_cycle",
+                "free_cycle:acc_test:0",
+                "Free Monthly Credits",
+                500m,
+                499.69m,
+                0m,
+                499.69m,
+                new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero),
+                new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero),
+                "active",
+                new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero)),
+        ];
+
+        public IReadOnlyList<BillingTransactionInfo> BillingTransactions { get; } =
+        [
+            new BillingTransactionInfo("tx_1", new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), "credit_grant", "Free Monthly Credits", 500m, "Credits", "free_cycle"),
+        ];
+
+        public string? GetBindPageUrl() => "https://octoterm.si/account?view=settings";
+        public string? GetPricingPageUrl() => "https://octoterm.si/pricing";
+        public Task<CoWorkIntegrationStatus?> RefreshStatusAsync(bool autoSyncProviders = false, CancellationToken cancellationToken = default) => Task.FromResult<CoWorkIntegrationStatus?>(null);
+        public Task<BillingSummaryInfo?> RefreshBillingAsync(CancellationToken cancellationToken = default) => Task.FromResult(BillingSummary);
+        public Task<(bool Succeeded, string? Error)> SelectTeamAsync(string teamId, CancellationToken cancellationToken = default) => Task.FromResult<(bool, string?)>((false, null));
+        public Task<CoWorkRechargeOptionsResult> GetRechargeOptionsAsync(CancellationToken cancellationToken = default) => Task.FromResult(new CoWorkRechargeOptionsResult(false, null, "not_bound"));
+        public Task<CoWorkRechargeCheckoutResult> CreateRechargeCheckoutAsync(decimal amount, string? currency = null, CancellationToken cancellationToken = default) => Task.FromResult(new CoWorkRechargeCheckoutResult(false, null, "not_bound"));
+        public Task<CoWorkRechargeOrderResult> GetRechargeOrderAsync(string orderNo, CancellationToken cancellationToken = default) => Task.FromResult(new CoWorkRechargeOrderResult(false, null, "not_bound"));
+        public void RaiseChanged() => Changed?.Invoke(this, EventArgs.Empty);
     }
 
     private static Element? FindBySlot(Element root, string slot)

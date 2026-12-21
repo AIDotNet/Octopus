@@ -64,6 +64,7 @@
         <PackageVersion Include="AwAUI.Media.Win32" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.Media.Linux" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.Android" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Rhi.Gles" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.iOS" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.HarmonyOS" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.Media.HarmonyOS" Version="$(AwAUIVersion)" />

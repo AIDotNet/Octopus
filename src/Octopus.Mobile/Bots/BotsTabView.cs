@@ -3,6 +3,7 @@ using AwA.Arc.Mobile;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
+using Octopus.Mobile.Platform;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
 using MobileButton = AwA.Arc.Mobile.Button;
@@ -41,8 +42,8 @@ public sealed class BotsTabView : Component
         Workspace?.Changed -= OnChanged; MobileLangResources.LanguageChanged -= OnLanguageChanged;
     }
 
-    private void OnChanged() { if (IsMounted) Invalidate(); }
-    private void OnLanguageChanged(object? sender, string language) { if (IsMounted) Invalidate(); }
+    private void OnChanged() => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
+    private void OnLanguageChanged(object? sender, string language) => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
 
     protected override Node Build()
     {

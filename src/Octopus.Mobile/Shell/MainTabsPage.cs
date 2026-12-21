@@ -56,7 +56,7 @@ internal sealed partial class QuickDispatchOutboxJsonContext : JsonSerializerCon
 
 /// <summary>
 /// Four-tab primary mobile workspace screen (<c>Activity</c>, <c>Bots</c>, <c>Devices</c>, <c>Me</c>)
-/// built on <see cref="Page"/>, <see cref="Tabbar"/>, <see cref="PullToRefresh"/>, <see cref="Sheet"/>,
+/// built on <see cref="Page"/>, <see cref="Tabbar"/>, <see cref="Sheet"/>,
 /// and <see cref="ActionSheet"/>, including Quick Dispatch with target selector, quick prompt chips,
 /// and a persisted offline Outbox (<c>quick-dispatch-outbox.json</c>).
 /// </summary>
@@ -309,8 +309,27 @@ public sealed class MainTabsPage : Component
     }
 
     private void OnChanged() => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
-    private void OnSafeAreaChanged(AwAUI.Platform.Thickness _) { if (IsMounted) Invalidate(); }
-    private void OnLanguageChanged(object? sender, string language) { if (IsMounted) Invalidate(); }
+    private void OnSafeAreaChanged(AwAUI.Platform.Thickness _) => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
+    private void OnLanguageChanged(object? sender, string language) => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
+
+    private async Task RefreshWorkspaceAsync(IRemoteWorkspace workspace)
+    {
+        if (_isRefreshing) return;
+        _isRefreshing = true;
+        if (IsMounted) Invalidate();
+        try
+        {
+            await workspace.RefreshAsync().ConfigureAwait(false);
+        }
+        finally
+        {
+            MobileUiDispatcher.Post(() =>
+            {
+                _isRefreshing = false;
+                if (IsMounted) Invalidate();
+            });
+        }
+    }
 
     private bool HandleOverlayBack()
     {
@@ -354,7 +373,17 @@ public sealed class MainTabsPage : Component
             _ => (MobileLangResources.Get(MobileLangResourceKind.TabActivity), $"{workspace.PendingApprovals.Count} pending"),
         };
 
-        var headerActions = new List<Node>();
+        var headerActions = new List<Node>
+        {
+            new IconButton
+            {
+                Icon = ArcIcons.RefreshCw,
+                Variant = IconButtonVariant.Tinted,
+                Disabled = _isRefreshing,
+                AriaLabel = MobileLangResources.Get(MobileLangResourceKind.Refresh),
+                OnClick = ev => { _ = RefreshWorkspaceAsync(workspace); },
+            },
+        };
         if (_activeTabId is TabActivityId or TabHostsId)
         {
             headerActions.Add(new IconButton
@@ -511,31 +540,10 @@ public sealed class MainTabsPage : Component
             Header = header,
             Footer = tabbar,
             Overlay = overlayNodes.Count > 0 ? new Div { Children = [.. overlayNodes] } : null,
-            Children =
-            [
-                new PullToRefresh
-                {
-                    IsRefreshing = _isRefreshing,
-                    OnRefreshAsync = async () =>
-                    {
-                        _isRefreshing = true;
-                        if (IsMounted) Invalidate();
-                        try
-                        {
-                            await workspace.RefreshAsync().ConfigureAwait(false);
-                        }
-                        finally
-                        {
-                            MobileUiDispatcher.Post(() =>
-                            {
-                                _isRefreshing = false;
-                                if (IsMounted) Invalidate();
-                            });
-                        }
-                    },
-                    Children = [tabBody],
-                },
-            ],
+            // Mount tabBody directly in Page's scroll container: AwA.Arc.Mobile 0.3.0-preview.5 PullToRefresh
+            // unconditionally captures PointerDown (swallowing child ListItem/Button clicks) and omits shrink-0
+            // with overflow-hidden (collapsing the scrollable area to viewport height).
+            Children = [tabBody],
         };
     }
 

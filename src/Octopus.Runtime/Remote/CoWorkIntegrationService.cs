@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Net.Http.Headers;
 using System.Text.Json;
 using Octopus.Agents.Providers;
@@ -21,16 +22,27 @@ public interface ICoWorkIntegrationState
 }
 
 /// <summary>
-/// Wallet and direct-recharge operations backed by the signed-in account's 1:1 CoWork binding.
+/// Wallet, Octopus Credits billing, usage telemetry, and direct-recharge operations for the signed-in account.
 /// </summary>
 public interface ICoWorkWalletService : ICoWorkIntegrationState
 {
     IReadOnlyList<CoWorkTeamInfo> Teams { get; }
     CoWorkRechargeOptionsInfo? CachedRechargeOptions { get; }
+    BillingSummaryInfo? BillingSummary => null;
+    UsageSummaryInfo? UsageSummary => null;
+    IReadOnlyList<CreditBatchInfo> CreditBatches => [];
+    IReadOnlyList<BillingTransactionInfo> BillingTransactions => [];
+    AiGatewayModelsInfo? AiModels => null;
+    string? GetPricingPageUrl() => null;
     Task<(bool Succeeded, string? Error)> SelectTeamAsync(string teamId, CancellationToken cancellationToken = default);
     Task<CoWorkRechargeOptionsResult> GetRechargeOptionsAsync(CancellationToken cancellationToken = default);
     Task<CoWorkRechargeCheckoutResult> CreateRechargeCheckoutAsync(decimal amount, string? currency = null, CancellationToken cancellationToken = default);
     Task<CoWorkRechargeOrderResult> GetRechargeOrderAsync(string orderNo, CancellationToken cancellationToken = default);
+    Task<BillingSummaryInfo?> RefreshBillingAsync(CancellationToken cancellationToken = default) => Task.FromResult<BillingSummaryInfo?>(null);
+    Task<(bool Succeeded, BillingSettingsInfo? Settings)> SetAllowOverageAsync(bool allowOverage, CancellationToken cancellationToken = default) =>
+        Task.FromResult<(bool, BillingSettingsInfo?)>((false, null));
+    Task<CreditRedeemResult> RedeemCodeAsync(string code, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new CreditRedeemResult(false, null, "not_supported"));
 }
 
 /// <summary>
@@ -45,6 +57,7 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
     private readonly IModelProviderService _providers;
     private readonly CoWorkGatewayProxy _proxy;
     private readonly SemaphoreSlim _syncGate = new(1, 1);
+    private readonly ConcurrentDictionary<string, bool> _aiGatewaySupportCache = new(StringComparer.OrdinalIgnoreCase);
     private (string? TeamId, CoWorkRechargeOptionsInfo Options)? _rechargeOptionsCache;
     private bool _disposed;
 
@@ -62,6 +75,16 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
     public CoWorkIntegrationStatus? Status { get; private set; }
 
     public IReadOnlyList<CoWorkTeamInfo> Teams { get; private set; } = [];
+
+    public BillingSummaryInfo? BillingSummary { get; private set; }
+
+    public UsageSummaryInfo? UsageSummary { get; private set; }
+
+    public IReadOnlyList<CreditBatchInfo> CreditBatches { get; private set; } = [];
+
+    public IReadOnlyList<BillingTransactionInfo> BillingTransactions { get; private set; } = [];
+
+    public AiGatewayModelsInfo? AiModels { get; private set; }
 
     public CoWorkRechargeOptionsInfo? CachedRechargeOptions =>
         _rechargeOptionsCache is { } cache
@@ -88,6 +111,12 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
         return baseUri is null ? null : new Uri(baseUri, "/account?view=settings").AbsoluteUri;
     }
 
+    public string? GetPricingPageUrl()
+    {
+        var baseUri = RelayAccountClient.ParseUrl(_relay.Url) ?? RelayAccountClient.ParseUrl(_relay.OfficialUrl);
+        return baseUri is null ? null : new Uri(baseUri, "/pricing").AbsoluteUri;
+    }
+
     public async Task<CoWorkIntegrationStatus?> RefreshStatusAsync(bool autoSyncProviders = false, CancellationToken cancellationToken = default)
     {
         var endpoint = await _relay.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
@@ -95,6 +124,11 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
         {
             Status = null;
             Teams = [];
+            BillingSummary = null;
+            UsageSummary = null;
+            CreditBatches = [];
+            BillingTransactions = [];
+            AiModels = null;
             _rechargeOptionsCache = null;
             _proxy.InvalidateCachedToken();
             Changed?.Invoke(this, EventArgs.Empty);
@@ -104,31 +138,131 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
         var previousSelectedTeamId = Status?.SelectedTeamId;
         var statusTask = RelayCoWorkClient.GetStatusAsync(endpoint.Url, endpoint.Token, cancellationToken);
         var teamsTask = RelayCoWorkClient.GetTeamsAsync(endpoint.Url, endpoint.Token, cancellationToken);
-        await Task.WhenAll(statusTask, teamsTask).ConfigureAwait(false);
+        var billingTask = SafeGetBillingSummaryAsync(endpoint.Url, endpoint.Token, cancellationToken);
+        await Task.WhenAll(statusTask, teamsTask, billingTask).ConfigureAwait(false);
         var status = statusTask.Result;
+        var billing = billingTask.Result;
         Status = status;
+        if (billing is not null)
+        {
+            BillingSummary = billing;
+        }
 
-        if (status is { Bound: true, Status: "active" })
+        var hasActiveCoWork = status is { Bound: true, Status: "active" };
+        if (hasActiveCoWork)
         {
             Teams = teamsTask.Result?.Teams ?? [];
-            if (!string.Equals(previousSelectedTeamId, status.SelectedTeamId, StringComparison.Ordinal))
+            if (!string.Equals(previousSelectedTeamId, status?.SelectedTeamId, StringComparison.Ordinal))
             {
                 _rechargeOptionsCache = null;
-            }
-            if (autoSyncProviders && !_providers.ListProviders().Any(p => CoWorkProviderIds.IsCoWorkProvider(p.Id)))
-            {
-                await SyncProvidersAsync(cancellationToken).ConfigureAwait(false);
             }
         }
         else
         {
             Teams = [];
             _rechargeOptionsCache = null;
-            _proxy.InvalidateCachedToken();
+            if (billing is null)
+            {
+                _proxy.InvalidateCachedToken();
+            }
+        }
+
+        if ((hasActiveCoWork || billing is not null)
+            && autoSyncProviders
+            && !_providers.ListProviders().Any(p => CoWorkProviderIds.IsCoWorkProvider(p.Id)))
+        {
+            await SyncProvidersAsync(cancellationToken).ConfigureAwait(false);
         }
 
         Changed?.Invoke(this, EventArgs.Empty);
         return status;
+    }
+
+    public async Task<BillingSummaryInfo?> RefreshBillingAsync(CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _relay.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (endpoint is null)
+        {
+            BillingSummary = null;
+            UsageSummary = null;
+            CreditBatches = [];
+            BillingTransactions = [];
+            AiModels = null;
+            Changed?.Invoke(this, EventArgs.Empty);
+            return null;
+        }
+
+        var summaryTask = SafeGetBillingSummaryAsync(endpoint.Url, endpoint.Token, cancellationToken);
+        var usageTask = SafeGetUsageSummaryAsync(endpoint.Url, endpoint.Token, cancellationToken);
+        var batchesTask = SafeListBatchesAsync(endpoint.Url, endpoint.Token, cancellationToken);
+        var txTask = SafeListTransactionsAsync(endpoint.Url, endpoint.Token, cancellationToken);
+        var modelsTask = SafeGetAiModelsAsync(endpoint.Url, endpoint.Token, cancellationToken);
+        await Task.WhenAll(summaryTask, usageTask, batchesTask, txTask, modelsTask).ConfigureAwait(false);
+
+        BillingSummary = summaryTask.Result;
+        UsageSummary = usageTask.Result;
+        CreditBatches = batchesTask.Result;
+        BillingTransactions = txTask.Result;
+        AiModels = modelsTask.Result;
+        if (AiModels is not null)
+        {
+            _aiGatewaySupportCache[endpoint.Url.GetLeftPart(UriPartial.Authority)] = true;
+        }
+
+        Changed?.Invoke(this, EventArgs.Empty);
+        return BillingSummary;
+    }
+
+    public async Task<(bool Succeeded, BillingSettingsInfo? Settings)> SetAllowOverageAsync(
+        bool allowOverage,
+        CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _relay.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (endpoint is null)
+        {
+            return (false, null);
+        }
+
+        var updated = await RelayBillingClient.UpdateSettingsAsync(endpoint.Url, endpoint.Token, allowOverage, cancellationToken).ConfigureAwait(false);
+        if (updated is null)
+        {
+            return (false, null);
+        }
+
+        if (BillingSummary is { } summary)
+        {
+            BillingSummary = summary with
+            {
+                EffectiveAllowOverage = updated.EffectiveAllowOverage,
+                AllowOverageOverride = updated.AllowOverageOverride,
+            };
+        }
+
+        Changed?.Invoke(this, EventArgs.Empty);
+        return (true, updated);
+    }
+
+    public async Task<CreditRedeemResult> RedeemCodeAsync(string code, CancellationToken cancellationToken = default)
+    {
+        var endpoint = await _relay.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (endpoint is null)
+        {
+            return new CreditRedeemResult(false, null, "not_signed_in");
+        }
+
+        var trimmed = code?.Trim() ?? "";
+        if (string.IsNullOrEmpty(trimmed))
+        {
+            return new CreditRedeemResult(false, null, "code_required");
+        }
+
+        var result = await RelayBillingClient.RedeemCodeAsync(endpoint.Url, endpoint.Token, trimmed, cancellationToken).ConfigureAwait(false);
+        if (result.Succeeded)
+        {
+            await RefreshBillingAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        return result;
     }
 
     public async Task<(bool Succeeded, string? Error)> SelectTeamAsync(string teamId, CancellationToken cancellationToken = default)
@@ -300,6 +434,11 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
         {
             Status = null;
             Teams = [];
+            BillingSummary = null;
+            UsageSummary = null;
+            CreditBatches = [];
+            BillingTransactions = [];
+            AiModels = null;
             _proxy.InvalidateCachedToken();
             Changed?.Invoke(this, EventArgs.Empty);
         }
@@ -315,6 +454,38 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
         if (endpoint is null)
         {
             return null;
+        }
+
+        // Prefer the unified Octopus Server AI Gateway (/v1/ai), which handles Credits-first billing and automatic
+        // CoWork overage fallback seamlessly. Only cache negative capability on definitive HTTP 404 (older servers);
+        // transient network/5xx errors leave the cache untouched so subsequent calls retry /v1/ai.
+        var authority = endpoint.Url.GetLeftPart(UriPartial.Authority);
+        if (!_aiGatewaySupportCache.TryGetValue(authority, out var supportsUnifiedGateway))
+        {
+            var probe = await SafeProbeAiModelsAsync(endpoint.Url, endpoint.Token, cancellationToken).ConfigureAwait(false);
+            if (probe.Supported)
+            {
+                supportsUnifiedGateway = true;
+                _aiGatewaySupportCache[authority] = true;
+                AiModels = probe.Models;
+            }
+            else if (probe.NotFound)
+            {
+                supportsUnifiedGateway = false;
+                _aiGatewaySupportCache[authority] = false;
+            }
+            else
+            {
+                supportsUnifiedGateway = false;
+            }
+        }
+
+        if (supportsUnifiedGateway)
+        {
+            return new CoWorkGatewayUpstream(
+                new Uri(endpoint.Url, "/v1/ai"),
+                endpoint.Token,
+                DateTimeOffset.UtcNow.AddMinutes(30));
         }
 
         var result = await RelayCoWorkClient.MintDelegatedTokenAsync(endpoint.Url, endpoint.Token, scope: null, cancellationToken).ConfigureAwait(false);
@@ -336,13 +507,85 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
         return new CoWorkGatewayUpstream(gatewayUri, result.Token.AccessToken, result.Token.ExpiresAt);
     }
 
+    private static async Task<BillingSummaryInfo?> SafeGetBillingSummaryAsync(Uri baseUrl, string token, CancellationToken ct)
+    {
+        try
+        {
+            return await RelayBillingClient.GetSummaryAsync(baseUrl, token, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<UsageSummaryInfo?> SafeGetUsageSummaryAsync(Uri baseUrl, string token, CancellationToken ct)
+    {
+        try
+        {
+            return await RelayBillingClient.GetUsageSummaryAsync(baseUrl, token, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<IReadOnlyList<CreditBatchInfo>> SafeListBatchesAsync(Uri baseUrl, string token, CancellationToken ct)
+    {
+        try
+        {
+            return await RelayBillingClient.ListBatchesAsync(baseUrl, token, activeOnly: false, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
+        {
+            return [];
+        }
+    }
+
+    private static async Task<IReadOnlyList<BillingTransactionInfo>> SafeListTransactionsAsync(Uri baseUrl, string token, CancellationToken ct)
+    {
+        try
+        {
+            return await RelayBillingClient.ListTransactionsAsync(baseUrl, token, type: "all", ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
+        {
+            return [];
+        }
+    }
+
+    private static async Task<AiGatewayModelsProbeResult> SafeProbeAiModelsAsync(Uri baseUrl, string token, CancellationToken ct)
+    {
+        try
+        {
+            return await RelayBillingClient.ProbeAiModelsAsync(baseUrl, token, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
+        {
+            return new AiGatewayModelsProbeResult(false, false, null);
+        }
+    }
+
+    private static async Task<AiGatewayModelsInfo?> SafeGetAiModelsAsync(Uri baseUrl, string token, CancellationToken ct)
+    {
+        try
+        {
+            return await RelayBillingClient.GetAiModelsAsync(baseUrl, token, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or TaskCanceledException)
+        {
+            return null;
+        }
+    }
+
     private static async Task<List<ManagedModelSpec>> FetchCoWorkModelsAsync(CoWorkGatewayUpstream upstream, CancellationToken cancellationToken)
     {
         List<ManagedModelSpec> list = [with(capacity: 32)];
         try
         {
             using var http = new HttpClient { Timeout = TimeSpan.FromSeconds(10) };
-            using var req = new HttpRequestMessage(HttpMethod.Get, new Uri(upstream.BaseUrl, "/v1/models"));
+            using var req = new HttpRequestMessage(HttpMethod.Get, CoWorkGatewayProxy.BuildTargetUri(upstream.BaseUrl, "/v1/models"));
             req.Headers.Authorization = new AuthenticationHeaderValue("Bearer", upstream.DelegatedAccessToken);
             req.Headers.Accept.Add(new MediaTypeWithQualityHeaderValue("application/json"));
             using var resp = await http.SendAsync(req, cancellationToken).ConfigureAwait(false);
@@ -363,7 +606,26 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
                 if (item.ValueKind != JsonValueKind.Object) continue;
                 var id = item.TryGetProperty("id", out var idEl) && idEl.ValueKind == JsonValueKind.String ? idEl.GetString() : null;
                 if (string.IsNullOrWhiteSpace(id)) continue;
-                var displayName = item.TryGetProperty("display_name", out var dnEl) && dnEl.ValueKind == JsonValueKind.String ? dnEl.GetString() : null;
+
+                // Octopus /v1/ai/v1/models exposes plan-tier accessibility flags; skip models inaccessible under both
+                // plan Credits and overage so agents don't default to a locked model.
+                var hasPlanAccess = item.TryGetProperty("accessibleWithPlanCredits", out var apEl) && apEl.ValueKind is JsonValueKind.True or JsonValueKind.False;
+                var hasOverageAccess = item.TryGetProperty("accessibleWithOverage", out var aoEl) && aoEl.ValueKind is JsonValueKind.True or JsonValueKind.False;
+                if (hasPlanAccess && hasOverageAccess && !apEl.GetBoolean() && !aoEl.GetBoolean())
+                {
+                    continue;
+                }
+
+                string? displayName = null;
+                if (item.TryGetProperty("displayName", out var dnCamel) && dnCamel.ValueKind == JsonValueKind.String)
+                {
+                    displayName = dnCamel.GetString();
+                }
+                else if (item.TryGetProperty("display_name", out var dnSnake) && dnSnake.ValueKind == JsonValueKind.String)
+                {
+                    displayName = dnSnake.GetString();
+                }
+
                 if (!Octopus.Agents.ModelCapabilityFilter.IsChatCapable(id, displayName, item)) continue;
                 var ctxWindow = ModelEffortInference.TryExtractContextWindow(item);
 
@@ -378,7 +640,7 @@ public sealed class CoWorkIntegrationService : ICoWorkProviderBridge, ICoWorkWal
                 });
             }
         }
-        catch
+        catch (Exception ex) when (ex is HttpRequestException or IOException or JsonException or TaskCanceledException)
         {
         }
 

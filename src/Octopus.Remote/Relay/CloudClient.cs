@@ -20,7 +20,8 @@ public sealed record CloudPlanInfo(
     string Currency,
     string Period,
     int MaxMachines,
-    bool Available);
+    bool Available,
+    long MonthlyCredits = 0);
 
 public sealed record CloudUsageInfo(
     string Period,
@@ -312,7 +313,8 @@ public static class RelayCloudClient
         p.Currency ?? "USD",
         p.Period ?? "month",
         p.MaxMachines,
-        p.Available);
+        p.Available,
+        p.MonthlyCredits);
 
     private static CloudDefaultBotConfigInfo? ToDefaultBotConfig(CloudDefaultBotConfigPayload? p)
     {
@@ -395,6 +397,7 @@ internal sealed class CloudPlanPayload
     public string? Period { get; set; }
     public int MaxMachines { get; set; }
     public bool Available { get; set; }
+    public long MonthlyCredits { get; set; }
 }
 
 internal sealed class CloudUsagePayload

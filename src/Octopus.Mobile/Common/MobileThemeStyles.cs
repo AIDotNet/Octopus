@@ -62,8 +62,8 @@ public static class MobileThemeStyles
         .mob-body {
             display: flex;
             flex-direction: column;
-            flex: 1;
-            min-height: 0;
+            flex-shrink: 0;
+            width: 100%;
             padding: 12px 14px;
             gap: 12px;
         }

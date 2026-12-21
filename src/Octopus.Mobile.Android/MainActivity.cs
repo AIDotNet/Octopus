@@ -7,8 +7,9 @@ using Android.Util;
 using AwA.Arc;
 using AwA.Arc.Fonts;
 using AwAUI.Android;
+using AwAUI.Graphics;
 using AwAUI.Platform;
-using AwAUI.Render;
+using AwAUI.Rhi.Gles;
 using AwAUI.Text;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
@@ -244,7 +245,8 @@ public sealed class MainActivity : AwAUIAndroidActivity
             Title = "Octopus Mobile",
         });
 
-        var renderer = new SoftwareRenderBackend();
+        // Prefer hardware OpenGL ES 3 rendering on Android with automatic fallback to software rasterization.
+        var renderer = GlesRenderer.CreateDeferred(preferGpu: true);
         var fonts = ArcFonts.CreateFontCollection(includeSystemFonts: true);
         var textEngine = new DefaultTextEngine(fonts);
 
@@ -385,7 +387,7 @@ public sealed class MainActivity : AwAUIAndroidActivity
         }
     }
 
-    private sealed class AndroidHostSession(IDisposable attachment, SoftwareRenderBackend renderer, Action onDispose) : IDisposable
+    private sealed class AndroidHostSession(IDisposable attachment, RenderBackend renderer, Action onDispose) : IDisposable
     {
         private int _disposed;
 
