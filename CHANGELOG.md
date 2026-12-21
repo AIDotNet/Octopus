@@ -2,6 +2,21 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.1.1000-preview.3 — 2026-12-21
+
+### 新功能与改进
+
+- **升级 AwAUI.Arc 至 `0.3.0-preview.5` 与 AwAUI 至 `0.3.0-preview.2`**：同步适配原生输入框与实时会话状态能力，补齐 `AgentGui` 流式状态 ticker、内联提示建议与空回合错误提示（`AgentGuiEmptyTurnError`）。
+- **侧边栏活动指示器与流式渲染性能**：新增基于 `ArcCoalescedClock` 驱动的 GPU-SDF `AwCalmActivityIndicator`，替代 60Hz CSS 无限关键帧动画及 opacity 离屏层；`AwAgentTurnBridge` 改用 C# 15 非装箱 `[Union]` `QueuedUiPayload` 并优化单分片快速路径，减少流式输出时的堆分配；`TerminalControl` 改用共享 `TerminalTextMetrics.GetOrCreate` 缓存。
+- **启动器与目标分组体验**：空项目页「新建智能体」按钮支持在按钮旁锚定弹出启动器，靠右时自动向左展开；启动器新增扫描中、无智能体（含引导入口）及远程主机/SSH 状态提示；支持按默认界面（GUI / 终端）高亮启动按钮并保留模型/权限/提示词/MCP 参数启动 CLI 智能体终端，同时正确落入目标 Dock 分组。
+- **工作区与标签页操作**：Dock 支持向左/向上分屏、标签内联重命名、文件标签在外部打开 / 在文件管理器中显示 / 复制路径；欢迎页与空项目页补齐引导与 GitHub Star 快捷入口。
+
+### 修复
+
+- **macOS NativeAOT Metal 着色器回退**：在发布配置中保留 `AwAUI.Rhi.Metal.RuntimeShaderCompilation.Enabled` 默认值（`true`），避免预编译 `.metallib` 与系统 macOS SDK 版本不匹配时静默回退到 CPU 软渲染。
+- **ACP 适配器安装与 macOS 更新注册**：`AcpAdapterInstaller` 遇到 npm 缓存权限错误时自动重试；macOS 更新安装完成后执行 `lsregister` 刷新应用注册信息。
+- **本地化与回归测试**：更新 `AppLangResourceKind` 预期计数，新增空项目锚定启动器与启动器空/扫描/远程状态测试。
+
 ## 1.0.3063 — 2026-12-18
 
 ### 新功能与改进
