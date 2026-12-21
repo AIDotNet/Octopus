@@ -10,7 +10,6 @@ using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
 using MobileButton = AwA.Arc.Mobile.Button;
 using MobileButtonVariant = AwA.Arc.Mobile.ButtonVariant;
-using MobileTextArea = AwA.Arc.Mobile.TextArea;
 
 namespace Octopus.Mobile.Files;
 
@@ -47,16 +46,19 @@ public sealed class FileViewerPage : Component
     protected override void OnMount()
     {
         SafeArea?.SafeAreaChanged += OnSafeAreaChanged;
+        SafeArea?.KeyboardInsetChanged += OnKeyboardInsetChanged;
         _ = LoadFileAsync();
     }
 
     protected override void OnUnmount()
     {
         SafeArea?.SafeAreaChanged -= OnSafeAreaChanged;
+        SafeArea?.KeyboardInsetChanged -= OnKeyboardInsetChanged;
         CancelLoad();
     }
 
-    private void OnSafeAreaChanged(AwAUI.Platform.Thickness _) { if (IsMounted) Invalidate(); }
+    private void OnSafeAreaChanged(AwAUI.Platform.Thickness _) => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
+    private void OnKeyboardInsetChanged(double _) => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
 
     private void CancelLoad()
     {
@@ -215,6 +217,8 @@ public sealed class FileViewerPage : Component
             Title = title,
             SafeAreaTop = SafeArea?.Top ?? 0,
             SafeAreaBottom = SafeArea?.Bottom ?? 0,
+            KeyboardInset = SafeArea?.KeyboardInset ?? 0,
+            KeyboardSource = SafeArea?.KeyboardSource,
             Scrollable = true,
             Header = new Navbar
             {
@@ -245,7 +249,7 @@ public sealed class FileViewerPage : Component
     {
         var items = new List<Node>
         {
-            new MobileTextArea
+            new MobileScrollableTextArea
             {
                 Value = _editDraft,
                 ValueChanged = v =>
@@ -254,6 +258,7 @@ public sealed class FileViewerPage : Component
                     if (IsMounted) Invalidate();
                 },
                 Rows = 12,
+                MaxRows = 18,
             },
             new MobileButton
             {

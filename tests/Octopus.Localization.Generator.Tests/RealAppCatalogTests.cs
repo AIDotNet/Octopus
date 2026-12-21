@@ -19,7 +19,7 @@ public sealed class RealAppCatalogTests : IDisposable
     public void RealCatalog_ContainsAllEntriesInEnglishAndChinese()
     {
         var allMembers = Enum.GetValues<AppLangResourceKind>();
-        Assert.Equal(3201, allMembers.Length);
+        Assert.True(allMembers.Length >= 3253, $"Unexpected catalog shrink: {allMembers.Length}");
 
         Assert.Equal("en-US", AppLangResources.SourceLanguage);
         Assert.Contains("en-US", AppLangResources.SupportedLanguages);

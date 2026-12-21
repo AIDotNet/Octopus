@@ -177,6 +177,19 @@
     <unit id="SettingsUpdateSessionsAndAdapterNote"><segment><source>Running sessions and terminals will not be interrupted. Cached ACP adapter files will also be cleared so new GUI sessions fetch the latest compatible adapter.</source><target state="translated">不会强制结束正在运行的会话或终端；更新完成后将同时清理已缓存的 ACP 适配器，下次新建 GUI 会话时自动拉取匹配的最新版本。</target></segment></unit>
     <unit id="SettingsUpdateSucceeded"><segment><source>Updated ({0}). Running sessions are untouched; new sessions will use the updated version.</source><target state="translated">更新成功（{0}）。正在运行的会话不受影响，新版本将在新会话中生效。</target></segment></unit>
     <unit id="SettingsUpdateSucceededWithAdapter"><segment><source>Updated ({0}) and refreshed ACP adapter cache. Start a new session to use the updated version.</source><target state="translated">更新成功（{0}），并已刷新 ACP 适配器缓存；新建会话即可生效。</target></segment></unit>
+    <unit id="AgentCliUpdateNeedsAdmin"><segment><source>Administrator rights required. Choose Update as administrator to retry.</source><target state="translated">需要管理员权限，请选择「以管理员身份更新」重试。</target></segment></unit>
+    <unit id="AgentCliUpdateCount"><segment><source>CLI updates · {0}</source><target state="translated">CLI 更新 · {0}</target></segment></unit>
+    <unit id="AgentCliUpdateCheck"><segment><source>Check for CLI updates</source><target state="translated">检查 CLI 更新</target></segment></unit>
+    <unit id="AgentCliUpdateAll"><segment><source>Update all eligible CLIs</source><target state="translated">更新所有符合条件的 CLI</target></segment></unit>
+    <unit id="AgentCliUpdateChecking"><segment><source>Checking for CLI updates…</source><target state="translated">正在检查 CLI 更新…</target></segment></unit>
+    <unit id="AgentCliUpdateDismiss"><segment><source>Dismiss</source><target state="translated">忽略</target></segment></unit>
+    <unit id="AgentCliUpdateProgress"><segment><source>Updating {0}…</source><target state="translated">正在更新 {0}…</target></segment></unit>
+    <unit id="AgentCliUpdateSummary"><segment><source>Batch finished. {0} updated, {1} failed.</source><target state="translated">批量更新结束。成功 {0} 项，失败 {1} 项。</target></segment></unit>
+    <unit id="AgentCliUpdateReview"><segment><source>Review the updates and commands below. Running sessions will stay open. Updates that require scripts or administrator access must be reviewed individually.&#10;&#10;{0}</source><target state="translated">请确认以下更新和命令。正在运行的会话将保持打开。需要脚本或管理员权限的更新必须逐项确认。&#10;&#10;{0}</target></segment></unit>
+    <unit id="AgentCliUpdateChanged"><segment><source>The installation or update command changed. Check for updates and review the command again.</source><target state="translated">安装位置或更新命令已变更。请重新检查更新并确认命令。</target></segment></unit>
+    <unit id="AgentCliUpdateVersionUnavailable"><segment><source>Could not verify the CLI version. Check the executable on PATH, then rescan before retrying.</source><target state="translated">无法验证 CLI 版本。请检查 PATH 上的可执行文件，重新扫描后再试。</target></segment></unit>
+    <unit id="AgentCliUpdateNoIncrease"><segment><source>The CLI did not advance past {0}. Check the executable on PATH and retry the update.</source><target state="translated">CLI 版本未超过 {0}。请检查 PATH 上的可执行文件并重试。</target></segment></unit>
+    <unit id="AgentCliUpdateBelowTarget"><segment><source>The CLI reports {0}. Expected {1} or later. Check the executable on PATH and retry.</source><target state="translated">CLI 当前版本为 {0}，预期为 {1} 或更高版本。请检查 PATH 上的可执行文件并重试。</target></segment></unit>
     <unit id="SettingsInstallAsAdmin"><segment><source>Install as administrator</source><target state="translated">以管理员身份安装</target></segment></unit>
     <unit id="SettingsInstallNeedsAdmin"><segment><source>Needs administrator rights. Click &quot;Install as administrator&quot; to try again.</source><target state="translated">需要管理员权限，请点击「以管理员身份安装」重试。</target></segment></unit>
     <unit id="SettingsInstallRunWithSudo"><segment><source>Needs administrator rights. Run this in a terminal: {0}</source><target state="translated">需要管理员权限，请在终端中运行：{0}</target></segment></unit>
@@ -1701,6 +1714,7 @@
     <unit id="BotRenameTitle"><segment><source>Rename Bot</source><target state="translated">重命名 Bot</target></segment></unit>
     <unit id="BotChatRenameTitle"><segment><source>Rename chat</source><target state="translated">重命名会话</target></segment></unit>
     <unit id="BotChatClose"><segment><source>Close chat</source><target state="translated">关闭会话</target></segment></unit>
+    <unit id="BotChatClear"><segment><source>Clear chat</source><target state="translated">清空会话</target></segment></unit>
     <unit id="BotChatReopen"><segment><source>Reopen chat</source><target state="translated">重新打开</target></segment></unit>
     <unit id="BotChatDelete"><segment><source>Delete chat</source><target state="translated">删除聊天</target></segment></unit>
     <unit id="BotRightTabHome"><segment><source>Home</source><target state="translated">主页</target></segment></unit>
@@ -3223,5 +3237,26 @@
     <unit id="CloudDesktopHide"><segment><source>Hide Desktop</source><target state="translated">收起桌面</target></segment></unit>
     <unit id="CloudDesktopShow"><segment><source>Show Desktop</source><target state="translated">远程桌面</target></segment></unit>
     <unit id="CloudDesktopSyncClipboard"><segment><source>Send Clipboard</source><target state="translated">同步剪贴板</target></segment></unit>
+    <unit id="SettingsAutoDisconnectIdleAgents"><segment><source>Auto-disconnect idle ACP sessions</source><target state="translated">空闲自动断开 ACP 会话</target></segment></unit>
+    <unit id="SettingsAutoDisconnectIdleAgentsHint"><segment><source>Disconnects inactive background ACP agent processes to free memory and handles without deleting session history. Reopening a tab or sending a message resumes automatically.</source><target state="translated">仅断开后台长期无活动的 ACP 智能体子进程以释放内存和句柄，不删除会话记录；重新点开标签或发消息时自动恢复会话。</target></segment></unit>
+    <unit id="SettingsIdleDisconnectDuration"><segment><source>Idle disconnect timeout</source><target state="translated">空闲断开时长</target></segment></unit>
+    <unit id="SettingsIdleDisconnectNever"><segment><source>Never</source><target state="translated">永不</target></segment></unit>
+    <unit id="SettingsIdleDisconnectDaysFormat"><segment><source>{0} days</source><target state="translated">{0} 天</target></segment></unit>
+    <unit id="AgentGuiStatusIdleSuspended"><segment><source>Suspended (idle) · click or send to resume</source><target state="translated">已因空闲休眠 · 点击或发送消息恢复</target></segment></unit>
+    <unit id="AgentGuiStatusResuming"><segment><source>Resuming session…</source><target state="translated">正在恢复会话…</target></segment></unit>
+    <unit id="SshPasswordDialogTitle"><segment><source>SSH Password Authentication</source><target state="translated">SSH 密码认证</target></segment></unit>
+    <unit id="SshPasswordDialogSubtitle"><segment><source>The remote SSH server requires password or keyboard-interactive authentication.</source><target state="translated">远程 SSH 服务器需要密码或键盘交互认证才能继续连接。</target></segment></unit>
+    <unit id="SshPasswordDialogHostLabel"><segment><source>Host</source><target state="translated">主机地址</target></segment></unit>
+    <unit id="SshPasswordDialogUserLabel"><segment><source>Username</source><target state="translated">用户名</target></segment></unit>
+    <unit id="SshPasswordDialogPortLabel"><segment><source>Port</source><target state="translated">端口</target></segment></unit>
+    <unit id="SshPasswordDialogPasswordLabel"><segment><source>Password</source><target state="translated">密码</target></segment></unit>
+    <unit id="SshPasswordDialogPasswordPlaceholder"><segment><source>Enter SSH password…</source><target state="translated">请输入 SSH 密码…</target></segment></unit>
+    <unit id="SshPasswordDialogShowPassword"><segment><source>Show password</source><target state="translated">显示密码</target></segment></unit>
+    <unit id="SshPasswordDialogHidePassword"><segment><source>Hide password</source><target state="translated">隐藏密码</target></segment></unit>
+    <unit id="SshPasswordDialogSaveInKeychain"><segment><source>Save password in system keychain</source><target state="translated">保存密码到系统密钥库</target></segment></unit>
+    <unit id="SshPasswordDialogClearSavedPassword"><segment><source>Clear saved password</source><target state="translated">清除已保存密码</target></segment></unit>
+    <unit id="SshPasswordDialogRetryAction"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
+    <unit id="SshPasswordDialogConnectAction"><segment><source>Connect</source><target state="translated">连接</target></segment></unit>
+    <unit id="SshPasswordDialogAuthFailedHint"><segment><source>Authentication failed. Verify your password and try again.</source><target state="translated">认证失败，请核对密码后重试。</target></segment></unit>
   </file>
 </xliff>

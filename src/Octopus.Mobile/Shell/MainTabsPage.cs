@@ -14,7 +14,6 @@ using Octopus.Mobile.Updates;
 using Octopus.Mobile.Workspace;
 using MobileButton = AwA.Arc.Mobile.Button;
 using MobileButtonVariant = AwA.Arc.Mobile.ButtonVariant;
-using MobileTextArea = AwA.Arc.Mobile.TextArea;
 
 namespace Octopus.Mobile.Shell;
 
@@ -816,7 +815,7 @@ public sealed class MainTabsPage : Component
                                 if (IsMounted) Invalidate();
                             },
                         },
-                        new MobileTextArea
+                        new MobileScrollableTextArea
                         {
                             Label = MobileLangResources.Get(MobileLangResourceKind.BotsNewBotSoulLabel),
                             Placeholder = MobileLangResources.Get(MobileLangResourceKind.BotsNewBotSoulPlaceholder),
@@ -827,6 +826,7 @@ public sealed class MainTabsPage : Component
                                 if (IsMounted) Invalidate();
                             },
                             Rows = 3,
+                            MaxRows = 8,
                         },
                         new MobileButton
                         {
@@ -1043,7 +1043,7 @@ public sealed class MainTabsPage : Component
         items.Add(new Div { Class = "mob-chip-wrap", Children = [.. chipNodes] });
 
         // 3. Prompt editor
-        items.Add(new MobileTextArea
+        items.Add(new MobileScrollableTextArea
         {
             Label = MobileLangResources.Get(MobileLangResourceKind.NewSessionPrompt),
             Placeholder = MobileLangResources.Get(MobileLangResourceKind.QuickDispatchPromptPlaceholder),
@@ -1055,6 +1055,7 @@ public sealed class MainTabsPage : Component
                 if (IsMounted) Invalidate();
             },
             Rows = 3,
+            MaxRows = 8,
         });
 
         if (!string.IsNullOrWhiteSpace(_dispatchError))

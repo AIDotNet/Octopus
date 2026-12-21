@@ -136,6 +136,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
     private readonly Dictionary<string, AwBotDockController> _botDocksByBotId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string OriginalText, string ModifiedText, bool CanEdit)> _pendingDiffPayloads = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AwAcpSessionController> _agentSessions = new(StringComparer.Ordinal);
+    private readonly SshCredentialStore _sshCredentials;
+    private AwAcpIdleReaper? _acpIdleReaper;
     private readonly ConcurrentDictionary<string, AwPluginLiveSurface> _pluginSurfaces = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AwPluginPanelHost> _explorerPluginPanels = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (string ProjectId, string ItemId)> _runConfigTabs = new(StringComparer.Ordinal);
@@ -241,6 +243,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         _tunnelService = tunnelService;
         _sshHostCatalog = sshHostCatalog;
         _secretStore = secretStore;
+        _sshCredentials = new SshCredentialStore(_secretStore);
         _itemLaunchService = itemLaunchService;
         _activityService = activityService;
         _terminalSessionRegistry = terminalSessionRegistry;
@@ -258,6 +261,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
         WarmDocking = warmDocking ?? new AwWarmAgentDocking(maxWarmHiddenViews: 3);
         TabRegistry = new AwTabContentRegistry(CreateTabContent);
         CloseConfirmation = new AwCloseConfirmation(TabRegistry, Dialogs);
+        _acpIdleReaper = new AwAcpIdleReaper(_settings, () => _agentSessions.Values);
+        _acpIdleReaper.Start();
     }
 
     public IProjectService ProjectService => _projects;
@@ -382,6 +387,64 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
     public ISshHostCatalog? SshHostCatalog => _sshHostCatalog;
 
+    public SshCredentialStore SshCredentials => _sshCredentials;
+
+    internal IFolderBrowser? CreateFolderBrowserForLocation(string location)
+    {
+        if (string.IsNullOrWhiteSpace(location)
+            || string.Equals(location, "local", StringComparison.OrdinalIgnoreCase)
+            || location.StartsWith("octopus:", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var alias = location.StartsWith(DeviceKeys.SshPrefix, StringComparison.OrdinalIgnoreCase)
+            ? location[DeviceKeys.SshPrefix.Length..].Trim()
+            : location.Trim();
+        if (string.IsNullOrWhiteSpace(alias))
+        {
+            return null;
+        }
+
+        var hostInfo = _sshHostCatalog?.Current.Hosts
+            .FirstOrDefault(h => string.Equals(h.Alias, alias, StringComparison.OrdinalIgnoreCase));
+        var runner = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<IProcessRunner>() ?? new ProcessRunner() : new ProcessRunner();
+        var controlDir = Path.Combine(_paths.DataDirectory, "ssh-control");
+        Directory.CreateDirectory(controlDir);
+        var options = (IReadOnlyList<string>)[.. SshCommands.Unattended, .. SshCommands.SharedConnection(controlDir)];
+        return new SshFolderBrowser(
+            alias,
+            runner,
+            options,
+            displayName: hostInfo?.HostName ?? alias,
+            credentials: _sshCredentials,
+            passwordPrompter: new DialogSshPasswordPrompter(Dialogs, _sshCredentials),
+            hostInfo: hostInfo);
+    }
+
+    private sealed class DialogSshPasswordPrompter(IAwDialogService dialogs, SshCredentialStore credentials) : ISshPasswordPrompter
+    {
+        public async Task<SshPasswordPromptResult?> PromptAsync(SshPasswordPromptRequest request, CancellationToken cancellationToken = default)
+        {
+            var dialogResult = await dialogs.AskSshPasswordAsync(
+                new AwSshPasswordDialogRequest(
+                    HostAlias: request.HostAlias,
+                    HostName: request.HostName,
+                    User: request.User,
+                    Port: request.Port,
+                    IsRetry: request.IsRetry,
+                    HasSavedPassword: request.HasSavedPassword,
+                    KeychainAvailable: credentials.IsKeychainAvailable,
+                    ErrorText: request.ErrorMessage,
+                    OnClearSavedPassword: () => credentials.ClearSavedPasswordAsync(request.HostAlias)),
+                cancellationToken).ConfigureAwait(false);
+
+            return dialogResult is null
+                ? null
+                : new SshPasswordPromptResult(dialogResult.Password, dialogResult.SaveInKeychain);
+        }
+    }
+
     public int ActiveAgentSessionCount => _agentSessions.Count;
 
     public bool IsAccountSignedIn { get; private set; }
@@ -409,6 +472,38 @@ public sealed class AwWorkbenchRuntime : IDisposable
     /// <summary>Returns the live <see cref="AwAcpSessionController"/> tracked for an open AgentGui tab, if any.</summary>
     public AwAcpSessionController? FindAgentSession(string itemId) =>
         string.IsNullOrWhiteSpace(itemId) ? null : _agentSessions.GetValueOrDefault(itemId);
+
+    /// <summary>
+    /// Clears a Bot chat (including Home Chat): clears persisted session ids locally and on any remote/cloud host,
+    /// deletes cached <c>timeline.json</c>, and resets any live local ACP controller so prior turns cannot replay back.
+    /// </summary>
+    public void ClearBotChat(string botId, string chatId)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(botId) || string.IsNullOrWhiteSpace(chatId))
+        {
+            return;
+        }
+
+        _botBridge?.ClearChat(botId, chatId);
+        if (_agentSessions.TryGetValue(chatId, out var controller))
+        {
+            _ = controller.ResetForFreshSessionAsync(CancellationToken.None);
+        }
+        else if (!string.IsNullOrWhiteSpace(_paths.DataDirectory))
+        {
+            try
+            {
+                var path = AwMultiAgentTimelineLoader.FilePathFor(_paths.DataDirectory, chatId);
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
 
     /// <summary>Returns the active <see cref="AwLspAttachmentHandle"/> tracked for an open file tab, if any.</summary>
     public AwLspAttachmentHandle? FindLspAttachment(string itemId) =>
@@ -5768,7 +5863,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     InitialPath: initialPath ?? string.Empty,
                     Locations: locations,
                     InitialLocation: "local",
-                    SandboxProfiles: sandboxProfiles),
+                    SandboxProfiles: sandboxProfiles,
+                    BrowserFactory: CreateFolderBrowserForLocation),
                 cancellationToken).ConfigureAwait(false)
             : await Dialogs.ShowNewProjectAsync(initialPath, cancellationToken).ConfigureAwait(false);
         if (result is null || string.IsNullOrWhiteSpace(result.Path))
@@ -6287,6 +6383,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         _disposed = true;
+        _acpIdleReaper?.Dispose();
+        _acpIdleReaper = null;
         UnsubscribeEvents();
         DisposeProjectFileWatcher();
 
@@ -6917,6 +7015,10 @@ public sealed class AwWorkbenchRuntime : IDisposable
             if (!_disposed && !string.IsNullOrWhiteSpace(started.SessionId))
             {
                 _projects.SetItemSessionId(item.Id, started.SessionId, isAcp: true);
+                if (isBotProject)
+                {
+                    _botBridge?.BotService.SetChatSessionId(item.Id, started.SessionId, isAcp: true);
+                }
             }
         }
 
@@ -6976,6 +7078,9 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     _ = ClearTemporaryStatusTextAsync(state, notice);
                 },
                 OnExportConversation = () => _ = ExportAgentConversationAsync(state),
+                OnClearTimeline = isBotProject && !string.IsNullOrWhiteSpace(botId)
+                    ? () => ClearBotChat(botId, item.Id)
+                    : () => _ = controller.ResetForFreshSessionAsync(CancellationToken.None),
                 OnCopyConversation = () => CopyAgentConversation(state),
                 OnOpenMcpSettings = () => OpenSettings("mcp"),
                 OnOpenCollab = () =>
@@ -7101,7 +7206,14 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 }
             },
             viewFactory: CreateAgentView,
-            onHostVisibleChanged: visible => state.SetHostVisible(visible));
+            onHostVisibleChanged: visible =>
+            {
+                state.SetHostVisible(visible);
+                if (visible && controller.IsIdleSuspended)
+                {
+                    _ = controller.ResumeFromIdleAsync();
+                }
+            });
     }
 
     /// <summary>

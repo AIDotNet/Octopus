@@ -52,6 +52,23 @@
                             CheckedChanged="OnAutoResumeChanged" />
         </AwSettingsRow>
 
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsAutoDisconnectIdleAgents)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAutoDisconnectIdleAgentsHint)">
+            <AwA.Arc.Switch Checked="@AutoDisconnectIdleAgents"
+                            CheckedChanged="OnAutoDisconnectIdleAgentsChanged" />
+        </AwSettingsRow>
+
+        <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsIdleDisconnectDuration)"
+                       Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAutoDisconnectIdleAgentsHint)">
+            <div style="width: 160px;">
+                <AwA.Arc.Select Value="@IdleDisconnectAgentsDays"
+                                ValueChanged="OnIdleDisconnectAgentsDaysChanged"
+                                Options="@IdleDisconnectDurationOptions"
+                                Disabled="@(!AutoDisconnectIdleAgents)"
+                                Size="ControlSize.Small" />
+            </div>
+        </AwSettingsRow>
+
         <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.SettingsPreventSleep)"
                        Tip="@AppLangResources.Get(AppLangResourceKind.SettingsPreventSleepHint)">
             <AwA.Arc.SegmentedControl Value="@PreventSleep"
@@ -381,6 +398,12 @@
     private bool _notifyOnlyWhenUnfocused = true;
 
     [State]
+    private bool _autoDisconnectIdleAgents = true;
+
+    [State]
+    private string _idleDisconnectAgentsDays = "7";
+
+    [State]
     private bool _notifyPlaySound = true;
 
     [State]
@@ -471,6 +494,15 @@
         new(TrayCloseActions.Quit, AppLangResources.Get(AppLangResourceKind.SettingsTrayCloseQuit)),
     ];
 
+    private IReadOnlyList<SelectOption> IdleDisconnectDurationOptions =>
+    [
+        new("3", AppLangResources.Format(AppLangResourceKind.SettingsIdleDisconnectDaysFormat, 3)),
+        new("7", AppLangResources.Format(AppLangResourceKind.SettingsIdleDisconnectDaysFormat, 7)),
+        new("14", AppLangResources.Format(AppLangResourceKind.SettingsIdleDisconnectDaysFormat, 14)),
+        new("30", AppLangResources.Format(AppLangResourceKind.SettingsIdleDisconnectDaysFormat, 30)),
+        new("0", AppLangResources.Get(AppLangResourceKind.SettingsIdleDisconnectNever)),
+    ];
+
     protected override void OnMount()
     {
         _mounted = true;
@@ -513,6 +545,9 @@
         RestoreItemsOnStartup = current.Terminal.RestoreItemsOnStartup;
         ResumeAgentsOnRestart = current.Terminal.ResumeAgentsOnRestart;
         AutoResumeInterruptedTurns = current.Terminal.AutoResumeInterruptedTurns;
+        AutoDisconnectIdleAgents = current.Terminal.AutoDisconnectIdleAgents;
+        IdleDisconnectAgentsDays = TerminalSettings.NormalizeIdleDisconnectDays(current.Terminal.IdleDisconnectAgentsDays)
+            .ToString(CultureInfo.InvariantCulture);
         PreventSleep = current.Power.EffectivePreventSleep();
         TrayEnabled = current.Tray.Enabled;
         CloseAction = current.Tray.EffectiveCloseAction();
@@ -615,6 +650,24 @@
     {
         AutoResumeInterruptedTurns = value;
         EffectiveSettings?.Update(s => s.Terminal.AutoResumeInterruptedTurns = value);
+    }
+
+    private void OnAutoDisconnectIdleAgentsChanged(bool value)
+    {
+        AutoDisconnectIdleAgents = value;
+        EffectiveSettings?.Update(s => s.Terminal.AutoDisconnectIdleAgents = value);
+    }
+
+    private void OnIdleDisconnectAgentsDaysChanged(string value)
+    {
+        if (!int.TryParse(value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsed))
+        {
+            return;
+        }
+
+        var normalized = TerminalSettings.NormalizeIdleDisconnectDays(parsed);
+        IdleDisconnectAgentsDays = normalized.ToString(CultureInfo.InvariantCulture);
+        EffectiveSettings?.Update(s => s.Terminal.IdleDisconnectAgentsDays = normalized);
     }
 
     private void OnPreventSleepChanged(string value)

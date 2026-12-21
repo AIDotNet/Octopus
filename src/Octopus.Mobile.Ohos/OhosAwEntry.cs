@@ -16,6 +16,7 @@ using Octopus.Mobile.Demo;
 using Octopus.Mobile.Notifications;
 using Octopus.Mobile.Updates;
 using Octopus.Mobile.Voice;
+using Octopus.Remote.Desktop.Odp;
 
 namespace Octopus.Mobile.Ohos;
 
@@ -168,6 +169,7 @@ public sealed class OhosAwHost : IDisposable
         OhosNativeHost.Attach(platform);
 
         ConfigureMobileHost(platform, store, dataDirectory, bridge as OctopusOhosHostBridge);
+        OdpVideoDecoderRegistry.RegisterFactory(OhosAvCodecH264Decoder.TryCreate);
 
         var window = platform.MainWindow ?? (OhosWindow)platform.CreateWindow(new WindowOptions
         {

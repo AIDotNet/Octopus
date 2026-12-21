@@ -3,6 +3,7 @@ using AwA.Arc.Dock;
 using AwAUI.Svg;
 using AwAUI.UI;
 using Octopus.App.Services;
+using Octopus.Core.Common;
 using Octopus.Core.Projects;
 
 namespace Octopus.App.Workspace;
@@ -318,12 +319,21 @@ public sealed class AwProjectDockController : IDisposable
         }
     }
 
+    public bool CanSplitGroup =>
+        SplitScreenPolicy.CanCreateSplitGroup(Workspace.AllGroups().Count());
+
     /// <summary>
     /// Moves the target pane into a new split group on the right. When the pane is alone in its group,
     /// creates a new terminal via the configured factory and splits it to the right.
+    /// Silently returns <c>false</c> once the window reaches <see cref="SplitScreenPolicy.MaxGroupsPerScreen"/> groups (#376).
     /// </summary>
     public bool SplitRight(string? paneId = null)
     {
+        if (!CanSplitGroup)
+        {
+            return false;
+        }
+
         var pane = !string.IsNullOrEmpty(paneId) && _panes.TryGetValue(paneId, out var byId)
             ? byId
             : Workspace.ActivePane;
@@ -369,9 +379,15 @@ public sealed class AwProjectDockController : IDisposable
     /// <summary>
     /// Moves the target pane into a new split group below. When the pane is alone in its group,
     /// creates a new terminal via the configured factory and splits it downward.
+    /// Silently returns <c>false</c> once the window reaches <see cref="SplitScreenPolicy.MaxGroupsPerScreen"/> groups (#376).
     /// </summary>
     public bool SplitDown(string? paneId = null)
     {
+        if (!CanSplitGroup)
+        {
+            return false;
+        }
+
         var pane = !string.IsNullOrEmpty(paneId) && _panes.TryGetValue(paneId, out var byId)
             ? byId
             : Workspace.ActivePane;

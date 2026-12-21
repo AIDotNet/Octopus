@@ -44,7 +44,7 @@ RUN --mount=type=cache,id=octopus-nuget-${TARGETARCH},target=/root/.nuget/packag
 FROM ${RUNTIME_BASE_IMAGE} AS runtime
 ARG DEBIAN_FRONTEND=noninteractive
 ARG APP_VERSION=1.0.0
-ARG BASE_IMAGE_VERSION=2026.12.14
+ARG BASE_IMAGE_VERSION=2026.12.22
 
 LABEL org.octopus.base-image-version="${BASE_IMAGE_VERSION}"
 
@@ -90,6 +90,12 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
         thunar \
         dbus-x11 \
         x11-xserver-utils \
+        libx11-6 \
+        libxext6 \
+        libxdamage1 \
+        libxtst6 \
+        libxrandr2 \
+        ffmpeg \
         xclip \
         autocutsel \
         adwaita-icon-theme \
@@ -131,11 +137,13 @@ ARG CLAUDE_CODE_VERSION=2.1.346
 ARG CODEX_VERSION=0.177.4
 ARG CLAUDE_AGENT_ACP_VERSION=0.117.1
 ARG CODEX_ACP_VERSION=2.14.1
+ARG DEEPSEEK_HARNESS_VERSION=0.3.0-rc.4
 RUN npm install -g \
         "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
         "@openai/codex@${CODEX_VERSION}" \
         "@agentclientprotocol/claude-agent-acp@${CLAUDE_AGENT_ACP_VERSION}" \
         "@agentclientprotocol/codex-acp@${CODEX_ACP_VERSION}" \
+        "@deepseek-ai/dsh@${DEEPSEEK_HARNESS_VERSION}" \
     && npm cache clean --force \
     && chown -R octo:octo "${NPM_CONFIG_PREFIX}"
 

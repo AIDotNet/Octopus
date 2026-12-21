@@ -18,6 +18,7 @@ using Octopus.Mobile.Demo;
 using Octopus.Mobile.Platform;
 using Octopus.Mobile.Updates;
 using Octopus.Mobile.Voice;
+using Octopus.Remote.Desktop.Odp;
 using Octopus.Remote.Relay;
 using AndroidBuild = Android.OS.Build;
 using AndroidContext = Android.Content.Context;
@@ -112,6 +113,7 @@ public sealed class AndroidApp : global::Android.App.Application
         };
 
         ConfigureHost(this);
+        OdpVideoDecoderRegistry.RegisterFactory(static () => new AndroidMediaCodecH264Decoder());
     }
 
     private void ConfigureBundledRoots()

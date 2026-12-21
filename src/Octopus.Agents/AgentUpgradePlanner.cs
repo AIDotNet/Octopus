@@ -3,6 +3,14 @@ using Octopus.Core.Agents;
 
 namespace Octopus.Agents;
 
+public enum AgentUpgradeVerification
+{
+    Verified,
+    VersionUnavailable,
+    NoIncrease,
+    BelowTarget,
+}
+
 /// <summary>
 /// Derives upgrade commands and version-check metadata from an agent's existing <see cref="AgentInstallHint"/> list
 /// and detected installation path, without hardcoding individual agent IDs.
@@ -98,6 +106,17 @@ public static partial class AgentUpgradePlanner
         }
 
         return latest > installed;
+    }
+
+    public static AgentUpgradeVerification GetVerificationFailure(string? previousVersion, string? version, string? targetVersion)
+    {
+        if (!TryParseSemver(previousVersion, out var previous) || !TryParseSemver(version, out var installed))
+        {
+            return AgentUpgradeVerification.VersionUnavailable;
+        }
+        if (installed <= previous) return AgentUpgradeVerification.NoIncrease;
+        return targetVersion is not null && (!TryParseSemver(targetVersion, out var target) || installed < target)
+            ? AgentUpgradeVerification.BelowTarget : AgentUpgradeVerification.Verified;
     }
 
     /// <summary>Extracts the leading semantic version triple (major.minor.patch) from a CLI version output.</summary>
@@ -304,6 +323,6 @@ public static partial class AgentUpgradePlanner
     private static List<string> SplitWords(string command) =>
         [.. command.Split([' ', '\t'], StringSplitOptions.RemoveEmptyEntries)];
 
-    [GeneratedRegex(@"(?:^|[^0-9])v?(\d+)\.(\d+)\.(\d+)(?:[^0-9]|$)", RegexOptions.CultureInvariant)]
+    [GeneratedRegex(@"\A\s*v?(\d+)\.(\d+)\.(\d+)(?:\+[0-9A-Za-z.-]+)?(?:\s+[^\r\n]*)?\s*\z", RegexOptions.CultureInvariant)]
     private static partial Regex SemverPattern();
 }

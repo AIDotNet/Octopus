@@ -1038,6 +1038,106 @@ public sealed class LiveAcpSessionTests
         public IAwAgentTransport Create(string agentId) => create(agentId);
     }
 
+    private sealed class ControllableTimeProvider(DateTimeOffset initialUtc) : TimeProvider
+    {
+        private DateTimeOffset _utcNow = initialUtc;
+
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+
+        public void Advance(TimeSpan delta) => _utcNow = _utcNow.Add(delta);
+    }
+
+    [Fact]
+    public async Task Acp_idle_reaper_suspends_inactive_sessions_and_auto_resumes_without_duplicating_history()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        // 1. Default settings: enabled = true, 7 days; bounds normalization works.
+        Assert.True(session.Settings.Current.Terminal.AutoDisconnectIdleAgents);
+        Assert.Equal(7, session.Settings.Current.Terminal.IdleDisconnectAgentsDays);
+        Assert.Equal(TimeSpan.FromDays(7), session.Settings.Current.Terminal.EffectiveAgentIdleDisconnectTimeout());
+        Assert.Equal(0, Octopus.Core.Settings.TerminalSettings.NormalizeIdleDisconnectDays(-5));
+        Assert.Equal(365, Octopus.Core.Settings.TerminalSettings.NormalizeIdleDisconnectDays(999));
+
+        var clock = new ControllableTimeProvider(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero));
+        var createdTransports = new List<InMemoryFakeAgentTransport>();
+        var factory = new DelegateTransportFactory(_ =>
+        {
+            var t = new InMemoryFakeAgentTransport();
+            createdTransports.Add(t);
+            return t;
+        });
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(
+            state,
+            factory,
+            settings: session.Settings,
+            timeProvider: clock,
+            itemId: "item-idle-431");
+        using var reaper = new AwAcpIdleReaper(session.Settings, () => [controller], timeProvider: clock);
+
+        await controller.EnsureStartedAsync(cancellationToken: ct);
+        Assert.True(controller.IsConnected);
+        var originalSessionId = controller.ConfiguredResumeSessionId;
+        Assert.False(string.IsNullOrWhiteSpace(originalSessionId));
+
+        // Send one message so timeline has existing conversation history.
+        await controller.SendPromptAsync("Hello before hibernation", cancellationToken: ct);
+        var messageCountBeforeSuspend = state.Messages.Count;
+        Assert.True(messageCountBeforeSuspend >= 1);
+
+        // 2. Before threshold (6 days): not suspended.
+        clock.Advance(TimeSpan.FromDays(6));
+        Assert.Equal(0, await reaper.SweepOnceAsync(ct));
+        Assert.True(controller.IsConnected);
+        Assert.False(controller.IsIdleSuspended);
+
+        // 3. Running activity tray or queued prompts block suspension even past 7 days.
+        clock.Advance(TimeSpan.FromDays(2));
+        state.ActivityTray.ApplyAsyncTask(new Octopus.Acp.Protocol.AcpAsyncTaskEvent("bg-1", "Build", "dotnet build", "running", null));
+        Assert.Equal(0, await reaper.SweepOnceAsync(ct));
+        Assert.True(controller.IsConnected);
+
+        // Clear running background task -> now eligible for suspension!
+        state.ActivityTray.ApplyAsyncTask(new Octopus.Acp.Protocol.AcpAsyncTaskEvent("bg-1", "Build", "dotnet build", "completed", null));
+        Assert.Equal(1, await reaper.SweepOnceAsync(ct));
+        Assert.False(controller.IsConnected);
+        Assert.True(controller.IsIdleSuspended);
+        Assert.True(createdTransports[0].IsDisposed);
+        Assert.Equal(originalSessionId, controller.ConfiguredResumeSessionId);
+        Assert.Equal(messageCountBeforeSuspend, state.Messages.Count);
+
+        // 4. Sending a prompt on the hibernated session automatically reconnects with preserved session id without duplicating timeline!
+        await controller.SendPromptAsync("Follow-up after hibernation", cancellationToken: ct);
+        Assert.True(controller.IsConnected);
+        Assert.False(controller.IsIdleSuspended);
+        Assert.Equal(2, createdTransports.Count);
+        Assert.Equal(originalSessionId, createdTransports[1].LastStartRequest?.ResumeSessionId);
+        Assert.Equal(1, state.Messages.Count(m => m.Kind == AwTimelineItemKind.User && m.VisibleUserText.Contains("Hello before hibernation", StringComparison.Ordinal)));
+        Assert.Equal(1, state.Messages.Count(m => m.Kind == AwTimelineItemKind.User && m.VisibleUserText.Contains("Follow-up after hibernation", StringComparison.Ordinal)));
+
+        // 5. Dynamic setting update (7 days -> 3 days) suspends a 4-day-idle session.
+        clock.Advance(TimeSpan.FromDays(4));
+        Assert.Equal(0, await reaper.SweepOnceAsync(ct));
+        session.Settings.Update(s => s.Terminal.IdleDisconnectAgentsDays = 3);
+        Assert.Equal(1, await reaper.SweepOnceAsync(ct));
+        Assert.True(controller.IsIdleSuspended);
+
+        // 6. Explicit ResumeFromIdleAsync wakes the tab on activation.
+        var resumed = await controller.ResumeFromIdleAsync(ct);
+        Assert.NotNull(resumed);
+        Assert.True(controller.IsConnected);
+        Assert.False(controller.IsIdleSuspended);
+    }
+
     [Fact]
     public async Task Live_turn_interleaves_work_clusters_and_prose_in_arrival_order()
     {
@@ -1381,6 +1481,8 @@ public sealed class LiveAcpSessionTests
 
         public AcpSessionCallbacks? ActiveCallbacks { get; private set; }
 
+        public AwAgentTransportStartRequest? LastStartRequest { get; private set; }
+
         public string? LastSetModelId { get; private set; }
 
         public string? LastSetModeId { get; private set; }
@@ -1397,6 +1499,7 @@ public sealed class LiveAcpSessionTests
             CancellationToken cancellationToken = default)
         {
             ActiveCallbacks = callbacks;
+            LastStartRequest = request;
             SessionId = request.ResumeSessionId ?? "fake-sess-" + Guid.NewGuid().ToString("N")[..6];
             IsConnected = true;
 

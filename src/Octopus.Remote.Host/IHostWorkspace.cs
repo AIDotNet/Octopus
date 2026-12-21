@@ -311,6 +311,7 @@ public interface IHostWorkspace
     Task<BotChatMessage> CreateBotChatAsync(CreateBotChatMessage request) => throw NoBots();
     Task<BotChatMessage> OpenBotChatAsync(string botId, string chatId) => throw NoBots();
     Task CloseBotChatAsync(string botId, string chatId) => throw NoBots();
+    Task<BotChatMessage> ClearBotChatAsync(string botId, string chatId) => throw NoBots();
     Task RenameBotChatAsync(string botId, string chatId, string? title) => throw NoBots();
     Task DeleteBotChatAsync(string botId, string chatId) => throw NoBots();
     Task<BotChatMessage> ContinueBotChatInTerminalAsync(string botId, string chatId) =>
@@ -437,12 +438,13 @@ public interface ILspProcessAttachment : IAsyncDisposable
     ValueTask WriteStdinAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default);
 }
 
-/// <summary>One active RFB desktop stream bridged between a local VNC socket on the host and a remote client channel.</summary>
+/// <summary>One active desktop stream (ODP v2 or RFB 3.8) bridged between the host display and a remote client channel.</summary>
 public interface IDesktopStreamAttachment : IAsyncDisposable
 {
     string SessionId { get; }
     int Width { get; }
     int Height { get; }
     bool ChromeRunning { get; }
+    string Protocol => "rfb";
     ValueTask WriteInputAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default);
 }

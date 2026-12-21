@@ -44,6 +44,11 @@ public static class MobileThemeStyles
             padding-top: 0 !important;
         }
 
+        .mob-shell [data-slot="arc-mobile-page-body"] {
+            overflow-x: hidden !important;
+            min-width: 0;
+        }
+
         /* ==================== Floating Liquid Glass Header ==================== */
         .mob-header {
             display: flex;
@@ -146,6 +151,9 @@ public static class MobileThemeStyles
             flex-direction: column;
             flex-shrink: 0;
             width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            box-sizing: border-box;
             padding: 8px 16px 24px 16px;
             gap: 14px;
         }
@@ -172,6 +180,10 @@ public static class MobileThemeStyles
         .mob-card {
             display: flex;
             flex-direction: column;
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            box-sizing: border-box;
             padding: 16px;
             gap: 12px;
             border-radius: 16px;
@@ -190,12 +202,18 @@ public static class MobileThemeStyles
             font-weight: 600;
             line-height: 1.35;
             color: var(--arc-foreground);
+            min-width: 0;
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
 
         .mob-card-muted {
             font-size: 13px;
             line-height: 1.4;
             color: var(--arc-text-secondary);
+            min-width: 0;
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
 
         /* ==================== Floating Liquid Glass Bottom Tab Bar (AwA.Arc.Special.GlassTabBar) ==================== */
@@ -502,35 +520,77 @@ public static class MobileThemeStyles
         .mob-user-bubble {
             align-self: flex-end;
             max-width: 86%;
+            min-width: 0;
+            box-sizing: border-box;
             padding: 10px 14px;
             border-radius: 16px 16px 4px 16px;
             background-color: var(--arc-accent);
             color: var(--arc-accent-foreground);
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
 
         .mob-assistant-block {
             display: flex;
             flex-direction: column;
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            box-sizing: border-box;
             gap: 8px;
             padding: 8px 4px;
+        }
+
+        .mob-markdown {
+            display: block;
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            box-sizing: border-box;
+            overflow-x: hidden;
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
 
         .mob-step-row {
             display: flex;
             flex-direction: row;
-            align-items: center;
+            align-items: flex-start;
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            box-sizing: border-box;
             gap: 6px;
             padding: 5px 9px;
             border-radius: 8px;
             background-color: var(--arc-surface-muted);
             font-size: var(--arc-type-xs);
             color: var(--arc-text-secondary);
+            overflow: hidden;
+        }
+
+        .mob-step-verb {
+            font-weight: 600;
+            flex-shrink: 0;
+        }
+
+        .mob-step-target {
+            flex: 1 1 0;
+            min-width: 0;
+            font-family: var(--arc-font-mono);
+            overflow-wrap: anywhere;
+            word-break: break-word;
         }
 
         /* Clean rounded approval card (uniform 1px border avoids broken corner arcs with mixed border-left). */
         .mob-perm-strip {
             display: flex;
             flex-direction: column;
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            box-sizing: border-box;
             gap: 12px;
             padding: 14px 16px;
             border-radius: 16px;
@@ -538,9 +598,39 @@ public static class MobileThemeStyles
             background-color: var(--arc-surface);
         }
 
+        .mob-choice-btn {
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            min-height: 44px;
+            height: auto;
+            box-sizing: border-box;
+            padding: 10px 14px;
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            justify-content: flex-start;
+            text-align: left;
+            white-space: normal;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
+        .mob-choice-btn * {
+            min-width: 0;
+            max-width: 100%;
+            white-space: normal !important;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
         .mob-composer {
             display: flex;
             flex-direction: column;
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            box-sizing: border-box;
             gap: 8px;
             padding: 10px 12px;
             background-color: var(--arc-surface);
@@ -551,6 +641,8 @@ public static class MobileThemeStyles
             display: flex;
             flex-direction: row;
             align-items: center;
+            width: 100%;
+            min-width: 0;
             gap: 8px;
         }
 
@@ -609,6 +701,10 @@ public static class MobileThemeStyles
         }
 
         .mob-code-view {
+            width: 100%;
+            max-width: 100%;
+            min-width: 0;
+            box-sizing: border-box;
             padding: 11px 12px;
             border-radius: 10px;
             background-color: var(--arc-surface-muted);
@@ -617,6 +713,9 @@ public static class MobileThemeStyles
             line-height: 1.45;
             color: var(--arc-foreground);
             white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+            overflow-x: auto;
         }
 
         .mob-diff-container {
@@ -814,6 +913,82 @@ public static class MobileThemeStyles
             border-radius: 12px;
             background-color: var(--arc-surface-muted);
             gap: 2px;
+        }
+
+        /* ==================== Touch-Scrollable Multiline TextArea ==================== */
+        .mob-textarea-field {
+            display: flex;
+            flex-direction: column;
+            width: 100%;
+            gap: 6px;
+        }
+
+        .mob-textarea-label {
+            font-size: 12px;
+            font-weight: 600;
+            color: var(--arc-text-secondary);
+            padding: 0 4px;
+        }
+
+        .mob-textarea-scroll {
+            display: flex;
+            flex-direction: column;
+            width: 100%;
+            box-sizing: border-box;
+            overflow-y: auto;
+            overflow-x: hidden;
+            border-radius: 14px;
+            border: 1px solid var(--arc-border-strong);
+            background-color: var(--arc-surface);
+        }
+
+        .mob-textarea-scroll:focus-within {
+            border-color: var(--arc-accent);
+        }
+
+        .mob-textarea-scroll[data-invalid="true"] {
+            border-color: var(--arc-danger);
+        }
+
+        .mob-textarea-scroll[data-disabled="true"] {
+            opacity: 0.5;
+            pointer-events: none;
+            background-color: var(--arc-surface-muted);
+        }
+
+        .mob-textarea-input {
+            display: block;
+            width: 100%;
+            min-width: 0;
+            flex-shrink: 0;
+            box-sizing: border-box;
+            field-sizing: content;
+            padding: 14px;
+            border: 0;
+            border-radius: 0;
+            background-color: transparent;
+            color: var(--arc-foreground);
+            font-size: 16px;
+            line-height: 1.625;
+            outline: none;
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+        }
+
+        .mob-textarea-input::placeholder {
+            color: var(--arc-text-muted);
+        }
+
+        .mob-textarea-input:focus-visible {
+            outline: none;
+            border-color: transparent;
+        }
+
+        .mob-textarea-error {
+            font-size: 12px;
+            font-weight: 500;
+            color: var(--arc-danger);
+            padding: 0 4px;
         }
         """;
 

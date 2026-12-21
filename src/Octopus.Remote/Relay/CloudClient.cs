@@ -95,7 +95,7 @@ public sealed record CloudPreviewInfo(string MachineId, int Port, string Url, st
 /// <summary>Client for Octopus Cloud management endpoints (<c>/v1/cloud/*</c>, design/cloud/01 §12.2).</summary>
 public static class RelayCloudClient
 {
-    private static readonly Lazy<HttpClient> HttpClientLazy = new(static () => new HttpClient(RelayHttp.CreateHandler())
+    private static readonly Lazy<HttpClient> HttpClientLazy = new(static () => new HttpClient(RelayHttp.SharedRelayHandler, disposeHandler: false)
     {
         Timeout = TimeSpan.FromSeconds(30),
     });

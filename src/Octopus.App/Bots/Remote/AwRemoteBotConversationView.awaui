@@ -62,6 +62,18 @@
             </div>
 
             <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
+                @if (CanClearChat)
+                {
+                    <div data-slot="remote-bot-clear">
+                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                        Size="ControlSize.Small"
+                                        Disabled="@_isClearing"
+                                        OnClick="HandleClearChatClick">
+                            <Icon Document="@ArcIcons.Eraser" Size="12px" />
+                            <span style="margin-left: 4px;">@AwBotUiHelpers.L(AppLangResourceKind.BotChatClear)</span>
+                        </AwA.Arc.Button>
+                    </div>
+                }
                 @if (CanReconnect)
                 {
                     <div data-slot="remote-bot-reconnect">
@@ -223,6 +235,8 @@
 
     public Func<CancellationToken, Task>? OnReconnectAsync { get; set; }
 
+    public Func<CancellationToken, Task>? OnClearChatAsync { get; set; }
+
     public Action? OnBack { get; set; }
 
     public MarkdownServices? MarkdownServices { get; set; }
@@ -248,6 +262,7 @@
     private bool _isConnected;
     private bool _isConnecting;
     private bool _isSending;
+    private bool _isClearing;
     private bool _unmounted;
 
     public AwAgentGuiTabState SessionState => _sessionState;
@@ -280,10 +295,35 @@
             ? HostName.Trim()
             : (!string.IsNullOrWhiteSpace(EffectiveHostId) ? AwBotUiHelpers.FormatHostLabel(EffectiveHostId) : string.Empty);
 
-    private string EffectiveItemId =>
-        !string.IsNullOrWhiteSpace(RemoteItemId)
-            ? RemoteItemId.Trim()
-            : (Bot?.ActiveChatId ?? Bot?.Chats.FirstOrDefault()?.Id ?? string.Empty);
+    private string EffectiveItemId
+    {
+        get
+        {
+            if (!string.IsNullOrWhiteSpace(RemoteItemId))
+            {
+                return RemoteItemId.Trim();
+            }
+
+            if (Bot is null)
+            {
+                return string.Empty;
+            }
+
+            if (!string.IsNullOrWhiteSpace(Bot.ActiveChatId)
+                && Bot.Chats.FirstOrDefault(c =>
+                    string.Equals(c.Id, Bot.ActiveChatId, StringComparison.Ordinal)
+                    && c.IsOpen
+                    && c.Status != BotChatStatus.Closed) is { } activeOpen)
+            {
+                return activeOpen.Id;
+            }
+
+            return Bot.Chats.FirstOrDefault(static c =>
+                c.Kind != BotChatKind.GroupMember
+                && c.IsOpen
+                && c.Status != BotChatStatus.Closed)?.Id ?? string.Empty;
+        }
+    }
 
     private string EffectiveAvatarColor =>
         AwBotUiHelpers.NormalizeColor(Bot?.Color);
@@ -321,6 +361,8 @@
 
     private bool CanReconnect => HasLiveClientBinding || OnReconnectAsync is not null;
 
+    private bool CanClearChat => (HasLiveClientBinding && Bot is not null) || OnClearChatAsync is not null;
+
     private bool CanSend =>
         !_isSending
         && (!string.IsNullOrWhiteSpace(Draft) || _sessionState.Composer.HasQuotes);
@@ -357,6 +399,7 @@
         OnSendPromptAsync = next.OnSendPromptAsync;
         OnCancelTurnAsync = next.OnCancelTurnAsync;
         OnReconnectAsync = next.OnReconnectAsync;
+        OnClearChatAsync = next.OnClearChatAsync;
         OnBack = next.OnBack;
         MarkdownServices = next.MarkdownServices;
         OnCopyMessageText = next.OnCopyMessageText;
@@ -598,6 +641,88 @@
                 if (!_unmounted)
                 {
                     _sessionState.ErrorBanner = ex.Message;
+                    Revision++;
+                }
+            });
+        }
+    }
+
+    public async Task ClearChatAsync(CancellationToken cancellationToken = default)
+    {
+        if (_unmounted || _isClearing || !CanClearChat)
+        {
+            return;
+        }
+
+        var client = Client;
+        var botId = Bot?.Id;
+        var itemId = EffectiveItemId;
+
+        RunOnUi(() =>
+        {
+            _isClearing = true;
+            _sessionState.ErrorBanner = null;
+            Revision++;
+        });
+
+        try
+        {
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifecycleCts.Token, cancellationToken);
+            var ct = linked.Token;
+
+            if (OnClearChatAsync is not null)
+            {
+                await OnClearChatAsync(ct).ConfigureAwait(false);
+            }
+            else if (client is not null && !string.IsNullOrWhiteSpace(botId) && !string.IsNullOrWhiteSpace(itemId))
+            {
+                await client.ClearBotChatAsync(botId, itemId, ct).ConfigureAwait(false);
+            }
+
+            RunOnUi(() =>
+            {
+                if (_unmounted)
+                {
+                    return;
+                }
+
+                _sessionState.BeginMessageBatch();
+                try
+                {
+                    _sessionState.Messages.Clear();
+                }
+                finally
+                {
+                    _sessionState.EndMessageBatch();
+                }
+
+                _sessionState.Composer.ClearQuotes();
+                _sessionState.IsBusy = false;
+                _sessionState.ErrorBanner = null;
+                Revision++;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+        }
+        catch (Exception ex)
+        {
+            RunOnUi(() =>
+            {
+                if (!_unmounted)
+                {
+                    _sessionState.ErrorBanner = ex.Message;
+                    Revision++;
+                }
+            });
+        }
+        finally
+        {
+            RunOnUi(() =>
+            {
+                if (!_unmounted)
+                {
+                    _isClearing = false;
                     Revision++;
                 }
             });
@@ -1056,6 +1181,11 @@
     private void HandleReconnectClick(global::AwAUI.UI.PointerEvent e)
     {
         _ = ReconnectAsync(CancellationToken.None);
+    }
+
+    private void HandleClearChatClick(global::AwAUI.UI.PointerEvent e)
+    {
+        _ = ClearChatAsync(CancellationToken.None);
     }
 
     private void HandleDismissError(global::AwAUI.UI.PointerEvent e)

@@ -57,6 +57,17 @@ public enum AccessOutcome
     Failed,
 }
 
+public sealed record AgentProviderModelOption(
+    string Id,
+    string Label,
+    string? Tier = null);
+
+public sealed record AgentProviderOption(
+    string Id,
+    string Name,
+    string Protocol,
+    IReadOnlyList<AgentProviderModelOption> Models);
+
 public sealed record AgentOption(
     string Id,
     string Name,
@@ -65,7 +76,8 @@ public sealed record AgentOption(
     IReadOnlyList<string> Models,
     IReadOnlyList<string> Efforts,
     bool SupportsAcp = false,
-    bool DefaultGui = false);
+    bool DefaultGui = false,
+    IReadOnlyList<AgentProviderOption>? Providers = null);
 
 public sealed record NewSessionRequest(
     SessionKind Kind,
@@ -357,7 +369,7 @@ public sealed partial class RemoteBot : ObservableObject
     public RemoteHost Host { get; }
     public string Id { get; }
     [ObservableProperty] public partial string Name { get; set; }
-    public string AgentId { get; }
+    [ObservableProperty] public partial string AgentId { get; set; }
     [ObservableProperty] public partial string RoleSummary { get; set; }
     public string Color { get; }
     [ObservableProperty] public partial string SoulMarkdown { get; set; } = string.Empty;

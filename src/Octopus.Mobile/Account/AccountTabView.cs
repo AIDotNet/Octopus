@@ -32,6 +32,23 @@ public sealed class AccountTabView : Component
         Workspace?.Changed += OnChanged;
         MobileHost.Notifications.Changed += OnChanged;
         MobileLangResources.LanguageChanged += OnLanguageChanged;
+
+        var account = Account ?? MobileHost.Account;
+        if (account.IsSignedIn && account.CachedCoWorkStatus is null)
+        {
+            _ = PrefetchWalletStatusAsync(account);
+        }
+    }
+
+    private static async Task PrefetchWalletStatusAsync(IAccountSession account)
+    {
+        try
+        {
+            await account.GetCoWorkStatusAsync().ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or HttpRequestException or OperationCanceledException)
+        {
+        }
     }
 
     protected override void OnUnmount()
@@ -84,8 +101,10 @@ public sealed class AccountTabView : Component
                 [
                     new ListItem
                     {
-                        Title = "Teams",
-                        Description = activeTeamName ?? (workspace.Teams.Count > 0 ? $"{workspace.Teams.Count} teams" : "Team spaces & shared machines"),
+                        Title = MobileLangResources.Get(MobileLangResourceKind.TeamsTitle),
+                        Description = activeTeamName ?? (workspace.Teams.Count > 0
+                            ? MobileLangResources.Format(MobileLangResourceKind.TeamsCountFormat, workspace.Teams.Count)
+                            : MobileLangResources.Get(MobileLangResourceKind.TeamsEntrySubtitle)),
                         Icon = ArcIcons.Users,
                         ShowChevron = true,
                         OnClick = _ => Navigator?.ShowTeams(),

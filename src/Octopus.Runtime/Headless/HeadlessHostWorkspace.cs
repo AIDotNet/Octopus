@@ -1177,6 +1177,14 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     public Task PromptAsync(AcpPromptMessage prompt, PromptSenderContext? sender)
     {
         _ = sender;
+        var trimmedCommand = prompt.Text?.Trim();
+        if ((string.Equals(trimmedCommand, "/clear", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmedCommand, "/reset", StringComparison.OrdinalIgnoreCase))
+            && (prompt.Attachments is null || prompt.Attachments.Count == 0)
+            && _bots?.FindBotByChatId(prompt.ItemId) is { } clearBot)
+        {
+            return ClearBotChatAsync(clearBot.Id, prompt.ItemId);
+        }
         // Sending a prompt is unmistakable user intent: reopen the chat first, mirroring the desktop host.
         // Passive operations (attach, cancel, respond, options) never resurrect closed chats (#391).
         if (_bots?.FindBotByChatId(prompt.ItemId) is { } promptBot

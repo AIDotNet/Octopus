@@ -8,7 +8,6 @@ using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
 using MobileButton = AwA.Arc.Mobile.Button;
 using MobileButtonVariant = AwA.Arc.Mobile.ButtonVariant;
-using MobileTextArea = AwA.Arc.Mobile.TextArea;
 
 namespace Octopus.Mobile.Bots;
 
@@ -206,7 +205,7 @@ public sealed class BotsTabView : Component
                                     if (IsMounted) Invalidate();
                                 },
                             },
-                            new MobileTextArea
+                            new MobileScrollableTextArea
                             {
                                 Label = "Soul / Instructions",
                                 Value = _newBotSoul,
@@ -216,6 +215,7 @@ public sealed class BotsTabView : Component
                                     if (IsMounted) Invalidate();
                                 },
                                 Rows = 3,
+                                MaxRows = 8,
                             },
                             new MobileButton
                             {

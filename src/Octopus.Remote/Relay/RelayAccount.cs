@@ -502,7 +502,7 @@ public static class RelayClientInfo
 /// </summary>
 public static class RelayAccountClient
 {
-    private static readonly Lazy<HttpClient> HttpClientLazy = new(static () => new HttpClient(RelayHttp.CreateRelayHandler())
+    private static readonly Lazy<HttpClient> HttpClientLazy = new(static () => new HttpClient(RelayHttp.SharedRelayHandler, disposeHandler: false)
     {
         Timeout = TimeSpan.FromSeconds(20),
     });

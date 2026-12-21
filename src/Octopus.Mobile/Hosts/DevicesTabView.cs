@@ -5,6 +5,7 @@ using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Platform;
 using Octopus.Mobile.Shell;
+using Octopus.Mobile.Teams;
 using Octopus.Mobile.Workspace;
 using MobileButton = AwA.Arc.Mobile.Button;
 using MobileButtonVariant = AwA.Arc.Mobile.ButtonVariant;
@@ -51,17 +52,19 @@ public sealed class DevicesTabView : Component
             var activeTeam = workspace.Teams.FirstOrDefault(t => string.Equals(t.Id, workspace.ActiveTeamId, StringComparison.Ordinal));
             var teamsRow = new ListGroup
             {
-                Header = "Teams",
+                Header = MobileLangResources.Get(MobileLangResourceKind.TeamsTitle),
                 Inset = true,
                 Class = "mob-list-group",
                 Children =
                 [
                     new ListItem
                     {
-                        Title = activeTeam?.Name ?? "Team Spaces",
+                        Title = activeTeam?.Name ?? MobileLangResources.Get(MobileLangResourceKind.TeamsSpacesHeader),
                         Description = activeTeam is not null
-                            ? $"{activeTeam.Role} · {activeTeam.MachineCount} machines"
-                            : "Switch team spaces & open team machines",
+                            ? MobileLangResources.Format(
+                                MobileLangResourceKind.TeamsActiveSummaryFormat,
+                                [TeamsPage.FormatRole(activeTeam.Role), activeTeam.MachineCount])
+                            : MobileLangResources.Get(MobileLangResourceKind.TeamsDevicesEntrySubtitle),
                         Icon = ArcIcons.Users,
                         ShowChevron = true,
                         OnClick = _ => Navigator?.ShowTeams(),

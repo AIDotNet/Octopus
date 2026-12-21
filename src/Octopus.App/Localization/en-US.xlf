@@ -177,6 +177,19 @@
     <unit id="SettingsUpdateSessionsAndAdapterNote"><segment><source>Running sessions and terminals will not be interrupted. Cached ACP adapter files will also be cleared so new GUI sessions fetch the latest compatible adapter.</source></segment></unit>
     <unit id="SettingsUpdateSucceeded"><segment><source>Updated ({0}). Running sessions are untouched; new sessions will use the updated version.</source></segment></unit>
     <unit id="SettingsUpdateSucceededWithAdapter"><segment><source>Updated ({0}) and refreshed ACP adapter cache. Start a new session to use the updated version.</source></segment></unit>
+    <unit id="AgentCliUpdateNeedsAdmin"><segment><source>Administrator rights required. Choose Update as administrator to retry.</source></segment></unit>
+    <unit id="AgentCliUpdateCount"><segment><source>CLI updates · {0}</source></segment></unit>
+    <unit id="AgentCliUpdateCheck"><segment><source>Check for CLI updates</source></segment></unit>
+    <unit id="AgentCliUpdateAll"><segment><source>Update all eligible CLIs</source></segment></unit>
+    <unit id="AgentCliUpdateChecking"><segment><source>Checking for CLI updates…</source></segment></unit>
+    <unit id="AgentCliUpdateDismiss"><segment><source>Dismiss</source></segment></unit>
+    <unit id="AgentCliUpdateProgress"><segment><source>Updating {0}…</source></segment></unit>
+    <unit id="AgentCliUpdateSummary"><segment><source>Batch finished. {0} updated, {1} failed.</source></segment></unit>
+    <unit id="AgentCliUpdateReview"><segment><source>Review the updates and commands below. Running sessions will stay open. Updates that require scripts or administrator access must be reviewed individually.&#10;&#10;{0}</source></segment></unit>
+    <unit id="AgentCliUpdateChanged"><segment><source>The installation or update command changed. Check for updates and review the command again.</source></segment></unit>
+    <unit id="AgentCliUpdateVersionUnavailable"><segment><source>Could not verify the CLI version. Check the executable on PATH, then rescan before retrying.</source></segment></unit>
+    <unit id="AgentCliUpdateNoIncrease"><segment><source>The CLI did not advance past {0}. Check the executable on PATH and retry the update.</source></segment></unit>
+    <unit id="AgentCliUpdateBelowTarget"><segment><source>The CLI reports {0}. Expected {1} or later. Check the executable on PATH and retry.</source></segment></unit>
     <unit id="SettingsInstallAsAdmin"><segment><source>Install as administrator</source></segment></unit>
     <unit id="SettingsInstallNeedsAdmin"><segment><source>Needs administrator rights. Click &quot;Install as administrator&quot; to try again.</source></segment></unit>
     <unit id="SettingsInstallRunWithSudo"><segment><source>Needs administrator rights. Run this in a terminal: {0}</source></segment></unit>
@@ -1700,6 +1713,7 @@
     <unit id="BotRenameTitle"><segment><source>Rename Bot</source></segment></unit>
     <unit id="BotChatRenameTitle"><segment><source>Rename chat</source></segment></unit>
     <unit id="BotChatClose"><segment><source>Close chat</source></segment></unit>
+    <unit id="BotChatClear"><segment><source>Clear chat</source></segment></unit>
     <unit id="BotChatReopen"><segment><source>Reopen chat</source></segment></unit>
     <unit id="BotChatDelete"><segment><source>Delete chat</source></segment></unit>
     <unit id="BotRightTabHome"><segment><source>Home</source></segment></unit>
@@ -3222,5 +3236,26 @@
     <unit id="CloudDesktopHide"><segment><source>Hide Desktop</source></segment></unit>
     <unit id="CloudDesktopShow"><segment><source>Show Desktop</source></segment></unit>
     <unit id="CloudDesktopSyncClipboard"><segment><source>Send Clipboard</source></segment></unit>
+    <unit id="SettingsAutoDisconnectIdleAgents"><segment><source>Auto-disconnect idle ACP sessions</source></segment></unit>
+    <unit id="SettingsAutoDisconnectIdleAgentsHint"><segment><source>Disconnects inactive background ACP agent processes to free memory and handles without deleting session history. Reopening a tab or sending a message resumes automatically.</source></segment></unit>
+    <unit id="SettingsIdleDisconnectDuration"><segment><source>Idle disconnect timeout</source></segment></unit>
+    <unit id="SettingsIdleDisconnectNever"><segment><source>Never</source></segment></unit>
+    <unit id="SettingsIdleDisconnectDaysFormat"><segment><source>{0} days</source></segment></unit>
+    <unit id="AgentGuiStatusIdleSuspended"><segment><source>Suspended (idle) · click or send to resume</source></segment></unit>
+    <unit id="AgentGuiStatusResuming"><segment><source>Resuming session…</source></segment></unit>
+    <unit id="SshPasswordDialogTitle"><segment><source>SSH Password Authentication</source></segment></unit>
+    <unit id="SshPasswordDialogSubtitle"><segment><source>The remote SSH server requires password or keyboard-interactive authentication.</source></segment></unit>
+    <unit id="SshPasswordDialogHostLabel"><segment><source>Host</source></segment></unit>
+    <unit id="SshPasswordDialogUserLabel"><segment><source>Username</source></segment></unit>
+    <unit id="SshPasswordDialogPortLabel"><segment><source>Port</source></segment></unit>
+    <unit id="SshPasswordDialogPasswordLabel"><segment><source>Password</source></segment></unit>
+    <unit id="SshPasswordDialogPasswordPlaceholder"><segment><source>Enter SSH password…</source></segment></unit>
+    <unit id="SshPasswordDialogShowPassword"><segment><source>Show password</source></segment></unit>
+    <unit id="SshPasswordDialogHidePassword"><segment><source>Hide password</source></segment></unit>
+    <unit id="SshPasswordDialogSaveInKeychain"><segment><source>Save password in system keychain</source></segment></unit>
+    <unit id="SshPasswordDialogClearSavedPassword"><segment><source>Clear saved password</source></segment></unit>
+    <unit id="SshPasswordDialogRetryAction"><segment><source>Retry</source></segment></unit>
+    <unit id="SshPasswordDialogConnectAction"><segment><source>Connect</source></segment></unit>
+    <unit id="SshPasswordDialogAuthFailedHint"><segment><source>Authentication failed. Verify your password and try again.</source></segment></unit>
   </file>
 </xliff>

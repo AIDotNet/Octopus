@@ -31,6 +31,7 @@ public sealed class WalletPage : Component
     private bool _isCheckingOut;
     private string? _errorText;
     private string? _noticeText;
+    private CancellationTokenSource? _lifecycleCts;
 
     public IAccountSession? Account { get; set; }
     public INavigator? Navigator { get; set; }
@@ -42,35 +43,54 @@ public sealed class WalletPage : Component
     public CoWorkRechargeOrderInfo? ActiveOrder => _activeOrder;
     public string SelectedPayCurrency => _selectedPayCurrency;
     public decimal SelectedAmount => _selectedAmount;
+    public bool IsLoading => _isLoading;
     public string? ErrorText => _errorText;
     public string? NoticeText => _noticeText;
 
     protected override void OnMount()
     {
+        _lifecycleCts = new CancellationTokenSource();
         var account = Account ?? MobileHost.Account;
         _status = account.CachedCoWorkStatus;
+        _teams = account.CachedCoWorkTeams;
+        if (account.CachedCoWorkRechargeOptions is { } cachedOptions)
+        {
+            ApplyRechargeOptions(new CoWorkRechargeOptionsResult(true, cachedOptions, null));
+        }
+
         SafeArea?.SafeAreaChanged += OnSafeAreaChanged;
         MobileHost.Foregrounded += OnForegrounded;
-        _ = RefreshAsync();
+        MobileLangResources.LanguageChanged += OnLanguageChanged;
+        _ = RefreshAsync(_lifecycleCts.Token);
     }
 
     protected override void OnUnmount()
     {
         SafeArea?.SafeAreaChanged -= OnSafeAreaChanged;
         MobileHost.Foregrounded -= OnForegrounded;
+        MobileLangResources.LanguageChanged -= OnLanguageChanged;
+        if (_lifecycleCts is not null)
+        {
+            try { _lifecycleCts.Cancel(); }
+            catch (ObjectDisposedException) { }
+            _lifecycleCts.Dispose();
+            _lifecycleCts = null;
+        }
     }
 
     private void OnSafeAreaChanged(AwAUI.Platform.Thickness _) { if (IsMounted) Invalidate(); }
+    private void OnLanguageChanged(object? sender, string language) { if (IsMounted) Invalidate(); }
 
     private void OnForegrounded()
     {
+        var ct = _lifecycleCts?.Token ?? CancellationToken.None;
         if (!string.IsNullOrWhiteSpace(ActiveOrderNo) && !(_activeOrder?.IsTerminal ?? false))
         {
-            _ = CheckOrderStatusAsync();
+            _ = CheckOrderStatusAsync(ct);
         }
         else
         {
-            _ = RefreshAsync();
+            _ = RefreshAsync(ct);
         }
     }
 
@@ -86,70 +106,219 @@ public sealed class WalletPage : Component
 
         try
         {
-            if (!string.IsNullOrWhiteSpace(ActiveOrderNo) && !(_activeOrder?.IsTerminal ?? false))
-            {
-                var orderResult = await account.GetCoWorkRechargeOrderAsync(ActiveOrderNo, cancellationToken).ConfigureAwait(false);
-                if (orderResult.Succeeded && orderResult.Order is { } polled)
-                {
-                    _activeOrder = polled;
-                    if (polled.IsSettled)
-                    {
-                        var credited = FormatMoney(polled.Currency, polled.ActualAmount > 0m ? polled.ActualAmount : polled.Amount);
-                        _noticeText = MobileLangResources.Format(MobileLangResourceKind.WalletPaymentReceivedFormat, [credited]);
-                    }
-                }
-            }
-
-            var status = await account.GetCoWorkStatusAsync(cancellationToken).ConfigureAwait(false);
-            CoWorkTeamsInfo? teams = null;
-            CoWorkRechargeOptionsResult? options = null;
-
-            if (status is { Bound: true, Status: "active" })
-            {
-                teams = await account.GetCoWorkTeamsAsync(cancellationToken).ConfigureAwait(false);
-                if (MobileHost.SupportsExternalTopUp)
-                {
-                    options = await account.GetCoWorkRechargeOptionsAsync(cancellationToken).ConfigureAwait(false);
-                }
-            }
-
-            MobileUiDispatcher.Post(() =>
-            {
-                _status = status;
-                _teams = teams;
-                ApplyRechargeOptions(options);
-                _isLoading = false;
-                if (IsMounted) Invalidate();
-            });
+            var allowSpeculativeParallel = account.IsSignedIn && (_status is null || _status is { Bound: true, Status: "active" });
+            await RefreshCoreAsync(account, allowSpeculativeParallel, cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or HttpRequestException)
         {
             MobileUiDispatcher.Post(() =>
             {
                 _errorText = ex.Message;
+                if (IsMounted) Invalidate();
+            });
+        }
+        finally
+        {
+            MobileUiDispatcher.Post(() =>
+            {
                 _isLoading = false;
                 if (IsMounted) Invalidate();
             });
         }
     }
 
+    private async Task RefreshCoreAsync(
+        IAccountSession account,
+        bool allowSpeculativeParallel,
+        CancellationToken cancellationToken)
+    {
+        var pendingOrderNo = !string.IsNullOrWhiteSpace(ActiveOrderNo) && !(_activeOrder?.IsTerminal ?? false)
+            ? ActiveOrderNo
+            : null;
+
+        // Fan out all independent CoWork endpoints in parallel so the wallet loads in ~1 RTT instead of 3-4 sequential RTTs,
+        // and apply each section progressively as soon as its response arrives.
+        var orderTask = pendingOrderNo is not null
+            ? PollOrderQuietlyAsync(account, pendingOrderNo, cancellationToken)
+            : null;
+        var statusTask = account.GetCoWorkStatusAsync(cancellationToken);
+        var teamsTask = allowSpeculativeParallel
+            ? SafeGetTeamsAsync(account, cancellationToken)
+            : null;
+        var optionsTask = allowSpeculativeParallel && MobileHost.SupportsExternalTopUp
+            ? SafeGetRechargeOptionsAsync(account, cancellationToken)
+            : null;
+
+        var status = await statusTask.ConfigureAwait(false);
+        MobileUiDispatcher.Post(() =>
+        {
+            _status = status;
+            if (status is not { Bound: true, Status: "active" })
+            {
+                _teams = null;
+                _rechargeOptions = null;
+            }
+            if (IsMounted) Invalidate();
+        });
+
+        var remaining = new List<Task>(3);
+        if (orderTask is not null)
+        {
+            remaining.Add(ApplyOrderTaskAsync(orderTask));
+        }
+
+        if (status is { Bound: true, Status: "active" })
+        {
+            teamsTask ??= SafeGetTeamsAsync(account, cancellationToken);
+            remaining.Add(ApplyTeamsTaskAsync(teamsTask));
+
+            if (MobileHost.SupportsExternalTopUp)
+            {
+                optionsTask ??= SafeGetRechargeOptionsAsync(account, cancellationToken);
+                remaining.Add(ApplyOptionsTaskAsync(optionsTask));
+            }
+        }
+        else
+        {
+            if (teamsTask is not null) ObserveQuietly(teamsTask);
+            if (optionsTask is not null) ObserveQuietly(optionsTask);
+        }
+
+        if (remaining.Count > 0)
+        {
+            await Task.WhenAll(remaining).ConfigureAwait(false);
+        }
+    }
+
+    private async Task ApplyOrderTaskAsync(Task<CoWorkRechargeOrderResult?> orderTask)
+    {
+        var orderResult = await orderTask.ConfigureAwait(false);
+        if (orderResult is { Succeeded: true, Order: { } polled })
+        {
+            MobileUiDispatcher.Post(() =>
+            {
+                _activeOrder = polled;
+                if (polled.IsSettled)
+                {
+                    var credited = FormatMoney(polled.Currency, polled.ActualAmount > 0m ? polled.ActualAmount : polled.Amount);
+                    _noticeText = MobileLangResources.Format(MobileLangResourceKind.WalletPaymentReceivedFormat, [credited]);
+                }
+                if (IsMounted) Invalidate();
+            });
+        }
+    }
+
+    private async Task ApplyTeamsTaskAsync(Task<CoWorkTeamsInfo?> teamsTask)
+    {
+        var teams = await teamsTask.ConfigureAwait(false);
+        MobileUiDispatcher.Post(() =>
+        {
+            _teams = teams;
+            if (IsMounted) Invalidate();
+        });
+    }
+
+    private async Task ApplyOptionsTaskAsync(Task<CoWorkRechargeOptionsResult?> optionsTask)
+    {
+        var options = await optionsTask.ConfigureAwait(false);
+        MobileUiDispatcher.Post(() =>
+        {
+            ApplyRechargeOptions(options);
+            if (IsMounted) Invalidate();
+        });
+    }
+
+    private static async Task<CoWorkRechargeOrderResult?> PollOrderQuietlyAsync(
+        IAccountSession account,
+        string orderNo,
+        CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await account.GetCoWorkRechargeOrderAsync(orderNo, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or HttpRequestException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<CoWorkTeamsInfo?> SafeGetTeamsAsync(IAccountSession account, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await account.GetCoWorkTeamsAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or HttpRequestException)
+        {
+            return null;
+        }
+    }
+
+    private static async Task<CoWorkRechargeOptionsResult?> SafeGetRechargeOptionsAsync(IAccountSession account, CancellationToken cancellationToken)
+    {
+        try
+        {
+            return await account.GetCoWorkRechargeOptionsAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or HttpRequestException)
+        {
+            return null;
+        }
+    }
+
+    private static void ObserveQuietly(Task task) =>
+        _ = task.ContinueWith(
+            static t => _ = t.Exception,
+            CancellationToken.None,
+            TaskContinuationOptions.OnlyOnFaulted | TaskContinuationOptions.ExecuteSynchronously,
+            TaskScheduler.Default);
+
     public async Task SelectTeamAsync(string teamId, CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrWhiteSpace(teamId) || _isLoading) return;
         var account = Account ?? MobileHost.Account;
+        _isLoading = true;
         _errorText = null;
-        var result = await account.SelectCoWorkTeamAsync(teamId, cancellationToken).ConfigureAwait(false);
-        if (!result.Succeeded)
+        if (IsMounted) Invalidate();
+
+        try
+        {
+            var result = await account.SelectCoWorkTeamAsync(teamId, cancellationToken).ConfigureAwait(false);
+            if (!result.Succeeded)
+            {
+                MobileUiDispatcher.Post(() =>
+                {
+                    _errorText = FormatWalletError(null, result.Error);
+                    if (IsMounted) Invalidate();
+                });
+                return;
+            }
+
+            await RefreshCoreAsync(account, allowSpeculativeParallel: true, cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or HttpRequestException)
         {
             MobileUiDispatcher.Post(() =>
             {
-                _errorText = FormatWalletError(null, result.Error);
+                _errorText = ex.Message;
                 if (IsMounted) Invalidate();
             });
-            return;
         }
-
-        await RefreshAsync(cancellationToken).ConfigureAwait(false);
+        finally
+        {
+            MobileUiDispatcher.Post(() =>
+            {
+                _isLoading = false;
+                if (IsMounted) Invalidate();
+            });
+        }
     }
 
     public void SelectCurrency(string currencyCode)
@@ -219,11 +388,21 @@ public sealed class WalletPage : Component
                 MobileHost.OpenBrowser?.Invoke(uri);
             }
         }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or HttpRequestException)
         {
             MobileUiDispatcher.Post(() =>
             {
                 _errorText = ex.Message;
+                if (IsMounted) Invalidate();
+            });
+        }
+        finally
+        {
+            MobileUiDispatcher.Post(() =>
+            {
                 _isCheckingOut = false;
                 if (IsMounted) Invalidate();
             });
@@ -322,16 +501,21 @@ public sealed class WalletPage : Component
         var availableText = wallet is not null
             ? FormatBalance(wallet.Currency, wallet.AvailableBalance)
             : account.WalletBalanceText;
-        var statusBadgeText = _status is { Bound: true, Status: "active" }
-            ? MobileLangResources.Get(MobileLangResourceKind.WalletStatusConnected)
-            : _status is { Bound: true }
-                ? MobileLangResources.Get(MobileLangResourceKind.WalletStatusReauth)
-                : MobileLangResources.Get(MobileLangResourceKind.WalletStatusUnbound);
-        var statusBadgeClass = _status is { Bound: true, Status: "active" }
-            ? "mob-pill mob-pill-success"
-            : _status is { Bound: true }
-                ? "mob-pill mob-pill-warning"
-                : "mob-pill";
+        var isInitialLoading = _isLoading && _status is null && account.IsSignedIn;
+        var statusBadgeText = isInitialLoading
+            ? MobileLangResources.Get(MobileLangResourceKind.WalletStatusLoading)
+            : _status is { Bound: true, Status: "active" }
+                ? MobileLangResources.Get(MobileLangResourceKind.WalletStatusConnected)
+                : _status is { Bound: true }
+                    ? MobileLangResources.Get(MobileLangResourceKind.WalletStatusReauth)
+                    : MobileLangResources.Get(MobileLangResourceKind.WalletStatusUnbound);
+        var statusBadgeClass = isInitialLoading
+            ? "mob-pill mob-pill-accent"
+            : _status is { Bound: true, Status: "active" }
+                ? "mob-pill mob-pill-success"
+                : _status is { Bound: true }
+                    ? "mob-pill mob-pill-warning"
+                    : "mob-pill";
 
         var balanceChildren = new List<Node>
         {
@@ -353,6 +537,11 @@ public sealed class WalletPage : Component
                 ],
             },
         };
+
+        if (isInitialLoading)
+        {
+            balanceChildren.Add(new Text(MobileLangResources.Get(MobileLangResourceKind.WalletMeSubtitleLoading)) { Class = "mob-card-muted" });
+        }
 
         if (!string.IsNullOrWhiteSpace(_status?.CoWorkEmail) || !string.IsNullOrWhiteSpace(_status?.SelectedTeamName))
         {
@@ -611,8 +800,9 @@ public sealed class WalletPage : Component
                 {
                     Icon = ArcIcons.RefreshCw,
                     Variant = IconButtonVariant.Tinted,
+                    Disabled = _isLoading,
                     AriaLabel = MobileLangResources.Get(MobileLangResourceKind.WalletRefresh),
-                    OnClick = ev => { _ = RefreshAsync(); },
+                    OnClick = ev => { _ = RefreshAsync(_lifecycleCts?.Token ?? CancellationToken.None); },
                 },
             },
             Children = [new Div { Class = "mob-body", Children = [.. children] }],

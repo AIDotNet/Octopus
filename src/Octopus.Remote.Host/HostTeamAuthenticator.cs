@@ -521,6 +521,7 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.BotChatCreate
                 or RemoteMethods.BotChatOpen
                 or RemoteMethods.BotChatClose
+                or RemoteMethods.BotChatClear
                 or RemoteMethods.BotChatRename
                 or RemoteMethods.BotChatDelete
                 or RemoteMethods.BotItemCreate

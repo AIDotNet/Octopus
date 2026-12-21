@@ -526,7 +526,13 @@ public sealed class ConversationPage : AwAUI.UI.Component
             return new Div
             {
                 Class = "mob-user-bubble",
-                Children = [new Text(entry.Markdown)],
+                Children =
+                [
+                    new Text(entry.Markdown)
+                    {
+                        Style = "min-width: 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;",
+                    },
+                ],
             };
         }
 
@@ -554,8 +560,8 @@ public sealed class ConversationPage : AwAUI.UI.Component
                         Class = "mob-step-row",
                         Children =
                         [
-                            new Text(step.Verb) { Style = "font-weight: 600;" },
-                            new Text(step.Target) { Style = "font-family: var(--arc-font-mono);" },
+                            new Text(step.Verb) { Class = "mob-step-verb" },
+                            new Text(step.Target) { Class = "mob-step-target" },
                         ],
                     });
                 }
@@ -581,7 +587,10 @@ public sealed class ConversationPage : AwAUI.UI.Component
                     Class = "mob-step-row",
                     Children =
                     [
-                        new Text($"{MobileLangResources.Get(MobileLangResourceKind.ConversationResolved)}: {approval.Resolution}"),
+                        new Text($"{MobileLangResources.Get(MobileLangResourceKind.ConversationResolved)}: {approval.Resolution}")
+                        {
+                            Style = "flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; word-break: break-word;",
+                        },
                     ],
                 });
             }
@@ -593,7 +602,17 @@ public sealed class ConversationPage : AwAUI.UI.Component
                     Children =
                     [
                         new Text(approval.Title) { Class = "mob-card-title" },
-                        new Div { Class = "mob-code-view", Children = [new Text(approval.CommandSummary)] },
+                        new Div
+                        {
+                            Class = "mob-code-view",
+                            Children =
+                            [
+                                new Text(approval.CommandSummary)
+                                {
+                                    Style = "min-width: 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;",
+                                },
+                            ],
+                        },
                         ActivityTabView.BuildTwoColumnActionButtons(
                             leftId: $"conv-deny-{approval.Id}",
                             leftLabel: MobileLangResources.Get(MobileLangResourceKind.Cancel),
@@ -624,7 +643,10 @@ public sealed class ConversationPage : AwAUI.UI.Component
                 Class = "mob-step-row",
                 Children =
                 [
-                    new Text($"{question.Title} — {MobileLangResources.Get(MobileLangResourceKind.ConversationResolved)}: {question.ResolvedSummary}"),
+                    new Text($"{question.Title} — {MobileLangResources.Get(MobileLangResourceKind.ConversationResolved)}: {question.ResolvedSummary}")
+                    {
+                        Style = "flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; word-break: break-word;",
+                    },
                 ],
             };
         }
@@ -659,7 +681,7 @@ public sealed class ConversationPage : AwAUI.UI.Component
                     Label = label,
                     Variant = isSelected ? MobileButtonVariant.Filled : MobileButtonVariant.Tinted,
                     FullWidth = true,
-                    Class = "mob-btn-stretch",
+                    Class = "mob-choice-btn",
                     OnClick = ev =>
                     {
                         if (singleDirect)

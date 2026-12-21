@@ -58,18 +58,10 @@ internal sealed class RfbZrleDecoder : IDisposable
 
         if (subencoding == 0)
         {
-            // Raw CPIXELs: bulk-read 3*N bytes in one call, expand to RGBA uints.
+            // Raw CPIXELs: bulk-read 3*N bytes in one call, unrolled 4x expand to RGBA uints.
             var rgbLen = pixelCount * 3;
             ReadExact(_rawTileRgb.AsSpan(0, rgbLen));
-            var dstU32 = MemoryMarshal.Cast<byte, uint>(_tileRgba.AsSpan(0, pixelCount * 4));
-            var src = _rawTileRgb;
-            var s = 0;
-            for (var i = 0; i < pixelCount; i++)
-            {
-                dstU32[i] = (uint)(src[s] | (src[s + 1] << 8) | (src[s + 2] << 16) | (0xFF << 24));
-                s += 3;
-            }
-
+            RfbPixelUtils.ExpandRgb24ToRgba32(_rawTileRgb.AsSpan(0, rgbLen), _tileRgba.AsSpan(0, pixelCount * 4), pixelCount);
             writer.WriteTilePixels(tileX, tileY, tw, th, _tileRgba.AsSpan(0, pixelCount * 4));
             return;
         }
@@ -231,49 +223,5 @@ internal sealed class RfbZrleDecoder : IDisposable
     {
         _zlib?.Dispose();
         _feed.Dispose();
-    }
-
-    /// <summary>Zero-copy slice-backed stream feeding a single persistent <see cref="ZLibStream"/> across ZRLE rectangles.</summary>
-    private sealed class ZeroCopyFeedStream : Stream
-    {
-        private byte[]? _buffer;
-        private int _pos;
-        private int _end;
-
-        public void SetSlice(byte[] buffer, int offset, int length)
-        {
-            _buffer = buffer;
-            _pos = offset;
-            _end = offset + length;
-        }
-
-        public void ClearSlice()
-        {
-            _buffer = null;
-            _pos = 0;
-            _end = 0;
-        }
-
-        public override bool CanRead => true;
-        public override bool CanSeek => false;
-        public override bool CanWrite => false;
-        public override long Length => throw new NotSupportedException();
-        public override long Position { get => throw new NotSupportedException(); set => throw new NotSupportedException(); }
-        public override void Flush() { }
-
-        public override int Read(byte[] buffer, int offset, int count) => Read(buffer.AsSpan(offset, count));
-
-        public override int Read(Span<byte> buffer)
-        {
-            if (_buffer is null || _pos >= _end) return 0;
-            var take = Math.Min(buffer.Length, _end - _pos);
-            _buffer.AsSpan(_pos, take).CopyTo(buffer);
-            _pos += take;
-            return take;
-        }
-
-        public override long Seek(long offset, SeekOrigin origin) => throw new NotSupportedException();
-        public override void SetLength(long value) => throw new NotSupportedException();
-        public override void Write(byte[] buffer, int offset, int count) => throw new NotSupportedException();
     }
 }

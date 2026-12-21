@@ -1,4 +1,5 @@
 @using System.Globalization
+@using global::Octopus.App.Dialogs
 @using global::Octopus.App.Platform
 @using global::Octopus.Platform
 @using global::Octopus.Ssh
@@ -133,7 +134,21 @@
 
             @if (!string.IsNullOrWhiteSpace(EditorTestMessage))
             {
-                <AwA.Arc.Alert Tone="@EditorTestTone" Title="@EditorTestMessage" />
+                <div class="octo-col" style="gap: 6px;">
+                    <AwA.Arc.Alert Tone="@EditorTestTone" Title="@EditorTestMessage" />
+                    @if (EditorNeedsPasswordAuth)
+                    {
+                        <div class="octo-row-inline" style="gap: 6px;">
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                            Size="ControlSize.Small"
+                                            IsLoading="@IsTestingEditor"
+                                            Disabled="@IsTestingEditor"
+                                            OnClick="OnAuthenticateDraftWithPassword">
+                                @AppLangResources.Get(AppLangResourceKind.SshPasswordDialogTitle)
+                            </AwA.Arc.Button>
+                        </div>
+                    }
+                </div>
             }
 
             <div class="octo-row-between">
@@ -281,6 +296,9 @@
 
     [State]
     private AlertTone _editorTestTone = AlertTone.Info;
+
+    [State]
+    private bool _editorNeedsPasswordAuth;
 
     [State]
     private string _testingRowAlias = "";
@@ -557,22 +575,14 @@
 
         IsTestingEditor = true;
         EditorTestMessage = "";
+        EditorNeedsPasswordAuth = false;
         try
         {
             var tester = EffectiveTester ?? new SshHostTester(new ProcessRunner());
             var result = await tester.TestAsync(draft).ConfigureAwait(false);
             if (_mounted)
             {
-                EditorTestTone = result.Outcome == SshTestOutcome.Connected
-                    ? AlertTone.Success
-                    : result.Outcome == SshTestOutcome.AuthenticationNeeded
-                        ? AlertTone.Warning
-                        : AlertTone.Danger;
-                var label = FormatTestOutcome(result);
-                EditorTestMessage = result.Outcome is SshTestOutcome.CommandRejected or SshTestOutcome.Failed
-                    || string.IsNullOrWhiteSpace(result.Detail)
-                    ? label
-                    : $"{label}: {result.Detail.Trim()}";
+                ApplyEditorTestResult(result);
             }
         }
         finally
@@ -582,6 +592,112 @@
                 IsTestingEditor = false;
             }
         }
+    }
+
+    private void OnAuthenticateDraftWithPassword(global::AwAUI.UI.PointerEvent e) => _ = AuthenticateDraftWithPasswordAsync();
+
+    private async Task AuthenticateDraftWithPasswordAsync()
+    {
+        if (IsTestingEditor)
+        {
+            return;
+        }
+
+        var draft = BuildCurrentDraft();
+        var hostKey = !string.IsNullOrWhiteSpace(draft.Alias) ? draft.Alias.Trim() : (draft.HostName?.Trim() ?? string.Empty);
+        if (string.IsNullOrWhiteSpace(hostKey))
+        {
+            return;
+        }
+
+        var dialogs = AwSettingsServices.Resolve<IAwDialogService>(null)
+            ?? AwSettingsServices.Resolve<AwDialogCoordinator>(null);
+        if (dialogs is null)
+        {
+            return;
+        }
+
+        var secretStore = AwSettingsServices.Resolve<ISecretStore>(null);
+        var credentials = new SshCredentialStore(secretStore);
+        var tester = EffectiveTester ?? new SshHostTester(new ProcessRunner());
+        var port = int.TryParse(draft.Port, NumberStyles.Integer, CultureInfo.InvariantCulture, out var p) && p > 0 ? p : 22;
+
+        var isRetry = false;
+        string? errorText = null;
+        while (_mounted)
+        {
+            var hasSaved = await credentials.HasSavedPasswordAsync(hostKey).ConfigureAwait(false);
+            var prompt = await dialogs.AskSshPasswordAsync(new AwSshPasswordDialogRequest(
+                HostAlias: hostKey,
+                HostName: string.IsNullOrWhiteSpace(draft.HostName) ? hostKey : draft.HostName.Trim(),
+                User: draft.User?.Trim() ?? string.Empty,
+                Port: port,
+                IsRetry: isRetry,
+                HasSavedPassword: hasSaved,
+                KeychainAvailable: credentials.IsKeychainAvailable,
+                ErrorText: errorText,
+                OnClearSavedPassword: () => credentials.ClearSavedPasswordAsync(hostKey))).ConfigureAwait(false);
+            if (prompt is null || string.IsNullOrEmpty(prompt.Password))
+            {
+                return;
+            }
+
+            IsTestingEditor = true;
+            try
+            {
+                var result = await tester.TestWithPasswordAsync(draft, prompt.Password).ConfigureAwait(false);
+                if (_mounted)
+                {
+                    ApplyEditorTestResult(result);
+                }
+
+                if (result.Outcome == SshTestOutcome.Connected)
+                {
+                    if (prompt.SaveInKeychain)
+                    {
+                        await credentials.SavePasswordAsync(hostKey, prompt.Password).ConfigureAwait(false);
+                    }
+                    else
+                    {
+                        credentials.SetSessionPassword(hostKey, prompt.Password);
+                    }
+
+                    return;
+                }
+
+                if (result.Outcome != SshTestOutcome.AuthenticationNeeded)
+                {
+                    return;
+                }
+
+                isRetry = true;
+                errorText = string.IsNullOrWhiteSpace(result.Detail)
+                    ? AppLangResources.Get(AppLangResourceKind.SshPasswordDialogAuthFailedHint)
+                    : result.Detail.Trim();
+            }
+            finally
+            {
+                if (_mounted)
+                {
+                    IsTestingEditor = false;
+                }
+            }
+        }
+    }
+
+    private void ApplyEditorTestResult(SshTestResult result)
+    {
+        EditorNeedsPasswordAuth = result.Outcome == SshTestOutcome.AuthenticationNeeded;
+        EditorTestTone = result.Outcome == SshTestOutcome.Connected
+            ? AlertTone.Success
+            : result.Outcome == SshTestOutcome.AuthenticationNeeded
+                ? AlertTone.Warning
+                : AlertTone.Danger;
+        var label = FormatTestOutcome(result);
+        EditorTestMessage = result.Outcome is SshTestOutcome.CommandRejected or SshTestOutcome.Failed
+            || string.IsNullOrWhiteSpace(result.Detail)
+            ? label
+            : $"{label}: {result.Detail.Trim()}";
     }
 
     private void TestRowHost(SshHostRow row) => _ = TestRowHostAsync(row);

@@ -101,6 +101,7 @@ public static class ProviderMaterializeStrategies
     public const string ContinueConfigOverlay = "continueConfigOverlay";
     public const string VtCodeConfigOverlay = "vtcodeConfigOverlay";
     public const string MinimaxDataDirOverlay = "minimaxDataDirOverlay";
+    public const string DeepSeekHarnessHomeOverlay = "deepseekHarnessHomeOverlay";
 }
 
 public static class ProviderProtocolNames

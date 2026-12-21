@@ -851,6 +851,8 @@ internal sealed class HostConnection : IAsyncDisposable
             await _workspace.CloseBotChatAsync(request.BotId, request.ChatId).ConfigureAwait(false);
             return new Nothing();
         });
+        _connection.Handle(RemoteMethods.BotChatClear, json.BotChatRefMessage, json.BotChatMessage,
+            (request, _) => _workspace.ClearBotChatAsync(request.BotId, request.ChatId));
         _connection.Handle(RemoteMethods.BotChatRename, json.RenameBotChatMessage, json.Nothing, async (request, _) =>
         {
             await _workspace.RenameBotChatAsync(request.BotId, request.ChatId, request.Title).ConfigureAwait(false);
@@ -1344,7 +1346,7 @@ internal sealed class HostConnection : IAsyncDisposable
                 break;
             case FrameType.StreamData when _desktopByChannel.TryGetValue(header.Channel, out var desktop):
                 _onUserInput?.Invoke();
-                if (!desktop.EnqueueInput(payload.ToArray()))
+                if (!desktop.EnqueueInput(payload.Span))
                 {
                     if (_desktopByChannel.TryRemove(header.Channel, out var overflowed))
                     {
@@ -2508,13 +2510,13 @@ internal sealed class HostConnection : IAsyncDisposable
         }
         _onUserInput?.Invoke();
         var channel = request.Channel;
+        // RFB Tight/JPEG/ZRLE frames are already compressed; disable redundant outer Zstd/Brotli probes.
+        _connection.SetStreamCompressionDisabled(channel, disabled: true);
         string? sessionId = null;
         var closedEarly = false;
         var attachment = await _workspace.AttachDesktopAsync(
             request,
-            onOutput: (data, ct) => _released
-                ? ValueTask.CompletedTask
-                : _connection.SendDataAsync(FrameType.StreamData, channel, data, ct),
+            onOutput: (data, ct) => SendDesktopOutputChunkedAsync(channel, data, ct),
             onClosed: () =>
             {
                 Volatile.Write(ref closedEarly, true);
@@ -2557,6 +2559,7 @@ internal sealed class HostConnection : IAsyncDisposable
             Width = attachment.Width,
             Height = attachment.Height,
             ChromeRunning = attachment.ChromeRunning,
+            Protocol = attachment.Protocol,
         };
     }
 
@@ -2571,12 +2574,37 @@ internal sealed class HostConnection : IAsyncDisposable
         return new Nothing();
     }
 
+    private ValueTask SendDesktopOutputChunkedAsync(uint channel, ReadOnlyMemory<byte> data, CancellationToken cancellationToken)
+    {
+        if (_released || data.IsEmpty) return ValueTask.CompletedTask;
+        var maxChunk = Math.Clamp(_connection.MaxChunkBytes, 16 * 1024, RemoteMethods.FilePieceBytes);
+        if (data.Length <= maxChunk)
+        {
+            return _connection.SendDataAsync(FrameType.StreamData, channel, data, cancellationToken);
+        }
+
+        return SendChunkedSlowAsync(channel, data, maxChunk, cancellationToken);
+
+        async ValueTask SendChunkedSlowAsync(uint ch, ReadOnlyMemory<byte> buf, int limit, CancellationToken ct)
+        {
+            var remaining = buf;
+            while (!remaining.IsEmpty && !_released)
+            {
+                var take = Math.Min(remaining.Length, limit);
+                await _connection.SendDataAsync(FrameType.StreamData, ch, remaining[..take], ct).ConfigureAwait(false);
+                remaining = remaining[take..];
+            }
+        }
+    }
+
     private sealed class DesktopSession(HostConnection owner, string sessionId, uint channel, IDesktopStreamAttachment attachment) : IAsyncDisposable
     {
+        private readonly record struct PooledChunk(byte[] Buffer, int Length);
+
         private const int InputQueueCapacity = 512;
         private const int MaxOverflowWrites = 256;
 
-        private readonly Channel<byte[]> _input = System.Threading.Channels.Channel.CreateBounded<byte[]>(
+        private readonly Channel<PooledChunk> _input = System.Threading.Channels.Channel.CreateBounded<PooledChunk>(
             new BoundedChannelOptions(InputQueueCapacity)
             {
                 SingleReader = true,
@@ -2591,10 +2619,16 @@ internal sealed class HostConnection : IAsyncDisposable
 
         public void Start() => _ = Task.Run(DrainInputAsync);
 
-        public bool EnqueueInput(byte[] data)
+        public bool EnqueueInput(ReadOnlySpan<byte> data)
         {
             if (Volatile.Read(ref _disposed) != 0) return false;
-            if (_pendingWrite.IsCompleted && _input.Writer.TryWrite(data))
+            if (data.IsEmpty) return true;
+
+            var rented = ArrayPool<byte>.Shared.Rent(data.Length);
+            data.CopyTo(rented);
+            var chunk = new PooledChunk(rented, data.Length);
+
+            if (_pendingWrite.IsCompleted && _input.Writer.TryWrite(chunk))
             {
                 return true;
             }
@@ -2602,26 +2636,34 @@ internal sealed class HostConnection : IAsyncDisposable
             if (Interlocked.Increment(ref _overflowCount) > MaxOverflowWrites)
             {
                 Interlocked.Decrement(ref _overflowCount);
+                ArrayPool<byte>.Shared.Return(rented);
                 return false;
             }
 
             var previous = _pendingWrite;
-            _pendingWrite = EnqueueSlowAsync(previous, data);
+            _pendingWrite = EnqueueSlowAsync(previous, chunk);
             return true;
         }
 
-        private async Task EnqueueSlowAsync(Task previous, byte[] data)
+        private async Task EnqueueSlowAsync(Task previous, PooledChunk chunk)
         {
+            var enqueued = false;
             try
             {
                 await previous.ConfigureAwait(false);
-                await _input.Writer.WriteAsync(data).ConfigureAwait(false);
+                await _input.Writer.WriteAsync(chunk).ConfigureAwait(false);
+                enqueued = true;
             }
             catch (Exception)
             {
             }
             finally
             {
+                if (!enqueued)
+                {
+                    ArrayPool<byte>.Shared.Return(chunk.Buffer);
+                }
+
                 Interlocked.Decrement(ref _overflowCount);
             }
         }
@@ -2634,7 +2676,14 @@ internal sealed class HostConnection : IAsyncDisposable
             {
                 await foreach (var chunk in _input.Reader.ReadAllAsync().ConfigureAwait(false))
                 {
-                    await attachment.WriteInputAsync(chunk).ConfigureAwait(false);
+                    try
+                    {
+                        await attachment.WriteInputAsync(chunk.Buffer.AsMemory(0, chunk.Length)).ConfigureAwait(false);
+                    }
+                    finally
+                    {
+                        ArrayPool<byte>.Shared.Return(chunk.Buffer);
+                    }
                 }
             }
             catch (Exception)
@@ -2650,6 +2699,11 @@ internal sealed class HostConnection : IAsyncDisposable
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
             _input.Writer.TryComplete();
+            while (_input.Reader.TryRead(out var leftover))
+            {
+                ArrayPool<byte>.Shared.Return(leftover.Buffer);
+            }
+
             await DisposeQuietlyAsync(attachment).ConfigureAwait(false);
         }
     }

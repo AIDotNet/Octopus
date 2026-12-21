@@ -21,6 +21,8 @@ public interface IAccountSession
     Uri? PendingSignInUri => null;
     string? LastSignInError => null;
     CoWorkIntegrationStatus? CachedCoWorkStatus => null;
+    CoWorkTeamsInfo? CachedCoWorkTeams => null;
+    CoWorkRechargeOptionsInfo? CachedCoWorkRechargeOptions => null;
 
     event Action? Changed;
 
@@ -114,6 +116,8 @@ public interface IRemoteWorkspace
         throw new NotSupportedException("Bot chat creation is not supported by this workspace.");
     Task<RemoteSession> OpenBotChatAsync(RemoteBot bot, RemoteSession chat, CancellationToken cancellationToken = default) =>
         Task.FromResult(chat);
+    Task<RemoteSession> ClearBotChatAsync(RemoteBot bot, RemoteSession chat, CancellationToken cancellationToken = default) =>
+        Task.FromResult(chat);
     Task<BotDocumentContent> ReadBotDocumentAsync(RemoteBot bot, string fileName, CancellationToken cancellationToken = default) =>
         Task.FromResult(new BotDocumentContent(fileName, string.Equals(fileName, "MEMORY.md", StringComparison.OrdinalIgnoreCase) ? bot.MemoryMarkdown : bot.SoulMarkdown, [], CanSave: true));
     Task WriteBotDocumentAsync(RemoteBot bot, string fileName, byte[] expectedBytes, string content, CancellationToken cancellationToken = default) =>
@@ -122,8 +126,12 @@ public interface IRemoteWorkspace
         Task.CompletedTask;
     Task<IReadOnlyList<AgentChoiceMessage>> ListBotDefaultModelsAsync(RemoteBot bot, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<AgentChoiceMessage>>([]);
+    Task RefreshHostAgentsAsync(RemoteHost host, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
     Task UpdateBotConfigAsync(RemoteBot bot, string? backendRef, string? model, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
+    Task UpdateBotConfigAsync(RemoteBot bot, string? agentId, string? backendRef, string? model, CancellationToken cancellationToken = default) =>
+        UpdateBotConfigAsync(bot, backendRef, model, cancellationToken);
     Task ToggleBotChannelAsync(RemoteBot bot, BotChannelBinding channel, bool enabled, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
     Task ResolveBotWorkItemAsync(RemoteBot bot, RemoteBotWorkItem item, string? status = null, CancellationToken cancellationToken = default) =>

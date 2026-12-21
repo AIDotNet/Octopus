@@ -26,6 +26,7 @@
                     OnSelectChat="SelectChat"
                     OnNewChat="CreateNewChat"
                     OnCloseChat="CloseChat"
+                    OnClearChat="ClearChat"
                     OnOpenCalendar="OpenCalendar"
                     OnOpenConnectors="@(() => ActiveMode = "connectors")"
                     OnOpenAuthorizedRoots="@(() => ActiveMode = "roots")"
@@ -421,6 +422,24 @@
             {
                 target.IsOpen = false;
                 target.Status = BotChatStatus.Closed;
+                Revision++;
+            }
+        }
+    }
+
+    private void ClearChat(string botId, string chatId)
+    {
+        if (Bridge is not null)
+        {
+            Bridge.ClearChat(botId, chatId);
+        }
+        else if (_bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal)) is { } bot)
+        {
+            var target = bot.Chats.FirstOrDefault(c => string.Equals(c.Id, chatId, StringComparison.Ordinal));
+            if (target is not null)
+            {
+                target.AcpSessionId = null;
+                target.SessionId = null;
                 Revision++;
             }
         }

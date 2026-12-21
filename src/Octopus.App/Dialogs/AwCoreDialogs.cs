@@ -84,6 +84,16 @@ public sealed class AwModalDialogHost : Component
 
         Node dialogBody = kind switch
         {
+            AwDialogKind.AgentUpdateTerminal when coordinator.ActivePayload is AwUpdateTerminalRequest term =>
+                new Div
+                {
+                    Class = "octo-dialog-body",
+                    Children =
+                    [
+                        AwDialogUiHelper.BuildHeader(term.Title, term.Hint, coordinator.Cancel),
+                        new Div { Style = "display:flex;flex-direction:column;height:300px;min-height:0;", Children = [term.Terminal] },
+                    ],
+                },
             AwDialogKind.Confirm when coordinator.ActivePayload is AwConfirmDialogRequest req =>
                 new AwConfirmDialogView
                 {
@@ -221,6 +231,13 @@ public sealed class AwModalDialogHost : Component
                     OnSubmit = password => coordinator.Complete(password),
                     OnCancel = coordinator.Cancel,
                 },
+            AwDialogKind.SshPassword when coordinator.ActivePayload is AwSshPasswordDialogRequest req =>
+                new AwSshPasswordDialogView
+                {
+                    Request = req,
+                    OnSubmit = result => coordinator.Complete(result),
+                    OnCancel = coordinator.Cancel,
+                },
             AwDialogKind.SandboxLogs when coordinator.ActivePayload is AwSandboxLogsDialogRequest req =>
                 new AwSandboxLogsDialogView
                 {
@@ -255,6 +272,7 @@ public sealed class AwModalDialogHost : Component
             AwDialogKind.Confirm
                 or AwDialogKind.NameInput
                 or AwDialogKind.AccessPassword
+                or AwDialogKind.SshPassword
                 or AwDialogKind.CloseWindowAction => "octopus-modal-card octo-dialog-card compact",
             AwDialogKind.CreateWorkspace
                 or AwDialogKind.FanOutDispatch
@@ -262,6 +280,7 @@ public sealed class AwModalDialogHost : Component
                 or AwDialogKind.CreatePullRequest
                 or AwDialogKind.InspectWorkspaces
                 or AwDialogKind.SandboxLogs
+                or AwDialogKind.AgentUpdateTerminal
                 or AwDialogKind.LongText
                 or AwDialogKind.FolderBrowser => "octopus-modal-card octo-dialog-card wide",
             _ => "octopus-modal-card octo-dialog-card",
@@ -2494,6 +2513,265 @@ public sealed class AwAccessPasswordDialogView : Component
             _initialized = false;
             _password = string.Empty;
             _showPassword = false;
+            _error = null;
+        }
+
+        Request = o.Request;
+        OnSubmit = o.OnSubmit;
+        OnCancel = o.OnCancel;
+    }
+}
+
+/// <summary>
+/// Secure SSH password / keyboard-interactive authentication dialog (#437):
+/// displays Host, Username, and Port, masked password input with show/hide toggle,
+/// optional OS keychain storage (default off), clear-saved-credential action, and retry/cancel controls.
+/// </summary>
+public sealed class AwSshPasswordDialogView : Component
+{
+    private string _password = string.Empty;
+    private bool _showPassword;
+    private bool _saveInKeychain;
+    private bool _hasSavedPassword;
+    private string? _error;
+    private bool _initialized;
+
+    public AwSshPasswordDialogRequest? Request { get; set; }
+
+    public Action<AwSshPasswordDialogResult>? OnSubmit { get; set; }
+
+    public Action? OnCancel { get; set; }
+
+    public string CurrentPassword => _password;
+
+    public bool SaveInKeychain => _saveInKeychain;
+
+    public string? ValidationError => _error;
+
+    protected override void OnMount() => AwDialogStyles.EnsureRegistered();
+
+    public bool TrySubmit()
+    {
+        if (string.IsNullOrEmpty(_password))
+        {
+            _error = AppLangResources.Get(AppLangResourceKind.SshPasswordDialogPasswordPlaceholder);
+            Invalidate();
+            return false;
+        }
+
+        _error = null;
+        OnSubmit?.Invoke(new AwSshPasswordDialogResult(_password, _saveInKeychain));
+        return true;
+    }
+
+    public void HandleKeyDown(KeyEvent e)
+    {
+        ArgumentNullException.ThrowIfNull(e);
+        if (AwDialogKeyHelper.IsEscape(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            OnCancel?.Invoke();
+        }
+        else if (AwDialogKeyHelper.IsEnter(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            TrySubmit();
+        }
+    }
+
+    protected override Node Build()
+    {
+        var req = Request;
+        if (req is null)
+        {
+            return new Fragment([]);
+        }
+
+        if (!_initialized)
+        {
+            _error = !string.IsNullOrWhiteSpace(req.ErrorText)
+                ? req.ErrorText
+                : (req.IsRetry ? AppLangResources.Get(AppLangResourceKind.SshPasswordDialogAuthFailedHint) : null);
+            _hasSavedPassword = req.HasSavedPassword;
+            _saveInKeychain = false;
+            _initialized = true;
+        }
+
+        var passwordInput = new ArcInput
+        {
+            Value = _password,
+            InputType = _showPassword ? "text" : "password",
+            Placeholder = AppLangResources.Get(AppLangResourceKind.SshPasswordDialogPasswordPlaceholder),
+            Size = ControlSize.Small,
+            ValueChanged = v =>
+            {
+                _password = v;
+                _error = null;
+                Invalidate();
+            },
+            Rest = new AttributeDictionary { ["data-dialog-input"] = "ssh-password" },
+        };
+
+        var visibilityLabel = AppLangResources.Get(
+            _showPassword ? AppLangResourceKind.SshPasswordDialogHidePassword : AppLangResourceKind.SshPasswordDialogShowPassword);
+        var toggleVisibilityBtn = new ArcButton
+        {
+            Variant = ButtonVariant.Ghost,
+            Size = ControlSize.Small,
+            OnClick = _ =>
+            {
+                _showPassword = !_showPassword;
+                Invalidate();
+            },
+            Rest = new AttributeDictionary
+            {
+                ["data-dialog-action"] = "toggle-ssh-password-visibility",
+                ["aria-label"] = visibilityLabel,
+                ["title"] = visibilityLabel,
+            },
+            Children = [new Svg(_showPassword ? ArcIcons.EyeOff : ArcIcons.Eye) { Style = "width:14px;height:14px;" }],
+        };
+
+        var hostDisplay = string.IsNullOrWhiteSpace(req.HostName) ? req.HostAlias : req.HostName;
+        var userDisplay = string.IsNullOrWhiteSpace(req.User) ? "-" : req.User;
+        var portDisplay = req.Port > 0 ? req.Port.ToString(CultureInfo.InvariantCulture) : "22";
+
+        var metaGrid = new Div
+        {
+            Style = "display:flex;flex-direction:row;gap:12px;padding:8px 10px;border-radius:8px;background-color:var(--arc-surface-muted);border:1px solid var(--arc-border-subtle);",
+            Attributes = { ["data-slot"] = "ssh-password-target-meta" },
+            Children =
+            [
+                BuildMetaColumn(AppLangResources.Get(AppLangResourceKind.SshPasswordDialogHostLabel), hostDisplay),
+                BuildMetaColumn(AppLangResources.Get(AppLangResourceKind.SshPasswordDialogUserLabel), userDisplay),
+                BuildMetaColumn(AppLangResources.Get(AppLangResourceKind.SshPasswordDialogPortLabel), portDisplay, fixedWidth: "56px"),
+            ],
+        };
+
+        var contentChildren = new NodeList
+        {
+            metaGrid,
+            new Div
+            {
+                Class = "octo-dialog-field",
+                Children =
+                [
+                    new Text(AppLangResources.Get(AppLangResourceKind.SshPasswordDialogPasswordLabel)) { Class = "octo-dialog-label" },
+                    new Div
+                    {
+                        Class = "octo-dialog-input-row",
+                        Children =
+                        [
+                            new Div { Style = "flex:1;min-width:0;", Children = [passwordInput] },
+                            toggleVisibilityBtn,
+                        ],
+                    },
+                ],
+            },
+        };
+
+        if (req.KeychainAvailable)
+        {
+            var saveRowChildren = new NodeList
+            {
+                new Checkbox
+                {
+                    Checked = _saveInKeychain,
+                    Label = AppLangResources.Get(AppLangResourceKind.SshPasswordDialogSaveInKeychain),
+                    CheckedChanged = v =>
+                    {
+                        _saveInKeychain = v;
+                        Invalidate();
+                    },
+                    Rest = new AttributeDictionary { ["data-dialog-checkbox"] = "ssh-save-keychain" },
+                },
+            };
+
+            if (_hasSavedPassword && req.OnClearSavedPassword is not null)
+            {
+                saveRowChildren.Add(new ArcButton
+                {
+                    Variant = ButtonVariant.Ghost,
+                    Size = ControlSize.Small,
+                    OnClick = e =>
+                    {
+                        _hasSavedPassword = false;
+                        _ = req.OnClearSavedPassword.Invoke();
+                        Invalidate();
+                    },
+                    Rest = new AttributeDictionary { ["data-dialog-action"] = "clear-saved-ssh-password" },
+                    Children = [new Text(AppLangResources.Get(AppLangResourceKind.SshPasswordDialogClearSavedPassword))],
+                });
+            }
+
+            contentChildren.Add(new Div
+            {
+                Style = "display:flex;flex-direction:row;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;",
+                Children = saveRowChildren,
+            });
+        }
+
+        if (!string.IsNullOrWhiteSpace(_error))
+        {
+            contentChildren.Add(AwDialogUiHelper.BuildErrorBanner(_error));
+        }
+
+        var confirmLabel = AppLangResources.Get(
+            req.IsRetry ? AppLangResourceKind.SshPasswordDialogRetryAction : AppLangResourceKind.SshPasswordDialogConnectAction);
+
+        var root = new Div
+        {
+            Class = "octo-dialog-body",
+            TabIndex = 0,
+            OnKeyDown = HandleKeyDown,
+            Children =
+            [
+                AwDialogUiHelper.BuildHeader(
+                    AppLangResources.Get(AppLangResourceKind.SshPasswordDialogTitle),
+                    AppLangResources.Get(AppLangResourceKind.SshPasswordDialogSubtitle),
+                    OnCancel),
+                new Div { Class = "octo-dialog-content", Children = contentChildren },
+                AwDialogUiHelper.BuildFooter(
+                    AppLangResources.Get(AppLangResourceKind.Cancel),
+                    confirmLabel,
+                    ButtonVariant.Primary,
+                    confirmDisabled: string.IsNullOrEmpty(_password),
+                    OnCancel,
+                    () => TrySubmit()),
+            ],
+        };
+        root.Attributes["data-slot"] = "ssh-password-dialog-body";
+        return root;
+    }
+
+    private static Div BuildMetaColumn(string label, string value, string? fixedWidth = null) =>
+        new()
+        {
+            Style = string.IsNullOrEmpty(fixedWidth)
+                ? "display:flex;flex-direction:column;gap:2px;flex:1;min-width:0;"
+                : $"display:flex;flex-direction:column;gap:2px;width:{fixedWidth};flex-shrink:0;",
+            Children =
+            [
+                new Text(label) { Style = "font-size:10.5px;color:var(--arc-text-muted);" },
+                new Text(value) { Style = "font-size:12px;font-weight:600;color:var(--arc-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;" },
+            ],
+        };
+
+    protected override bool PropsEqual(Component other) =>
+        other is AwSshPasswordDialogView o && Equals(o.Request, Request);
+
+    protected override void AdoptProps(Component other)
+    {
+        var o = (AwSshPasswordDialogView)other;
+        if (!Equals(Request, o.Request))
+        {
+            _initialized = false;
+            _password = string.Empty;
+            _showPassword = false;
+            _saveInKeychain = false;
+            _hasSavedPassword = false;
             _error = null;
         }
 

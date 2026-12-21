@@ -40,6 +40,23 @@ public sealed class MobileIssueRegressionTests
     }
 
     [Fact]
+    public async Task DemoWorkspace_ClearBotChatAsync_EmptiesHomeConversation()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = MobileAwTestApp.Fresh(signedIn: true);
+
+        var bot = session.Workspace.Hosts[0].Bots[0];
+        Assert.NotEmpty(bot.Sessions);
+        var homeSession = bot.Sessions[0];
+        await session.Workspace.SendConversationMessageAsync(homeSession, "remember this", cancellationToken: ct);
+        Assert.NotEmpty(session.Workspace.GetConversationEntries(homeSession));
+
+        await session.Workspace.ClearBotChatAsync(bot, homeSession, ct);
+
+        Assert.Empty(session.Workspace.GetConversationEntries(homeSession));
+    }
+
+    [Fact]
     public async Task BotDetailPage_SettingsTab_AllowsSelectingProviderAndShowsProviderInModelList()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -60,6 +77,7 @@ public sealed class MobileIssueRegressionTests
         session.PumpFrames(4);
         mounted.Host.RunFrame();
 
+        Assert.NotNull(MobileAwTestSession.FindByTestId(mounted.Root.RootElement, "bot-agent-picker"));
         Assert.NotNull(MobileAwTestSession.FindByTestId(mounted.Root.RootElement, "bot-provider-picker"));
         Assert.NotNull(MobileAwTestSession.FindByTestId(mounted.Root.RootElement, "bot-model-config-card"));
         Assert.NotNull(MobileAwTestSession.FindByTestId(mounted.Root.RootElement, "bot-model-list"));
@@ -69,6 +87,68 @@ public sealed class MobileIssueRegressionTests
 
         Assert.Equal("provider:openrouter", bot.BackendRef);
         Assert.Equal("gpt-5.4", bot.Model);
+    }
+
+    [Fact]
+    public async Task BotDetailPage_SettingsTab_SwitchesAgentAndUpdatesCompatibleProvidersAndModelsAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = MobileAwTestApp.Fresh(signedIn: true);
+        MobileLangResources.SetLanguage("zh-CN");
+
+        var host = session.Workspace.Hosts[0];
+        var bot = host.Bots[0];
+        Assert.Equal("claude", bot.AgentId);
+
+        var page = new BotDetailPage
+        {
+            Bot = bot,
+            InitialTab = BotDetailTab.Settings,
+            Workspace = session.Workspace,
+            SafeArea = session.Bridge.SafeArea,
+        };
+        using var mounted = session.MountNode(page, size: new Size(390, 844));
+        await page.LoadBotConfigOptionsAsync(ct);
+        session.PumpFrames(4);
+        mounted.Host.RunFrame();
+
+        // Both installed host agents are selectable.
+        Assert.NotNull(MobileAwTestSession.FindByTestId(mounted.Root.RootElement, "bot-agent-option-claude"));
+        Assert.NotNull(MobileAwTestSession.FindByTestId(mounted.Root.RootElement, "bot-agent-option-codex"));
+
+        // Under claude, only Anthropic-compatible providers are listed; OpenAI Responses providers are hidden.
+        Assert.NotNull(MobileAwTestSession.FindByTestId(mounted.Root.RootElement, "bot-provider-option-cowork"));
+        Assert.Null(MobileAwTestSession.FindByTestId(mounted.Root.RootElement, "bot-provider-option-openai-gateway"));
+
+        await page.SelectProviderAsync(AgentBackendRefs.Provider("cowork"), ct);
+        await page.SelectModelAsync("claude-opus-4-6", ct);
+        Assert.Equal("provider:cowork", bot.BackendRef);
+        Assert.Equal("claude-opus-4-6", bot.Model);
+
+        // Switch the bot's agent from claude to codex: stale provider & model clear, and compatible providers follow codex.
+        await page.SelectAgentAsync("codex", ct);
+        session.PumpFrames(4);
+        mounted.Host.RunFrame();
+
+        Assert.Equal("codex", bot.AgentId);
+        Assert.Null(bot.BackendRef);
+        Assert.Null(bot.Model);
+
+        Assert.Null(MobileAwTestSession.FindByTestId(mounted.Root.RootElement, "bot-provider-option-cowork"));
+        Assert.NotNull(MobileAwTestSession.FindByTestId(mounted.Root.RootElement, "bot-provider-option-openai-gateway"));
+
+        var modelList = MobileAwTestSession.FindByTestId(mounted.Root.RootElement, "bot-model-list");
+        Assert.NotNull(modelList);
+        var modelTexts = string.Join(
+            " ",
+            MobileAwTestSession.EnumerateElements(modelList)
+                .OfType<AwAUI.UI.TextElement>()
+                .Select(static t => t.Content ?? string.Empty));
+        Assert.Contains("gpt-5.4", modelTexts, StringComparison.OrdinalIgnoreCase);
+        Assert.DoesNotContain("claude-opus-4-6", modelTexts, StringComparison.OrdinalIgnoreCase);
+
+        await page.SelectProviderAsync(AgentBackendRefs.Provider("openai-gateway"), ct);
+        Assert.Equal("provider:openai-gateway", bot.BackendRef);
     }
 
     [Fact]
@@ -320,6 +400,178 @@ public sealed class MobileIssueRegressionTests
         Assert.True(
             header.BoundingRect.Top >= 48f,
             $"Expected .mob-header below 48.8px SafeAreaTop, got Top={header.BoundingRect.Top:F1} (pageRect={pageEl?.BoundingRect}, pageHeaderRect={pageHeader?.BoundingRect}, bodyRect={bodyEl?.BoundingRect}, pageHeaderStyle='{pageHeader?.InlineStyle}')");
+    }
+
+    [Fact]
+    public void BotDetailPage_SoulEditor_ScrollsOnTouchDragAndWheelForLongMultilineAndWrappedContent()
+    {
+        using var session = MobileAwTestApp.Fresh(signedIn: true);
+        MobileLangResources.SetLanguage("zh-CN");
+
+        var host = session.Workspace.Hosts[0];
+        var bot = host.Bots[0];
+        var longSoul = string.Join(
+            '\n',
+            Enumerable.Range(1, 30).Select(i => $"## Section {i}\n这是一个很长的 SOUL.md 段落，用来验证移动端在窄屏自动换行与多行场景下都可以在输入框内顺畅滚动，不会被裁剪或锁死。"));
+        bot.SoulMarkdown = longSoul;
+
+        var page = new BotDetailPage
+        {
+            Bot = bot,
+            InitialTab = BotDetailTab.Home,
+            Workspace = session.Workspace,
+            SafeArea = session.Bridge.SafeArea,
+        };
+        using var mounted = session.MountNode(page, size: new Size(390, 844));
+        session.PumpFrames(4);
+        mounted.Host.RunFrame();
+
+        var scrollBox = MobileAwTestSession.EnumerateElements(mounted.Root.RootElement)
+            .FirstOrDefault(static e => string.Equals(e.GetAttribute("data-slot"), "mob-textarea-scroll", StringComparison.Ordinal));
+        var inputEl = MobileAwTestSession.EnumerateElements(mounted.Root.RootElement)
+            .FirstOrDefault(static e => string.Equals(e.GetAttribute("data-slot"), "mob-textarea-input", StringComparison.Ordinal));
+        Assert.NotNull(scrollBox);
+        Assert.NotNull(inputEl);
+        Assert.True(
+            inputEl.BoundingRect.Height > scrollBox.BoundingRect.Height + 100f,
+            $"Expected inner textarea to grow to full wrapped content height ({inputEl.BoundingRect.Height:F1}px > {scrollBox.BoundingRect.Height:F1}px).");
+        Assert.True(
+            scrollBox.ScrollController.MaxOffset.Y > 100,
+            $"Expected SOUL.md editor scroll container to have vertical overflow, got MaxOffsetY={scrollBox.ScrollController.MaxOffset.Y:F1}");
+
+        // Touch-drag upward starting directly inside the SOUL.md textarea.
+        var centerX = scrollBox.BoundingRect.Left + (scrollBox.BoundingRect.Width * 0.5f);
+        var startY = scrollBox.BoundingRect.Top + (scrollBox.BoundingRect.Height * 0.7f);
+        var hit = mounted.Host.Pipeline.HitTest(new Point(centerX, startY));
+        Assert.Same(inputEl, hit);
+
+        mounted.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Down, PointerType.Touch, 51, new Point(centerX, startY),
+            PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(10)));
+        mounted.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Move, PointerType.Touch, 51, new Point(centerX, startY - 40),
+            PointerButtons.None, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(26)));
+        mounted.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Move, PointerType.Touch, 51, new Point(centerX, startY - 140),
+            PointerButtons.None, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(42)));
+        mounted.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Up, PointerType.Touch, 51, new Point(centerX, startY - 140),
+            PointerButtons.Left, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(58)));
+        session.PumpFrames(4);
+        mounted.Host.RunFrame();
+
+        var offsetAfterTouch = scrollBox.ScrollController.OffsetY;
+        Assert.True(
+            offsetAfterTouch > 50,
+            $"Expected SOUL.md editor to scroll on touch drag, got OffsetY={offsetAfterTouch:F1} (MaxOffsetY={scrollBox.ScrollController.MaxOffset.Y:F1})");
+
+        // Editing the draft while scrolled must preserve the scroll container's offset.
+        page.DocumentDraft = longSoul + "\n## Appended Line";
+        session.PumpFrames(3);
+        mounted.Host.RunFrame();
+
+        Assert.True(
+            scrollBox.ScrollController.OffsetY >= offsetAfterTouch - 1,
+            $"Expected scroll offset to stay preserved after edit, before={offsetAfterTouch:F1}, after={scrollBox.ScrollController.OffsetY:F1}");
+
+        // Mouse wheel over the textarea also scrolls smoothly.
+        var offsetBeforeWheel = scrollBox.ScrollController.OffsetY;
+        mounted.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Wheel, PointerType.Mouse, 0, new Point(centerX, startY),
+            PointerButtons.None, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(120),
+            wheelDeltaY: -3f));
+        session.PumpFrames(10);
+        mounted.Host.RunFrame();
+
+        Assert.True(
+            scrollBox.ScrollController.OffsetY > offsetBeforeWheel,
+            $"Expected wheel scroll to advance SOUL.md editor, before={offsetBeforeWheel:F1}, after={scrollBox.ScrollController.OffsetY:F1}");
+
+        // Once scrolled to the bottom of SOUL.md, dragging upward chains cleanly to the outer Page body.
+        var bodyEl = MobileAwTestSession.EnumerateElements(mounted.Root.RootElement)
+            .FirstOrDefault(static e => string.Equals(e.GetAttribute("data-slot"), "arc-mobile-page-body", StringComparison.Ordinal));
+        Assert.NotNull(bodyEl);
+        scrollBox.ScrollController.JumpTo(0, scrollBox.ScrollController.MaxOffset.Y);
+        session.PumpFrames(2);
+        mounted.Host.RunFrame();
+
+        var pageOffsetBefore = bodyEl.ScrollController.OffsetY;
+        mounted.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Down, PointerType.Touch, 52, new Point(centerX, startY),
+            PointerButtons.Left, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(200)));
+        mounted.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Move, PointerType.Touch, 52, new Point(centerX, startY - 40),
+            PointerButtons.None, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(216)));
+        mounted.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Move, PointerType.Touch, 52, new Point(centerX, startY - 120),
+            PointerButtons.None, PointerButtons.Left, KeyModifiers.None, TimeSpan.FromMilliseconds(232)));
+        mounted.Root.Input.DispatchPointer(new RawPointerEvent(
+            RawPointerEventType.Up, PointerType.Touch, 52, new Point(centerX, startY - 120),
+            PointerButtons.Left, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(248)));
+        session.PumpFrames(3);
+        mounted.Host.RunFrame();
+
+        if (bodyEl.ScrollController.MaxOffset.Y > 0)
+        {
+            Assert.True(
+                bodyEl.ScrollController.OffsetY > pageOffsetBefore,
+                $"Expected touch drag at textarea bottom to chain to outer page scroll, before={pageOffsetBefore:F1}, after={bodyEl.ScrollController.OffsetY:F1}");
+        }
+    }
+
+    [Fact]
+    public void BotDetailPage_SoulEditor_LongSingleParagraphWithoutNewlinesWrapsAndScrolls()
+    {
+        using var session = MobileAwTestApp.Fresh(signedIn: true);
+
+        var host = session.Workspace.Hosts[0];
+        var bot = host.Bots[0];
+        // A single paragraph with zero '\n' characters: under default field-sizing: fixed this measured as 1 line tall
+        // and clipped everything beyond the box height with no way to scroll.
+        bot.SoulMarkdown = string.Concat(Enumerable.Repeat("负责巡检构建日志、分析测试失败并输出中文修复建议，确保移动端长段落无换行符时也能完整排版并滚动。", 20));
+
+        var page = new BotDetailPage
+        {
+            Bot = bot,
+            InitialTab = BotDetailTab.Home,
+            Workspace = session.Workspace,
+            SafeArea = session.Bridge.SafeArea,
+        };
+        using var mounted = session.MountNode(page, size: new Size(390, 844));
+        session.PumpFrames(4);
+        mounted.Host.RunFrame();
+
+        var scrollBox = MobileAwTestSession.EnumerateElements(mounted.Root.RootElement)
+            .FirstOrDefault(static e => string.Equals(e.GetAttribute("data-slot"), "mob-textarea-scroll", StringComparison.Ordinal));
+        var inputEl = MobileAwTestSession.EnumerateElements(mounted.Root.RootElement)
+            .FirstOrDefault(static e => string.Equals(e.GetAttribute("data-slot"), "mob-textarea-input", StringComparison.Ordinal));
+        Assert.NotNull(scrollBox);
+        Assert.NotNull(inputEl);
+        Assert.True(
+            scrollBox.ScrollController.MaxOffset.Y > 100,
+            $"Expected soft-wrapped single-paragraph SOUL.md to overflow scroll box, got MaxOffsetY={scrollBox.ScrollController.MaxOffset.Y:F1}, inputH={inputEl.BoundingRect.Height:F1}, boxH={scrollBox.BoundingRect.Height:F1}");
+
+        // Also verify short/empty content keeps full box width and no spurious scrollbar.
+        page.DocumentDraft = "Hi";
+        session.PumpFrames(3);
+        mounted.Host.RunFrame();
+
+        Assert.True(
+            inputEl.BoundingRect.Width >= scrollBox.BoundingRect.Width - 4f,
+            $"Expected short SOUL.md textarea to span full scroll box width ({inputEl.BoundingRect.Width:F1} vs {scrollBox.BoundingRect.Width:F1}).");
+        Assert.True(
+            scrollBox.ScrollController.MaxOffset.Y <= 1,
+            $"Expected short SOUL.md not to overflow scroll box, got MaxOffsetY={scrollBox.ScrollController.MaxOffset.Y:F1}");
+
+        // Also verify soft-keyboard inset propagation on BotDetailPage.
+        session.Bridge.SafeArea.UpdateKeyboardInset(300);
+        session.PumpFrames(3);
+        mounted.Host.RunFrame();
+
+        var pageEl = MobileAwTestSession.EnumerateElements(mounted.Root.RootElement)
+            .FirstOrDefault(static e => string.Equals(e.GetAttribute("data-slot"), "arc-mobile-page", StringComparison.Ordinal));
+        Assert.NotNull(pageEl);
+        Assert.Equal("300", pageEl.GetAttribute("data-keyboard-inset"));
     }
 
     private static void TapElement(MobileSingleViewHandle phone, AwAUI.UI.Element element, long pointerId)

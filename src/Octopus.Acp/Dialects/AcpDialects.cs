@@ -20,6 +20,17 @@ public sealed class DoubaoAcpDialect : IAcpDialect
     public bool DropFailedMcpServersOnStartup => true;
 }
 
+/// <summary>
+/// DeepSeek Harness (<c>dsh --profile acp</c>) rejects non-empty <c>mcpServers</c> in <c>session/new</c> and reads
+/// provider/model selection from its profile config at startup.
+/// </summary>
+public sealed class DeepSeekHarnessAcpDialect : IAcpDialect
+{
+    public string Id => "deepseek-harness";
+    public bool SuppressSessionMcpServers => true;
+    public bool ReconnectOnCustomModelSwitch => true;
+}
+
 /// <summary>Registry mapping <c>AgentAcpDefinition.Dialect</c> names to their Orca-referenced compatibility adapters.</summary>
 public sealed class AcpDialectRegistry
 {
@@ -50,6 +61,7 @@ public sealed class AcpDialectRegistry
             new HermesAcpDialect(),
             new MiniMaxAcpDialect(),
             new DoubaoAcpDialect(),
+            new DeepSeekHarnessAcpDialect(),
             new ClaudeAdapterDialect(),
             new CodexAdapterDialect(),
         ];

@@ -191,4 +191,12 @@ public interface IBotGroupService
 
     /// <summary>Resolves the requester bot's reply content for a mention handoff (including legacy messages persisted without <see cref="BotGroupMessage.HandoffContent"/>).</summary>
     string? ResolveHandoffContent(string groupId, BotGroupMessage message);
+
+    /// <summary>
+    /// Reconciles turns stuck in <see cref="BotGroupTurnStatus.Queued"/> or <see cref="BotGroupTurnStatus.Running"/>
+    /// against live active operations, pending deliveries, and member session state (#426).
+    /// Returns the number of stale turns settled.
+    /// </summary>
+    Task<int> ReconcileRoomTurnsAsync(string groupId, string? threadId = null, CancellationToken cancellationToken = default) =>
+        Task.FromResult(0);
 }

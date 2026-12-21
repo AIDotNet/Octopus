@@ -8,7 +8,6 @@ using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
 using MobileButton = AwA.Arc.Mobile.Button;
 using MobileButtonVariant = AwA.Arc.Mobile.ButtonVariant;
-using MobileTextArea = AwA.Arc.Mobile.TextArea;
 
 namespace Octopus.Mobile.Hosts;
 
@@ -313,7 +312,7 @@ public sealed class HostPage : Component
             sheetChildren.Add(new Div { Class = "mob-chip-wrap", Children = [.. agentChips] });
         }
 
-        sheetChildren.Add(new MobileTextArea
+        sheetChildren.Add(new MobileScrollableTextArea
         {
             Label = MobileLangResources.Get(MobileLangResourceKind.NewSessionPrompt),
             Placeholder = MobileLangResources.Get(MobileLangResourceKind.NewSessionPromptPlaceholder),
@@ -325,6 +324,7 @@ public sealed class HostPage : Component
                 if (IsMounted) Invalidate();
             },
             Rows = 3,
+            MaxRows = 8,
         });
 
         if (!string.IsNullOrWhiteSpace(_createError))

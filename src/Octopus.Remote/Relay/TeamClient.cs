@@ -90,7 +90,7 @@ public static partial class RelayTeamClient
 {
     private const int MaxResponseBytes = 2 * 1024 * 1024;
 
-    private static readonly Lazy<HttpClient> HttpClientLazy = new(static () => new HttpClient(RelayHttp.CreateHandler())
+    private static readonly Lazy<HttpClient> HttpClientLazy = new(static () => new HttpClient(RelayHttp.SharedRelayHandler, disposeHandler: false)
     {
         Timeout = TimeSpan.FromSeconds(30),
     });

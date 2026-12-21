@@ -55,6 +55,22 @@
     }
     else
     {
+        @if (_updates is { } updates)
+        {
+            <div class="octo-row-inline" style="gap: 8px; flex-wrap: wrap;" data-slot="agent-cli-updates">
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small"
+                                Disabled="@(IsScanning || updates.IsBusy)" IsLoading="@updates.IsChecking"
+                                OnClick="@(_ => CheckUpdates())">
+                    <span data-slot="agent-cli-check">@AppLangResources.Get(AppLangResourceKind.AgentCliUpdateCheck)</span>
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small"
+                                Disabled="@(IsScanning || !updates.CanUpdateAll)" OnClick="@(_ => UpdateAll())">
+                    <span data-slot="agent-cli-update-all">@AppLangResources.Get(AppLangResourceKind.AgentCliUpdateAll)</span>
+                </AwA.Arc.Button>
+                <text class="octo-settings-row-desc" data-slot="agent-cli-summary">@updates.StatusText</text>
+            </div>
+        }
+
         <!-- Default Open Mode: GUI (ACP) vs Terminal (CLI) visual preview cards -->
         <div class="octo-col" style="gap: 6px;">
             <div class="octo-row-inline" style="gap: 5px;">
@@ -145,6 +161,7 @@
                     <AwA.Arc.Button Variant="ButtonVariant.Secondary"
                                     Size="ControlSize.Small"
                                     IsLoading="@IsScanning"
+                                    Disabled="@(_updates?.IsBusy == true)"
                                     OnClick="OnRescanClicked">
                         @AppLangResources.Get(AppLangResourceKind.SettingsRescan)
                     </AwA.Arc.Button>
@@ -277,6 +294,8 @@
                                         CommandSummary="@captured.Command"
                                         DefaultCommand="@captured.DefaultCommand"
                                         Version="@captured.Version"
+                                        Update="@_updates?.Row(captured.Id)"
+                                        OnUpdate="@(() => UpdateCli(captured.Id))"
                                         IsInstalled="true"
                                         SupportsAcp="@captured.SupportsAcp"
                                         AcpBadgeText="@captured.AcpBadgeText"
@@ -505,6 +524,8 @@
 
     public IProviderStore? ProviderStore { get; set; }
 
+    private AgentCliUpdates? _updates;
+    public AgentCliUpdates? Updates { get; set; }
     public IAgentScanner? Scanner { get; set; }
 
     public IAgentDefinitionStore? DefinitionStore { get; set; }
@@ -721,6 +742,8 @@
     protected override void OnMount()
     {
         _mounted = true;
+        _updates = AwSettingsServices.Resolve(Updates);
+        if (_updates is not null) _updates.Changed += OnUpdatesChanged;
         AwSettingsStyles.EnsureRegistered();
         SyncGlobalsFromSettings();
         LoadAgents();
@@ -730,7 +753,30 @@
     protected override void OnUnmount()
     {
         _mounted = false;
+        if (_updates is not null) _updates.Changed -= OnUpdatesChanged;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
+    }
+
+    private void OnUpdatesChanged(object? sender, EventArgs e)
+    {
+        if (!_mounted) return;
+        UpdateLastScanText();
+        LoadAgents();
+    }
+
+    private void CheckUpdates()
+    {
+        if (_updates is not null) _ = _updates.CheckAsync();
+    }
+
+    private void UpdateAll()
+    {
+        if (_updates is not null) _ = _updates.UpdateAllAsync();
+    }
+
+    private void UpdateCli(string id)
+    {
+        if (_updates is not null && !IsScanning) _ = _updates.UpdateOneAsync(id);
     }
 
     private void OnLanguageChanged(object? sender, string _)
@@ -995,9 +1041,13 @@
         }
         finally
         {
-            IsScanning = false;
-            UpdateLastScanText();
-            LoadAgents();
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                IsScanning = false;
+                UpdateLastScanText();
+                LoadAgents();
+            });
         }
     }
 

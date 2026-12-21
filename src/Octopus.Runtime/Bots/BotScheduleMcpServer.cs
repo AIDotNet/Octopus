@@ -18,6 +18,8 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
 {
     public const string ServerName = "octopus-bot";
 
+    private const int MaxDynamicBotsCap = 50;
+
     private const string Instructions =
         "Octopus bot tools. " +
         "Scheduling & Calendar: use schedule_create / schedule_update to run a prompt in this bot later or on a recurring cron schedule " +
@@ -25,7 +27,9 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
         "Octopus saves schedules with the bot and delivers each run into this chat, so they survive closing the chat and restarting. Prefer these over any built-in, session-only cron tool. " +
         "Use schedule_list to see schedules, schedule_delete to cancel one, and calendar_list to inspect scheduled tasks and upcoming/past checkpoints. " +
         "Work items: use work_item_create (supports `start_at`, `due_at`, `all_day`, `priority`, `progress`, and inline `follow_up` to create a task + linked schedule atomically), " +
-        "work_item_list, work_item_update, work_item_set_status, and work_item_delete to track tasks, progress, schedules, and decisions needing the owner on this bot's Home panel and Calendar. All tools are strictly scoped to this bot.";
+        "work_item_list, work_item_update, work_item_set_status, and work_item_delete to track tasks, progress, schedules, and decisions needing the owner on this bot's Home panel and Calendar. " +
+        "Bot management & cross-bot delegation: use bot_list to inspect existing bots, bot_create to create and hot-load a new bot immediately without restarting Octopus, " +
+        "and bot_send_message to hand off work to another bot so the working session stays inside the target bot's own workspace.";
 
     private readonly object _gate = new();
     private Dictionary<string, string> _openChatOwners = new(StringComparer.Ordinal);
@@ -34,18 +38,24 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
     private readonly IBotService _bots;
     private readonly BotScheduler _scheduler;
     private readonly Func<Channels.BotChannelRuntime?>? _channelRuntime;
+    private readonly Func<IRuntimeSessionHost?>? _sessionHost;
     private readonly TimeProvider _time;
     private bool _disposed;
+
+    /// <summary>Optional test hook overriding live prompt delivery for <c>bot_send_message</c>.</summary>
+    internal Func<BotDefinition, BotChat, string, Task<bool>>? DeliverCrossBotOverride { get; set; }
 
     public BotScheduleMcpServer(
         IBotService bots,
         BotScheduler scheduler,
         TimeProvider? time = null,
-        Func<Channels.BotChannelRuntime?>? channelRuntime = null)
+        Func<Channels.BotChannelRuntime?>? channelRuntime = null,
+        Func<IRuntimeSessionHost?>? sessionHost = null)
     {
         _bots = bots;
         _scheduler = scheduler;
         _channelRuntime = channelRuntime;
+        _sessionHost = sessionHost;
         _time = time ?? TimeProvider.System;
         _server = new CollabMcpServer(ServerName, Instructions, BuildToolSchemas);
         _server.AttachHandler(this);
@@ -368,6 +378,9 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
                 "channel_send_file" => ChannelSendFileAsync(callerItemId, args),
                 "channel_send_message" => ChannelSendMessageAsync(bot.Id, callerItemId, args),
                 "channel_list_conversations" => Task.FromResult(ChannelListConversations(bot.Id)),
+                "bot_list" => Task.FromResult(ListBots(bot)),
+                "bot_create" => Task.FromResult(CreateBotTool(bot, args)),
+                "bot_send_message" => SendMessageToBotAsync(bot, args),
                 _ => Task.FromResult(Error($"Unknown tool: {toolName}")),
             };
         }
@@ -412,6 +425,179 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
                 .Append(" last inbound: ").AppendLine(conv.LastInboundAt.ToString("O"));
         }
         return Text(sb.ToString().TrimEnd());
+    }
+
+    private JsonObject ListBots(BotDefinition callerBot)
+    {
+        var bots = _bots.Bots;
+        if (bots.Count == 0)
+        {
+            return Text("No bots configured.");
+        }
+
+        var sb = new StringBuilder();
+        foreach (var b in bots)
+        {
+            sb.Append("- ").Append(b.Name)
+                .Append(" (id=").Append(b.Id)
+                .Append(", agent=").Append(b.AgentId)
+                .Append(b.IsPaused ? ", paused" : ", active")
+                .Append(string.Equals(b.Id, callerBot.Id, StringComparison.Ordinal) ? ", self" : string.Empty)
+                .Append(')');
+            var dir = !string.IsNullOrWhiteSpace(b.WorkingDirectory) ? b.WorkingDirectory : _bots.GetHomePath(b);
+            if (!string.IsNullOrWhiteSpace(dir))
+            {
+                sb.Append(" workspace=").Append(dir);
+            }
+            sb.AppendLine();
+        }
+        return Text(sb.ToString().TrimEnd());
+    }
+
+    private JsonObject CreateBotTool(BotDefinition callerBot, JsonObject? args)
+    {
+        var name = Str(args, "name")?.Trim();
+        if (string.IsNullOrWhiteSpace(name))
+        {
+            return Error("name is required.");
+        }
+
+        if (_bots.Bots.Count >= MaxDynamicBotsCap)
+        {
+            return Error($"Cannot create more than {MaxDynamicBotsCap} bots.");
+        }
+
+        if (_bots.Bots.Any(b => string.Equals(b.Name.Trim(), name, StringComparison.OrdinalIgnoreCase)))
+        {
+            return Error($"A bot named '{name}' already exists.");
+        }
+
+        var agentId = Str(args, "agent_id")?.Trim();
+        if (string.IsNullOrWhiteSpace(agentId))
+        {
+            agentId = string.IsNullOrWhiteSpace(callerBot.AgentId) ? "claude" : callerBot.AgentId;
+        }
+
+        var color = Str(args, "color")?.Trim();
+        if (string.IsNullOrWhiteSpace(color))
+        {
+            color = "#4F46E5";
+        }
+
+        var templateId = Str(args, "template_id")?.Trim();
+        if (string.IsNullOrWhiteSpace(templateId))
+        {
+            templateId = "blank";
+        }
+
+        var soul = Str(args, "soul") ?? string.Empty;
+        var workingDir = Str(args, "working_directory")?.Trim();
+        var group = Str(args, "group")?.Trim();
+        var model = Str(args, "model")?.Trim();
+
+        var created = _bots.CreateBot(new NewBotRequest(
+            Name: name,
+            AgentId: agentId,
+            Color: color,
+            TemplateId: templateId,
+            Soul: soul,
+            Model: string.IsNullOrWhiteSpace(model) ? null : model,
+            WorkingDirectory: string.IsNullOrWhiteSpace(workingDir) ? null : workingDir,
+            Group: string.IsNullOrWhiteSpace(group) ? null : group));
+
+        var homePath = _bots.GetHomePath(created);
+        return Text($"Created and loaded bot '{created.Name}' (id={created.Id}, agent={created.AgentId}, workspace={created.WorkingDirectory ?? homePath}). No restart required.");
+    }
+
+    private async Task<JsonObject> SendMessageToBotAsync(BotDefinition callerBot, JsonObject? args)
+    {
+        var targetRef = Str(args, "target_bot")?.Trim();
+        var message = Str(args, "message")?.Trim();
+        if (string.IsNullOrWhiteSpace(targetRef))
+        {
+            return Error("target_bot (id or name) is required.");
+        }
+        if (string.IsNullOrWhiteSpace(message))
+        {
+            return Error("message is required.");
+        }
+
+        var targetBot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, targetRef, StringComparison.Ordinal))
+            ?? _bots.Bots.FirstOrDefault(b => string.Equals(b.Name.Trim(), targetRef, StringComparison.OrdinalIgnoreCase));
+        if (targetBot is null)
+        {
+            return Error($"Target bot '{targetRef}' not found. Call bot_list to inspect available bots.");
+        }
+        if (string.Equals(targetBot.Id, callerBot.Id, StringComparison.Ordinal))
+        {
+            return Error("target_bot must refer to another bot.");
+        }
+        if (targetBot.IsPaused)
+        {
+            return Error($"Target bot '{targetBot.Name}' is currently paused.");
+        }
+
+        var createNew = Bool(args, "new_chat", defaultValue: false);
+        var requestedTitle = Str(args, "chat_title")?.Trim();
+        var chatTitle = !string.IsNullOrWhiteSpace(requestedTitle)
+            ? requestedTitle
+            : $"From {callerBot.Name}";
+
+        // Place the delegated/cross-bot session inside the TARGET bot's own workspace (not the caller's),
+        // keeping each bot's workspace clean and scoped to the bot actually performing the work (#409).
+        BotChat targetChat;
+        if (!createNew
+            && targetBot.Chats.FirstOrDefault(c =>
+                c.Kind == BotChatKind.Chat
+                && string.Equals(c.Title, chatTitle, StringComparison.OrdinalIgnoreCase)) is { } existingChat)
+        {
+            targetChat = existingChat;
+        }
+        else
+        {
+            targetChat = _bots.CreateChat(targetBot.Id, title: chatTitle, activate: false)
+                ?? throw new InvalidOperationException($"Failed to create session in target bot '{targetBot.Name}'.");
+        }
+
+        var envelope = $"[Cross-Bot Message from \"{callerBot.Name}\" (id={callerBot.Id})]\n{message}";
+        bool delivered;
+        if (DeliverCrossBotOverride is { } customDeliver)
+        {
+            delivered = await customDeliver(targetBot, targetChat, envelope).ConfigureAwait(false);
+        }
+        else
+        {
+            var host = _sessionHost?.Invoke();
+            if (host is null)
+            {
+                return Error("Session host is unavailable for cross-bot delivery.");
+            }
+
+            var targetBacking = _bots.GetBackingProject(targetBot);
+            var targetItem = targetBacking.Items.FirstOrDefault(i => string.Equals(i.Id, targetChat.Id, StringComparison.Ordinal));
+            if (targetItem is null)
+            {
+                return Error($"Could not resolve chat item '{targetChat.Id}' in target bot '{targetBot.Name}'.");
+            }
+
+            var bridge = host.GetOrCreateCollabBridge(targetBacking, targetItem);
+            if (bridge is null)
+            {
+                return Error($"Target bot '{targetBot.Name}' does not have an active conversation bridge.");
+            }
+
+            delivered = await bridge.DeliverCollabPromptAsync(envelope, threadId: $"bot-handoff:{callerBot.Id}:{targetBot.Id}").ConfigureAwait(false);
+        }
+
+        if (!delivered)
+        {
+            return Error($"Target bot '{targetBot.Name}' did not accept the message.");
+        }
+
+        var targetWorkspace = !string.IsNullOrWhiteSpace(targetBot.WorkingDirectory)
+            ? targetBot.WorkingDirectory
+            : _bots.GetHomePath(targetBot);
+        return Text($"Delivered message to bot '{targetBot.Name}' (id={targetBot.Id}). Working session is hosted in '{targetBot.Name}' workspace ({targetWorkspace}, chat_id={targetChat.Id}, title=\"{targetChat.Title}\").");
     }
 
     private JsonObject Create(BotDefinition bot, string chatId, JsonObject? args)
@@ -1393,7 +1579,45 @@ public sealed class BotScheduleMcpServer : ICollabToolHandler, IDisposable
         Tool(
             "channel_list_conversations",
             "List known external IM conversations mapped to this bot's channels.",
-            new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() }));
+            new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() }),
+        Tool(
+            "bot_list",
+            "List all bots in Octopus (id, name, agent, status, and workspace path).",
+            new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() }),
+        Tool(
+            "bot_create",
+            "Dynamically create and immediately load a new Octopus bot without restarting.",
+            new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["name"] = new JsonObject { ["type"] = "string", ["description"] = "Unique display name for the new bot." },
+                    ["agent_id"] = new JsonObject { ["type"] = "string", ["description"] = "Optional agent id (defaults to caller bot's agent, e.g. claude, codex)." },
+                    ["soul"] = new JsonObject { ["type"] = "string", ["description"] = "Optional SOUL.md role/personality instructions." },
+                    ["color"] = new JsonObject { ["type"] = "string", ["description"] = "Optional hex avatar color (e.g. #4F46E5)." },
+                    ["template_id"] = new JsonObject { ["type"] = "string", ["description"] = "Optional template id (default: blank)." },
+                    ["working_directory"] = new JsonObject { ["type"] = "string", ["description"] = "Optional working directory for the new bot." },
+                    ["group"] = new JsonObject { ["type"] = "string", ["description"] = "Optional category/group label." },
+                    ["model"] = new JsonObject { ["type"] = "string", ["description"] = "Optional model override." },
+                },
+                ["required"] = new JsonArray("name"),
+            }),
+        Tool(
+            "bot_send_message",
+            "Send a message or task to another bot. The working session is created/reused inside the target bot's own workspace rather than the sender's workspace.",
+            new JsonObject
+            {
+                ["type"] = "object",
+                ["properties"] = new JsonObject
+                {
+                    ["target_bot"] = new JsonObject { ["type"] = "string", ["description"] = "Target bot id or name from bot_list." },
+                    ["message"] = new JsonObject { ["type"] = "string", ["description"] = "Message or task instructions for the target bot." },
+                    ["chat_title"] = new JsonObject { ["type"] = "string", ["description"] = "Optional chat title inside the target bot's workspace." },
+                    ["new_chat"] = new JsonObject { ["type"] = "boolean", ["description"] = "True to always create a fresh chat in the target bot's workspace (default: false, reuses matching chat)." },
+                },
+                ["required"] = new JsonArray("target_bot", "message"),
+            }));
 
     private static JsonObject Tool(string name, string description, JsonObject inputSchema) => new()
     {

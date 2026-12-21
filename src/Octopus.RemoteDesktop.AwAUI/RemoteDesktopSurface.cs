@@ -39,10 +39,10 @@ public sealed class RemoteDesktopSurface : Component
     private readonly Action<Rect, float> _contentBoxChanged;
     private readonly Action _invalidateSurfaceAction;
     private readonly Action<int, int> _ensureBitmapSizeAction;
-    private readonly Action<int, ReadOnlySpan<byte>> _copyBitmapRowAction;
+    private readonly Action<int, int, ReadOnlySpan<byte>> _copyBitmapRowSpanAction;
     private readonly HashSet<uint> _textHandledKeySyms = [];
 
-    private RfbClient? _subscribedRfb;
+    private IDesktopClient? _subscribedClient;
     private Bitmap? _bitmap;
     private long _bitmapVersion = -1;
     private long _bitmapSizeVersion = -1;
@@ -57,10 +57,14 @@ public sealed class RemoteDesktopSurface : Component
     private float _cursorY = 400f;
     private bool _cursorInitialized;
 
-    // Coalesced pointer-move throttling (avoids 500-1000Hz mouse floods over E2E encrypted tunnel)
+    // Coalesced leading+trailing pointer-move throttling (avoids 500-1000Hz mouse floods while keeping hover pixel-exact)
     private long _lastPointerMoveSentMs;
     private int _lastSentMoveX = -1;
     private int _lastSentMoveY = -1;
+    private int _pendingMoveX = -1;
+    private int _pendingMoveY = -1;
+    private int _pointerFlushArmed;
+    private Timer? _pointerFlushTimer;
 
     // Trackpad gesture state
     private bool _trackpadActive;
@@ -69,7 +73,7 @@ public sealed class RemoteDesktopSurface : Component
     private long _trackpadDownTicks;
     private bool _trackpadMoved;
 
-    // Debounced remote resize
+    // Debounced remote resize (reuses a single Timer to avoid per-pixel Timer allocations during drag)
     private Timer? _resizeTimer;
     private int _pendingResizeWidth;
     private int _pendingResizeHeight;
@@ -81,19 +85,23 @@ public sealed class RemoteDesktopSurface : Component
         _contentBoxChanged = OnContentBoxChanged;
         _invalidateSurfaceAction = ExecuteScheduledInvalidate;
         _ensureBitmapSizeAction = EnsureBitmapSize;
-        _copyBitmapRowAction = CopyBitmapRow;
+        _copyBitmapRowSpanAction = CopyBitmapRowSpan;
     }
 
-    public RfbClient? Client { get; set; }
+    public IDesktopClient? Client { get; set; }
 
     public RemoteDesktopInputMode InputMode { get; set; } = RemoteDesktopInputMode.Direct;
 
-    /// <summary>When true, resizing the surface dynamically sends RFB <c>SetDesktopSize</c> to the remote Xvnc server.</summary>
+    /// <summary>When true, resizing the surface dynamically sends remote resize requests to the host.</summary>
     public bool AutoResizeRemote { get; set; } = true;
 
     public float Zoom { get; set; } = 1f;
 
     public Action<string>? OnServerClipboard { get; set; }
+
+    public Action<byte[]>? OnServerClipboardImage { get; set; }
+
+    public Action<DesktopAudioPacket>? OnAudioPacket { get; set; }
 
     protected override void OnMount()
     {
@@ -103,6 +111,9 @@ public sealed class RemoteDesktopSurface : Component
     protected override void OnUnmount()
     {
         UnbindClient();
+        _pointerFlushTimer?.Dispose();
+        _pointerFlushTimer = null;
+        Volatile.Write(ref _pointerFlushArmed, 0);
         _resizeTimer?.Dispose();
         _resizeTimer = null;
         _bitmap?.Dispose();
@@ -121,6 +132,8 @@ public sealed class RemoteDesktopSurface : Component
         AutoResizeRemote = o.AutoResizeRemote;
         Zoom = o.Zoom;
         OnServerClipboard = o.OnServerClipboard;
+        OnServerClipboardImage = o.OnServerClipboardImage;
+        OnAudioPacket = o.OnAudioPacket;
         BindClient(Client);
         InvalidateSurface();
     }
@@ -180,30 +193,47 @@ public sealed class RemoteDesktopSurface : Component
     /// <summary>Syncs clipboard text to the remote desktop and optionally pastes with Ctrl+V.</summary>
     public void SendClipboard(string text, bool andPaste = false)
     {
-        if (Client is not { } rfb) return;
-        _ = SendClipboardAsync(rfb, text, andPaste);
+        if (Client is not { } client) return;
+        _ = SendClipboardAsync(client, text, andPaste);
     }
 
-    private static async Task SendClipboardAsync(RfbClient rfb, string text, bool andPaste)
+    /// <summary>Syncs a PNG image to the remote desktop clipboard (ODP v2 rich clipboard) and optionally pastes.</summary>
+    public void SendClipboardImage(byte[] pngBytes, bool andPaste = false)
     {
-        await rfb.SendClientCutTextAsync(text).ConfigureAwait(false);
+        if (Client is not { } client || pngBytes is not { Length: > 0 }) return;
+        _ = SendClipboardImageAsync(client, pngBytes, andPaste);
+    }
+
+    private static async Task SendClipboardAsync(IDesktopClient client, string text, bool andPaste)
+    {
+        await client.SendClientCutTextAsync(text).ConfigureAwait(false);
         if (andPaste)
         {
             await Task.Delay(30).ConfigureAwait(false);
-            await SendChordAsync(rfb, [RfbKeySyms.ControlL, 'v']).ConfigureAwait(false);
+            await SendChordAsync(client, [RfbKeySyms.ControlL, 'v']).ConfigureAwait(false);
         }
     }
 
-    private static async Task SendChordAsync(RfbClient rfb, uint[] keySyms)
+    private static async Task SendClipboardImageAsync(IDesktopClient client, byte[] pngBytes, bool andPaste)
+    {
+        await client.SendClientClipboardImageAsync(pngBytes).ConfigureAwait(false);
+        if (andPaste)
+        {
+            await Task.Delay(30).ConfigureAwait(false);
+            await SendChordAsync(client, [RfbKeySyms.ControlL, 'v']).ConfigureAwait(false);
+        }
+    }
+
+    private static async Task SendChordAsync(IDesktopClient client, uint[] keySyms)
     {
         for (var i = 0; i < keySyms.Length; i++)
         {
-            await rfb.SendKeyEventAsync(keySyms[i], down: true).ConfigureAwait(false);
+            await client.SendKeyEventAsync(keySyms[i], down: true).ConfigureAwait(false);
         }
 
         for (var i = keySyms.Length - 1; i >= 0; i--)
         {
-            await rfb.SendKeyEventAsync(keySyms[i], down: false).ConfigureAwait(false);
+            await client.SendKeyEventAsync(keySyms[i], down: false).ConfigureAwait(false);
         }
     }
 
@@ -216,11 +246,11 @@ public sealed class RemoteDesktopSurface : Component
         await rfb.SendPointerEventAsync(x, y, 0).ConfigureAwait(false);
     }
 
-    private void BindClient(RfbClient? next)
+    private void BindClient(IDesktopClient? next)
     {
-        if (ReferenceEquals(_subscribedRfb, next)) return;
+        if (ReferenceEquals(_subscribedClient, next)) return;
         UnbindClient();
-        _subscribedRfb = next;
+        _subscribedClient = next;
         _bitmapVersion = -1;
         _bitmapSizeVersion = -1;
         _textHandledKeySyms.Clear();
@@ -229,6 +259,8 @@ public sealed class RemoteDesktopSurface : Component
             next.FrameUpdated += OnRfbFrameUpdated;
             next.DesktopResized += OnRfbDesktopResized;
             next.ServerClipboardReceived += OnRfbClipboard;
+            next.ServerClipboardImageReceived += OnRfbClipboardImage;
+            next.AudioPacketReceived += OnRfbAudioPacket;
             if (next.Framebuffer.Width > 0 && next.Framebuffer.Height > 0 && !_cursorInitialized)
             {
                 _cursorX = next.Framebuffer.Width * 0.5f;
@@ -240,11 +272,13 @@ public sealed class RemoteDesktopSurface : Component
 
     private void UnbindClient()
     {
-        if (_subscribedRfb is null) return;
-        _subscribedRfb.FrameUpdated -= OnRfbFrameUpdated;
-        _subscribedRfb.DesktopResized -= OnRfbDesktopResized;
-        _subscribedRfb.ServerClipboardReceived -= OnRfbClipboard;
-        _subscribedRfb = null;
+        if (_subscribedClient is null) return;
+        _subscribedClient.FrameUpdated -= OnRfbFrameUpdated;
+        _subscribedClient.DesktopResized -= OnRfbDesktopResized;
+        _subscribedClient.ServerClipboardReceived -= OnRfbClipboard;
+        _subscribedClient.ServerClipboardImageReceived -= OnRfbClipboardImage;
+        _subscribedClient.AudioPacketReceived -= OnRfbAudioPacket;
+        _subscribedClient = null;
     }
 
     private void OnRfbFrameUpdated() => PostInvalidateSurface();
@@ -262,6 +296,18 @@ public sealed class RemoteDesktopSurface : Component
         var handler = OnServerClipboard;
         if (handler is null) return;
         PostToUi(() => handler(text));
+    }
+
+    private void OnRfbClipboardImage(byte[] pngBytes)
+    {
+        var handler = OnServerClipboardImage;
+        if (handler is null) return;
+        PostToUi(() => handler(pngBytes));
+    }
+
+    private void OnRfbAudioPacket(DesktopAudioPacket packet)
+    {
+        OnAudioPacket?.Invoke(packet);
     }
 
     private IDispatcher? GetDispatcher() =>
@@ -317,10 +363,10 @@ public sealed class RemoteDesktopSurface : Component
         _bitmapHeight = height;
     }
 
-    private void CopyBitmapRow(int y, ReadOnlySpan<byte> rowRgba)
+    private void CopyBitmapRowSpan(int y, int xByteOffset, ReadOnlySpan<byte> rowRgba)
     {
         if (_bitmap is null) return;
-        rowRgba.CopyTo(_bitmap.GetRow(y));
+        rowRgba.CopyTo(_bitmap.GetRow(y).Slice(xByteOffset, rowRgba.Length));
     }
 
     private void PaintSurface(DrawingSurfacePaintContext ctx)
@@ -329,15 +375,15 @@ public sealed class RemoteDesktopSurface : Component
         var box = ctx.ContentBox;
         dc.FillRect(box, Color.FromRgb(16, 18, 22));
 
-        var rfb = _subscribedRfb;
+        var rfb = _subscribedClient;
         if (rfb is null) return;
 
         var fb = rfb.Framebuffer;
-        if (fb.TryCopyDirtyRows(
+        if (fb.TryCopyDirtyRect(
                 ref _bitmapVersion,
                 ref _bitmapSizeVersion,
                 _ensureBitmapSizeAction,
-                _copyBitmapRowAction,
+                _copyBitmapRowSpanAction,
                 out var w,
                 out var h))
         {
@@ -410,15 +456,24 @@ public sealed class RemoteDesktopSurface : Component
         _pendingResizeWidth = targetW;
         _pendingResizeHeight = targetH;
 
-        _resizeTimer?.Dispose();
-        _resizeTimer = new Timer(_ =>
+        if (_resizeTimer is null)
         {
-            var rfb = _subscribedRfb;
-            if (rfb is not null)
+            _resizeTimer = new Timer(static state =>
             {
-                _ = rfb.RequestDesktopSizeAsync(_pendingResizeWidth, _pendingResizeHeight);
-            }
-        }, null, 350, Timeout.Infinite);
+                var self = (RemoteDesktopSurface)state!;
+                var rfb = self._subscribedClient;
+                if (rfb is not null)
+                {
+                    _ = rfb.RequestDesktopSizeAsync(
+                        Volatile.Read(ref self._pendingResizeWidth),
+                        Volatile.Read(ref self._pendingResizeHeight));
+                }
+            }, this, 350, Timeout.Infinite);
+        }
+        else
+        {
+            _resizeTimer.Change(350, Timeout.Infinite);
+        }
     }
 
     private (int X, int Y) MapToRemote(Point eventPos)
@@ -430,21 +485,58 @@ public sealed class RemoteDesktopSurface : Component
             ? _lastDestRect
             : new Rect(0f, 0f, MathF.Max(1f, bounds.Width), MathF.Max(1f, bounds.Height));
 
-        var fbW = Math.Max(1, _bitmapWidth > 0 ? _bitmapWidth : (_subscribedRfb?.Framebuffer.Width ?? 1280));
-        var fbH = Math.Max(1, _bitmapHeight > 0 ? _bitmapHeight : (_subscribedRfb?.Framebuffer.Height ?? 800));
+        var fbW = Math.Max(1, _bitmapWidth > 0 ? _bitmapWidth : (_subscribedClient?.Framebuffer.Width ?? 1280));
+        var fbH = Math.Max(1, _bitmapHeight > 0 ? _bitmapHeight : (_subscribedClient?.Framebuffer.Height ?? 800));
         var nx = Math.Clamp((localX - dest.X) / MathF.Max(1f, dest.Width), 0f, 1f);
         var ny = Math.Clamp((localY - dest.Y) / MathF.Max(1f, dest.Height), 0f, 1f);
         return ((int)MathF.Round(nx * (fbW - 1)), (int)MathF.Round(ny * (fbH - 1)));
     }
 
-    private void SendPointerMoveThrottled(RfbClient rfb, int rx, int ry)
+    private void SendPointerMoveThrottled(IDesktopClient rfb, int rx, int ry)
     {
         if (rx == _lastSentMoveX && ry == _lastSentMoveY) return;
         var now = Environment.TickCount64;
-        if (now - _lastPointerMoveSentMs < PointerMoveMinIntervalMs) return;
-        _lastPointerMoveSentMs = now;
+        var elapsed = now - _lastPointerMoveSentMs;
+        if (elapsed >= PointerMoveMinIntervalMs)
+        {
+            _lastPointerMoveSentMs = now;
+            _lastSentMoveX = rx;
+            _lastSentMoveY = ry;
+            Volatile.Write(ref _pendingMoveX, -1);
+            _ = rfb.SendPointerEventAsync(rx, ry, _buttonMask);
+            return;
+        }
+
+        // Trailing-edge coalesce: remember the latest coordinates and flush once the 16ms window expires.
+        Volatile.Write(ref _pendingMoveX, rx);
+        Volatile.Write(ref _pendingMoveY, ry);
+        if (Interlocked.Exchange(ref _pointerFlushArmed, 1) == 0)
+        {
+            var delay = (int)Math.Max(1, PointerMoveMinIntervalMs - elapsed);
+            if (_pointerFlushTimer is null)
+            {
+                _pointerFlushTimer = new Timer(static state => ((RemoteDesktopSurface)state!).FlushPendingPointerMove(), this, delay, Timeout.Infinite);
+            }
+            else
+            {
+                _pointerFlushTimer.Change(delay, Timeout.Infinite);
+            }
+        }
+    }
+
+    private void FlushPendingPointerMove()
+    {
+        Volatile.Write(ref _pointerFlushArmed, 0);
+        var rx = Volatile.Read(ref _pendingMoveX);
+        var ry = Volatile.Read(ref _pendingMoveY);
+        if (rx < 0 || ry < 0) return;
+        if (rx == _lastSentMoveX && ry == _lastSentMoveY) return;
+        if (_subscribedClient is not { } rfb) return;
+
+        _lastPointerMoveSentMs = Environment.TickCount64;
         _lastSentMoveX = rx;
         _lastSentMoveY = ry;
+        Volatile.Write(ref _pendingMoveX, -1);
         _ = rfb.SendPointerEventAsync(rx, ry, _buttonMask);
     }
 
@@ -643,7 +735,7 @@ public sealed class RemoteDesktopSurface : Component
         _ = ReleaseModifiersAsync(rfb);
     }
 
-    private static async Task ReleaseModifiersAsync(RfbClient rfb)
+    private static async Task ReleaseModifiersAsync(IDesktopClient rfb)
     {
         await rfb.SendKeyEventAsync(RfbKeySyms.ControlL, down: false).ConfigureAwait(false);
         await rfb.SendKeyEventAsync(RfbKeySyms.ShiftL, down: false).ConfigureAwait(false);

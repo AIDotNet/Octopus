@@ -53,7 +53,7 @@ public class AcpDialectsTests
         [
             "opencode", "antigravity", "cursor", "grok", "gemini", "copilot",
             "qwen-code", "codebuddy", "kimi", "kiro", "goose", "droid",
-            "cline", "auggie", "omp", "devin", "hermes", "doubao", "claude-acp", "codex-acp"
+            "cline", "auggie", "omp", "devin", "hermes", "doubao", "deepseek-harness", "claude-acp", "codex-acp"
         ];
         foreach (var id in expected)
         {
@@ -61,6 +61,10 @@ public class AcpDialectsTests
             Assert.Equal(id, dialect.Id);
         }
         Assert.Equal("generic", _registry.Resolve("unknown-agent").Id);
+
+        var dsh = _registry.Resolve("deepseek-harness");
+        Assert.True(dsh.SuppressSessionMcpServers);
+        Assert.True(dsh.ReconnectOnCustomModelSwitch);
     }
 
     [Fact]

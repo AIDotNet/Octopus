@@ -632,6 +632,40 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         }
     }
 
+    /// <summary>
+    /// Clears a bot chat's persisted session id and preview state (including Home Chat) and notifies the remote host
+    /// so the host resets its ACP conversation and never replays old messages on reconnect.
+    /// </summary>
+    public void ClearChat(string botId, string chatId)
+    {
+        ThrowIfDisposed();
+        var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+        _bots.ClearChat(botId, chatId);
+        _botStore.Flush();
+        SyncSnapshots();
+
+        if (bot is not null && AwBotUiHelpers.IsRemote(bot))
+        {
+            var client = ResolveRemoteClient(bot.HostDeviceKey);
+            if (client is not null)
+            {
+                _ = ClearRemoteBotChatBestEffortAsync(client, bot.Id, chatId);
+            }
+        }
+    }
+
+    private static async Task ClearRemoteBotChatBestEffortAsync(RemoteHostClient client, string botId, string chatId)
+    {
+        try
+        {
+            await client.ClearBotChatAsync(botId, chatId, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or OperationCanceledException or Octopus.Remote.Protocol.RemoteException)
+        {
+            // Best-effort remote notification: local cleared state is already persisted.
+        }
+    }
+
     /// <summary>Explicit user-initiated reopen of a previously closed bot chat (#391).</summary>
     public void OpenChatExplicitly(string botId, string chatId)
     {

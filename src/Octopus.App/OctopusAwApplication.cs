@@ -14,6 +14,7 @@ using Octopus.App.Localization;
 using Octopus.App.Platform;
 using Octopus.App.Runtime;
 using Octopus.App.Services;
+using Octopus.App.Settings.Agents;
 using Octopus.App.Shell;
 using Octopus.App.Windows;
 using Octopus.Core.Plugins;
@@ -56,6 +57,7 @@ public sealed class OctopusAwApplication : Application
     private string? _lastTrayLanguage;
     private bool _trayLanguageSubscribed;
     private Window? _trackedMainWindow;
+    private AgentCliUpdates? _agentUpdates;
     private Bitmap? _trayIconBitmap;
     private bool _explicitQuitRequested;
     private int _shutdownRequested;
@@ -168,6 +170,7 @@ public sealed class OctopusAwApplication : Application
             PlatformServices = AwAppHost.Get<AwPlatformServices>();
             ThemeService = AwAppHost.Get<AwThemeService>();
             Runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            _agentUpdates = AwAppHost.Get<AgentCliUpdates>();
             Runtime.InitializeAsync().GetAwaiter().GetResult();
         }
         else
@@ -511,6 +514,9 @@ public sealed class OctopusAwApplication : Application
 
         if (_trackedMainWindow is not null)
         {
+            _agentUpdates?.SetWindowVisible(false);
+            _trackedMainWindow.StateChanged -= OnMainWindowVisibilityChanged;
+            _trackedMainWindow.Closed -= OnMainWindowVisibilityChanged;
             _trackedMainWindow.Activated -= OnMainWindowActivated;
             _trackedMainWindow.Deactivated -= OnMainWindowDeactivated;
             _trackedMainWindow.ClosingRequested -= OnMainWindowClosingRequested;
@@ -653,6 +659,7 @@ public sealed class OctopusAwApplication : Application
             }
 
             awShell.DetachedWindows = detachedWindows;
+            awShell.AgentUpdates ??= _agentUpdates;
         }
 
         return shell;
@@ -690,6 +697,9 @@ public sealed class OctopusAwApplication : Application
         _trackedMainWindow = mainWindow;
         _isMainWindowActive = true;
         mainWindow.Activated += OnMainWindowActivated;
+        mainWindow.StateChanged += OnMainWindowVisibilityChanged;
+        mainWindow.Closed += OnMainWindowVisibilityChanged;
+        _agentUpdates?.SetWindowVisible(true);
         mainWindow.Deactivated += OnMainWindowDeactivated;
         mainWindow.ClosingRequested += OnMainWindowClosingRequested;
         MemoryTrimService?.AttachWindow(mainWindow);
@@ -990,8 +1000,12 @@ public sealed class OctopusAwApplication : Application
 
     private void OnThemeApplied(object? sender, ArcThemeState e) => ApplyWindowGlass();
 
+    private void OnMainWindowVisibilityChanged(Window window) =>
+        _agentUpdates?.SetWindowVisible(window.IsVisible && !window.IsClosed && window.WindowState != WindowState.Minimized);
+
     private void OnMainWindowActivated(Window window)
     {
+        OnMainWindowVisibilityChanged(window);
         _isMainWindowActive = true;
         if (window.WindowState == WindowState.Minimized)
         {
@@ -1029,6 +1043,7 @@ public sealed class OctopusAwApplication : Application
         if (_trackedMainWindow is { IsClosed: false } window)
         {
             window.Hide();
+            _agentUpdates?.SetWindowVisible(false);
             MemoryTrimService?.NotifyWindowHidden();
         }
     }
@@ -1051,6 +1066,7 @@ public sealed class OctopusAwApplication : Application
         if (_trackedMainWindow is { IsClosed: false } existing && !existing.IsVisible)
         {
             existing.Show();
+            OnMainWindowVisibilityChanged(existing);
         }
 
         ChromeController?.RestoreForeground();

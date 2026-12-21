@@ -1,5 +1,6 @@
 using System.Text;
 using Octopus.Acp.Process;
+using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
 using Octopus.App.Bots.Groups;
 using Octopus.App.Collab;
@@ -277,12 +278,15 @@ public sealed partial class HeadlessAcpConversation
     public async Task ReconnectAsync(bool clearResumeSession = false)
     {
         IAcpSession? oldSession;
+        Action<AcpRuntimeEvent>? oldHandler;
         lock (_gate)
         {
             if (_disposed) return;
             if (clearResumeSession)
             {
                 _resumeSessionId = null;
+                _item.AcpSessionId = null;
+                _item.Launch?.SessionId = null;
                 _contextUsed = 0;
                 _contextSize = 0;
             }
@@ -292,11 +296,13 @@ public sealed partial class HeadlessAcpConversation
             }
             oldSession = _session;
             _session = null;
+            oldHandler = _sessionEventHandler;
+            _sessionEventHandler = null;
         }
 
         if (oldSession is not null)
         {
-            oldSession.EventReceived -= OnRuntimeEvent;
+            if (oldHandler is not null) oldSession.EventReceived -= oldHandler;
             try { await oldSession.DisposeAsync().ConfigureAwait(false); } catch { }
         }
         DisposeSessionMcpLeases();

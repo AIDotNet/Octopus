@@ -437,12 +437,32 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
         ArgumentNullException.ThrowIfNull(session);
         return WithClientAsync(session.Project.Host, async client =>
         {
-            await client.RemoveItemAsync(session.Id, cancellationToken).ConfigureAwait(false);
-            await UiAsync(() =>
+            RemoteBot? ownerBot = null;
+            lock (_stateGate)
             {
-                session.Project.Sessions.Remove(session);
-                RemoveConversationStateLocked(session.Id);
-            }).ConfigureAwait(false);
+                ownerBot = session.Project.Host.Bots.FirstOrDefault(b =>
+                    b.Sessions.Any(s => string.Equals(s.Id, session.Id, StringComparison.Ordinal)));
+            }
+
+            if (ownerBot is not null)
+            {
+                await client.CloseBotChatAsync(ownerBot.Id, session.Id, cancellationToken).ConfigureAwait(false);
+                await UiAsync(() =>
+                {
+                    ownerBot.Sessions.Remove(session);
+                    RemoveConversationStateLocked(session.Id);
+                }).ConfigureAwait(false);
+            }
+            else
+            {
+                await client.RemoveItemAsync(session.Id, cancellationToken).ConfigureAwait(false);
+                await UiAsync(() =>
+                {
+                    session.Project.Sessions.Remove(session);
+                    RemoveConversationStateLocked(session.Id);
+                }).ConfigureAwait(false);
+            }
+
             RaiseChanged();
         }, cancellationToken);
     }
@@ -868,6 +888,24 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
         }
     }
 
+    public async Task RefreshHostAgentsAsync(RemoteHost host, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        if (_disposed) return;
+
+        var client = await EnsureClientAsync(host.Id, cancellationToken).ConfigureAwait(false);
+        var agents = await LoadAgentsSafeAsync(client, cancellationToken).ConfigureAwait(false);
+        if (agents.Count == 0) return;
+
+        await UiAsync(() =>
+        {
+            if (_disposed || !_states.TryGetValue(host.Id, out var state)) return;
+            state.Agents = agents.ToDictionary(static a => a.Id, StringComparer.Ordinal);
+            state.Host.Agents = [.. agents.Select(MapAgentOption)];
+        }).ConfigureAwait(false);
+        RaiseChanged();
+    }
+
     private static async Task<IReadOnlyList<AgentMessage>> LoadAgentsSafeAsync(RemoteHostClient client, CancellationToken cancellationToken)
     {
         try
@@ -1031,6 +1069,21 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
             : agent.Name[..1].ToUpperInvariant();
         var models = agent.Models.Select(static m => string.IsNullOrWhiteSpace(m.Label) ? m.Id : m.Label).ToList();
         var efforts = agent.Efforts.Select(static e => string.IsNullOrWhiteSpace(e.Label) ? e.Id : e.Label).ToList();
+        var providers = agent.Providers
+            .Where(static p => !string.IsNullOrWhiteSpace(p.Id))
+            .Select(static p => new AgentProviderOption(
+                p.Id,
+                string.IsNullOrWhiteSpace(p.Name) ? p.Id : p.Name,
+                p.Protocol,
+                [
+                    .. p.Models
+                        .Where(static m => !string.IsNullOrWhiteSpace(m.Id))
+                        .Select(static m => new AgentProviderModelOption(
+                            m.Id,
+                            string.IsNullOrWhiteSpace(m.Label) ? m.Id : m.Label,
+                            m.Tier)),
+                ]))
+            .ToList();
         return new AgentOption(
             agent.Id,
             agent.Name,
@@ -1039,7 +1092,8 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
             models,
             efforts,
             SupportsAcp: agent.SupportsAcp,
-            DefaultGui: string.Equals(agent.DefaultSurface, ItemSurfaces.Gui, StringComparison.OrdinalIgnoreCase));
+            DefaultGui: string.Equals(agent.DefaultSurface, ItemSurfaces.Gui, StringComparison.OrdinalIgnoreCase),
+            Providers: providers);
     }
 
     private static string PickAgentColor(string agentId) => agentId.ToLowerInvariant() switch

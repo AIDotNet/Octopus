@@ -20,6 +20,14 @@ public static class FilePathDetector
     public static FilePathReference? FindFirst(string? text, string? workingDirectory, Func<string, bool>? exists = null)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
+
+        // First scan explicit Markdown links `[label](target)` so `file://` URIs and bare relative filenames
+        // emitted in streaming agent output are resolved accurately (#409).
+        if (FindFirstMarkdownLinkPath(text, workingDirectory, exists) is { } mdMatch)
+        {
+            return mdMatch;
+        }
+
         var index = 0;
         while (index < text.Length)
         {
@@ -39,9 +47,68 @@ public static class FilePathDetector
         return null;
     }
 
+    private static FilePathReference? FindFirstMarkdownLinkPath(string text, string? workingDirectory, Func<string, bool>? exists)
+    {
+        var search = 0;
+        while (search < text.Length)
+        {
+            var marker = text.IndexOf("](", search, StringComparison.Ordinal);
+            if (marker < 0)
+            {
+                break;
+            }
+
+            var targetStart = marker + 2;
+            var targetEnd = text.IndexOf(')', targetStart);
+            if (targetEnd < 0)
+            {
+                break;
+            }
+
+            search = targetEnd + 1;
+            var rawTarget = text[targetStart..targetEnd].Trim();
+            if (rawTarget.Length == 0)
+            {
+                continue;
+            }
+
+            // Strip optional markdown title: `(path "title")`
+            if (rawTarget.StartsWith('<') && rawTarget.EndsWith('>'))
+            {
+                rawTarget = rawTarget[1..^1].Trim();
+            }
+            else if (rawTarget.IndexOf(" \"", StringComparison.Ordinal) is > 0 and var titleIdx)
+            {
+                rawTarget = rawTarget[..titleIdx].Trim();
+            }
+
+            if (rawTarget.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+                || rawTarget.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+                || rawTarget.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)
+                || rawTarget.StartsWith('#'))
+            {
+                continue;
+            }
+
+            if (TryResolve(rawTarget, workingDirectory, out var resolvedPath, out var line)
+                && (exists is null || exists(resolvedPath)))
+            {
+                var displayToken = Path.GetFileName(resolvedPath);
+                return new FilePathReference(
+                    string.IsNullOrEmpty(displayToken) ? rawTarget : displayToken,
+                    resolvedPath,
+                    line);
+            }
+        }
+
+        return null;
+    }
+
     private static bool LooksLikePath(string token)
     {
-        if (token.Length == 0 || token.Contains("://", StringComparison.Ordinal)) return false;
+        if (token.Length == 0) return false;
+        if (token.StartsWith("file://", StringComparison.OrdinalIgnoreCase)) return true;
+        if (token.Contains("://", StringComparison.Ordinal)) return false;
         // "/", "//", "../", "./" are prose ("A / B") or comment markers ("// note"), not paths; they would resolve to a
         // root or the working directory, which always exist.
         if (token.All(static c => c is '/' or '\\' or '.')) return false;
@@ -53,15 +120,42 @@ public static class FilePathDetector
     {
         path = "";
         line = null;
-        var end = token.Length;
-        var colon = token.LastIndexOf(':');
-        if (colon > 1 && colon + 1 < token.Length && token[(colon + 1)..].All(char.IsAsciiDigit))
+
+        if (token.StartsWith("file://", StringComparison.OrdinalIgnoreCase)
+            && Uri.TryCreate(token, UriKind.Absolute, out var fileUri)
+            && fileUri.IsFile)
         {
-            if (!int.TryParse(token[(colon + 1)..], out var parsed) || parsed <= 0) return false;
+            var localPath = fileUri.LocalPath;
+            if (string.IsNullOrWhiteSpace(localPath) || IsRoot(localPath))
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrEmpty(fileUri.Fragment))
+            {
+                line = ParseLineFragment(fileUri.Fragment);
+            }
+
+            path = Path.GetFullPath(localPath);
+            return !IsRoot(path);
+        }
+
+        var end = token.Length;
+        var hash = token.IndexOf('#');
+        if (hash > 0)
+        {
+            line = ParseLineFragment(token[hash..]);
+            end = hash;
+        }
+
+        var colon = token.LastIndexOf(':', end - 1);
+        if (colon > 1 && colon + 1 < end && token[(colon + 1)..end].All(char.IsAsciiDigit))
+        {
+            if (!int.TryParse(token[(colon + 1)..end], out var parsed) || parsed <= 0) return false;
             line = parsed;
             end = colon;
         }
-        var raw = token[..end];
+        var raw = Uri.UnescapeDataString(token[..end]);
         if (raw.Length == 0) return false;
 
         try
@@ -87,6 +181,23 @@ public static class FilePathDetector
         {
             return false;
         }
+    }
+
+    private static int? ParseLineFragment(string fragment)
+    {
+        var span = fragment.AsSpan().TrimStart('#');
+        if (span.Length > 0 && (span[0] == 'L' || span[0] == 'l'))
+        {
+            span = span[1..];
+        }
+
+        var dash = span.IndexOf('-');
+        if (dash > 0)
+        {
+            span = span[..dash];
+        }
+
+        return int.TryParse(span, out var parsed) && parsed > 0 ? parsed : null;
     }
 
     private static bool IsRoot(string fullPath)

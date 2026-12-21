@@ -303,6 +303,24 @@ public sealed partial class HeadlessHostWorkspace
         await _conversations.CloseAsync(chatId).ConfigureAwait(false);
     }
 
+    public async Task<BotChatMessage> ClearBotChatAsync(string botId, string chatId)
+    {
+        var bots = RequireBots();
+        var bot = FindBot(bots, botId);
+        if (bot.Chats.All(c => c.Id != chatId))
+        {
+            throw new RemoteException(RemoteMethods.NotFound, "The bot chat does not exist on the host.");
+        }
+        bots.ClearChat(botId, chatId);
+        await _sessions.CloseAsync(chatId).ConfigureAwait(false);
+        if (_conversations.Find(chatId) is { } conversation)
+        {
+            await conversation.ResetConversationAsync().ConfigureAwait(false);
+        }
+        var updated = FindBot(bots, botId);
+        return ToBotChatMessage(updated, updated.Chats.First(c => c.Id == chatId));
+    }
+
     public Task RenameBotChatAsync(string botId, string chatId, string? title)
     {
         var bots = RequireBots();

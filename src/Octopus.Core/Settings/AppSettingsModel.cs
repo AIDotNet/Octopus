@@ -593,12 +593,35 @@ public sealed class TerminalSettings
             : Math.Round(Math.Clamp(value, MinLineHeight, MaxLineHeight), 2);
     /// <summary>Absolute path of the shell; null detects the user's shell.</summary>
     public string? Shell { get; set; }
+    /// <summary>Default idle timeout in days before background ACP agent child processes are suspended (#431).</summary>
+    public const int DefaultIdleDisconnectDays = 7;
+    public const int MinIdleDisconnectDays = 0;
+    public const int MaxIdleDisconnectDays = 365;
+
     /// <summary>Agents that were open come back when the app starts. Off: every start begins without them (files stay).</summary>
     public bool RestoreItemsOnStartup { get; set; } = true;
     /// <summary>Restored agents continue their previous session when supported instead of starting fresh.</summary>
     public bool ResumeAgentsOnRestart { get; set; } = true;
     /// <summary>Automatically continue an interrupted agent turn after a client restart when safe to do so.</summary>
     public bool AutoResumeInterruptedTurns { get; set; } = true;
+    /// <summary>Automatically disconnect idle background ACP sessions to release child processes without deleting history (#431).</summary>
+    public bool AutoDisconnectIdleAgents { get; set; } = true;
+    /// <summary>Idle duration in days before auto-disconnecting an inactive ACP session (0 = never, 1..365, default 7) (#431).</summary>
+    public int IdleDisconnectAgentsDays { get; set; } = DefaultIdleDisconnectDays;
+
+    public static int NormalizeIdleDisconnectDays(int days) =>
+        days <= 0 ? 0 : Math.Clamp(days, 1, MaxIdleDisconnectDays);
+
+    public TimeSpan? EffectiveAgentIdleDisconnectTimeout()
+    {
+        if (!AutoDisconnectIdleAgents)
+        {
+            return null;
+        }
+
+        var normalized = NormalizeIdleDisconnectDays(IdleDisconnectAgentsDays);
+        return normalized <= 0 ? null : TimeSpan.FromDays(normalized);
+    }
     /// <summary>Ask before pasting text with several lines into a program that does not use bracketed paste.</summary>
     public bool ConfirmMultilinePaste { get; set; } = true;
     /// <summary>Render inline terminal images via Kitty graphics and iTerm2 (OSC 1337) protocols.</summary>

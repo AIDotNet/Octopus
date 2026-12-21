@@ -2146,6 +2146,83 @@ public sealed class ShellWorkspaceTests
         Assert.Contains("Linux Dev", popoverText);
     }
 
+    [Fact]
+    public void SplitScreenPolicy_and_dock_controllers_cap_groups_at_four_per_screen()
+    {
+        // Pure policy edge cases (#376): missing, zero, negative, or >4 screen counts fall back to 1 screen (cap 4).
+        Assert.Equal(1, Octopus.Core.Common.SplitScreenPolicy.NormalizeScreenCount(null));
+        Assert.Equal(1, Octopus.Core.Common.SplitScreenPolicy.NormalizeScreenCount(0));
+        Assert.Equal(1, Octopus.Core.Common.SplitScreenPolicy.NormalizeScreenCount(-2));
+        Assert.Equal(1, Octopus.Core.Common.SplitScreenPolicy.NormalizeScreenCount(5));
+        Assert.Equal(2, Octopus.Core.Common.SplitScreenPolicy.NormalizeScreenCount(2));
+        Assert.Equal(4, Octopus.Core.Common.SplitScreenPolicy.NormalizeScreenCount(4));
+        Assert.Equal(4, Octopus.Core.Common.SplitScreenPolicy.GetMaxGroupsPerWindow(null));
+        Assert.Equal(4, Octopus.Core.Common.SplitScreenPolicy.GetMaxGroupsPerWindow(0));
+        Assert.Equal(4, Octopus.Core.Common.SplitScreenPolicy.GetMaxGroupsPerWindow(8));
+        Assert.Equal(4, Octopus.Core.Common.SplitScreenPolicy.GetMaxTotalGroups(0));
+        Assert.Equal(8, Octopus.Core.Common.SplitScreenPolicy.GetMaxTotalGroups(2));
+        Assert.True(Octopus.Core.Common.SplitScreenPolicy.CanCreateSplitGroup(3));
+        Assert.False(Octopus.Core.Common.SplitScreenPolicy.CanCreateSplitGroup(4));
+
+        // Project dock controller caps splits at 4 groups and silently rejects a 5th split without creating extra terminals.
+        var project = new Project { Id = "proj-split", Name = "SplitProj", Path = "/tmp/split" };
+        var createdTerminals = 0;
+        var projectRegistry = new AwTabContentRegistry((_, item) => new AwTabContentHandle(item.Id, item.Kind, new Div()));
+        using var projectDock = new AwProjectDockController(
+            project,
+            projectRegistry,
+            newTerminalFactory: () =>
+            {
+                createdTerminals++;
+                return new ProjectItem { Id = $"term-{createdTerminals}", Kind = ProjectItemKind.Terminal, Title = $"Term {createdTerminals}" };
+            });
+
+        projectDock.OpenItem(new ProjectItem { Id = "t0", Kind = ProjectItemKind.Terminal, Title = "T0" });
+        Assert.True(projectDock.CanSplitGroup);
+        Assert.True(projectDock.SplitRight());
+        Assert.True(projectDock.SplitDown());
+        Assert.True(projectDock.SplitRight());
+        Assert.Equal(4, projectDock.Workspace.AllGroups().Count());
+        Assert.False(projectDock.CanSplitGroup);
+
+        var countBeforeBlockedSplit = createdTerminals;
+        Assert.False(projectDock.SplitRight());
+        Assert.False(projectDock.SplitDown());
+        Assert.Equal(4, projectDock.Workspace.AllGroups().Count());
+        Assert.Equal(countBeforeBlockedSplit, createdTerminals);
+
+        // AwDockLayoutView.TrySplitDockTab also blocks creating a 5th group from a multi-pane group.
+        var firstGroup = projectDock.Workspace.AllGroups().First();
+        var extraPane = projectDock.OpenItem(
+            new ProjectItem { Id = "t-extra", Kind = ProjectItemKind.Terminal, Title = "Extra" },
+            activate: true,
+            targetGroup: firstGroup);
+        var layoutView = new AwDockLayoutView { Workspace = projectDock.Workspace };
+        Assert.False(layoutView.TrySplitDockTab(extraPane, firstGroup, DockDropZone.Right));
+        Assert.Equal(4, projectDock.Workspace.AllGroups().Count());
+
+        // Bot dock controller enforces the exact same 4-group policy.
+        var botRegistry = new AwTabContentRegistry((_, item) => new AwTabContentHandle(item.Id, item.Kind, new Div()));
+        using var botDock = new AwBotDockController(
+            "bot-1",
+            "Bot",
+            "/tmp/bot",
+            botRegistry);
+        var b1 = botDock.OpenChatTab("c1", "Chat 1");
+        var b2 = botDock.OpenChatTab("c2", "Chat 2");
+        var b3 = botDock.OpenChatTab("c3", "Chat 3");
+        var b4 = botDock.OpenChatTab("c4", "Chat 4");
+        var b5 = botDock.OpenChatTab("c5", "Chat 5");
+        Assert.True(botDock.SplitRight(b2.Id));
+        Assert.True(botDock.SplitDown(b3.Id));
+        Assert.True(botDock.SplitRight(b4.Id));
+        Assert.Equal(4, botDock.Workspace.AllGroups().Count());
+        Assert.False(botDock.CanSplitGroup);
+        Assert.False(botDock.SplitRight(b5.Id));
+        Assert.False(botDock.SplitDown(b1.Id));
+        Assert.Equal(4, botDock.Workspace.AllGroups().Count());
+    }
+
     private static Element? FindPaneHost(Element root, string paneId)
     {
         if (string.Equals(root.GetAttribute("data-slot"), "octopus-dock-pane-host", StringComparison.Ordinal)

@@ -39,9 +39,11 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
     private readonly AwCollabBridge? _collabBridge;
     private readonly AwUiDispatcher? _dispatcher;
     private readonly IItemActivityService? _activityService;
+    private readonly TimeProvider _timeProvider;
     private readonly CustomAgentPromptTracker _customAgentPrompt = new();
     private readonly object _turnGate = new();
     private readonly object _connectGate = new();
+    private readonly SemaphoreSlim _idleGate = new(1, 1);
     private readonly CancellationTokenSource _lifetimeCts = new();
     private readonly Dictionary<string, DiscoveredCustomization> _discoveredCustomAgents = new(StringComparer.OrdinalIgnoreCase);
 
@@ -51,6 +53,9 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
     private AcpSessionStartResult? _lastStartResult;
     private CancellationTokenSource? _activeTurnCts;
     private long _activeTurnEpoch;
+    private long _lastActivityUtcTicks;
+    private bool _isIdleSuspended;
+    private bool _keepAlivePinned;
     private bool _manualCancelRequested;
     private bool _suppressPauseQueueOnCancel;
     private bool _syncingComposerFromController;
@@ -114,17 +119,27 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         _collabBridge = collabBridge;
         _dispatcher = dispatcher;
         _activityService = activityService;
+        _timeProvider = timeProvider ?? TimeProvider.System;
+        _lastActivityUtcTicks = _timeProvider.GetUtcNow().UtcTicks;
         BotScheduleMcp = botScheduleMcp;
         ExtraMcpServersProvider = extraMcpServersProvider;
         ItemId = string.IsNullOrWhiteSpace(itemId) ? "aw-agent-" + Guid.NewGuid().ToString("N")[..8] : itemId;
-        Bridge = new AwAgentTurnBridge(State, dispatcher, markdownServices, timeProvider);
+        Bridge = new AwAgentTurnBridge(State, dispatcher, markdownServices, _timeProvider);
         Bridge.SetAgentDefinition(_catalog?.Find(State.AgentId));
         Bridge.TitleUpdated += HandleBridgeTitleUpdated;
         Bridge.OnPlanRevisionFeedback = HandlePlanRevisionFeedback;
+        Bridge.OnActivityChanged = activity =>
+        {
+            RecordActivity();
+            _activityService?.ReportStatus(ItemId, activity);
+        };
         if (_activityService is not null)
         {
-            Bridge.OnActivityChanged = activity => _activityService.ReportStatus(ItemId, activity);
-            Bridge.OnTurnCancelledActivity = () => _activityService.ReportCancelled(ItemId);
+            Bridge.OnTurnCancelledActivity = () =>
+            {
+                RecordActivity();
+                _activityService.ReportCancelled(ItemId);
+            };
         }
 
         if (_settings is not null)
@@ -163,6 +178,161 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
     public bool TracksActiveTurn => true;
 
     public bool HasActiveTurn => Bridge.IsTurnActive;
+
+    /// <summary>Wall-clock UTC timestamp of the last user/session activity used by <see cref="AwAcpIdleReaper"/> (#431).</summary>
+    public DateTimeOffset LastActivityAt => new(Interlocked.Read(ref _lastActivityUtcTicks), TimeSpan.Zero);
+
+    /// <summary>True after the background ACP transport was automatically disconnected due to inactivity while preserving session history (#431).</summary>
+    public bool IsIdleSuspended => Volatile.Read(ref _isIdleSuspended);
+
+    /// <summary>When true, prevents automatic idle suspension for this session (#431).</summary>
+    public bool KeepAlivePinned
+    {
+        get => Volatile.Read(ref _keepAlivePinned);
+        set => Volatile.Write(ref _keepAlivePinned, value);
+    }
+
+    /// <summary>Records wall-clock activity to reset the idle disconnect countdown (#431).</summary>
+    public void RecordActivity() =>
+        Interlocked.Exchange(ref _lastActivityUtcTicks, _timeProvider.GetUtcNow().UtcTicks);
+
+    /// <summary>
+    /// Returns true when the session is connected, idle, and safe to suspend without interrupting active turns,
+    /// queued prompts, pending approvals/elicitations, or running background activities (#431).
+    /// </summary>
+    public bool CanSuspendForIdle()
+    {
+        if (_disposed || !IsConnected || IsIdleSuspended || KeepAlivePinned)
+        {
+            return false;
+        }
+
+        if (IsBusy || Bridge.IsTurnActive)
+        {
+            return false;
+        }
+
+        if (State.QueuedPrompts.HasQueuedPrompts || State.ActivityTray.HasRunning)
+        {
+            return false;
+        }
+
+        if (Bridge.PendingApprovals.Count > 0)
+        {
+            return false;
+        }
+
+        lock (_connectGate)
+        {
+            if (_connectTask is { IsCompleted: false })
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Suspends the underlying ACP child process when this session has been idle for at least <paramref name="idleThreshold"/>.
+    /// Preserves <see cref="ConfiguredResumeSessionId"/> and all local timeline history without calling <c>session/delete</c> (#431).
+    /// </summary>
+    public async Task<bool> TrySuspendForIdleAsync(TimeSpan idleThreshold, CancellationToken cancellationToken = default)
+    {
+        if (_disposed || idleThreshold <= TimeSpan.Zero || !CanSuspendForIdle())
+        {
+            return false;
+        }
+
+        var elapsed = _timeProvider.GetUtcNow() - LastActivityAt;
+        if (elapsed < idleThreshold)
+        {
+            return false;
+        }
+
+        await _idleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_disposed || !CanSuspendForIdle())
+            {
+                return false;
+            }
+
+            if (_timeProvider.GetUtcNow() - LastActivityAt < idleThreshold)
+            {
+                return false;
+            }
+
+            if (!string.IsNullOrWhiteSpace(SessionId))
+            {
+                ConfiguredResumeSessionId = SessionId;
+            }
+
+            await DisposeTransportAsync().ConfigureAwait(false);
+            lock (_connectGate)
+            {
+                _lastStartResult = null;
+            }
+
+            Volatile.Write(ref _isIdleSuspended, true);
+            RunOnUi(() =>
+            {
+                State.IsBusy = false;
+                State.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusIdleSuspended);
+                _activityService?.ReportStatus(ItemId, ItemActivity.Idle);
+            });
+            return true;
+        }
+        finally
+        {
+            _idleGate.Release();
+        }
+    }
+
+    /// <summary>
+    /// Wakes a hibernated ACP session by reconnecting with its preserved <see cref="ConfiguredResumeSessionId"/>
+    /// while keeping the existing timeline intact without duplicate messages (#431).
+    /// </summary>
+    public async Task<AcpSessionStartResult?> ResumeFromIdleAsync(CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return null;
+        }
+
+        RecordActivity();
+        await _idleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_disposed)
+            {
+                return null;
+            }
+
+            if (!IsIdleSuspended && IsConnected)
+            {
+                lock (_connectGate)
+                {
+                    return _lastStartResult;
+                }
+            }
+
+            Volatile.Write(ref _isIdleSuspended, false);
+            RunOnUi(() =>
+            {
+                State.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusResuming);
+            });
+        }
+        finally
+        {
+            _idleGate.Release();
+        }
+
+        return await EnsureStartedAsync(
+            ConfiguredResumeSessionId,
+            cancellationToken,
+            preserveExistingTimeline: State.Messages.Count > 0).ConfigureAwait(false);
+    }
 
     /// <summary>Custom agents discovered from the configured agent file locations.</summary>
     public IReadOnlyList<DiscoveredCustomization> DiscoveredCustomAgents =>
@@ -217,11 +387,19 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
     /// Ensures the underlying ACP transport is connected, coalescing concurrent startup and send callers onto a
     /// single in-flight connect task so a tab never tears down and double-starts while initial connect is running.
     /// </summary>
-    public async Task<AcpSessionStartResult> EnsureStartedAsync(
+    public Task<AcpSessionStartResult> EnsureStartedAsync(
         string? resumeSessionId = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default) =>
+        EnsureStartedAsync(resumeSessionId, cancellationToken, preserveExistingTimeline: IsIdleSuspended && State.Messages.Count > 0);
+
+    private async Task<AcpSessionStartResult> EnsureStartedAsync(
+        string? resumeSessionId,
+        CancellationToken cancellationToken,
+        bool preserveExistingTimeline)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        Volatile.Write(ref _isIdleSuspended, false);
+        RecordActivity();
 
         Task<AcpSessionStartResult> task;
         lock (_connectGate)
@@ -240,7 +418,7 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
                 var effectiveResume = !string.IsNullOrWhiteSpace(resumeSessionId)
                     ? resumeSessionId
                     : ConfiguredResumeSessionId;
-                task = StartAndTrackAsync(effectiveResume, _lifetimeCts.Token);
+                task = StartAndTrackAsync(effectiveResume, _lifetimeCts.Token, preserveExistingTimeline);
                 _connectTask = task;
             }
         }
@@ -636,6 +814,8 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         {
             _lastStartResult = started;
         }
+        Volatile.Write(ref _isIdleSuspended, false);
+        RecordActivity();
 
         if (!string.IsNullOrWhiteSpace(resumeSessionId) && State.Messages.Count == 0)
         {
@@ -1116,6 +1296,12 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        RecordActivity();
+        if (IsIdleSuspended || (_transport is null && !string.IsNullOrWhiteSpace(ConfiguredResumeSessionId)))
+        {
+            await ResumeFromIdleAsync(cancellationToken).ConfigureAwait(false);
+        }
+
         var transport = _transport ?? throw new InvalidOperationException("Session has not been started.");
 
         var visibleText = text ?? string.Empty;
@@ -1535,6 +1721,67 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
     /// <summary>Clears all background async task entries from <see cref="AwActivityTrayState"/>.</summary>
     public void ClearBackgroundActivities() => Bridge.ClearBackgroundActivities();
 
+    /// <summary>
+    /// Clears timeline messages, persisted <c>timeline.json</c>, and the stored resume session id, then restarts
+    /// the transport with a fresh ACP session (<c>session/new</c>) so prior turns cannot replay back.
+    /// </summary>
+    public async Task ResetForFreshSessionAsync(CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        if (IsBusy)
+        {
+            await CancelTurnAsync(cancellationToken).ConfigureAwait(false);
+        }
+
+        await DisposeTransportAsync().ConfigureAwait(false);
+        _customAgentPrompt.Reset();
+        ConfiguredResumeSessionId = null;
+        PendingHandoffContext = null;
+        HasMultiAgentHistory = false;
+        PersistMultiAgentTimeline = false;
+
+        Bridge.ResetTimeline();
+        ClearQueue();
+        RunOnUi(() =>
+        {
+            State.Composer.ClearQuotes();
+            State.ClearEditingTurnState(restoreDraft: false);
+            State.ErrorBanner = null;
+        });
+
+        if (!string.IsNullOrWhiteSpace(AppDataDirectory))
+        {
+            try
+            {
+                var path = AwMultiAgentTimelineLoader.FilePathFor(AppDataDirectory, ItemId);
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        try
+        {
+            await StartAsync(resumeSessionId: null, cancellationToken: cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception)
+        {
+            // Non-fatal: the timeline and resume id are already cleared; user can send a prompt or reconnect.
+        }
+    }
+
     /// <summary>Populates <see cref="AwComposerState.MentionPicker"/> via <see cref="AwCollabBridge"/>.</summary>
     public void RefreshMentionPicker(string? query = null)
     {
@@ -1644,6 +1891,7 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         }
 
         _lifetimeCts.Dispose();
+        _idleGate.Dispose();
         Bridge.Dispose();
     }
 

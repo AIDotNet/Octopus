@@ -34,7 +34,7 @@ public sealed class DesktopEnsureMessage
     public string? InitialUrl { get; set; }
 }
 
-/// <summary>Opens a bidirectional RFB binary stream bridged over <see cref="Channel"/> to the host's local VNC server.</summary>
+/// <summary>Opens a bidirectional binary desktop stream (ODP v2 or RFB 3.8) bridged over <see cref="Channel"/>.</summary>
 public sealed class DesktopAttachMessage
 {
     public uint Channel { get; set; }
@@ -42,15 +42,21 @@ public sealed class DesktopAttachMessage
     public int Height { get; set; } = 800;
     public bool LaunchChrome { get; set; } = true;
     public string? InitialUrl { get; set; }
+
+    /// <summary>Preferred wire protocol (<c>"odp2"</c> for RDP-inspired tile cache/DVC or <c>"rfb"</c>); host falls back to <c>"rfb"</c> if unsupported.</summary>
+    public string? PreferredProtocol { get; set; }
 }
 
-/// <summary>Confirmation of a newly attached encrypted RFB desktop stream.</summary>
+/// <summary>Confirmation of a newly attached encrypted desktop stream.</summary>
 public sealed class DesktopAttachResultMessage
 {
     public string SessionId { get; set; } = "";
     public int Width { get; set; }
     public int Height { get; set; }
     public bool ChromeRunning { get; set; }
+
+    /// <summary>Negotiated wire protocol (<c>"odp2"</c> or <c>"rfb"</c>; null/empty from older hosts implies <c>"rfb"</c>).</summary>
+    public string? Protocol { get; set; }
 }
 
 /// <summary>Detaches an active RFB desktop stream on the host without necessarily stopping the desktop environment.</summary>

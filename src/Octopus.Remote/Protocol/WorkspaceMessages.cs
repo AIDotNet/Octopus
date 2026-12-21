@@ -137,6 +137,7 @@ public static class RemoteMethods
     public const string BotChatCreate = "bot/chat/create";
     public const string BotChatOpen = "bot/chat/open";
     public const string BotChatClose = "bot/chat/close";
+    public const string BotChatClear = "bot/chat/clear";
     public const string BotChatRename = "bot/chat/rename";
     public const string BotChatDelete = "bot/chat/delete";
     public const string BotChatContinueInTerminal = "bot/chat/continueInTerminal";

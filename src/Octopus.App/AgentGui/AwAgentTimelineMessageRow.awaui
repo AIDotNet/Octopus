@@ -315,6 +315,14 @@
                                                                     @AppLangResources.Get(AppLangResourceKind.AgentGuiOpenFile)
                                                                 </span>
                                                             }
+                                                            @if (!string.IsNullOrWhiteSpace(capturedTool.DiffFilePath) && LocalPathActionsEnabled && OnRevealFilePath is not null)
+                                                            {
+                                                                <span class="aw-text-link"
+                                                                      data-action="reveal-tool-file"
+                                                                      @onclick="@(_ => HandleRevealToolFile(capturedTool.DiffFilePath!))">
+                                                                    @AppLangResources.Get(AppLangResourceKind.ExplorerReveal)
+                                                                </span>
+                                                            }
                                                             @if (capturedTool.HasStderrOutput)
                                                             {
                                                                 <span class="aw-text-link"
@@ -962,8 +970,11 @@
                 return _cachedContextMenuItems;
             }
 
-            // Never run regex + synchronous File.Exists scans while a turn is actively streaming.
-            var enablePathLookup = LocalPathActionsEnabled && !isStreaming;
+            // While streaming, only enable path lookup when explicit Markdown links or file:// URLs are present (#409),
+            // avoiding broad token scanning on every streaming chunk while still letting users reveal linked files immediately.
+            var hasExplicitLink = searchableText.Contains("](", StringComparison.Ordinal)
+                || searchableText.Contains("file://", StringComparison.OrdinalIgnoreCase);
+            var enablePathLookup = LocalPathActionsEnabled && (!isStreaming || hasExplicitLink);
             _cachedMenuItemRef = Item;
             _cachedMenuText = searchableText;
             _cachedMenuWorkingDir = WorkingDirectory;
@@ -1262,11 +1273,25 @@
             return;
         }
 
-        var fullPath = Path.IsPathRooted(filePath) || string.IsNullOrWhiteSpace(WorkingDirectory)
-            ? filePath
-            : Path.GetFullPath(Path.Combine(WorkingDirectory, filePath));
+        var fullPath = ResolveToolFullPath(filePath);
         OnOpenFilePath.Invoke(new FilePathReference(filePath, fullPath));
     }
+
+    private void HandleRevealToolFile(string filePath)
+    {
+        if (OnRevealFilePath is null || string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        var fullPath = ResolveToolFullPath(filePath);
+        OnRevealFilePath.Invoke(new FilePathReference(filePath, fullPath));
+    }
+
+    private string ResolveToolFullPath(string filePath) =>
+        Path.IsPathRooted(filePath) || string.IsNullOrWhiteSpace(WorkingDirectory)
+            ? filePath
+            : Path.GetFullPath(Path.Combine(WorkingDirectory, filePath));
 
     private void HandleOpenSpilledToolOutput(string filePath)
     {

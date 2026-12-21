@@ -234,6 +234,7 @@
                             break;
                         case "agents":
                             <AwAgentsPageView Settings="@EffectiveSettings"
+                                              Updates="@AgentUpdates"
                                               Catalog="@EffectiveAgentCatalog"
                                               AccountStore="@EffectiveAccountStore"
                                               ProviderStore="@EffectiveProviderStore"
@@ -409,6 +410,7 @@
 
     public AwThemeEffectsState? EffectsState { get; set; }
 
+    public AgentCliUpdates? AgentUpdates { get; set; }
     public IAgentCatalog? AgentCatalog { get; set; }
 
     public AgentCustomizationService? CustomizationService { get; set; }

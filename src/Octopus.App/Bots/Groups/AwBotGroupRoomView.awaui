@@ -82,8 +82,14 @@
                 </div>
 
                 <div class="octo-row-inline" style="gap: 4px; flex-shrink: 0;">
-                    @if (liveGroup is not null && isWorking)
+                    @if (liveGroup is not null && isWorking && svc is not null)
                     {
+                        <div class="octo-bots-icon-btn"
+                             data-action="group-reconcile-turns"
+                             title="@(AwBotUiHelpers.IsZh ? "核对执行状态" : "Reconcile turn status")"
+                             @onclick="@(() => HandleReconcileTurns(svc, liveGroup.Id, effectiveThreadId))">
+                            <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                        </div>
                         <AwA.Arc.Button Variant="ButtonVariant.Danger"
                                         Size="ControlSize.Small"
                                         OnClick="@(_ => HandleStopAll(liveGroup.Id, effectiveThreadId))">
@@ -205,6 +211,10 @@
                                                 <AwA.Arc.Badge Variant="@ResolveTurnBadgeVariant(capturedTurn.Status)">
                                                     @FormatTurnStatus(capturedTurn.Status)
                                                 </AwA.Arc.Badge>
+                                                @if (FormatTurnDuration(capturedTurn) is { } durationLabel)
+                                                {
+                                                    <text class="octo-settings-mono" data-slot="group-turn-duration">@durationLabel</text>
+                                                }
                                             </div>
                                             <div class="octo-row-inline" style="gap: 4px;">
                                                 @if (isTurnActive)
@@ -662,6 +672,33 @@
 
     private static void HandleContinueHandoff(IBotGroupService svc, string groupId, string messageId) =>
         _ = svc.ContinueHandoffAsync(groupId, messageId);
+
+    private static void HandleReconcileTurns(IBotGroupService svc, string groupId, string? threadId) =>
+        _ = svc.ReconcileRoomTurnsAsync(groupId, threadId);
+
+    private static string? FormatTurnDuration(BotGroupTurn turn)
+    {
+        if (turn.CompletedAt is not { } completedAt)
+        {
+            return null;
+        }
+
+        var start = turn.StartedAt ?? turn.CreatedAt;
+        var elapsed = completedAt - start;
+        if (elapsed < TimeSpan.Zero)
+        {
+            elapsed = TimeSpan.Zero;
+        }
+
+        if (elapsed.TotalMinutes >= 1.0)
+        {
+            var minutes = (int)elapsed.TotalMinutes;
+            var seconds = elapsed.Seconds;
+            return string.Create(CultureInfo.InvariantCulture, $"{minutes}m {seconds}s");
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"{Math.Max(0, (int)Math.Round(elapsed.TotalSeconds))}s");
+    }
 
     private void HandleRespondApproval(IBotGroupService svc, string approvalId, string? optionId)
     {

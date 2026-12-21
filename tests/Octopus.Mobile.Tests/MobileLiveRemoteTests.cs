@@ -309,6 +309,39 @@ public sealed class MobileLiveRemoteTests : IDisposable
             localOnly: true);
     }
 
+    [Fact]
+    public async Task LiveRemoteWorkspace_BotConfig_MapsAgentProvidersAndSwitchesAgentAsync()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = new LoopbackRemoteHost("Bot Config Host");
+        host.OpenPairing();
+
+        using var bridge = CreateBridge("test-bot-config", host);
+        var workspace = bridge.LiveWorkspace;
+        var attempt = workspace.BeginPairingByTarget(LoopbackRemoteHost.DirectAddress);
+        Assert.True(await attempt.Completion.WaitAsync(TimeoutLimit, ct));
+        await WaitUntilAsync(() => workspace.Hosts.Count == 1 && workspace.Hosts[0].Bots.Count > 0, ct);
+
+        var remoteHost = workspace.Hosts[0];
+        var claudeAgent = Assert.Single(remoteHost.Agents, static a => a.Id == "claude");
+        var codexAgent = Assert.Single(remoteHost.Agents, static a => a.Id == "codex");
+        Assert.Equal(["cowork"], claudeAgent.Providers!.Select(static p => p.Id));
+        Assert.Equal(["openai-gateway"], codexAgent.Providers!.Select(static p => p.Id));
+
+        var bot = remoteHost.Bots[0];
+        Assert.Equal("claude", bot.AgentId);
+
+        await workspace.UpdateBotConfigAsync(bot, agentId: null, backendRef: "provider:cowork", model: "claude-opus-4-6", ct);
+        Assert.Equal("provider:cowork", bot.BackendRef);
+        Assert.Equal("claude-opus-4-6", bot.Model);
+
+        // Switching agent clears previous backend/model on the host and updates bot.AgentId locally.
+        await workspace.UpdateBotConfigAsync(bot, agentId: "codex", backendRef: null, model: null, ct);
+        Assert.Equal("codex", bot.AgentId);
+        Assert.Null(bot.BackendRef);
+        Assert.Null(bot.Model);
+    }
+
     private static async Task WaitUntilAsync(Func<bool> predicate, CancellationToken cancellationToken)
     {
         var deadline = DateTimeOffset.UtcNow + TimeoutLimit;
@@ -662,6 +695,35 @@ public sealed class MobileLiveRemoteTests : IDisposable
                             DefaultSurface = ItemSurfaces.Gui,
                             Models = [new AgentChoiceMessage { Id = "claude-opus-4-6", Label = "Claude Opus 4.6" }],
                             Efforts = [new AgentChoiceMessage { Id = "high", Label = "High" }],
+                            Providers =
+                            [
+                                new AgentProviderChoiceMessage
+                                {
+                                    Id = "cowork",
+                                    Name = "CoWork Gateway",
+                                    Protocol = "anthropic",
+                                    Models = [new AgentProviderModelChoiceMessage { Id = "claude-opus-4-6", Label = "Claude Opus 4.6" }],
+                                },
+                            ],
+                        },
+                        new AgentMessage
+                        {
+                            Id = "codex",
+                            Name = "Codex",
+                            SupportsAcp = true,
+                            DefaultSurface = ItemSurfaces.Gui,
+                            Models = [new AgentChoiceMessage { Id = "gpt-5.4", Label = "GPT-5.4" }],
+                            Efforts = [new AgentChoiceMessage { Id = "high", Label = "High" }],
+                            Providers =
+                            [
+                                new AgentProviderChoiceMessage
+                                {
+                                    Id = "openai-gateway",
+                                    Name = "OpenAI Gateway",
+                                    Protocol = "openaiResponses",
+                                    Models = [new AgentProviderModelChoiceMessage { Id = "gpt-5.4", Label = "GPT-5.4" }],
+                                },
+                            ],
                         },
                     ],
                 }));
@@ -950,6 +1012,36 @@ public sealed class MobileLiveRemoteTests : IDisposable
                     _bots.Add(created);
                 }
                 return Task.FromResult(created);
+            });
+
+            connection.Handle(RemoteMethods.BotUpdate, json.UpdateBotMessage, json.BotMessage, (req, _) =>
+            {
+                lock (_gate)
+                {
+                    var bot = _bots.FirstOrDefault(b => b.Id == req.BotId)
+                        ?? throw new RemoteException(RemoteMethods.NotFound, "Bot not found.");
+                    var agentChanged = !string.IsNullOrWhiteSpace(req.AgentId)
+                        && !string.Equals(bot.AgentId, req.AgentId.Trim(), StringComparison.OrdinalIgnoreCase);
+                    if (agentChanged)
+                    {
+                        bot.AgentId = req.AgentId!.Trim();
+                        if (req.BackendRef is null) bot.BackendRef = null;
+                        if (req.Model is null) bot.Model = null;
+                    }
+                    if (req.BackendRef is not null)
+                    {
+                        bot.BackendRef = string.IsNullOrWhiteSpace(req.BackendRef) ? null : req.BackendRef.Trim();
+                    }
+                    if (req.Model is not null)
+                    {
+                        bot.Model = string.IsNullOrWhiteSpace(req.Model) ? null : req.Model.Trim();
+                    }
+                    if (req.IsPaused.HasValue)
+                    {
+                        bot.IsPaused = req.IsPaused.Value;
+                    }
+                    return Task.FromResult(bot);
+                }
             });
 
             connection.Handle(RemoteMethods.BotItemUpdate, json.UpdateBotItemMessage, json.BotWorkItemMessage, (req, _) =>

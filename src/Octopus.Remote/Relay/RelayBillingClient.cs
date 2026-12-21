@@ -140,7 +140,7 @@ public sealed record CreditRedeemResult(bool Succeeded, CreditBatchInfo? Batch, 
 /// <summary>Client for Octopus Credits, unified billing, usage telemetry, and AI gateway model catalog (<c>/v1/billing/*</c>, <c>/v1/usage/*</c>, <c>/v1/ai/v1/models</c>).</summary>
 public static class RelayBillingClient
 {
-    private static readonly Lazy<HttpClient> HttpLazy = new(static () => new HttpClient(RelayHttp.CreateHandler())
+    private static readonly Lazy<HttpClient> HttpLazy = new(static () => new HttpClient(RelayHttp.SharedRelayHandler, disposeHandler: false)
     {
         Timeout = TimeSpan.FromSeconds(15),
     });

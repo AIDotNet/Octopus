@@ -31,7 +31,7 @@ internal sealed class CloudDesktopManager : ICloudDesktopHostService
     private readonly CloudHostOptions _options;
     private readonly RelayAccess _relay;
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
-    private readonly ConcurrentDictionary<string, TcpDesktopAttachment> _attachments = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, IDesktopStreamAttachment> _attachments = new(StringComparer.Ordinal);
     private readonly Timer _idleTimer;
 
     private Process? _xvncProcess;
@@ -102,7 +102,40 @@ internal sealed class CloudDesktopManager : ICloudDesktopHostService
 
         await EnsureProcessesRunningAsync(request.Width, request.Height, request.LaunchChrome, request.InitialUrl, cancellationToken).ConfigureAwait(false);
 
-        var tcp = new TcpClient { NoDelay = true };
+        var sessionId = "desk_" + Guid.NewGuid().ToString("N")[..12];
+        var chromeRunning = await IsPortOpenAsync(CdpPort, cancellationToken).ConfigureAwait(false);
+
+        // Prefer RDP-inspired ODP v2 (X11 XDamage + 64x64 Tile Cache + FrameAck + UTF-8/PNG Clipboard) when requested.
+        if (OperatingSystem.IsLinux()
+            && string.Equals(request.PreferredProtocol, "odp2", StringComparison.OrdinalIgnoreCase))
+        {
+            var odpAttachment = X11OdpCaptureAttachment.TryCreate(
+                sessionId,
+                DisplayName,
+                chromeRunning,
+                onOutput,
+                () =>
+                {
+                    _attachments.TryRemove(sessionId, out _);
+                    _lastAttachmentActivityUtc = DateTimeOffset.UtcNow;
+                    onClosed();
+                },
+                () => _lastAttachmentActivityUtc = DateTimeOffset.UtcNow);
+            if (odpAttachment is not null)
+            {
+                _attachments[sessionId] = odpAttachment;
+                _lastAttachmentActivityUtc = DateTimeOffset.UtcNow;
+                odpAttachment.Start();
+                return odpAttachment;
+            }
+        }
+
+        var tcp = new TcpClient
+        {
+            NoDelay = true,
+            ReceiveBufferSize = 512 * 1024,
+            SendBufferSize = 512 * 1024,
+        };
         try
         {
             await tcp.ConnectAsync("127.0.0.1", VncPort, cancellationToken).ConfigureAwait(false);
@@ -113,8 +146,6 @@ internal sealed class CloudDesktopManager : ICloudDesktopHostService
             throw new RemoteException(RemoteProtocol.InternalError, $"Could not connect to local VNC server: {ex.Message}");
         }
 
-        var sessionId = "desk_" + Guid.NewGuid().ToString("N")[..12];
-        var chromeRunning = await IsPortOpenAsync(CdpPort, cancellationToken).ConfigureAwait(false);
         var attachment = new TcpDesktopAttachment(
             sessionId,
             _width,
@@ -275,6 +306,8 @@ internal sealed class CloudDesktopManager : ICloudDesktopHostService
                 xvncPsi.ArgumentList.Add("None");
                 xvncPsi.ArgumentList.Add("-AlwaysShared");
                 xvncPsi.ArgumentList.Add("-AcceptSetDesktopSize=1");
+                xvncPsi.ArgumentList.Add("-FrameRate=60");
+                xvncPsi.ArgumentList.Add("-CompareFB=2");
                 xvncPsi.ArgumentList.Add("-geometry");
                 xvncPsi.ArgumentList.Add(geometry);
                 xvncPsi.ArgumentList.Add("-depth");
@@ -521,7 +554,7 @@ internal sealed class CloudDesktopManager : ICloudDesktopHostService
 
         private async Task PumpOutputAsync()
         {
-            var buffer = ArrayPool<byte>.Shared.Rent(64 * 1024);
+            var buffer = ArrayPool<byte>.Shared.Rent(128 * 1024);
             try
             {
                 while (!_cts.IsCancellationRequested)

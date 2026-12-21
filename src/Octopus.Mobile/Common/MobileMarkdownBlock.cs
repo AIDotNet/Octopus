@@ -28,6 +28,6 @@ public static class MobileMarkdownRenderer
             FontSize = fontSize,
             UseMonarchHighlighting = true,
             OpensLinks = true,
-            Class = className,
+            Class = string.IsNullOrWhiteSpace(className) ? "mob-markdown" : $"mob-markdown {className}",
         };
 }

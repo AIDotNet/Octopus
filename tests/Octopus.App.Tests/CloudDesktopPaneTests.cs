@@ -3,12 +3,54 @@ using AwAUI.UI;
 using Octopus.App.Bots.Remote;
 using Octopus.App.Localization;
 using Octopus.Core.Bots;
+using Octopus.RemoteDesktop.AwAUI;
 using Xunit;
 
 namespace Octopus.App.Tests;
 
 public sealed class CloudDesktopPaneTests
 {
+    // Valid 4x4 red RGB(220, 40, 60) baseline JPEG (standard DHT/DQT tables) for verifying real AwAUI.Imaging.JpegCodec decoding.
+    private static readonly byte[] FourByFourRedJpeg = Convert.FromBase64String(
+        "/9j/4AAQSkZJRgABAQAASABIAAD/4QBMRXhpZgAATU0AKgAAAAgAAYdpAAQAAAABAAAAGgAAAAAAA6ABAAMAAAABAAEAAKACAAQAAAABAAAABKADAAQAAAAB" +
+        "AAAABAAAAAD/7QA4UGhvdG9zaG9wIDMuMAA4QklNBAQAAAAAAAA4QklNBCUAAAAAABDUHYzZjwCyBOmACZjs+EJ+/8AAEQgABAAEAwEiAAIRAQMRAf/EAB8A" +
+        "AAEFAQEBAQEBAAAAAAAAAAABAgMEBQYHCAkKC//EALUQAAIBAwMCBAMFBQQEAAABfQECAwAEEQUSITFBBhNRYQcicRQygZGhCCNCscEVUtHwJDNicoIJChYX" +
+        "GBkaJSYnKCkqNDU2Nzg5OkNERUZHSElKU1RVVldYWVpjZGVmZ2hpanN0dXZ3eHl6g4SFhoeIiYqSk5SVlpeYmZqio6Slpqeoqaqys7S1tre4ubrCw8TFxsfI" +
+        "ycrS09TV1tfY2drh4uPk5ebn6Onq8fLz9PX29/j5+v/EAB8BAAMBAQEBAQEBAQEAAAAAAAABAgMEBQYHCAkKC//EALURAAIBAgQEAwQHBQQEAAECdwABAgMR" +
+        "BAUhMQYSQVEHYXETIjKBCBRCkaGxwQkjM1LwFWJy0QoWJDThJfEXGBkaJicoKSo1Njc4OTpDREVGR0hJSlNUVVZXWFlaY2RlZmdoaWpzdHV2d3h5eoKDhIWG" +
+        "h4iJipKTlJWWl5iZmqKjpKWmp6ipqrKztLW2t7i5usLDxMXGx8jJytLT1NXW19jZ2uLj5OXm5+jp6vLz9PX29/j5+v/bAEMAAgICAgICAwICAwQDAwMEBQQE" +
+        "BAQFBwUFBQUFBwgHBwcHBwcICAgICAgICAoKCgoKCgsLCwsLDQ0NDQ0NDQ0NDf/bAEMBAgICAwMDBgMDBg0JBwkNDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0N" +
+        "DQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDQ0NDf/dAAQAAf/aAAwDAQACEQMRAD8A+f6KKK/Lz/WA/9k=");
+
+    [Fact]
+    public void RemoteDesktopSession_DecodeTightJpeg_DecodesRealJpegViaAwAuiImaging()
+    {
+        var rowsWritten = 0;
+        byte r = 0, g = 0, b = 0, a = 0;
+        var ok = RemoteDesktopSession.DecodeTightJpeg(FourByFourRedJpeg, expectedWidth: 4, expectedHeight: 4, (rowIdx, rgbaRow) =>
+        {
+            Assert.Equal(rowsWritten, rowIdx);
+            Assert.Equal(16, rgbaRow.Length);
+            if (rowIdx == 0)
+            {
+                r = rgbaRow[0];
+                g = rgbaRow[1];
+                b = rgbaRow[2];
+                a = rgbaRow[3];
+            }
+
+            rowsWritten++;
+        });
+
+        Assert.True(ok);
+        Assert.Equal(4, rowsWritten);
+        // Verify exact RGBA8888 channel order (red pixel ~(220, 40, 60, 255), NOT swapped BGRA!)
+        Assert.True(r > 200, $"Expected red > 200, got {r}");
+        Assert.True(g < 65, $"Expected green < 65, got {g}");
+        Assert.True(b < 85, $"Expected blue < 85, got {b}");
+        Assert.Equal(255, a);
+    }
+
     [Fact]
     public void SharedBotWorkspace_ShowsCloudDesktopRightPane_OnlyForCloudBots_AndGatesFreeTier()
     {

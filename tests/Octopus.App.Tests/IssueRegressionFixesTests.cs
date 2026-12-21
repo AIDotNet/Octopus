@@ -76,6 +76,130 @@ public sealed class IssueRegressionFixesTests
     }
 
     [Fact]
+    public void BotRuntimeBridge_ClearChat_ForRemoteBot_ClearsPersistedSessionIdAndQueriesRemoteClientResolver()
+    {
+        using var session = AwTestApp.Fresh();
+        Directory.CreateDirectory(session.Paths.DataDirectory);
+        Directory.CreateDirectory(session.Paths.Home);
+
+        var catalog = new AgentCatalog(session.Paths);
+        var scanner = new StubAgentScanner();
+        var pathComparer = new PathComparer(ignoreCase: OperatingSystem.IsMacOS() || OperatingSystem.IsWindows());
+        var sidebar = new AwSidebarState();
+
+        using var botStore = new JsonBotStore(session.Paths);
+        var home = new BotHomeManager(new BotRootOptions(session.Paths.Home));
+        var botService = new BotService(botStore, catalog, scanner, session.Settings, pathComparer, home);
+        using var bridge = new AwBotRuntimeBridge(
+            botService,
+            botStore,
+            groups: null,
+            sidebarState: sidebar,
+            dispatcher: session.PlatformServices.Dispatcher);
+
+        string? resolvedHostKey = null;
+        bridge.RemoteHostClientResolver = key =>
+        {
+            resolvedHostKey = key;
+            return null;
+        };
+
+        bridge.Load();
+        var bot = bridge.CreateBot(new NewBotRequest(
+            Name: "Cloud Helper",
+            AgentId: "claude",
+            Color: "#5B5BD6",
+            TemplateId: "blank",
+            Soul: "Remote assistant",
+            HostDeviceKey: "remote:cloud-box-01"));
+        var homeChatId = bot.HomeChatId;
+        Assert.NotNull(homeChatId);
+        Assert.True(botService.SetChatSessionId(homeChatId!, "acp-home-old", isAcp: true));
+        Assert.True(botService.SetChatSessionId(homeChatId!, "cli-home-old", isAcp: false));
+        botStore.Flush();
+
+        bridge.ClearChat(bot.Id, homeChatId!);
+
+        Assert.Equal("remote:cloud-box-01", resolvedHostKey);
+        var updatedBot = Assert.Single(bridge.Bots, b => b.Id == bot.Id);
+        var homeChat = Assert.Single(updatedBot.Chats, c => c.Id == homeChatId);
+        Assert.True(homeChat.IsOpen);
+        Assert.Null(homeChat.AcpSessionId);
+        Assert.Null(homeChat.SessionId);
+
+        using var reloadedStore = new JsonBotStore(session.Paths);
+        reloadedStore.Load();
+        var reloadedHome = Assert.Single(
+            Assert.Single(reloadedStore.Current.Bots, b => b.Id == bot.Id).Chats,
+            c => c.Id == homeChatId);
+        Assert.Null(reloadedHome.AcpSessionId);
+        Assert.Null(reloadedHome.SessionId);
+    }
+
+    [Fact]
+    public async Task AwRemoteBotConversationView_ClearChatAsync_ClearsTimelineAndInvokesCallback()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var bot = new BotDefinition
+        {
+            Id = "bot-cloud-1",
+            Name = "Cloud Bot",
+            HostDeviceKey = "remote:cloud-01",
+            HomeChatId = "home-1",
+            ActiveChatId = "home-1",
+            Chats =
+            [
+                new BotChat
+                {
+                    Id = "home-1",
+                    Kind = BotChatKind.Home,
+                    Title = "Home Chat",
+                    IsOpen = true,
+                    Status = BotChatStatus.Idle,
+                },
+            ],
+        };
+
+        var clearedRemote = false;
+        var view = new AwRemoteBotConversationView
+        {
+            Bot = bot,
+            RemoteItemId = "home-1",
+            OnClearChatAsync = _ =>
+            {
+                clearedRemote = true;
+                return Task.CompletedTask;
+            },
+        };
+
+        using var mounted = session.MountNode(view);
+        view.ApplySnapshot(new Octopus.Remote.Protocol.AcpSnapshotMessage
+        {
+            ItemId = "home-1",
+            AgentId = "claude",
+            AgentName = "Cloud Bot",
+            State = Octopus.Remote.Protocol.AcpStates.Ready,
+            Entries =
+            [
+                new Octopus.Remote.Protocol.AcpEntryMessage
+                {
+                    Id = "e1",
+                    Kind = Octopus.Remote.Protocol.AcpEntryKinds.User,
+                    Text = "hello",
+                },
+            ],
+        });
+        Assert.Single(view.SessionState.Messages);
+
+        await view.ClearChatAsync(ct);
+
+        Assert.True(clearedRemote);
+        Assert.Empty(view.SessionState.Messages);
+    }
+
+    [Fact]
     public void AgentTimelineView_SwitchingBetweenBotSessions_PreservesSavedScrollPositionOnState()
     {
         using var session = AwTestApp.Fresh();

@@ -6,6 +6,7 @@ using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.App.Localization;
 using Octopus.App.Shell;
+using Octopus.Core.Common;
 
 namespace Octopus.App.Workspace;
 
@@ -255,6 +256,12 @@ public sealed class AwDockLayoutView : Component
         }
 
         if (ReferenceEquals(pane.Group, targetGroup) && targetGroup.Panes.Count <= 1)
+        {
+            return false;
+        }
+
+        var createsAdditionalGroup = pane.Group is null || pane.Group.Panes.Count > 1;
+        if (createsAdditionalGroup && !SplitScreenPolicy.CanCreateSplitGroup(workspace.AllGroups().Count()))
         {
             return false;
         }
@@ -953,21 +960,25 @@ public sealed class AwDockLayoutView : Component
         };
     }
 
+    private bool CanCreateAdditionalSplitGroup() =>
+        Workspace is not null && SplitScreenPolicy.CanCreateSplitGroup(Workspace.AllGroups().Count());
+
     private Node BuildGroupOverflowMenu(DockGroup group, bool isTopRight)
     {
         var rightOffset = isTopRight ? "42px" : "8px";
         var hasMultiple = group.Panes.Count > 1;
         var hasAny = group.Panes.Count > 0;
+        var canSplitMore = hasAny && CanCreateAdditionalSplitGroup();
 
         var items = new NodeList
         {
-            BuildMenuItem(ArcIcons.Columns2, AppLangResources.Get(AppLangResourceKind.SplitRight), enabled: hasAny, () =>
+            BuildMenuItem(ArcIcons.Columns2, AppLangResources.Get(AppLangResourceKind.SplitRight), enabled: canSplitMore, () =>
             {
                 _openMenuGroupId = null;
                 OnSplitRight?.Invoke(group);
                 Bump();
             }),
-            BuildMenuItem(ArcIcons.Rows2, AppLangResources.Get(AppLangResourceKind.TabMenuNewGroupBelow), enabled: hasAny, () =>
+            BuildMenuItem(ArcIcons.Rows2, AppLangResources.Get(AppLangResourceKind.TabMenuNewGroupBelow), enabled: canSplitMore, () =>
             {
                 _openMenuGroupId = null;
                 OnSplitDown?.Invoke(group);
@@ -1023,16 +1034,21 @@ public sealed class AwDockLayoutView : Component
     {
         var hasOtherClosable = group.Panes.Any(p => p.CanClose && !ReferenceEquals(p, pane));
         var hasAnyClosable = group.Panes.Any(static p => p.CanClose);
-        var canSplitLeft = OnSplitPaneLeft is not null
-            || (pane.CanMove && group.Panes.Count > 1);
-        var canSplitRight = OnSplitPaneRight is not null
-            || OnSplitRight is not null
-            || (pane.CanMove && group.Panes.Count > 1);
-        var canSplitUp = OnSplitPaneUp is not null
-            || (pane.CanMove && group.Panes.Count > 1);
-        var canSplitDown = OnSplitPaneDown is not null
-            || OnSplitDown is not null
-            || (pane.CanMove && group.Panes.Count > 1);
+        var canCreateSplitGroup = CanCreateAdditionalSplitGroup();
+        var canSplitLeft = canCreateSplitGroup
+            && (OnSplitPaneLeft is not null
+                || (pane.CanMove && group.Panes.Count > 1));
+        var canSplitRight = canCreateSplitGroup
+            && (OnSplitPaneRight is not null
+                || OnSplitRight is not null
+                || (pane.CanMove && group.Panes.Count > 1));
+        var canSplitUp = canCreateSplitGroup
+            && (OnSplitPaneUp is not null
+                || (pane.CanMove && group.Panes.Count > 1));
+        var canSplitDown = canCreateSplitGroup
+            && (OnSplitPaneDown is not null
+                || OnSplitDown is not null
+                || (pane.CanMove && group.Panes.Count > 1));
         var isFileTab = IsPaneFileTab?.Invoke(pane) == true;
         var isDetached = IsPaneDetached?.Invoke(pane) == true;
 
@@ -1731,6 +1747,15 @@ public sealed class AwDockLayoutView : Component
             if (zone == DockDropZone.Center && isSelfGroup)
             {
                 zone = null;
+            }
+
+            if (zone is not null && zone != DockDropZone.Center)
+            {
+                var createsAdditionalGroup = _pendingDragPane.Group is null || _pendingDragPane.Group.Panes.Count > 1;
+                if (createsAdditionalGroup && !SplitScreenPolicy.CanCreateSplitGroup(groups.Count))
+                {
+                    zone = null;
+                }
             }
 
             if (zone is not null)
