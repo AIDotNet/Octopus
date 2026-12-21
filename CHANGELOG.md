@@ -2,6 +2,12 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.1.1000-preview.5 — 2026-12-21
+
+### 修复
+
+- **HarmonyOS HAP 打包移除遗留 Avalonia 桥接依赖**：`packaging/awaui/pack-ohos.sh` 在 staging 阶段改用 `entry/oh-package.json5` 并附带 `types/libawaui_ohos_bridge` 类型声明目录，同时清理遗留的 `octopus_ohos_bridge` / `libavalonia_ohos_bridge` 引用，修复 `v1.1.1000-preview.4` 中 `ohpm install` 报错 `libavalonia_ohos_bridge does not exist` 导致 HarmonyOS 发布任务失败的问题。
+
 ## 1.1.1000-preview.4 — 2026-12-21
 
 ### 新功能与改进
