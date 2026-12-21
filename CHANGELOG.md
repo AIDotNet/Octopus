@@ -2,6 +2,26 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.1.1000-preview.8 — 2026-12-22
+
+### 新功能与改进
+
+- **云桌面 ODP（Octopus Desktop Protocol）与跨端 H.264 硬件解码**：
+  - 新增自研 ODP 远程桌面协议（`OdpProtocol` / `OdpEncoder` / `OdpClient` / `OdpTileCache`）与 X11 采集编码通道（`X11OdpCaptureAttachment` / `FfmpegH264Encoder`），并扩展 RFB Tight 解码器与像素路径；
+  - 桌面端与移动端全面接入平台原生 H.264 硬件解码器：macOS `AppleVideoToolboxH264Decoder`、Windows `WindowsMediaFoundationH264Decoder`、Android `AndroidMediaCodecH264Decoder`、HarmonyOS `OhosAvCodecH264Decoder` 及 FFmpeg 回退管线，大幅提升云桌面流畅度与带宽利用率。
+- **新增 DeepSeek Harness（`dsh`）内置智能体**：支持原生 ACP 方言（`deepseek-harness`）与 `deepseekHarnessHomeOverlay` 多协议模型提供商配置隔离，补齐图标与目录元数据。
+- **移动端 Bot 设置与编辑体验升级**：
+  - Bot 设置页新增智能体切换（`bot-agent-picker`），切换智能体时与桌面端一致自动清理旧提供商/模型覆盖，模型提供商列表与可选模型列表同步跟随所选智能体自动过滤并刷新；
+  - 新增 `MobileScrollableTextArea` 触摸滚动多行编辑器，修复 `SOUL.md` / `MEMORY.md`、文件编辑及弹窗多行输入在移动端长段落自动换行时无法滚动的问题，并补齐 `BotDetailPage` / `FileViewerPage` 软键盘避让。
+- **SSH 密码认证与智能体 CLI 更新检测**：新增 `SshPasswordAuth` 与设置页密码认证支持（`AwSshPageView`）；新增 `AgentCliUpdates` / `AgentUpgradeSource` 支持在智能体设置页检查与升级各智能体 CLI。
+- **ACP 空闲会话自动回收与多屏分屏上限策略**：新增 `AwAcpIdleReaper` 定期挂起超时无活动的 ACP 子进程释放资源（#431）；新增 `SplitScreenPolicy` 约束单屏/多屏同时分屏的 Dock 分组上限（#376）；移动端 Teams 国际化与 Wallet 账单页面性能同步优化。
+
+### 修复
+
+- **修复 Bot 群组交接将接口报错误判为已完成的问题**（#426）：新增 `BotGroupReplyClassifier`，准确识别地区限制、配额不足及 HTTP 401/403/429/5xx 等提供商错误回复，避免将异常回合标记为成功完成；同步完善 Bot 定时任务 MCP 服务与远程 Bot 对话视图。
+- **修复移动端远程会话、Bot 同步与登录提示问题**：修复 `LiveRemoteWorkspace.UpsertBotLocked` 未同步更新 `RemoteBot.AgentId` 的问题，完善移动端远程连接桥、会话详情与设备页状态同步。
+- **修复文件路径检测与时间线消息展示细节**：增强 `FilePathDetector` 路径识别，优化 `AwAgentTimelineMessageRow` 与多处对话框交互。
+
 ## 1.1.1000-preview.7 — 2026-12-22
 
 ### 新功能与改进
