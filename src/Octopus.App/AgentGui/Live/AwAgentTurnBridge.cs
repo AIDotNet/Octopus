@@ -3318,17 +3318,21 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     private void SyncWorkflowTasksOnUi(IReadOnlyList<AcpPlanEntry> entries)
     {
+        var settleInProgress = !HasActiveRootTurnOnUi();
         _state.ActivityTray.WorkflowTasks.Clear();
         for (var i = 0; i < entries.Count; i++)
         {
             var entry = entries[i];
             var id = string.IsNullOrWhiteSpace(entry.Id) ? (i + 1).ToString(CultureInfo.InvariantCulture) : entry.Id;
             var blockedBy = entry.BlockedBy.Count > 0 ? string.Join(", ", entry.BlockedBy) : null;
+            var status = settleInProgress && string.Equals(entry.Status, "in_progress", StringComparison.OrdinalIgnoreCase)
+                ? "paused"
+                : entry.Status;
             _state.ActivityTray.WorkflowTasks.Add(new AwWorkflowTaskItem(
                 Id: id,
                 DisplayId: $"#{id}",
                 DisplayTitle: entry.Content,
-                Status: entry.Status,
+                Status: status,
                 ActiveForm: entry.ActiveForm,
                 Owner: entry.Owner,
                 BlockedByText: blockedBy));

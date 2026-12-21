@@ -1,4 +1,6 @@
+using System.Text.Json;
 using AwAUI;
+using Octopus.Acp.Dialects;
 using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Acp.Transport;
@@ -1231,6 +1233,109 @@ public sealed class LiveAcpSessionTests
         Assert.False(replayState.ActivityTray.HasRunning);
         Assert.True(replayState.ActivityTray.HasPaused);
         Assert.True(replayState.ActivityTray.WorkflowTasks[2].IsPaused);
+    }
+
+    [Fact]
+    public async Task Issue433_antigravity_update_steps_mounted_activity_tray_stops_spinning_after_quota_end_turn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var agyDialect = new AcpDialectRegistry().Resolve("antigravity");
+        using var agyStepsDoc = JsonDocument.Parse("""
+            {
+              "toolCallId": "call_steps_agy_1",
+              "name": "update_steps",
+              "title": "Run update_steps",
+              "status": "completed",
+              "rawInput": {
+                "steps": [
+                  { "status": "done", "title": "修复P1宿主扩展" },
+                  { "status": "done", "title": "修复P1工作台交互" },
+                  { "status": "in_progress", "title": "修复P2主题动效焦点与无障碍" },
+                  { "status": "pending", "title": "修复P3排版细节" }
+                ]
+              }
+            }
+            """);
+        var agyStepsUpdate = AcpProtocolParser.ParseToolCallUpdate(agyStepsDoc.RootElement, agyDialect);
+        Assert.Equal("todo_write", agyStepsUpdate.WorkflowAction);
+        Assert.Equal(4, agyStepsUpdate.WorkflowTasks.Count);
+
+        var uiTransport = new InMemoryFakeAgentTransport { ProtocolVersion = 1 };
+        var uiState = new AwAgentGuiTabState
+        {
+            AgentId = "agy",
+            AgentName = "Antigravity CLI",
+            WorkingDirectory = session.Paths.Root,
+        };
+        uiState.ActivityTray.IsExpanded = true;
+        await using var uiController = new AwAcpSessionController(uiState, uiTransport);
+        var tabView = new AwAgentGuiTabView { State = uiState, MarkdownServices = AwMarkdownServicesFactory.Shared };
+        uiController.BindToTabView(tabView);
+        using var mounted = session.MountNode(tabView, new Size(1080, 760));
+        await uiController.StartAsync(cancellationToken: ct);
+        var root = mounted.Root.RootElement;
+
+        // 1. Mid-turn update_steps marks #3 in_progress; while running, header spinner is rendered.
+        //    Then quota-exhausted end_turn settles #3 to paused and removes all spinners.
+        uiTransport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            uiTransport.Emit(new AcpToolCallEvent(agyStepsUpdate));
+            session.PumpFrames(2);
+            Assert.True(uiState.ActivityTray.HasRunning);
+            Assert.Single(AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "activity-tray-spinner"));
+
+            uiTransport.Emit(new AcpTextDeltaEvent("message", "Individual quota reached. Resets in 64h.", "m-agy-quota"));
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        await uiController.SendPromptAsync("需要", cancellationToken: ct);
+        session.PumpFrames(2);
+
+        Assert.False(uiState.ActivityTray.HasRunning);
+        Assert.True(uiState.ActivityTray.HasPaused);
+        Assert.True(uiState.ActivityTray.WorkflowTasks[2].IsPaused);
+        Assert.Empty(AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "activity-tray-spinner"));
+        Assert.Single(AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "activity-tray-paused"));
+        Assert.Single(AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "agent-task-paused-icon"));
+
+        // 2. Late ACP v1 AcpPlanEvent arriving while idle must never re-arm a spinning in_progress task.
+        uiTransport.Emit(new AcpPlanEvent(
+        [
+            new AcpPlanEntry { Id = "1", Content = "修复P1宿主扩展", Status = "completed" },
+            new AcpPlanEntry { Id = "2", Content = "修复P1工作台交互", Status = "completed" },
+            new AcpPlanEntry { Id = "3", Content = "修复P2主题动效焦点与无障碍", Status = "in_progress" },
+            new AcpPlanEntry { Id = "4", Content = "修复P3排版细节", Status = "pending" },
+        ]));
+        session.PumpFrames(2);
+        Assert.False(uiState.ActivityTray.HasRunning);
+        Assert.True(uiState.ActivityTray.HasPaused);
+        Assert.True(uiState.ActivityTray.WorkflowTasks[2].IsPaused);
+        Assert.Empty(AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "activity-tray-spinner"));
+
+        // 3. Follow-up prompt completing all steps clears paused and marks 4/4 done.
+        uiTransport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            uiTransport.Emit(new AcpPlanEvent(
+            [
+                new AcpPlanEntry { Id = "1", Content = "修复P1宿主扩展", Status = "completed" },
+                new AcpPlanEntry { Id = "2", Content = "修复P1工作台交互", Status = "completed" },
+                new AcpPlanEntry { Id = "3", Content = "修复P2主题动效焦点与无障碍", Status = "completed" },
+                new AcpPlanEntry { Id = "4", Content = "修复P3排版细节", Status = "completed" },
+            ]));
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        await uiController.SendPromptAsync("继续", cancellationToken: ct);
+        session.PumpFrames(2);
+        Assert.False(uiState.ActivityTray.HasRunning);
+        Assert.False(uiState.ActivityTray.HasPaused);
+        Assert.True(uiState.ActivityTray.IsAllWorkflowTasksCompleted);
+        Assert.Empty(AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "activity-tray-spinner"));
+        Assert.Empty(AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "activity-tray-paused"));
     }
 
     private static void EmitTool(InMemoryFakeAgentTransport transport, string id, string kind, string title)
