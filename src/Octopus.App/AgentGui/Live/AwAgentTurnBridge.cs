@@ -1373,7 +1373,39 @@ public sealed class AwAgentTurnBridge : IDisposable
 
         if (isPlan)
         {
-            PopulatePlanSteps(card, request.PlanMarkdown ?? request.ToolCall.PlanMarkdown);
+            var planMd = request.PlanMarkdown ?? request.ToolCall.PlanMarkdown;
+            if (!string.IsNullOrWhiteSpace(planMd))
+            {
+                card.PlanMarkdown = planMd;
+            }
+
+            PopulatePlanSteps(card, planMd);
+        }
+        else if (request.Options.Count > 0)
+        {
+            foreach (var opt in request.Options)
+            {
+                var variant = opt.Kind switch
+                {
+                    "allow_once" => "primary",
+                    "reject_once" or "reject_always" => "ghost",
+                    _ => "secondary",
+                };
+                var label = string.IsNullOrWhiteSpace(opt.Name) ? opt.OptionId : opt.Name;
+                card.ActionOptions.Add(new AwApprovalActionOption(opt.OptionId, label, variant));
+            }
+
+            card.OnSelectActionOption = (c, optionId) =>
+            {
+                var picked = request.Options.FirstOrDefault(o => string.Equals(o.OptionId, optionId, StringComparison.Ordinal));
+                var resolution = picked is not null && !string.IsNullOrWhiteSpace(picked.Name)
+                    ? picked.Name
+                    : AppLangResources.Get(AppLangResourceKind.AgentGuiToolDone);
+                CompleteApprovalCard(c, resolution);
+                _pendingApprovals.TryRemove(cardId, out _);
+                NotifyPostApprovalActivityOnUi();
+                tcs.TrySetResult(optionId);
+            };
         }
 
         card.OnApprove = c =>
@@ -2429,6 +2461,11 @@ public sealed class AwAgentTurnBridge : IDisposable
                     if (noticeEvt.Notice.WillRetry)
                     {
                         _state.StatusText = text;
+                        if (_activeAssistantItem is { IsStreaming: true } streamingItem)
+                        {
+                            streamingItem.LiveNoticeText = text;
+                        }
+
                         break;
                     }
 
@@ -3872,6 +3909,9 @@ public sealed class AwAgentTurnBridge : IDisposable
             {
                 _state.SessionCostCurrency = usage.CostCurrency;
             }
+
+            var currency = string.IsNullOrWhiteSpace(_state.SessionCostCurrency) ? "USD" : _state.SessionCostCurrency;
+            _state.Composer.TelemetrySessionCostText = $"{currency} {_state.SessionCostAmount:0.####}";
         }
     }
 
@@ -3881,11 +3921,18 @@ public sealed class AwAgentTurnBridge : IDisposable
         if (usage.InputTokens > 0)
         {
             _state.SessionInputTokens = usage.InputTokens;
+            _state.Composer.TelemetryInputTokensText = FormatTokenCount(usage.InputTokens);
         }
 
         if (usage.OutputTokens > 0)
         {
             _state.SessionOutputTokens = usage.OutputTokens;
+            _state.Composer.TelemetryOutputTokensText = FormatTokenCount(usage.OutputTokens);
+        }
+
+        if (usage.ThoughtTokens is > 0)
+        {
+            _state.Composer.TelemetryThoughtTokensText = FormatTokenCount(usage.ThoughtTokens.Value);
         }
 
         if (total > 0)
@@ -3900,12 +3947,21 @@ public sealed class AwAgentTurnBridge : IDisposable
         if (usage.CachedReadTokens is > 0)
         {
             _state.SessionCacheReadTokens = usage.CachedReadTokens.Value;
-            _state.Composer.CacheUsageText = $"Cache {FormatTokenCount(usage.CachedReadTokens.Value)}";
+            var cachedReadText = FormatTokenCount(usage.CachedReadTokens.Value);
+            _state.Composer.CacheUsageText = $"Cache {cachedReadText}";
+            _state.Composer.TelemetryCacheReadText = cachedReadText;
+            var denom = usage.InputTokens + usage.CachedReadTokens.Value;
+            if (denom > 0)
+            {
+                var hitPct = usage.CachedReadTokens.Value * 100.0 / denom;
+                _state.Composer.TelemetryCacheHitText = $"{hitPct:0.#}%";
+            }
         }
 
         if (usage.CachedWriteTokens is > 0)
         {
             _state.SessionCacheWriteTokens = usage.CachedWriteTokens.Value;
+            _state.Composer.TelemetryCacheWriteText = FormatTokenCount(usage.CachedWriteTokens.Value);
         }
     }
 

@@ -4,7 +4,7 @@
 @using AwAUI.Imaging
 @using AwAUI.Platform
 @using ArcButton = global::AwA.Arc.Button
-@using ArcTextarea = global::AwA.Arc.Textarea
+@using NativeTextArea = global::AwAUI.UI.TextArea
 @using Octopus.App.Appearance.Overlays
 @using Octopus.App.Collab
 @using Octopus.App.Localization
@@ -31,7 +31,8 @@
              @onpointerdown="HandleResizeGripPointerDown"
              @onpointermove="HandleResizeGripPointerMove"
              @onpointerup="HandleResizeGripPointerUp"
-             @onpointercancel="HandleResizeGripPointerCancel">
+             @onpointercancel="HandleResizeGripPointerCancel"
+             @ondblclick="HandleResizeGripDoubleClick">
             <span class="aw-composer-resize-pill"></span>
         </div>
 
@@ -180,11 +181,15 @@
 
         <div class="aw-composer-input-host" data-slot="composer-input-host" @onkeydown="HandleComposerKeyDown">
             <div class="aw-composer-input-grow">
-                <ArcTextarea Value="@State.InputText"
-                             ValueChanged="HandleInputChanged"
-                             Rows="@State.ComposerRows"
-                             Disabled="@(!State.IsInputEnabled)"
-                             Placeholder="@State.EffectiveComposerPlaceholder" />
+                <NativeTextArea Ref="@_composerInputRef"
+                                Value="@State.InputText"
+                                Disabled="@(!State.IsInputEnabled)"
+                                Placeholder="@State.EffectiveComposerPlaceholder"
+                                HighlightSpans="@BuildMentionHighlightSpans()"
+                                Style="@($"min-height: {Math.Max(1, State.ComposerRows) * 22 + 20}px; width: 100%;")"
+                                OnInput="HandleNativeInputChanged"
+                                OnSelectionChange="HandleComposerSelectionChanged"
+                                OnPaste="HandleComposerPaste" />
             </div>
             @if (State.HasPromptSuggestion)
             {
@@ -767,6 +772,8 @@
     private bool _isDragOver;
 
     private readonly HashSet<string> _expandedQuoteIds = new(StringComparer.Ordinal);
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _composerInputRef = new();
+    private bool _plainPasteRequested;
 
     private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -796,7 +803,6 @@
     private long _resizePointerId = -1;
     private double _resizeStartY;
     private int _resizeStartRows = AwComposerState.DefaultComposerRows;
-    private DateTimeOffset _lastResizeClickUtc;
     private const double ResizePixelsPerRow = 20.0;
 
     private static bool IsZh => AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
@@ -894,16 +900,27 @@
     {
         ArgumentNullException.ThrowIfNull(row);
         var text = State.InputText ?? string.Empty;
+        var inputEl = _composerInputRef.Current as global::AwAUI.UI.InputElement;
+        var caret = inputEl is not null ? Math.Clamp(inputEl.SelectionEnd, 0, text.Length) : text.Length;
         var triggerChar = State.MentionPicker.Mode == AwMentionPickerMode.SlashCommand ? '/' : '@';
-        var lastTrigger = text.LastIndexOf(triggerChar);
-        if (lastTrigger >= 0 && (lastTrigger == 0 || char.IsWhiteSpace(text[lastTrigger - 1])))
+        var lastTrigger = FindActiveTriggerIndex(text, caret, triggerChar);
+        var inserted = row.InsertText + " ";
+        if (lastTrigger >= 0)
         {
-            State.InputText = text[..lastTrigger] + row.InsertText + " ";
+            if (inputEl is not null && inputEl.IsAttached)
+            {
+                inputEl.ReplaceRange(lastTrigger, caret, inserted, preserveHistory: true);
+                State.InputText = inputEl.Value;
+            }
+            else
+            {
+                State.InputText = text[..lastTrigger] + inserted + text[caret..];
+            }
         }
         else
         {
             var sep = text.Length == 0 || char.IsWhiteSpace(text[^1]) ? string.Empty : " ";
-            State.InputText = text + sep + row.InsertText + " ";
+            State.InputText = text + sep + inserted;
         }
 
         if (row.Category == AwMentionCategory.Sessions)
@@ -1016,6 +1033,127 @@
         Invalidate();
     }
 
+    private void HandleNativeInputChanged(global::AwAUI.UI.InputEvent e)
+    {
+        HandleInputChanged(e.Value);
+    }
+
+    private void HandleComposerSelectionChanged(global::AwAUI.UI.TextSelectionEvent e)
+    {
+        if (!State.IsInputEnabled || string.IsNullOrEmpty(State.InputText))
+        {
+            return;
+        }
+
+        UpdateMentionPickerAtCaret(State.InputText, e.SelectionEnd);
+        Invalidate();
+    }
+
+    private void HandleComposerPaste(global::AwAUI.UI.ClipboardEvent e)
+    {
+        if (_plainPasteRequested)
+        {
+            _plainPasteRequested = false;
+            return;
+        }
+
+        if (!State.SupportsImageAttachments || (ReadClipboardImageAsync is null && ReadClipboardFilesAsync is null))
+        {
+            return;
+        }
+
+        if (ReadClipboardImageAsync is { } readImage)
+        {
+            var imgTask = readImage();
+            if (imgTask.IsCompletedSuccessfully && imgTask.Result is { } bmp)
+            {
+                e.PreventDefault();
+                AttachPastedBitmap(bmp);
+                return;
+            }
+        }
+    }
+
+    private IReadOnlyList<global::AwAUI.UI.InputHighlightSpan>? BuildMentionHighlightSpans()
+    {
+        var text = State.InputText;
+        if (string.IsNullOrEmpty(text) || !text.Contains('@', StringComparison.Ordinal))
+        {
+            return null;
+        }
+
+        var segments = AwMentionHighlighter.Parse(text);
+        List<global::AwAUI.UI.InputHighlightSpan>? spans = null;
+        var offset = 0;
+        var highlightBg = new global::AwAUI.Color(0.31f, 0.55f, 0.97f, 0.18f);
+        for (var i = 0; i < segments.Count; i++)
+        {
+            var seg = segments[i];
+            if (seg.IsMention && seg.Text.Length > 0)
+            {
+                spans ??= [];
+                spans.Add(new global::AwAUI.UI.InputHighlightSpan(offset, offset + seg.Text.Length, Background: highlightBg));
+            }
+
+            offset += seg.Text.Length;
+        }
+
+        return spans;
+    }
+
+    private static int FindActiveTriggerIndex(string text, int caret, char trigger)
+    {
+        var limit = Math.Clamp(caret, 0, text.Length);
+        for (var i = limit - 1; i >= 0; i--)
+        {
+            var ch = text[i];
+            if (ch == trigger)
+            {
+                if (trigger == '/' && i != 0)
+                {
+                    return -1;
+                }
+
+                if (i == 0 || char.IsWhiteSpace(text[i - 1]))
+                {
+                    return i;
+                }
+
+                return -1;
+            }
+
+            if (char.IsWhiteSpace(ch))
+            {
+                return -1;
+            }
+        }
+
+        return -1;
+    }
+
+    private void UpdateMentionPickerAtCaret(string text, int caret)
+    {
+        var limit = Math.Clamp(caret, 0, text.Length);
+        var slashIdx = FindActiveTriggerIndex(text, limit, '/');
+        if (slashIdx == 0)
+        {
+            State.MentionPicker.OpenSlashCommands(text[1..limit]);
+            return;
+        }
+
+        var atIdx = FindActiveTriggerIndex(text, limit, '@');
+        if (atIdx >= 0)
+        {
+            State.MentionPicker.OpenMention(text[(atIdx + 1)..limit]);
+            return;
+        }
+
+        if (State.MentionPicker.IsOpen)
+        {
+            State.MentionPicker.Close();
+        }
+    }
+
     private void HandleInputChanged(string value)
     {
         var next = value ?? string.Empty;
@@ -1032,36 +1170,21 @@
             _localHistoryDraft = string.Empty;
         }
 
-        if (next.StartsWith('/') && !next.Contains(' ', StringComparison.Ordinal))
-        {
-            State.MentionPicker.OpenSlashCommands(next[1..]);
-        }
-        else
-        {
-            var lastAt = next.LastIndexOf('@');
-            if (lastAt >= 0 && (lastAt == 0 || char.IsWhiteSpace(next[lastAt - 1])))
-            {
-                var token = next[(lastAt + 1)..];
-                if (!token.Contains(' ', StringComparison.Ordinal) && !token.Contains('\n', StringComparison.Ordinal))
-                {
-                    State.MentionPicker.OpenMention(token);
-                }
-                else if (State.MentionPicker.IsOpen)
-                {
-                    State.MentionPicker.Close();
-                }
-            }
-            else if (State.MentionPicker.IsOpen)
-            {
-                State.MentionPicker.Close();
-            }
-        }
-
+        var caret = _composerInputRef.Current is global::AwAUI.UI.InputElement inputEl
+            ? Math.Clamp(inputEl.SelectionEnd, 0, next.Length)
+            : next.Length;
+        UpdateMentionPickerAtCaret(next, caret);
         Invalidate();
     }
 
     private void HandleComposerKeyDown(global::AwAUI.UI.KeyEvent e)
     {
+        // Never intercept Enter/Tab/Escape while an IME composition (e.g. CJK preedit) is active.
+        if (e.IsComposing)
+        {
+            return;
+        }
+
         var isUp = e.PhysicalKey == PhysicalKey.ArrowUp || string.Equals(e.Key, "ArrowUp", StringComparison.Ordinal);
         var isDown = e.PhysicalKey == PhysicalKey.ArrowDown || string.Equals(e.Key, "ArrowDown", StringComparison.Ordinal);
         var isLeft = e.PhysicalKey == PhysicalKey.ArrowLeft || string.Equals(e.Key, "ArrowLeft", StringComparison.Ordinal);
@@ -1180,6 +1303,15 @@
             e.StopPropagation();
             IsEnginePickerOpen = !IsEnginePickerOpen;
             Invalidate();
+            return;
+        }
+
+        if (isPrimaryMod
+            && !isAlt
+            && isShift
+            && (e.PhysicalKey == PhysicalKey.KeyV || string.Equals(e.Key, "v", StringComparison.OrdinalIgnoreCase)))
+        {
+            _plainPasteRequested = true;
             return;
         }
 
@@ -2042,21 +2174,6 @@
 
         e.StopPropagation();
         e.PreventDefault();
-        var now = DateTimeOffset.UtcNow;
-        if ((now - _lastResizeClickUtc).TotalMilliseconds <= 350)
-        {
-            _lastResizeClickUtc = DateTimeOffset.MinValue;
-            if (State.ComposerRows != AwComposerState.DefaultComposerRows)
-            {
-                State.ComposerRows = AwComposerState.DefaultComposerRows;
-                OnComposerRowsChanged?.Invoke(State.ComposerRows);
-                Invalidate();
-            }
-
-            return;
-        }
-
-        _lastResizeClickUtc = now;
         e.CurrentTarget?.SetPointerCapture(e.PointerId);
         _isResizingComposer = true;
         _resizePointerId = e.PointerId;
@@ -2108,6 +2225,17 @@
         _resizePointerId = -1;
         OnComposerRowsChanged?.Invoke(State.ComposerRows);
         Invalidate();
+    }
+
+    private void HandleResizeGripDoubleClick(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        if (State.ComposerRows != AwComposerState.DefaultComposerRows)
+        {
+            State.ComposerRows = AwComposerState.DefaultComposerRows;
+            OnComposerRowsChanged?.Invoke(State.ComposerRows);
+            Invalidate();
+        }
     }
 
     private void ToggleQuoteExpanded(string id)

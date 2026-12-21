@@ -17,6 +17,8 @@
                                    OnLoadMoreHistory="@OnLoadMoreHistory"
                                    OnHistoryScopeChanged="@OnHistoryScopeChanged"
                                    OnExportConversation="@OnExportConversation"
+                                   OnClearTimeline="@OnClearTimeline"
+                                   OnLogout="@OnLogout"
                                    OnCopyConversation="@OnCopyConversation"
                                    OnOpenMcp="@OnOpenMcp"
                                    OnOpenMcpSettings="@OnOpenMcpSettings"
@@ -310,7 +312,10 @@
                             OnClearBackgroundActivities="@OnClearBackgroundActivities"
                             OnCopyDetail="@OnCopyMessageText"
                             OnFocusTaskOwner="@OnFocusTaskOwner"
-                            OnSelectSubagent="HandleSelectSubagent" />
+                            OnSelectSubagent="HandleSelectSubagent"
+                            OnStopSubagent="@OnStopSubagent"
+                            OnDismissShell="@OnDismissShell"
+                            OnFocusCollab="@OnFocusCollab" />
 
         <AwAgentQueuedPromptsTrayView State="@State.QueuedPrompts"
                                       CanResume="@(!State.Composer.IsTurnActive)"
@@ -387,7 +392,10 @@
                              OnRefreshModels="@OnRefreshModels"
                              OnEngineTabSelected="@OnEngineTabSelected"
                              OnBackendSelected="@OnBackendSelected"
-                             OnSwitchAgent="@OnSwitchAgent" />
+                             OnSwitchAgent="@OnSwitchAgent"
+                             OnComposerRowsChanged="@OnComposerRowsChanged"
+                             OnPromptSuggestionsGlobalChanged="@OnPromptSuggestionsGlobalChanged"
+                             OnPromptSuggestionsAgentModeChanged="@OnPromptSuggestionsAgentModeChanged" />
     </div>
 
     <AwAgentScriptPreviewView State="@State.ScriptPreview" />
@@ -519,6 +527,22 @@
     public Action<string, string?>? OnSwitchAgent { get; set; }
 
     public Action<string>? OnSideQuest { get; set; }
+
+    public Action? OnClearTimeline { get; set; }
+
+    public Action? OnLogout { get; set; }
+
+    public Action<AwSubagentActivityItem>? OnStopSubagent { get; set; }
+
+    public Action<string>? OnDismissShell { get; set; }
+
+    public Action<string>? OnFocusCollab { get; set; }
+
+    public Action<int>? OnComposerRowsChanged { get; set; }
+
+    public Action<bool>? OnPromptSuggestionsGlobalChanged { get; set; }
+
+    public Action<string>? OnPromptSuggestionsAgentModeChanged { get; set; }
 
     public Action<string>? OnQuickPromptSelected { get; set; }
 
@@ -676,6 +700,14 @@
         OnReconnect = next.OnReconnect;
         OnSwitchAgent = next.OnSwitchAgent;
         OnSideQuest = next.OnSideQuest;
+        OnClearTimeline = next.OnClearTimeline;
+        OnLogout = next.OnLogout;
+        OnStopSubagent = next.OnStopSubagent;
+        OnDismissShell = next.OnDismissShell;
+        OnFocusCollab = next.OnFocusCollab;
+        OnComposerRowsChanged = next.OnComposerRowsChanged;
+        OnPromptSuggestionsGlobalChanged = next.OnPromptSuggestionsGlobalChanged;
+        OnPromptSuggestionsAgentModeChanged = next.OnPromptSuggestionsAgentModeChanged;
         OnQuickPromptSelected = next.OnQuickPromptSelected;
         OnLinkClicked = next.OnLinkClicked;
         OnOpenDiff = next.OnOpenDiff;
