@@ -65,9 +65,27 @@ public sealed class AwWorkspaceView : Component
 
     public Action? OnNewAgent { get; set; }
 
+    public Action<double, double>? OnNewAgentAnchored { get; set; }
+
     public Action? OnNewBot { get; set; }
 
     public Action? OnOpenFile { get; set; }
+
+    public Action? OnStarOnGitHub { get; set; }
+
+    public Action? OnOpenOnboarding { get; set; }
+
+    public Action<DockPane, string>? OnRenamePane { get; set; }
+
+    public Action<DockPane>? OnOpenPaneExternal { get; set; }
+
+    public Action<DockPane>? OnRevealPaneFile { get; set; }
+
+    public Action<DockPane>? OnCopyPanePath { get; set; }
+
+    public Func<DockPane, bool>? IsPaneFileTab { get; set; }
+
+    public Func<DockPane, bool>? IsPaneDetached { get; set; }
 
     public Action<DockGroup?, double>? OnAddTabRequested { get; set; }
 
@@ -124,7 +142,12 @@ public sealed class AwWorkspaceView : Component
                 motionChildren.Add(BuildNonDockTopStrip(showAddButton: false));
             }
 
-            motionChildren.Add(new AwNoProjectView { OnNewProject = OnNewProject });
+            motionChildren.Add(new AwNoProjectView
+            {
+                OnNewProject = OnNewProject,
+                OnOpenOnboarding = OnOpenOnboarding,
+                OnStarOnGitHub = OnStarOnGitHub,
+            });
         }
         else if (activeWorkspace is not null && ActivePaneCount > 0)
         {
@@ -139,7 +162,9 @@ public sealed class AwWorkspaceView : Component
                 {
                     OnNewTerminal = OnNewTerminal,
                     OnNewAgent = OnNewAgent,
+                    OnNewAgentAnchored = OnNewAgentAnchored,
                     OnOpenFile = OnOpenFile,
+                    OnStarOnGitHub = OnStarOnGitHub,
                 },
                 OnActivatePane = HandleActivatePane,
                 OnClosePane = HandleClosePane,
@@ -155,6 +180,12 @@ public sealed class AwWorkspaceView : Component
                     }
                 },
                 OnDetachTabRequested = OnDetachTabRequested,
+                OnRenamePane = OnRenamePane,
+                OnOpenPaneExternal = OnOpenPaneExternal,
+                OnRevealPaneFile = OnRevealPaneFile,
+                OnCopyPanePath = OnCopyPanePath,
+                IsPaneFileTab = IsPaneFileTab,
+                IsPaneDetached = IsPaneDetached,
                 OnAddTabRequested = HandleAddTabRequested,
                 OnSplitRight = HandleSplitRight,
                 OnSplitDown = HandleSplitDown,
@@ -175,7 +206,9 @@ public sealed class AwWorkspaceView : Component
                 {
                     OnNewTerminal = OnNewTerminal,
                     OnNewAgent = OnNewAgent,
+                    OnNewAgentAnchored = OnNewAgentAnchored,
                     OnOpenFile = OnOpenFile,
+                    OnStarOnGitHub = OnStarOnGitHub,
                 };
 
             motionChildren = new NodeList();
@@ -492,12 +525,22 @@ public sealed class AwWorkspaceView : Component
         OnNewProject = o.OnNewProject;
         OnNewTerminal = o.OnNewTerminal;
         OnNewAgent = o.OnNewAgent;
+        OnNewAgentAnchored = o.OnNewAgentAnchored;
         OnNewBot = o.OnNewBot;
         OnOpenFile = o.OnOpenFile;
+        OnStarOnGitHub = o.OnStarOnGitHub;
+        OnOpenOnboarding = o.OnOpenOnboarding;
+        OnRenamePane = o.OnRenamePane;
+        OnOpenPaneExternal = o.OnOpenPaneExternal;
+        OnRevealPaneFile = o.OnRevealPaneFile;
+        OnCopyPanePath = o.OnCopyPanePath;
+        IsPaneFileTab = o.IsPaneFileTab;
+        IsPaneDetached = o.IsPaneDetached;
         OnAddTabRequested = o.OnAddTabRequested;
         OnDragStart = o.OnDragStart;
         OnTitleDoubleClick = o.OnTitleDoubleClick;
         OnActivePaneChanged = o.OnActivePaneChanged;
+        OnDetachTabRequested = o.OnDetachTabRequested;
 
         var nextContextKey = ResolveContextKey();
         _lastContextKey = nextContextKey;

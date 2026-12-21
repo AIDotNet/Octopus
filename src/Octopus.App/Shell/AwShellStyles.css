@@ -1052,6 +1052,10 @@
     animation: octopus-popover-enter 130ms cubic-bezier(0.16, 1, 0.3, 1);
 }
 
+.octopus-launcher-popover.panel-left {
+    flex-direction: row-reverse;
+}
+
 .octopus-launcher-first {
     display: flex;
     flex-direction: column;

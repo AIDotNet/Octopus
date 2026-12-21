@@ -343,18 +343,30 @@ public static partial class AwSidebarStyles
 
     public static Div BuildCalmRing(int sizePx = 10)
     {
-        var cls = IsReducedMotion ? "octopus-calm-ring reduced-motion" : "octopus-calm-ring";
+        var reduced = IsReducedMotion;
+        var cls = reduced ? "octopus-calm-ring reduced-motion" : "octopus-calm-ring";
         return new Div
         {
             Class = cls,
             Style = FormattableString.Invariant($"width:{sizePx}px;height:{sizePx}px;"),
+            Children =
+            [
+                new AwCalmActivityIndicator
+                {
+                    Kind = AwCalmIndicatorKind.Ring,
+                    ReducedMotion = reduced,
+                    WidthPx = sizePx,
+                    HeightPx = sizePx,
+                },
+            ],
         };
     }
 
     public static Div BuildCalmPulseDot(bool isWaiting = false)
     {
+        var reduced = IsReducedMotion;
         var cls = isWaiting ? "octopus-calm-pulse-dot waiting" : "octopus-calm-pulse-dot";
-        if (IsReducedMotion)
+        if (reduced)
         {
             cls += " reduced-motion";
         }
@@ -364,8 +376,14 @@ public static partial class AwSidebarStyles
             Class = cls,
             Children =
             [
-                new Div { Class = "octopus-calm-pulse-halo" },
-                new Div { Class = "octopus-calm-pulse-core" },
+                new AwCalmActivityIndicator
+                {
+                    Kind = AwCalmIndicatorKind.PulseDot,
+                    IsWaiting = isWaiting,
+                    ReducedMotion = reduced,
+                    WidthPx = 12f,
+                    HeightPx = 12f,
+                },
             ],
         };
         dot.Attributes["data-activity"] = isWaiting ? "waiting" : "working";
@@ -374,11 +392,21 @@ public static partial class AwSidebarStyles
 
     public static Div BuildCalmShimmerBar()
     {
-        var cls = IsReducedMotion ? "octopus-calm-shimmer-bar reduced-motion" : "octopus-calm-shimmer-bar";
+        var reduced = IsReducedMotion;
+        var cls = reduced ? "octopus-calm-shimmer-bar reduced-motion" : "octopus-calm-shimmer-bar";
         var bar = new Div
         {
             Class = cls,
-            Children = [new Div { Class = "octopus-calm-shimmer-glow" }],
+            Children =
+            [
+                new AwCalmActivityIndicator
+                {
+                    Kind = AwCalmIndicatorKind.ShimmerBar,
+                    ReducedMotion = reduced,
+                    WidthPx = 16f,
+                    HeightPx = 5f,
+                },
+            ],
         };
         bar.Attributes["data-activity"] = "working";
         return bar;

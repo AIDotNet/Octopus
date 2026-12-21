@@ -338,17 +338,25 @@
 
                 @if (SupportsAcp)
                 {
-                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                    var isTerminalDefault = DefaultSurface == AgentSurface.Terminal;
+                    <AwA.Arc.Button Variant="@(isTerminalDefault ? ButtonVariant.Primary : ButtonVariant.Secondary)"
                                     Size="ControlSize.Small"
                                     data-action="launch-terminal"
                                     OnClick="@(_ => Launch(AgentSurface.Terminal))">
-                        @AppLangResources.Get(AppLangResourceKind.LaunchTerminal)
+                        @if (isTerminalDefault)
+                        {
+                            <Icon Document="@ArcIcons.Play" Size="12px" />
+                        }
+                        <span>@AppLangResources.Get(AppLangResourceKind.LaunchTerminal)</span>
                     </AwA.Arc.Button>
-                    <AwA.Arc.Button Variant="ButtonVariant.Primary"
+                    <AwA.Arc.Button Variant="@(isTerminalDefault ? ButtonVariant.Secondary : ButtonVariant.Primary)"
                                     Size="ControlSize.Small"
                                     data-action="launch-gui"
                                     OnClick="@(_ => Launch(AgentSurface.Gui))">
-                        <Icon Document="@ArcIcons.Play" Size="12px" />
+                        @if (!isTerminalDefault)
+                        {
+                            <Icon Document="@ArcIcons.Play" Size="12px" />
+                        }
                         <span>@AppLangResources.Get(AppLangResourceKind.LaunchGui)</span>
                     </AwA.Arc.Button>
                 }
@@ -446,6 +454,8 @@
     public string? SandboxNotice { get; set; }
 
     public bool Embedded { get; set; }
+
+    public AgentSurface DefaultSurface { get; set; } = AgentSurface.Gui;
 
     public IAgentCatalog? AgentCatalog
     {

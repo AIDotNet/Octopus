@@ -8,7 +8,9 @@
 @using Octopus.Core.Settings
 @using Octopus.Storage
 
-<div class="octopus-launcher-popover" data-slot="launcher-menu-view">
+<div class="@(PanelOnLeft ? "octopus-launcher-popover panel-left" : "octopus-launcher-popover")"
+     data-slot="launcher-menu-view"
+     data-panel-on-left="@(PanelOnLeft ? "true" : "false")">
     <div class="octopus-launcher-first" data-slot="launcher-first-level">
         @if (!string.IsNullOrWhiteSpace(WorkspaceScopeText))
         {
@@ -84,11 +86,41 @@
             <text class="octopus-launcher-section-heading">@AppLangResources.Get(AppLangResourceKind.SettingsNavAgents)</text>
         }
 
-        @if (EffectiveAgents.Count == 0)
+        @if (ShowRemoteNote)
         {
-            <div style="padding: 6px 8px; display: flex; flex-direction: column; gap: 2px;">
+            <div data-slot="launcher-remote-note" style="padding: 6px 8px;">
+                <text style="font-size: var(--arc-type-xs, 11px); color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.NoAgentsInSshProject)</text>
+            </div>
+        }
+        else if (ShowScanning)
+        {
+            <div data-slot="launcher-scanning" style="padding: 6px 8px;">
+                <text style="font-size: var(--arc-type-xs, 11px); color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.ScanningAgents)</text>
+            </div>
+        }
+        else if (EffectiveAgents.Count == 0)
+        {
+            <div data-slot="launcher-no-agents" style="padding: 6px 8px; display: flex; flex-direction: column; gap: 4px; align-items: flex-start;">
                 <text style="font-size: var(--arc-type-sm, 12px); color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.NoAgentsFound)</text>
                 <text style="font-size: var(--arc-type-xs, 11px); color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.NoAgentsFoundHint)</text>
+                @if (CanOpenOnboarding && OnOpenOnboarding is not null)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                    Size="ControlSize.Small"
+                                    data-action="launcher-open-onboarding"
+                                    OnClick="@(_ => OnOpenOnboarding?.Invoke())">
+                        @AppLangResources.Get(AppLangResourceKind.OnboardingOpen)
+                    </AwA.Arc.Button>
+                }
+                @if (IsRemoteHostProject && OnRescanAgents is not null)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                    Size="ControlSize.Small"
+                                    data-action="launcher-rescan-remote"
+                                    OnClick="@(_ => OnRescanAgents?.Invoke())">
+                        @AppLangResources.Get(AppLangResourceKind.LauncherRescanAgents)
+                    </AwA.Arc.Button>
+                }
             </div>
         }
         else
@@ -200,6 +232,7 @@
                                 IsSandboxActive="@IsSandboxActive"
                                 SandboxNotice="@SandboxNotice"
                                 Embedded="true"
+                                DefaultSurface="@ResolveDefaultSurface(activeSubAgent.Id)"
                                 AgentCatalog="@AgentCatalog"
                                 AccountStore="@AccountStore"
                                 ProviderStore="@ProviderStore"
@@ -242,6 +275,18 @@
     public bool IsTargetWorktree { get; set; }
 
     public bool CanCreateBranchWorkspace { get; set; } = true;
+
+    public bool IsScanning { get; set; }
+
+    public bool ShowRemoteNote { get; set; }
+
+    public bool IsRemoteHostProject { get; set; }
+
+    public bool CanOpenOnboarding { get; set; }
+
+    public bool PanelOnLeft { get; set; }
+
+    public Action? OnOpenOnboarding { get; set; }
 
     public Action? OnNewTerminal { get; set; }
 
@@ -291,8 +336,10 @@
         new("gemini", "Gemini CLI", SupportsAcp: true),
     ];
 
+    private bool ShowScanning => IsScanning && EffectiveAgents.Count == 0 && !ShowRemoteNote;
+
     private IReadOnlyList<AwLauncherAgentItem> EffectiveAgents =>
-        Agents is { Count: > 0 } provided ? provided : FallbackAgents;
+        Agents ?? FallbackAgents;
 
     private AwLauncherAgentItem? ExpandedAgent =>
         string.IsNullOrEmpty(ExpandedAgentId)
@@ -328,6 +375,20 @@
 
     private void ToggleExpandAgent(AwLauncherAgentItem agent) =>
         SetExpandedAgentId(string.Equals(ExpandedAgentId, agent.Id, StringComparison.Ordinal) ? "" : agent.Id);
+
+    private AgentSurface ResolveDefaultSurface(string agentId)
+    {
+        var def = AgentCatalog?.Find(agentId);
+        if (def?.SupportsAcp == false)
+        {
+            return AgentSurface.Terminal;
+        }
+
+        var agentSettings = SettingsStore?.Current.Agents;
+        var profile = agentSettings?.ProfileOf(agentId);
+        var resolved = profile?.Surface ?? agentSettings?.DefaultSurface ?? AgentSurface.Gui;
+        return resolved == AgentSurface.Terminal ? AgentSurface.Terminal : AgentSurface.Gui;
+    }
 
     private void CollapseSubPanel() => SetExpandedAgentId("");
 

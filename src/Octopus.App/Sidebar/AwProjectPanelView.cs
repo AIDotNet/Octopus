@@ -206,6 +206,14 @@ public sealed class AwProjectPanelView : Component
                         OnClick = _ => state?.RequestNewProject(),
                         Children = [new Text(AppLangResources.Get(AppLangResourceKind.NewProject))],
                     },
+                    new ArcButton
+                    {
+                        Variant = ButtonVariant.Ghost,
+                        Size = ControlSize.Small,
+                        OnClick = _ => state?.RequestImportExternal(),
+                        Rest = new AttributeDictionary { ["data-action"] = "panel-import-external" },
+                        Children = [new Text(AppLangResources.Get(AppLangResourceKind.ExternalImportTooltip))],
+                    },
                 ],
             });
         }
@@ -596,9 +604,12 @@ public sealed class AwProjectPanelView : Component
         var pills = new NodeList { runBtn };
         if (!string.IsNullOrWhiteSpace(project.SandboxBadge))
         {
-            pills.Add(new Div
+            var sandboxTip = AppLangResources.Get(AppLangResourceKind.SettingsNavSandboxes);
+            var sandboxBtn = new Div
             {
                 Class = "octopus-panel-run-btn",
+                Style = "cursor:pointer;",
+                OnClick = _ => state.RequestProjectSandbox(project),
                 Children =
                 [
                     new Svg(ArcIcons.Box)
@@ -610,7 +621,11 @@ public sealed class AwProjectPanelView : Component
                         Style = "font-size:var(--arc-type-xs, 11px);font-weight:500;color:var(--arc-accent-strong);white-space:nowrap;",
                     },
                 ],
-            });
+            };
+            sandboxBtn.Attributes["data-slot"] = "panel-sandbox-btn";
+            sandboxBtn.Attributes["title"] = sandboxTip;
+            sandboxBtn.Attributes["aria-label"] = sandboxTip;
+            pills.Add(sandboxBtn);
         }
 
         return new Div

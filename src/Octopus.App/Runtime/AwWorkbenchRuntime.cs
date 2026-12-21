@@ -1278,7 +1278,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
     }
 
     /// <summary>Opens a new real MiniPty-backed terminal tab in the active project dock.</summary>
-    public DockPane? OpenTerminalTab(string? workingDirectory = null, string? workspaceId = null, string? title = null)
+    public DockPane? OpenTerminalTab(string? workingDirectory = null, string? workspaceId = null, string? title = null, DockGroup? targetGroup = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var project = _projects.Current;
@@ -1297,7 +1297,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
             WorkspaceId = workspaceId,
         };
 
-        return OpenProjectItem(project, item);
+        return OpenProjectItem(project, item, targetGroup);
     }
 
     /// <summary>Opens a new AgentGui tab wired to <see cref="IAgentCatalog"/> and <see cref="AgentCustomizationService"/>.</summary>
@@ -1305,7 +1305,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
         string agentId = "claude",
         string? workingDirectory = null,
         string? workspaceId = null,
-        string? title = null)
+        string? title = null,
+        DockGroup? targetGroup = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var project = _projects.Current;
@@ -1332,7 +1333,77 @@ public sealed class AwWorkbenchRuntime : IDisposable
             WorkspaceId = workspaceId,
         };
 
-        return OpenProjectItem(project, item);
+        return OpenProjectItem(project, item, targetGroup);
+    }
+
+    /// <summary>
+    /// Compiles and opens an Agent CLI inside a terminal tab, preserving model/effort/permission/prompt/MCP launch options.
+    /// Falls back to a plain terminal tab if the agent definition is missing or cannot compile a command line.
+    /// </summary>
+    public DockPane? OpenAgentTerminalTab(
+        string agentId,
+        AgentLaunchOptions? launch = null,
+        string? workingDirectory = null,
+        string? workspaceId = null,
+        string? title = null,
+        DockGroup? targetGroup = null)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var project = _projects.Current;
+        if (project is null)
+        {
+            return null;
+        }
+
+        var resolvedId = string.IsNullOrWhiteSpace(agentId) ? "claude" : agentId;
+        var def = _agentCatalog.Find(resolvedId);
+        var effectiveTitle = !string.IsNullOrWhiteSpace(title) ? title : (def?.Name ?? resolvedId);
+        var effectiveCwd = ResolveWorkingDirectory(project, workspaceId, workingDirectory);
+        if (def is null)
+        {
+            return OpenTerminalTab(effectiveCwd, workspaceId, effectiveTitle, targetGroup);
+        }
+
+        var profile = _settings.Current.Agents.ProfileOf(def.Id);
+        var installedPath = _agentScanner?.Find(def.Id)?.Path;
+        var effectiveLaunch = launch ?? new AgentLaunchOptions();
+        effectiveLaunch.Surface = AgentSurface.Terminal;
+
+        var compiler = (AwAppHost.IsInitialized ? AwAppHost.TryGet<IAgentCommandCompiler>() : null)
+            ?? new AgentCommandCompiler(
+                (AwAppHost.IsInitialized ? AwAppHost.TryGet<IShellCommandBuilder>() : null)
+                ?? FallbackShellCommandBuilder.Instance);
+        var request = new AgentCompileRequest(
+            Definition: def,
+            Profile: profile,
+            Launch: effectiveLaunch,
+            GlobalPermission: _settings.Current.Agents.DefaultPermission,
+            InstalledPath: installedPath);
+        var compiled = compiler.Compile(request);
+        var commandLine = compiler.Preview(request);
+        if (string.IsNullOrWhiteSpace(compiled.Executable) || string.IsNullOrWhiteSpace(commandLine))
+        {
+            return OpenTerminalTab(effectiveCwd, workspaceId, effectiveTitle, targetGroup);
+        }
+
+        var runEnv = compiled.Environment.Count > 0
+            ? new Dictionary<string, string>(compiled.Environment, StringComparer.Ordinal)
+            : null;
+        var termItem = new ProjectItem
+        {
+            Id = "term-" + Guid.NewGuid().ToString("N")[..8],
+            Kind = ProjectItemKind.Terminal,
+            Title = effectiveTitle,
+            AgentId = def.Id,
+            Surface = AgentSurface.Terminal,
+            WorkingDirectory = effectiveCwd,
+            WorkspaceId = workspaceId,
+            RunCommand = commandLine,
+            RunEnvironment = runEnv,
+            Launch = effectiveLaunch,
+        };
+
+        return OpenProjectItem(project, termItem, targetGroup);
     }
 
     /// <summary>Opens a real local file tab (CodeEditor, Markdown, Image, SVG, or Media) reading content from disk.</summary>
@@ -6257,7 +6328,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         _pluginHost?.Dispose();
     }
 
-    private DockPane OpenProjectItem(Project project, ProjectItem item)
+    private DockPane OpenProjectItem(Project project, ProjectItem item, DockGroup? targetGroup = null)
     {
         var dock = GetOrCreateProjectDock(project);
         var wasExisting = _projects.FindItem(item.Id) is not null;
@@ -6280,7 +6351,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
             _syncingSidebar = false;
         }
 
-        var pane = dock.OpenItem(item, activate: true);
+        var pane = dock.OpenItem(item, activate: true, targetGroup: targetGroup);
         if (wasExisting && isCurrentProject)
         {
             SidebarState.ActiveSessionId = item.Id;
@@ -10611,8 +10682,22 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
     }
 
-    private void OnSidebarNewSessionRequested(object? sender, string? workspaceId) =>
+    /// <summary>
+    /// Optional shell override so sidebar <c>+</c> buttons open the launcher popover scoped to the requested workspace
+    /// instead of directly launching a default agent. Standalone runtimes without a shell keep opening a default agent tab.
+    /// </summary>
+    public Action<string?>? NewSessionLauncherOverride { get; set; }
+
+    private void OnSidebarNewSessionRequested(object? sender, string? workspaceId)
+    {
+        if (NewSessionLauncherOverride is { } handler)
+        {
+            handler(workspaceId);
+            return;
+        }
+
         OpenAgentTab(workspaceId: workspaceId);
+    }
 
     private void OnSidebarSettingsRequested(object? sender, EventArgs e) => OpenSettings();
 

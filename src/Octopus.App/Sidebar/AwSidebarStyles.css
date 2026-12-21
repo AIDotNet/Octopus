@@ -1284,17 +1284,10 @@
 /* Calm Activity Indicators (PulseDot, ShimmerBar, Ring)                 */
 /* ===================================================================== */
 .octopus-calm-ring {
-    border-radius: 999px;
-    border: 1.5px solid var(--arc-border-subtle);
-    border-top-color: var(--arc-accent);
-    border-right-color: var(--arc-accent);
-    box-sizing: border-box;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
     flex-shrink: 0;
-    animation: octopus-calm-spin 1.15s linear infinite;
-}
-
-.octopus-calm-ring.reduced-motion {
-    animation: none;
 }
 
 .octopus-calm-pulse-dot {
@@ -1307,70 +1300,21 @@
     flex-shrink: 0;
 }
 
-.octopus-calm-pulse-halo {
-    position: absolute;
-    width: 11px;
-    height: 11px;
-    border-radius: 999px;
-    background-color: var(--arc-accent);
-    opacity: 0.25;
-    animation: octopus-calm-halo 1.8s ease-in-out infinite;
-}
-
-.octopus-calm-pulse-core {
-    position: relative;
-    width: 6px;
-    height: 6px;
-    border-radius: 999px;
-    background-color: var(--arc-accent);
-}
-
-.octopus-calm-pulse-dot.waiting .octopus-calm-pulse-halo,
-.octopus-calm-pulse-dot.waiting .octopus-calm-pulse-core {
-    background-color: var(--arc-warning);
-}
-
-.octopus-calm-pulse-dot.reduced-motion .octopus-calm-pulse-halo {
-    animation: none;
-    opacity: 0.22;
-}
-
 .octopus-calm-shimmer-bar {
     position: relative;
+    display: inline-flex;
+    align-items: center;
     width: 16px;
     height: 5px;
-    border-radius: 999px;
-    background-color: var(--arc-border-subtle);
-    overflow: hidden;
     flex-shrink: 0;
-}
-
-.octopus-calm-shimmer-glow {
-    position: absolute;
-    top: 0;
-    left: 0;
-    width: 8px;
-    height: 5px;
-    border-radius: 999px;
-    background-color: var(--arc-accent);
-    opacity: 0.85;
-    animation: octopus-calm-shimmer 1.65s ease-in-out infinite;
-}
-
-.octopus-calm-shimmer-bar.reduced-motion .octopus-calm-shimmer-glow {
-    animation: none;
-    left: 4px;
-    opacity: 0.65;
 }
 
 .octopus-status-dot.working {
     background-color: var(--arc-accent);
-    animation: octopus-pulse-dot 1.4s ease-in-out infinite;
 }
 
 .octopus-status-dot.exited {
     background-color: var(--arc-text-muted);
-    opacity: 0.55;
 }
 
 @keyframes octopus-calm-spin {

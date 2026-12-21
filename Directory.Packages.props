@@ -2,7 +2,7 @@
     <!-- Every package version lives here. All AwAUI packages share AwAUIVersion, all AwAUI.Arc packages AwAUIArcVersion. -->
     <PropertyGroup>
         <AwAUIVersion>0.3.0-preview.2</AwAUIVersion>
-        <AwAUIArcVersion>0.3.0-preview.3</AwAUIArcVersion>
+        <AwAUIArcVersion>0.3.0-preview.5</AwAUIArcVersion>
     </PropertyGroup>
     <ItemGroup>
         <PackageVersion Include="MiniPty" Version="1.7.1" />

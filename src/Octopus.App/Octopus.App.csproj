@@ -36,11 +36,13 @@
         <UseSystemResourceKeys>true</UseSystemResourceKeys>
     </PropertyGroup>
 
-    <!-- Trim AwAUI diagnostics, design-mode paths, and runtime Metal shader source fallback in published AOT builds. -->
+    <!-- Trim AwAUI diagnostics and design-mode paths in published AOT builds.
+         Keep AwAUI.Rhi.Metal.RuntimeShaderCompilation.Enabled at its default (true) so macOS 13-26 hosts can
+         compile Metal shaders at runtime whenever the precompiled .metallib targets a newer macOS SDK instead of
+         silently falling back to CPU software rasterization. -->
     <ItemGroup Condition="'$(PublishAot)' == 'true'">
         <RuntimeHostConfigurationOption Include="AwAUI.Diagnostics.Enabled" Value="false" Trim="true" />
         <RuntimeHostConfigurationOption Include="AwAUI.UI.DesignMode.Enabled" Value="false" Trim="true" />
-        <RuntimeHostConfigurationOption Include="AwAUI.Rhi.Metal.RuntimeShaderCompilation.Enabled" Value="false" Trim="true" />
     </ItemGroup>
 
     <!-- Keep DevTools/Diagnostics available for local dev runs, but exclude them from packaged NativeAOT builds

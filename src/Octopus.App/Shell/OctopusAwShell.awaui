@@ -355,7 +355,7 @@
                                                  OnNewTerminal="CreateNewTerminalTab"
                                                  OnNewAgent="CreateNewBotChatTab"
                                                  OnNewBot="HandleOpenNewBotModal"
-                                                 OnOpenFile="CreateSampleFileTab"
+                                                 OnOpenFile="HandleLauncherOpenFile"
                                                  OnDetachTabRequested="HandleDetachDockPaneRequested" />
                             }
                         </div>
@@ -375,8 +375,17 @@
                                          OnTitleDoubleClick="ToggleWindowMaximize"
                                          OnNewProject="OpenNewProjectDialog"
                                          OnNewTerminal="CreateNewTerminalTab"
-                                         OnNewAgent="CreateNewAgentTab"
-                                         OnOpenFile="CreateSampleFileTab"
+                                         OnNewAgent="HandleEmptyProjectNewAgent"
+                                         OnNewAgentAnchored="HandleEmptyProjectNewAgentAt"
+                                         OnOpenFile="HandleLauncherOpenFile"
+                                         OnStarOnGitHub="HandleOpenGitHubStar"
+                                         OnOpenOnboarding="HandleLauncherOpenOnboarding"
+                                         OnRenamePane="HandleRenameDockPane"
+                                         OnOpenPaneExternal="HandleOpenPaneExternal"
+                                         OnRevealPaneFile="HandleRevealPaneFile"
+                                         OnCopyPanePath="HandleCopyPanePath"
+                                         IsPaneFileTab="IsDockPaneFileTab"
+                                         IsPaneDetached="IsDockPaneDetached"
                                          OnDetachTabRequested="HandleDetachDockPaneRequested" />
                     }
                 </div>
@@ -658,8 +667,14 @@
                                         SettingsStore="@Runtime?.Settings"
                                         ProjectService="@Runtime?.ProjectService"
                                         IsSandboxActive="@IsCurrentProjectSandboxActive"
-                                        WorkspaceScopeText="@ActiveBranchLabel"
-                                        IsTargetWorktree="@HasActiveBranchBanner"
+                                        IsScanning="@(Runtime?.AgentScanner?.IsScanning == true)"
+                                        ShowRemoteNote="@IsLauncherRemoteSshProject"
+                                        IsRemoteHostProject="@(Runtime?.CurrentProject?.RemoteHost is not null)"
+                                        CanOpenOnboarding="@(Runtime is not null)"
+                                        PanelOnLeft="@IsLauncherPanelOnLeft"
+                                        OnOpenOnboarding="HandleLauncherOpenOnboarding"
+                                        WorkspaceScopeText="@ResolveLauncherWorkspaceScope()"
+                                        IsTargetWorktree="@IsLauncherTargetWorktree"
                                         CanCreateBranchWorkspace="@(HasCurrentProject && !IsBotMode)"
                                         OnNewTerminal="HandleLauncherNewTerminal"
                                         OnOpenFile="HandleLauncherOpenFile"
@@ -1119,6 +1134,7 @@
     private double? _launcherAnchorY;
     private bool _isLauncherSubPanelExpanded;
     private DockGroup? _launcherTargetGroup;
+    private string? _launcherTargetWorkspaceId;
 
     private AwPanelSlide? _leftSlide;
     private AwPanelSlide? _rightSlide;
@@ -1425,25 +1441,54 @@
         }
     }
 
+    private bool IsLauncherPanelOnLeft
+    {
+        get
+        {
+            var viewportWidth = Root?.ViewportSize.Width ?? 1280.0;
+            const double firstWidth = 256.0;
+            const double subWidth = 348.0;
+            return (_launcherAnchorX - 12.0) + firstWidth + subWidth + 8.0 > viewportWidth;
+        }
+    }
+
     private string LauncherPopoverStyle
     {
         get
         {
             var viewportWidth = Root?.ViewportSize.Width ?? 1280.0;
             var viewportHeight = Root?.ViewportSize.Height ?? 800.0;
-            var popoverWidth = _isLauncherSubPanelExpanded ? 604.0 : 256.0;
-            var maxLeft = Math.Max(8.0, viewportWidth - popoverWidth - 8.0);
-            var left = Math.Clamp(_launcherAnchorX - 12.0, 8.0, maxLeft);
+            const double firstWidth = 256.0;
+            var popoverWidth = _isLauncherSubPanelExpanded ? 604.0 : firstWidth;
+            string horizontal;
+            if (IsLauncherPanelOnLeft)
+            {
+                var firstRight = Math.Clamp((_launcherAnchorX - 12.0) + firstWidth, popoverWidth + 8.0, viewportWidth - 8.0);
+                var right = Math.Max(8.0, viewportWidth - firstRight);
+                horizontal = FormattableString.Invariant($"right: {right:0.##}px;");
+            }
+            else
+            {
+                var maxLeft = Math.Max(8.0, viewportWidth - popoverWidth - 8.0);
+                var left = Math.Clamp(_launcherAnchorX - 12.0, 8.0, maxLeft);
+                horizontal = FormattableString.Invariant($"left: {left:0.##}px;");
+            }
 
             if (_launcherAnchorY is { } anchorY)
             {
                 const double estimatedHeight = 540.0;
+                if (anchorY + estimatedHeight + 12.0 > viewportHeight && anchorY > viewportHeight * 0.5)
+                {
+                    var bottom = Math.Clamp(viewportHeight - anchorY, 12.0, Math.Max(12.0, viewportHeight - 80.0));
+                    return FormattableString.Invariant($"position: absolute; bottom: {bottom:0.##}px; {horizontal} z-index: 48;");
+                }
+
                 var maxTop = Math.Max(40.0, viewportHeight - estimatedHeight - 12.0);
                 var top = Math.Clamp(anchorY, 40.0, maxTop);
-                return FormattableString.Invariant($"position: absolute; top: {top:0.##}px; left: {left:0.##}px; z-index: 48;");
+                return FormattableString.Invariant($"position: absolute; top: {top:0.##}px; {horizontal} z-index: 48;");
             }
 
-            return FormattableString.Invariant($"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + 2px); left: {left:0.##}px; z-index: 48;");
+            return FormattableString.Invariant($"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + 2px); {horizontal} z-index: 48;");
         }
     }
 
@@ -2572,6 +2617,7 @@
             Runtime.StateChanged += OnShellChildStateChanged;
             Runtime.SessionDetachRequested += OnRuntimeSessionDetachRequested;
             Runtime.ExternalImportRequested += OnRuntimeExternalImportRequested;
+            Runtime.NewSessionLauncherOverride = HandleSidebarNewSessionRequested;
         }
 
         if (HostWindow is { } window && ChromeController.Window is null)
@@ -2820,6 +2866,7 @@
             Runtime.StateChanged -= OnShellChildStateChanged;
             Runtime.SessionDetachRequested -= OnRuntimeSessionDetachRequested;
             Runtime.ExternalImportRequested -= OnRuntimeExternalImportRequested;
+            Runtime.NewSessionLauncherOverride = null;
         }
 
         EffectiveThemeService?.ThemeApplied -= OnThemeApplied;
@@ -3101,6 +3148,9 @@
     private void OnNewWorkspaceRequested(object? sender, EventArgs e) =>
         _ = Dialogs.ShowCreateWorkspaceAsync(SidebarState.CurrentProject?.Path ?? "/workspace");
 
+    private void HandleSidebarNewSessionRequested(string? workspaceId) =>
+        OnNewSessionRequested(this, workspaceId);
+
     private void OnNewSessionRequested(object? sender, string? workspaceId)
     {
         if (IsBotMode)
@@ -3110,6 +3160,7 @@
         }
 
         _launcherTargetGroup = null;
+        _launcherTargetWorkspaceId = workspaceId;
         _launcherAnchorX = (IsSidebarHidden ? 16.0 : OpenLeftWidth + 16.0);
         _launcherAnchorY = 148.0;
         _isLauncherSubPanelExpanded = false;
@@ -4139,6 +4190,37 @@
         var item = new ProjectItem { Id = id, Kind = ProjectItemKind.Terminal, Title = AppLangResources.Get(AppLangResourceKind.Terminals) };
         ProjectDock?.OpenItem(item);
         SidebarState.AddSession(new AwSessionRowItem(id, projId, item.Title, ProjectItemKind.Terminal));
+    }
+
+    private void HandleEmptyProjectNewAgent()
+    {
+        var viewportWidth = Root?.ViewportSize.Width ?? 1280.0;
+        var viewportHeight = Root?.ViewportSize.Height ?? 800.0;
+        HandleEmptyProjectNewAgentAt(Math.Max(16.0, (viewportWidth * 0.5) - 128.0), Math.Max(80.0, (viewportHeight * 0.5) + 40.0));
+    }
+
+    private void HandleEmptyProjectNewAgentAt(double anchorX, double anchorY)
+    {
+        _launcherTargetGroup = null;
+        _launcherTargetWorkspaceId = null;
+        _launcherAnchorX = anchorX;
+        _launcherAnchorY = anchorY;
+        _isLauncherSubPanelExpanded = false;
+        if (Runtime is not null)
+        {
+            if (Runtime.IsLauncherOpen)
+            {
+                Runtime.CloseLauncher();
+            }
+            else
+            {
+                Runtime.OpenLauncher();
+            }
+
+            return;
+        }
+
+        LocalLauncherOpen = !LocalLauncherOpen;
     }
 
     private void CreateNewAgentTab()
@@ -5603,6 +5685,7 @@
         }
 
         _launcherTargetGroup = targetGroup;
+        _launcherTargetWorkspaceId = null;
         _launcherAnchorY = null;
         _isLauncherSubPanelExpanded = false;
         if (anchorX > 0)
@@ -5639,10 +5722,100 @@
     private void CloseLauncherPopover()
     {
         _launcherTargetGroup = null;
+        _launcherTargetWorkspaceId = null;
         _launcherAnchorY = null;
         _isLauncherSubPanelExpanded = false;
         Runtime?.CloseLauncher();
         LocalLauncherOpen = false;
+    }
+
+    private bool IsLauncherRemoteSshProject =>
+        Runtime?.CurrentProject is { } proj && !Octopus.Core.Projects.ProjectLocation.CanRunAgents(proj);
+
+    private bool IsLauncherTargetWorktree
+    {
+        get
+        {
+            if (Runtime?.CurrentProject is { } proj && !string.IsNullOrWhiteSpace(_launcherTargetWorkspaceId))
+            {
+                return proj.Workspaces.Any(w => string.Equals(w.Id, _launcherTargetWorkspaceId, StringComparison.Ordinal));
+            }
+
+            return HasActiveBranchBanner;
+        }
+    }
+
+    private string ResolveLauncherWorkspaceScope()
+    {
+        if (Runtime?.CurrentProject is { } proj && !string.IsNullOrWhiteSpace(_launcherTargetWorkspaceId))
+        {
+            var ws = proj.Workspaces.FirstOrDefault(w => string.Equals(w.Id, _launcherTargetWorkspaceId, StringComparison.Ordinal));
+            if (ws is not null)
+            {
+                return ws.DisplayName;
+            }
+        }
+
+        return ActiveBranchLabel;
+    }
+
+    private void HandleLauncherOpenOnboarding()
+    {
+        CloseLauncherPopover();
+        Runtime?.OpenOnboarding();
+    }
+
+    private void HandleOpenGitHubStar()
+    {
+        if (Octopus.App.Composition.AwAppHost.IsInitialized
+            && Octopus.App.Composition.AwAppHost.TryGetExisting<Octopus.Platform.IFileOpener>() is { } opener)
+        {
+            opener.OpenUrl(Octopus.Updates.UpdateEndpoints.RepositoryUrl);
+        }
+    }
+
+    private void HandleRenameDockPane(DockPane pane, string newTitle)
+    {
+        if (Runtime?.CurrentProject?.Items.FirstOrDefault(i => string.Equals(i.Id, pane.Id, StringComparison.Ordinal)) is not null)
+        {
+            Runtime.ProjectService.RenameItem(pane.Id, newTitle);
+        }
+    }
+
+    private bool IsDockPaneFileTab(DockPane pane) =>
+        Runtime?.CurrentProject?.Items.FirstOrDefault(i => string.Equals(i.Id, pane.Id, StringComparison.Ordinal))
+            is { Kind: ProjectItemKind.File, FilePath: { Length: > 0 } };
+
+    private bool IsDockPaneDetached(DockPane pane) =>
+        DetachedWindows.IsDetached(pane.Id);
+
+    private void HandleOpenPaneExternal(DockPane pane)
+    {
+        if (Runtime?.CurrentProject?.Items.FirstOrDefault(i => string.Equals(i.Id, pane.Id, StringComparison.Ordinal))
+            is { FilePath: { Length: > 0 } path }
+            && Octopus.App.Composition.AwAppHost.IsInitialized
+            && Octopus.App.Composition.AwAppHost.TryGetExisting<Octopus.Platform.IFileOpener>() is { } opener)
+        {
+            opener.Open(path);
+        }
+    }
+
+    private void HandleRevealPaneFile(DockPane pane)
+    {
+        if (Runtime?.CurrentProject?.Items.FirstOrDefault(i => string.Equals(i.Id, pane.Id, StringComparison.Ordinal))
+            is { FilePath: { Length: > 0 } path })
+        {
+            Runtime.RevealPathInFileManager(path);
+        }
+    }
+
+    private void HandleCopyPanePath(DockPane pane)
+    {
+        if (Runtime?.CurrentProject?.Items.FirstOrDefault(i => string.Equals(i.Id, pane.Id, StringComparison.Ordinal))
+            is { FilePath: { Length: > 0 } path })
+        {
+            HandleCopyText(path);
+        }
     }
 
     private IReadOnlyList<AwLauncherPinnedPresetItem> BuildLauncherPinnedPresets()
@@ -5660,6 +5833,23 @@
             if (string.IsNullOrWhiteSpace(preset.AgentId))
             {
                 continue;
+            }
+
+            if (Runtime is not null)
+            {
+                var agentSettings = Runtime.Settings.Current.Agents;
+                var profile = agentSettings.ProfileOf(preset.AgentId);
+                if (!profile.Enabled)
+                {
+                    continue;
+                }
+
+                if (Runtime.AgentScanner is { } scanner
+                    && scanner.Find(preset.AgentId) is null
+                    && string.IsNullOrWhiteSpace(profile.Command))
+                {
+                    continue;
+                }
             }
 
             var agentName = ResolveAgentName(preset.AgentId);
@@ -5739,6 +5929,14 @@
             accountId = parsedAccountId;
         }
 
+        var def = Runtime?.AgentCatalog.Find(preset.AgentId);
+        var agentSettings = Runtime?.Settings.Current.Agents;
+        var profile = agentSettings?.ProfileOf(preset.AgentId);
+        var preferredSurface = profile?.Surface ?? agentSettings?.DefaultSurface ?? Octopus.Core.Agents.AgentSurface.Gui;
+        var surface = def?.SupportsAcp == false
+            ? Octopus.Core.Agents.AgentSurface.Terminal
+            : preferredSurface;
+
         HandleAgentLaunchSpecRequested(new AwAgentLaunchSpec(
             ProjectId: Runtime?.CurrentProject?.Id ?? EffectiveSidebarState.CurrentProject?.Id ?? "default-project",
             AgentId: preset.AgentId,
@@ -5749,7 +5947,7 @@
             BackendRef: preset.BackendRef,
             AccountId: accountId,
             Prompt: null,
-            Surface: Octopus.Core.Agents.AgentSurface.Gui));
+            Surface: surface));
     }
 
     private IReadOnlyList<AwLauncherAgentItem> BuildLauncherAgents()
@@ -5759,10 +5957,15 @@
             return [];
         }
 
+        var project = Runtime.CurrentProject;
+        if (project is not null && !Octopus.Core.Projects.ProjectLocation.CanRunAgents(project))
+        {
+            return [];
+        }
+
         var agentSettings = Runtime.Settings.Current.Agents;
         var defaultAgentId = agentSettings.DefaultAgentId;
         var scanner = Runtime.AgentScanner;
-        var project = Runtime.CurrentProject;
         var backendResolver = Octopus.App.Composition.AwAppHost.IsInitialized
             ? Octopus.App.Composition.AwAppHost.TryGetExisting<Octopus.Agents.Providers.IAgentBackendResolver>()
             : null;
@@ -5813,19 +6016,6 @@
                 SourceBadge: ResolveBadge(def)));
         }
 
-        if (list.Count == 0)
-        {
-            foreach (var def in Runtime.AgentCatalog.Definitions.Where(d => agentSettings.ProfileOf(d.Id).Enabled).Take(5))
-            {
-                list.Add(new AwLauncherAgentItem(
-                    def.Id,
-                    def.Name,
-                    def.SupportsAcp,
-                    IsDefault: string.Equals(def.Id, defaultAgentId, StringComparison.OrdinalIgnoreCase),
-                    SourceBadge: ResolveBadge(def)));
-            }
-        }
-
         // Default agent first; remaining agents preserve catalog order (matches Avalonia LauncherViewModel).
         if (list.Count > 1)
         {
@@ -5871,7 +6061,15 @@
 
     private void HandleLauncherNewTerminal()
     {
+        var workspaceId = _launcherTargetWorkspaceId;
+        var targetGroup = _launcherTargetGroup;
         CloseLauncherPopover();
+        if (Runtime is not null)
+        {
+            Runtime.OpenTerminalTab(workspaceId: workspaceId, targetGroup: targetGroup);
+            return;
+        }
+
         CreateNewTerminalTab();
     }
 
@@ -5942,11 +6140,19 @@
 
     private void HandlePickLaunchAgent(string agentId)
     {
-        _ = _launcherTargetGroup;
+        var targetGroup = _launcherTargetGroup;
+        var workspaceId = _launcherTargetWorkspaceId;
         CloseLauncherPopover();
         if (Runtime is not null)
         {
-            Runtime.OpenAgentTab(agentId);
+            var def = Runtime.AgentCatalog.Find(agentId);
+            if (def?.SupportsAcp == false)
+            {
+                Runtime.OpenAgentTerminalTab(agentId, workspaceId: workspaceId, title: ResolveAgentName(agentId), targetGroup: targetGroup);
+                return;
+            }
+
+            Runtime.OpenAgentTab(agentId, workspaceId: workspaceId, targetGroup: targetGroup);
             return;
         }
 
@@ -5973,6 +6179,8 @@
 
     private void HandleAgentLaunchSpecRequested(AwAgentLaunchSpec spec)
     {
+        var workspaceId = _launcherTargetWorkspaceId;
+        var targetGroup = _launcherTargetGroup;
         CloseLauncherPopover();
         if (Runtime is null)
         {
@@ -5988,52 +6196,54 @@
             return;
         }
 
+        List<string>? mcpNames = null;
+        if (spec.EnabledMcpServerIds is not null)
+        {
+            var configuredMcp = Runtime.Settings.Current.Agents.McpServers;
+            var resolvedNames = new List<string>(spec.EnabledMcpServerIds.Count);
+            foreach (var id in spec.EnabledMcpServerIds)
+            {
+                var match = configuredMcp.FirstOrDefault(m =>
+                    string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(Octopus.Core.Bots.BotCatalog.NormalizeMcpServerName(m.Name), id, StringComparison.OrdinalIgnoreCase));
+                var normalized = match is not null
+                    ? Octopus.Core.Bots.BotCatalog.NormalizeMcpServerName(match.Name)
+                    : Octopus.Core.Bots.BotCatalog.NormalizeMcpServerName(id);
+                if (!string.IsNullOrWhiteSpace(normalized))
+                {
+                    resolvedNames.Add(normalized);
+                }
+            }
+
+            mcpNames = resolvedNames;
+        }
+
         var def = Runtime.AgentCatalog.Find(spec.AgentId);
         var effectiveSurface = def?.SupportsAcp == false ? Octopus.Core.Agents.AgentSurface.Terminal : spec.Surface;
+        var launchOptions = new Octopus.Core.Agents.AgentLaunchOptions
+        {
+            Model = spec.ModelId,
+            Effort = spec.Effort,
+            Fast = spec.Fast,
+            Permission = spec.Permission,
+            BackendRef = spec.BackendRef,
+            AccountId = spec.AccountId,
+            Surface = effectiveSurface,
+            McpServers = mcpNames,
+            Prompt = spec.Prompt,
+            DraftText = spec.Prompt,
+        };
+
         if (effectiveSurface == Octopus.Core.Agents.AgentSurface.Terminal)
         {
-            Runtime.OpenTerminalTab(title: ResolveAgentName(spec.AgentId));
+            Runtime.OpenAgentTerminalTab(spec.AgentId, launchOptions, workspaceId: workspaceId, title: ResolveAgentName(spec.AgentId), targetGroup: targetGroup);
             return;
         }
 
-        var pane = Runtime.OpenAgentTab(spec.AgentId);
+        var pane = Runtime.OpenAgentTab(spec.AgentId, workspaceId: workspaceId, targetGroup: targetGroup);
         if (pane is not null && Runtime.CurrentProject?.Items.FirstOrDefault(i => string.Equals(i.Id, pane.Id, StringComparison.Ordinal)) is { } launchedItem)
         {
-            List<string>? mcpNames = null;
-            if (spec.EnabledMcpServerIds is not null)
-            {
-                var configuredMcp = Runtime.Settings.Current.Agents.McpServers;
-                var resolvedNames = new List<string>(spec.EnabledMcpServerIds.Count);
-                foreach (var id in spec.EnabledMcpServerIds)
-                {
-                    var match = configuredMcp.FirstOrDefault(m =>
-                        string.Equals(m.Id, id, StringComparison.OrdinalIgnoreCase)
-                        || string.Equals(Octopus.Core.Bots.BotCatalog.NormalizeMcpServerName(m.Name), id, StringComparison.OrdinalIgnoreCase));
-                    var normalized = match is not null
-                        ? Octopus.Core.Bots.BotCatalog.NormalizeMcpServerName(match.Name)
-                        : Octopus.Core.Bots.BotCatalog.NormalizeMcpServerName(id);
-                    if (!string.IsNullOrWhiteSpace(normalized))
-                    {
-                        resolvedNames.Add(normalized);
-                    }
-                }
-
-                mcpNames = resolvedNames;
-            }
-
-            launchedItem.Launch = new Octopus.Core.Agents.AgentLaunchOptions
-            {
-                Model = spec.ModelId,
-                Effort = spec.Effort,
-                Fast = spec.Fast,
-                Permission = spec.Permission,
-                BackendRef = spec.BackendRef,
-                AccountId = spec.AccountId,
-                Surface = effectiveSurface,
-                McpServers = mcpNames,
-                Prompt = spec.Prompt,
-                DraftText = spec.Prompt,
-            };
+            launchedItem.Launch = launchOptions;
         }
 
         if (pane?.Content is Octopus.App.AgentGui.AwAgentGuiTabView agentView)

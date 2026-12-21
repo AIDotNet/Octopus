@@ -18,6 +18,8 @@ namespace Octopus.App.Sidebar;
 /// </summary>
 public sealed class AwItemRowView : Component
 {
+    private bool _isSpawnedExpanded;
+
     public AwSessionRowItem? Item { get; set; }
 
     public AwSidebarState? State { get; set; }
@@ -268,6 +270,16 @@ public sealed class AwItemRowView : Component
 
                 State?.ActivateSession(item);
             },
+            OnDoubleClick = e =>
+            {
+                if (AwSidebarStyles.IsContextMenuGesture(e))
+                {
+                    return;
+                }
+
+                e.StopPropagation();
+                State?.RequestRenameSession(item);
+            },
             Children = rowChildren,
         };
         row.Attributes["data-session-row"] = item.Id;
@@ -285,24 +297,62 @@ public sealed class AwItemRowView : Component
 
         if (item.SpawnedChildren is { Count: > 0 } children)
         {
-            var childNodes = new NodeList();
-            foreach (var child in children)
+            var hasWaitingChild = children.Any(static c => c.Activity == AwSessionActivity.Waiting);
+            var toggleChildren = new NodeList
             {
-                childNodes.Add(new AwItemRowView
+                new Svg(_isSpawnedExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight)
                 {
-                    Item = child,
-                    State = State,
-                    IsActive = string.Equals(State?.ActiveSessionId, child.Id, StringComparison.Ordinal),
-                    IsSubagentsExpanded = State?.AreSubagentsExpanded(child.Id) == true,
-                    IsFinishedSubagentsExpanded = State?.AreFinishedSubagentsExpanded(child.Id) == true,
+                    Style = "width:11px;height:11px;color:var(--arc-text-muted);flex-shrink:0;",
+                },
+                new Text(string.Create(CultureInfo.InvariantCulture, $"{children.Count}"))
+                {
+                    Style = "font-size:10px;color:var(--arc-text-muted);font-weight:500;",
+                },
+            };
+            if (hasWaitingChild)
+            {
+                toggleChildren.Add(new Div
+                {
+                    Style = "width:5px;height:5px;border-radius:999px;background-color:var(--arc-warning);flex-shrink:0;",
                 });
             }
 
-            wrapperChildren.Add(new Div
+            var togglePill = new Div
             {
-                Style = "display:flex;flex-direction:column;gap:1px;margin-left:14px;padding-left:6px;border-left:1px solid var(--arc-border-subtle);",
-                Children = childNodes,
-            });
+                Style = "display:inline-flex;flex-direction:row;align-items:center;gap:3px;align-self:flex-start;margin-left:20px;padding:1px 6px;border-radius:999px;cursor:pointer;background:var(--arc-surface-subtle,transparent);border:1px solid var(--arc-border-subtle);",
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    _isSpawnedExpanded = !_isSpawnedExpanded;
+                    Invalidate();
+                },
+                Children = toggleChildren,
+            };
+            togglePill.Attributes["data-slot"] = "session-spawned-toggle";
+            togglePill.Attributes["aria-expanded"] = _isSpawnedExpanded ? "true" : "false";
+            wrapperChildren.Add(togglePill);
+
+            if (_isSpawnedExpanded)
+            {
+                var childNodes = new NodeList();
+                foreach (var child in children)
+                {
+                    childNodes.Add(new AwItemRowView
+                    {
+                        Item = child,
+                        State = State,
+                        IsActive = string.Equals(State?.ActiveSessionId, child.Id, StringComparison.Ordinal),
+                        IsSubagentsExpanded = State?.AreSubagentsExpanded(child.Id) == true,
+                        IsFinishedSubagentsExpanded = State?.AreFinishedSubagentsExpanded(child.Id) == true,
+                    });
+                }
+
+                wrapperChildren.Add(new Div
+                {
+                    Style = "display:flex;flex-direction:column;gap:1px;margin-left:14px;padding-left:6px;border-left:1px solid var(--arc-border-subtle);",
+                    Children = childNodes,
+                });
+            }
         }
 
         if (item.Subagents is { Count: > 0 } subs && showSubagents)
@@ -345,7 +395,7 @@ public sealed class AwItemRowView : Component
                 OnClick: () => state.RequestRestartSession(item)),
             new ArcMenuItem(
                 Id: "session-popout",
-                Label: AppLangResources.Get(AppLangResourceKind.OpenInNewWindow),
+                Label: AppLangResources.Get(item.IsDetached ? AppLangResourceKind.FocusDetachedWindow : AppLangResourceKind.OpenInNewWindow),
                 Icon: ArcIcons.ExternalLink,
                 OnClick: () => state.RequestPopout(item)),
             ArcMenuItem.Separator("session-ctx-sep-dir"),

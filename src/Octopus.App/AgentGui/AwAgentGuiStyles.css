@@ -51,7 +51,6 @@
 .aw-agent-header-dot {
     font-size: 11.5px;
     color: var(--arc-text-muted);
-    opacity: 0.72;
     flex-shrink: 0;
 }
 
@@ -972,7 +971,6 @@
     font-family: var(--arc-font-mono);
     font-size: 11.5px;
     color: var(--arc-text-muted);
-    opacity: 0.78;
     white-space: nowrap;
 }
 
@@ -981,9 +979,8 @@
     align-items: center;
     justify-content: center;
     color: var(--arc-text-muted);
-    opacity: 0.65;
     transform: rotate(0deg);
-    transition: transform 160ms ease-out, opacity 120ms ease, color 120ms ease;
+    transition: transform 160ms ease-out, color 120ms ease;
 }
 
 .aw-disclosure-chevron.expanded {
@@ -991,7 +988,6 @@
 }
 
 .aw-work-group-header:hover .aw-disclosure-chevron {
-    opacity: 1;
     color: var(--arc-text-secondary);
 }
 
@@ -1073,7 +1069,11 @@
 }
 
 .aw-work-ticker-target.active {
-    animation: aw-status-shimmer 1.8s ease-in-out infinite;
+    color: var(--arc-text-secondary);
+}
+
+.aw-work-ticker-row.dim {
+    color: var(--arc-text-muted);
 }
 
 .aw-assistant-attachments {
@@ -1089,7 +1089,6 @@
     font-family: var(--arc-font-mono);
     font-size: 11px;
     color: var(--arc-text-muted);
-    opacity: 0.78;
     white-space: nowrap;
     flex-shrink: 0;
 }
@@ -1345,7 +1344,6 @@
     color: var(--arc-text-secondary);
     font-size: var(--arc-type-xs, 12px);
     margin-top: 2px;
-    animation: aw-status-shimmer 1.8s ease-in-out infinite;
 }
 
 /* Dark Markdown code block polish (02-agent-conversation.dark.png) */
@@ -3982,7 +3980,7 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
 }
 
 .aw-live-status-shimmer {
-    animation: aw-status-shimmer 1.8s ease-in-out infinite;
+    color: var(--arc-text-secondary);
 }
 
 .aw-timeline-search-bar {

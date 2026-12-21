@@ -2,6 +2,8 @@ using System.Collections.Concurrent;
 using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
+using System.Runtime.CompilerServices;
+using System.Runtime.InteropServices;
 using System.Text;
 using Octopus.Acp.Client;
 using Octopus.Acp.Protocol;
@@ -35,29 +37,108 @@ public enum AwTimelineHydrationSource
 /// </summary>
 public sealed class AwAgentTurnBridge : IDisposable
 {
-    private enum QueuedEventKind
+    private readonly record struct TextDeltaPayload(
+        string? Channel,
+        string? MessageId,
+        string? SessionId,
+        string? SingleText,
+        StringBuilder? CoalescedBuffer)
     {
-        TextDelta,
-        ToolStdoutDelta,
-        RuntimeEvent,
-        BarrierAction,
+        public string? ExtractText() => CoalescedBuffer is { } sb ? sb.ToString() : SingleText;
     }
 
-    private sealed class QueuedUiEvent
+    private readonly record struct ToolStdoutDeltaPayload(
+        string? ToolCallId,
+        string? SessionId,
+        bool IsTerminalOutput,
+        string? SingleText,
+        StringBuilder? CoalescedBuffer)
     {
-        public QueuedEventKind Kind;
+        public string? ExtractText() => CoalescedBuffer is { } sb ? sb.ToString() : SingleText;
+    }
+
+    private readonly record struct RuntimeEventPayload(AcpRuntimeEvent RuntimeEvent);
+
+    private readonly record struct BarrierActionPayload(Action BarrierAction);
+
+    // C# 15 custom non-boxing value-type union: avoids per-chunk heap allocation for QueuedUiEvent
+    // and avoids allocating StringBuilder/char[] for the common single-chunk streaming fast path.
+    [Union]
+    private readonly struct QueuedUiPayload : IUnion
+    {
+        private readonly byte _tag;
+        private readonly TextDeltaPayload _textDelta;
+        private readonly ToolStdoutDeltaPayload _toolStdoutDelta;
+        private readonly RuntimeEventPayload _runtimeEvent;
+        private readonly BarrierActionPayload _barrierAction;
+
+        public QueuedUiPayload(TextDeltaPayload value)
+        {
+            _tag = 1;
+            _textDelta = value;
+        }
+
+        public QueuedUiPayload(ToolStdoutDeltaPayload value)
+        {
+            _tag = 2;
+            _toolStdoutDelta = value;
+        }
+
+        public QueuedUiPayload(RuntimeEventPayload value)
+        {
+            _tag = 3;
+            _runtimeEvent = value;
+        }
+
+        public QueuedUiPayload(BarrierActionPayload value)
+        {
+            _tag = 4;
+            _barrierAction = value;
+        }
+
+        public object? Value => _tag switch
+        {
+            1 => _textDelta,
+            2 => _toolStdoutDelta,
+            3 => _runtimeEvent,
+            4 => _barrierAction,
+            _ => null,
+        };
+
+        public bool HasValue => _tag != 0;
+
+        public bool TryGetValue(out TextDeltaPayload value)
+        {
+            value = _textDelta;
+            return _tag == 1;
+        }
+
+        public bool TryGetValue(out ToolStdoutDeltaPayload value)
+        {
+            value = _toolStdoutDelta;
+            return _tag == 2;
+        }
+
+        public bool TryGetValue(out RuntimeEventPayload value)
+        {
+            value = _runtimeEvent;
+            return _tag == 3;
+        }
+
+        public bool TryGetValue(out BarrierActionPayload value)
+        {
+            value = _barrierAction;
+            return _tag == 4;
+        }
+    }
+
+    private struct QueuedUiEvent
+    {
         public long SessionGeneration;
         public long TurnEpoch;
         public bool IsTurnScoped;
         public bool IsReplay;
-        public string? Channel;
-        public string? MessageId;
-        public string? SessionId;
-        public string? ToolCallId;
-        public bool IsTerminalOutput;
-        public StringBuilder? TextBuffer;
-        public AcpRuntimeEvent? RuntimeEvent;
-        public Action? BarrierAction;
+        public QueuedUiPayload Payload;
     }
 
     private sealed class PendingApprovalEntry
@@ -113,8 +194,9 @@ public sealed class AwAgentTurnBridge : IDisposable
     private readonly ConcurrentDictionary<string, PendingApprovalEntry> _pendingApprovals = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Action> _pendingUrlServerCompletions = new(StringComparer.Ordinal);
 
-    private List<QueuedUiEvent> _eventQueue = [];
-    private List<QueuedUiEvent> _drainBuffer = [];
+    private List<QueuedUiEvent> _eventQueue = [with(capacity: 16)];
+    private List<QueuedUiEvent> _drainBuffer = [with(capacity: 16)];
+    private readonly Stack<StringBuilder> _coalescePool = new(4);
     private bool _flushPosted;
 
     private long _sessionGeneration;
@@ -1902,6 +1984,40 @@ public sealed class AwAgentTurnBridge : IDisposable
         card.ResolutionText = resolutionText;
     }
 
+    private StringBuilder RentCoalesceBuffer(string? initial, string append)
+    {
+        var sb = _coalescePool.Count > 0 ? _coalescePool.Pop() : new StringBuilder(Math.Max(64, (initial?.Length ?? 0) + append.Length));
+        if (!string.IsNullOrEmpty(initial))
+        {
+            sb.Append(initial);
+        }
+
+        sb.Append(append);
+        return sb;
+    }
+
+    private void ReturnCoalesceBuffer(StringBuilder? sb)
+    {
+        if (sb is null)
+        {
+            return;
+        }
+
+        sb.Clear();
+        if (sb.Capacity > 16 * 1024)
+        {
+            sb.Capacity = 4096;
+        }
+
+        lock (_queueGate)
+        {
+            if (_coalescePool.Count < 8)
+            {
+                _coalescePool.Push(sb);
+            }
+        }
+    }
+
     private void EnqueueTextDelta(AcpTextDeltaEvent textDelta, long turnEpoch, long sessionGeneration, bool isTurnScoped, bool isReplay)
     {
         if (string.IsNullOrEmpty(textDelta.Text))
@@ -1912,31 +2028,47 @@ public sealed class AwAgentTurnBridge : IDisposable
         var shouldPost = false;
         lock (_queueGate)
         {
-            if (_eventQueue.Count > 0
-                && _eventQueue[^1] is { Kind: QueuedEventKind.TextDelta } last
-                && last.SessionGeneration == sessionGeneration
-                && last.TurnEpoch == turnEpoch
-                && last.IsTurnScoped == isTurnScoped
-                && last.IsReplay == isReplay
-                && string.Equals(last.Channel, textDelta.Channel, StringComparison.Ordinal)
-                && string.Equals(last.MessageId, textDelta.MessageId, StringComparison.Ordinal)
-                && string.Equals(last.SessionId, textDelta.SessionId, StringComparison.Ordinal))
+            var coalesced = false;
+            if (_eventQueue.Count > 0)
             {
-                last.TextBuffer?.Append(textDelta.Text);
+                ref var last = ref CollectionsMarshal.AsSpan(_eventQueue)[^1];
+                if (last.SessionGeneration == sessionGeneration
+                    && last.TurnEpoch == turnEpoch
+                    && last.IsTurnScoped == isTurnScoped
+                    && last.IsReplay == isReplay
+                    && last.Payload is TextDeltaPayload prev
+                    && string.Equals(prev.Channel, textDelta.Channel, StringComparison.Ordinal)
+                    && string.Equals(prev.MessageId, textDelta.MessageId, StringComparison.Ordinal)
+                    && string.Equals(prev.SessionId, textDelta.SessionId, StringComparison.Ordinal))
+                {
+                    if (prev.CoalescedBuffer is { } sb)
+                    {
+                        sb.Append(textDelta.Text);
+                    }
+                    else
+                    {
+                        var pooled = RentCoalesceBuffer(prev.SingleText, textDelta.Text);
+                        last.Payload = new TextDeltaPayload(prev.Channel, prev.MessageId, prev.SessionId, SingleText: null, CoalescedBuffer: pooled);
+                    }
+
+                    coalesced = true;
+                }
             }
-            else
+
+            if (!coalesced)
             {
                 _eventQueue.Add(new QueuedUiEvent
                 {
-                    Kind = QueuedEventKind.TextDelta,
                     SessionGeneration = sessionGeneration,
                     TurnEpoch = turnEpoch,
                     IsTurnScoped = isTurnScoped,
                     IsReplay = isReplay,
-                    Channel = textDelta.Channel,
-                    MessageId = textDelta.MessageId,
-                    SessionId = textDelta.SessionId,
-                    TextBuffer = new StringBuilder(textDelta.Text),
+                    Payload = new TextDeltaPayload(
+                        textDelta.Channel,
+                        textDelta.MessageId,
+                        textDelta.SessionId,
+                        SingleText: textDelta.Text,
+                        CoalescedBuffer: null),
                 });
             }
 
@@ -1964,31 +2096,47 @@ public sealed class AwAgentTurnBridge : IDisposable
         var shouldPost = false;
         lock (_queueGate)
         {
-            if (_eventQueue.Count > 0
-                && _eventQueue[^1] is { Kind: QueuedEventKind.ToolStdoutDelta } last
-                && last.SessionGeneration == sessionGeneration
-                && last.TurnEpoch == turnEpoch
-                && last.IsTurnScoped == isTurnScoped
-                && last.IsReplay == isReplay
-                && last.IsTerminalOutput == toolCall.IsTerminalOutput
-                && string.Equals(last.ToolCallId, toolCall.Update.ToolCallId, StringComparison.Ordinal)
-                && string.Equals(last.SessionId, toolCall.SessionId, StringComparison.Ordinal))
+            var coalesced = false;
+            if (_eventQueue.Count > 0)
             {
-                last.TextBuffer?.Append(delta);
+                ref var last = ref CollectionsMarshal.AsSpan(_eventQueue)[^1];
+                if (last.SessionGeneration == sessionGeneration
+                    && last.TurnEpoch == turnEpoch
+                    && last.IsTurnScoped == isTurnScoped
+                    && last.IsReplay == isReplay
+                    && last.Payload is ToolStdoutDeltaPayload prev
+                    && prev.IsTerminalOutput == toolCall.IsTerminalOutput
+                    && string.Equals(prev.ToolCallId, toolCall.Update.ToolCallId, StringComparison.Ordinal)
+                    && string.Equals(prev.SessionId, toolCall.SessionId, StringComparison.Ordinal))
+                {
+                    if (prev.CoalescedBuffer is { } sb)
+                    {
+                        sb.Append(delta);
+                    }
+                    else
+                    {
+                        var pooled = RentCoalesceBuffer(prev.SingleText, delta);
+                        last.Payload = new ToolStdoutDeltaPayload(prev.ToolCallId, prev.SessionId, prev.IsTerminalOutput, SingleText: null, CoalescedBuffer: pooled);
+                    }
+
+                    coalesced = true;
+                }
             }
-            else
+
+            if (!coalesced)
             {
                 _eventQueue.Add(new QueuedUiEvent
                 {
-                    Kind = QueuedEventKind.ToolStdoutDelta,
                     SessionGeneration = sessionGeneration,
                     TurnEpoch = turnEpoch,
                     IsTurnScoped = isTurnScoped,
                     IsReplay = isReplay,
-                    ToolCallId = toolCall.Update.ToolCallId,
-                    SessionId = toolCall.SessionId,
-                    IsTerminalOutput = toolCall.IsTerminalOutput,
-                    TextBuffer = new StringBuilder(delta),
+                    Payload = new ToolStdoutDeltaPayload(
+                        toolCall.Update.ToolCallId,
+                        toolCall.SessionId,
+                        toolCall.IsTerminalOutput,
+                        SingleText: delta,
+                        CoalescedBuffer: null),
                 });
             }
 
@@ -2012,12 +2160,11 @@ public sealed class AwAgentTurnBridge : IDisposable
         {
             _eventQueue.Add(new QueuedUiEvent
             {
-                Kind = QueuedEventKind.RuntimeEvent,
                 SessionGeneration = sessionGeneration,
                 TurnEpoch = turnEpoch,
                 IsTurnScoped = isTurnScoped,
                 IsReplay = isReplay,
-                RuntimeEvent = evt,
+                Payload = new RuntimeEventPayload(evt),
             });
 
             if (!_flushPosted)
@@ -2042,11 +2189,10 @@ public sealed class AwAgentTurnBridge : IDisposable
         {
             _eventQueue.Add(new QueuedUiEvent
             {
-                Kind = QueuedEventKind.BarrierAction,
                 SessionGeneration = generation,
                 TurnEpoch = epoch,
                 IsTurnScoped = false,
-                BarrierAction = action,
+                Payload = new BarrierActionPayload(action),
             });
 
             if (!_flushPosted)
@@ -2125,40 +2271,42 @@ public sealed class AwAgentTurnBridge : IDisposable
                     }
                 }
 
-                var itemSessionId = item.Kind switch
+                var itemSessionId = item.Payload switch
                 {
-                    QueuedEventKind.TextDelta or QueuedEventKind.ToolStdoutDelta => item.SessionId,
-                    QueuedEventKind.RuntimeEvent => item.RuntimeEvent?.SessionId,
-                    _ => null,
+                    TextDeltaPayload d => d.SessionId,
+                    ToolStdoutDeltaPayload t => t.SessionId,
+                    RuntimeEventPayload r => r.RuntimeEvent.SessionId,
+                    BarrierActionPayload => null,
+                    null => null,
                 };
                 string? ownerSubagentId = null;
                 var isChildSessionItem = !string.IsNullOrEmpty(itemSessionId)
                     && _subagentChildSessions.TryGetValue(itemSessionId, out ownerSubagentId);
 
-                if (isChildSessionItem && item.Kind == QueuedEventKind.ToolStdoutDelta)
+                if (isChildSessionItem && item.Payload is ToolStdoutDeltaPayload childStdout)
                 {
-                    var stdoutSnippet = item.TextBuffer?.ToString();
+                    var stdoutSnippet = childStdout.ExtractText();
                     if (!string.IsNullOrWhiteSpace(stdoutSnippet))
                     {
                         AppendSubagentTraceOnUi(ownerSubagentId!, stdoutSnippet.Trim());
                     }
                 }
 
-                if (isChildSessionItem && item.Kind is QueuedEventKind.TextDelta or QueuedEventKind.RuntimeEvent)
+                if (isChildSessionItem && item.Payload is TextDeltaPayload or RuntimeEventPayload)
                 {
-                    if (item.Kind == QueuedEventKind.TextDelta)
+                    if (item.Payload is TextDeltaPayload childText)
                     {
-                        var textSnippet = item.TextBuffer?.ToString();
+                        var textSnippet = childText.ExtractText();
                         if (!string.IsNullOrWhiteSpace(textSnippet))
                         {
                             var snippet = textSnippet.Trim();
-                            var isThought = string.Equals(item.Channel, "reasoning", StringComparison.Ordinal);
+                            var isThought = string.Equals(childText.Channel, "reasoning", StringComparison.Ordinal);
                             AppendSubagentTraceOnUi(ownerSubagentId!, isThought ? $"[thought] {snippet}" : snippet);
                         }
                     }
 
                     // Child subagent session text/metadata never mutates parent conversation timeline.
-                    if (item.RuntimeEvent is not (AcpToolCallEvent or AcpSubagentUpdatedEvent))
+                    if (item.Payload is not RuntimeEventPayload { RuntimeEvent: AcpToolCallEvent or AcpSubagentUpdatedEvent })
                     {
                         continue;
                     }
@@ -2177,24 +2325,24 @@ public sealed class AwAgentTurnBridge : IDisposable
                         continue;
                     }
 
-                    if (item.Kind == QueuedEventKind.ToolStdoutDelta && _activeAssistantItem is null)
+                    if (item.Payload is ToolStdoutDeltaPayload && _activeAssistantItem is null)
                     {
                         Interlocked.Increment(ref _droppedTrailingEventCount);
                         continue;
                     }
 
-                    if (item.Kind == QueuedEventKind.TextDelta && _hasSettledTurn && _activeAssistantItem is null)
+                    if (item.Payload is TextDeltaPayload && _hasSettledTurn && _activeAssistantItem is null)
                     {
                         Interlocked.Increment(ref _droppedTrailingEventCount);
                         continue;
                     }
                 }
 
-                switch (item.Kind)
+                switch (item.Payload)
                 {
-                    case QueuedEventKind.TextDelta:
+                    case TextDeltaPayload delta:
                     {
-                        var text = item.TextBuffer?.ToString();
+                        var text = delta.ExtractText();
                         if (string.IsNullOrEmpty(text))
                         {
                             break;
@@ -2202,12 +2350,12 @@ public sealed class AwAgentTurnBridge : IDisposable
 
                         if (item.IsReplay)
                         {
-                            AppendReplayTextOnUi(item.Channel, text);
+                            AppendReplayTextOnUi(delta.Channel, text);
                             break;
                         }
 
                         var assistant = EnsureActiveAssistantOnUi();
-                        if (string.Equals(item.Channel, "reasoning", StringComparison.Ordinal))
+                        if (string.Equals(delta.Channel, "reasoning", StringComparison.Ordinal))
                         {
                             assistant.WorkGroupStartedAtUtc ??= _timeProvider.GetUtcNow();
                             _activeThinkingBuffer ??= new StringBuilder(assistant.ThinkingText);
@@ -2258,44 +2406,60 @@ public sealed class AwAgentTurnBridge : IDisposable
                         break;
                     }
 
-                    case QueuedEventKind.ToolStdoutDelta:
+                    case ToolStdoutDeltaPayload stdoutDelta:
                     {
-                        var text = item.TextBuffer?.ToString();
-                        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(item.ToolCallId))
+                        var text = stdoutDelta.ExtractText();
+                        if (string.IsNullOrEmpty(text) || string.IsNullOrEmpty(stdoutDelta.ToolCallId))
                         {
                             break;
                         }
 
                         var coalesced = new AcpToolCallEvent(new AcpToolCallUpdate
                         {
-                            ToolCallId = item.ToolCallId,
+                            ToolCallId = stdoutDelta.ToolCallId,
                             StdoutDelta = text,
                         })
                         {
-                            SessionId = item.SessionId,
-                            IsTerminalOutput = item.IsTerminalOutput,
+                            SessionId = stdoutDelta.SessionId,
+                            IsTerminalOutput = stdoutDelta.IsTerminalOutput,
                             IsToolCallUpdate = true,
                         };
                         ProcessRuntimeEventOnUi(coalesced);
                         break;
                     }
 
-                    case QueuedEventKind.RuntimeEvent when item.RuntimeEvent is { } runtimeEvent:
+                    case RuntimeEventPayload runtimePayload:
                     {
-                        ProcessRuntimeEventOnUi(runtimeEvent);
+                        ProcessRuntimeEventOnUi(runtimePayload.RuntimeEvent);
                         break;
                     }
 
-                    case QueuedEventKind.BarrierAction when item.BarrierAction is { } barrier:
+                    case BarrierActionPayload barrierPayload:
                     {
-                        barrier();
+                        barrierPayload.BarrierAction();
                         break;
                     }
+
+                    case null:
+                        break;
                 }
             }
         }
         finally
         {
+            for (var i = 0; i < batch.Count; i++)
+            {
+                switch (batch[i].Payload)
+                {
+                    case TextDeltaPayload { CoalescedBuffer: { } sb }:
+                        ReturnCoalesceBuffer(sb);
+                        break;
+                    case ToolStdoutDeltaPayload { CoalescedBuffer: { } sb }:
+                        ReturnCoalesceBuffer(sb);
+                        break;
+                }
+            }
+
             batch.Clear();
         }
     }

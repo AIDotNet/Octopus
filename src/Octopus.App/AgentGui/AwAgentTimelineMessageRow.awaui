@@ -202,11 +202,9 @@
                             <div class="aw-work-ticker" data-slot="timeline-work-ticker" @onclick="HandleToggleWorkGroup">
                                 @foreach (var line in tickerLines)
                                 {
-                                    var opacityCss = line.Opacity.ToString("0.00", global::System.Globalization.CultureInfo.InvariantCulture);
                                     <div @key="@($"ticker-{line.Key}")"
-                                         class="aw-work-ticker-row"
-                                         data-slot="timeline-work-ticker-row"
-                                         style="@($"opacity: {opacityCss};")">
+                                         class="@(line.Opacity < 0.85 ? "aw-work-ticker-row dim" : "aw-work-ticker-row")"
+                                         data-slot="timeline-work-ticker-row">
                                         <span class="aw-work-ticker-mark">
                                             @if (line.IsRunning)
                                             {
@@ -328,7 +326,7 @@
                                                 }
                                                 @if (!string.IsNullOrWhiteSpace(capturedTool.DurationText))
                                                 {
-                                                    <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted); opacity: 0.78;">@capturedTool.DurationText</text>
+                                                    <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted);">@capturedTool.DurationText</text>
                                                 }
                                                 @if (capturedTool.HasDetails)
                                                 {
