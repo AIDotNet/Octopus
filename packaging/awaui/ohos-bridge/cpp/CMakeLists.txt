@@ -21,7 +21,3 @@ target_link_libraries(awaui_ohos_bridge PUBLIC
 if(EXISTS "${AWAUI_APP_SO}")
     target_link_libraries(awaui_ohos_bridge PRIVATE "${AWAUI_APP_SO}")
 endif()
-
-if(EXISTS "${CMAKE_CURRENT_SOURCE_DIR}/octopus_ohos_bridge.cmake")
-    include(octopus_ohos_bridge.cmake)
-endif()
