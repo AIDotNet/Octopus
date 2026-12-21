@@ -231,6 +231,37 @@ public sealed class ProvidersTests : IDisposable
     }
 
     [Fact]
+    public void Materialize_codex_advertises_audio_only_for_gpt_6_3_astra_in_a_mixed_catalog()
+    {
+        var provider = new ModelProviderRecord
+        {
+            Id = "audio-gw",
+            Name = "Audio Gateway",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "https://gateway.example/v1",
+            Models =
+            [
+                new ManagedModelSpec { Id = "openai/gpt-6.3-astra" },
+                new ManagedModelSpec { Id = "gpt-6.2-astra" },
+                new ManagedModelSpec { Id = "gpt-6.3-astra-custom" },
+            ],
+        };
+
+        // A model selected at launch can also be absent from the provider's saved list.
+        var result = _materializer.Materialize(_catalog.Find("codex")!, provider, apiKey: null, selectedModelId: "gpt-6.3-astra");
+        using var doc = JsonDocument.Parse(File.ReadAllText(Path.Combine(result.Environment["CODEX_HOME"], "catalog.json")));
+        var models = doc.RootElement.GetProperty("models").EnumerateArray()
+            .ToDictionary(m => m.GetProperty("slug").GetString()!, StringComparer.Ordinal);
+
+        foreach (var id in new[] { "gpt-6.3-astra", "openai/gpt-6.3-astra" })
+        {
+            Assert.Equal(["text", "image", "audio"], models[id].GetProperty("input_modalities").EnumerateArray().Select(x => x.GetString()));
+        }
+        Assert.False(models["gpt-6.2-astra"].TryGetProperty("input_modalities", out _));
+        Assert.False(models["gpt-6.3-astra-custom"].TryGetProperty("input_modalities", out _));
+    }
+
+    [Fact]
     public void Materialize_codex_openaichat_and_empty_models_avoids_codex_config_rejection()
     {
         var codex = _catalog.Find("codex")!;

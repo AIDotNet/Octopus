@@ -1145,7 +1145,7 @@ public sealed class ProviderMaterializer
                 levels.Add((JsonNode)new JsonObject { ["effort"] = ef, ["description"] = ef });
             }
 
-            modelsArr.Add((JsonNode)new JsonObject
+            var entry = new JsonObject
             {
                 ["slug"] = m.Id,
                 ["display_name"] = m.EffectiveLabel,
@@ -1166,7 +1166,16 @@ public sealed class ProviderMaterializer
                 ["experimental_supported_tools"] = new JsonArray(),
                 // Must be non-empty: Codex rejects a model with neither base_instructions nor model_messages.
                 ["base_instructions"] = CodexCatalogBaseInstructions,
-            });
+            };
+
+            // Codex defaults an omitted input_modalities to text and image, dropping audio before it reaches the provider.
+            // Match the full model name after any gateway prefix and preserve the original routing slug.
+            var modelName = m.Id.AsSpan(m.Id.LastIndexOf('/') + 1);
+            if (modelName.Equals("gpt-6.3-astra", StringComparison.OrdinalIgnoreCase))
+            {
+                entry["input_modalities"] = new JsonArray("text", "image", "audio");
+            }
+            modelsArr.Add((JsonNode)entry);
         }
 
         var root = new JsonObject { ["models"] = modelsArr };
