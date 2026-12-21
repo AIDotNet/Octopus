@@ -1499,7 +1499,9 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         var providersChanged = await HostProviderSettingsHelper.ApplyProviderUpdatesAsync(
             _providers,
             request,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            _catalog,
+            _scanner).ConfigureAwait(false);
         if (request.SyncCoWorkProviders == true && _cowork is not null)
         {
             try

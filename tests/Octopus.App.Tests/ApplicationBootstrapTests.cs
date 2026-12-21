@@ -1,6 +1,13 @@
+using AwA.Arc.Fonts;
+using AwAUI.Desktop;
 using AwAUI.Headless;
 using AwAUI.Platform;
+using AwAUI.Render;
+using AwAUI.Text;
 using AwAUI.UI;
+using Octopus.Core.Settings;
+using Octopus.Platform;
+using Octopus.Storage;
 using Xunit;
 
 namespace Octopus.App.Tests;
@@ -97,6 +104,114 @@ public sealed class ApplicationBootstrapTests
         var realOctopus = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".octopus");
         Assert.False(session.Paths.DataDirectory.StartsWith(realOctopus, StringComparison.OrdinalIgnoreCase));
         Assert.False(session.Paths.Home.StartsWith(realOctopus, StringComparison.OrdinalIgnoreCase));
+    }
+
+    [Fact]
+    public void ShouldStartInTray_opens_main_window_immediately_after_update_unless_background_flag_passed()
+    {
+        var settings = new AppSettingsModel
+        {
+            Tray = new TraySettings { Enabled = true, CloseToTray = true },
+            Startup = new StartupSettings { StartInTray = true },
+        };
+
+        Assert.True(OctopusAwApplication.ShouldStartInTray([], settings, justUpdated: false));
+        Assert.False(OctopusAwApplication.ShouldStartInTray([], settings, justUpdated: true));
+        Assert.True(OctopusAwApplication.ShouldStartInTray(["--background"], settings, justUpdated: true));
+    }
+
+    [Fact]
+    public void StartInTray_skips_initial_window_flash_and_reopen_handler_opens_and_restores_window()
+    {
+        var platform = new HeadlessPlatform();
+        using var renderer = new SoftwareRenderBackend();
+        var fonts = ArcFonts.CreateFontCollection(includeSystemFonts: false);
+        var textEngine = new DefaultTextEngine(fonts);
+        var settings = new InMemorySettingsStore();
+        settings.Update(s =>
+        {
+            s.Tray.Enabled = true;
+            s.Tray.CloseToTray = true;
+            s.Startup.StartInTray = true;
+        });
+        var reopen = new FakeAppReopenHandler();
+
+        var application = new OctopusAwApplication(
+            settings: settings,
+            platform: null,
+            shellFactory: _ => new Div(),
+            shutdownMode: ShutdownMode.OnLastWindowClose)
+        {
+            AppReopenHandlerOverride = reopen,
+            IsHeadlessOverride = false,
+        };
+
+        using var builder = AwAppBuilder.Create()
+            .UsePlatform(platform)
+            .UseRenderer(renderer)
+            .UseTextEngine(textEngine)
+            .UseShutdownMode(ShutdownMode.OnLastWindowClose);
+
+        var verified = false;
+        platform.Dispatcher.Post(() =>
+        {
+            try
+            {
+                var desktop = Assert.IsType<DesktopApplicationLifetime>(application.Lifetime);
+
+                // Tray attached without constructing or flashing a main window.
+                Assert.True(application.IsTrayAttached);
+                Assert.Null(desktop.MainWindow);
+                Assert.Equal(ShutdownMode.OnExplicitShutdown, desktop.ShutdownMode);
+                Assert.True(reopen.IsAttached);
+
+                // Dock click / Finder reopen lazily creates and shows the main window.
+                reopen.Trigger();
+                platform.RunFrame();
+
+                Assert.NotNull(desktop.MainWindow);
+                Assert.True(desktop.MainWindow!.IsVisible);
+
+                // Hiding the window to tray and triggering OS reopen brings it back.
+                desktop.MainWindow.Hide();
+                Assert.False(desktop.MainWindow.IsVisible);
+
+                reopen.Trigger();
+                platform.RunFrame();
+                Assert.True(desktop.MainWindow.IsVisible);
+
+                verified = true;
+            }
+            finally
+            {
+                application.RequestExplicitQuit(0);
+            }
+        });
+
+        var exitCode = builder.RunApplication(application, []);
+        Assert.Equal(0, exitCode);
+        Assert.True(verified);
+        Assert.False(reopen.IsAttached);
+    }
+
+    private sealed class FakeAppReopenHandler : IAppReopenHandler
+    {
+        private Action? _callback;
+
+        public bool IsAttached => _callback is not null;
+
+        public IDisposable Attach(Action onReopen)
+        {
+            _callback = onReopen;
+            return new DetachHandle(this);
+        }
+
+        public void Trigger() => _callback?.Invoke();
+
+        private sealed class DetachHandle(FakeAppReopenHandler owner) : IDisposable
+        {
+            public void Dispose() => owner._callback = null;
+        }
     }
 
     private static Element? FindByAttribute(Element root, string name, string expectedValue)

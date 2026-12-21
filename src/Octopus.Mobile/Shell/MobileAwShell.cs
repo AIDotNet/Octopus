@@ -1,6 +1,7 @@
 using AwA.Arc;
 using AwA.Arc.Mobile;
 using AwAUI.UI;
+using Octopus.Core.Agents;
 using Octopus.Mobile.Account;
 using Octopus.Mobile.Bots;
 using Octopus.Mobile.Conversations;
@@ -38,6 +39,7 @@ public sealed class MobileAwShell : Component, INavigator
     private readonly List<Node> _pushedPages = [];
     private MainTabsPage? _mainTabs;
     private bool _showingMainTabs;
+    private string? _pendingProviderImportUri;
     private IDisposable? _backSubscription;
 
     public MobileAwShell(
@@ -138,6 +140,12 @@ public sealed class MobileAwShell : Component, INavigator
                 SafeArea = _bridge.SafeArea,
             };
             _stack.Root = _mainTabs;
+            if (!string.IsNullOrWhiteSpace(_pendingProviderImportUri))
+            {
+                var pendingUri = _pendingProviderImportUri;
+                _pendingProviderImportUri = null;
+                ShowProviderImport(pendingUri);
+            }
         }
         else
         {
@@ -189,6 +197,19 @@ public sealed class MobileAwShell : Component, INavigator
                 break;
             case "teams":
                 ShowTeams();
+                break;
+            case "provider":
+                if (ProviderImportLink.IsProviderImportUri(uri))
+                {
+                    if (_showingMainTabs)
+                    {
+                        ShowProviderImport(uri.AbsoluteUri);
+                    }
+                    else
+                    {
+                        _pendingProviderImportUri = uri.AbsoluteUri;
+                    }
+                }
                 break;
             case "diagnostics":
                 ShowDiagnostics();
@@ -389,6 +410,15 @@ public sealed class MobileAwShell : Component, INavigator
 
     public void ShowDesktopSettings(RemoteHost? host = null) =>
         PushPage(new DesktopSettingsPage { Host = host, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
+
+    public void ShowProviderImport(string importUri) =>
+        PushPage(new ProviderImportPage
+        {
+            ImportUri = importUri,
+            Workspace = _workspace,
+            Navigator = this,
+            SafeArea = _bridge.SafeArea,
+        });
 
     public void ShowTab(string tabId)
     {

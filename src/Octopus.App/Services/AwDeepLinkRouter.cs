@@ -79,7 +79,7 @@ public static class AwDeepLinkRouter
                 break;
 
             case AwDeepLinkKind.ProviderImport:
-                runtime?.OpenSettings("providers");
+                runtime?.OpenProviderImport(uri);
                 break;
 
             case AwDeepLinkKind.BotImport:

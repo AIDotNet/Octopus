@@ -5416,12 +5416,32 @@ public sealed class AwWorkbenchRuntime : IDisposable
         NotifyStateChanged();
     }
 
+    public string? PendingProviderImportUri { get; private set; }
+
+    public int ProviderImportRequestVersion { get; private set; }
+
     public void OpenSettings(string section = "general")
     {
         SettingsSection = string.IsNullOrWhiteSpace(section) ? "general" : section;
         IsSettingsOpen = true;
         CloseTransientPopovers();
         NotifyStateChanged();
+    }
+
+    public void OpenProviderImport(Uri uri)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        PendingProviderImportUri = uri.AbsoluteUri;
+        ProviderImportRequestVersion++;
+        SettingsSection = "providers";
+        IsSettingsOpen = true;
+        CloseTransientPopovers();
+        NotifyStateChanged();
+    }
+
+    public void ClearPendingProviderImport()
+    {
+        PendingProviderImportUri = null;
     }
 
     public void CloseSettings()

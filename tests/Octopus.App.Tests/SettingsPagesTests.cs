@@ -410,6 +410,91 @@ public sealed class SettingsPagesTests
         Assert.Contains("RelayProd", CollectText(providersPage), StringComparison.Ordinal);
     }
 
+    [Fact]
+    public async Task Provider_import_dialog_supports_target_cloud_and_both_and_settings_view_consumes_pending_deep_link()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var providerStore = new InMemoryProviderStore();
+        var secretStore = new MemorySecretStore();
+
+        const string cloudOnlyLink = "octopus://provider/import?v=1&target=cloud&cloudMachineId=cm-primary&name=RoutinCloud&protocol=anthropic&baseUrl=https%3A%2F%2Fapi.routin.ai%2Fplan&apiKey=plan-cloud-secret-9999&source=routin-ai";
+        var cloudPushedCount = 0;
+        string? capturedMachineId = null;
+        var cloudDialog = new AwProviderImportDialogView
+        {
+            ImportUriText = cloudOnlyLink,
+            ProviderStore = providerStore,
+            SecretStore = secretStore,
+            CloudImportOverride = (items, source, machineId, pinToLauncher, _) =>
+            {
+                cloudPushedCount = items.Count;
+                capturedMachineId = machineId;
+                return Task.FromResult(new CloudProviderImportResult(machineId ?? "cm-primary", "HK Cloud", items.Count, 0));
+            },
+        };
+
+        using (var cloudHandle = session.MountNode(cloudDialog, new Size(640, 760)))
+        {
+            Assert.True(cloudDialog.HasParsedPayload);
+            Assert.False(cloudDialog.IsLocalTargetSelected);
+            Assert.True(cloudDialog.IsCloudTargetSelected);
+
+            var localCreated = cloudDialog.ConfirmImport();
+            Assert.Empty(localCreated);
+            Assert.Empty(providerStore.Current.Providers);
+            Assert.NotNull(cloudDialog.LastCloudImportTask);
+            await cloudDialog.LastCloudImportTask!.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Assert.Equal(1, cloudPushedCount);
+            Assert.Equal("cm-primary", capturedMachineId);
+        }
+
+        // target=both persists locally AND pushes to Octopus Cloud.
+        const string bothLink = "octopus://provider/import?v=1&target=both&name=RoutinBoth&protocol=openaiResponses&baseUrl=https%3A%2F%2Fapi.routin.ai%2Fv1&apiKey=sk-both-secret-1111&source=routin-ai";
+        var bothCloudCount = 0;
+        var bothDialog = new AwProviderImportDialogView
+        {
+            ImportUriText = bothLink,
+            ProviderStore = providerStore,
+            SecretStore = secretStore,
+            CloudImportOverride = (items, _, _, _, _) =>
+            {
+                bothCloudCount = items.Count;
+                return Task.FromResult(new CloudProviderImportResult("cm-primary", "HK Cloud", items.Count, 0));
+            },
+        };
+
+        using (var bothHandle = session.MountNode(bothDialog, new Size(640, 760)))
+        {
+            Assert.True(bothDialog.IsLocalTargetSelected);
+            Assert.True(bothDialog.IsCloudTargetSelected);
+
+            var localCreated = bothDialog.ConfirmImport();
+            Assert.Single(localCreated);
+            Assert.Single(providerStore.Current.Providers);
+            Assert.NotNull(bothDialog.LastCloudImportTask);
+            await bothDialog.LastCloudImportTask!.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Assert.Equal(1, bothCloudCount);
+        }
+
+        // AwSettingsView consumes PendingProviderImportUri + PendingProviderImportVersion on mount.
+        var handled = false;
+        var settingsView = new AwSettingsView
+        {
+            Settings = session.Settings,
+            ProviderStore = providerStore,
+            SecretStore = secretStore,
+            InitialSection = "providers",
+            PendingProviderImportUri = cloudOnlyLink,
+            PendingProviderImportVersion = 1,
+            OnPendingProviderImportHandled = () => handled = true,
+        };
+        using var settingsHandle = session.MountNode(settingsView, new Size(1040, 760));
+        session.PumpFrames(2);
+        Assert.True(handled);
+        Assert.True(settingsView.IsProviderImportDialogOpen);
+    }
+
     private static Element? FindBySlot(Element root, string slot)
     {
         if (string.Equals(root.GetAttribute("data-slot"), slot, StringComparison.Ordinal))

@@ -84,8 +84,13 @@
                                     ThemeService="@EffectiveThemeService"
                                     AgentCatalog="@settingsRuntime.AgentCatalog"
                                     CustomizationService="@settingsRuntime.CustomizationService"
+                                    RelayAccess="@settingsRuntime.RelayAccess"
+                                    CloudAutoStartService="@settingsRuntime.CloudAutoStartService"
                                     ProjectRoot="@(settingsRuntime.CurrentProject?.Path)"
                                     InitialSection="@settingsRuntime.SettingsSection"
+                                    PendingProviderImportUri="@settingsRuntime.PendingProviderImportUri"
+                                    PendingProviderImportVersion="@settingsRuntime.ProviderImportRequestVersion"
+                                    OnPendingProviderImportHandled="@(() => settingsRuntime.ClearPendingProviderImport())"
                                     OnSignInRequested="OpenAccountSignIn"
                                     OnOpenQrPairingRequested="OpenAccountQrPairing"
                                     OnBack="CloseSettings" />

@@ -4,8 +4,13 @@
 
 ## 1.1.1000-preview.6 — 2026-12-21
 
+### 新功能与改进
+
+- **支持 `octopus://provider/import`（OPIP v1）跨端导入服务商配置**：桌面端新增 `CloudProviderImportHelper` 并升级 `AwProviderImportDialogView`，移动端新增 `ProviderImportPage`，支持通过 `octopus://provider/import` 深链将服务商配置导入本地、Octopus Cloud 云主机（自动唤醒休眠云机）或已配对远程主机。
+
 ### 修复
 
+- **修复 macOS 隐藏到托盘（或从 Avalonia 老版本更新继承 `StartInTray`）后窗口闪现隐藏且无法再打开的问题**：新增 `IAppReopenHandler` 与 `MacAppReopenHandler`，通过 Objective-C runtime 为 `NSApplicationDelegate` 注册 `applicationShouldHandleReopen:hasVisibleWindows:` 回调，点击 Dock 图标或在访达/Spotlight 再次打开应用时可正常唤醒主窗口；`OctopusAwApplication` 启动时提前挂载 `PlatformBackend` 消除 `StartInTray` 闪窗，并在自动更新完成后的首次重启（`JustUpdatedTo`）忽略 `StartInTray` 直接展示主窗口。
 - **HarmonyOS HAP `main_pages.json` 移除遗留 `AvaloniaChildWindow` 页面**：在 `packaging/awaui/pack-ohos.sh` 的 staging 阶段覆写 `entry/src/main/resources/base/profile/main_pages.json` 仅保留 `pages/Index`，并消除 `awaui_ohos_bridge.cpp` 中 `LOG_TAG` / `LOG_DOMAIN` 宏重定义警告。
 
 ## 1.1.1000-preview.5 — 2026-12-21

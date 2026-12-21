@@ -2,6 +2,7 @@ using Octopus.Mobile.Account;
 using Octopus.Mobile.Bots;
 using Octopus.Mobile.Files;
 using Octopus.Mobile.Hosts;
+using Octopus.Mobile.Platform;
 using Octopus.Mobile.Projects;
 using Octopus.Mobile.Sessions;
 using Octopus.Mobile.Settings;
@@ -176,5 +177,27 @@ public sealed class MobileNavigationAndTabsTests
         MobileHost.HandleDeepLink(new Uri("octopus://pair?addr=192.168.1.99:7420"));
         session.PumpFrames(2);
         Assert.IsType<AddHostPage>(phone.Shell.TopPage);
+    }
+
+    [Fact]
+    public async Task DeepLink_ProviderImport_PushesPageAndConfiguresCloudHost()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = MobileAwTestApp.Fresh(signedIn: true);
+        _ = await session.Workspace.ProvisionCloudAsync("HK Cloud", ct);
+        using var phone = session.LaunchPhone();
+
+        var uri = new Uri("octopus://provider/import?v=1&target=cloud&name=RoutinPlan&protocol=anthropic&baseUrl=https%3A%2F%2Fapi.routin.ai%2Fplan&apiKey=plan-secret-1234&source=routin-ai");
+        MobileHost.HandleDeepLink(uri);
+        session.PumpFrames(2);
+
+        var page = Assert.IsType<ProviderImportPage>(phone.Shell.TopPage);
+        Assert.NotNull(page.ParsedPayload);
+        Assert.Single(page.ParsedPayload!.Items);
+
+        var ok = await page.ConfirmImportAsync(ct);
+        Assert.True(ok);
+        Assert.True(page.Completed);
+        Assert.Null(page.ErrorText);
     }
 }
