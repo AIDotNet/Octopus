@@ -72,7 +72,7 @@ public sealed class AwDeviceSwitcherView : Component
         var avatarPath = !string.IsNullOrWhiteSpace(AccountAvatarUrl) ? AccountAvatarUrl : state.AccountAvatarPath;
         var relayState = !string.IsNullOrWhiteSpace(AccountRelayState)
             ? AccountRelayState
-            : (state.IsRelayOnline ? "online" : state.IsRelayConnecting ? "connecting" : "offline");
+            : (state.IsRelayOnline ? "online" : state.IsRelayConnecting ? "connecting" : "off");
 
         var local = state.Devices.Where(static d => d.Kind == AwDeviceKind.Local).ToList();
         var remote = state.Devices.Where(static d => d.Kind is AwDeviceKind.Remote or AwDeviceKind.Cloud).ToList();
@@ -188,12 +188,29 @@ public sealed class AwDeviceSwitcherView : Component
             ? new Image { Source = acctImage, Alt = displayName, Class = "octopus-rail-chip-img" }
             : new Text(initial);
 
-        var (relayClass, relayLabel) = relayState switch
+        var normalizedRelayState = relayState.Trim().ToLowerInvariant();
+        var (relayClass, relayLabel) = normalizedRelayState switch
         {
-            "online" => ("octopus-device-relay-pill online", AppLangResources.Get(AppLangResourceKind.AccountStatusOnline)),
-            "connecting" => ("octopus-device-relay-pill connecting", AppLangResources.Get(AppLangResourceKind.DeviceStatusConnecting)),
-            _ => ("octopus-device-relay-pill offline", AppLangResources.Get(AppLangResourceKind.DeviceStatusOffline)),
+            "online" or "connected" => (
+                "octopus-device-relay-pill online",
+                AppLangResources.Get(AppLangResourceKind.AccountStatusOnline)),
+            "connecting" or "reconnecting" => (
+                "octopus-device-relay-pill connecting",
+                AppLangResources.Get(AppLangResourceKind.AccountStatusConnecting)),
+            "off" or "relay_off" => (
+                "octopus-device-relay-pill offline",
+                AppLangResources.Get(AppLangResourceKind.AccountStatusRelayOff)),
+            _ => (
+                "octopus-device-relay-pill offline",
+                AppLangResources.Get(AppLangResourceKind.DeviceStatusOffline)),
         };
+
+        var relayPill = new Div
+        {
+            Class = relayClass,
+            Children = [new Text(relayLabel)],
+        };
+        relayPill.Attributes["data-slot"] = "device-popover-relay-pill";
 
         var subtitle = string.IsNullOrWhiteSpace(accountEmail)
             ? AppLangResources.Get(AppLangResourceKind.AccountOpenAccountDevices)
@@ -228,11 +245,7 @@ public sealed class AwDeviceSwitcherView : Component
                                 {
                                     Style = "font-size:13px;font-weight:600;color:var(--arc-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;",
                                 },
-                                new Div
-                                {
-                                    Class = relayClass,
-                                    Children = [new Text(relayLabel)],
-                                },
+                                relayPill,
                             ],
                         },
                         new Text(subtitle)
@@ -534,6 +547,24 @@ public sealed class AwDeviceSwitcherView : Component
 
         if (device.Kind is AwDeviceKind.Remote or AwDeviceKind.Cloud)
         {
+            if (device.Kind == AwDeviceKind.Cloud
+                && (string.IsNullOrEmpty(raw)
+                    || string.Equals(raw, "Cloud", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(raw, "Octopus Cloud", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(raw, "云主机", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(raw, "云端主机", StringComparison.OrdinalIgnoreCase)))
+            {
+                return AppLangResources.Get(AppLangResourceKind.AccountCloudDeviceBadge);
+            }
+
+            if (device.Kind == AwDeviceKind.Remote
+                && (device.IsThroughRelay
+                    || string.Equals(raw, "Through the relay", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(raw, "经中转", StringComparison.OrdinalIgnoreCase)))
+            {
+                return AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsViaRelay);
+            }
+
             if (string.IsNullOrEmpty(raw)
                 || raw.Contains("Desktop ·", StringComparison.OrdinalIgnoreCase)
                 || raw.Contains("Connected ·", StringComparison.OrdinalIgnoreCase)

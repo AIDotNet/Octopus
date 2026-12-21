@@ -40,20 +40,22 @@ public sealed class UpdatesPage : AwAUI.UI.Component
     {
         var updater = Updater ?? MobileHost.Updater;
         var percent = (int)Math.Round(Math.Clamp(updater.DownloadProgress * 100.0, 0, 100));
+        var installedVersion = updater.InstalledVersion;
+        var availableVersion = updater.AvailableVersion ?? installedVersion;
         var stateLabel = updater.State switch
         {
             MobileUpdateState.Checking => MobileLangResources.Get(MobileLangResourceKind.UpdateChecking),
-            MobileUpdateState.UpToDate => MobileLangResources.Get(MobileLangResourceKind.UpdateUpToDate),
-            MobileUpdateState.Available => $"{MobileLangResources.Get(MobileLangResourceKind.UpdateAvailable)} {updater.AvailableVersion}",
-            MobileUpdateState.Downloading => $"{MobileLangResources.Get(MobileLangResourceKind.UpdateDownloading)} ({percent}%)",
-            MobileUpdateState.Ready => MobileLangResources.Get(MobileLangResourceKind.UpdateReady),
+            MobileUpdateState.UpToDate => MobileLangResources.Format(MobileLangResourceKind.UpdateUpToDate, (object)installedVersion),
+            MobileUpdateState.Available => MobileLangResources.Format(MobileLangResourceKind.UpdateAvailable, (object)availableVersion),
+            MobileUpdateState.Downloading => MobileLangResources.Format(MobileLangResourceKind.UpdateDownloading, percent),
+            MobileUpdateState.Ready => MobileLangResources.Format(MobileLangResourceKind.UpdateReady, (object)availableVersion),
             MobileUpdateState.Failed => updater.ErrorMessage ?? MobileLangResources.Get(MobileLangResourceKind.UpdateFailedNetwork),
-            _ => $"v{updater.InstalledVersion}",
+            _ => MobileLangResources.Format(MobileLangResourceKind.UpdateCurrent, (object)installedVersion),
         };
 
         var cardChildren = new List<Node>
         {
-            new Text($"{MobileLangResources.Get(MobileLangResourceKind.UpdateCurrent)}: v{updater.InstalledVersion}") { Class = "mob-card-title" },
+            new Text(MobileLangResources.Format(MobileLangResourceKind.UpdateCurrent, (object)installedVersion)) { Class = "mob-card-title" },
             new Text(stateLabel) { Class = "mob-card-muted" },
         };
 

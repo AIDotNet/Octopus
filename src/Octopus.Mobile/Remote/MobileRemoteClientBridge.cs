@@ -150,6 +150,7 @@ public sealed class MobileRemoteClientBridge : IDisposable
     {
         MobileHost.Workspace = _workspace;
         MobileHost.Account = _account;
+        MobileHost.RemoteBridge = this;
     }
 
     /// <summary>Reads stored relay session state from <see cref="IMobileRemoteStore"/> without network I/O.</summary>
@@ -172,7 +173,9 @@ public sealed class MobileRemoteClientBridge : IDisposable
         int prefixLength,
         long networkHandle = 0,
         Func<Task<bool>>? ensureAccessAsync = null) =>
-        _connections.SetWifiNetworkAsync(address, prefixLength, networkHandle, ensureAccessAsync);
+        _disposed
+            ? Task.CompletedTask
+            : _connections.SetWifiNetworkAsync(address, prefixLength, networkHandle, ensureAccessAsync);
 
     public void Dispose()
     {

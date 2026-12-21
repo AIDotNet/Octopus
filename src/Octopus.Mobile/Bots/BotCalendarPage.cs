@@ -322,7 +322,11 @@ public sealed class BotCalendarPage : Component
         var badge = captured.IsOverdue
             ? new Span { Class = "mob-pill mob-pill-danger", Children = [new Text(MobileLangResources.Get(MobileLangResourceKind.BotCalendarOverdue))] }
             : captured.Item.IsNeedsYou
-                ? new Span { Class = "mob-pill mob-pill-warning", Children = [new Text(MobileLangResources.Get(MobileLangResourceKind.BotsStatusNeeds))] }
+                ? new Span
+                {
+                    Class = "mob-pill mob-pill-warning",
+                    Children = [new Text(MobileLangResources.Format(MobileLangResourceKind.BotsStatusNeeds, 1))],
+                }
                 : new Span { Class = "mob-pill", Children = [new Text(captured.Item.Status)] };
 
         var cardChildren = new List<Node>

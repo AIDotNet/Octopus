@@ -6317,8 +6317,12 @@ public sealed class AwWorkbenchRuntime : IDisposable
         _devicePairing?.Dispose();
         _teamSyncBridge?.Dispose();
         _teamSyncBridge = null;
-        _cloudAutoStartService?.Dispose();
-        _cloudAutoStartService = null;
+        if (_cloudAutoStartService is { } cloudAutoStart)
+        {
+            cloudAutoStart.Changed -= OnCloudAutoStartChanged;
+            cloudAutoStart.Dispose();
+            _cloudAutoStartService = null;
+        }
         _remoteProjectsBridge?.Dispose();
         _remoteProjectsBridge = null;
         _remoteHost?.Dispose();
@@ -9475,6 +9479,61 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 ];
             }
 
+            if (_cloudAutoStartService is { Machine: { DeviceId: { Length: > 0 } cloudDeviceId } cloudMachine } cloudService)
+            {
+                var cloudState = cloudMachine.State;
+                var isTransitioning = string.Equals(cloudState, "starting", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(cloudState, "provisioning", StringComparison.OrdinalIgnoreCase)
+                    || string.Equals(cloudState, "stopping", StringComparison.OrdinalIgnoreCase);
+                var wakeStage = cloudService.ActiveWakeProgress is { Stage: { Length: > 0 } activeStage }
+                    ? activeStage
+                    : (isTransitioning && !string.IsNullOrWhiteSpace(cloudMachine.Stage) ? cloudMachine.Stage : null);
+                var isHibernated = string.Equals(cloudState, "hibernated", StringComparison.OrdinalIgnoreCase);
+
+                var existingIndex = rawDevices.FindIndex(d => string.Equals(d.Id, cloudDeviceId, StringComparison.Ordinal));
+                if (existingIndex >= 0)
+                {
+                    var existing = rawDevices[existingIndex];
+                    var effectiveStatus = existing.Status == AwDeviceConnectionStatus.Online
+                        ? AwDeviceConnectionStatus.Online
+                        : (isTransitioning ? AwDeviceConnectionStatus.Connecting : existing.Status);
+                    var effectiveSubtitle = effectiveStatus == AwDeviceConnectionStatus.Offline && isHibernated
+                        ? AppLangResources.Get(AppLangResourceKind.DeviceCloudHibernated)
+                        : existing.Subtitle;
+                    rawDevices[existingIndex] = existing with
+                    {
+                        Kind = AwDeviceKind.Cloud,
+                        Status = effectiveStatus,
+                        Subtitle = effectiveSubtitle,
+                        IsThroughRelay = true,
+                        CloudState = cloudState,
+                        CloudWakeStage = wakeStage,
+                    };
+                }
+                else
+                {
+                    var effectiveStatus = isTransitioning
+                        ? AwDeviceConnectionStatus.Connecting
+                        : AwDeviceConnectionStatus.Offline;
+                    var cloudSubtitle = effectiveStatus == AwDeviceConnectionStatus.Offline && isHibernated
+                        ? AppLangResources.Get(AppLangResourceKind.DeviceCloudHibernated)
+                        : AppLangResources.Get(AppLangResourceKind.AccountCloudDeviceBadge);
+                    var cloudName = string.IsNullOrWhiteSpace(cloudMachine.Name) ? cloudDeviceId : cloudMachine.Name;
+                    var cloudEntry = new AwDeviceEntry(
+                        Id: cloudDeviceId,
+                        Name: cloudName,
+                        Subtitle: cloudSubtitle,
+                        Kind: AwDeviceKind.Cloud,
+                        Status: effectiveStatus,
+                        BackgroundHex: "#0284C7",
+                        IsThroughRelay: true,
+                        CloudState: cloudState,
+                        CloudWakeStage: wakeStage);
+                    var insertIndex = rawDevices.Count > 0 && rawDevices[0].Kind == AwDeviceKind.Local ? 1 : 0;
+                    rawDevices.Insert(insertIndex, cloudEntry);
+                }
+            }
+
             if (_sshHostCatalog is not null)
             {
                 var seenDeviceIds = new HashSet<string>(rawDevices.Select(static d => d.Id), StringComparer.Ordinal);
@@ -12231,19 +12290,29 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     remoteProjects,
                     _projects,
                     _platformServices.Dispatcher);
-                svc.Changed += (sender, args) => RunOnUi(() =>
-                {
-                    if (!_disposed)
-                    {
-                        SyncFromProjectService();
-                        NotifyStateChanged();
-                    }
-                });
+                svc.Changed += OnCloudAutoStartChanged;
                 _cloudAutoStartService = svc;
             }
 
             return _cloudAutoStartService;
         }
+    }
+
+    private void OnCloudAutoStartChanged(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        RunOnUi(() =>
+        {
+            if (!_disposed)
+            {
+                SyncFromProjectService();
+                NotifyStateChanged();
+            }
+        });
     }
 
     private AwTeamSyncBridge? EnsureTeamSyncBridge()
@@ -13911,15 +13980,18 @@ public sealed class AwWorkbenchRuntime : IDisposable
             AccountAvatarUrl = null;
         }
 
-        var relayState = _remoteHost?.HostRuntime?.RelayState;
+        var isHostRuntimeInitialized = _remoteHost?.IsHostRuntimeInitialized == true;
+        var relayState = isHostRuntimeInitialized ? _remoteHost?.HostRuntime?.RelayState : null;
+        var relayHostEnabled = _settings.Current.Remote.RelayHostEnabled;
         AccountRelayState = relayState switch
         {
             RelayLinkState.Online => "online",
             RelayLinkState.Connecting => "connecting",
             RelayLinkState.Failed => "offline",
-            _ => _remoteHost is { IsHostingLan: true }
-                ? "online"
-                : (IsAccountSignedIn && _settings.Current.Remote.RelayHostEnabled ? "connecting" : "offline"),
+            _ when !IsAccountSignedIn => "offline",
+            _ when !relayHostEnabled => "off",
+            _ when !isHostRuntimeInitialized => "connecting",
+            _ => "offline",
         };
 
         SyncAccountToSidebarState();

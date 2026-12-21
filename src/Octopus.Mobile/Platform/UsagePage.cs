@@ -1,4 +1,3 @@
-using System.Globalization;
 using AwA.Arc;
 using AwA.Arc.Mobile;
 using AwAUI.UI;
@@ -217,8 +216,7 @@ public sealed class UsagePage : Component
                 Class = "mob-stat-tile",
                 Children =
                 [
-                    new Text(MobileLangResources.Get(MobileLangResourceKind.UsageSessionCost)) { Class = "mob-card-muted" },
-                    new Text($"${cost.ToString("0.00", CultureInfo.InvariantCulture)}") { Class = "mob-card-title" },
+                    new Text(MobileLangResources.Format(MobileLangResourceKind.UsageSessionCost, cost)) { Class = "mob-card-title" },
                 ],
             });
         }
@@ -229,20 +227,19 @@ public sealed class UsagePage : Component
                 Class = "mob-stat-tile",
                 Children =
                 [
-                    new Text(MobileLangResources.Get(MobileLangResourceKind.UsageContextUsed)) { Class = "mob-card-muted" },
-                    new Text($"{ctx:0.#}%") { Class = "mob-card-title" },
+                    new Text(MobileLangResources.Format(MobileLangResourceKind.UsageContextUsed, ctx)) { Class = "mob-card-title" },
                 ],
             });
         }
         if (card.CreditsUnlimited || !string.IsNullOrWhiteSpace(card.CreditsBalance))
         {
+            var creditsValue = card.CreditsUnlimited ? "∞" : card.CreditsBalance!;
             statTiles.Add(new Div
             {
                 Class = "mob-stat-tile",
                 Children =
                 [
-                    new Text(MobileLangResources.Get(MobileLangResourceKind.UsageCreditsLabel)) { Class = "mob-card-muted" },
-                    new Text(card.CreditsUnlimited ? "Unlimited" : card.CreditsBalance!) { Class = "mob-card-title" },
+                    new Text(MobileLangResources.Format(MobileLangResourceKind.UsageCreditsLabel, (object)creditsValue)) { Class = "mob-card-title" },
                 ],
             });
         }

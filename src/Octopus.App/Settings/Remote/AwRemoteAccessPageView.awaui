@@ -363,10 +363,18 @@
             {
                 RelayLinkState.Online => AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayStateOnline),
                 RelayLinkState.Connecting => AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayStateConnecting),
-                RelayLinkState.Failed => AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayStateFailed),
+                RelayLinkState.Failed => FormatRelayFailedStatus(EffectiveBridge?.HostRuntime?.RelayError),
                 _ => AppLangResources.Get(AppLangResourceKind.SettingsRemoteRelayStateOff),
             };
         }
+    }
+
+    internal static string FormatRelayFailedStatus(string? relayError)
+    {
+        var detail = string.IsNullOrWhiteSpace(relayError)
+            ? AwSettingsText.Bi("连接失败", "Connection failed")
+            : relayError.Trim();
+        return AppLangResources.Format(AppLangResourceKind.SettingsRemoteRelayStateFailed, (object)detail);
     }
 
     private string PairingLink

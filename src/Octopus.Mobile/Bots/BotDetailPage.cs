@@ -119,13 +119,14 @@ public sealed class BotDetailPage : Component
 
         try
         {
+            var fileName = _selectedDoc;
             var content = _docDraft;
-            await workspace.WriteBotDocumentAsync(Bot, _selectedDoc, _docExpectedBytes, content, cancellationToken).ConfigureAwait(false);
+            await workspace.WriteBotDocumentAsync(Bot, fileName, _docExpectedBytes, content, cancellationToken).ConfigureAwait(false);
             MobileUiDispatcher.Post(() =>
             {
                 _docExpectedBytes = Encoding.UTF8.GetBytes(content);
                 _savingDoc = false;
-                _docStatus = MobileLangResources.Get(MobileLangResourceKind.BotControlDocEditorSaved);
+                _docStatus = MobileLangResources.Format(MobileLangResourceKind.BotControlDocEditorSaved, (object)fileName);
                 if (IsMounted) Invalidate();
             });
         }

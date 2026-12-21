@@ -167,7 +167,7 @@
 
                     @if (!string.IsNullOrWhiteSpace(cm.LastError))
                     {
-                        <AwA.Arc.Alert Tone="AlertTone.Warning" Title="@($"{AppLangResources.Get(AppLangResourceKind.AccountCloudLastErrorPrefix)} {cm.LastError}")" />
+                        <AwA.Arc.Alert Tone="AlertTone.Warning" Title="@AppLangResources.Format(AppLangResourceKind.AccountCloudLastErrorPrefix, (object)cm.LastError)" />
                     }
 
                     @if (!string.IsNullOrWhiteSpace(PendingCloudConfirm))
@@ -811,7 +811,7 @@
             {
                 if (_mounted)
                 {
-                    DevicesErrorText = AppLangResources.Format(AppLangResourceKind.AccountDevicesListFailed, ex.Message);
+                    DevicesErrorText = AppLangResources.Format(AppLangResourceKind.AccountDevicesListFailed, (object)ex.Message);
                 }
             });
         }
@@ -1161,7 +1161,7 @@
     private static string FormatCloudError(RelayException ex) =>
         ex.Message.Contains("cowork_required", StringComparison.OrdinalIgnoreCase)
             ? AwSettingsText.Bi("使用 Octopus Cloud 需要先绑定 CoWork 账号。", "Octopus Cloud requires a linked CoWork account.")
-            : AppLangResources.Format(AppLangResourceKind.AccountCloudActionFailed, ex.Message);
+            : AppLangResources.Format(AppLangResourceKind.AccountCloudActionFailed, (object)ex.Message);
 
     private void BeginDevicePassword(string deviceId)
     {

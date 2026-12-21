@@ -3995,13 +3995,46 @@ public sealed partial class AwRemoteAgentGuiTabState : ObservableObject
         OnPropertyChanged(nameof(HasErrorBanner));
     }
 
+    partial void OnHostNameChanged(string value)
+    {
+        OnPropertyChanged(nameof(LifecycleBannerText));
+    }
+
+    partial void OnIsCloudHostChanged(bool value)
+    {
+        OnPropertyChanged(nameof(LifecycleBannerText));
+    }
+
+    partial void OnLifecycleStateChanged(AwRemoteLifecycleState value)
+    {
+        OnPropertyChanged(nameof(ShowLifecycleBanner));
+        OnPropertyChanged(nameof(LifecycleBannerText));
+    }
+
     public bool ShowLifecycleBanner => LifecycleState != AwRemoteLifecycleState.Connected;
 
-    public string LifecycleBannerText => LifecycleState switch
+    public string LifecycleBannerText
     {
-        AwRemoteLifecycleState.Connecting => AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsConnectingTitle),
-        AwRemoteLifecycleState.Hibernated => AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsCloudHibernatedBody),
-        AwRemoteLifecycleState.Offline => AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsOfflineTitle),
-        _ => AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateConnected),
-    };
+        get
+        {
+            var hostDisplay = !string.IsNullOrWhiteSpace(HostName)
+                ? HostName.Trim()
+                : IsCloudHost
+                    ? AppLangResources.Get(AppLangResourceKind.AccountCloudDeviceBadge)
+                    : AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                        ? "远端主机"
+                        : "Remote Host";
+            return LifecycleState switch
+            {
+                AwRemoteLifecycleState.Connecting => AppLangResources.Format(
+                    AppLangResourceKind.RemoteHostSettingsConnectingTitle,
+                    (object)hostDisplay),
+                AwRemoteLifecycleState.Hibernated => AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsCloudHibernatedBody),
+                AwRemoteLifecycleState.Offline => AppLangResources.Format(
+                    AppLangResourceKind.RemoteHostSettingsOfflineTitle,
+                    (object)hostDisplay),
+                _ => AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateConnected),
+            };
+        }
+    }
 }

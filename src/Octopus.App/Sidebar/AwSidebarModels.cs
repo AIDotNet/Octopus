@@ -65,7 +65,10 @@ public sealed record AwDeviceEntry(
     string? IconImagePath = null,
     string? LucideIconName = null,
     bool IsDone = false,
-    bool HasCustomAppearance = false)
+    bool HasCustomAppearance = false,
+    bool IsThroughRelay = false,
+    string? CloudState = null,
+    string? CloudWakeStage = null)
 {
     public string Initial => string.IsNullOrWhiteSpace(Name)
         ? "?"
@@ -91,16 +94,57 @@ public sealed record AwDeviceEntry(
                 return AppLangResources.Get(AppLangResourceKind.DeviceStatusLocal);
             }
 
+            if (Kind == AwDeviceKind.Cloud)
+            {
+                return ResolveCloudStatusText();
+            }
+
             return Status switch
             {
-                AwDeviceConnectionStatus.Online => Kind == AwDeviceKind.Cloud
-                    ? AppLangResources.Get(AppLangResourceKind.AccountCloudStateRunning)
+                AwDeviceConnectionStatus.Online => IsThroughRelay
+                    ? AppLangResources.Get(AppLangResourceKind.DeviceStatusRelay)
                     : AppLangResources.Get(AppLangResourceKind.DeviceStatusLan),
                 AwDeviceConnectionStatus.Connecting => AppLangResources.Get(AppLangResourceKind.DeviceStatusConnecting),
                 AwDeviceConnectionStatus.SshReady => AppLangResources.Get(AppLangResourceKind.DeviceStatusSsh),
                 _ => AppLangResources.Get(AppLangResourceKind.DeviceStatusOffline),
             };
         }
+    }
+
+    internal static string FormatCloudStage(string? stage) => stage?.Trim().ToLowerInvariant() switch
+    {
+        "scheduling" => AppLangResources.Get(AppLangResourceKind.AccountCloudStageScheduling),
+        "starting_container" => AppLangResources.Get(AppLangResourceKind.AccountCloudStageStartingContainer),
+        "waiting_host" => AppLangResources.Get(AppLangResourceKind.AccountCloudStageWaitingHost),
+        "stopping_container" => AppLangResources.Get(AppLangResourceKind.AccountCloudStageStoppingContainer),
+        _ => AppLangResources.Get(AppLangResourceKind.AccountCloudStateStarting),
+    };
+
+    private string ResolveCloudStatusText()
+    {
+        var normalizedState = CloudState?.Trim().ToLowerInvariant();
+        return Status switch
+        {
+            AwDeviceConnectionStatus.Online => AppLangResources.Get(AppLangResourceKind.AccountCloudStateRunning),
+            AwDeviceConnectionStatus.Connecting => !string.IsNullOrWhiteSpace(CloudWakeStage)
+                ? FormatCloudStage(CloudWakeStage)
+                : normalizedState switch
+                {
+                    "provisioning" => AppLangResources.Get(AppLangResourceKind.DeviceCloudProvisioning),
+                    "stopping" => AppLangResources.Get(AppLangResourceKind.DeviceCloudStopping),
+                    _ => AppLangResources.Get(AppLangResourceKind.DeviceCloudStarting),
+                },
+            _ => normalizedState switch
+            {
+                "starting" => AppLangResources.Get(AppLangResourceKind.DeviceCloudStarting),
+                "provisioning" => AppLangResources.Get(AppLangResourceKind.DeviceCloudProvisioning),
+                "stopping" => AppLangResources.Get(AppLangResourceKind.DeviceCloudStopping),
+                "hibernated" => AppLangResources.Get(AppLangResourceKind.AccountCloudStateHibernated),
+                "failed" => AppLangResources.Get(AppLangResourceKind.AccountCloudStateFailed),
+                "suspended" => AppLangResources.Get(AppLangResourceKind.AccountCloudStateSuspended),
+                _ => AppLangResources.Get(AppLangResourceKind.DeviceStatusOffline),
+            },
+        };
     }
 
     internal static PixelIcon? ResolvePixelIcon(string? stored)
