@@ -1986,6 +1986,58 @@ public sealed class ShellWorkspaceTests
         Assert.Equal(2, workspace.AllGroups().Count());
     }
 
+    [Fact]
+    public void Collapsing_left_sidebar_preserves_mounted_workspace_pane_content()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var project = new Project { Id = "proj-collapse", Name = "Octopus", Path = "/tmp/octopus" };
+        var probe = new MountCountingProbeComponent("codex-acp-probe");
+        var registry = new AwTabContentRegistry((_, item) => new AwTabContentHandle(item.Id, item.Kind, probe));
+        var dialogs = new AwDialogCoordinator();
+        var confirmation = new AwCloseConfirmation(registry, dialogs);
+        using var dock = new AwProjectDockController(project, registry, confirmation);
+        var agentItem = new ProjectItem { Id = "agent-1", Kind = ProjectItemKind.Agent, Title = "更新项目代码", AgentId = "codex" };
+        project.Items.Add(agentItem);
+        _ = dock.OpenItem(agentItem, activate: true);
+
+        var sidebar = new AwSidebarState();
+        sidebar.SetProjects([new AwProjectChipItem(project.Id, project.Name, project.Path, "local", "#4F46E5")], []);
+
+        var shell = new OctopusAwShell
+        {
+            SidebarState = sidebar,
+            ProjectDock = dock,
+            ThemeService = session.ThemeService,
+        };
+
+        using var handle = session.MountNode(shell, new Size(1280, 800));
+        var root = handle.Root.RootElement;
+
+        Assert.Equal(1, probe.MountCount);
+        Assert.Equal(0, probe.UnmountCount);
+        Assert.NotNull(FindByAttr(root, "data-probe-id", "codex-acp-probe"));
+
+        // Collapse left sidebar -> center workspace must NOT unmount/blank the active pane!
+        sidebar.ToggleSidebarCollapsed();
+        Assert.True(session.PumpUntil(() => FindByAttr(root, "data-slot", "octopus-left-clip") is null, maxFrames: 80));
+        session.PumpFrames(2);
+
+        Assert.NotNull(FindByAttr(root, "data-slot", "octopus-collapsed-lead"));
+        Assert.True(probe.IsMounted, "Active workspace pane component was unmounted when left sidebar collapsed.");
+        Assert.Equal(0, probe.UnmountCount);
+        Assert.NotNull(FindByAttr(root, "data-probe-id", "codex-acp-probe"));
+
+        // Expanding again keeps the same mounted pane intact.
+        sidebar.ToggleSidebarCollapsed();
+        Assert.True(session.PumpUntil(() => FindByAttr(root, "data-slot", "octopus-left-clip") is not null && FindByAttr(root, "data-slot", "octopus-collapsed-lead") is null, maxFrames: 80));
+        session.PumpFrames(2);
+
+        Assert.True(probe.IsMounted);
+        Assert.Equal(0, probe.UnmountCount);
+        Assert.NotNull(FindByAttr(root, "data-probe-id", "codex-acp-probe"));
+    }
+
     private static Element? FindPaneHost(Element root, string paneId)
     {
         if (string.Equals(root.GetAttribute("data-slot"), "octopus-dock-pane-host", StringComparison.Ordinal)

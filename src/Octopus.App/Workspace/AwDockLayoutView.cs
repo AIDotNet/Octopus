@@ -542,7 +542,12 @@ public sealed class AwDockLayoutView : Component
 
         if (isTopLeft && TopLeading is not null)
         {
-            stripChildren.Add(TopLeading);
+            stripChildren.Add(new Div
+            {
+                Key = "dock-strip-leading",
+                Style = "display: inline-flex; flex-direction: row; align-items: center; flex-shrink: 0;",
+                Children = [TopLeading],
+            });
         }
 
         // Tabs row
@@ -730,6 +735,7 @@ public sealed class AwDockLayoutView : Component
 
         stripChildren.Add(new Div
         {
+            Key = "dock-strip-tabs",
             Class = "octopus-dock-tabs-row",
             Attributes = { ["data-window-region"] = "client" },
             Children = tabsRow,
@@ -738,6 +744,7 @@ public sealed class AwDockLayoutView : Component
         // Inline "+" button right after the last tab
         var addButton = new Div
         {
+            Key = "dock-strip-add",
             Class = "octopus-dock-add-btn",
             Attributes =
             {
@@ -760,6 +767,7 @@ public sealed class AwDockLayoutView : Component
         // Flexible empty window-drag caption region
         var dragSpacer = new Div
         {
+            Key = "dock-strip-spacer",
             Class = "octopus-dock-drag-spacer",
             Attributes =
             {
@@ -817,6 +825,7 @@ public sealed class AwDockLayoutView : Component
 
         stripChildren.Add(new Div
         {
+            Key = "dock-strip-actions",
             Class = "octopus-dock-strip-actions",
             Attributes = { ["data-window-region"] = "client" },
             OnPointerDown = e => e.StopPropagation(),

@@ -109,14 +109,16 @@
     }
     else
     {
-        <div class="octopus-workbench"
+        <div @key="@("workbench")"
+             class="octopus-workbench"
              data-slot="octopus-workbench"
              style="position: relative;"
              @onpointermove="HandleWorkbenchPointerMove"
              @onpointerup="HandleWorkbenchPointerUp">
             @if (ShowLeftSidebarSlot)
             {
-                <div class="@(IsLeftSliding ? "octopus-slide-clip left-sliding" : "octopus-slide-clip")"
+                <div @key="@("workbench-left-clip")"
+                     class="@(IsLeftSliding ? "octopus-slide-clip left-sliding" : "octopus-slide-clip")"
                      data-slot="octopus-left-clip"
                      style="@LeftClipStyle">
                     <div class="octopus-sidebar-island octopus-chrome-island" data-slot="octopus-sidebar-island" style="@SidebarIslandStyle">
@@ -243,13 +245,16 @@
 
                 @if (ShowPrimarySidebar && !IsSidebarHidden && !IsLeftSliding)
                 {
-                    <div class="@(ActiveResizeHandle == "left" ? "octopus-pane-splitter dragging" : "octopus-pane-splitter")"
+                    <div @key="@("workbench-left-splitter")"
+                         class="@(ActiveResizeHandle == "left" ? "octopus-pane-splitter dragging" : "octopus-pane-splitter")"
                          data-slot="octopus-left-splitter"
                          @onpointerdown="StartLeftSplitterDrag"></div>
                 }
             }
 
-            <div class="octopus-workspace-island octopus-chrome-island" data-slot="octopus-workspace-island">
+            <div @key="@("workbench-workspace-island")"
+                 class="octopus-workspace-island octopus-chrome-island"
+                 data-slot="octopus-workspace-island">
                 <div style="display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden;">
                     @if (IsPluginMarketplaceMode)
                     {
@@ -337,6 +342,7 @@
                                                              BotName="@remoteBot.Name"
                                                              HostName="@ResolveRemoteBotHostName(remoteBot)"
                                                              MarkdownServices="@AwMarkdownServicesFactory.Shared"
+                                                             OnLinkClicked="@(target => HandleRemoteBotLinkClicked(remoteBot, target))"
                                                              OnCopyMessageText="HandleCopyRemoteBotText"
                                                              OnConfigureRemoteChannel="HandleOpenChannelModal" />
                             }
@@ -402,12 +408,14 @@
             {
                 @if (ShowSecondarySidebar && !IsRightSliding)
                 {
-                    <div class="@(ActiveResizeHandle == "right" ? "octopus-pane-splitter dragging" : "octopus-pane-splitter")"
+                    <div @key="@("workbench-right-splitter")"
+                         class="@(ActiveResizeHandle == "right" ? "octopus-pane-splitter dragging" : "octopus-pane-splitter")"
                          data-slot="octopus-right-splitter"
                          @onpointerdown="StartRightSplitterDrag"></div>
                 }
 
-                <div class="@(IsRightSliding ? "octopus-slide-clip right-sliding" : "octopus-slide-clip")"
+                <div @key="@("workbench-right-clip")"
+                     class="@(IsRightSliding ? "octopus-slide-clip right-sliding" : "octopus-slide-clip")"
                      data-slot="octopus-right-clip"
                      style="@RightClipStyle">
                     <div class="octopus-right-host octopus-chrome-island" data-slot="octopus-right-panel" style="@RightPanelHostStyle">
@@ -568,7 +576,8 @@
 
             @if (IsSidebarHidden && !IsLeftSliding)
             {
-                <div class="octopus-left-edge-peek-zone"
+                <div @key="@("workbench-left-edge-peek")"
+                     class="octopus-left-edge-peek-zone"
                      data-slot="octopus-left-edge-peek-zone"
                      @onpointerenter="HandleLeftEdgePeekEnter"
                      @onpointerleave="HandleLeftEdgePeekLeave">
@@ -578,7 +587,8 @@
 
             @if (ShowPeekCard)
             {
-                <div class="octopus-sidebar-peek-card"
+                <div @key="@("workbench-sidebar-peek")"
+                     class="octopus-sidebar-peek-card"
                      data-slot="octopus-sidebar-peek-card"
                      style="@PeekCardStyle"
                      @onpointerenter="HandlePeekCardPointerEnter"
@@ -642,8 +652,8 @@
 
             @if (IsDeviceSwitcherOpen)
             {
-                <div style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => EffectiveSidebarState.CloseDeviceSwitcher())"></div>
-                <div style="position: absolute; top: 40px; left: 52px; z-index: 48;" data-slot="octopus-device-popover">
+                <div @key="@("workbench-device-scrim")" style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => EffectiveSidebarState.CloseDeviceSwitcher())"></div>
+                <div @key="@("workbench-device-popover")" style="position: absolute; top: 40px; left: 52px; z-index: 48;" data-slot="octopus-device-popover">
                     <AwDeviceSwitcherView State="@EffectiveSidebarState"
                                           IsAccountSignedIn="@EffectiveIsAccountSignedIn"
                                           AccountDisplayName="@EffectiveAccountDisplayName"
@@ -661,8 +671,8 @@
 
             @if (IsLauncherPopoverOpen)
             {
-                <div style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => CloseLauncherPopover())"></div>
-                <div style="@LauncherPopoverStyle" data-slot="octopus-launcher-popover">
+                <div @key="@("workbench-launcher-scrim")" style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => CloseLauncherPopover())"></div>
+                <div @key="@("workbench-launcher-popover")" style="@LauncherPopoverStyle" data-slot="octopus-launcher-popover">
                     <AwLauncherMenuView Agents="@BuildLauncherAgents()"
                                         PinnedPresets="@BuildLauncherPinnedPresets()"
                                         PluginViews="@BuildLauncherPluginViews()"
@@ -701,8 +711,9 @@
 
             @if (Runtime is { IsRunConfigsOpen: true } rcRuntime)
             {
-                <div style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => rcRuntime.CloseRunConfigs())"></div>
-                <div class="octopus-floating-menu"
+                <div @key="@("workbench-run-configs-scrim")" style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => rcRuntime.CloseRunConfigs())"></div>
+                <div @key="@("workbench-run-configs-popover")"
+                     class="octopus-floating-menu"
                      style="@RunConfigsPopoverStyle"
                      data-slot="octopus-run-configs-popover"
                      @onpointerdown="@(e => e.StopPropagation())">
@@ -712,7 +723,7 @@
 
             @if (Runtime is { IsAgentLaunchPanelOpen: true } launchRuntime)
             {
-                <div class="octopus-modal-scrim centered" data-slot="octopus-agent-launch-modal">
+                <div @key="@("workbench-agent-launch-modal")" class="octopus-modal-scrim centered" data-slot="octopus-agent-launch-modal">
                     <AwAgentLaunchPanel SelectedAgentId="@launchRuntime.LauncherAgentId"
                                         SelectedAgentName="@ResolveAgentName(launchRuntime.LauncherAgentId)"
                                         IsSandboxActive="@IsCurrentProjectSandboxActive"
@@ -730,8 +741,8 @@
 
             @if (IsAccountMenuOpen)
             {
-                <div style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => CloseAccountMenu())"></div>
-                <div style="position: absolute; top: 44px; left: 12px; z-index: 48;" data-slot="octopus-account-popover">
+                <div @key="@("workbench-account-scrim")" style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => CloseAccountMenu())"></div>
+                <div @key="@("workbench-account-popover")" style="position: absolute; top: 44px; left: 12px; z-index: 48;" data-slot="octopus-account-popover">
                     <AwAccountMenuView IsSignedIn="@EffectiveIsAccountSignedIn"
                                        DisplayName="@EffectiveAccountDisplayName"
                                        Email="@EffectiveAccountEmail"
@@ -752,7 +763,7 @@
 
             @if (Runtime is { IsQrPairingOpen: true } qrRuntime)
             {
-                <div class="octopus-modal-scrim centered" data-slot="octopus-qr-pairing-modal" @onpointerdown="@(_ => qrRuntime.CloseQrPairing())">
+                <div @key="@("workbench-qr-pairing-modal")" class="octopus-modal-scrim centered" data-slot="octopus-qr-pairing-modal" @onpointerdown="@(_ => qrRuntime.CloseQrPairing())">
                     <div style="width: 560px; max-width: 94vw;" @onpointerdown="@(e => e.StopPropagation())">
                         <AwAccountQrPairingView Bridge="@qrRuntime.DevicePairing"
                                                 RemoteHost="@qrRuntime.RemoteHost"
@@ -763,7 +774,7 @@
 
             @if (Runtime is { IsUpdateCardOpen: true } updateRuntime)
             {
-                <div style="position: absolute; right: 16px; bottom: 16px; z-index: 46;" data-slot="octopus-update-card-host">
+                <div @key="@("workbench-update-card-host")" style="position: absolute; right: 16px; bottom: 16px; z-index: 46;" data-slot="octopus-update-card-host">
                     <AwUpdateCardView UpdateService="@updateRuntime.UpdateService"
                                       Version="@updateRuntime.UpdateVersion"
                                       InitialState="@updateRuntime.UpdateCardState"
@@ -780,7 +791,7 @@
 
             @if (Runtime is { IsUpdateNotesOpen: true } notesRuntime)
             {
-                <div class="octopus-modal-scrim centered" data-slot="octopus-update-notes-modal">
+                <div @key="@("workbench-update-notes-modal")" class="octopus-modal-scrim centered" data-slot="octopus-update-notes-modal">
                     <AwUpdateNotesDialogView Version="@notesRuntime.UpdateVersion"
                                              NotesMarkdown="@notesRuntime.UpdateReleaseNotes"
                                              OnClose="notesRuntime.CloseUpdateNotes" />
@@ -789,7 +800,7 @@
 
             @if (!string.IsNullOrEmpty(ActiveBotModal))
             {
-                <div class="octopus-modal-scrim centered" data-slot="bots-modal-overlay">
+                <div @key="@("workbench-bots-modal-overlay")" class="octopus-modal-scrim centered" data-slot="bots-modal-overlay">
                     @switch (ActiveBotModal)
                     {
                         case "new-bot":
@@ -4420,6 +4431,14 @@
         if (!string.IsNullOrEmpty(text) && Runtime is not null)
         {
             _ = Runtime.PlatformServices.Clipboard.SetTextAsync(text);
+        }
+    }
+
+    private void HandleRemoteBotLinkClicked(BotDefinition bot, string target)
+    {
+        if (!string.IsNullOrWhiteSpace(target) && Runtime is not null)
+        {
+            Runtime.HandleAgentLinkClicked(target, ResolveBotWorkingDirectory(bot, null) ?? string.Empty);
         }
     }
 

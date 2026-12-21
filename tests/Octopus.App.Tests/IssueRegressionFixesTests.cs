@@ -1,16 +1,23 @@
+using System.Text.Json;
 using AwA.Arc;
+using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.Agents;
 using Octopus.App.AgentGui;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Live;
 using Octopus.App.Bots.Remote;
+using Octopus.App.Collab;
 using Octopus.App.Common;
+using Octopus.App.Dialogs;
 using Octopus.App.Explorer;
 using Octopus.App.Files;
 using Octopus.App.Sidebar;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
+using Octopus.Core.Projects;
+using Octopus.Platform;
 using Octopus.Storage;
 using Xunit;
 
@@ -199,6 +206,253 @@ public sealed class IssueRegressionFixesTests
         Assert.NotNull(FindByAttribute(mounted.Root.RootElement, "data-field", "bot-model"));
     }
 
+    [Fact]
+    public void ExplorerPanelView_PluginOverflowPointerDown_DoesNotTriggerTopBarDragStart()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = new AwExplorerPanelState { AvailableTabBarWidth = 240.0 };
+        state.PluginPanels.Add(new AwPluginPanelTabDescriptor("plugin.alpha", "Alpha", "puzzle", "p1"));
+        state.PluginPanels.Add(new AwPluginPanelTabDescriptor("plugin.beta", "Beta", "puzzle", "p2"));
+        state.PluginPanels.Add(new AwPluginPanelTabDescriptor("plugin.gamma", "Gamma", "puzzle", "p3"));
+        state.PluginPanels.Add(new AwPluginPanelTabDescriptor("plugin.delta", "Delta", "puzzle", "p4"));
+
+        var dragStarted = false;
+        var view = new AwExplorerPanelView
+        {
+            State = state,
+            OnTopBarDragStart = () => dragStarted = true,
+        };
+
+        using var mounted = session.MountNode(view, new Size(280, 600));
+        session.PumpFrames(3);
+
+        var overflow = FindByAttribute(mounted.Root.RootElement, "data-slot", "plugin-overflow-button");
+        Assert.NotNull(overflow);
+        ClickElement(mounted, overflow!);
+
+        Assert.False(dragStarted);
+    }
+
+    [Fact]
+    public void AgentTimelineMessageRow_MarkdownLinkClick_InvokesOnLinkClicked()
+    {
+        using var session = AwTestApp.Fresh();
+        var clickedUrls = new List<string>();
+
+        var item = new AwTimelineMessageItem
+        {
+            Id = "msg-link-1",
+            Kind = AwTimelineItemKind.Assistant,
+            MarkdownText = "[Octopus Home](https://octoterm.si)",
+        };
+
+        var row = new AwAgentTimelineMessageRow
+        {
+            Item = item,
+            Services = AwMarkdownServicesFactory.Shared,
+            OnLinkClicked = url => clickedUrls.Add(url),
+        };
+
+        using var mounted = session.MountNode(row, new Size(720, 240));
+        session.PumpFrames(3);
+
+        var body = FindByAttribute(mounted.Root.RootElement, "data-slot", "timeline-markdown-body");
+        Assert.NotNull(body);
+        var link = FindElementByTag(body!, "a")
+            ?? FindByAttribute(body!, "href", "https://octoterm.si")
+            ?? FindByAttribute(body!, "data-href", "https://octoterm.si")
+            ?? FindDeepestByText(body!, "Octopus Home")
+            ?? body!;
+
+        // Click near the left edge of the rendered link text (not the empty right side of a 720px row).
+        var rect = link.GetBoundingRect();
+        Assert.True(rect.Width > 0 && rect.Height > 0);
+        var clickPt = new Point((float)(rect.X + Math.Min(24.0, rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
+        ClickPoint(mounted, clickPt, KeyModifiers.None, baseMs: 10);
+        Assert.Equal(["https://octoterm.si"], clickedUrls);
+
+        // Verify Ctrl+Click on a fresh mount (avoids wall-clock double-click coalescing in headless mode).
+        var ctrlClickedUrls = new List<string>();
+        var ctrlRow = new AwAgentTimelineMessageRow
+        {
+            Item = item,
+            Services = AwMarkdownServicesFactory.Shared,
+            OnLinkClicked = url => ctrlClickedUrls.Add(url),
+        };
+        using var ctrlMounted = session.MountNode(ctrlRow, new Size(720, 240));
+        session.PumpFrames(3);
+        var ctrlBody = FindByAttribute(ctrlMounted.Root.RootElement, "data-slot", "timeline-markdown-body");
+        Assert.NotNull(ctrlBody);
+        var ctrlRect = ctrlBody!.GetBoundingRect();
+        ClickPoint(ctrlMounted, new Point((float)(ctrlRect.X + Math.Min(24.0, ctrlRect.Width * 0.5)), (float)(ctrlRect.Y + (ctrlRect.Height * 0.5))), KeyModifiers.Control, baseMs: 10);
+        Assert.Equal(["https://octoterm.si"], ctrlClickedUrls);
+    }
+
+    [Fact]
+    public void FanOutDispatchDialogView_PromptTextarea_IsFocusableAndAcceptsInput()
+    {
+        using var session = AwTestApp.Fresh();
+        var dialog = new AwFanOutDispatchDialogView
+        {
+            Request = new AwFanOutDispatchRequest(
+                Agents:
+                [
+                    new AwFanOutAgentOption("claude", "Claude Code", "sonnet-4", "fanout/claude", Preselected: true),
+                ],
+                DefaultCreateWorktrees: true,
+                ProjectName: "Octopus"),
+        };
+
+        using var mounted = session.MountNode(dialog, new Size(640, 620));
+        session.PumpFrames(2);
+
+        var prompt = FindByAttribute(mounted.Root.RootElement, "data-dialog-input", "fanout-prompt");
+        Assert.NotNull(prompt);
+        Assert.Null(prompt!.GetAttribute("disabled"));
+        Assert.Null(prompt.GetAttribute("readonly"));
+
+        var inputEl = prompt.Tag.Equals("textarea", StringComparison.OrdinalIgnoreCase)
+            ? prompt
+            : FindElementByTag(prompt, "textarea") ?? prompt;
+        ClickElement(mounted, inputEl);
+        Assert.True(inputEl.Focus());
+        mounted.Window.TypeText("Shared fan-out task");
+        session.PumpFrames(2);
+
+        Assert.Equal("Shared fan-out task", dialog.CurrentPrompt);
+    }
+
+    [Fact]
+    public async Task CollabCliMcpInjector_PlansCopilotAdditionalMcpConfigAndEffortFlag()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        Directory.CreateDirectory(session.Paths.DataDirectory);
+        Directory.CreateDirectory(session.Paths.CacheDirectory);
+
+        var catalog = new AgentCatalog(session.Paths);
+        var copilot = catalog.Find("copilot");
+        Assert.NotNull(copilot);
+
+        var compiler = new AgentCommandCompiler(new StubShellCommandBuilder());
+        var compiled = compiler.Compile(new AgentCompileRequest(
+            Definition: copilot!,
+            Profile: new AgentProfile(),
+            Launch: new AgentLaunchOptions
+            {
+                Model = "gpt-5.4",
+                Effort = "high",
+            },
+            GlobalPermission: "default",
+            InstalledPath: "copilot"));
+        Assert.Contains("--model", compiled.Arguments);
+        Assert.Contains("gpt-5.4", compiled.Arguments);
+        Assert.Contains("--reasoning-effort", compiled.Arguments);
+        Assert.Contains("high", compiled.Arguments);
+
+        var fakeForwarder = Path.Combine(session.Paths.CacheDirectory, "octopus-signal");
+        await File.WriteAllTextAsync(fakeForwarder, "#!/bin/sh\n", ct);
+
+        using var server = new CollabMcpServer();
+        Assert.True(server.Start());
+        using var injector = new CollabCliMcpInjector(server, session.Paths, catalog);
+        var item = new ProjectItem
+        {
+            Id = "copilot-item-1",
+            Kind = ProjectItemKind.Agent,
+            AgentId = "copilot",
+            Title = "Reviewer",
+        };
+
+        var plan = injector.Plan(copilot!, item, fakeForwarder, "copilot", installedVersion: "1.0.129");
+        Assert.NotNull(plan);
+        using var lease = plan!.Lease;
+        Assert.Equal(2, plan.Arguments.Count);
+        Assert.Equal("--additional-mcp-config", plan.Arguments[0]);
+        Assert.StartsWith("@", plan.Arguments[1], StringComparison.Ordinal);
+
+        var configPath = plan.Arguments[1][1..];
+        Assert.True(File.Exists(configPath));
+        var jsonText = await File.ReadAllTextAsync(configPath, ct);
+        Assert.DoesNotContain(plan.Environment[CollabMcpServer.TokenEnvVariable], jsonText, StringComparison.Ordinal);
+
+        using var doc = JsonDocument.Parse(jsonText);
+        var collabNode = doc.RootElement.GetProperty("mcpServers").GetProperty(CollabMcpServer.ServerName);
+        Assert.Equal("local", collabNode.GetProperty("type").GetString());
+        Assert.Equal(fakeForwarder, collabNode.GetProperty("command").GetString());
+        Assert.Equal("*", collabNode.GetProperty("tools")[0].GetString());
+        Assert.Equal(
+            $"${{{CollabMcpServer.TokenEnvVariable}}}",
+            collabNode.GetProperty("env").GetProperty(CollabMcpServer.TokenEnvVariable).GetString());
+    }
+
+    private static void ClickElement(AwMountedNodeHandle handle, Element element, KeyModifiers modifiers = KeyModifiers.None)
+    {
+        var rect = element.GetBoundingRect();
+        Assert.True(rect.Width > 0 && rect.Height > 0, $"Expected clickable element to have positive bounds, got {rect.Width}x{rect.Height}.");
+        var center = new Point((float)(rect.X + (rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
+        ClickPoint(handle, center, modifiers);
+    }
+
+    private static void ClickPoint(AwMountedNodeHandle handle, Point point, KeyModifiers modifiers = KeyModifiers.None, int baseMs = 10)
+    {
+        var down = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 1,
+            point,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            modifiers,
+            TimeSpan.FromMilliseconds(baseMs));
+        var up = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 1,
+            point,
+            PointerButtons.Left,
+            PointerButtons.None,
+            modifiers,
+            TimeSpan.FromMilliseconds(baseMs + 10));
+        handle.Window.SendPointer(in down);
+        handle.Window.SendPointer(in up);
+        handle.Session.PumpFrames(2);
+    }
+
+    private static Element? FindElementByTag(Element root, string tag)
+    {
+        if (string.Equals(root.Tag, tag, StringComparison.OrdinalIgnoreCase))
+        {
+            return root;
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (child is Element childEl && FindElementByTag(childEl, tag) is { } match)
+            {
+                return match;
+            }
+        }
+
+        return null;
+    }
+
+    private static Element? FindDeepestByText(Element root, string text)
+    {
+        foreach (var child in root.Children)
+        {
+            if (child is Element childEl && FindDeepestByText(childEl, text) is { } match)
+            {
+                return match;
+            }
+        }
+
+        return !string.IsNullOrEmpty(root.TextContent)
+            && root.TextContent.Contains(text, StringComparison.Ordinal)
+            ? root
+            : null;
+    }
+
     private static Element? FindByAttribute(Element root, string name, string value)
     {
         if (string.Equals(root.GetAttribute(name), value, StringComparison.Ordinal))
@@ -234,5 +488,16 @@ public sealed class IssueRegressionFixesTests
         public Task<AgentScanResult> ScanAsync(CancellationToken cancellationToken = default) => Task.FromResult(Current);
 
         public AgentInstallation? Find(string agentId) => null;
+    }
+
+    private sealed class StubShellCommandBuilder : IShellCommandBuilder
+    {
+        public string Quote(string arg, ShellKind shell) => arg;
+
+        public string Build(string executable, IEnumerable<string> args, ShellKind shell) =>
+            string.Join(' ', [executable, .. args]);
+
+        public IReadOnlyList<string> Split(string commandLine) =>
+            commandLine.Split(' ', StringSplitOptions.RemoveEmptyEntries);
     }
 }

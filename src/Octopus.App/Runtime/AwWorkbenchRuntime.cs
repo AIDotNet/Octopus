@@ -12864,7 +12864,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
     }
 
-    private void HandleAgentLinkClicked(string? target, string workingDir)
+    internal void HandleAgentLinkClicked(string? target, string workingDir)
     {
         if (_disposed || string.IsNullOrWhiteSpace(target))
         {

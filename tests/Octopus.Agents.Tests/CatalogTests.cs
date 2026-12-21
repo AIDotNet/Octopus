@@ -95,6 +95,9 @@ public class CatalogTests
         Assert.Equal(AgentCliMcpModes.CursorPlugin, Builtins.Get("cursor").CliMcp?.Mode);
         Assert.Equal("2026.11.30", Builtins.Get("cursor").CliMcp?.MinVersion);
         Assert.Null(Builtins.Get("cursor").CliMcp?.ApproveArgs);
+        Assert.Equal(AgentCliMcpModes.CopilotConfig, Builtins.Get("copilot").CliMcp?.Mode);
+        Assert.Equal("1.0.88", Builtins.Get("copilot").CliMcp?.MinVersion);
+        Assert.Equal(["--reasoning-effort", "{value}"], Builtins.Get("copilot").Capabilities.Effort?.Args);
 
         var gemini = Builtins.Get("gemini").CliMcp;
         var agy = Builtins.Get("agy").CliMcp;

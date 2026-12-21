@@ -449,6 +449,7 @@ public sealed class AwExplorerPanelView : Component
                     ["data-window-region"] = "client",
                     ["title"] = overflowTip,
                 },
+                OnPointerDown = e => e.StopPropagation(),
                 Children =
                 {
                     new DropdownMenu
@@ -475,6 +476,7 @@ public sealed class AwExplorerPanelView : Component
             {
                 Style = "display: flex; flex-direction: row; align-items: center; gap: 4px; min-width: 0;",
                 Attributes = { ["data-window-region"] = "client" },
+                OnPointerDown = e => e.StopPropagation(),
                 Children = leftOuterChildren,
             },
             new Div
