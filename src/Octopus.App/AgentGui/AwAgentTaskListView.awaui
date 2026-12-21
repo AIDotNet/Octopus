@@ -7,7 +7,7 @@
     {
         @if (task.HasDisplayTitle)
         {
-            <div @key="@task.Id" class="aw-task-row" data-slot="agent-task-row">
+            <div @key="@task.Id" class="@RowClass(task)" data-slot="agent-task-row">
                 <span class="@RailClass(task)"></span>
 
                 <div style="width: 14px; height: 14px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
@@ -40,7 +40,7 @@
                     <text style="@TitleStyle(task)">@task.DisplayTitle</text>
                     @if (task.HasActiveForm)
                     {
-                        <text style="font-size: 10.5px; color: var(--arc-text-muted);">@task.ActiveForm</text>
+                        <text style="font-size: 10.5px; color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@task.ActiveForm</text>
                     }
                 </div>
 
@@ -74,26 +74,66 @@
 
     public Action<string>? OnFocusOwner { get; set; }
 
+    private INotifyCollectionChanged? _subscribedTasks;
+
     protected override void OnMount()
     {
         AwAgentGuiStyles.EnsureRegistered();
-        if (Tasks is INotifyCollectionChanged observable)
-        {
-            observable.CollectionChanged += HandleCollectionChanged;
-        }
+        SyncTasksSubscription();
     }
 
     protected override void OnUnmount()
     {
-        if (Tasks is INotifyCollectionChanged observable)
+        UnsubscribeTasks();
+    }
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwAgentTaskListView)other;
+        Tasks = next.Tasks;
+        OnFocusOwner = next.OnFocusOwner;
+        if (IsMounted)
         {
-            observable.CollectionChanged -= HandleCollectionChanged;
+            SyncTasksSubscription();
+        }
+    }
+
+    private void SyncTasksSubscription()
+    {
+        var nextObs = Tasks as INotifyCollectionChanged;
+        if (ReferenceEquals(_subscribedTasks, nextObs))
+        {
+            return;
+        }
+
+        UnsubscribeTasks();
+        _subscribedTasks = nextObs;
+        if (_subscribedTasks is not null)
+        {
+            _subscribedTasks.CollectionChanged += HandleCollectionChanged;
+        }
+    }
+
+    private void UnsubscribeTasks()
+    {
+        if (_subscribedTasks is not null)
+        {
+            _subscribedTasks.CollectionChanged -= HandleCollectionChanged;
+            _subscribedTasks = null;
         }
     }
 
     private void HandleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
         Invalidate();
+    }
+
+    private static string RowClass(AwWorkflowTaskItem task)
+    {
+        if (task.IsInProgress) return "aw-task-row active";
+        if (task.IsCompleted) return "aw-task-row done";
+        if (task.IsFailed) return "aw-task-row failed";
+        return "aw-task-row";
     }
 
     private static string RailClass(AwWorkflowTaskItem task)

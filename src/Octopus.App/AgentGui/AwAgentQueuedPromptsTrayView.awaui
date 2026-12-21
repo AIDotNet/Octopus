@@ -11,7 +11,7 @@
                  @onclick="HandleToggleExpanded">
                 <Icon Document="@(State.IsQueuePaused ? ArcIcons.Pause : ArcIcons.Clock)" Size="12px" />
                 <text style="font-size: var(--arc-type-xs); font-weight: 600;">@State.QueuedBadgeText</text>
-                @if (State.IsQueuePaused)
+                @if (State.IsQueuePaused && CanResume)
                 {
                     <Badge Variant="BadgeVariant.Warning">@AppLangResources.Get(AppLangResourceKind.AgentGuiQueuePaused)</Badge>
                 }
@@ -22,7 +22,7 @@
             </div>
 
             <div style="display: flex; flex-direction: row; align-items: center; gap: 4px;">
-                @if (State.IsQueuePaused)
+                @if (State.IsQueuePaused && CanResume)
                 {
                     <div data-slot="queue-resume-btn">
                         <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="HandleResume">
@@ -74,45 +74,64 @@
 
                                 @if (item.HasQuotes)
                                 {
-                                    <Badge Variant="BadgeVariant.Secondary">@item.QuoteCount</Badge>
+                                    <span title="@AppLangResources.Format(AppLangResourceKind.AgentGuiQuoteCountHeader, item.QuoteCount)">
+                                        <Badge Variant="BadgeVariant.Secondary">
+                                            <Icon Document="@ArcIcons.Quote" Size="10px" />
+                                            <text style="margin-left: 3px;">@item.QuoteCount</text>
+                                        </Badge>
+                                    </span>
                                 }
                                 @if (item.HasAttachments)
                                 {
-                                    <Badge Variant="BadgeVariant.Secondary">@item.AttachmentCount</Badge>
+                                    <span title="@($"{item.AttachmentCount}")">
+                                        <Badge Variant="BadgeVariant.Secondary">
+                                            <Icon Document="@ArcIcons.Paperclip" Size="10px" />
+                                            <text style="margin-left: 3px;">@item.AttachmentCount</text>
+                                        </Badge>
+                                    </span>
                                 }
 
                                 <div class="aw-queue-actions">
                                     <span class="aw-queue-send-now-chip"
+                                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiQueueSendNowItemTip)"
                                           @onclick="@(_ => OnSendNow?.Invoke(item))">
                                         <Icon Document="@ArcIcons.Zap" Size="11px" />
                                         <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiSendNow)</text>
                                     </span>
                                     @if (canMoveUp)
                                     {
-                                        <ArcButton Variant="ButtonVariant.Ghost"
-                                                   Size="ControlSize.Small"
-                                                   OnClick="@(_ => HandleMoveUp(item.Id))">
-                                            <Icon Document="@ArcIcons.ArrowUp" Size="11px" />
-                                        </ArcButton>
+                                        <span title="@AppLangResources.Get(AppLangResourceKind.AgentGuiQueueMoveUpTip)">
+                                            <ArcButton Variant="ButtonVariant.Ghost"
+                                                       Size="ControlSize.Small"
+                                                       OnClick="@(_ => HandleMoveUp(item.Id))">
+                                                <Icon Document="@ArcIcons.ArrowUp" Size="11px" />
+                                            </ArcButton>
+                                        </span>
                                     }
                                     @if (canMoveDown)
                                     {
+                                        <span title="@AppLangResources.Get(AppLangResourceKind.AgentGuiQueueMoveDownTip)">
+                                            <ArcButton Variant="ButtonVariant.Ghost"
+                                                       Size="ControlSize.Small"
+                                                       OnClick="@(_ => HandleMoveDown(item.Id))">
+                                                <Icon Document="@ArcIcons.ArrowDown" Size="11px" />
+                                            </ArcButton>
+                                        </span>
+                                    }
+                                    <span title="@AppLangResources.Get(AppLangResourceKind.AgentGuiQueueEditItemTip)">
                                         <ArcButton Variant="ButtonVariant.Ghost"
                                                    Size="ControlSize.Small"
-                                                   OnClick="@(_ => HandleMoveDown(item.Id))">
-                                            <Icon Document="@ArcIcons.ArrowDown" Size="11px" />
+                                                   OnClick="@(_ => OnEditItem?.Invoke(item))">
+                                            <Icon Document="@ArcIcons.Pencil" Size="11px" />
                                         </ArcButton>
-                                    }
-                                    <ArcButton Variant="ButtonVariant.Ghost"
-                                               Size="ControlSize.Small"
-                                               OnClick="@(_ => OnEditItem?.Invoke(item))">
-                                        <Icon Document="@ArcIcons.Pencil" Size="11px" />
-                                    </ArcButton>
-                                    <ArcButton Variant="ButtonVariant.Ghost"
-                                               Size="ControlSize.Small"
-                                               OnClick="@(_ => HandleRemove(item.Id))">
-                                        <Icon Document="@ArcIcons.X" Size="11px" />
-                                    </ArcButton>
+                                    </span>
+                                    <span title="@AppLangResources.Get(AppLangResourceKind.AgentGuiQueueRemoveItemTip)">
+                                        <ArcButton Variant="ButtonVariant.Ghost"
+                                                   Size="ControlSize.Small"
+                                                   OnClick="@(_ => HandleRemove(item.Id))">
+                                            <Icon Document="@ArcIcons.X" Size="11px" />
+                                        </ArcButton>
+                                    </span>
                                 </div>
                             </div>
                         }
@@ -125,6 +144,8 @@
 
 @code {
     public AwQueuedPromptsState State { get; set; } = new();
+
+    public bool CanResume { get; set; } = true;
 
     public Action? OnResume { get; set; }
 

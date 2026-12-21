@@ -2,11 +2,13 @@ using AwAUI;
 using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Agents;
+using Octopus.App.Activity;
 using Octopus.App.AgentGui;
 using Octopus.App.AgentGui.Live;
 using Octopus.App.Bots;
 using Octopus.App.Collab;
 using Octopus.App.Common;
+using Octopus.App.Localization;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
@@ -768,6 +770,264 @@ public sealed class LiveAcpSessionTests
 
             await Task.Delay(5, cancellationToken);
         }
+    }
+
+    [Fact]
+    public async Task Empty_end_turn_without_output_or_tokens_reports_error_status_and_message()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "mimo",
+            AgentName = "MiMo Code",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(state, transport);
+        var activities = new List<ItemActivity>();
+        controller.Bridge.OnActivityChanged += activities.Add;
+        await controller.StartAsync(cancellationToken: ct);
+
+        transport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        await controller.SendPromptAsync("hello", cancellationToken: ct);
+
+        Assert.False(state.IsBusy);
+        Assert.False(state.Composer.IsTurnActive);
+        Assert.True(state.HasErrorBanner);
+        Assert.StartsWith(AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError), state.StatusText, StringComparison.Ordinal);
+        Assert.Contains(state.Messages, m => m.Kind == AwTimelineItemKind.Error);
+        Assert.Equal(ItemActivity.Error, activities[^1]);
+    }
+
+    [Fact]
+    public async Task Error_session_notice_is_preserved_across_end_user_turn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "mimo",
+            AgentName = "MiMo Code",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(state, transport);
+        var activities = new List<ItemActivity>();
+        controller.Bridge.OnActivityChanged += activities.Add;
+        await controller.StartAsync(cancellationToken: ct);
+
+        transport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            transport.Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+            {
+                Severity = "error",
+                Title = "Invalid API Key",
+                Description = "Please provide valid API Key",
+            }));
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        await controller.SendPromptAsync("hello", cancellationToken: ct);
+
+        Assert.False(state.IsBusy);
+        Assert.True(state.HasErrorBanner);
+        Assert.Contains("Invalid API Key", state.ErrorBanner, StringComparison.Ordinal);
+        Assert.Contains("Invalid API Key", state.StatusText, StringComparison.Ordinal);
+        Assert.Equal(1, state.Messages.Count(m => m.Kind == AwTimelineItemKind.Error));
+        Assert.Equal(ItemActivity.Error, activities[^1]);
+    }
+
+    [Fact]
+    public async Task Retrying_error_notice_updates_status_without_permanent_error_banner()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "codex",
+            AgentName = "Codex",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(state, transport);
+        await controller.StartAsync(cancellationToken: ct);
+
+        transport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            transport.Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+            {
+                Severity = "error",
+                Title = "Rate limited, retrying…",
+                WillRetry = true,
+            }));
+            transport.Emit(new AcpTextDeltaEvent("message", "Recovered reply.", "m-retry"));
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        await controller.SendPromptAsync("hello", cancellationToken: ct);
+
+        Assert.False(state.HasErrorBanner);
+        Assert.DoesNotContain(state.Messages, m => m.Kind == AwTimelineItemKind.Error);
+        Assert.Equal("Recovered reply.", state.Messages[1].MarkdownText);
+    }
+
+    [Fact]
+    public async Task Idle_state_update_with_error_stop_reason_reports_error_status()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "mimo",
+            AgentName = "MiMo Code",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(state, transport);
+        var activities = new List<ItemActivity>();
+        controller.Bridge.OnActivityChanged += activities.Add;
+        await controller.StartAsync(cancellationToken: ct);
+
+        transport.Emit(new AcpSessionStateEvent("running", null));
+        Assert.True(state.IsBusy);
+        transport.Emit(new AcpSessionStateEvent("idle", "error"));
+
+        Assert.False(state.IsBusy);
+        Assert.True(state.HasErrorBanner);
+        Assert.StartsWith(AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError), state.StatusText, StringComparison.Ordinal);
+        Assert.Equal(ItemActivity.Error, activities[^1]);
+    }
+
+    [Fact]
+    public async Task Stop_reason_max_tokens_and_refusal_surface_session_notice_and_preserve_work_group_duration()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(state, transport);
+        await controller.StartAsync(cancellationToken: ct);
+
+        transport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            transport.Emit(new AcpToolCallEvent(new AcpToolCallUpdate { ToolCallId = "tc-1", Title = "Bash", Status = "completed" }));
+            transport.Emit(new AcpTextDeltaEvent("message", "Partial output.", "m-stop"));
+            return Task.FromResult(new AcpPromptResult { StopReason = "max_tokens" });
+        };
+
+        await controller.SendPromptAsync("Long task", cancellationToken: ct);
+
+        var assistant = state.Messages[1];
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.AgentGuiStopReasonMaxTokens), assistant.SessionNotice);
+        Assert.Equal("warning", assistant.SessionNoticeSeverity);
+        Assert.False(state.HasErrorBanner);
+        Assert.True(assistant.HasWorkGroupDuration);
+    }
+
+    [Fact]
+    public async Task Generated_image_audio_and_root_session_message_events_render_without_being_dropped()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(state, transport);
+        await controller.StartAsync(cancellationToken: ct);
+
+        // Minimal 1x1 PNG base64
+        const string png1x1 = "iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=";
+        var createdImagePaths = new List<string>();
+        try
+        {
+            transport.OnPrompt = (_, _, onWritten, _) =>
+            {
+                onWritten?.Invoke();
+                transport.Emit(new AcpImageEvent(new AcpImageContent { Base64Data = png1x1, MimeType = "image/png", AltText = "chart.png" }, "m-img"));
+                transport.Emit(new AcpAudioEvent(new AcpAudioContent { Base64Data = "AAAA", MimeType = "audio/wav" }, "m-aud"));
+                transport.Emit(new AcpSessionMessageEvent(new AcpSessionMessageUpdate { MessageId = "sm-1", Text = "Peer note" }));
+                return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+            };
+
+            await controller.SendPromptAsync("Generate media", cancellationToken: ct);
+
+            var assistant = state.Messages[1];
+            Assert.False(state.HasErrorBanner);
+            Assert.Equal(2, assistant.Attachments.Count);
+            var imgChip = assistant.Attachments[0];
+            Assert.True(imgChip.IsImage);
+            Assert.Equal("chart.png", imgChip.Label);
+            Assert.NotNull(imgChip.FullPath);
+            if (imgChip.FullPath is { } imgPath)
+            {
+                createdImagePaths.Add(imgPath);
+            }
+
+            Assert.True(File.Exists(imgChip.FullPath));
+            Assert.Equal("Audio (audio/wav)", assistant.Attachments[1].Label);
+            Assert.Contains(state.Messages, m => m.Kind == AwTimelineItemKind.System && m.Text == "Peer note");
+        }
+        finally
+        {
+            foreach (var p in createdImagePaths)
+            {
+                try { File.Delete(p); } catch { }
+            }
+        }
+    }
+
+    [Fact]
+    public async Task Prompt_suggestions_ignore_replay_and_validate_text()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(state, transport);
+        await controller.StartAsync(cancellationToken: ct);
+
+        transport.Emit(new AcpPromptSuggestionsUpdatedEvent(["Replayed suggestion"]) { IsReplay = true });
+        Assert.Null(state.Composer.PromptSuggestion);
+
+        transport.Emit(new AcpPromptSuggestionsUpdatedEvent(["   ", "Run unit tests"]) { IsReplay = false });
+        Assert.Equal("Run unit tests", state.Composer.PromptSuggestion);
     }
 
     private sealed class DelegateTransportFactory(Func<string, IAwAgentTransport> create) : IAwAgentTransportFactory

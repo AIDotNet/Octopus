@@ -46,9 +46,9 @@
     }
 
     <div class="aw-agent-body" data-slot="agent-gui-body">
-        @if (State.IsAuthRequired || State.HasErrorBanner || (State.HasDiagnostics && State.ShowDiagnostics))
+        @if (State.IsAuthRequired || State.HasErrorBanner || State.HasDiagnostics)
         {
-            <div class="aw-agent-banners" data-slot="agent-gui-banners">
+            <div class="@(State.IsAuthRequired || State.HasErrorBanner || State.ShowDiagnostics ? "aw-agent-banners" : "aw-agent-banners compact")" data-slot="agent-gui-banners">
                 @if (State.IsAuthRequired)
                 {
                     <div class="aw-agent-banner warning" data-slot="agent-auth-banner">
@@ -84,6 +84,12 @@
                                         <text style="margin-left: 4px; font-size: var(--arc-type-xs);">@AppLangResources.Get(AppLangResourceKind.AgentGuiReconnect)</text>
                                     </ArcButton>
                                 }
+                                @if (OnSwitchAgent is not null)
+                                {
+                                    <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnSwitchAgent?.Invoke(string.Empty, null))">
+                                        <text style="font-size: var(--arc-type-xs);">@(AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "切换其他智能体" : "Switch agent")</text>
+                                    </ArcButton>
+                                }
                                 @if (State.HasDiagnostics && !State.HasErrorBanner)
                                 {
                                     <div class="@(State.ShowDiagnostics ? "aw-agent-banner-diag-toggle active" : "aw-agent-banner-diag-toggle")"
@@ -110,6 +116,7 @@
                                 <Icon Document="@ArcIcons.CircleAlert" Size="14px" />
                             </span>
                             <div class="aw-agent-banner-copy">
+                                <text class="aw-agent-banner-title">@AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError)</text>
                                 <text class="aw-agent-banner-desc" data-slot="agent-error-banner-text">@State.ErrorBanner</text>
                             </div>
                             <span class="aw-agent-banner-dismiss"
@@ -222,6 +229,8 @@
                                  OnOpenDiff="@OnOpenDiff"
                                  OnOpenScriptPreview="HandleOpenScriptPreview"
                                  OnPreviewImage="HandleOpenImagePreview"
+                                 OnExpandPlan="HandleExpandPlan"
+                                 OnSideQuest="@OnSideQuest"
                                  OnCopyMessageText="@OnCopyMessageText"
                                  OnCopyFilePath="@OnCopyFilePath"
                                  OnRevealFilePath="@OnRevealFilePath"
@@ -304,6 +313,7 @@
                             OnSelectSubagent="HandleSelectSubagent" />
 
         <AwAgentQueuedPromptsTrayView State="@State.QueuedPrompts"
+                                      CanResume="@(!State.Composer.IsTurnActive)"
                                       OnResume="@OnResumeQueue"
                                       OnClear="@OnClearQueue"
                                       OnSendNow="@OnSendQueuedNow"
@@ -367,6 +377,7 @@
                              OnCancelEditTurn="HandleCancelEditTurn"
                              OnNavigateHistory="HandleNavigatePromptHistory"
                              OnPickAttachment="@OnPickAttachment"
+                             OnPreviewImage="HandleOpenImagePreview"
                              OnOpenFanOutDispatch="@OnOpenFanOutDispatch"
                              OnEditCustomAgent="@OnEditCustomAgent"
                              OnCreateCustomAgent="@OnCreateCustomAgent"
@@ -380,6 +391,32 @@
     </div>
 
     <AwAgentScriptPreviewView State="@State.ScriptPreview" />
+
+    @if (State.IsPlanPreviewModalOpen)
+    {
+        <div class="aw-script-modal-scrim"
+             data-slot="agent-plan-preview-modal"
+             tabindex="0"
+             @onclick="HandleClosePlanPreview"
+             @onkeydown="HandlePlanPreviewKeyDown">
+            <div class="aw-script-modal" @onclick="@(e => e.StopPropagation())">
+                <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background-color: var(--arc-surface-muted); border-bottom: 1px solid var(--arc-border-subtle);">
+                    <text style="font-weight: 600; font-size: 13px;">@(string.IsNullOrWhiteSpace(State.ExpandedPlanTitle) ? AppLangResources.Get(AppLangResourceKind.AgentGuiPlanTitle) : State.ExpandedPlanTitle)</text>
+                    <div style="display: flex; flex-direction: row; align-items: center; gap: 6px;">
+                        <CopyButton Text="@State.ExpandedPlanMarkdown" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
+                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleClosePlanPreview">
+                            <Icon Document="@ArcIcons.X" Size="13px" />
+                        </ArcButton>
+                    </div>
+                </div>
+                <div style="flex: 1; min-height: 240px; max-height: 460px; overflow-y: auto; padding: 14px 16px;">
+                    <Markdown Text="@State.ExpandedPlanMarkdown"
+                              Services="@(MarkdownServices ?? AwMarkdownServicesFactory.Shared)"
+                              OpensLinks="false" />
+                </div>
+            </div>
+        </div>
+    }
 
     @if (_previewImageChip is { } previewChip && AwAgentGuiStyles.TryLoadAttachmentImage(previewChip.FullPath) is { } previewSource)
     {
@@ -480,6 +517,8 @@
     public Action? OnReconnect { get; set; }
 
     public Action<string, string?>? OnSwitchAgent { get; set; }
+
+    public Action<string>? OnSideQuest { get; set; }
 
     public Action<string>? OnQuickPromptSelected { get; set; }
 
@@ -636,6 +675,7 @@
         OnBackendSelected = next.OnBackendSelected;
         OnReconnect = next.OnReconnect;
         OnSwitchAgent = next.OnSwitchAgent;
+        OnSideQuest = next.OnSideQuest;
         OnQuickPromptSelected = next.OnQuickPromptSelected;
         OnLinkClicked = next.OnLinkClicked;
         OnOpenDiff = next.OnOpenDiff;
@@ -943,7 +983,7 @@
         State.QueuedPrompts.Remove(item.Id);
         if (item.Payload is { } queuedPayload)
         {
-            State.Composer.InputText = queuedPayload.Text;
+            State.Composer.InputText = queuedPayload.RawText ?? queuedPayload.Text;
             State.Composer.Attachments.Clear();
             foreach (var chip in queuedPayload.Attachments)
             {
@@ -985,6 +1025,31 @@
     private void HandleOpenImagePreview(AwAttachmentChip chip)
     {
         OpenImagePreview(chip);
+    }
+
+    private void HandleExpandPlan(AwApprovalCardState approval)
+    {
+        var md = approval.HasPlanMarkdown ? approval.PlanMarkdown : string.Join("\n", approval.PlanSteps.Select(static (s, i) => $"{i + 1}. {s}"));
+        State.OpenPlanPreview(approval.Title, md);
+        Invalidate();
+    }
+
+    private void HandleClosePlanPreview(PointerEvent e)
+    {
+        e.StopPropagation();
+        State.ClosePlanPreview();
+        Invalidate();
+    }
+
+    private void HandlePlanPreviewKeyDown(KeyEvent e)
+    {
+        if (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            State.ClosePlanPreview();
+            Invalidate();
+        }
     }
 
     private void HandleCloseImagePreview(PointerEvent e)

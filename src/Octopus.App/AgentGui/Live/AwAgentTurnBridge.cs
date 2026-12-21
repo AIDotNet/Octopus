@@ -144,6 +144,8 @@ public sealed class AwAgentTurnBridge : IDisposable
     private StringBuilder? _activeThinkingBuffer;
     private long _lastThinkingFlushTimestamp;
     private bool _hasUnflushedThinking;
+    private string? _turnErrorMessage;
+    private bool _turnProducedVisibleOutput;
     private AwTimelineMessageItem? _replayUserItem;
     private string? _replayUserMessageId;
     private AwTimelineMessageItem? _replayAssistantItem;
@@ -1023,6 +1025,8 @@ public sealed class AwAgentTurnBridge : IDisposable
             _activeThinkingBuffer = new StringBuilder();
             _lastThinkingFlushTimestamp = 0;
             _hasUnflushedThinking = false;
+            _turnErrorMessage = null;
+            _turnProducedVisibleOutput = false;
             _uiActiveTurnEpoch = epoch;
             _state.SessionTurnCount++;
             _state.ErrorBanner = null;
@@ -1056,6 +1060,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             }
 
             _hasSettledTurn = true;
+            var activeAssistant = _activeAssistantItem;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
 
             if (result?.Usage is { } usage)
@@ -1065,6 +1070,66 @@ public sealed class AwAgentTurnBridge : IDisposable
 
             _state.IsBusy = false;
             _state.Composer.IsTurnActive = false;
+
+            var stopReason = result?.StopReason;
+            var recordedError = _turnErrorMessage;
+            var producedVisibleOutput = _turnProducedVisibleOutput;
+            _turnErrorMessage = null;
+            _turnProducedVisibleOutput = false;
+
+            if (!string.IsNullOrWhiteSpace(recordedError)
+                || string.Equals(stopReason, "error", StringComparison.OrdinalIgnoreCase))
+            {
+                var rawError = !string.IsNullOrWhiteSpace(recordedError)
+                    ? recordedError
+                    : AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError);
+                var summary = FormatErrorBannerSummary(rawError);
+                if (string.IsNullOrWhiteSpace(_state.ErrorBanner))
+                {
+                    _state.ErrorBanner = summary;
+                }
+
+                _state.StatusText = FormatErrorStatusText(summary);
+                OnActivityChanged?.Invoke(ItemActivity.Error);
+                return;
+            }
+
+            // Some ACP adapters (e.g. MiMo Code / OpenCode) emit session.error internally and still finish the turn
+            // with stopReason="end_turn" and zero content/tokens. Surface an error status instead of silently settling as Ready.
+            var isKnownNonErrorStop = string.Equals(stopReason, "cancelled", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(stopReason, "max_tokens", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(stopReason, "max_turn_requests", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(stopReason, "refusal", StringComparison.OrdinalIgnoreCase);
+            if (activeAssistant is not null
+                && !isKnownNonErrorStop
+                && !producedVisibleOutput
+                && (result?.Usage?.TotalTokens ?? 0) == 0
+                && IsAssistantItemEmpty(activeAssistant))
+            {
+                var emptyError = AppLangResources.Get(AppLangResourceKind.AgentGuiEmptyTurnError);
+                _state.Messages.Remove(activeAssistant);
+                _state.Messages.Add(new AwTimelineMessageItem
+                {
+                    Id = NextId("msg-error"),
+                    Kind = AwTimelineItemKind.Error,
+                    Text = emptyError,
+                    TimestampText = FormatTimestamp(),
+                });
+                _state.AppendDiagnosticLine(emptyError);
+                _state.ErrorBanner = emptyError;
+                _state.StatusText = FormatErrorStatusText(emptyError);
+                OnActivityChanged?.Invoke(ItemActivity.Error);
+                return;
+            }
+
+            if (activeAssistant is not null
+                && string.IsNullOrWhiteSpace(activeAssistant.SessionNotice)
+                && FormatStopReasonNotice(stopReason) is { } stopNotice)
+            {
+                activeAssistant.SessionNoticeSeverity = "warning";
+                activeAssistant.SessionNotice = stopNotice;
+            }
+
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
             OnActivityChanged?.Invoke(ItemActivity.Done);
         });
@@ -1097,6 +1162,8 @@ public sealed class AwAgentTurnBridge : IDisposable
             _uiActiveTurnEpoch = 0;
             _v2AutonomousTurnActive = false;
             _hasSettledTurn = true;
+            _turnErrorMessage = null;
+            _turnProducedVisibleOutput = false;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
 
             var interruptedText = string.IsNullOrWhiteSpace(reason)
@@ -1144,6 +1211,8 @@ public sealed class AwAgentTurnBridge : IDisposable
             }
 
             _hasSettledTurn = true;
+            _turnErrorMessage = null;
+            _turnProducedVisibleOutput = false;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
 
             var summary = FormatErrorBannerSummary(errorMessage);
@@ -2108,6 +2177,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                         var assistant = EnsureActiveAssistantOnUi();
                         if (string.Equals(item.Channel, "reasoning", StringComparison.Ordinal))
                         {
+                            assistant.WorkGroupStartedAtUtc ??= _timeProvider.GetUtcNow();
                             _activeThinkingBuffer ??= new StringBuilder(assistant.ThinkingText);
                             AppendBounded(_activeThinkingBuffer, text, MaxThinkingChars, "… (earlier thinking truncated)\n");
                             _hasUnflushedThinking = true;
@@ -2211,15 +2281,34 @@ public sealed class AwAgentTurnBridge : IDisposable
                 HandleSessionStateOnUi(stateEvt);
                 break;
 
+            case AcpImageEvent imgEvt:
+                HandleGeneratedImageOnUi(imgEvt.Image);
+                break;
+
+            case AcpAudioEvent audioEvt:
+                HandleGeneratedAudioOnUi(audioEvt.Audio);
+                break;
+
+            case AcpSessionMessageEvent msgEvt:
+                HandleSessionMessageOnUi(msgEvt.Message, msgEvt.SessionId);
+                break;
+
             case AcpSubagentUpdatedEvent subEvt:
+                _turnProducedVisibleOutput = true;
                 HandleSubagentUpdateOnUi(subEvt.Update);
                 break;
 
             case AcpToolCallEvent toolEvt:
+                _turnProducedVisibleOutput = true;
                 HandleToolCallEventOnUi(toolEvt);
                 break;
 
             case AcpPlanEvent planEvt:
+                if (planEvt.Entries.Count > 0)
+                {
+                    _turnProducedVisibleOutput = true;
+                }
+
                 SyncWorkflowTasksOnUi(planEvt.Entries);
                 break;
 
@@ -2299,9 +2388,16 @@ public sealed class AwAgentTurnBridge : IDisposable
                 break;
 
             case AcpPromptSuggestionsUpdatedEvent suggestionsEvt:
+                if (suggestionsEvt.IsReplay)
+                {
+                    break;
+                }
+
                 if (_state.Composer.EnablePromptSuggestions)
                 {
-                    var first = suggestionsEvt.Suggestions.FirstOrDefault(static s => !string.IsNullOrWhiteSpace(s))?.Trim();
+                    var first = suggestionsEvt.Suggestions
+                        .Select(AcpProtocolParser.ValidatePromptSuggestionText)
+                        .FirstOrDefault(static s => !string.IsNullOrWhiteSpace(s));
                     _state.Composer.PromptSuggestion = string.IsNullOrWhiteSpace(first) ? null : first;
                 }
                 else
@@ -2314,6 +2410,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             case AcpCompactionEvent compactionEvt:
                 if (!string.IsNullOrWhiteSpace(compactionEvt.Update.Summary))
                 {
+                    _turnProducedVisibleOutput = true;
                     _state.Messages.Add(new AwTimelineMessageItem
                     {
                         Id = NextId("msg-compaction"),
@@ -2329,10 +2426,31 @@ public sealed class AwAgentTurnBridge : IDisposable
                 var text = noticeEvt.Notice.FormatDisplayText();
                 if (!string.IsNullOrWhiteSpace(text))
                 {
+                    if (noticeEvt.Notice.WillRetry)
+                    {
+                        _state.StatusText = text;
+                        break;
+                    }
+
+                    var isError = string.Equals(noticeEvt.Notice.Severity, "error", StringComparison.OrdinalIgnoreCase);
+                    if (isError)
+                    {
+                        var summary = FormatErrorBannerSummary(text);
+                        _turnErrorMessage = text;
+                        _state.AppendDiagnosticLine(text);
+                        _state.ErrorBanner = summary;
+                        _state.StatusText = FormatErrorStatusText(summary);
+                        OnActivityChanged?.Invoke(ItemActivity.Error);
+                    }
+                    else
+                    {
+                        _turnProducedVisibleOutput = true;
+                    }
+
                     _state.Messages.Add(new AwTimelineMessageItem
                     {
                         Id = NextId("msg-notice"),
-                        Kind = string.Equals(noticeEvt.Notice.Severity, "error", StringComparison.OrdinalIgnoreCase)
+                        Kind = isError
                             ? AwTimelineItemKind.Error
                             : AwTimelineItemKind.System,
                         Text = text,
@@ -2489,6 +2607,11 @@ public sealed class AwAgentTurnBridge : IDisposable
             : MapToolStatus(update.Status);
         if (step is null)
         {
+            if (!isReplay)
+            {
+                assistant.WorkGroupStartedAtUtc ??= _timeProvider.GetUtcNow();
+            }
+
             step = new AwToolCallStep
             {
                 Id = stepId,
@@ -2617,6 +2740,8 @@ public sealed class AwAgentTurnBridge : IDisposable
             if (_uiActiveTurnEpoch == 0 && Volatile.Read(ref _currentTurnEpoch) == 0)
             {
                 _v2AutonomousTurnActive = true;
+                _turnErrorMessage = null;
+                _turnProducedVisibleOutput = false;
                 _state.IsBusy = true;
                 _state.Composer.IsTurnActive = true;
                 _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusThinking);
@@ -2641,6 +2766,27 @@ public sealed class AwAgentTurnBridge : IDisposable
         CloseLingeringAssistantOnUi();
         _state.IsBusy = false;
         _state.Composer.IsTurnActive = false;
+
+        var recordedError = _turnErrorMessage;
+        _turnErrorMessage = null;
+        _turnProducedVisibleOutput = false;
+        if (!string.IsNullOrWhiteSpace(recordedError)
+            || string.Equals(stateEvt.StopReason, "error", StringComparison.OrdinalIgnoreCase))
+        {
+            var rawError = !string.IsNullOrWhiteSpace(recordedError)
+                ? recordedError
+                : AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError);
+            var summary = FormatErrorBannerSummary(rawError);
+            if (string.IsNullOrWhiteSpace(_state.ErrorBanner))
+            {
+                _state.ErrorBanner = summary;
+            }
+
+            _state.StatusText = FormatErrorStatusText(summary);
+            OnActivityChanged?.Invoke(ItemActivity.Error);
+            return;
+        }
+
         _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
         OnActivityChanged?.Invoke(ItemActivity.Done);
     }
@@ -4263,6 +4409,14 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         item.IsStreaming = false;
+        if (item.WorkGroupStartedAtUtc is { } wgStart && string.IsNullOrWhiteSpace(item.WorkGroupDurationText))
+        {
+            var elapsed = _timeProvider.GetUtcNow() - wgStart;
+            if (elapsed > TimeSpan.Zero)
+            {
+                item.WorkGroupDurationText = FormatWorkGroupDuration(elapsed);
+            }
+        }
 
         var removed = removeIfEmpty
             && string.IsNullOrWhiteSpace(item.MarkdownText)
@@ -4838,6 +4992,133 @@ public sealed class AwAgentTurnBridge : IDisposable
     /// <summary>
     /// Formats a concise header status string for error states so raw multi-line stderr never bloats the header bar.
     /// </summary>
+    private static string? FormatStopReasonNotice(string? stopReason) => stopReason?.Trim().ToLowerInvariant() switch
+    {
+        "max_tokens" => AppLangResources.Get(AppLangResourceKind.AgentGuiStopReasonMaxTokens),
+        "max_turn_requests" => AppLangResources.Get(AppLangResourceKind.AgentGuiStopReasonMaxTurnRequests),
+        "refusal" => AppLangResources.Get(AppLangResourceKind.AgentGuiStopReasonRefusal),
+        _ => null,
+    };
+
+    private static string FormatWorkGroupDuration(TimeSpan elapsed)
+    {
+        var totalSeconds = Math.Max(0, elapsed.TotalSeconds);
+        if (totalSeconds < 1.0)
+        {
+            return $"{Math.Max(1, (int)Math.Round(elapsed.TotalMilliseconds))}ms";
+        }
+
+        if (totalSeconds < 60.0)
+        {
+            return $"{totalSeconds:0.#}s";
+        }
+
+        var minutes = (int)(totalSeconds / 60.0);
+        var seconds = (int)(totalSeconds % 60.0);
+        return seconds > 0 ? $"{minutes}m {seconds}s" : $"{minutes}m";
+    }
+
+    private void HandleGeneratedImageOnUi(AcpImageContent image)
+    {
+        var assistant = EnsureActiveAssistantOnUi();
+
+        var fullPath = !string.IsNullOrWhiteSpace(image.FilePath) && File.Exists(image.FilePath)
+            ? image.FilePath
+            : null;
+        if (fullPath is null && !string.IsNullOrWhiteSpace(image.Base64Data))
+        {
+            try
+            {
+                var ext = (image.MimeType ?? string.Empty).ToLowerInvariant() switch
+                {
+                    "image/jpeg" or "image/jpg" => ".jpg",
+                    "image/webp" => ".webp",
+                    "image/gif" => ".gif",
+                    _ => ".png",
+                };
+                var dir = Path.Combine(Path.GetTempPath(), "octopus-agent-images");
+                Directory.CreateDirectory(dir);
+                var file = Path.Combine(dir, $"img-{Guid.NewGuid():N}{ext}");
+                File.WriteAllBytes(file, Convert.FromBase64String(image.Base64Data));
+                fullPath = file;
+            }
+            catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+
+        var label = !string.IsNullOrWhiteSpace(image.AltText)
+            ? image.AltText
+            : (!string.IsNullOrWhiteSpace(fullPath) ? Path.GetFileName(fullPath) : "Image");
+        assistant.Attachments.Add(new AwAttachmentChip(
+            Id: NextId("img"),
+            Label: label,
+            FullPath: fullPath,
+            IsImage: true,
+            ThumbnailTooltip: image.Uri ?? fullPath ?? label,
+            CanRemove: false));
+        _turnProducedVisibleOutput = true;
+    }
+
+    private void HandleGeneratedAudioOnUi(AcpAudioContent audio)
+    {
+        var assistant = EnsureActiveAssistantOnUi();
+
+        var mime = string.IsNullOrWhiteSpace(audio.MimeType) ? "audio/wav" : audio.MimeType;
+        assistant.Attachments.Add(new AwAttachmentChip(
+            Id: NextId("audio"),
+            Label: $"Audio ({mime})",
+            FullPath: null,
+            IsImage: false,
+            ThumbnailTooltip: mime,
+            CanRemove: false));
+        _turnProducedVisibleOutput = true;
+    }
+
+    private void HandleSessionMessageOnUi(AcpSessionMessageUpdate msg, string? envelopeSessionId)
+    {
+        if (string.IsNullOrWhiteSpace(msg.Text))
+        {
+            return;
+        }
+
+        string? subagentId = null;
+        if (!string.IsNullOrWhiteSpace(msg.RecipientSessionId)
+            && _subagentChildSessions.TryGetValue(msg.RecipientSessionId, out var matchedRecipient))
+        {
+            subagentId = matchedRecipient;
+        }
+        else if (!string.IsNullOrWhiteSpace(envelopeSessionId)
+            && _subagentChildSessions.TryGetValue(envelopeSessionId, out var matchedEnvelope))
+        {
+            subagentId = matchedEnvelope;
+        }
+
+        if (subagentId is not null)
+        {
+            AppendSubagentTraceOnUi(subagentId, msg.Text);
+            return;
+        }
+
+        _turnProducedVisibleOutput = true;
+        _state.Messages.Add(new AwTimelineMessageItem
+        {
+            Id = NextId("msg-session"),
+            Kind = AwTimelineItemKind.System,
+            Text = msg.Text.Trim(),
+            TimestampText = FormatTimestamp(),
+        });
+    }
+
+    private static bool IsAssistantItemEmpty(AwTimelineMessageItem item) =>
+        string.IsNullOrWhiteSpace(item.MarkdownText)
+        && string.IsNullOrWhiteSpace(item.Text)
+        && string.IsNullOrWhiteSpace(item.ThinkingText)
+        && string.IsNullOrWhiteSpace(item.CompactionNotice)
+        && string.IsNullOrWhiteSpace(item.SessionNotice)
+        && item.ToolCalls.Count == 0
+        && item.Attachments.Count == 0;
+
     internal static string FormatErrorStatusText(string? rawError)
     {
         var prefix = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError);

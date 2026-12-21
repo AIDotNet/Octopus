@@ -26,12 +26,20 @@
 
         @if (CurrentRows.Count == 0)
         {
-            <div style="padding: 16px; display: flex; justify-content: center;" data-slot="mention-picker-empty">
+            <div style="padding: 16px; display: flex; flex-direction: column; align-items: center; gap: 8px;" data-slot="mention-picker-empty">
                 <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">
                     @AppLangResources.Get(State.Mode == AwMentionPickerMode.SlashCommand
                         ? AppLangResourceKind.AgentGuiNoCommands
                         : AppLangResourceKind.AgentGuiNoFiles)
                 </text>
+                @if (State.IsInCategory && State.Mode == AwMentionPickerMode.Mention)
+                {
+                    <div data-slot="mention-picker-search-all">
+                        <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="HandleGoBack">
+                            <text style="font-size: 11px;">@(IsZh ? "搜索全部分类" : "Search all categories")</text>
+                        </ArcButton>
+                    </div>
+                }
             </div>
         }
         else
@@ -49,7 +57,7 @@
         }
 
         <div class="aw-mention-footer">
-            <text>↑↓ · Enter · Esc</text>
+            <text>@(State.Mode == AwMentionPickerMode.Mention && !State.IsInCategory ? (IsZh ? "↑↓ · → 进入分类 · Enter · Esc" : "↑↓ · → open · Enter · Esc") : (IsZh ? "↑↓ · ← 返回 · Enter · Esc" : "↑↓ · ← back · Enter · Esc"))</text>
             @if (!string.IsNullOrEmpty(State.Query))
             {
                 <text style="font-family: var(--arc-font-mono);">@State.Query</text>
@@ -83,11 +91,24 @@
         ? ArcIcons.Command
         : ArcIcons.AtSign;
 
+    private static bool IsZh => AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+
     private string HeaderTitle => State.Mode == AwMentionPickerMode.SlashCommand
         ? AppLangResources.Get(AppLangResourceKind.AgentGuiSlashCommands)
         : (State.IsInCategory
-            ? State.ActiveCategory.ToString()
+            ? CategoryLabel(State.ActiveCategory)
             : AppLangResources.Get(AppLangResourceKind.AgentGuiMentionFile));
+
+    private static string CategoryLabel(AwMentionCategory category) => category switch
+    {
+        AwMentionCategory.Sessions => IsZh ? "会话" : "Sessions",
+        AwMentionCategory.Agents => IsZh ? "智能体" : "Agents",
+        AwMentionCategory.Files => IsZh ? "文件" : "Files",
+        AwMentionCategory.Devices => IsZh ? "设备" : "Devices",
+        AwMentionCategory.Plugins => IsZh ? "插件" : "Plugins",
+        AwMentionCategory.Commands => AppLangResources.Get(AppLangResourceKind.AgentGuiSlashCommands),
+        _ => AppLangResources.Get(AppLangResourceKind.AgentGuiMentionFile),
+    };
 
     protected override void OnMount()
     {
@@ -221,9 +242,16 @@
         }
         else
         {
-            leftChildren.Add(new global::AwAUI.UI.Icon(CategoryIcon(row.Category)) { Size = "13px" });
+            leftChildren.Add(new global::AwAUI.UI.Div
+            {
+                Class = "aw-mention-cat-tile",
+                Children = [new global::AwAUI.UI.Icon(CategoryIcon(row.Category)) { Size = "12px" }],
+            });
         }
 
+        var subtitleStyle = row.Category == AwMentionCategory.Files
+            ? "font-family:var(--arc-font-mono);font-size:10.5px;color:var(--arc-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"
+            : "font-size:10.5px;color:var(--arc-text-muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;";
         var textCol = new global::AwAUI.UI.Div
         {
             Style = "display:flex;flex-direction:column;gap:1px;min-width:0;flex:1;",
@@ -232,7 +260,7 @@
                 :
                 [
                     new global::AwAUI.UI.Text(row.Title) { Style = "font-size:12px;font-weight:500;" },
-                    new global::AwAUI.UI.Text(row.Subtitle) { Style = "font-size:10.5px;color:var(--arc-text-muted);" },
+                    new global::AwAUI.UI.Text(row.Subtitle) { Style = subtitleStyle },
                 ],
         };
         leftChildren.Add(textCol);

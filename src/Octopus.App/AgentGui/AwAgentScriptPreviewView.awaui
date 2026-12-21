@@ -6,8 +6,12 @@
 
 @if (State.IsOpen)
 {
-    <div class="aw-script-modal-scrim" data-slot="agent-script-preview-modal">
-        <div class="aw-script-modal">
+    <div class="aw-script-modal-scrim"
+         data-slot="agent-script-preview-modal"
+         tabindex="0"
+         @onclick="HandleBackdropClick"
+         @onkeydown="HandleKeyDown">
+        <div class="aw-script-modal" @onclick="@(e => e.StopPropagation())">
             <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px; padding: 8px 12px; background-color: var(--arc-surface-muted); border-bottom: 1px solid var(--arc-border-subtle);">
                 <div style="display: flex; flex-direction: row; align-items: center; gap: 8px; min-width: 0; flex: 1;">
                     @if (State.HasLanguage)
@@ -25,7 +29,7 @@
                 </div>
             </div>
 
-            <div style="flex: 1; min-height: 220px; padding: 8px; overflow: hidden; display: flex; flex-direction: column;" data-slot="script-preview-lines">
+            <div style="flex: 1; min-height: 220px; padding: 8px; overflow-x: auto; overflow-y: hidden; display: flex; flex-direction: column;" data-slot="script-preview-lines">
                 <ItemsRepeater ItemsSource="@State.Lines"
                                ItemKey="@ResolveLineKey"
                                ItemTemplate="@RenderLine"
@@ -70,6 +74,28 @@
     }
 
     private void HandleClose(global::AwAUI.UI.PointerEvent e)
+    {
+        CloseModal();
+    }
+
+    private void HandleBackdropClick(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        CloseModal();
+    }
+
+    private void HandleKeyDown(global::AwAUI.UI.KeyEvent e)
+    {
+        if (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.Escape
+            || string.Equals(e.Key, "Escape", StringComparison.Ordinal))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            CloseModal();
+        }
+    }
+
+    private void CloseModal()
     {
         State.Close();
         OnClosed?.Invoke();

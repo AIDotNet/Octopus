@@ -1,8 +1,10 @@
 using AwA.Arc;
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
+using Octopus.App.Localization;
 using Octopus.App.Terminals;
 using Octopus.Core.Common;
 using StreamMark.AwAUI.Rendering;
@@ -395,6 +397,354 @@ public sealed class AgentGuiAwTests
     }
 
     [Fact]
+    public void Composer_renders_prompt_suggestion_inline_as_placeholder_with_tab_badge()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwComposerState
+        {
+            AgentId = "codex",
+            AgentName = "Codex CLI",
+            PromptSuggestion = "Explain WikiGenerator and MCP flow",
+        };
+        Assert.True(state.HasPromptSuggestion);
+        Assert.Equal("Explain WikiGenerator and MCP flow", state.EffectiveComposerPlaceholder);
+
+        var view = new AwAgentComposerView { State = state };
+        using var mounted = session.MountNode(view, new Size(760, 220));
+        session.PumpFrames(2);
+        var root = mounted.Root.RootElement;
+
+        // No separate dashed banner bar above the textarea; inline Tab badge lives inside the input host.
+        Assert.Null(FindBySlot(root, "composer-prompt-suggestion"));
+        var inputHost = FindBySlot(root, "composer-input-host");
+        Assert.NotNull(inputHost);
+        Assert.NotNull(FindBySlot(inputHost!, "composer-prompt-suggestion-tab"));
+
+        // Accepting populates InputText and restores normal placeholder while hiding the Tab badge.
+        Assert.True(state.AcceptPromptSuggestion());
+        session.PumpFrames(2);
+        Assert.Equal("Explain WikiGenerator and MCP flow", state.InputText);
+        Assert.False(state.HasPromptSuggestion);
+        Assert.Equal(state.ComposerPlaceholder, state.EffectiveComposerPlaceholder);
+        Assert.Null(FindBySlot(root, "composer-prompt-suggestion-tab"));
+    }
+
+    [Fact]
+    public void Composer_send_button_queues_during_active_turn_with_draft_and_handles_stopping_state()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var tabState = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude Code",
+        };
+        AwComposerSendPayload? enqueued = null;
+        var stopCount = 0;
+
+        var view = new AwAgentComposerView
+        {
+            State = tabState.Composer,
+            OnEnqueue = p => enqueued = p,
+            OnStop = () => stopCount++,
+        };
+        using var mounted = session.MountNode(view, new Size(760, 220));
+        var root = mounted.Root.RootElement;
+
+        // Turn active, empty draft -> shows loading ring & clicking stops.
+        tabState.Composer.IsTurnActive = true;
+        session.PumpFrames(2);
+        var sendBtn = FindBySlot(root, "composer-send-btn");
+        Assert.NotNull(sendBtn);
+        Assert.Equal("true", sendBtn!.GetAttribute("data-loading"));
+        Assert.Contains("can-stop", sendBtn.Classes);
+        ClickElement(mounted, sendBtn);
+        Assert.Equal(1, stopCount);
+        Assert.Null(enqueued);
+
+        // Turn active + IsCancelling -> applies stopping class and ignores stop click.
+        tabState.Composer.IsCancelling = true;
+        session.PumpFrames(2);
+        sendBtn = FindBySlot(root, "composer-send-btn");
+        Assert.Contains("stopping", sendBtn!.Classes);
+        ClickElement(mounted, sendBtn);
+        Assert.Equal(1, stopCount);
+
+        // Turn active + draft with quote -> send button switches off loading and enqueues with RawText.
+        tabState.Composer.IsCancelling = false;
+        _ = tabState.Composer.AddQuote("assistant", "Quoted line");
+        tabState.Composer.InputText = "Follow up";
+        session.PumpFrames(2);
+        sendBtn = FindBySlot(root, "composer-send-btn");
+        Assert.Equal("false", sendBtn!.GetAttribute("data-loading"));
+        ClickElement(mounted, sendBtn);
+        Assert.Equal(1, stopCount);
+        Assert.NotNull(enqueued);
+        Assert.Equal("Follow up", enqueued!.RawText);
+        Assert.Contains("> [Quoted assistant]", enqueued.Text, StringComparison.Ordinal);
+        Assert.Single(enqueued.Quotes!);
+    }
+
+    [Fact]
+    public void Composer_prompt_suggestion_respects_guards_and_mod_enter_updates_hints()
+    {
+        var state = new AwComposerState
+        {
+            AgentName = "Codex CLI",
+            PromptSuggestion = "Next step suggestion",
+        };
+        Assert.True(state.HasPromptSuggestion);
+
+        state.IsTurnActive = true;
+        Assert.False(state.HasPromptSuggestion);
+        state.IsTurnActive = false;
+
+        state.IsEditingTurn = true;
+        Assert.False(state.HasPromptSuggestion);
+        state.IsEditingTurn = false;
+
+        state.HasQueuedPrompts = true;
+        Assert.False(state.HasPromptSuggestion);
+        state.HasQueuedPrompts = false;
+
+        state.MentionPicker.OpenMention(string.Empty);
+        state.NotifyMentionPickerStateChanged();
+        Assert.False(state.HasPromptSuggestion);
+        state.MentionPicker.Close();
+        state.NotifyMentionPickerStateChanged();
+        Assert.True(state.HasPromptSuggestion);
+
+        state.SendShortcut = Octopus.Core.Settings.ComposerSendShortcuts.ModEnter;
+        Assert.Contains("Enter", state.ComposerPlaceholder, StringComparison.Ordinal);
+        Assert.NotEqual(
+            AppLangResources.Get(AppLangResourceKind.AgentGuiComposerHint),
+            state.ComposerHint);
+    }
+
+    [Fact]
+    public void Queue_tray_hides_resume_when_turn_active_and_script_preview_closes_on_backdrop()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var queueState = new AwQueuedPromptsState { IsQueuePaused = true };
+        queueState.Enqueue(new AwComposerSendPayload("Queued task", [], "default", null, "m", "default", 1, false, false));
+        var trayView = new AwAgentQueuedPromptsTrayView { State = queueState, CanResume = false };
+        using var mountedTray = session.MountNode(trayView, new Size(760, 220));
+        session.PumpFrames(2);
+        Assert.Null(FindBySlot(mountedTray.Root.RootElement, "queue-resume-btn"));
+
+        var scriptState = new AwScriptPreviewState();
+        scriptState.Open("Bash", "echo very long line", "bash");
+        var scriptView = new AwAgentScriptPreviewView { State = scriptState };
+        using var mountedScript = session.MountNode(scriptView, new Size(760, 420));
+        session.PumpFrames(2);
+        var scrim = FindBySlot(mountedScript.Root.RootElement, "agent-script-preview-modal");
+        Assert.NotNull(scrim);
+        ClickPoint(mountedScript, new Point(8f, 8f));
+        session.PumpFrames(2);
+        Assert.False(scriptState.IsOpen);
+    }
+
+    [Fact]
+    public void ActivityTray_renders_subagent_stop_and_expandable_shell_logs()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var stopped = false;
+        var tray = new AwActivityTrayState { IsExpanded = true };
+        tray.Subagents.Add(new AwSubagentActivityItem("sub-1", "Explorer", "claude", "Running", IsRunning: true));
+        tray.BackgroundShells.Add(new AwBackgroundShellItem(
+            "sh-1",
+            "npm run dev",
+            "Running",
+            IsRunning: true,
+            Logs: [new AwBackgroundShellLogLine("Ready on :5173", "12:00:01", "success")],
+            Port: 5173,
+            UnreadCount: 2));
+
+        var view = new AwActivityTrayView
+        {
+            State = tray,
+            OnStopSubagent = _ => stopped = true,
+        };
+        using var mounted = session.MountNode(view, new Size(760, 320));
+        session.PumpFrames(2);
+
+        var stopBtn = FindBySlot(mounted.Root.RootElement, "activity-subagent-stop");
+        Assert.NotNull(stopBtn);
+        ClickElement(mounted, stopBtn!);
+        Assert.True(stopped);
+
+        var shellRow = FindBySlot(mounted.Root.RootElement, "activity-shell-row");
+        Assert.NotNull(shellRow);
+        ClickElement(mounted, shellRow!);
+        session.PumpFrames(2);
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "activity-shell-logs"));
+    }
+
+    [Fact]
+    public void Approval_cards_support_plan_markdown_dynamic_options_and_question_decline()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var expanded = false;
+        var pickedOption = string.Empty;
+        var declined = false;
+
+        var planItem = new AwTimelineMessageItem
+        {
+            Id = "ap-plan",
+            Kind = AwTimelineItemKind.Approval,
+            Approval = new AwApprovalCardState
+            {
+                Id = "plan-1",
+                Kind = AwApprovalKind.Plan,
+                Title = "Refactor Plan",
+                PlanMarkdown = "## Steps\n1. Update models\n2. Add tests",
+            },
+        };
+        var planView = new AwAgentTimelineMessageRow { Item = planItem, OnExpandPlan = _ => expanded = true };
+        using var mountedPlan = session.MountNode(planView, new Size(760, 360));
+        session.PumpFrames(2);
+        Assert.NotNull(FindBySlot(mountedPlan.Root.RootElement, "approval-plan-markdown"));
+        var expandBtn = FindBySlot(mountedPlan.Root.RootElement, "approval-plan-expand");
+        Assert.NotNull(expandBtn);
+        ClickElement(mountedPlan, expandBtn!);
+        Assert.True(expanded);
+
+        var permApproval = new AwApprovalCardState
+        {
+            Id = "perm-1",
+            Kind = AwApprovalKind.ToolPermission,
+            Title = "Run command",
+            WarningMessage = "Modifies git history",
+            ForwardedChannelNotice = "Sent from Slack",
+            OnSelectActionOption = (_, id) => pickedOption = id,
+        };
+        permApproval.ActionOptions.Add(new AwApprovalActionOption("allow_once", "Allow once", "primary"));
+        var permItem = new AwTimelineMessageItem { Id = "ap-perm", Kind = AwTimelineItemKind.Approval, Approval = permApproval };
+        using var mountedPerm = session.MountNode(new AwAgentTimelineMessageRow { Item = permItem }, new Size(760, 260));
+        session.PumpFrames(2);
+        Assert.NotNull(FindBySlot(mountedPerm.Root.RootElement, "approval-warning-message"));
+        Assert.NotNull(FindBySlot(mountedPerm.Root.RootElement, "approval-forwarded-notice"));
+        var dynOpt = FindBySlot(mountedPerm.Root.RootElement, "approval-dynamic-option");
+        Assert.NotNull(dynOpt);
+        ClickElement(mountedPerm, dynOpt!);
+        Assert.Equal("allow_once", pickedOption);
+
+        var qApproval = new AwApprovalCardState
+        {
+            Id = "q-1",
+            Kind = AwApprovalKind.UserInput,
+            Title = "Pick target",
+            OnDecline = _ => declined = true,
+        };
+        var qState = new AwApprovalQuestionState { Id = "q1", Prompt = "Which OS?" };
+        qState.Options.Add(new AwChoiceItem("mac", "macOS", "Apple Silicon build"));
+        qApproval.Questions.Add(qState);
+        var qItem = new AwTimelineMessageItem { Id = "ap-q", Kind = AwTimelineItemKind.Approval, Approval = qApproval };
+        using var mountedQ = session.MountNode(new AwAgentTimelineMessageRow { Item = qItem }, new Size(760, 260));
+        session.PumpFrames(2);
+        var declineBtn = FindBySlot(mountedQ.Root.RootElement, "approval-question-decline");
+        Assert.NotNull(declineBtn);
+        ClickElement(mountedQ, declineBtn!);
+        Assert.True(declined);
+    }
+
+    [Fact]
+    public void Timeline_search_load_earlier_sidequest_and_remote_worktree_strip_render()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var tab = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            VisibleTailCount = 2,
+            IsSearchBarOpen = true,
+            SearchQuery = "match",
+        };
+        tab.Messages.Add(new AwTimelineMessageItem { Id = "m1", Kind = AwTimelineItemKind.User, Text = "old match" });
+        tab.Messages.Add(new AwTimelineMessageItem { Id = "m2", Kind = AwTimelineItemKind.Assistant, MarkdownText = "middle" });
+        tab.Messages.Add(new AwTimelineMessageItem { Id = "m3", Kind = AwTimelineItemKind.User, Text = "latest match" });
+
+        var sideQuestText = string.Empty;
+        var timelineView = new AwAgentTimelineView
+        {
+            State = tab,
+            PendingSelectionQuote = "quoted snippet",
+            OnSideQuest = t => sideQuestText = t,
+        };
+        using var mountedTl = session.MountNode(timelineView, new Size(760, 420));
+        session.PumpFrames(2);
+        Assert.NotNull(FindBySlot(mountedTl.Root.RootElement, "agent-timeline-search-bar"));
+        Assert.NotNull(FindBySlot(mountedTl.Root.RootElement, "agent-timeline-load-earlier"));
+        var sqBtn = FindBySlot(mountedTl.Root.RootElement, "agent-timeline-sidequest-btn");
+        Assert.NotNull(sqBtn);
+        ClickElement(mountedTl, sqBtn!);
+        Assert.Equal("quoted snippet", sideQuestText);
+
+        var remote = new AwRemoteAgentGuiTabState
+        {
+            HostName = "BuildBox",
+            IsTeamReadOnlyViewer = true,
+            HasDeviceWorkspace = true,
+            WorkspaceBranch = "feat/parity",
+            WorkspaceBaseRef = "main",
+            HasTunnelBadge = true,
+            WorkspaceSyncStatus = "Synced",
+            ErrorBanner = "Network timeout",
+        };
+        using var mountedRemote = session.MountNode(new AwRemoteAgentGuiTabView { State = remote }, new Size(920, 620));
+        session.PumpFrames(2);
+        Assert.NotNull(FindBySlot(mountedRemote.Root.RootElement, "remote-worktree-strip"));
+        Assert.NotNull(FindBySlot(mountedRemote.Root.RootElement, "remote-error-banner"));
+    }
+
+    [Fact]
+    public void EnginePicker_preview_guard_carry_context_and_Header_export_popover_render()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var epState = new AwEnginePickerState
+        {
+            IsRefreshing = true,
+            ShowPreviewHeader = true,
+            PreviewAgentName = "Codex CLI",
+            ShowActiveRunGuard = true,
+            ShowCarryContext = true,
+            ShowProviderLock = true,
+            ProviderLockText = "Locked by workspace policy",
+        };
+        using var mountedEp = session.MountNode(new AwEnginePickerView { State = epState }, new Size(420, 460));
+        session.PumpFrames(2);
+        Assert.NotNull(FindBySlot(mountedEp.Root.RootElement, "engine-picker-preview-banner"));
+        Assert.NotNull(FindBySlot(mountedEp.Root.RootElement, "engine-picker-active-guard"));
+        Assert.NotNull(FindBySlot(mountedEp.Root.RootElement, "engine-picker-carry-context"));
+        Assert.NotNull(FindBySlot(mountedEp.Root.RootElement, "engine-picker-provider-lock"));
+
+        var headerState = new AwAgentGuiTabState { AgentId = "claude", AgentName = "Claude", CanLogout = true };
+        var headerView = new AwAgentConversationHeaderView
+        {
+            State = headerState,
+            OnExportConversation = () => { },
+            OnClearTimeline = () => { },
+            OnLogout = () => { },
+        };
+        using var mountedHeader = session.MountNode(headerView, new Size(920, 260));
+        session.PumpFrames(2);
+        Assert.NotNull(FindBySlot(mountedHeader.Root.RootElement, "agent-header-clear"));
+        Assert.NotNull(FindBySlot(mountedHeader.Root.RootElement, "agent-header-logout"));
+        Assert.NotNull(FindBySlot(mountedHeader.Root.RootElement, "agent-header-search"));
+        var exportBtn = FindBySlot(mountedHeader.Root.RootElement, "agent-header-export");
+        Assert.NotNull(exportBtn);
+        ClickElement(mountedHeader, exportBtn!);
+        session.PumpFrames(2);
+        Assert.NotNull(FindBySlot(mountedHeader.Root.RootElement, "agent-header-export-popover"));
+    }
+
+    [Fact]
     public void SteppedPillSlider_and_PermissionSegmentedPanel_update_selection_and_afterburner_state()
     {
         using var session = AwTestApp.Fresh();
@@ -552,6 +902,36 @@ public sealed class AgentGuiAwTests
         var results = new List<Element>();
         CollectBySlot(root, slotName, results);
         return results;
+    }
+
+    private static void ClickElement(AwMountedNodeHandle handle, Element element)
+    {
+        var rect = element.GetBoundingRect();
+        ClickPoint(handle, new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f)));
+    }
+
+    private static void ClickPoint(AwMountedNodeHandle handle, Point point)
+    {
+        var down = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 1,
+            point,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(10));
+        var up = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 1,
+            point,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(20));
+        handle.Window.SendPointer(in down);
+        handle.Window.SendPointer(in up);
     }
 
     private static void CollectBySlot(Element current, string slotName, List<Element> results)

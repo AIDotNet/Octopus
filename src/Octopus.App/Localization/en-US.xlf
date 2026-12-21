@@ -1652,6 +1652,7 @@
     <unit id="AgentGuiStopReasonMaxTokens"><segment><source>Stopped: reached maximum output tokens.</source></segment></unit>
     <unit id="AgentGuiStopReasonMaxTurnRequests"><segment><source>Stopped: reached maximum tool requests for this turn.</source></segment></unit>
     <unit id="AgentGuiStopReasonRefusal"><segment><source>Stopped: the agent declined to complete this request.</source></segment></unit>
+    <unit id="AgentGuiEmptyTurnError"><segment><source>No response returned by the agent. Check your API key, model, or diagnostics log.</source></segment></unit>
     <unit id="AgentGuiCompactionNotice"><segment><source>Context compacted</source></segment></unit>
     <unit id="BotsTitle"><segment><source>Bots</source></segment></unit>
     <unit id="BotDefaultName"><segment><source>New Bot</source></segment></unit>

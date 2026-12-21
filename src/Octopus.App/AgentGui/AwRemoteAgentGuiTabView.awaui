@@ -25,6 +25,16 @@
                 <text>@State.Session.AcpProtocolBadgeText</text>
             </span>
 
+            @if (State.IsTeamReadOnlyViewer)
+            {
+                <Badge Variant="BadgeVariant.Warning">@(AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase) ? "只读" : "Read-only")</Badge>
+            }
+
+            @if (State.Session.QueuedPrompts.HasQueuedPrompts)
+            {
+                <Badge Variant="BadgeVariant.Secondary">@State.Session.QueuedPrompts.QueuedBadgeText</Badge>
+            }
+
             <Popover Open="@IsHostPopoverOpen" OpenChanged="HandleHostPopoverChanged">
                 <PopoverTrigger>
                     <span class="@(State.IsCloudHost ? "aw-remote-host-pill cloud" : "aw-remote-host-pill peer")"
@@ -111,6 +121,65 @@
         </div>
     }
 
+    @if (State.HasDeviceWorkspace)
+    {
+        <div class="aw-remote-lifecycle-strip" data-slot="remote-worktree-strip">
+            <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex-wrap: wrap;">
+                <Icon Document="@ArcIcons.GitBranch" Size="12px" />
+                @if (!string.IsNullOrWhiteSpace(State.WorkspaceBranch))
+                {
+                    <Badge Variant="BadgeVariant.Secondary">@State.WorkspaceBranch</Badge>
+                }
+                @if (!string.IsNullOrWhiteSpace(State.WorkspaceBaseRef))
+                {
+                    <text style="font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted);">→ @State.WorkspaceBaseRef</text>
+                }
+                @if (State.HasTunnelBadge)
+                {
+                    <Badge Variant="BadgeVariant.Accent">Tunnel</Badge>
+                }
+                @if (!string.IsNullOrWhiteSpace(State.WorkspaceSyncStatus))
+                {
+                    <text style="font-size: var(--arc-type-xs); color: var(--arc-text-secondary);">@State.WorkspaceSyncStatus</text>
+                }
+            </div>
+            <div style="display: flex; flex-direction: row; align-items: center; gap: 6px;">
+                @if (OnFetchBackWorkspace is not null)
+                {
+                    <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnFetchBackWorkspace?.Invoke())">
+                        @AppLangResources.Get(AppLangResourceKind.RemoteFetchBackButton)
+                    </ArcButton>
+                }
+                @if (OnRemoveWorkspace is not null)
+                {
+                    <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnRemoveWorkspace?.Invoke())">
+                        <Icon Document="@ArcIcons.Trash2" Size="11.5px" />
+                    </ArcButton>
+                }
+            </div>
+        </div>
+    }
+
+    @if (State.HasErrorBanner)
+    {
+        <div class="aw-agent-banner danger" style="margin: 6px 14px 0 14px;" data-slot="remote-error-banner">
+            <div class="aw-agent-banner-top">
+                <span class="aw-agent-banner-icon danger"><Icon Document="@ArcIcons.CircleAlert" Size="14px" /></span>
+                <div class="aw-agent-banner-copy">
+                    <text class="aw-agent-banner-title">@AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError)</text>
+                    <text class="aw-agent-banner-desc">@State.ErrorBanner</text>
+                </div>
+                @if (OnReload is not null)
+                {
+                    <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnReload?.Invoke())">
+                        <Icon Document="@ArcIcons.RefreshCw" Size="11.5px" />
+                        <text style="margin-left: 4px;">@AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistoryRetry)</text>
+                    </ArcButton>
+                }
+            </div>
+        </div>
+    }
+
     <div class="aw-agent-body" data-slot="remote-agent-body">
         @if (State.Session.IsEmpty)
         {
@@ -132,11 +201,19 @@
                             OnClearBackgroundActivities="@OnClearBackgroundActivities"
                             OnCopyDetail="@OnCopyMessageText" />
 
-        <AwAgentQueuedPromptsTrayView State="@State.Session.QueuedPrompts" />
+        <AwAgentQueuedPromptsTrayView State="@State.Session.QueuedPrompts"
+                                      CanResume="@(!State.Session.Composer.IsTurnActive)" />
 
         <AwAgentComposerView State="@State.Session.Composer"
                              OnSend="@OnSend"
+                             OnEnqueue="@OnEnqueue"
                              OnStop="@OnStop"
+                             OnPickAttachment="@OnPickAttachment"
+                             OnRefreshModels="@OnRefreshModels"
+                             OnEngineTabSelected="@OnEngineTabSelected"
+                             OnBackendSelected="@OnBackendSelected"
+                             OnSwitchAgent="@OnSwitchAgent"
+                             OnOpenSettings="@OnOpenSettings"
                              OnCreateCustomAgent="@OnCreateCustomAgent"
                              OnEditCustomAgent="@OnEditCustomAgent" />
     </div>
@@ -167,7 +244,27 @@
 
     public Action<AwComposerSendPayload>? OnSend { get; set; }
 
+    public Action<AwComposerSendPayload>? OnEnqueue { get; set; }
+
     public Action? OnStop { get; set; }
+
+    public Action? OnPickAttachment { get; set; }
+
+    public Action? OnRefreshModels { get; set; }
+
+    public Action<string>? OnEngineTabSelected { get; set; }
+
+    public Action<string, string>? OnBackendSelected { get; set; }
+
+    public Action<string, string?>? OnSwitchAgent { get; set; }
+
+    public Action? OnOpenSettings { get; set; }
+
+    public Action? OnFetchBackWorkspace { get; set; }
+
+    public Action? OnRemoveWorkspace { get; set; }
+
+    public Action? OnReload { get; set; }
 
     public Action<string>? OnEditCustomAgent { get; set; }
 

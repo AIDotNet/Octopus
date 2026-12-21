@@ -485,6 +485,14 @@
         e.CurrentTarget?.ReleasePointerCapture(e.PointerId);
 
         var count = Stops.Count;
+        var rect = e.CurrentTarget?.GetBoundingClientRect() ?? default;
+        var isOutside = rect.Width > 0f && (e.Position.X < rect.Left || e.Position.X > rect.Right || e.Position.Y < rect.Top || e.Position.Y > rect.Bottom);
+        if (isOutside || e.PointerType != PointerType.Mouse)
+        {
+            _isPointerHovering = false;
+            _hoveredIndex = -1;
+        }
+
         if (count > 0)
         {
             var (localX, width) = ResolvePointerLocalX(e);
@@ -577,8 +585,9 @@
     private (double LocalX, double Width) ResolvePointerLocalX(global::AwAUI.UI.PointerEvent e)
     {
         var rect = e.CurrentTarget?.GetBoundingClientRect() ?? default;
-        var innerWidth = rect.Width > 8f ? rect.Width - 6.0 : _lastTrackWidth;
-        var localX = rect.Width > 8f ? (e.Position.X - rect.Left - 3.0) : e.Position.X;
+        // Subtract 6px total horizontal padding plus 2px total border width.
+        var innerWidth = rect.Width > 10f ? rect.Width - 8.0 : _lastTrackWidth;
+        var localX = rect.Width > 10f ? (e.Position.X - rect.Left - 4.0) : e.Position.X;
         return (localX, Math.Max(ThumbSize, innerWidth));
     }
 
