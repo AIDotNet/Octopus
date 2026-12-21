@@ -1421,6 +1421,7 @@
     <unit id="AgentGuiTaskBlockedBy"><segment><source>Waiting on {0}</source><target state="translated">等待 {0}</target></segment></unit>
     <unit id="AgentGuiTaskDagTitle"><segment><source>Task List</source><target state="translated">任务清单</target></segment></unit>
     <unit id="AgentGuiTaskInProgress"><segment><source>In progress</source><target state="translated">进行中</target></segment></unit>
+    <unit id="AgentGuiTaskPaused"><segment><source>Paused</source><target state="translated">已暂停</target></segment></unit>
     <unit id="AccountSignIn"><segment><source>Sign in</source><target state="translated">登录</target></segment></unit>
     <unit id="AccountSignInAgain"><segment><source>Sign in again</source><target state="translated">重新登录</target></segment></unit>
     <unit id="AccountWaitingCode"><segment><source>Waiting {0}</source><target state="translated">等待确认 {0}</target></segment></unit>

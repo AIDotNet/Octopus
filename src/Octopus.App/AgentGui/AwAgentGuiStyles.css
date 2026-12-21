@@ -1923,6 +1923,10 @@
     background-color: var(--arc-accent-strong);
 }
 
+.aw-task-rail.paused {
+    background-color: var(--arc-warning);
+}
+
 .aw-task-rail.done {
     background-color: var(--arc-success);
 }

@@ -1159,6 +1159,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _hasSettledTurn = true;
             var activeAssistant = _activeAssistantItem;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
+            _state.ActivityTray.SettleInProgressWorkflowTasks();
 
             if (result?.Usage is { } usage)
             {
@@ -1262,6 +1263,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _turnErrorMessage = null;
             _turnProducedVisibleOutput = false;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
+            _state.ActivityTray.SettleInProgressWorkflowTasks();
 
             var interruptedText = string.IsNullOrWhiteSpace(reason)
                 ? AppLangResources.Get(AppLangResourceKind.AgentGuiInterruptedTurnMessage)
@@ -1311,6 +1313,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _turnErrorMessage = null;
             _turnProducedVisibleOutput = false;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
+            _state.ActivityTray.SettleInProgressWorkflowTasks();
 
             var summary = FormatErrorBannerSummary(errorMessage);
             _state.Messages.Add(new AwTimelineMessageItem
@@ -2732,6 +2735,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 Volatile.Write(ref _currentTurnEpoch, 0);
                 CancelAllPendingApprovals(AppLangResources.Get(AppLangResourceKind.AgentGuiStatusDisconnected));
                 CompleteActiveAssistantOnUi(removeIfEmpty: false);
+                _state.ActivityTray.SettleInProgressWorkflowTasks();
                 _state.IsBusy = false;
                 _state.Composer.IsTurnActive = false;
                 _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusDisconnected);
@@ -3054,6 +3058,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         CloseLingeringAssistantOnUi();
+        _state.ActivityTray.SettleInProgressWorkflowTasks();
         _state.IsBusy = false;
         _state.Composer.IsTurnActive = false;
 
@@ -3100,6 +3105,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         {
             _hasSettledTurn = true;
             CloseLingeringAssistantOnUi();
+            _state.ActivityTray.SettleInProgressWorkflowTasks();
             _state.IsBusy = false;
             _state.Composer.IsTurnActive = false;
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
@@ -3312,17 +3318,21 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     private void SyncWorkflowTasksOnUi(IReadOnlyList<AcpPlanEntry> entries)
     {
+        var settleInProgress = !HasActiveRootTurnOnUi();
         _state.ActivityTray.WorkflowTasks.Clear();
         for (var i = 0; i < entries.Count; i++)
         {
             var entry = entries[i];
             var id = string.IsNullOrWhiteSpace(entry.Id) ? (i + 1).ToString(CultureInfo.InvariantCulture) : entry.Id;
             var blockedBy = entry.BlockedBy.Count > 0 ? string.Join(", ", entry.BlockedBy) : null;
+            var status = settleInProgress && string.Equals(entry.Status, "in_progress", StringComparison.OrdinalIgnoreCase)
+                ? "paused"
+                : entry.Status;
             _state.ActivityTray.WorkflowTasks.Add(new AwWorkflowTaskItem(
                 Id: id,
                 DisplayId: $"#{id}",
                 DisplayTitle: entry.Content,
-                Status: entry.Status,
+                Status: status,
                 ActiveForm: entry.ActiveForm,
                 Owner: entry.Owner,
                 BlockedByText: blockedBy));
@@ -3614,6 +3624,10 @@ public sealed class AwAgentTurnBridge : IDisposable
         FlushReplayTextDelta();
         CommitUser();
         CommitAssistant();
+        if (!HasActiveRootTurnOnUi())
+        {
+            _state.ActivityTray.SettleInProgressWorkflowTasks();
+        }
 
         if (built.Count == 0)
         {

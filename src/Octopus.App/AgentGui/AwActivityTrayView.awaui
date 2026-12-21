@@ -9,6 +9,7 @@
     <div class="@TrayClass"
          data-slot="activity-tray"
          data-running="@(State.HasRunning ? "true" : "false")"
+         data-paused="@(State.HasPaused ? "true" : "false")"
          data-muted="@(State.IsMuted ? "true" : "false")"
          data-failed="@(State.HasFailed ? "true" : "false")"
          data-expanded="@(State.IsExpanded ? "true" : "false")">
@@ -27,6 +28,12 @@
                 {
                     <span style="display: inline-flex; color: var(--arc-danger);">
                         <Icon Document="@ArcIcons.CircleAlert" Size="12px" />
+                    </span>
+                }
+                else if (State.HasPaused)
+                {
+                    <span style="display: inline-flex; color: var(--arc-warning);" data-slot="activity-tray-paused">
+                        <Icon Document="@ArcIcons.Pause" Size="12px" />
                     </span>
                 }
                 else

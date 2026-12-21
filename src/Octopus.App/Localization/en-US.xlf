@@ -1420,6 +1420,7 @@
     <unit id="AgentGuiTaskBlockedBy"><segment><source>Waiting on {0}</source></segment></unit>
     <unit id="AgentGuiTaskDagTitle"><segment><source>Task List</source></segment></unit>
     <unit id="AgentGuiTaskInProgress"><segment><source>In progress</source></segment></unit>
+    <unit id="AgentGuiTaskPaused"><segment><source>Paused</source></segment></unit>
     <unit id="AccountSignIn"><segment><source>Sign in</source></segment></unit>
     <unit id="AccountSignInAgain"><segment><source>Sign in again</source></segment></unit>
     <unit id="AccountWaitingCode"><segment><source>Waiting {0}</source></segment></unit>
