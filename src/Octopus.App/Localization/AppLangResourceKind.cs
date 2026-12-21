@@ -1464,6 +1464,7 @@ public enum AppLangResourceKind
     AgentGuiTaskBlockedBy,
     AgentGuiTaskDagTitle,
     AgentGuiTaskInProgress,
+    AgentGuiTaskPaused,
 
     // Top bar account capsule & centered sign-in dialog (Scheme B)
     AccountSignIn,

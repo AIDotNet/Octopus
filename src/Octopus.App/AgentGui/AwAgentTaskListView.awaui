@@ -7,13 +7,19 @@
     {
         @if (task.HasDisplayTitle)
         {
-            <div @key="@task.Id" class="@RowClass(task)" data-slot="agent-task-row">
+            <div @key="@task.Id" class="@RowClass(task)" data-slot="agent-task-row" data-status="@task.Status">
                 <span class="@RailClass(task)"></span>
 
                 <div style="width: 14px; height: 14px; display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
                     @if (task.IsInProgress)
                     {
                         <ProgressRing Indeterminate="true" Size="12f" />
+                    }
+                    else if (task.IsPaused)
+                    {
+                        <span style="display: inline-flex; color: var(--arc-warning);" data-slot="agent-task-paused-icon">
+                            <Icon Document="@ArcIcons.Pause" Size="12px" />
+                        </span>
                     }
                     else if (task.IsCompleted)
                     {
@@ -49,6 +55,12 @@
                     {
                         <Badge Variant="BadgeVariant.Accent">
                             @AppLangResources.Get(AppLangResourceKind.AgentGuiTaskInProgress)
+                        </Badge>
+                    }
+                    else if (task.IsPaused)
+                    {
+                        <Badge Variant="BadgeVariant.Warning">
+                            @AppLangResources.Get(AppLangResourceKind.AgentGuiTaskPaused)
                         </Badge>
                     }
                     @if (task.HasOwner)
@@ -131,6 +143,7 @@
     private static string RowClass(AwWorkflowTaskItem task)
     {
         if (task.IsInProgress) return "aw-task-row active";
+        if (task.IsPaused) return "aw-task-row paused";
         if (task.IsCompleted) return "aw-task-row done";
         if (task.IsFailed) return "aw-task-row failed";
         return "aw-task-row";
@@ -139,6 +152,7 @@
     private static string RailClass(AwWorkflowTaskItem task)
     {
         if (task.IsInProgress) return "aw-task-rail active";
+        if (task.IsPaused) return "aw-task-rail paused";
         if (task.IsCompleted) return "aw-task-rail done";
         if (task.IsFailed) return "aw-task-rail failed";
         return "aw-task-rail";
@@ -154,6 +168,11 @@
         if (task.IsCompleted)
         {
             return "font-size: var(--arc-type-xs); color: var(--arc-text-muted);";
+        }
+
+        if (task.IsPaused)
+        {
+            return "font-size: var(--arc-type-xs); font-weight: 500; color: var(--arc-foreground);";
         }
 
         return task.IsInProgress

@@ -1223,6 +1223,46 @@ public sealed class AgentGuiParityTests
     }
 
     [Fact]
+    public void ActivityTray_renders_paused_icon_and_badge_without_spinner_when_workflow_tasks_settle_paused()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwActivityTrayState { IsExpanded = true };
+        state.WorkflowTasks.Add(new AwWorkflowTaskItem("t1", "#1", "Inspect models", "completed"));
+        state.WorkflowTasks.Add(new AwWorkflowTaskItem("t2", "#2", "Patch views", "in_progress", ActiveForm: "Patching views..."));
+        state.WorkflowTasks.Add(new AwWorkflowTaskItem("t3", "#3", "Run tests", "pending"));
+        state.NotifyDerivedChanged();
+
+        var view = new AwActivityTrayView { State = state };
+        using var mounted = session.MountNode(view, new Size(760, 260));
+        session.PumpFrames(2);
+        var root = mounted.Root.RootElement;
+
+        Assert.NotNull(FindByAttr(root, "data-slot", "activity-tray-spinner"));
+        Assert.Null(FindByAttr(root, "data-slot", "activity-tray-paused"));
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.AgentGuiTaskInProgress), ExtractText(root), StringComparison.Ordinal);
+
+        Assert.True(state.SettleInProgressWorkflowTasks());
+        session.PumpFrames(2);
+
+        var tray = FindByAttr(root, "data-slot", "activity-tray");
+        Assert.NotNull(tray);
+        Assert.Equal("false", tray!.GetAttribute("data-running"));
+        Assert.Equal("true", tray.GetAttribute("data-paused"));
+        Assert.Equal("true", tray.GetAttribute("data-muted"));
+        Assert.Null(FindByAttr(root, "data-slot", "activity-tray-spinner"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "activity-tray-paused"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-task-paused-icon"));
+
+        var pausedRow = FindByAttr(root, "data-status", "paused");
+        Assert.NotNull(pausedRow);
+        var renderedText = ExtractText(root);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.AgentGuiTaskPaused), renderedText, StringComparison.Ordinal);
+        Assert.DoesNotContain(AppLangResources.Get(AppLangResourceKind.AgentGuiTaskInProgress), renderedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("Patching views...", renderedText, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void FormatErrorBannerSummary_strips_noisy_stderr_logs_caps_headline_and_routes_raw_stderr_to_diagnostics()
     {
         const string devinRawError =

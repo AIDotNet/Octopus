@@ -1,6 +1,7 @@
 using AwAUI;
 using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
+using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
@@ -1108,6 +1109,128 @@ public sealed class LiveAcpSessionTests
         Assert.Equal(
             ["timeline-work-group", "timeline-markdown-body", "timeline-work-group", "timeline-markdown-body"],
             order);
+    }
+
+    [Fact]
+    public async Task Issue433_in_progress_workflow_tasks_settle_to_paused_on_turn_end_error_cancel_disconnect_and_replay()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "agy",
+            AgentName = "Antigravity CLI",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(state, transport);
+        await controller.StartAsync(cancellationToken: ct);
+
+        static AcpPlanEntry[] BuildChecklist() =>
+        [
+            new AcpPlanEntry { Id = "1", Content = "Fix P1 host extension", Status = "completed" },
+            new AcpPlanEntry { Id = "2", Content = "Fix P1 workbench", Status = "completed" },
+            new AcpPlanEntry { Id = "3", Content = "Fix P2 motion & a11y", Status = "in_progress", ActiveForm = "Fixing P2..." },
+            new AcpPlanEntry { Id = "4", Content = "Fix P3 typography", Status = "pending" },
+            new AcpPlanEntry { Id = "5", Content = "Run full verification", Status = "pending" },
+        ];
+
+        // 1. Quota-reached end_turn mid-checklist: #3 must stop spinning and settle to paused.
+        transport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            transport.Emit(new AcpPlanEvent(BuildChecklist()));
+            Assert.True(state.ActivityTray.HasRunning);
+            Assert.True(state.ActivityTray.WorkflowTasks[2].IsInProgress);
+            Assert.True(state.ActivityTray.WorkflowTasks[2].HasActiveForm);
+            transport.Emit(new AcpTextDeltaEvent("message", "Individual quota reached. Resets in 64h.", "m-quota"));
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        await controller.SendPromptAsync("继续", cancellationToken: ct);
+        Assert.False(state.IsBusy);
+        Assert.False(state.ActivityTray.HasRunning);
+        Assert.True(state.ActivityTray.HasPaused);
+        Assert.True(state.ActivityTray.IsMuted);
+        Assert.Equal("2/5", state.ActivityTray.WorkflowProgressBadgeText);
+        Assert.True(state.ActivityTray.WorkflowTasks[0].IsCompleted);
+        Assert.True(state.ActivityTray.WorkflowTasks[1].IsCompleted);
+        Assert.True(state.ActivityTray.WorkflowTasks[2].IsPaused);
+        Assert.False(state.ActivityTray.WorkflowTasks[2].IsInProgress);
+        Assert.False(state.ActivityTray.WorkflowTasks[2].HasActiveForm);
+        Assert.True(state.ActivityTray.WorkflowTasks[3].IsPending);
+        Assert.True(state.ActivityTray.WorkflowTasks[4].IsPending);
+
+        // 2. Failed turn (AcpRpcException): #3 must also settle to paused.
+        transport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            transport.Emit(new AcpPlanEvent(BuildChecklist()));
+            Assert.True(state.ActivityTray.HasRunning);
+            return Task.FromException<AcpPromptResult>(new AcpRpcException(-32603, "Individual quota reached."));
+        };
+
+        await Assert.ThrowsAsync<AcpRpcException>(() => controller.SendPromptAsync("Retry", cancellationToken: ct));
+        Assert.False(state.IsBusy);
+        Assert.False(state.ActivityTray.HasRunning);
+        Assert.True(state.ActivityTray.HasPaused);
+        Assert.True(state.ActivityTray.WorkflowTasks[2].IsPaused);
+
+        // 3. Cancelled turn: #3 must settle to paused.
+        var cancelTurnStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.OnPrompt = async (_, _, onWritten, token) =>
+        {
+            onWritten?.Invoke();
+            transport.Emit(new AcpPlanEvent(BuildChecklist()));
+            cancelTurnStarted.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return new AcpPromptResult { StopReason = "cancelled" };
+        };
+
+        var cancelTask = controller.SendPromptAsync("Keep going", cancellationToken: ct);
+        await cancelTurnStarted.Task.WaitAsync(ct);
+        Assert.True(state.ActivityTray.HasRunning);
+        await controller.CancelTurnAsync(ct);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelTask);
+        Assert.False(state.ActivityTray.HasRunning);
+        Assert.True(state.ActivityTray.HasPaused);
+        Assert.True(state.ActivityTray.WorkflowTasks[2].IsPaused);
+
+        // 4. Transport disconnect (AcpClosedEvent) while a checklist step is in progress.
+        var disconnectTurnStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disconnectGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            transport.Emit(new AcpPlanEvent(BuildChecklist()));
+            disconnectTurnStarted.TrySetResult();
+            return disconnectGate.Task;
+        };
+
+        var disconnectTask = controller.SendPromptAsync("Resume", cancellationToken: ct);
+        await disconnectTurnStarted.Task.WaitAsync(ct);
+        Assert.True(state.ActivityTray.HasRunning);
+        transport.Emit(new AcpClosedEvent(new AcpConnectionClosedException("process exited")));
+        Assert.False(state.ActivityTray.HasRunning);
+        Assert.True(state.ActivityTray.HasPaused);
+        Assert.True(state.ActivityTray.WorkflowTasks[2].IsPaused);
+        disconnectGate.TrySetException(new AcpConnectionClosedException("process exited"));
+        await Assert.ThrowsAsync<AcpConnectionClosedException>(() => disconnectTask);
+
+        // 5. History replay containing a lingering in_progress step must also settle to paused.
+        var replayState = new AwAgentGuiTabState { AgentId = "agy", AgentName = "Antigravity CLI" };
+        using var replayBridge = new AwAgentTurnBridge(replayState);
+        replayBridge.BeginHistoryReplay(generation: 1, acceptReplay: true);
+        replayBridge.EnqueueEvent(new AcpUserMessageEvent("需要", "u-1") { IsReplay = true }, sessionGenerationOverride: 1);
+        replayBridge.EnqueueEvent(new AcpPlanEvent(BuildChecklist()) { IsReplay = true }, sessionGenerationOverride: 1);
+        replayBridge.EnqueueEvent(new AcpTextDeltaEvent("message", "Individual quota reached.", "a-1") { IsReplay = true }, sessionGenerationOverride: 1);
+        replayBridge.FinishHistoryReplay(generation: 1);
+
+        Assert.False(replayState.ActivityTray.HasRunning);
+        Assert.True(replayState.ActivityTray.HasPaused);
+        Assert.True(replayState.ActivityTray.WorkflowTasks[2].IsPaused);
     }
 
     private static void EmitTool(InMemoryFakeAgentTransport transport, string id, string kind, string title)

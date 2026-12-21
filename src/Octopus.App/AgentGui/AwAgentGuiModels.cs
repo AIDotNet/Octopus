@@ -329,17 +329,21 @@ public sealed record AwWorkflowTaskItem(
 {
     public bool IsInProgress => string.Equals(Status, "in_progress", StringComparison.OrdinalIgnoreCase);
 
+    public bool IsPaused =>
+        string.Equals(Status, "paused", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Status, "interrupted", StringComparison.OrdinalIgnoreCase);
+
     public bool IsCompleted => string.Equals(Status, "completed", StringComparison.OrdinalIgnoreCase);
 
     public bool IsFailed => string.Equals(Status, "failed", StringComparison.OrdinalIgnoreCase);
 
-    public bool IsPending => !IsInProgress && !IsCompleted && !IsFailed;
+    public bool IsPending => !IsInProgress && !IsPaused && !IsCompleted && !IsFailed;
 
     public bool HasDisplayTitle => !string.IsNullOrWhiteSpace(DisplayTitle);
 
     public bool HasDisplayId => !string.IsNullOrWhiteSpace(DisplayId);
 
-    public bool HasActiveForm => !string.IsNullOrWhiteSpace(ActiveForm);
+    public bool HasActiveForm => IsInProgress && !string.IsNullOrWhiteSpace(ActiveForm);
 
     public bool HasOwner => !string.IsNullOrWhiteSpace(Owner);
 
@@ -446,6 +450,8 @@ public sealed partial class AwActivityTrayState : ObservableObject
         BackgroundShells.Any(static s => s.IsFailed)
         || BackgroundActivities.Any(static a => a.IsFailed)
         || WorkflowTasks.Any(static t => t.IsFailed);
+
+    public bool HasPaused => WorkflowTasks.Any(static t => t.IsPaused);
 
     /// <summary>True when items remain visible in settled/completed state without any running or failed tasks.</summary>
     public bool IsMuted => HasAny && !HasRunning && !HasFailed;
@@ -590,11 +596,36 @@ public sealed partial class AwActivityTrayState : ObservableObject
         NotifyDerivedChanged();
     }
 
+    /// <summary>
+    /// Transitions any remaining <c>in_progress</c> workflow tasks to <c>paused</c> when the active turn ends,
+    /// cancels, fails, disconnects, or finishes replay so idle checklists stop spinning while preserving position (#433).
+    /// </summary>
+    public bool SettleInProgressWorkflowTasks()
+    {
+        var changed = false;
+        for (var i = 0; i < WorkflowTasks.Count; i++)
+        {
+            if (WorkflowTasks[i].IsInProgress)
+            {
+                WorkflowTasks[i] = WorkflowTasks[i] with { Status = "paused" };
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            NotifyDerivedChanged();
+        }
+
+        return changed;
+    }
+
     public void NotifyDerivedChanged()
     {
         OnPropertyChanged(nameof(HasAny));
         OnPropertyChanged(nameof(HasRunning));
         OnPropertyChanged(nameof(HasFailed));
+        OnPropertyChanged(nameof(HasPaused));
         OnPropertyChanged(nameof(IsMuted));
         OnPropertyChanged(nameof(HasBackgroundActivities));
         OnPropertyChanged(nameof(HasSubagents));
