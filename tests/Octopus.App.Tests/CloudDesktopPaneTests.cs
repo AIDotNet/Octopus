@@ -1,7 +1,9 @@
 using AwAUI;
 using AwAUI.UI;
+using Octopus.App.Bots;
 using Octopus.App.Bots.Remote;
 using Octopus.App.Localization;
+using Octopus.App.Sidebar;
 using Octopus.Core.Bots;
 using Octopus.RemoteDesktop.AwAUI;
 using Xunit;
@@ -121,6 +123,50 @@ public sealed class CloudDesktopPaneTests
                 Assert.Equal("true", pane.GetAttribute("data-entitled"));
                 Assert.NotNull(FindBySlot(paidHandle.Root.RootElement, "cloud-desktop-disconnected"));
                 Assert.NotNull(FindBySlot(paidHandle.Root.RootElement, "remote-bot-cloud-desktop-toggle"));
+            }
+        }
+        finally
+        {
+            AppLangResources.SetLanguage(previousLang);
+        }
+    }
+
+    [Fact]
+    public void BotRightPanel_ShowsDesktopTab_WhenActiveDeviceIsOctopusCloud_AndHidesForLocal()
+    {
+        var previousLang = AppLangResources.CurrentLanguage;
+        try
+        {
+            AppLangResources.SetLanguage("zh-CN");
+            using var session = AwTestApp.Fresh();
+
+            var bot = new BotDefinition
+            {
+                Id = "bot-1",
+                Name = "Bot",
+                HostDeviceKey = "local",
+            };
+
+            var localDevice = new AwDeviceEntry("local", "Mac mini", "本地", AwDeviceKind.Local, AwDeviceConnectionStatus.Online);
+            using (var localHandle = session.MountNode(
+                new AwBotRightPanelView { Bot = bot, ActiveDevice = localDevice },
+                new Size(360, 760)))
+            {
+                var panel = FindBySlot(localHandle.Root.RootElement, "bot-right-panel");
+                Assert.NotNull(panel);
+                Assert.Equal("false", panel.GetAttribute("data-cloud"));
+                Assert.Null(FindBySlot(localHandle.Root.RootElement, "bot-tab-desktop"));
+            }
+
+            var cloudDevice = new AwDeviceEntry("cloud:cm_pro", "Octopus Cloud", "运行中", AwDeviceKind.Cloud, AwDeviceConnectionStatus.Online, CloudState: "running");
+            using (var cloudHandle = session.MountNode(
+                new AwBotRightPanelView { Bot = bot, ActiveDevice = cloudDevice },
+                new Size(460, 760)))
+            {
+                var panel = FindBySlot(cloudHandle.Root.RootElement, "bot-right-panel");
+                Assert.NotNull(panel);
+                Assert.Equal("true", panel.GetAttribute("data-cloud"));
+                Assert.NotNull(FindBySlot(cloudHandle.Root.RootElement, "bot-tab-desktop"));
             }
         }
         finally

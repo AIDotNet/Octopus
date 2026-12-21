@@ -5,6 +5,7 @@
 @using global::Octopus.Agents.Providers
 @using global::Octopus.App.Bots.Channels
 @using global::Octopus.App.Bots.Live
+@using global::Octopus.App.Bots.Remote
 @using global::Octopus.App.Common
 @using global::Octopus.App.Composition
 @using global::Octopus.App.Explorer
@@ -17,10 +18,12 @@
     var bot = EffectiveBot;
     var channels = EffectiveChannels;
     var selectedChatId = EffectiveSelectedChatId;
+    var cloudTarget = EffectiveCloudTarget;
+    var effectiveTab = ActiveTab == "desktop" && !cloudTarget.IsCloud ? "home" : ActiveTab;
 }
 
-<div class="octo-bots-right-panel" data-slot="bot-right-panel" data-tab="@ActiveTab" data-has-bot="@(bot is not null ? "true" : "false")" data-lang="@LangVersion" data-rev="@Revision">
-    @BuildTopBar(bot)
+<div class="octo-bots-right-panel" data-slot="bot-right-panel" data-tab="@effectiveTab" data-cloud="@(cloudTarget.IsCloud ? "true" : "false")" data-has-bot="@(bot is not null ? "true" : "false")" data-lang="@LangVersion" data-rev="@Revision">
+    @BuildTopBar(bot, cloudTarget, effectiveTab)
 
     @if (bot is null)
     {
@@ -36,12 +39,24 @@
             </text>
         </div>
     }
+    else if (effectiveTab == "desktop" && cloudTarget.IsCloud)
+    {
+        <div class="octo-bots-right-stage" data-slot="bot-right-stage" style="display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden;">
+            <AwCloudDesktopPaneView @key="@($"bot-right-desktop-{cloudTarget.HostDeviceId}")"
+                                    Target="@cloudTarget"
+                                    Client="@EffectiveCloudClient"
+                                    ClientResolver="@Bridge?.RemoteHostClientResolver"
+                                    IsMaximized="@DesktopExpanded"
+                                    OnToggleMaximize="@ToggleDesktopExpanded"
+                                    OnClose="@(() => OnTabChanged("home"))" />
+        </div>
+    }
     else
     {
         <div class="octo-bots-right-stage" data-slot="bot-right-stage">
             <AwBotStageMotionHost MotionRef="@_stageMotionRef" Class="octo-bots-right-stage-motion" DataSlot="bot-right-stage-motion">
-                <div @key="@($"pane-{ActiveTab}")" class="octo-bots-right-scroll">
-            @if (ActiveTab == "home")
+                <div @key="@($"pane-{effectiveTab}")" class="octo-bots-right-scroll">
+            @if (effectiveTab == "home")
             {
                 @if (IsSettingsOpen)
                 {
@@ -737,7 +752,7 @@
                     </div>
                 }
             }
-            else if (ActiveTab == "channels")
+            else if (effectiveTab == "channels")
             {
                 <!-- Tab 2: IM Channels (1:1 matching 07c-bot-right-channels.dark.png) -->
                 var activeChannel = !string.IsNullOrEmpty(SelectedChannelId)
@@ -840,7 +855,7 @@
                     }
                 </div>
             }
-            else if (ActiveTab == "connectors")
+            else if (effectiveTab == "connectors")
             {
                 <!-- Tab 3: Connectors (1:1 matching 07c-bot-right-connectors.dark.png) -->
                 <div class="octo-col" style="gap: 12px; flex: 1; min-height: 0;" data-slot="bot-right-connectors">
@@ -937,7 +952,7 @@
                     }
                 </div>
             }
-            else if (ActiveTab == "chats")
+            else if (effectiveTab == "chats")
             {
                 <!-- Tab 4: Bot Conversation Threads (1:1 matching 07c-bot-right-chats.dark.png) -->
                 var filteredChats = GetFilteredChats(bot);
@@ -1186,7 +1201,7 @@
 </div>
 
 @code {
-    private static readonly string[] TabOrder = ["home", "channels", "connectors", "chats", "files"];
+    private static readonly string[] TabOrder = ["home", "desktop", "channels", "connectors", "chats", "files"];
 
     private readonly Ref<Element> _stageMotionRef = new();
     private readonly HashSet<string> _expandedFileDirs = new(StringComparer.Ordinal);
@@ -1208,6 +1223,9 @@
     public IReadOnlyList<AwBotChannelEntry> Channels { get; set; } = [];
     public IReadOnlyList<AwBotAuthorizedRoot>? AuthorizedRoots { get; set; }
     public string? SelectedChatId { get; set; }
+    public AwDeviceEntry? ActiveDevice { get; set; }
+    public CloudBotTarget? CloudTargetOverride { get; set; }
+    public Action<bool>? OnCloudDesktopExpandRequested { get; set; }
 
     public Node? TopBarTrailing { get; set; }
     public Action? OnTopBarDragStart { get; set; }
@@ -1241,6 +1259,9 @@
 
     [State]
     private string _activeTab = "home";
+
+    [State]
+    private bool _desktopExpanded;
 
     [State]
     private bool _isSettingsOpen;
@@ -1443,15 +1464,27 @@
         IsSettingsOpen = true;
     }
 
-    private Node BuildTopBar(BotDefinition? bot)
+    private CloudBotTarget EffectiveCloudTarget =>
+        CloudTargetOverride ?? CloudBotTargetResolver.Resolve(EffectiveBot, ActiveDevice);
+
+    private global::Octopus.Remote.Client.RemoteHostClient? EffectiveCloudClient =>
+        CloudBotTargetResolver.ResolveClient(EffectiveCloudTarget.HostDeviceId, Bridge?.RemoteHostClientResolver);
+
+    private void ToggleDesktopExpanded()
+    {
+        DesktopExpanded = !DesktopExpanded;
+        OnCloudDesktopExpandRequested?.Invoke(DesktopExpanded);
+    }
+
+    private Node BuildTopBar(BotDefinition? bot, CloudBotTarget cloudTarget, string effectiveTab)
     {
         var children = new NodeList();
         if (bot is not null)
         {
             var strip = new AwExplorerTabStrip
             {
-                Items = BuildTabItems(bot),
-                ActiveKey = ActiveTab,
+                Items = BuildTabItems(bot, cloudTarget),
+                ActiveKey = effectiveTab,
                 ClockOverride = ClockOverride,
                 MotionLevelOverride = MotionLevelOverride,
             };
@@ -1506,11 +1539,11 @@
         };
     }
 
-    private List<AwExplorerTabItem> BuildTabItems(BotDefinition bot)
+    private List<AwExplorerTabItem> BuildTabItems(BotDefinition bot, CloudBotTarget cloudTarget)
     {
         var needsCount = ComputeNeedsCount(bot);
-        return
-        [
+        var items = new List<AwExplorerTabItem>(6)
+        {
             new(
                 Key: "home",
                 Label: AwBotUiHelpers.L(AppLangResourceKind.BotRightTabHome),
@@ -1520,6 +1553,21 @@
                 BadgeCount: needsCount > 0 ? needsCount : null,
                 OnClick: () => OnTabChanged("home"),
                 BadgeColorCss: "var(--arc-warning)"),
+        };
+
+        if (cloudTarget.IsCloud)
+        {
+            items.Add(new(
+                Key: "desktop",
+                Label: AwBotUiHelpers.L(AppLangResourceKind.CloudDesktopTitle),
+                Tooltip: AwBotUiHelpers.L(AppLangResourceKind.CloudDesktopTitle),
+                Icon: ArcIcons.Monitor,
+                Slot: "bot-tab-desktop",
+                OnClick: () => OnTabChanged("desktop")));
+        }
+
+        items.AddRange(
+        [
             new(
                 Key: "channels",
                 Label: AwBotUiHelpers.L(AppLangResourceKind.BotRightTabChannels),
@@ -1548,7 +1596,9 @@
                 Icon: ArcIcons.FileText,
                 Slot: "bot-tab-files",
                 OnClick: () => OnTabChanged("files")),
-        ];
+        ]);
+
+        return items;
     }
 
     private static Node BuildAvatarInner(BotDefinition bot, int iconSizePx)
@@ -1627,6 +1677,12 @@
         if (value != "channels")
         {
             SelectedChannelId = "";
+        }
+
+        if (value != "desktop" && DesktopExpanded)
+        {
+            DesktopExpanded = false;
+            OnCloudDesktopExpandRequested?.Invoke(false);
         }
 
         if (changed && IsMounted && _stageTransition is not null)

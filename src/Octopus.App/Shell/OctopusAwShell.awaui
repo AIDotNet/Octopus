@@ -509,9 +509,11 @@
                             <div class="octopus-right-content">
                                 <AwBotRightPanelView Bridge="@Runtime?.BotBridge"
                                                      Bot="@SelectedBot"
+                                                     ActiveDevice="@EffectiveSidebarState.CurrentDevice"
                                                      Channels="@EffectiveBotChannels"
                                                      AuthorizedRoots="@GetSelectedBotAuthorizedRoots()"
                                                      TopBarTrailing="@BuildRightPanelTopTrailing()"
+                                                     OnCloudDesktopExpandRequested="HandleCloudDesktopExpandRequested"
                                                      OnTopBarDragStart="BeginWindowDragMove"
                                                      OnTopBarDoubleClick="ToggleWindowMaximize"
                                                      OnAddWorkItem="HandleOpenWorkItemModal"
@@ -2644,7 +2646,7 @@
         }
         else if (ActiveResizeHandle == "right")
         {
-            RightPanelWidth = Math.Clamp(_resizeStartWidth - delta, 220.0, 520.0);
+            RightPanelWidth = Math.Clamp(_resizeStartWidth - delta, 220.0, IsBotMode ? 1100.0 : 520.0);
             if (Runtime is not null)
             {
                 Runtime.ExplorerState.AvailableTabBarWidth = RightPanelWidth;
@@ -4264,7 +4266,28 @@
 
     private void OpenLayoutCustomizer() => EffectiveLayoutState.Open();
 
+    private double? _savedRightPanelWidthBeforeDesktop;
+
     private void ToggleRightPanel() => EffectiveLayoutState.ToggleSecondarySidebar();
+
+    private void HandleCloudDesktopExpandRequested(bool expanded)
+    {
+        if (expanded)
+        {
+            _savedRightPanelWidthBeforeDesktop ??= RightPanelWidth;
+            RightPanelWidth = Math.Max(RightPanelWidth, 760.0);
+        }
+        else if (_savedRightPanelWidthBeforeDesktop is { } saved)
+        {
+            _savedRightPanelWidthBeforeDesktop = null;
+            RightPanelWidth = Math.Clamp(saved, 220.0, 520.0);
+        }
+
+        if (Runtime is not null)
+        {
+            Runtime.ExplorerState.AvailableTabBarWidth = RightPanelWidth;
+        }
+    }
 
     private void OpenNewProjectDialog()
     {

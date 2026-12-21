@@ -1,5 +1,6 @@
 using Octopus.App.Composition;
 using Octopus.App.Remote;
+using Octopus.App.Sidebar;
 using Octopus.Core.Bots;
 using Octopus.Remote.Client;
 
@@ -18,24 +19,79 @@ public sealed record CloudBotTarget(
 }
 
 /// <summary>
-/// Resolves whether a <see cref="BotDefinition"/> runs on an Octopus Cloud machine (personal or team-owned),
-/// its desktop entitlement, and its live <see cref="RemoteHostClient"/>.
+/// Resolves whether a <see cref="BotDefinition"/> (or the currently active host device in the desktop shell)
+/// runs on an Octopus Cloud machine (personal or team-owned), its desktop entitlement, and its live
+/// <see cref="RemoteHostClient"/>.
 /// </summary>
 public static class CloudBotTargetResolver
 {
-    public static CloudBotTarget Resolve(BotDefinition? bot)
+    public static CloudBotTarget Resolve(BotDefinition? bot, AwDeviceEntry? activeDevice = null)
     {
-        if (bot is null || !AwBotUiHelpers.IsRemote(bot))
+        // 1. Check explicit remote HostDeviceKey on the BotDefinition first (shared/remote cloud bots).
+        if (bot is not null && AwBotUiHelpers.IsRemote(bot))
         {
-            return CloudBotTarget.NotCloud;
+            var rawKey = bot.HostDeviceKey?.Trim() ?? string.Empty;
+            if (!string.IsNullOrWhiteSpace(rawKey))
+            {
+                var fromBotKey = ResolveByHostKey(rawKey);
+                if (fromBotKey.IsCloud)
+                {
+                    return fromBotKey;
+                }
+            }
         }
 
-        var rawKey = bot.HostDeviceKey?.Trim() ?? string.Empty;
-        if (string.IsNullOrWhiteSpace(rawKey))
+        // 2. Check the currently selected host in the shell (e.g. top-left switcher set to "Octopus Cloud").
+        var effectiveDevice = activeDevice;
+        if (effectiveDevice is null && AwAppHost.IsInitialized)
         {
-            return CloudBotTarget.NotCloud;
+            effectiveDevice = AwAppHost.TryGetExisting<AwSidebarState>()?.CurrentDevice;
         }
 
+        if (effectiveDevice is { Kind: AwDeviceKind.Cloud })
+        {
+            var fromDevice = ResolveByHostKey(effectiveDevice.Id);
+            if (fromDevice.IsCloud)
+            {
+                return fromDevice;
+            }
+
+            if (AwAppHost.IsInitialized
+                && AwAppHost.TryGetExisting<AwCloudAutoStartService>() is { } cloud
+                && cloud.Machine is { } personalMachine)
+            {
+                var hibernated = string.Equals(personalMachine.State, "hibernated", StringComparison.OrdinalIgnoreCase);
+                var entitled = personalMachine.DesktopEnabled || personalMachine.Plan.DesktopEnabled;
+                return new CloudBotTarget(
+                    IsCloud: true,
+                    HostDeviceId: personalMachine.DeviceId ?? NormalizeHostId(effectiveDevice.Id),
+                    MachineId: personalMachine.Id,
+                    TeamId: null,
+                    DesktopEnabled: entitled,
+                    IsHibernated: hibernated,
+                    CloudState: personalMachine.State);
+            }
+
+            var state = effectiveDevice.CloudState;
+            var isHibernated = string.Equals(state, "hibernated", StringComparison.OrdinalIgnoreCase)
+                || effectiveDevice.Status == AwDeviceConnectionStatus.Offline;
+            return new CloudBotTarget(
+                IsCloud: true,
+                HostDeviceId: NormalizeHostId(effectiveDevice.Id),
+                MachineId: effectiveDevice.Id.StartsWith("cloud:", StringComparison.OrdinalIgnoreCase)
+                    ? effectiveDevice.Id["cloud:".Length..]
+                    : null,
+                TeamId: null,
+                DesktopEnabled: false,
+                IsHibernated: isHibernated,
+                CloudState: state);
+        }
+
+        return CloudBotTarget.NotCloud;
+    }
+
+    private static CloudBotTarget ResolveByHostKey(string rawKey)
+    {
         var hostId = NormalizeHostId(rawKey);
         if (AwAppHost.IsInitialized)
         {
