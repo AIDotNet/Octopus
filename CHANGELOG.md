@@ -2,6 +2,27 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.1.1000-preview.7 — 2026-12-22
+
+### 新功能与改进
+
+- **跨端云桌面（RFB/VNC）原生查看与交互**：新增 `Octopus.RemoteDesktop.AwAUI`（`RemoteDesktopSurface` / `RemoteDesktopSession`）及原生 RFB/ZRLE 协议客户端，在无头宿主（`CloudDesktopManager`）、桌面端（`AwCloudDesktopPaneView`）与移动端（`CloudDesktopPage`）支持直接连接并操控云主机远程桌面；同步更新云主机镜像启动脚本与桌面环境配置。
+- **升级 AwAUI 至 `0.3.3`、AwAUI.Arc 至 `0.3.2`**：同步优化移动端视觉与组件体系，接入官方 `AwA.Arc.Special.GlassTabBar` 浮动底部导航栏，重构「我的」「欢迎页」「动态」「Bots」「电脑」与「系统设置」界面（补齐 CoWork 钱包卡片、2×2 快捷入口、全局快捷搜索与快速派发关闭按钮及 16px 对齐规范）。
+- **移动端全链路渲染与运行时性能优化**：
+  - Android 端启动自动探测 `GL_RENDERER`：真机 GPU（Adreno/Mali/Immortalis 等）保持 OpenGL ES 3 硬件加速；在 SwiftShader / llvmpipe 等软件模拟 GLES 模拟器上自动切换至原生 `PartialRaster` + `FramebufferShift` 渲染路径并联动降低透明模糊与弹簧帧数，单帧耗时从 2.4s+（持续 ANR）降至 14~30ms；Debug 构建关闭慢速 IL 解释器改走原生 JIT，Release 开启 Profiled AOT 与速度优化；
+  - iOS 端由纯 CPU 软件渲染切换为 `AwAUI.Rhi.Metal` 硬件 GPU 渲染（失败自动回退软件渲染）；
+  - 全移动端（Android / iOS / HarmonyOS / Desktop 预览）统一配置 `RenderCacheOptions` 缓存上限与后台 `TrimMemory` 回收，裁剪启动期未使用的 Arc 样式表，并缓存 `GlassTabBar` 页签数据、合并工作区高频刷新事件。
+- **桌面端钱包计费界面与 CoWork 网关代理增强**：重构 `AwWalletPageView` 钱包与计费面板，扩展 `RelayBillingClient` 与 `CoWorkIntegrationService` / `CoWorkGatewayProxy` 代理及计费能力。
+- **Copilot CLI 推理强度（Effort）与协作 MCP 支持**：在 `copilot.json` 与 `CollabCliMcpInjector` 中补齐 Copilot CLI effort 参数与协作 MCP 注入。
+
+### 修复
+
+- **修复移动端「我的 → 系统设置」等二级页面无法点击进入的问题**：`MobileAwShell.ResetRoot()` 为每代 `MobileNavigationStack` 分配递增 `Key`，避免从欢迎页进入主界面后 AwAUI 复用旧栈实例导致后续 `PushPage` 静默失效。
+- **修复移动端底部导航栏切换失同步与弹窗无法关闭的问题**：消除旧版 `Tabbar` CSS 过渡冻结及 `BotsTabView` 实例复用问题；为 `Page.Overlay` 内的 `Sheet` / `ActionSheet` / `Dialog` 恢复 `pointer-events: auto` 并补充关闭按钮，确保全局快捷搜索与快速派发弹窗点击遮罩或关闭按钮均可即时关闭。
+- **修复 Android 35+ 顶部状态栏与页面标题栏重叠的问题**：在 `MobileAwShell` 顶层使用安全区占位条（`mob-safe-top-spacer`）并在 `MainActivity` 同步系统栏安全区与图标反色，规避 `AwAUI.Layout` 中 `Page` header `padding-top` 的负偏移问题。
+- **修复桌面端侧边栏折叠丢失中间工作区、插件溢出与远程 Bot 链接问题**：折叠侧边栏时保留当前中间工作区上下文，修复右侧插件栏溢出显示与远程 Bot 链接跳转。
+- **修复智能体回合结束后进行中工作流任务持续旋转的问题**（#434）：在 `AwWorkflowTaskItem` / `AwActivityTrayState` / `AwAgentTurnBridge` 新增「已暂停」状态并在回合结束或历史回放时收敛未完成任务。
+
 ## 1.1.1000-preview.6 — 2026-12-21
 
 ### 新功能与改进
