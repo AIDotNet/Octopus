@@ -1,3 +1,5 @@
+using System.Runtime.ExceptionServices;
+using AwA.Arc.Special.Ai;
 using AwAUI;
 using AwAUI.UI;
 using Microsoft.Extensions.DependencyInjection;
@@ -241,6 +243,45 @@ public sealed class OnboardingParityTests
         session.PumpFrames(2);
         Assert.Equal("gemini", showcase.SelectedAgentId);
         Assert.Equal("gemini", FindBySlot(handle.Root.RootElement, "onboarding-orbit-showcase")!.GetAttribute("data-selected-agent"));
+    }
+
+    [Fact]
+    public void AiSpark_AndArcLocalization_MountCleanly_AcrossDistinctUiThreads()
+    {
+        static void MountAiSparkOnDedicatedThread()
+        {
+            Exception? threadError = null;
+            var thread = new Thread(() =>
+            {
+                try
+                {
+                    using var session = AwTestApp.Fresh();
+                    using var handle = session.MountNode(
+                        new AiSpark { Status = AiSparkStatus.Idle, Size = 22f, Tone = AiSparkTone.Accent },
+                        new Size(120, 120));
+                    session.PumpFrames(2);
+                    Assert.True(handle.Root.FrameNumber > 0);
+                }
+                catch (Exception ex)
+                {
+                    threadError = ex;
+                }
+            })
+            {
+                IsBackground = true,
+            };
+
+            thread.Start();
+            thread.Join();
+
+            if (threadError is not null)
+            {
+                ExceptionDispatchInfo.Capture(threadError).Throw();
+            }
+        }
+
+        MountAiSparkOnDedicatedThread();
+        MountAiSparkOnDedicatedThread();
     }
 
     private static Element? FindBySlot(Element root, string slot)

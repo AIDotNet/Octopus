@@ -1,8 +1,10 @@
+using System.Runtime.CompilerServices;
 using AwA.Arc;
 using AwA.Arc.Fonts;
 using AwAUI;
 using AwAUI.Desktop;
 using AwAUI.Headless;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.Render;
 using AwAUI.Text;
@@ -26,6 +28,32 @@ namespace Octopus.App.Tests;
 /// </summary>
 public static class AwTestApp
 {
+    [ModuleInitializer]
+    internal static void InitializeProcessSingletons()
+    {
+        // Process-scoped AwAUI / AwA.Arc reactive singletons capture Reactive.CurrentThreadDispatcher or
+        // Reactive.DefaultDispatcher when their State<T> cells are first constructed. If lazy initialization
+        // happens inside a test's Build() pass, those cells permanently pin themselves to that test's
+        // thread-affine HeadlessDispatcher and throw when a subsequent test runs on another ThreadPool thread.
+        // Force initialization while no UI dispatcher is active so each cell resolves Reactive.DefaultDispatcher
+        // dynamically on whichever thread owns the active test session.
+        var previousDefault = Reactive.DefaultDispatcher;
+        var previousCurrent = Reactive.CurrentThreadDispatcher;
+        Reactive.DefaultDispatcher = null;
+        Reactive.CurrentThreadDispatcher = null;
+        try
+        {
+            _ = ArcThemeManager.Peek();
+            _ = LocalizationManager.Default;
+            RuntimeHelpers.RunClassConstructor(typeof(ArcLocalization).TypeHandle);
+        }
+        finally
+        {
+            Reactive.DefaultDispatcher = previousDefault;
+            Reactive.CurrentThreadDispatcher = previousCurrent;
+        }
+    }
+
     public static AwTestSession Fresh() => new();
 }
 

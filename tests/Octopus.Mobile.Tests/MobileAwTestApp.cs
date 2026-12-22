@@ -1,3 +1,4 @@
+using System.Runtime.CompilerServices;
 using AwA.Arc;
 using AwA.Arc.Fonts;
 using AwA.Arc.Mobile;
@@ -6,6 +7,7 @@ using AwA.Arc.Special;
 using AwA.Arc.Terminal;
 using AwAUI;
 using AwAUI.Headless;
+using AwAUI.Localization;
 using AwAUI.Platform;
 using AwAUI.Render;
 using AwAUI.Text;
@@ -27,6 +29,28 @@ namespace Octopus.Mobile.Tests;
 /// </summary>
 public static class MobileAwTestApp
 {
+    [ModuleInitializer]
+    internal static void InitializeProcessSingletons()
+    {
+        // Initialize process-scoped AwAUI / AwA.Arc reactive singletons with no active UI dispatcher so their
+        // State<T> cells never pin to the first test's thread-affine HeadlessDispatcher across async test threads.
+        var previousDefault = Reactive.DefaultDispatcher;
+        var previousCurrent = Reactive.CurrentThreadDispatcher;
+        Reactive.DefaultDispatcher = null;
+        Reactive.CurrentThreadDispatcher = null;
+        try
+        {
+            _ = ArcThemeManager.Peek();
+            _ = LocalizationManager.Default;
+            RuntimeHelpers.RunClassConstructor(typeof(ArcLocalization).TypeHandle);
+        }
+        finally
+        {
+            Reactive.DefaultDispatcher = previousDefault;
+            Reactive.CurrentThreadDispatcher = previousCurrent;
+        }
+    }
+
     public static MobileAwTestSession Fresh(bool signedIn = true, bool localOnly = false) =>
         new(signedIn, localOnly);
 }
