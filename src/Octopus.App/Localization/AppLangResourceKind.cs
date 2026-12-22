@@ -3524,4 +3524,12 @@ public enum AppLangResourceKind
     BotCrossHostActiveGrants,
     BotCrossHostNoGrants,
     BotCrossHostCloudTag,
+    AgentGuiPromptTocTitle,
+    AgentGuiPromptTocFilterPlaceholder,
+    AgentGuiPromptTocEmpty,
+    AgentGuiPromptTocEntryLabel,
+    AgentGuiPromptTocPrevTip,
+    AgentGuiPromptTocNextTip,
+    AgentGuiPromptTocCloseTip,
+    AgentGuiPromptTocToggleTip,
 }

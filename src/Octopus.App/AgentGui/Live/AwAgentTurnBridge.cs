@@ -484,6 +484,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _replayAssistantItem = null;
             _latestSessionCursorId = null;
             _state.Messages.Clear();
+            _state.ResetPromptToc();
             _impactedDiffStats.Clear();
             _impactedFileDetails.Clear();
             _pendingHiddenToolDiffs.Clear();
@@ -710,6 +711,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                     _replayUserMessageId = null;
                     _replayAssistantItem = null;
                     _state.Messages.Clear();
+                    _state.ResetPromptToc();
                     _impactedDiffStats.Clear();
                     _impactedFileDetails.Clear();
                     _pendingHiddenToolDiffs.Clear();
@@ -938,6 +940,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                     _replayUserMessageId = null;
                     _replayAssistantItem = null;
                     _state.Messages.Clear();
+                    _state.ResetPromptToc();
                     _impactedDiffStats.Clear();
                     _impactedFileDetails.Clear();
                     _pendingHiddenToolDiffs.Clear();
@@ -2928,6 +2931,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                     _replayUserMessageId = null;
                     _replayAssistantItem = null;
                     _state.Messages.Clear();
+                    _state.ResetPromptToc();
                     _impactedDiffStats.Clear();
                     _impactedFileDetails.Clear();
                     _pendingHiddenToolDiffs.Clear();
@@ -4122,6 +4126,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             if (shouldReplace)
             {
                 _state.Messages.Clear();
+                _state.ResetPromptToc();
                 _impactedDiffStats.Clear();
                 _impactedFileDetails.Clear();
                 _pendingHiddenToolDiffs.Clear();

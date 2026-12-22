@@ -3469,5 +3469,13 @@
     <unit id="BotCrossHostActiveGrants"><segment><source>Active grants</source><target state="translated">已授权规则</target></segment></unit>
     <unit id="BotCrossHostNoGrants"><segment><source>No active grants (deny by default).</source><target state="translated">暂无有效授权（默认拒绝）。</target></segment></unit>
     <unit id="BotCrossHostCloudTag"><segment><source>Cloud</source><target state="translated">云端</target></segment></unit>
+    <unit id="AgentGuiPromptTocTitle"><segment><source>Prompt TOC</source><target state="translated">提问目录</target></segment></unit>
+    <unit id="AgentGuiPromptTocFilterPlaceholder"><segment><source>Filter prompts…</source><target state="translated">过滤提问…</target></segment></unit>
+    <unit id="AgentGuiPromptTocEmpty"><segment><source>No prompts to show</source><target state="translated">没有匹配的提问</target></segment></unit>
+    <unit id="AgentGuiPromptTocEntryLabel"><segment><source>Prompt {0}</source><target state="translated">第 {0} 条提问</target></segment></unit>
+    <unit id="AgentGuiPromptTocPrevTip"><segment><source>Previous prompt</source><target state="translated">上一条提问</target></segment></unit>
+    <unit id="AgentGuiPromptTocNextTip"><segment><source>Next prompt</source><target state="translated">下一条提问</target></segment></unit>
+    <unit id="AgentGuiPromptTocCloseTip"><segment><source>Close</source><target state="translated">关闭</target></segment></unit>
+    <unit id="AgentGuiPromptTocToggleTip"><segment><source>Prompt TOC</source><target state="translated">提问目录</target></segment></unit>
   </file>
 </xliff>

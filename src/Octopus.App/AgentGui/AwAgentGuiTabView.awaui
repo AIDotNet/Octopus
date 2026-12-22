@@ -2,12 +2,13 @@
 @using System.Collections.Specialized
 @using System.ComponentModel
 @using ArcButton = global::AwA.Arc.Button
+@using ArcInput = global::AwA.Arc.Input
 @using Octopus.App.Localization
 @using Octopus.App.Plugins.Live
 @using Octopus.Core.Common
 @using StreamMark.AwAUI.Extensions
 
-<div class="aw-agent-tab" data-slot="agent-gui-tab-view">
+<div class="aw-agent-tab" data-slot="agent-gui-tab-view" @onkeydown="HandleTabViewKeyDown">
     <AwAgentConversationHeaderView State="@State"
                                    Actions="@HeaderActions"
                                    OnActivateCollabParent="@OnActivateCollabParent"
@@ -404,6 +405,88 @@
                            Class="@("aw-image-lightbox-img")" />
                 </div>
             </div>
+        </div>
+    }
+
+    @* Prompt TOC: floating nav buttons, blocking mask and the right-side directory panel.
+       While the TOC is open the mask swallows every click over the page; navigation happens only
+       through the panel entries or the Ctrl+Shift+O / Ctrl+Alt+Up / Ctrl+Alt+Down shortcuts. *@
+    @if (State.Messages.Count > 0)
+    {
+        <div class="aw-prompt-toc-float" data-slot="prompt-toc-float">
+            <div class="aw-prompt-toc-float-button"
+                 data-slot="prompt-toc-prev"
+                 title="@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptTocPrevTip)"
+                 @onclick="HandlePromptTocPrev">
+                <Icon Document="@ArcIcons.ChevronUp" Size="14px" />
+            </div>
+            <div class="aw-prompt-toc-float-button"
+                 data-slot="prompt-toc-next"
+                 title="@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptTocNextTip)"
+                 @onclick="HandlePromptTocNext">
+                <Icon Document="@ArcIcons.ChevronDown" Size="14px" />
+            </div>
+            <div class="aw-prompt-toc-float-button"
+                 data-slot="prompt-toc-toggle"
+                 title="@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptTocToggleTip)"
+                 @onclick="HandleTogglePromptToc">
+                <Icon Document="@ArcIcons.ListChecks" Size="14px" />
+            </div>
+        </div>
+    }
+
+    @if (State.IsPromptTocOpen)
+    {
+        <div class="aw-prompt-toc-mask"
+             data-slot="prompt-toc-mask"
+             @onclick="HandleClosePromptTocMask"></div>
+        <div class="aw-prompt-toc-panel"
+             data-slot="prompt-toc-panel"
+             tabindex="0"
+             @onkeydown="HandlePromptTocPanelKeyDown">
+            <div class="aw-prompt-toc-header">
+                <text class="aw-prompt-toc-title">@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptTocTitle)</text>
+                <div class="aw-prompt-toc-header-actions">
+                    <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandlePromptTocPrev">
+                        <Icon Document="@ArcIcons.ChevronUp" Size="13px" />
+                    </ArcButton>
+                    <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandlePromptTocNext">
+                        <Icon Document="@ArcIcons.ChevronDown" Size="13px" />
+                    </ArcButton>
+                    <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleClosePromptToc">
+                        <Icon Document="@ArcIcons.X" Size="13px" />
+                    </ArcButton>
+                </div>
+            </div>
+            <div class="aw-prompt-toc-filter">
+                <ArcInput Ref="@_promptTocFilterRef"
+                          Value="@State.PromptTocFilter"
+                          ValueChanged="HandlePromptTocFilterChanged"
+                          Placeholder="@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptTocFilterPlaceholder)"
+                          Size="ControlSize.Small" />
+            </div>
+            @if (State.PromptTocIsEmpty)
+            {
+                <div class="aw-prompt-toc-empty" data-slot="prompt-toc-empty">
+                    <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptTocEmpty)</text>
+                </div>
+            }
+            else
+            {
+                <div class="aw-prompt-toc-list" data-slot="prompt-toc-list">
+                    @foreach (var entry in State.FilteredPromptEntries)
+                    {
+                        <div @key="@entry.Seq"
+                             class="@(entry.IsCurrent ? "aw-prompt-toc-entry current" : "aw-prompt-toc-entry")"
+                             data-slot="prompt-toc-entry"
+                             title="@entry.LabelText"
+                             @onclick="@(_ => entry.Jump())">
+                            <span class="aw-prompt-toc-entry-seq">@entry.Seq</span>
+                            <text class="aw-prompt-toc-entry-preview">@entry.Preview</text>
+                        </div>
+                    }
+                </div>
+            }
         </div>
     }
 </div>
@@ -1096,4 +1179,122 @@
             CloseImagePreview();
         }
     }
+
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _promptTocFilterRef = new();
+
+    private void HandleTogglePromptToc(PointerEvent e) => HandleTogglePromptTocCore();
+
+    private void HandleClosePromptToc(PointerEvent e)
+    {
+        e.StopPropagation();
+        State.ClosePromptToc();
+        Invalidate();
+    }
+
+    private void HandleClosePromptTocMask(PointerEvent e)
+    {
+        e.StopPropagation();
+        State.ClosePromptToc();
+        Invalidate();
+    }
+
+    private void HandlePromptTocPrev(PointerEvent e)
+    {
+        State.PreviousPrompt();
+        Invalidate();
+    }
+
+    private void HandlePromptTocNext(PointerEvent e)
+    {
+        State.NextPrompt();
+        Invalidate();
+    }
+
+    private void HandlePromptTocFilterChanged(string value)
+    {
+        State.PromptTocFilter = value ?? string.Empty;
+        Invalidate();
+    }
+
+    private void HandlePromptTocPanelKeyDown(KeyEvent e)
+    {
+        if (IsPromptTocEscapeKey(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            State.ClosePromptToc();
+            Invalidate();
+        }
+    }
+
+    private void HandleTabViewKeyDown(KeyEvent e)
+    {
+        if (State.IsPromptTocOpen && IsPromptTocEscapeKey(e))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            State.ClosePromptToc();
+            Invalidate();
+            return;
+        }
+
+        var ctrl = (e.Modifiers & global::AwAUI.Platform.KeyModifiers.Control) != 0;
+        var meta = (e.Modifiers & global::AwAUI.Platform.KeyModifiers.Meta) != 0;
+        var shift = (e.Modifiers & global::AwAUI.Platform.KeyModifiers.Shift) != 0;
+        var alt = (e.Modifiers & global::AwAUI.Platform.KeyModifiers.Alt) != 0;
+        var primary = ctrl || meta;
+
+        if (primary && shift && !alt && (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.KeyO
+            || string.Equals(e.Key, "o", StringComparison.OrdinalIgnoreCase)))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            HandleTogglePromptTocCore();
+            return;
+        }
+
+        if (ctrl && !meta && alt && !shift
+            && (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.ArrowUp || string.Equals(e.Key, "ArrowUp", StringComparison.Ordinal)))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            State.PreviousPrompt();
+            Invalidate();
+            return;
+        }
+
+        if (ctrl && !meta && alt && !shift
+            && (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.ArrowDown || string.Equals(e.Key, "ArrowDown", StringComparison.Ordinal)))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            State.NextPrompt();
+            Invalidate();
+        }
+    }
+
+    private void HandleTogglePromptTocCore()
+    {
+        var opening = !State.IsPromptTocOpen;
+        State.TogglePromptToc();
+        Invalidate();
+        if (opening)
+        {
+            Root?.RequestAfterLayout(FocusPromptTocFilter);
+        }
+    }
+
+    private void FocusPromptTocFilter()
+    {
+        if (_promptTocFilterRef.Current is not { } element)
+        {
+            return;
+        }
+
+        element.Focus();
+    }
+
+    private static bool IsPromptTocEscapeKey(KeyEvent e) =>
+        e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.Escape
+        || string.Equals(e.Key, "Escape", StringComparison.Ordinal);
 }

@@ -3468,5 +3468,13 @@
     <unit id="BotCrossHostActiveGrants"><segment><source>Active grants</source></segment></unit>
     <unit id="BotCrossHostNoGrants"><segment><source>No active grants (deny by default).</source></segment></unit>
     <unit id="BotCrossHostCloudTag"><segment><source>Cloud</source></segment></unit>
+    <unit id="AgentGuiPromptTocTitle"><segment><source>Prompt TOC</source></segment></unit>
+    <unit id="AgentGuiPromptTocFilterPlaceholder"><segment><source>Filter prompts…</source></segment></unit>
+    <unit id="AgentGuiPromptTocEmpty"><segment><source>No prompts to show</source></segment></unit>
+    <unit id="AgentGuiPromptTocEntryLabel"><segment><source>Prompt {0}</source></segment></unit>
+    <unit id="AgentGuiPromptTocPrevTip"><segment><source>Previous prompt</source></segment></unit>
+    <unit id="AgentGuiPromptTocNextTip"><segment><source>Next prompt</source></segment></unit>
+    <unit id="AgentGuiPromptTocCloseTip"><segment><source>Close</source></segment></unit>
+    <unit id="AgentGuiPromptTocToggleTip"><segment><source>Prompt TOC</source></segment></unit>
   </file>
 </xliff>
