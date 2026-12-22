@@ -233,6 +233,10 @@
     overflow-x: hidden;
 }
 
+.octo-settings-content-scroll.full-bleed {
+    overflow: hidden;
+}
+
 .octo-settings-content-inner {
     display: flex;
     flex-direction: column;
@@ -242,6 +246,17 @@
     padding: 18px 24px 40px 24px;
     gap: var(--octopus-settings-page-spacing, 12px);
     box-sizing: border-box;
+}
+
+.octo-settings-content-inner.full-bleed {
+    flex: 1;
+    height: 100%;
+    max-width: none;
+    margin: 0;
+    padding: 0;
+    gap: 0;
+    min-height: 0;
+    overflow: hidden;
 }
 
 .octo-settings-page {
@@ -964,4 +979,586 @@
     border: 1px solid var(--arc-border-subtle);
     max-height: 160px;
     overflow-y: auto;
+}
+
+/* ---- Providers Two-Pane Workbench (Plan B) ---- */
+.octo-prov-workbench {
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    flex: 1;
+    width: 100%;
+    height: 100%;
+    min-width: 0;
+    min-height: 0;
+    overflow: hidden;
+    background-color: var(--octopus-theme-settings-background, var(--arc-background));
+}
+
+.octo-prov-left {
+    display: flex;
+    flex-direction: column;
+    width: 268px;
+    min-width: 268px;
+    flex-shrink: 0;
+    min-height: 0;
+    border-right: 1px solid var(--arc-border-subtle);
+    background-color: var(--octopus-theme-settings-background, var(--arc-background));
+    box-sizing: border-box;
+}
+
+.octo-prov-left-header {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    padding: 14px 12px 10px 12px;
+    flex-shrink: 0;
+}
+
+.octo-prov-left-title-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.octo-prov-left-title {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--arc-type-lg, 15px);
+    font-weight: 600;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.octo-prov-list {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+    padding: 0 8px 10px 8px;
+    gap: 2px;
+}
+
+.octo-prov-group-label {
+    font-size: var(--arc-type-xs, 11px);
+    font-weight: 500;
+    color: var(--arc-text-muted);
+    padding: 8px 8px 3px 8px;
+}
+
+.octo-prov-item {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    min-height: 44px;
+    padding: 6px 8px;
+    border-radius: var(--octopus-theme-row-corner-radius, 7px);
+    border: 1px solid transparent;
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: background-color 110ms ease, border-color 110ms ease;
+}
+
+.octo-prov-item:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-surface-muted));
+}
+
+.octo-prov-item.selected {
+    background-color: var(--arc-surface-raised, var(--arc-surface-muted));
+    border-color: var(--arc-border-subtle);
+}
+
+.octo-prov-item.disabled .octo-prov-item-fade {
+    opacity: 0.52;
+}
+
+.octo-prov-item-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    gap: 2px;
+}
+
+.octo-prov-item-name {
+    font-size: var(--arc-type-sm, 12.5px);
+    font-weight: 500;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.octo-prov-item-count {
+    font-size: var(--arc-type-xs, 11px);
+    color: var(--arc-text-muted);
+    flex-shrink: 0;
+}
+
+.octo-prov-list-empty {
+    padding: 32px 14px;
+    text-align: center;
+    font-size: var(--arc-type-sm, 12px);
+    color: var(--arc-text-muted);
+}
+
+.octo-prov-cowork {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px 12px;
+    border-top: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface-muted);
+    flex-shrink: 0;
+}
+
+.octo-prov-cowork-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    min-width: 0;
+}
+
+.octo-prov-cowork-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 24px;
+    height: 24px;
+    border-radius: 6px;
+    background-color: #0ea5e920;
+    color: #0ea5e9;
+    flex-shrink: 0;
+}
+
+.octo-prov-right {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    min-height: 0;
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+.octo-prov-detail {
+    display: flex;
+    flex-direction: column;
+    width: 100%;
+    max-width: 740px;
+    padding: 18px 24px 40px 24px;
+    box-sizing: border-box;
+}
+
+.octo-prov-detail-hd {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+    padding-bottom: 14px;
+}
+
+.octo-prov-detail-title-col {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 140px;
+    gap: 2px;
+}
+
+.octo-prov-detail-title {
+    font-size: 16px;
+    font-weight: 600;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.octo-prov-section {
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    padding: 14px 0;
+    border-top: 1px solid var(--arc-border-subtle);
+}
+
+.octo-prov-section-hd {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    min-height: 28px;
+    margin-bottom: 4px;
+}
+
+.octo-prov-section-title {
+    font-size: var(--arc-type-base, 13px);
+    font-weight: 600;
+    color: var(--arc-foreground);
+}
+
+.octo-prov-field-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    min-height: 36px;
+}
+
+.octo-prov-field-row.top {
+    align-items: flex-start;
+    padding-top: 4px;
+}
+
+.octo-prov-field-label {
+    width: 96px;
+    min-width: 96px;
+    flex-shrink: 0;
+    font-size: var(--arc-type-sm, 12px);
+    color: var(--arc-text-secondary);
+}
+
+.octo-prov-field-control {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    flex: 1;
+    min-width: 0;
+}
+
+.octo-prov-field-control > * {
+    min-width: 0;
+}
+
+.octo-prov-field-grow {
+    flex: 1;
+    min-width: 0;
+}
+
+.octo-prov-model-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    min-height: 42px;
+    padding: 4px 0;
+    border-top: 1px solid var(--arc-border-subtle);
+}
+
+.octo-prov-model-row.first {
+    border-top-width: 0;
+}
+
+.octo-prov-model-row.off .octo-prov-model-info {
+    opacity: 0.5;
+}
+
+.octo-prov-model-info {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    gap: 1px;
+}
+
+.octo-prov-model-name {
+    font-size: var(--arc-type-sm, 12.5px);
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.octo-prov-model-id {
+    font-family: var(--arc-font-mono);
+    font-size: var(--arc-type-xs, 11px);
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.octo-prov-model-tier {
+    width: 96px;
+    min-width: 96px;
+    flex-shrink: 0;
+}
+
+.octo-prov-model-ctx {
+    width: 44px;
+    min-width: 44px;
+    flex-shrink: 0;
+    text-align: right;
+    font-size: var(--arc-type-xs, 11.5px);
+    color: var(--arc-text-muted);
+}
+
+.octo-prov-add-model-box {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 8px;
+    flex-wrap: wrap;
+    padding: 8px 10px;
+    margin-bottom: 4px;
+    border-radius: var(--arc-radius-control, 8px);
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-subtle);
+}
+
+.octo-prov-who {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 8px 16px;
+    padding-top: 2px;
+}
+
+.octo-prov-who-item {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--arc-type-sm, 12px);
+    color: var(--arc-foreground);
+}
+
+.octo-prov-default-tag {
+    display: inline-flex;
+    align-items: center;
+    height: 18px;
+    padding: 0 6px;
+    border-radius: 5px;
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border-subtle);
+    color: var(--arc-text-secondary);
+    font-size: 11px;
+}
+
+.octo-prov-toggle-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 12px;
+    min-height: 42px;
+    padding: 4px 0;
+}
+
+.octo-prov-toggle-text {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    gap: 2px;
+}
+
+.octo-prov-toggle-title {
+    font-size: var(--arc-type-sm, 12.5px);
+    color: var(--arc-foreground);
+}
+
+.octo-prov-toggle-desc {
+    font-size: var(--arc-type-xs, 11.5px);
+    color: var(--arc-text-muted);
+}
+
+/* Status dot + label */
+.octo-prov-stat {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    font-size: var(--arc-type-xs, 11.5px);
+    color: var(--arc-text-secondary);
+    white-space: nowrap;
+}
+
+.octo-prov-stat-dot {
+    width: 7px;
+    height: 7px;
+    border-radius: 999px;
+    flex-shrink: 0;
+    background-color: var(--arc-text-muted);
+}
+
+.octo-prov-stat.ok .octo-prov-stat-dot {
+    background-color: var(--arc-success, #4ac57e);
+}
+
+.octo-prov-stat.fail {
+    color: var(--arc-danger, #f27b7b);
+}
+
+.octo-prov-stat.fail .octo-prov-stat-dot {
+    background-color: var(--arc-danger, #f27b7b);
+}
+
+.octo-prov-stat.nokey {
+    color: var(--arc-warning, #efa73a);
+}
+
+.octo-prov-stat.nokey .octo-prov-stat-dot {
+    background-color: var(--arc-warning, #efa73a);
+}
+
+.octo-prov-stat.idle,
+.octo-prov-stat.off {
+    color: var(--arc-text-muted);
+}
+
+.octo-prov-stat.idle .octo-prov-stat-dot,
+.octo-prov-stat.off .octo-prov-stat-dot {
+    background-color: transparent;
+    border: 1.5px solid var(--arc-text-muted);
+    box-sizing: border-box;
+}
+
+.octo-prov-stat.testing {
+    color: var(--arc-text-secondary);
+}
+
+.octo-prov-stat.testing .octo-prov-stat-dot {
+    background-color: var(--arc-accent-strong, var(--arc-foreground));
+}
+
+/* Empty starter state (Plan B right pane) */
+.octo-prov-empty-wrap {
+    padding: 22px;
+    max-width: 760px;
+    width: 100%;
+    box-sizing: border-box;
+}
+
+.octo-prov-empty-card {
+    display: flex;
+    flex-direction: column;
+    gap: 14px;
+    padding: 24px;
+    border-radius: 10px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-subtle);
+}
+
+.octo-prov-empty-title {
+    font-size: var(--arc-type-lg, 15px);
+    font-weight: 600;
+    color: var(--arc-foreground);
+}
+
+.octo-prov-empty-grid {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px 10px;
+}
+
+.octo-prov-preset-tile {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    flex: 1 1 200px;
+    min-width: 196px;
+    padding: 8px 10px;
+    border-radius: var(--octopus-theme-row-corner-radius, 7px);
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: background-color 110ms ease;
+}
+
+.octo-prov-preset-tile:hover {
+    background-color: var(--arc-surface-muted);
+}
+
+/* Preset menu popover */
+.octo-prov-menu-backdrop {
+    position: absolute;
+    inset: 0;
+    z-index: 20;
+    background-color: transparent;
+}
+
+.octo-prov-menu-popover {
+    position: absolute;
+    top: 46px;
+    left: 12px;
+    z-index: 25;
+    width: 332px;
+    max-width: calc(100% - 24px);
+    max-height: 430px;
+    overflow-y: auto;
+    padding: 5px;
+    border-radius: 10px;
+    border: 1px solid var(--arc-border);
+    background-color: var(--arc-surface);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.36);
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    box-sizing: border-box;
+}
+
+.octo-prov-menu-item {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 10px;
+    width: 100%;
+    padding: 7px 9px;
+    border-radius: var(--octopus-theme-row-corner-radius, 7px);
+    cursor: pointer;
+    box-sizing: border-box;
+    transition: background-color 100ms ease;
+}
+
+.octo-prov-menu-item:hover {
+    background-color: var(--arc-surface-muted);
+}
+
+.octo-prov-gateway-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--arc-text-secondary);
+    flex-shrink: 0;
+}
+
+/* Narrow responsive drill-down mode (<= 740px) */
+.octo-prov-workbench.narrow .octo-prov-left {
+    width: 100%;
+    min-width: 0;
+    flex: 1;
+    border-right-width: 0;
+}
+
+.octo-prov-workbench.narrow .octo-prov-right {
+    display: none;
+}
+
+.octo-prov-workbench.narrow.drill .octo-prov-left {
+    display: none;
+}
+
+.octo-prov-workbench.narrow.drill .octo-prov-right {
+    display: flex;
+}
+
+.octo-prov-workbench.narrow .octo-prov-detail {
+    padding: 16px 14px 32px 14px;
+}
+
+.octo-prov-workbench.narrow .octo-prov-empty-wrap {
+    padding: 16px 14px 32px 14px;
 }

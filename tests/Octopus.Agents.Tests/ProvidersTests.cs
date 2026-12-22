@@ -1557,6 +1557,76 @@ public sealed class ProvidersTests : IDisposable
         }
     }
 
+    [Fact]
+    public void Materialize_codex_promotes_selected_model_to_first_catalog_priority()
+    {
+        var provider = new ModelProviderRecord
+        {
+            Id = "hd2y-sub2api",
+            Name = "hd2y-sub2api",
+            Protocol = ProviderProtocol.OpenAIResponses,
+            BaseUrl = "https://hd2y.example/v1",
+            Models =
+            [
+                new ManagedModelSpec { Id = "gpt-5.4-mini", DisplayName = "5.4 mini", Enabled = true },
+                new ManagedModelSpec { Id = "gpt-5.6-luna", DisplayName = "5.6 Luna", Enabled = true },
+                new ManagedModelSpec { Id = "gpt-5.6-sol", DisplayName = "5.6 Sol", Enabled = true },
+            ],
+        };
+
+        var result = _materializer.Materialize(
+            _catalog.Find("codex")!,
+            provider,
+            "sk-hd2y-secret",
+            selectedModelId: "gpt-5.6-sol");
+
+        var codexHome = result.Environment["CODEX_HOME"];
+        var configToml = File.ReadAllText(Path.Combine(codexHome, "config.toml"));
+        Assert.Contains("model = \"gpt-5.6-sol\"", configToml);
+
+        using var catalogDoc = JsonDocument.Parse(File.ReadAllText(Path.Combine(codexHome, "catalog.json")));
+        var models = catalogDoc.RootElement.GetProperty("models");
+        Assert.Equal(3, models.GetArrayLength());
+        Assert.Equal("gpt-5.6-sol", models[0].GetProperty("slug").GetString());
+        Assert.Equal(1, models[0].GetProperty("priority").GetInt32());
+        Assert.Equal("gpt-5.4-mini", models[1].GetProperty("slug").GetString());
+        Assert.Equal(2, models[1].GetProperty("priority").GetInt32());
+    }
+
+    [Fact]
+    public async Task ModelProviderService_Find_matches_case_insensitively_when_exact_case_differs()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Path.Combine(Path.GetTempPath(), "octopus-provider-find-" + Guid.NewGuid().ToString("N")[..8]);
+        Directory.CreateDirectory(dir);
+        try
+        {
+            var paths = new TestAppPaths(dir);
+            var store = new JsonProviderStore(paths);
+            var secrets = new InMemorySecretStore();
+            var service = new ModelProviderService(store, secrets);
+
+            await service.SaveAsync(new ModelProviderRecord
+            {
+                Id = "Hd2y-Sub2Api",
+                Name = "hd2y-sub2api",
+                Protocol = ProviderProtocol.OpenAIResponses,
+                BaseUrl = "https://hd2y.example/v1",
+                Enabled = true,
+            }, newApiKey: "sk-hd2y", cancellationToken: ct);
+
+            var exact = service.Find("Hd2y-Sub2Api");
+            var caseInsensitive = service.Find("hd2y-sub2api");
+            Assert.NotNull(exact);
+            Assert.NotNull(caseInsensitive);
+            Assert.Equal("Hd2y-Sub2Api", caseInsensitive!.Id);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
     private sealed class FakeCoWorkBridge(bool signedIn) : ICoWorkProviderBridge
     {
         public bool IsSignedIn => signedIn;

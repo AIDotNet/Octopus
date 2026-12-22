@@ -1050,9 +1050,18 @@ public sealed class ProviderMaterializer
         if (!string.IsNullOrWhiteSpace(selectedModelId))
         {
             var trimmed = selectedModelId.Trim();
-            if (!enabled.Any(m => string.Equals(m.Id, trimmed, StringComparison.Ordinal)))
+            var existingIdx = enabled.FindIndex(m => string.Equals(m.Id, trimmed, StringComparison.Ordinal));
+            if (existingIdx < 0)
             {
                 enabled.Insert(0, new ManagedModelSpec { Id = trimmed, DisplayName = trimmed, Enabled = true });
+            }
+            else if (existingIdx > 0)
+            {
+                // Promote the explicitly selected model to index 0 so generated catalogs (such as Codex
+                // catalog.json) assign it priority 1 instead of defaulting to the first configured model.
+                var selected = enabled[existingIdx];
+                enabled.RemoveAt(existingIdx);
+                enabled.Insert(0, selected);
             }
         }
         return enabled;

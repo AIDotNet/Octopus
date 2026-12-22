@@ -118,7 +118,9 @@ public sealed class ModelProviderService : IModelProviderService
     public ModelProviderRecord? Find(string providerId)
     {
         if (string.IsNullOrWhiteSpace(providerId)) return null;
-        var match = _store.Current.Providers.FirstOrDefault(p => string.Equals(p.Id, providerId.Trim(), StringComparison.Ordinal));
+        var trimmed = providerId.Trim();
+        var match = _store.Current.Providers.FirstOrDefault(p => string.Equals(p.Id, trimmed, StringComparison.Ordinal))
+            ?? _store.Current.Providers.FirstOrDefault(p => string.Equals(p.Id, trimmed, StringComparison.OrdinalIgnoreCase));
         return match is null ? null : CloneProvider(match);
     }
 
