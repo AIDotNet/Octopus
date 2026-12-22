@@ -700,6 +700,14 @@ public sealed class AgentSettings
     /// one (<c>HTTP_PROXY</c>, <c>HTTPS_PROXY</c> or <c>ALL_PROXY</c>). Off: they start with the environment as it is.
     /// </summary>
     public bool UseSystemProxy { get; set; } = true;
+    /// <summary>Hours between checks for newer agent versions; 0 checks only when the user asks.</summary>
+    public int UpdateCheckHours { get; set; } = 1;
+    /// <summary>The update policy of every agent that has none of its own.</summary>
+    public AgentUpdatePolicy DefaultUpdatePolicy { get; set; } = AgentUpdatePolicy.Notify;
+    /// <summary>An automatic update waits until no session of that agent is open.</summary>
+    public bool DeferUpdatesWhileRunning { get; set; } = true;
+    /// <summary>The npm registry for installs Octopus starts; null follows the user's own npm configuration.</summary>
+    public string? NpmRegistry { get; set; }
     public Dictionary<string, AgentProfile> Profiles { get; set; } = [];
 
     /// <summary>The last expanded/collapsed choice for each agent on the settings page.</summary>
@@ -708,6 +716,9 @@ public sealed class AgentSettings
     /// <summary>The profile of an agent; a new, unsaved one when the user has not configured it.</summary>
     public AgentProfile ProfileOf(string agentId) =>
         Profiles.TryGetValue(agentId, out var profile) ? profile : new AgentProfile();
+
+    /// <summary>The update policy that applies to <paramref name="agentId"/>.</summary>
+    public AgentUpdatePolicy UpdatePolicyOf(string agentId) => ProfileOf(agentId).UpdatePolicy ?? DefaultUpdatePolicy;
 
     /// <summary>
     /// Resolves whether native prompt suggestions are enabled for <paramref name="agentId"/>.

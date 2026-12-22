@@ -3278,5 +3278,143 @@
     <unit id="SshPasswordDialogRetryAction"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
     <unit id="SshPasswordDialogConnectAction"><segment><source>Connect</source><target state="translated">连接</target></segment></unit>
     <unit id="SshPasswordDialogAuthFailedHint"><segment><source>Authentication failed. Verify your password and try again.</source><target state="translated">认证失败，请核对密码后重试。</target></segment></unit>
+    <unit id="AgentManageTabAgents"><segment><source>Agents</source><target state="translated">智能体</target></segment></unit>
+    <unit id="AgentManageTabDefaults"><segment><source>Defaults</source><target state="translated">默认行为</target></segment></unit>
+    <unit id="AgentManageTabInstall"><segment><source>Install</source><target state="translated">安装</target></segment></unit>
+    <unit id="AgentManageTabVersions"><segment><source>Versions</source><target state="translated">版本</target></segment></unit>
+    <unit id="AgentManageTabConfig"><segment><source>Config</source><target state="translated">运行配置</target></segment></unit>
+    <unit id="AgentManageTabLog"><segment><source>Activity</source><target state="translated">记录</target></segment></unit>
+    <unit id="AgentGroupNeedsAttention"><segment><source>Needs attention</source><target state="translated">需要处理</target></segment></unit>
+    <unit id="AgentGroupUpdatable"><segment><source>Updates available</source><target state="translated">可更新</target></segment></unit>
+    <unit id="AgentGroupNotInstalled"><segment><source>Not installed</source><target state="translated">未安装</target></segment></unit>
+    <unit id="AgentSearchPlaceholder"><segment><source>Search {0} agents</source><target state="translated">搜索 {0} 个智能体</target></segment></unit>
+    <unit id="AgentJobsRunningCount"><segment><source>{0} in progress</source><target state="translated">{0} 项进行中</target></segment></unit>
+    <unit id="AgentLastChecked"><segment><source>Checked {0}</source><target state="translated">上次检查 {0}</target></segment></unit>
+    <unit id="AgentUpdateCountButton"><segment><source>Update {0}</source><target state="translated">更新 {0} 个</target></segment></unit>
+    <unit id="AgentStatusBarRunningOne"><segment><source>{0} {1}</source><target state="translated">{0} {1}</target></segment></unit>
+    <unit id="AgentStatusBarRunningMany"><segment><source>{0} {1} and {2} more</source><target state="translated">{0} {1} 等 {2} 项</target></segment></unit>
+    <unit id="AgentStatusBarAttention"><segment><source>{0} agent task(s) need attention</source><target state="translated">{0} 项智能体任务需要处理</target></segment></unit>
+    <unit id="AgentJobNoticeFinished"><segment><source>{0} finished</source><target state="translated">{0} 项已完成</target></segment></unit>
+    <unit id="AgentJobNoticeAttention"><segment><source>{0} need attention</source><target state="translated">{0} 项需要处理</target></segment></unit>
+    <unit id="AgentJobKindInstall"><segment><source>Install</source><target state="translated">安装</target></segment></unit>
+    <unit id="AgentJobKindUpdate"><segment><source>Update</source><target state="translated">更新</target></segment></unit>
+    <unit id="AgentJobKindSwitch"><segment><source>Switch version</source><target state="translated">切换版本</target></segment></unit>
+    <unit id="AgentJobKindRemove"><segment><source>Uninstall</source><target state="translated">卸载</target></segment></unit>
+    <unit id="AgentJobStepQueued"><segment><source>Queued</source><target state="translated">排队</target></segment></unit>
+    <unit id="AgentJobStepChecking"><segment><source>Checking</source><target state="translated">准备</target></segment></unit>
+    <unit id="AgentJobStepRunning"><segment><source>Running</source><target state="translated">运行命令</target></segment></unit>
+    <unit id="AgentJobStepVerifying"><segment><source>Verifying</source><target state="translated">校验版本</target></segment></unit>
+    <unit id="AgentJobCancel"><segment><source>Cancel</source><target state="translated">取消</target></segment></unit>
+    <unit id="AgentJobRetry"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
+    <unit id="AgentJobViewLog"><segment><source>View log</source><target state="translated">看日志</target></segment></unit>
+    <unit id="AgentJobHandleAdmin"><segment><source>Resolve</source><target state="translated">处理</target></segment></unit>
+    <unit id="AgentJobReinstall"><segment><source>Reinstall</source><target state="translated">重装</target></segment></unit>
+    <unit id="AgentJobNeedsTool"><segment><source>Needs {0}</source><target state="translated">需要 {0}</target></segment></unit>
+    <unit id="AgentJobDownloadPage"><segment><source>Download page</source><target state="translated">下载页</target></segment></unit>
+    <unit id="AgentJobDidNotFinish"><segment><source>{0} did not finish</source><target state="translated">{0}没有完成</target></segment></unit>
+    <unit id="AgentJobSucceededSimple"><segment><source>{0} finished</source><target state="translated">{0}已完成</target></segment></unit>
+    <unit id="AgentJobSucceededVersion"><segment><source>{0} finished ({1})</source><target state="translated">{0}已完成（{1}）</target></segment></unit>
+    <unit id="AgentJobSucceededSessionsNote"><segment><source>{0} running session(s) keep {1}; new sessions will use {2}.</source><target state="translated">{0} 个正在运行的会话仍在使用 {1}，新会话将使用 {2}。</target></segment></unit>
+    <unit id="AgentJobRollbackTo"><segment><source>Roll back to {0}</source><target state="translated">退回 {0}</target></segment></unit>
+    <unit id="AgentJobNeedsAdminTitle"><segment><source>Administrator rights needed</source><target state="translated">等你处理：需要管理员权限</target></segment></unit>
+    <unit id="AgentJobNeedsAdminDesc"><segment><source>The target install folder is not writable by the current user.</source><target state="translated">当前安装目录没有写权限，需要决定如何继续。</target></segment></unit>
+    <unit id="AgentJobMoveToUserDir"><segment><source>Install to user folder</source><target state="translated">改装到用户目录</target></segment></unit>
+    <unit id="AgentJobRunAsAdmin"><segment><source>Run as administrator</source><target state="translated">使用管理员权限</target></segment></unit>
+    <unit id="AgentJobFailureNetwork"><segment><source>Could not reach the download server. Check your network or proxy settings.</source><target state="translated">无法连接下载服务器，请检查网络或代理设置。</target></segment></unit>
+    <unit id="AgentJobFailureTimedOut"><segment><source>The command timed out.</source><target state="translated">命令执行超时。</target></segment></unit>
+    <unit id="AgentJobFailureNotFound"><segment><source>The command finished, but no working executable was found.</source><target state="translated">命令已执行，但未找到可用的可执行文件。</target></segment></unit>
+    <unit id="AgentJobFailureWrongVersion"><segment><source>Installed version {0} did not match requested {1}.</source><target state="translated">安装后的版本为 {0}，与目标版本 {1} 不一致。</target></segment></unit>
+    <unit id="AgentJobFailureStillPresent"><segment><source>The executable is still present after uninstall.</source><target state="translated">卸载后可执行文件仍然存在。</target></segment></unit>
+    <unit id="AgentJobDeferredAutoUpdate"><segment><source>Waiting for {0} running session(s) to finish before auto-updating to {1}. You can also update now.</source><target state="translated">等 {0} 个会话结束后自动更新到 {1}，也可以现在更新。</target></segment></unit>
+    <unit id="AgentJobTerminalSwitchTitle"><segment><source>Switching {0}</source><target state="translated">正在切换 {0} 版本</target></segment></unit>
+    <unit id="AgentJobTerminalRemoveTitle"><segment><source>Uninstalling {0}</source><target state="translated">正在卸载 {0}</target></segment></unit>
+    <unit id="AgentConfirmScriptTitle"><segment><source>Run install script from {0}?</source><target state="translated">运行 {0} 的安装脚本？</target></segment></unit>
+    <unit id="AgentConfirmScriptTitleGeneric"><segment><source>Run official script for {0}?</source><target state="translated">运行 {0} 的官方脚本？</target></segment></unit>
+    <unit id="AgentConfirmScriptBody"><segment><source>{0} will run an official script with your user permissions. It may modify shell configuration or prompt for a password.&#10;&#10;{1}</source><target state="translated">{0} 将以当前用户权限运行官方脚本，可能会修改 shell 配置或在过程中要求输入密码。&#10;&#10;{1}</target></segment></unit>
+    <unit id="AgentConfirmScriptAltNote"><segment><source>Tip: A package manager option ({0}) is also available in the install methods list, which supports update checks and version switching.</source><target state="translated">提示：在安装方式中也可改用 {0}，支持检测新版本和切换旧版本。</target></segment></unit>
+    <unit id="AgentConfirmScriptAction"><segment><source>Run script</source><target state="translated">运行脚本</target></segment></unit>
+    <unit id="AgentConfirmRemoveTitle"><segment><source>Uninstall {0}?</source><target state="translated">卸载 {0}？</target></segment></unit>
+    <unit id="AgentConfirmRemoveCopyTitle"><segment><source>Remove {0} ({1})?</source><target state="translated">删除 {0} {1} 这一份？</target></segment></unit>
+    <unit id="AgentConfirmRemoveSessionsWarn"><segment><source>{0} running session(s) are currently using it and will not be able to continue. </source><target state="translated">有 {0} 个会话正在使用它，卸载后这些会话将无法继续。</target></segment></unit>
+    <unit id="AgentConfirmRemoveBody"><segment><source>Your login credentials, session history, and Octopus settings will be kept so you can reinstall anytime.&#10;&#10;{0}</source><target state="translated">登录信息、会话记录和在 Octopus 里的配置都会保留，重新安装后可以接着用。&#10;&#10;{0}</target></segment></unit>
+    <unit id="AgentConfirmRemoveCopyBody"><segment><source>The active copy Octopus uses ({0}) will not be affected. Login info and session history are kept.&#10;&#10;{1}</source><target state="translated">Octopus 正在使用的 {0} 不受影响，登录信息和会话记录也会保留。&#10;&#10;{1}</target></segment></unit>
+    <unit id="AgentConfirmRemoveAction"><segment><source>Uninstall</source><target state="translated">卸载</target></segment></unit>
+    <unit id="AgentConfirmDeleteCopyAction"><segment><source>Remove</source><target state="translated">删除</target></segment></unit>
+    <unit id="AgentSourceUnknown"><segment><source>Unknown</source><target state="translated">未知</target></segment></unit>
+    <unit id="AgentSourceScript"><segment><source>Official script</source><target state="translated">官方脚本</target></segment></unit>
+    <unit id="AgentSourceNpm"><segment><source>npm</source><target state="translated">npm</target></segment></unit>
+    <unit id="AgentSourceBun"><segment><source>bun</source><target state="translated">bun</target></segment></unit>
+    <unit id="AgentSourceHomebrew"><segment><source>Homebrew</source><target state="translated">Homebrew</target></segment></unit>
+    <unit id="AgentSourceHomebrewCask"><segment><source>Homebrew Cask</source><target state="translated">Homebrew Cask</target></segment></unit>
+    <unit id="AgentSourceUv"><segment><source>uv</source><target state="translated">uv</target></segment></unit>
+    <unit id="AgentSourcePipx"><segment><source>pipx</source><target state="translated">pipx</target></segment></unit>
+    <unit id="AgentSourceCargo"><segment><source>Cargo</source><target state="translated">Cargo</target></segment></unit>
+    <unit id="AgentStatusUpToDate"><segment><source>Up to date</source><target state="translated">已是最新</target></segment></unit>
+    <unit id="AgentStatusUpdateAvailable"><segment><source>Update {0} available</source><target state="translated">有新版本 {0}</target></segment></unit>
+    <unit id="AgentStatusPinnedLatest"><segment><source>Pinned · latest {0}</source><target state="translated">已固定 · 最新 {0}</target></segment></unit>
+    <unit id="AgentStatusNoUpdateFeed"><segment><source>Cannot check for updates</source><target state="translated">查不到新版本</target></segment></unit>
+    <unit id="AgentCopiesSectionTitle"><segment><source>{0} on this computer</source><target state="translated">这台电脑上的 {0}</target></segment></unit>
+    <unit id="AgentCopiesFoundBadge"><segment><source>{0} copies found</source><target state="translated">找到 {0} 份</target></segment></unit>
+    <unit id="AgentCopyInUse"><segment><source>Used by Octopus</source><target state="translated">Octopus 在用</target></segment></unit>
+    <unit id="AgentCopyUseThis"><segment><source>Use this copy</source><target state="translated">改用这份</target></segment></unit>
+    <unit id="AgentCopyDuplicatesHint"><segment><source>Other copies appear later on PATH and may hold older versions.</source><target state="translated">其余副本在 PATH 中位置靠后，平时不会被用到，可能残留旧版本。</target></segment></unit>
+    <unit id="AgentDetailSectionTitle"><segment><source>Details</source><target state="translated">详情</target></segment></unit>
+    <unit id="AgentDetailUpdateCommand"><segment><source>Update command</source><target state="translated">更新命令</target></segment></unit>
+    <unit id="AgentDetailReleaseFeed"><segment><source>Version source</source><target state="translated">新版本来源</target></segment></unit>
+    <unit id="AgentDetailReleaseFeedBlind"><segment><source>Official script does not publish versions; reinstall only</source><target state="translated">官方脚本未公布版本号，只能重装</target></segment></unit>
+    <unit id="AgentDetailSessions"><segment><source>Sessions</source><target state="translated">会话</target></segment></unit>
+    <unit id="AgentDetailSessionsActive"><segment><source>{0} running</source><target state="translated">{0} 个正在运行</target></segment></unit>
+    <unit id="AgentDetailSessionsNone"><segment><source>No running sessions</source><target state="translated">没有正在运行的会话</target></segment></unit>
+    <unit id="AgentDetailExecutable"><segment><source>Executable</source><target state="translated">可执行文件</target></segment></unit>
+    <unit id="AgentDetailHomepage"><segment><source>Homepage</source><target state="translated">主页</target></segment></unit>
+    <unit id="AgentInstallMethodsTitle"><segment><source>Install methods</source><target state="translated">安装方式</target></segment></unit>
+    <unit id="AgentInstallMethodMissingTool"><segment><source>{0} is not installed on this computer</source><target state="translated">这台电脑没有 {0}</target></segment></unit>
+    <unit id="AgentInstallMethodFullCaps"><segment><source>Supports update checks and switching versions</source><target state="translated">能检测新版本，也能换回旧版本</target></segment></unit>
+    <unit id="AgentInstallMethodBrewCaps"><segment><source>Supports update checks; cannot install older versions</source><target state="translated">能检测新版本，装不了旧版本</target></segment></unit>
+    <unit id="AgentInstallMethodScriptCaps"><segment><source>Runs vendor script; reinstall only if versions are unavailable</source><target state="translated">会运行官网脚本，查不到新版本时只能重装</target></segment></unit>
+    <unit id="AgentInstallNoCliTitle"><segment><source>No CLI install command</source><target state="translated">没有命令行安装方式</target></segment></unit>
+    <unit id="AgentInstallNoCliDesc"><segment><source>Download and install from the website, then click Check for updates so Octopus can find it on PATH.</source><target state="translated">从官网下载安装后回来点「检查更新」，Octopus 会在 PATH 里找到它。</target></segment></unit>
+    <unit id="AgentActionSetDefault"><segment><source>Set as default</source><target state="translated">设为默认</target></segment></unit>
+    <unit id="AgentActionIsDefault"><segment><source>Default agent</source><target state="translated">默认智能体</target></segment></unit>
+    <unit id="AgentActionDisable"><segment><source>Disable</source><target state="translated">停用</target></segment></unit>
+    <unit id="AgentActionEnable"><segment><source>Enable</source><target state="translated">启用</target></segment></unit>
+    <unit id="AgentActionEditDefinition"><segment><source>Edit definition</source><target state="translated">编辑定义</target></segment></unit>
+    <unit id="AgentActionUninstall"><segment><source>Uninstall…</source><target state="translated">卸载…</target></segment></unit>
+    <unit id="AgentVersionsAvailableTitle"><segment><source>Available versions</source><target state="translated">可用版本</target></segment></unit>
+    <unit id="AgentVersionsLoading"><segment><source>Loading available versions…</source><target state="translated">正在获取可用版本…</target></segment></unit>
+    <unit id="AgentVersionsEmpty"><segment><source>No published version list is available for this installation source.</source><target state="translated">当前安装来源没有公开的版本列表。</target></segment></unit>
+    <unit id="AgentVersionCurrent"><segment><source>Installed</source><target state="translated">正在使用</target></segment></unit>
+    <unit id="AgentVersionLatest"><segment><source>Latest release</source><target state="translated">最新发布</target></segment></unit>
+    <unit id="AgentVersionSwitchAction"><segment><source>Switch to this</source><target state="translated">换成这个版本</target></segment></unit>
+    <unit id="AgentVersionCannotDowngrade"><segment><source>{0} cannot install older versions</source><target state="translated">{0} 装不了旧版本</target></segment></unit>
+    <unit id="AgentUpdatePolicyTitle"><segment><source>Update policy</source><target state="translated">更新方式</target></segment></unit>
+    <unit id="AgentUpdatePolicyFollow"><segment><source>Follow default</source><target state="translated">跟随默认</target></segment></unit>
+    <unit id="AgentUpdatePolicyAuto"><segment><source>Auto-update</source><target state="translated">自动更新</target></segment></unit>
+    <unit id="AgentUpdatePolicyNotify"><segment><source>Notify only</source><target state="translated">只提醒</target></segment></unit>
+    <unit id="AgentUpdatePolicyPin"><segment><source>Pin version</source><target state="translated">固定版本</target></segment></unit>
+    <unit id="AgentUpdatePolicyPinDesc"><segment><source>Stay on {0}. No update notices and excluded from Update all.</source><target state="translated">停在 {0}，不提醒也不计入批量更新。</target></segment></unit>
+    <unit id="AgentUpdatePolicyAutoDesc"><segment><source>Updates automatically when no sessions are running. Failures appear in Needs attention.</source><target state="translated">没有会话在运行时自动更新，失败会放进「需要处理」。</target></segment></unit>
+    <unit id="AgentUpdatePolicyNotifyDesc"><segment><source>Notifies when a newer version is available so you decide when to update.</source><target state="translated">有新版本时提醒，由你决定什么时候更新。</target></segment></unit>
+    <unit id="AgentLogLatestTitle"><segment><source>Latest task</source><target state="translated">最近一次任务</target></segment></unit>
+    <unit id="AgentLogEmpty"><segment><source>No tasks have run for this agent since Octopus started.</source><target state="translated">本次启动还没有该智能体的任务记录。</target></segment></unit>
+    <unit id="AgentLogCopy"><segment><source>Copy log</source><target state="translated">复制日志</target></segment></unit>
+    <unit id="AgentHistoryTitle"><segment><source>Previous changes</source><target state="translated">以前的变更</target></segment></unit>
+    <unit id="AgentHistoryEmpty"><segment><source>No recorded history yet.</source><target state="translated">还没有历史变更记录。</target></segment></unit>
+    <unit id="AgentHistorySucceeded"><segment><source>Succeeded</source><target state="translated">成功</target></segment></unit>
+    <unit id="AgentHistoryFailed"><segment><source>Failed</source><target state="translated">失败</target></segment></unit>
+    <unit id="AgentDefaultsSectionLaunch"><segment><source>Launch</source><target state="translated">启动</target></segment></unit>
+    <unit id="AgentDefaultsSectionInstallUpdate"><segment><source>Install &amp; updates</source><target state="translated">安装与更新</target></segment></unit>
+    <unit id="AgentDefaultsSectionAcp"><segment><source>ACP</source><target state="translated">ACP</target></segment></unit>
+    <unit id="AgentDefaultsSectionCollab"><segment><source>Collaboration</source><target state="translated">协作</target></segment></unit>
+    <unit id="AgentDefaultsCheckInterval"><segment><source>Check for updates</source><target state="translated">检查新版本</target></segment></unit>
+    <unit id="AgentDefaultsCheckInterval1h"><segment><source>Every hour</source><target state="translated">每小时</target></segment></unit>
+    <unit id="AgentDefaultsCheckInterval6h"><segment><source>Every 6 hours</source><target state="translated">每 6 小时</target></segment></unit>
+    <unit id="AgentDefaultsCheckInterval24h"><segment><source>Daily</source><target state="translated">每天</target></segment></unit>
+    <unit id="AgentDefaultsCheckIntervalOff"><segment><source>Manual only</source><target state="translated">只手动检查</target></segment></unit>
+    <unit id="AgentDefaultsUpdatePolicy"><segment><source>Default update policy</source><target state="translated">新装智能体的更新方式</target></segment></unit>
+    <unit id="AgentDefaultsNpmRegistry"><segment><source>npm registry</source><target state="translated">npm 源</target></segment></unit>
+    <unit id="AgentDefaultsNpmRegistryHint"><segment><source>Only affects installs started by Octopus; does not modify your .npmrc.</source><target state="translated">只影响 Octopus 发起的安装，不改你的 .npmrc 配置。</target></segment></unit>
+    <unit id="AgentDefaultsNpmRegistryDefault"><segment><source>Follow .npmrc</source><target state="translated">跟随 .npmrc</target></segment></unit>
+    <unit id="AgentDefaultsDeferWhileRunning"><segment><source>Defer auto-updates while sessions are running</source><target state="translated">有会话在运行时推迟自动更新</target></segment></unit>
   </file>
 </xliff>

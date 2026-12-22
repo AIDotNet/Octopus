@@ -202,11 +202,22 @@
             </div>
         }
 
-        @{
-            var isFullBleedPage = CurrentDevice.IsLocal && string.Equals(SelectedKey, "providers", StringComparison.Ordinal);
+        @if (CurrentDevice.IsLocal && SelectedKey == "agents")
+        {
+            <div class="octo-settings-content-fullbleed">
+                <AwAgentsPageView Settings="@EffectiveSettings"
+                                  Updates="@AgentUpdates"
+                                  Catalog="@EffectiveAgentCatalog"
+                                  AccountStore="@EffectiveAccountStore"
+                                  ProviderStore="@EffectiveProviderStore"
+                                  OnNavigateSection="SelectSection" />
+            </div>
         }
-        <div class="@(isFullBleedPage ? "octo-settings-content-scroll full-bleed" : "octo-settings-content-scroll")">
-            <div class="@(isFullBleedPage ? "octo-settings-content-inner full-bleed" : "octo-settings-content-inner")">
+        else
+        {
+            var isFullBleedPage = CurrentDevice.IsLocal && string.Equals(SelectedKey, "providers", StringComparison.Ordinal);
+            <div class="@(isFullBleedPage ? "octo-settings-content-scroll full-bleed" : "octo-settings-content-scroll")">
+                <div class="@(isFullBleedPage ? "octo-settings-content-inner full-bleed" : "octo-settings-content-inner")">
                 @if (!CurrentDevice.IsLocal && CurrentSectionIsDeviceScoped)
                 {
                     <AwRemoteDeviceSettingsView @key="@($"{CurrentDevice.Key}-{RemoteSettingsRevision}")"
@@ -234,14 +245,6 @@
                             <AwAppearancePageView ThemeService="@EffectiveThemeService"
                                                   Settings="@EffectiveSettings"
                                                   EffectsState="@EffectiveEffectsState" />
-                            break;
-                        case "agents":
-                            <AwAgentsPageView Settings="@EffectiveSettings"
-                                              Updates="@AgentUpdates"
-                                              Catalog="@EffectiveAgentCatalog"
-                                              AccountStore="@EffectiveAccountStore"
-                                              ProviderStore="@EffectiveProviderStore"
-                                              OnNavigateSection="SelectSection" />
                             break;
                         case "providers":
                             <AwProvidersPageView @key="@($"providers-{ProvidersRevision}")"
@@ -329,6 +332,7 @@
                 }
             </div>
         </div>
+        }
     </div>
 
     <!-- External Import Dialog Modal (Orca / T3 Code) -->

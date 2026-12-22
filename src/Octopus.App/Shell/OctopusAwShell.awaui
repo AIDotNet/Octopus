@@ -992,12 +992,12 @@
             </div>
 
             <div style="display: flex; flex-direction: row; align-items: center; gap: 10px; flex-shrink: 0;">
-                @if (AgentUpdates is { Count: > 0 } updates)
+                @if (AgentUpdates is { HasStatusBarIndicator: true } updates)
                 {
                     <div style="display: flex; flex-direction: row; align-items: center; gap: 5px; cursor: pointer;"
                          data-slot="agent-cli-status" @onclick="OpenAgentUpdates">
-                        <Icon Document="@ArcIcons.Terminal" Size="11px" />
-                        <text>@updates.OffersText</text>
+                        <Icon Document="@(updates.NeedsAttentionCount > 0 ? ArcIcons.TriangleAlert : ArcIcons.Terminal)" Size="11px" />
+                        <text>@updates.StatusBarText</text>
                     </div>
                 }
                 @if (PluginStatusBarItems.Count > 0)
@@ -1168,7 +1168,7 @@
                             <Icon Document="@ArcIcons.Terminal" Size="15px" />
                         </div>
                         <div class="octopus-toast-content">
-                            <text class="octopus-toast-title">@notice.OffersText</text>
+                            <text class="octopus-toast-title">@notice.NoticeText</text>
                         </div>
                         <div class="octopus-toast-actions">
                             <div class="octopus-toast-action-btn" data-slot="agent-cli-open" @onclick="OpenAgentUpdates">
