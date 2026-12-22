@@ -99,6 +99,14 @@ public sealed class AcpSessionRuntimeOptions
     public Action<string>? OnWireLog { get; init; }
     public string? AgentVersion { get; init; }
     public TimeSpan InitializeTimeout { get; init; } = TimeSpan.FromSeconds(60);
+    /// <summary>
+    /// How long <c>session/new</c>, <c>session/load</c>, <c>session/resume</c> and <c>session/fork</c> may take.
+    /// Agents such as OpenCode can legitimately need more than a minute to start a session when they initialize
+    /// providers, MCP servers and language servers on first use; timing out at 60 s made opening a default session
+    /// fail intermittently while an immediate retry succeeded.
+    /// </summary>
+    public TimeSpan SessionStartTimeout { get; init; } = DefaultSessionStartTimeout;
+    public static TimeSpan DefaultSessionStartTimeout => TimeSpan.FromMinutes(3);
     public TimeSpan CancelDeliveryTimeout { get; init; } = TimeSpan.FromSeconds(5);
     public Func<CancellationToken, Task<string?>>? DescribeEofCloseAsync { get; init; }
     /// <summary>Retry delays when <c>session/load</c> fails because another client/process still holds an active writer lock.</summary>
@@ -427,7 +435,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         _isLoadingHistory = true;
                         try
                         {
-                            var loaded = await _peer.RequestAsync("session/load", loadParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
+                            var loaded = await _peer.RequestAsync("session/load", loadParams, _options.SessionStartTimeout, cancellationToken).ConfigureAwait(false);
                             var loadedResult = AcpProtocolParser.ParseSessionStart("load", resumeSessionId, loaded, _options.Dialect);
                             loadedResult.McpAttachments = BuildFinalMcpReport(initialMcpReport, currentMcpServers, droppedMcpReasons);
                             return loadedResult;
@@ -505,7 +513,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                         }
                         try
                         {
-                            var resumed = await _peer.RequestAsync("session/resume", resumeParams, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
+                            var resumed = await _peer.RequestAsync("session/resume", resumeParams, _options.SessionStartTimeout, cancellationToken).ConfigureAwait(false);
                             var resumedResult = AcpProtocolParser.ParseSessionStart("resume", resumeSessionId, resumed, _options.Dialect);
                             resumedResult.McpAttachments = BuildFinalMcpReport(initialMcpReport, currentMcpServers, droppedMcpReasons);
                             return resumedResult;
@@ -560,7 +568,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
             {
                 try
                 {
-                    created = await _peer.RequestAsync("session/new", baseParams.DeepClone(), TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
+                    created = await _peer.RequestAsync("session/new", baseParams.DeepClone(), _options.SessionStartTimeout, cancellationToken).ConfigureAwait(false);
                     break;
                 }
                 catch (AcpRpcException ex) when (!_options.Dialect.IsAuthenticationRequired(ex))
@@ -668,7 +676,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         if (!string.IsNullOrWhiteSpace(workingDirectory)) req["cwd"] = workingDirectory;
         if (!string.IsNullOrWhiteSpace(cursorId)) req["cursorId"] = cursorId;
 
-        var raw = await _peer.RequestAsync("session/fork", req, TimeSpan.FromSeconds(60), cancellationToken).ConfigureAwait(false);
+        var raw = await _peer.RequestAsync("session/fork", req, _options.SessionStartTimeout, cancellationToken).ConfigureAwait(false);
         var forked = AcpProtocolParser.ParseSessionStart("fork", null, raw, _options.Dialect);
 
         // This runtime only owns its primary session; the caller loads the forked session in a separate
