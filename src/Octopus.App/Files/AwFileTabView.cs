@@ -1139,10 +1139,9 @@ public sealed class AwFileTabView : Component
 
     private Node BuildCodeBody()
     {
-        return new CodeEditor
+        return new CodeEditor(State.GetOrCreateEditorDocument())
         {
             Key = "code-editor",
-            Text = State.Text,
             LanguageId = State.LanguageId,
             IsReadOnly = State.IsReadOnly,
             WordWrap = State.WordWrap,
@@ -1706,6 +1705,7 @@ public sealed class AwFileTabView : Component
     private void HandleCodeEditorReady(CodeEditor editor)
     {
         _codeEditor = editor;
+        SyncCodeEditorTextFromState();
         if (State.GitLineChanges.Count > 0)
         {
             editor.SetGitLineChanges(State.GitLineChanges);

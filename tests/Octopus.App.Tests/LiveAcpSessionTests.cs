@@ -761,7 +761,7 @@ public sealed class LiveAcpSessionTests
         Assert.False(collab.CanReachPeer(distantItem.Id, callerItem.Id));
     }
 
-    private static async Task WaitUntilAsync(Func<bool> predicate, CancellationToken cancellationToken)
+    private static Task WaitUntilAsync(Func<bool> predicate, CancellationToken cancellationToken)
     {
         var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(5);
         while (!predicate())
@@ -771,8 +771,11 @@ public sealed class LiveAcpSessionTests
                 throw new TimeoutException("Condition was not satisfied before timeout.");
             }
 
-            await Task.Delay(5, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            Thread.Sleep(5);
         }
+
+        return Task.CompletedTask;
     }
 
     [Fact]

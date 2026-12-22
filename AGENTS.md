@@ -33,6 +33,7 @@ tools/run-app-tests.sh -c Release              # Octopus.App.Tests (see below)
 - CI (`ci.yml`) runs on Linux, macOS and Windows: restore, `lint`, `build -c Release`, every test project except `Octopus.App.Tests` one process each, then `Octopus.App.Tests` chunked. `mobile.yml`, `cloud-host.yml` and `sandbox-image.yml` are path-filtered.
 - **Run `Octopus.App.Tests` with `tools/run-app-tests.sh`, not a bare `dotnet test`.** One process leaks windows across cases and slows to a crawl; the script splits test classes round-robin over 8 processes. To run a single class, use the built test host: `tests/Octopus.App.Tests/bin/Release/net11.0/Octopus.App.Tests -class Octopus.App.Tests.<Class>`.
 - `Octopus.App.Tests` and `Octopus.Mobile.Tests` run headless AwAUI (software rendering, isolated temp folder, never `~/.octopus`). Use `xunit.v3` 3.2.x as pinned.
+- Headless UI tests are thread-affine. Do not `await Task.Delay` and then `PumpFrames` in the same test: xUnit may resume on another thread pool thread while the headless dispatcher still belongs to the original one, which can make dispatcher callbacks re-post themselves forever. Use a short `Thread.Sleep` or a synchronous wait helper when a wall-clock delay is required.
 
 ## Strict build: warnings are errors
 

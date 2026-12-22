@@ -1251,9 +1251,8 @@ public sealed class AgentGuiAwTests
     }
 
     [Fact]
-    public async Task Pasted_image_async_clipboard_preserves_composer_focus_and_does_not_double_paste()
+    public void Pasted_image_async_clipboard_preserves_composer_focus_and_does_not_double_paste()
     {
-        var ct = TestContext.Current.CancellationToken;
         using var session = AwTestApp.Fresh();
         AppLangResources.SetLanguage("zh-CN");
 
@@ -1297,7 +1296,7 @@ public sealed class AgentGuiAwTests
 
         Assert.Equal(1, readCount);
         pendingBitmap.SetResult(PngCodec.Decode(tinyPng));
-        await Task.Delay(30, ct);
+        Thread.Sleep(30);
         session.PumpFrames(3);
 
         Assert.Single(composerState.Attachments);

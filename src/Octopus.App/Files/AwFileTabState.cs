@@ -73,6 +73,7 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
     private readonly Lock _watchGate = new();
     private readonly List<string> _ghostCandidates = [];
     private IDisposable? _lspBinding;
+    private EditorDocument? _editorDocument;
     private CodeEditor? _lspBoundEditor;
     private LanguageClient? _lspBoundClient;
     private Uri? _lspBoundUri;
@@ -396,6 +397,20 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
     public string FormattedFileSize => AwCodeFileText.FormatByteSize(FileSizeBytes);
 
     public ILspDocumentBinding? ActiveLspDocumentBinding => _lspBinding as ILspDocumentBinding;
+
+    /// <summary>Gets the shared editor buffer for this file so incremental edits and undo survive view rebuilds.</summary>
+    public EditorDocument GetOrCreateEditorDocument()
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_editorDocument is { IsDisposed: false } existing)
+        {
+            return existing;
+        }
+
+        var uri = LspDocumentUri ?? BuildDefaultDocumentUri(Location.FilePath);
+        _editorDocument = new EditorDocument(uri, Text, LanguageId);
+        return _editorDocument;
+    }
 
     public bool HasGhostCompletion => !string.IsNullOrEmpty(GhostCompletionText);
 
@@ -1646,6 +1661,8 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
         CancelEditorChat();
         StopLocalWatch();
         DetachLanguageClient();
+        _editorDocument?.Dispose();
+        _editorDocument = null;
         ImageBytes = null;
         _rawNonUtf8Bytes = null;
         _pendingDiskRawBytes = null;

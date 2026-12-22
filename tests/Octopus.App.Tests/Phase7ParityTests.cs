@@ -137,7 +137,7 @@ public sealed class Phase7ParityTests
         while (!triggerTask.IsCompleted && DateTime.UtcNow < deadline)
         {
             session.PumpFrames(1);
-            await Task.Delay(10, ct);
+            Thread.Sleep(10);
         }
 
         Assert.Equal("42;", await triggerTask);

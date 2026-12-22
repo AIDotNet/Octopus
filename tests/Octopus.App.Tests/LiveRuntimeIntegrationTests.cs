@@ -1742,20 +1742,22 @@ public sealed class LiveRuntimeIntegrationTests
         FastMode: false,
         ThinkingEnabled: true);
 
-    private static async Task WaitUntilAsync(Func<bool> predicate, CancellationToken cancellationToken)
+    private static Task WaitUntilAsync(Func<bool> predicate, CancellationToken cancellationToken)
     {
         var deadline = DateTimeOffset.UtcNow + TimeSpan.FromSeconds(10);
         while (DateTimeOffset.UtcNow < deadline)
         {
             if (predicate())
             {
-                return;
+                return Task.CompletedTask;
             }
 
-            await Task.Delay(20, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            Thread.Sleep(20);
         }
 
         Assert.True(predicate(), "Timed out waiting for async integration condition.");
+        return Task.CompletedTask;
     }
 
     private static void CreateSampleDeclarativeViewPlugin(string builtinRoot)
