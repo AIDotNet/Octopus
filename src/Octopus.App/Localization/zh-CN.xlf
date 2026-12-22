@@ -3043,6 +3043,7 @@
     <unit id="BudgetTurnHeld"><segment><source>{0} Your message was not sent; it is waiting in the paused queue.</source><target state="translated">{0}消息未发送，已保留在暂停的队列中。</target></segment></unit>
     <unit id="BudgetFallbackUnavailable"><segment><source>Over budget, but this agent could not switch to the fallback model {0}. The turn continues on the current model.</source><target state="translated">已超出预算，但此智能体无法切换到降级模型 {0}，本轮继续使用当前模型。</target></segment></unit>
     <unit id="EnginePickerFavorites"><segment><source>Favorites</source><target state="translated">收藏的模型</target></segment></unit>
+    <unit id="EnginePickerPinnedGroup"><segment><source>Pinned</source><target state="translated">已置顶</target></segment></unit>
     <unit id="EnginePickerNoFavorites"><segment><source>No favorite models yet. Hover a model and click ☆ to pin it.</source><target state="translated">暂无收藏模型，悬停模型并点击 ☆ 即可收藏。</target></segment></unit>
     <unit id="EnginePickerAddProvider"><segment><source>Configure providers &amp; models</source><target state="translated">配置提供商与模型</target></segment></unit>
     <unit id="EnginePickerAccount"><segment><source>Account</source><target state="translated">账号</target></segment></unit>

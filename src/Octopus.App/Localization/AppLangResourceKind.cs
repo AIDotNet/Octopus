@@ -3098,6 +3098,7 @@ public enum AppLangResourceKind
     BudgetTurnHeld,
     BudgetFallbackUnavailable,
     EnginePickerFavorites,
+    EnginePickerPinnedGroup,
     EnginePickerNoFavorites,
     EnginePickerAddProvider,
     EnginePickerAccount,

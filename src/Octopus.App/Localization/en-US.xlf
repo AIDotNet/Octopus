@@ -3042,6 +3042,7 @@
     <unit id="BudgetTurnHeld"><segment><source>{0} Your message was not sent; it is waiting in the paused queue.</source></segment></unit>
     <unit id="BudgetFallbackUnavailable"><segment><source>Over budget, but this agent could not switch to the fallback model {0}. The turn continues on the current model.</source></segment></unit>
     <unit id="EnginePickerFavorites"><segment><source>Favorites</source></segment></unit>
+    <unit id="EnginePickerPinnedGroup"><segment><source>Pinned</source></segment></unit>
     <unit id="EnginePickerNoFavorites"><segment><source>No favorite models yet. Hover a model and click ☆ to pin it.</source></segment></unit>
     <unit id="EnginePickerAddProvider"><segment><source>Configure providers &amp; models</source></segment></unit>
     <unit id="EnginePickerAccount"><segment><source>Account</source></segment></unit>

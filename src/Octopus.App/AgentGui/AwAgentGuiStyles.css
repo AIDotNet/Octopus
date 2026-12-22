@@ -3560,6 +3560,49 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     padding: 0 6px 8px 6px;
 }
 
+.aw-engine-model-group-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    padding: 7px 8px 2px 8px;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    user-select: none;
+}
+
+.aw-engine-model-group-header:not(:first-child) {
+    margin-top: 3px;
+    border-top: 1px solid var(--arc-border-subtle);
+}
+
+.aw-engine-model-group-star {
+    display: inline-flex;
+    align-items: center;
+    color: var(--arc-warning);
+}
+
+.aw-engine-model-group-title {
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-engine-model-group-subtitle {
+    font-weight: 400;
+    opacity: 0.72;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-engine-model-group-count {
+    margin-left: auto;
+    font-family: var(--arc-font-mono);
+    font-weight: 500;
+    opacity: 0.65;
+}
+
 .aw-engine-model-row {
     display: flex;
     flex-direction: row;

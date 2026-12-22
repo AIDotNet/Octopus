@@ -12,6 +12,7 @@ using Octopus.App.Settings;
 using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
 using Octopus.Core.Projects;
+using Octopus.Core.Settings;
 using Octopus.Git;
 using Xunit;
 
@@ -340,6 +341,78 @@ public sealed class AgentGuiParityTests
         var permTrigger = FindByAttr(root, "data-slot", "engine-picker-permission-trigger");
         Assert.NotNull(permTrigger);
         Assert.Equal("false", permTrigger!.GetAttribute("data-danger"));
+    }
+
+    [Fact]
+    public void EnginePicker_pin_is_scoped_to_engine_persisted_in_settings_and_groups_by_provider()
+    {
+        var settings = new AgentSettings();
+        Assert.False(settings.IsModelPinned("opencode", "deepseek-v4"));
+        settings.PinnedModels.Add(AgentSettings.PinnedModelKey("OpenCode", "deepseek-v4"));
+        Assert.True(settings.IsModelPinned("opencode", "deepseek-v4"));
+        Assert.False(settings.IsModelPinned("claude", "deepseek-v4"));
+
+        var state = new AwEnginePickerState { SelectedEngineId = "opencode", SelectedModelId = "deepseek-v4.1" };
+        state.Engines.Add(new AwEngineTabItem("claude", "Claude Code", "claude"));
+        state.Engines.Add(new AwEngineTabItem("opencode", "OpenCode", "opencode", IsRunning: true));
+        state.Models.Add(new AwEngineModelItem("deepseek-v4", "opencode", "magpie / DeepSeek V4", IsSelected: false));
+        state.Models.Add(new AwEngineModelItem("deepseek-v4", "claude", "Claude Native DeepSeek", IsPinned: true));
+        state.Models.Add(new AwEngineModelItem("deepseek-v4.1", "opencode", "magpie / DeepSeek V4.1", IsSelected: true));
+        state.Models.Add(new AwEngineModelItem("gpt-5", "opencode", "OpenCode / GPT-5"));
+
+        // Same model id under another engine is untouched by pin/select.
+        Assert.False(state.TogglePin("claude", "deepseek-v4"));
+        Assert.True(state.Models.Single(m => m.EngineId == "claude").IsSelected == false);
+        Assert.True(state.TogglePin("opencode", "deepseek-v4"));
+        Assert.False(state.Models.Single(m => m.EngineId == "claude").IsPinned);
+
+        var groups = state.FilteredModelGroups;
+        Assert.True(groups[0].IsPinnedGroup);
+        Assert.Equal(["deepseek-v4", "deepseek-v4.1", "gpt-5"], state.FilteredModels.Select(static m => m.Id).ToArray());
+        Assert.Equal("magpie", groups[1].Title);
+        Assert.Equal("OpenCode", groups[1].Subtitle);
+        Assert.Equal("OpenCode", groups[2].Title);
+        Assert.Null(groups[2].Subtitle);
+
+        // Selecting the other engine's duplicate id only marks that agent's row.
+        state.SelectModel("deepseek-v4", "claude");
+        Assert.True(state.Models.Single(m => m.EngineId == "claude").IsSelected);
+        Assert.False(state.Models.First(m => m.EngineId == "opencode" && m.Id == "deepseek-v4").IsSelected);
+
+        // Query searches across engines and shows one section per agent/provider.
+        state.SelectedEngineId = "opencode";
+        state.SearchQuery = "deepseek";
+        var searchGroups = state.FilteredModelGroups;
+        Assert.Contains(searchGroups, static g => g.IsPinnedGroup && g.Models.Any(m => m.Id == "deepseek-v4"));
+        Assert.Contains(searchGroups, static g => g.Title == "Claude Code" && g.Models.Any(m => m.EngineId == "claude"));
+        Assert.Contains(searchGroups, static g => g.Title == "magpie");
+
+        // Unpinning removes the favorite section and restores the provider group layout.
+        Assert.False(state.TogglePin("opencode", "deepseek-v4"));
+        Assert.DoesNotContain(state.FilteredModelGroups, static g => g.IsPinnedGroup);
+    }
+
+    [Fact]
+    public void EnginePicker_renders_pinned_and_provider_group_headers_when_search_spans_engines()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = new AwEnginePickerState { SelectedEngineId = "opencode", SearchQuery = "deepseek" };
+        state.Engines.Add(new AwEngineTabItem("claude", "Claude Code", "claude"));
+        state.Engines.Add(new AwEngineTabItem("opencode", "OpenCode", "opencode", IsRunning: true));
+        state.Models.Add(new AwEngineModelItem("deepseek-v4", "opencode", "magpie / DeepSeek V4", IsPinned: true));
+        state.Models.Add(new AwEngineModelItem("deepseek-v4.1", "opencode", "magpie / DeepSeek V4.1", IsSelected: true));
+        state.Models.Add(new AwEngineModelItem("deepseek-r1", "claude", "Claude Code / DeepSeek R1"));
+
+        var view = new AwEnginePickerView { State = state };
+        using var mounted = session.MountNode(view, new Size(440, 560));
+        var root = mounted.Root.RootElement;
+
+        var headers = FindAllByAttr(root, "data-slot", "engine-picker-model-group");
+        Assert.Equal(3, headers.Count);
+        Assert.Equal("true", headers[0].GetAttribute("data-pinned-group"));
+        Assert.Contains(headers, static h => h.GetAttribute("data-group-key") == "opencode\u001fmagpie");
+        Assert.Contains(headers, static h => h.GetAttribute("data-group-key") == "claude\u001fclaude code");
+        Assert.Equal(3, FindAllByAttr(root, "data-slot", "engine-picker-model-row").Count);
     }
 
     [Fact]
