@@ -30,6 +30,7 @@ public sealed class AwFileTabView : Component
 {
     private AwFileTabState? _subscribedState;
     private CodeEditor? _codeEditor;
+    private readonly ScrollController _markdownScrollController = new();
     private MediaVideo? _videoPlayer;
     private bool _syncingEditorText;
     private bool _hydratingMetadata;
@@ -109,12 +110,18 @@ public sealed class AwFileTabView : Component
     protected override void OnMount()
     {
         AwFileStyles.EnsureRegistered();
+        _markdownScrollController.Scrolled += HandleMarkdownScrolled;
+        _markdownScrollController.ScrollEnd += HandleMarkdownScrollEnd;
         SubscribeState(State);
         AttachStateDispatcherAndWatch(State);
+        RestoreMarkdownScrollPosition();
     }
 
     protected override void OnUnmount()
     {
+        CaptureScrollState(State);
+        _markdownScrollController.Scrolled -= HandleMarkdownScrolled;
+        _markdownScrollController.ScrollEnd -= HandleMarkdownScrollEnd;
         UnsubscribeState();
         _codeEditor = null;
         _videoPlayer = null;
@@ -127,6 +134,123 @@ public sealed class AwFileTabView : Component
         _cachedSvgError = null;
         _probedMediaFilePath = null;
         _isPanning = false;
+    }
+
+    private void CaptureScrollState(AwFileTabState? target)
+    {
+        if (target is null)
+        {
+            return;
+        }
+
+        if (_codeEditor is { } editor)
+        {
+            try
+            {
+                target.SavedCodeEditorViewState = editor.CaptureViewState();
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+            {
+            }
+        }
+
+        if (target.Kind == AwFileKind.Markdown && !target.ShowMarkdownSource)
+        {
+            var offsetY = _markdownScrollController.OffsetY;
+            if (double.IsFinite(offsetY) && offsetY >= 0.0 && (offsetY > 0.5 || target.HasSavedMarkdownScrollPosition))
+            {
+                target.SavedMarkdownScrollOffsetY = offsetY;
+                target.HasSavedMarkdownScrollPosition = true;
+            }
+        }
+    }
+
+    private void RestoreCodeEditorScrollState(CodeEditor? editor)
+    {
+        if (editor is null || State.SavedCodeEditorViewState is not { } savedViewState)
+        {
+            return;
+        }
+
+        void Apply()
+        {
+            if (!IsMounted || !ReferenceEquals(_codeEditor, editor))
+            {
+                return;
+            }
+
+            try
+            {
+                editor.RestoreViewState(savedViewState);
+            }
+            catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException)
+            {
+            }
+        }
+
+        Apply();
+        Root?.RequestAfterLayout(Apply);
+    }
+
+    private void RestoreMarkdownScrollPosition()
+    {
+        if (State.Kind != AwFileKind.Markdown || State.ShowMarkdownSource || !State.HasSavedMarkdownScrollPosition)
+        {
+            return;
+        }
+
+        var restoreY = Math.Max(0.0, State.SavedMarkdownScrollOffsetY);
+        void Apply()
+        {
+            if (!IsMounted || State.Kind != AwFileKind.Markdown || State.ShowMarkdownSource)
+            {
+                return;
+            }
+
+            _markdownScrollController.JumpTo(0.0, restoreY);
+        }
+
+        Apply();
+        Root?.RequestAfterLayout(Apply);
+    }
+
+    private void HandleMarkdownScrolled(ScrollEvent e)
+    {
+        if (State.Kind == AwFileKind.Markdown && !State.ShowMarkdownSource && double.IsFinite(e.Offset.Y) && e.Offset.Y >= 0.0)
+        {
+            State.SavedMarkdownScrollOffsetY = e.Offset.Y;
+            State.HasSavedMarkdownScrollPosition = true;
+        }
+    }
+
+    private void HandleMarkdownScrollEnd()
+    {
+        if (State.Kind == AwFileKind.Markdown && !State.ShowMarkdownSource)
+        {
+            var offsetY = _markdownScrollController.OffsetY;
+            if (double.IsFinite(offsetY) && offsetY >= 0.0)
+            {
+                State.SavedMarkdownScrollOffsetY = offsetY;
+                State.HasSavedMarkdownScrollPosition = true;
+            }
+        }
+    }
+
+    private void HandleHostVisibilityChanged(object? sender, bool visible)
+    {
+        if (!IsMounted)
+        {
+            return;
+        }
+
+        if (!visible)
+        {
+            CaptureScrollState(State);
+            return;
+        }
+
+        RestoreCodeEditorScrollState(_codeEditor);
+        RestoreMarkdownScrollPosition();
     }
 
     protected override Node Build()
@@ -315,6 +439,11 @@ public sealed class AwFileTabView : Component
     {
         var o = (AwFileTabView)other;
         var stateChanged = !ReferenceEquals(State, o.State);
+        if (stateChanged && IsMounted)
+        {
+            CaptureScrollState(State);
+        }
+
         State = o.State;
         PluginHeaderActions = o.PluginHeaderActions;
         PluginBannerNodes = o.PluginBannerNodes;
@@ -339,6 +468,8 @@ public sealed class AwFileTabView : Component
         if (stateChanged && IsMounted)
         {
             AttachStateDispatcherAndWatch(State);
+            RestoreCodeEditorScrollState(_codeEditor);
+            RestoreMarkdownScrollPosition();
         }
     }
 
@@ -795,6 +926,7 @@ public sealed class AwFileTabView : Component
         container.Children.Add(new ScrollArea
         {
             Orientation = ScrollOrientation.Vertical,
+            ScrollController = _markdownScrollController,
             ShowFadeMask = false,
             Class = "flex-1 w-full",
             Children = new NodeList
@@ -1327,6 +1459,7 @@ public sealed class AwFileTabView : Component
             State.AttachLanguageClientTo(editor);
         }
 
+        RestoreCodeEditorScrollState(editor);
         OnCodeEditorReady?.Invoke(editor);
     }
 
@@ -1753,6 +1886,7 @@ public sealed class AwFileTabView : Component
         UnsubscribeState();
         _subscribedState = target;
         _subscribedState.PropertyChanged += HandleStatePropertyChanged;
+        _subscribedState.HostVisibilityChanged += HandleHostVisibilityChanged;
         _subscribedState.LineNavigationRequested += HandleLineNavigation;
         _subscribedState.FindRequested += HandleFindRequested;
         _subscribedState.ReplaceRequested += HandleReplaceRequested;
@@ -1767,6 +1901,7 @@ public sealed class AwFileTabView : Component
         }
 
         _subscribedState.PropertyChanged -= HandleStatePropertyChanged;
+        _subscribedState.HostVisibilityChanged -= HandleHostVisibilityChanged;
         _subscribedState.LineNavigationRequested -= HandleLineNavigation;
         _subscribedState.FindRequested -= HandleFindRequested;
         _subscribedState.ReplaceRequested -= HandleReplaceRequested;

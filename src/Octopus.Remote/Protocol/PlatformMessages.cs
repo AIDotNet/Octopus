@@ -343,6 +343,8 @@ public sealed class HostProviderModelMessage
     public string? DisplayName { get; set; }
     public bool Enabled { get; set; } = true;
     public string? Tier { get; set; }
+    public List<string>? SupportedEfforts { get; set; }
+    public int? ContextWindow { get; set; }
 }
 
 public sealed class HostProviderSummaryMessage
@@ -359,6 +361,7 @@ public sealed class HostProviderSummaryMessage
     public string? AuthEnvPreference { get; set; }
     public bool IsolateConfigDir { get; set; } = true;
     public bool EnableAutoModeServer { get; set; }
+    public string? ExternalId { get; set; }
     public string? Source { get; set; }
     public List<string> ModelIds { get; set; } = [];
     public List<HostProviderModelMessage> Models { get; set; } = [];
@@ -378,9 +381,12 @@ public sealed class HostProviderUpsertMessage
     public string? AuthEnvPreference { get; set; }
     public bool? IsolateConfigDir { get; set; }
     public bool? EnableAutoModeServer { get; set; }
+    public string? ExternalId { get; set; }
+    public string? Source { get; set; }
     public bool ReplaceModels { get; set; }
     public List<string> ModelIds { get; set; } = [];
     public List<HostProviderModelMessage>? Models { get; set; }
+    public List<string>? PinAgents { get; set; }
 }
 
 public sealed class HostMcpServerMessage

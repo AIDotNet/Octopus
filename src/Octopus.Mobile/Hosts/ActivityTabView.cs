@@ -3,6 +3,7 @@ using AwA.Arc.Mobile;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
+using Octopus.Mobile.Platform;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
 using MobileButton = AwA.Arc.Mobile.Button;
@@ -32,9 +33,9 @@ public sealed class ActivityTabView : Component
         MobileLangResources.LanguageChanged -= OnLanguageChanged;
     }
 
-    private void OnWorkspaceChanged() { if (IsMounted) Invalidate(); }
+    private void OnWorkspaceChanged() => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
 
-    private void OnLanguageChanged(object? sender, string language) { if (IsMounted) Invalidate(); }
+    private void OnLanguageChanged(object? sender, string language) => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
 
     protected override Node Build()
     {
@@ -44,7 +45,9 @@ public sealed class ActivityTabView : Component
         if (workspace.Hosts.Count == 0)
         {
             children.Add(BuildNoDevicesCard());
-            return new Div { Class = "mob-body", Children = [.. children] };
+            var emptyRoot = new Div { Class = "mob-body mob-body-tabbed", Children = [.. children] };
+            emptyRoot.Attributes["data-testid"] = "activity-tab-view";
+            return emptyRoot;
         }
 
         // 1. Pending approvals requiring immediate decision.
@@ -94,6 +97,7 @@ public sealed class ActivityTabView : Component
             children.Add(new ListGroup
             {
                 Inset = true,
+                Class = "mob-list-group",
                 Children = [.. groupChildren],
             });
         }
@@ -124,10 +128,10 @@ public sealed class ActivityTabView : Component
                     OnClick = _ => Navigator?.ShowHost(captured),
                 });
             }
-            children.Add(new ListGroup { Inset = true, Children = [.. hostItems] });
+            children.Add(new ListGroup { Inset = true, Class = "mob-list-group", Children = [.. hostItems] });
         }
 
-        var root = new Div { Class = "mob-body", Children = [.. children] };
+        var root = new Div { Class = "mob-body mob-body-tabbed", Children = [.. children] };
         root.Attributes["data-testid"] = "activity-tab-view";
         return root;
     }

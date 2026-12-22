@@ -95,6 +95,8 @@ public interface IBotService
     ProjectItem? GetGroupMemberBackingItem(string botId, string chatId);
     void OpenChat(string botId, string chatId);
     void CloseChat(string botId, string chatId);
+    /// <summary>Clears the persisted ACP/CLI session id and preview state of a chat (including Home Chat) so the next turn starts fresh.</summary>
+    bool ClearChat(string botId, string chatId) => false;
     void RenameChat(string botId, string chatId, string? customTitle);
     /// <summary>Updates the auto-generated title of a regular bot chat without overwriting <see cref="BotChat.CustomTitle"/>.</summary>
     /// <returns>false when <paramref name="chatId"/> does not belong to a bot chat.</returns>

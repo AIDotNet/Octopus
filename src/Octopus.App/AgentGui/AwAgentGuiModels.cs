@@ -329,17 +329,21 @@ public sealed record AwWorkflowTaskItem(
 {
     public bool IsInProgress => string.Equals(Status, "in_progress", StringComparison.OrdinalIgnoreCase);
 
+    public bool IsPaused =>
+        string.Equals(Status, "paused", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(Status, "interrupted", StringComparison.OrdinalIgnoreCase);
+
     public bool IsCompleted => string.Equals(Status, "completed", StringComparison.OrdinalIgnoreCase);
 
     public bool IsFailed => string.Equals(Status, "failed", StringComparison.OrdinalIgnoreCase);
 
-    public bool IsPending => !IsInProgress && !IsCompleted && !IsFailed;
+    public bool IsPending => !IsInProgress && !IsPaused && !IsCompleted && !IsFailed;
 
     public bool HasDisplayTitle => !string.IsNullOrWhiteSpace(DisplayTitle);
 
     public bool HasDisplayId => !string.IsNullOrWhiteSpace(DisplayId);
 
-    public bool HasActiveForm => !string.IsNullOrWhiteSpace(ActiveForm);
+    public bool HasActiveForm => IsInProgress && !string.IsNullOrWhiteSpace(ActiveForm);
 
     public bool HasOwner => !string.IsNullOrWhiteSpace(Owner);
 
@@ -446,6 +450,8 @@ public sealed partial class AwActivityTrayState : ObservableObject
         BackgroundShells.Any(static s => s.IsFailed)
         || BackgroundActivities.Any(static a => a.IsFailed)
         || WorkflowTasks.Any(static t => t.IsFailed);
+
+    public bool HasPaused => WorkflowTasks.Any(static t => t.IsPaused);
 
     /// <summary>True when items remain visible in settled/completed state without any running or failed tasks.</summary>
     public bool IsMuted => HasAny && !HasRunning && !HasFailed;
@@ -590,11 +596,36 @@ public sealed partial class AwActivityTrayState : ObservableObject
         NotifyDerivedChanged();
     }
 
+    /// <summary>
+    /// Transitions any remaining <c>in_progress</c> workflow tasks to <c>paused</c> when the active turn ends,
+    /// cancels, fails, disconnects, or finishes replay so idle checklists stop spinning while preserving position (#433).
+    /// </summary>
+    public bool SettleInProgressWorkflowTasks()
+    {
+        var changed = false;
+        for (var i = 0; i < WorkflowTasks.Count; i++)
+        {
+            if (WorkflowTasks[i].IsInProgress)
+            {
+                WorkflowTasks[i] = WorkflowTasks[i] with { Status = "paused" };
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            NotifyDerivedChanged();
+        }
+
+        return changed;
+    }
+
     public void NotifyDerivedChanged()
     {
         OnPropertyChanged(nameof(HasAny));
         OnPropertyChanged(nameof(HasRunning));
         OnPropertyChanged(nameof(HasFailed));
+        OnPropertyChanged(nameof(HasPaused));
         OnPropertyChanged(nameof(IsMuted));
         OnPropertyChanged(nameof(HasBackgroundActivities));
         OnPropertyChanged(nameof(HasSubagents));
@@ -688,7 +719,59 @@ public sealed partial class AwToolCallStep : ObservableObject
     [ObservableProperty]
     private string? _fullOutputFilePath;
 
+    /// <summary>ACP tool kind (execute / read / edit / search / fetch / think / ...); drives localized step verbs.</summary>
+    [ObservableProperty]
+    private string _kind = "other";
+
+    [ObservableProperty]
+    private string _description = string.Empty;
+
+    /// <summary>First diff or location path reported for the tool (fallback display title).</summary>
+    [ObservableProperty]
+    private string _primaryPath = string.Empty;
+
     public ObservableCollection<AwDiffLine> DiffLines { get; } = [];
+
+    public bool HasCommand => !string.IsNullOrWhiteSpace(CommandPreview);
+
+    /// <summary>
+    /// Always a clean single-line header (Avalonia <c>ToolCallItemViewModel.DisplayTitle</c>): the command description,
+    /// the single-line title, the single-line command preview, the primary path, then the kind.
+    /// </summary>
+    public string DisplayTitle
+    {
+        get
+        {
+            if (HasCommand && !string.IsNullOrWhiteSpace(Description))
+            {
+                return AwWorkFormat.ToSingleLine(Description) ?? string.Empty;
+            }
+
+            if (!string.IsNullOrWhiteSpace(Title))
+            {
+                var singleTitle = AwWorkFormat.ToSingleLine(Title) ?? string.Empty;
+                if (HasCommand && Title.Contains('\n'))
+                {
+                    var preview = AwWorkFormat.BuildSingleLineCommandPreview(CommandPreview);
+                    return string.IsNullOrEmpty(preview) ? singleTitle : preview;
+                }
+
+                return singleTitle;
+            }
+
+            if (HasCommand)
+            {
+                return AwWorkFormat.BuildSingleLineCommandPreview(CommandPreview) ?? string.Empty;
+            }
+
+            if (!string.IsNullOrWhiteSpace(PrimaryPath))
+            {
+                return AwWorkFormat.ToSingleLine(PrimaryPath) ?? string.Empty;
+            }
+
+            return Kind;
+        }
+    }
 
     public bool IsRunning => string.Equals(Status, "running", StringComparison.OrdinalIgnoreCase);
 
@@ -771,6 +854,31 @@ public sealed partial class AwToolCallStep : ObservableObject
     public string AddedStatsText => AddedLineCount > 0 ? $"+{AddedLineCount}" : string.Empty;
 
     public string RemovedStatsText => RemovedLineCount > 0 ? $"-{RemovedLineCount}" : string.Empty;
+
+    public string DiffStatsText
+    {
+        get
+        {
+            var added = AddedStatsText;
+            var removed = RemovedStatsText;
+            return added.Length > 0 && removed.Length > 0 ? $"{added} {removed}" : added + removed;
+        }
+    }
+
+    /// <summary>Maps a tool name to an ACP kind for sources that only record a name (local transcript hydration).</summary>
+    public static string InferKind(string? toolName)
+    {
+        var name = toolName?.Trim().ToLowerInvariant() ?? string.Empty;
+        return name switch
+        {
+            "bash" or "shell" or "exec" or "exec_command" or "run_shell_command" or "terminal" or "powershell" => "execute",
+            "read" or "read_file" or "view" or "cat" or "notebookread" => "read",
+            "edit" or "write" or "multiedit" or "apply_patch" or "write_file" or "replace" or "notebookedit" => "edit",
+            "grep" or "glob" or "search" or "find" or "ls" or "list_directory" or "search_file_content" => "search",
+            "webfetch" or "websearch" or "fetch" or "web_fetch" or "google_web_search" => "fetch",
+            _ => "other",
+        };
+    }
 
     public string StatusLabel => AppLangResources.Get(Status.ToLowerInvariant() switch
     {
@@ -1100,15 +1208,6 @@ public static class AwTimelinePathContextHelper
     }
 }
 
-public readonly record struct AwWorkTickerLine(
-    string Key,
-    bool IsRunning,
-    bool IsFailed,
-    string Verb,
-    string Target,
-    string StatText,
-    double Opacity);
-
 public sealed partial class AwTimelineMessageItem : ObservableObject
 {
     public required string Id { get; init; }
@@ -1129,9 +1228,6 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
 
     [ObservableProperty]
     private string _markdownText = string.Empty;
-
-    [ObservableProperty]
-    private MarkdownStream? _markdownStream;
 
     [ObservableProperty]
     private bool _isStreaming;
@@ -1251,176 +1347,600 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
         || IsThinkingExpanded
         || ToolCalls.Any(static t => t.IsExpanded);
 
-    public const int MaxLiveTickerRows = 5;
+    // ---- Interleaved chronological segment stream (Avalonia Scheme A) ----
+    // Live and replayed agent turns build explicit segments (work cluster -> prose -> work cluster -> prose ...).
+    // Items built from flat snapshots (remote mirrors, saved timelines) derive one cluster + one prose block.
+    private MarkdownStream? _ownStream;
+    private AwWorkClusterSegment? _activeCluster;
+    private AwWorkStep? _activeThoughtStep;
+    private AwMarkdownSegment? _activeMarkdownSegment;
+    private bool _isWritingReply;
+    private int _segmentSequence;
+    private AwWorkClusterSegment? _derivedCluster;
+    private AwMarkdownSegment? _derivedMarkdown;
+    private AwWorkStep? _derivedThought;
+    private readonly Dictionary<string, AwWorkStep> _derivedToolSteps = new(StringComparer.Ordinal);
+    private readonly List<AwAssistantSegment> _derivedSegments = [];
+    private int _phraseIndex = Random.Shared.Next(AwWorkingPhrases.Count);
+    private int _statusTicks;
 
-    // Continuous resting opacities indexed by distance above the bottom-most visible row (0 = newest/bottom),
-    // matching Avalonia WorkTickerViewport (1: [1.00], 2: [0.76,1.00], ..., 5: [0.28,0.40,0.56,0.76,1.00]).
-    private static readonly double[] LiveTickerDistanceOpacities = [1.00, 0.76, 0.56, 0.40, 0.28];
+    /// <summary>Chronological work clusters and prose blocks of an explicitly segmented assistant turn.</summary>
+    public ObservableCollection<AwAssistantSegment> Segments { get; } = [];
 
-    public bool ShowLiveTicker => IsStreaming && HasWorkCluster && !IsEffectiveWorkGroupExpanded;
+    /// <summary>True once the producer builds <see cref="Segments"/> explicitly (live and replayed agent turns).</summary>
+    public bool UsesSegments { get; private set; }
 
-    public string WorkGroupHeaderTitle
+    /// <summary>Bumped whenever the segment structure changes so views and auto-follow can react.</summary>
+    public int SegmentsVersion { get; private set; }
+
+    /// <summary>Wall-clock start of the streaming turn (drives the live elapsed text).</summary>
+    public DateTimeOffset? TurnStartedAtUtc { get; set; }
+
+    public TimeProvider TimeProvider { get; init; } = TimeProvider.System;
+
+    public AwMarkdownSegment? ActiveMarkdownSegment => _activeMarkdownSegment;
+
+    public AwWorkClusterSegment? ActiveWorkCluster => _activeCluster;
+
+    /// <summary>
+    /// Stream of the newest prose block. For segmented turns it reads/writes the active (or last) markdown segment,
+    /// otherwise the turn-level stream that is adopted by the first prose segment.
+    /// </summary>
+    public MarkdownStream? MarkdownStream
     {
-        get
+        get => UsesSegments && (_activeMarkdownSegment ?? LastMarkdownSegment()) is { } segment ? segment.Stream : _ownStream;
+        set
         {
-            var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
-            if (IsStreaming)
+            if (UsesSegments && (_activeMarkdownSegment ?? LastMarkdownSegment()) is { } segment)
             {
-                return isZh ? "工作区" : "Workspace";
+                if (ReferenceEquals(segment.Stream, value))
+                {
+                    return;
+                }
+
+                segment.Stream = value;
+            }
+            else
+            {
+                if (ReferenceEquals(_ownStream, value))
+                {
+                    return;
+                }
+
+                _ownStream = value;
             }
 
-            return isZh ? $"已完成 {TotalWorkSteps} 步" : $"Completed {TotalWorkSteps} steps";
+            OnPropertyChanged();
         }
     }
 
-    public IReadOnlyList<AwWorkTickerLine> GetLiveTickerLines(Func<string, string> singleLinePreview)
+    /// <summary>Stream that live deltas must be pushed into: the active tail prose segment (or the unadopted turn stream).</summary>
+    public MarkdownStream? ActiveMarkdownStream
     {
-        if (!ShowLiveTicker)
+        get
         {
-            return [];
+            if (!UsesSegments)
+            {
+                return _ownStream;
+            }
+
+            if (_activeMarkdownSegment is { } segment)
+            {
+                return segment.Stream;
+            }
+
+            return LastMarkdownSegment() is null ? _ownStream : null;
+        }
+    }
+
+    public void SetActiveMarkdownStream(MarkdownStream? stream)
+    {
+        if (UsesSegments && _activeMarkdownSegment is { } segment)
+        {
+            segment.Stream = stream;
+        }
+        else if (!UsesSegments || LastMarkdownSegment() is null)
+        {
+            _ownStream = stream;
+        }
+        else
+        {
+            return;
         }
 
-        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
-        var entries = new List<(string Key, bool IsRunning, bool IsFailed, string Verb, string Target, string StatText)>(ToolCalls.Count + 1);
+        OnPropertyChanged(nameof(MarkdownStream));
+    }
 
+    public bool IsWaitingForInput => HasWaitingWorkSteps;
+
+    public bool ShowLiveStatus => IsStreaming && !IsWaitingForInput;
+
+    /// <summary>Switches this item to explicit segments; a streaming turn starts with an empty "Preparing…" cluster.</summary>
+    public void EnableSegments(bool startPreparing)
+    {
+        if (UsesSegments)
+        {
+            return;
+        }
+
+        UsesSegments = true;
+        if (startPreparing)
+        {
+            _activeCluster = new AwWorkClusterSegment { Id = NextSegmentId("work"), IsActive = true };
+            Segments.Add(_activeCluster);
+        }
+
+        BumpSegments();
+    }
+
+    /// <summary>Appends a reasoning delta: continues the trailing thought step or opens a new one in the tail cluster.</summary>
+    public AwWorkStep? AppendThought(string delta, bool? isActive = null)
+    {
+        if (string.IsNullOrEmpty(delta) || !UsesSegments)
+        {
+            return null;
+        }
+
+        if (_activeThoughtStep is { } thought
+            && _activeCluster is { } cluster
+            && Segments.Count > 0
+            && ReferenceEquals(Segments[^1], cluster)
+            && cluster.StepCount > 0
+            && ReferenceEquals(cluster.Steps[^1], thought))
+        {
+            thought.AppendThought(delta);
+            _isWritingReply = false;
+            return thought;
+        }
+
+        if (string.IsNullOrWhiteSpace(delta))
+        {
+            return null;
+        }
+
+        SealActiveMarkdown();
+        _activeThoughtStep?.FinishThought();
+        var tail = EnsureTailWorkCluster();
+        var step = AwWorkStep.CreateThought(NextSegmentId("thought"), delta, isActive ?? IsStreaming, TimeProvider);
+        _activeThoughtStep = step;
+        tail.AddStep(step);
+        _isWritingReply = false;
+        SyncLiveTicker();
+        BumpSegments();
+        return step;
+    }
+
+    /// <summary>Places a newly created tool call into the tail work cluster (opening a new cluster after prose).</summary>
+    public AwWorkStep? AddToolStep(AwToolCallStep tool)
+    {
+        ArgumentNullException.ThrowIfNull(tool);
+        if (!UsesSegments)
+        {
+            return null;
+        }
+
+        _activeThoughtStep?.FinishThought();
+        _activeThoughtStep = null;
+        SealActiveMarkdown();
+        var tail = EnsureTailWorkCluster();
+        var step = AwWorkStep.CreateTool(tool);
+        tail.AddStep(step);
+        _isWritingReply = false;
+        SyncLiveTicker();
+        BumpSegments();
+        return step;
+    }
+
+    /// <summary>Called after an existing tool step was updated in place (status, output, diff).</summary>
+    public void NotifyToolStepUpdated()
+    {
+        if (!UsesSegments)
+        {
+            return;
+        }
+
+        _isWritingReply = false;
+        SyncLiveTicker();
+    }
+
+    /// <summary>
+    /// Ensures prose is streaming into a tail markdown segment. Returns <c>null</c> when a new block would start with
+    /// whitespace only (dropped like the Avalonia timeline).
+    /// </summary>
+    public (AwMarkdownSegment? Segment, bool IsNew) BeginMarkdown(string delta)
+    {
+        if (!UsesSegments)
+        {
+            return (null, false);
+        }
+
+        _activeThoughtStep?.FinishThought();
+        _activeThoughtStep = null;
+
+        AwMarkdownSegment segment;
+        var isNew = false;
+        if (_activeMarkdownSegment is { } existing && Segments.Count > 0 && ReferenceEquals(Segments[^1], existing))
+        {
+            segment = existing;
+        }
+        else
+        {
+            if (string.IsNullOrWhiteSpace(delta))
+            {
+                return (null, false);
+            }
+
+            if (_activeCluster is { StepCount: 0 } empty && Segments.Count == 1 && ReferenceEquals(Segments[0], empty))
+            {
+                // A lone "Preparing…" cluster at the start of a pure-text reply is dropped cleanly.
+                empty.Seal();
+                Segments.RemoveAt(0);
+                _activeCluster = null;
+            }
+            else if (_activeCluster is { } previous && !previous.HasAnyRunningTool())
+            {
+                previous.IsActive = false;
+            }
+
+            segment = new AwMarkdownSegment { Id = NextSegmentId("md") };
+            if (_ownStream is not null)
+            {
+                segment.Stream = _ownStream;
+                _ownStream = null;
+            }
+
+            _activeMarkdownSegment = segment;
+            Segments.Add(segment);
+            isNew = true;
+        }
+
+        var changed = isNew;
+        if (!HasAnyRunningTool() && !_isWritingReply)
+        {
+            // Collapse the live ticker as soon as reply prose starts streaming (unless a tool is still running).
+            _isWritingReply = true;
+            SyncLiveTicker();
+            changed = true;
+        }
+
+        if (changed)
+        {
+            BumpSegments();
+        }
+
+        return (segment, isNew);
+    }
+
+    /// <summary>Appends already-complete prose (history replay) to the tail markdown segment.</summary>
+    public void AppendStaticMarkdown(string text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        var (segment, _) = BeginMarkdown(text);
+        if (segment is null)
+        {
+            return;
+        }
+
+        segment.Text += text;
+        segment.IsSealed = !IsStreaming;
+    }
+
+    /// <summary>Seals the active prose block so the next delta starts a new segment.</summary>
+    public void SealActiveMarkdown()
+    {
+        if (_activeMarkdownSegment is null)
+        {
+            return;
+        }
+
+        _activeMarkdownSegment.IsSealed = true;
+        _activeMarkdownSegment = null;
+    }
+
+    /// <summary>Seals every segment in place on turn completion without ever reordering prose or tools.</summary>
+    public void CompleteSegments(string? durationText)
+    {
+        if (!UsesSegments)
+        {
+            return;
+        }
+
+        _activeThoughtStep?.FinishThought();
+        _activeThoughtStep = null;
+        for (var i = Segments.Count - 1; i >= 0; i--)
+        {
+            switch (Segments[i])
+            {
+                case AwMarkdownSegment markdown:
+                    markdown.IsSealed = true;
+                    break;
+                case AwWorkClusterSegment { StepCount: 0 } empty:
+                    empty.Seal();
+                    Segments.RemoveAt(i);
+                    break;
+                case AwWorkClusterSegment cluster:
+                    cluster.Seal(ReferenceEquals(cluster, _activeCluster) ? durationText : null);
+                    break;
+            }
+        }
+
+        _activeMarkdownSegment = null;
+        _activeCluster = null;
+        _isWritingReply = false;
+        BumpSegments();
+    }
+
+    /// <summary>Advances the live elapsed text and the rotating working phrase (called once per second).</summary>
+    public void TickElapsed()
+    {
+        if (!IsStreaming)
+        {
+            return;
+        }
+
+        var now = TimeProvider.GetUtcNow();
+        TurnStartedAtUtc ??= now;
+        var next = AwWorkFormat.FormatLiveElapsed(now - TurnStartedAtUtc.Value);
+        if (!string.Equals(LiveElapsedText, next, StringComparison.Ordinal))
+        {
+            if (UsesSegments && _activeCluster is { } cluster)
+            {
+                cluster.DurationText = next;
+            }
+
+            LiveElapsedText = next;
+        }
+
+        if (IsWaitingForInput)
+        {
+            return;
+        }
+
+        _statusTicks++;
+        if (_statusTicks % AwWorkingPhrases.RotateIntervalSeconds == 0)
+        {
+            _phraseIndex = (_phraseIndex + 1) % AwWorkingPhrases.Count;
+            OnPropertyChanged(nameof(EffectiveLiveStatusText));
+        }
+    }
+
+    /// <summary>Segments to render: explicit segments, or one derived cluster plus one prose block for flat items.</summary>
+    public IReadOnlyList<AwAssistantSegment> GetRenderSegments()
+    {
+        if (UsesSegments)
+        {
+            return Segments;
+        }
+
+        _derivedSegments.Clear();
+        var steps = new List<AwWorkStep>(ToolCalls.Count + 1);
+        var hasMarkdown = _ownStream is not null || !string.IsNullOrEmpty(MarkdownText);
         if (HasThinking)
         {
-            var thinkingRunning = IsStreaming && ToolCalls.Count == 0;
-            entries.Add((
-                "thinking",
-                thinkingRunning,
-                false,
-                thinkingRunning
-                    ? (isZh ? "正在思考" : "Thinking")
-                    : (isZh ? "已思考" : "Thought"),
-                singleLinePreview(ThinkingText),
-                ThinkingText.Length > 0 ? ThinkingText.Length.ToString(CultureInfo.InvariantCulture) : string.Empty));
+            _derivedThought ??= AwWorkStep.CreateThought(Id + "-thinking", string.Empty, isActive: false, TimeProvider);
+            _derivedThought.SyncThought(ThinkingText, IsStreaming && ToolCalls.Count == 0 && !hasMarkdown);
+            _derivedThought.IsExpanded = IsThinkingExpanded;
+            steps.Add(_derivedThought);
         }
 
         foreach (var tool in ToolCalls)
         {
-            var verb = tool.IsFailed
-                ? (isZh ? "失败" : "Failed")
-                : tool.IsRunning
-                    ? (isZh ? "正在执行" : "Running")
-                    : (!string.IsNullOrWhiteSpace(tool.Title) ? tool.Title : (isZh ? "已执行" : "Ran"));
-            var target = !string.IsNullOrWhiteSpace(tool.Target)
-                ? tool.Target
-                : (!string.IsNullOrWhiteSpace(tool.CommandPreview) ? singleLinePreview(tool.CommandPreview) : string.Empty);
-            entries.Add((tool.Id, tool.IsRunning, tool.IsFailed, verb, target, tool.DurationText));
+            if (!_derivedToolSteps.TryGetValue(tool.Id, out var step) || !ReferenceEquals(step.Tool, tool))
+            {
+                step = AwWorkStep.CreateTool(tool);
+                _derivedToolSteps[tool.Id] = step;
+            }
+
+            steps.Add(step);
         }
 
-        if (entries.Count == 0)
+        if (steps.Count > 0 || (IsStreaming && !hasMarkdown))
         {
-            return [];
+            _derivedCluster ??= new AwWorkClusterSegment { Id = Id + "-work" };
+            _derivedCluster.SyncSteps(steps);
+            _derivedCluster.IsActive = IsStreaming && (!hasMarkdown || HasAnyRunningTool());
+            _derivedCluster.IsWaitingForInput = IsWaitingForInput;
+            _derivedCluster.IsExpanded = steps.Count > 0 && IsEffectiveWorkGroupExpanded;
+            _derivedCluster.DurationText = IsStreaming ? LiveElapsedText : WorkGroupDurationText;
+            _derivedSegments.Add(_derivedCluster);
         }
 
-        var start = Math.Max(0, entries.Count - MaxLiveTickerRows);
-        var visibleCount = entries.Count - start;
-        var result = new AwWorkTickerLine[visibleCount];
-        for (var i = 0; i < visibleCount; i++)
+        if (hasMarkdown)
         {
-            var entry = entries[start + i];
-            var distanceFromBottom = visibleCount - 1 - i;
-            var opacity = distanceFromBottom < LiveTickerDistanceOpacities.Length
-                ? LiveTickerDistanceOpacities[distanceFromBottom]
-                : LiveTickerDistanceOpacities[^1];
-            result[i] = new AwWorkTickerLine(
-                entry.Key,
-                entry.IsRunning,
-                entry.IsFailed,
-                entry.Verb,
-                entry.Target,
-                entry.StatText,
-                opacity);
+            _derivedMarkdown ??= new AwMarkdownSegment { Id = Id + "-md" };
+            _derivedMarkdown.Stream = _ownStream;
+            _derivedMarkdown.Text = MarkdownText;
+            _derivedMarkdown.IsSealed = !IsStreaming;
+            _derivedSegments.Add(_derivedMarkdown);
         }
 
-        return result;
+        return _derivedSegments;
     }
 
-    public string WorkGroupHeaderCounts
+    /// <summary>Toggles a work cluster open/closed; collapsing also folds every step detail inside it.</summary>
+    public void ToggleClusterExpanded(AwWorkClusterSegment cluster)
     {
-        get
+        ArgumentNullException.ThrowIfNull(cluster);
+        if (!cluster.CanExpand)
         {
-            var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
-            var parts = new List<string>(6);
-            foreach (var grp in ToolCalls.GroupBy(static t => NormalizeWorkGroupLabel(t), StringComparer.OrdinalIgnoreCase))
+            return;
+        }
+
+        if (!UsesSegments)
+        {
+            if (IsEffectiveWorkGroupExpanded)
             {
-                parts.Add($"{grp.Key} {grp.Count()}");
+                IsWorkGroupExpanded = false;
+                IsThinkingExpanded = false;
+                foreach (var tool in ToolCalls)
+                {
+                    tool.IsExpanded = false;
+                }
+            }
+            else
+            {
+                IsWorkGroupExpanded = true;
             }
 
-            if (HasThinking)
+            return;
+        }
+
+        var next = !cluster.IsExpanded;
+        cluster.IsExpanded = next;
+        if (!next)
+        {
+            foreach (var step in cluster.Steps)
             {
-                parts.Add(isZh ? "思考 1" : "Thought 1");
+                step.IsExpanded = false;
+            }
+        }
+
+        BumpSegments();
+    }
+
+    /// <summary>Toggles one step's lazy detail pane.</summary>
+    public void ToggleStepExpanded(AwWorkStep step)
+    {
+        ArgumentNullException.ThrowIfNull(step);
+        if (!step.CanExpand)
+        {
+            return;
+        }
+
+        step.IsExpanded = !step.IsExpanded;
+        if (!UsesSegments && step.IsThought)
+        {
+            IsThinkingExpanded = step.IsExpanded;
+        }
+
+        BumpSegments();
+    }
+
+    /// <summary>Raises <see cref="SegmentsVersion"/> after a coalesced in-place change (e.g. throttled thought text).</summary>
+    public void NotifySegmentsChanged() => BumpSegments();
+
+    partial void OnIsWorkGroupExpandedChanged(bool value)
+    {
+        if (!UsesSegments)
+        {
+            return;
+        }
+
+        foreach (var segment in Segments)
+        {
+            if (segment is AwWorkClusterSegment { CanExpand: true } cluster)
+            {
+                cluster.IsExpanded = value;
+            }
+        }
+
+        BumpSegments();
+    }
+
+    public string WorkGroupHeaderTitle => LastRenderCluster()?.Summary.Title ?? string.Empty;
+
+    public string WorkGroupHeaderCounts => LastRenderCluster()?.Summary.Counts ?? string.Empty;
+
+    public string WorkGroupFailedText => LastRenderCluster()?.Summary.FailedText ?? string.Empty;
+
+    public string EffectiveLiveStatusText =>
+        !string.IsNullOrWhiteSpace(LiveStatusText) ? LiveStatusText : AwWorkingPhrases.Get(_phraseIndex);
+
+    private AwWorkClusterSegment? LastRenderCluster()
+    {
+        var segments = GetRenderSegments();
+        for (var i = segments.Count - 1; i >= 0; i--)
+        {
+            if (segments[i] is AwWorkClusterSegment cluster)
+            {
+                return cluster;
+            }
+        }
+
+        return null;
+    }
+
+    private AwMarkdownSegment? LastMarkdownSegment()
+    {
+        for (var i = Segments.Count - 1; i >= 0; i--)
+        {
+            if (Segments[i] is AwMarkdownSegment markdown)
+            {
+                return markdown;
+            }
+        }
+
+        return null;
+    }
+
+    private AwWorkClusterSegment EnsureTailWorkCluster()
+    {
+        if (_activeCluster is not null && Segments.Count > 0 && ReferenceEquals(Segments[^1], _activeCluster))
+        {
+            if (IsStreaming)
+            {
+                _activeCluster.IsActive = true;
             }
 
-            return parts.Count > 0 ? "· " + string.Join(" · ", parts) : string.Empty;
+            return _activeCluster;
+        }
+
+        _activeCluster?.IsActive = false;
+
+        var created = new AwWorkClusterSegment
+        {
+            Id = NextSegmentId("work"),
+            IsActive = IsStreaming,
+            IsWaitingForInput = IsWaitingForInput,
+        };
+        _activeCluster = created;
+        Segments.Add(created);
+        return created;
+    }
+
+    private void SyncLiveTicker()
+    {
+        if (_activeCluster is not { } cluster)
+        {
+            return;
+        }
+
+        var waiting = IsWaitingForInput;
+        cluster.IsWaitingForInput = waiting;
+        if (IsStreaming && !waiting && !_isWritingReply)
+        {
+            cluster.IsActive = true;
+        }
+        else if (!IsStreaming || _isWritingReply)
+        {
+            cluster.IsActive = false;
         }
     }
 
-    private static string NormalizeWorkGroupLabel(AwToolCallStep step)
+    private bool HasAnyRunningTool()
     {
-        var raw = step.Title?.Trim() ?? string.Empty;
-        if (string.IsNullOrEmpty(raw))
+        foreach (var tool in ToolCalls)
         {
-            if (step.HasDiff)
+            if (tool.IsRunning)
             {
-                return "Edit";
+                return true;
             }
-
-            return !string.IsNullOrWhiteSpace(step.CommandPreview) ? "Bash" : "Tool";
         }
 
-        // Collapse raw shell command strings or file-path titles into concise category verbs
-        // so the work-group summary stays compact (matching Avalonia's WorkGroupViewModel).
-        if (raw.StartsWith("File ", StringComparison.OrdinalIgnoreCase))
-        {
-            return step.HasDiff ? "Edit" : "File";
-        }
-
-        if (raw.Contains('\n') || raw.Contains("&&", StringComparison.Ordinal) || raw.Contains('|') || raw.Contains('/'))
-        {
-            if (step.HasDiff)
-            {
-                return "Edit";
-            }
-
-            return !string.IsNullOrWhiteSpace(step.CommandPreview) || raw.Contains(' ') ? "Bash" : "File";
-        }
-
-        if (raw.Length > 26 && raw.Contains(' '))
-        {
-            return step.HasDiff ? "Edit" : "Bash";
-        }
-
-        return raw;
+        return false;
     }
 
-    public string WorkGroupFailedText
+    private string NextSegmentId(string kind) =>
+        string.Create(CultureInfo.InvariantCulture, $"{Id}-{kind}-{++_segmentSequence}");
+
+    private void BumpSegments()
     {
-        get
-        {
-            if (FailedWorkSteps <= 0)
-            {
-                return string.Empty;
-            }
-
-            var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
-            return isZh ? $"· {FailedWorkSteps} 项失败" : $"· {FailedWorkSteps} failed";
-        }
-    }
-
-    public string EffectiveLiveStatusText
-    {
-        get
-        {
-            if (!string.IsNullOrWhiteSpace(LiveStatusText))
-            {
-                return LiveStatusText;
-            }
-
-            return AppLangResources.Get(AppLangResourceKind.AgentGuiStatusThinking);
-        }
+        SegmentsVersion++;
+        OnPropertyChanged(nameof(SegmentsVersion));
     }
 
     public bool HasAttachments => Attachments.Count > 0;
@@ -3094,6 +3614,15 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
     public bool IsBatchUpdatingMessages => _messageBatchDepth > 0;
 
     public bool IsHostVisible => _isHostVisible;
+
+    /// <summary>Last vertical scroll offset saved for this session so switching between chats restores scroll position (#415).</summary>
+    public double SavedScrollOffsetY { get; set; }
+
+    /// <summary>True once this session has recorded an explicit scroll state.</summary>
+    public bool HasSavedScrollPosition { get; set; }
+
+    /// <summary>Whether this session was pinned to the bottom when last scrolled or hidden.</summary>
+    public bool SavedPinnedToBottom { get; set; } = true;
 
     public event EventHandler? MessagesBatchCommitted;
 

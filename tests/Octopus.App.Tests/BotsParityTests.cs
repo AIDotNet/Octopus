@@ -392,11 +392,11 @@ public sealed class BotsParityTests
             Assert.True(dialogRect.Width >= 500f && dialogRect.Width <= 540f, $"Unexpected dialog width: {dialogRect.Width}px");
 
             var inputs = FindAllByTag(dialog, "input");
-            Assert.Equal(2, inputs.Count);
+            Assert.Equal(3, inputs.Count);
             foreach (var input in inputs)
             {
                 var r = input.GetBoundingRect();
-                Assert.True(r.Width >= 340f, $"Expected full-width NewBot input (>= 340px), got {r.Width}px.");
+                Assert.True(r.Width >= 180f, $"Expected non-collapsed NewBot input (>= 180px), got {r.Width}px.");
                 Assert.True(
                     r.X >= dialogRect.X - 1f && (r.X + r.Width) <= (dialogRect.X + dialogRect.Width + 1f),
                     $"Input ({r.X}..{r.X + r.Width}) overflowed dialog ({dialogRect.X}..{dialogRect.X + dialogRect.Width}).");
@@ -407,6 +407,12 @@ public sealed class BotsParityTests
             Assert.True(Math.Abs(agentField.Y - hostField.Y) < 4f, $"Expected Agent/Host side-by-side, got Y={agentField.Y} vs {hostField.Y}.");
             Assert.True(hostField.X >= agentField.X + agentField.Width, "Expected Host column to the right of Agent column.");
             Assert.True(agentField.Width >= 180f && hostField.Width >= 180f, $"Expected 2-column selectors >= 180px, got {agentField.Width}px / {hostField.Width}px.");
+
+            var providerField = FindByAttr(dialog, "data-field", "bot-provider")!.GetBoundingRect();
+            var modelField = FindByAttr(dialog, "data-field", "bot-model")!.GetBoundingRect();
+            Assert.True(Math.Abs(providerField.Y - modelField.Y) < 4f, $"Expected Provider/Model side-by-side, got Y={providerField.Y} vs {modelField.Y}.");
+            Assert.True(modelField.X >= providerField.X + providerField.Width, "Expected Model column to the right of Provider column.");
+            Assert.True(providerField.Width >= 180f && modelField.Width >= 180f, $"Expected 2-column provider/model fields >= 180px, got {providerField.Width}px / {modelField.Width}px.");
         }
 
         // 2. AwBotGroupDialogView: full-width name and shared directory inputs inside dialog bounds.
@@ -565,6 +571,196 @@ public sealed class BotsParityTests
         {
             CollectTextRecursive(child, parts);
         }
+    }
+
+    [Fact]
+    public async Task BotGroup_reconciles_stale_running_turns_classifies_provider_errors_and_serializes_concurrent_handoffs()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        Directory.CreateDirectory(session.Paths.DataDirectory);
+        Directory.CreateDirectory(session.Paths.Home);
+        var catalog = new AgentCatalog(session.Paths);
+        var scanner = new StubAgentScanner();
+        var pathComparer = new PathComparer(ignoreCase: OperatingSystem.IsMacOS() || OperatingSystem.IsWindows());
+        using var botStore = new JsonBotStore(session.Paths);
+        using var groupStore = new JsonBotGroupStore(session.Paths);
+        var home = new BotHomeManager(new BotRootOptions(session.Paths.Home));
+        var botService = new BotService(botStore, catalog, scanner, session.Settings, pathComparer, home);
+        using var groupService = new BotGroupService(groupStore, botService, static () => null);
+        groupService.DeliverOverride = static (_, _, _, _) => Task.FromResult(true);
+
+        var architect = botService.CreateBot(new NewBotRequest(Name: "Architect", AgentId: "codex", Color: "#4F46E5", TemplateId: "blank", Soul: ""));
+        var dev = botService.CreateBot(new NewBotRequest(Name: "Dev", AgentId: "claude", Color: "#16A34A", TemplateId: "blank", Soul: ""));
+
+        var group = groupService.CreateGroup(new CreateBotGroupRequest(
+            Name: "Release Team",
+            BotIds: [architect.Id, dev.Id],
+            ReplyMode: new BotGroupReplyMode { Kind = BotGroupReplyModeKind.Mentions }));
+
+        // 1. Provider region-restriction reply is classified as Failed rather than Completed (#426).
+        var msg1 = await groupService.SendMessageAsync(group.Id, group.Revision, "@Dev implement feature", cancellationToken: ct);
+        var devTurn = Assert.Single(msg1.Turns);
+        Assert.Equal(BotGroupTurnStatus.Running, devTurn.Status);
+
+        await groupService.HandleTurnSettledAsync(
+            devTurn.ChatId,
+            devTurn.OperationId,
+            "API Error 403: Country, region, or territory not supported.",
+            cancelled: false,
+            error: null);
+
+        var page1 = groupService.ReadRoom(group.Id);
+        var settledDevTurn = Assert.Single(page1.Messages.First(m => m.Id == msg1.Id).Turns);
+        Assert.Equal(BotGroupTurnStatus.Failed, settledDevTurn.Status);
+        Assert.NotNull(settledDevTurn.Error);
+        Assert.NotNull(settledDevTurn.CompletedAt);
+
+        // 2. Two concurrent turns targeting the same Architect chatId keep the second Queued until the first settles FIFO.
+        var msg2 = await groupService.SendMessageAsync(group.Id, group.Revision, "@Architect first report", cancellationToken: ct);
+        var msg3 = await groupService.SendMessageAsync(group.Id, group.Revision, "@Architect second report", cancellationToken: ct);
+        var pageConcurrent = groupService.ReadRoom(group.Id);
+        var turn2 = Assert.Single(pageConcurrent.Messages.First(m => m.Id == msg2.Id).Turns);
+        var turn3 = Assert.Single(pageConcurrent.Messages.First(m => m.Id == msg3.Id).Turns);
+        Assert.Equal(BotGroupTurnStatus.Running, turn2.Status);
+        Assert.Equal(BotGroupTurnStatus.Queued, turn3.Status);
+
+        // Settling with null operationId resolves oldest active operation (turn2) and promotes turn3 to Running.
+        await groupService.HandleTurnSettledAsync(turn2.ChatId, null, "First done.", cancelled: false, error: null);
+        var pageAfterFirst = groupService.ReadRoom(group.Id);
+        Assert.Equal(BotGroupTurnStatus.Completed, Assert.Single(pageAfterFirst.Messages.First(m => m.Id == msg2.Id).Turns).Status);
+        Assert.Equal(BotGroupTurnStatus.Running, Assert.Single(pageAfterFirst.Messages.First(m => m.Id == msg3.Id).Turns).Status);
+
+        // 3. ReconcileRoomTurnsAsync settles orphaned Running turns with no active delivery/pending record.
+        var orphanedOpId = Guid.NewGuid().ToString("N");
+        groupStore.UpdateRoom(group.Id, doc =>
+        {
+            doc.Messages.Add(new BotGroupMessage
+            {
+                Id = "handoff:orphan",
+                GroupId = group.Id,
+                Sequence = doc.NextSequence++,
+                IsOwner = false,
+                IsMentionHandoff = true,
+                Text = "Dev asked Architect",
+                Turns =
+                [
+                    new BotGroupTurn
+                    {
+                        OperationId = orphanedOpId,
+                        BotId = architect.Id,
+                        BotName = architect.Name,
+                        ChatId = turn2.ChatId,
+                        Status = BotGroupTurnStatus.Running,
+                    },
+                ],
+            });
+        });
+
+        var reconciled = await groupService.ReconcileRoomTurnsAsync(group.Id, cancellationToken: ct);
+        Assert.Equal(1, reconciled);
+
+        var pageAfterReconcile = groupService.ReadRoom(group.Id);
+        var orphanTurn = Assert.Single(pageAfterReconcile.Messages.First(m => m.Id == "handoff:orphan").Turns);
+        Assert.Equal(BotGroupTurnStatus.Stopped, orphanTurn.Status);
+        Assert.NotNull(orphanTurn.CompletedAt);
+        Assert.False(string.IsNullOrWhiteSpace(orphanTurn.Error));
+
+        // 4. Normal reply containing technical discussion of HTTP 403 in a code block is NOT misclassified as Failed.
+        Assert.Null(BotGroupReplyClassifier.TryExtractProviderError("Fixed the handler:\n```csharp\nreturn StatusCode(403);\n```"));
+        Assert.NotNull(BotGroupReplyClassifier.TryExtractProviderError("Request failed with status 429 Too Many Requests"));
+    }
+
+    [Fact]
+    public async Task Issue409_streaming_file_links_dynamic_bot_create_and_cross_bot_workspace_ownership()
+    {
+        using var session = AwTestApp.Fresh();
+        Directory.CreateDirectory(session.Paths.DataDirectory);
+        Directory.CreateDirectory(session.Paths.Home);
+
+        // 1. FilePathDetector resolves Markdown `file://` and relative file links for right-click reveal even during streaming (#409.1).
+        var sampleFile = Path.Combine(session.Paths.Home, "generated-report.html");
+        File.WriteAllText(sampleFile, "<h1>Report</h1>");
+        var fileUri = new Uri(sampleFile).AbsoluteUri;
+        var streamingMarkdown = $"Generated file: [generated-report.html]({fileUri}#L12)";
+
+        var detected = Octopus.Core.Common.FilePathDetector.FindFirst(streamingMarkdown, session.Paths.Home);
+        Assert.NotNull(detected);
+        Assert.Equal(Path.GetFullPath(sampleFile), detected!.Path);
+        Assert.Equal(12, detected.Line);
+
+        var revealedPath = string.Empty;
+        var menuItems = Octopus.App.AgentGui.AwTimelinePathContextHelper.BuildContextMenuItems(
+            streamingMarkdown,
+            session.Paths.Home,
+            localPathActionsEnabled: true,
+            onRevealPath: r => revealedPath = r.Path);
+        var revealItem = Assert.Single(menuItems, static i => string.Equals(i.Id, "reveal-path", StringComparison.Ordinal));
+        revealItem.OnClick?.Invoke();
+        Assert.Equal(Path.GetFullPath(sampleFile), revealedPath);
+
+        // 2. Dynamic Bot creation via octopus-bot MCP (`bot_create`) works immediately without restart (#409.2).
+        var catalog = new AgentCatalog(session.Paths);
+        var scanner = new StubAgentScanner();
+        var pathComparer = new PathComparer(ignoreCase: OperatingSystem.IsMacOS() || OperatingSystem.IsWindows());
+        using var botStore = new JsonBotStore(session.Paths);
+        var home = new BotHomeManager(new BotRootOptions(session.Paths.Home));
+        var botService = new BotService(botStore, catalog, scanner, session.Settings, pathComparer, home);
+        using var scheduler = new BotScheduler(botService, static () => null);
+        using var mcp = new BotScheduleMcpServer(botService, scheduler);
+
+        var bot1 = botService.CreateBot(new NewBotRequest(Name: "Coordinator", AgentId: "claude", Color: "#4F46E5", TemplateId: "blank", Soul: ""));
+        var bot1Chat = bot1.Chats[0];
+        var bot1InitialChatCount = bot1.Chats.Count;
+
+        var createResult = await mcp.CallOnUiAsync(
+            bot1Chat.Id,
+            "bot_create",
+            new System.Text.Json.Nodes.JsonObject
+            {
+                ["name"] = "WorkerBot",
+                ["agent_id"] = "codex",
+                ["soul"] = "Builds and verifies reports.",
+            });
+        Assert.False(createResult["isError"]?.GetValue<bool>() == true, createResult.ToJsonString());
+        var workerBot = Assert.Single(botService.Bots, static b => string.Equals(b.Name, "WorkerBot", StringComparison.Ordinal));
+        Assert.Equal("codex", workerBot.AgentId);
+
+        // Duplicate name is rejected cleanly.
+        var dupResult = await mcp.CallOnUiAsync(
+            bot1Chat.Id,
+            "bot_create",
+            new System.Text.Json.Nodes.JsonObject { ["name"] = "WorkerBot" });
+        Assert.True(dupResult["isError"]?.GetValue<bool>() == true);
+
+        // 3. Cross-bot messaging (`bot_send_message`) creates/reuses the working session inside Bot2's workspace (#409.3).
+        BotDefinition? deliveredBot = null;
+        BotChat? deliveredChat = null;
+        string? deliveredEnvelope = null;
+        mcp.DeliverCrossBotOverride = (target, chat, env) =>
+        {
+            deliveredBot = target;
+            deliveredChat = chat;
+            deliveredEnvelope = env;
+            return Task.FromResult(true);
+        };
+
+        var sendResult = await mcp.CallOnUiAsync(
+            bot1Chat.Id,
+            "bot_send_message",
+            new System.Text.Json.Nodes.JsonObject
+            {
+                ["target_bot"] = "WorkerBot",
+                ["message"] = "Generate the nightly summary.",
+            });
+        Assert.False(sendResult["isError"]?.GetValue<bool>() == true, sendResult.ToJsonString());
+        Assert.NotNull(deliveredBot);
+        Assert.Equal(workerBot.Id, deliveredBot!.Id);
+        Assert.NotNull(deliveredChat);
+        Assert.Contains(workerBot.Chats, c => string.Equals(c.Id, deliveredChat!.Id, StringComparison.Ordinal));
+        Assert.Equal(bot1InitialChatCount, bot1.Chats.Count);
+        Assert.Contains("Coordinator", deliveredEnvelope);
+        Assert.Contains("Generate the nightly summary.", deliveredEnvelope);
     }
 
     private sealed class StubAgentScanner : IAgentScanner

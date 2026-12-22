@@ -51,6 +51,7 @@ public sealed class SessionDetailPage : Component
                 if (IsMounted) Invalidate();
             },
             Title = Session.Title,
+            Class = "mob-overlay-interactive",
             Message = "Close this remote session on the host?",
             Actions =
             [
@@ -63,6 +64,63 @@ public sealed class SessionDetailPage : Component
                 }),
             ],
         };
+
+        var ownerBot = Session.Project.Host.Bots.FirstOrDefault(b =>
+            b.Sessions.Any(s => string.Equals(s.Id, Session.Id, StringComparison.Ordinal)));
+
+        var actionRows = new List<Node>
+        {
+            new ListCell
+            {
+                Title = MobileLangResources.Get(MobileLangResourceKind.Save),
+                Children =
+                [
+                    new TextField
+                    {
+                        Value = _renameDraft,
+                        ValueChanged = v =>
+                        {
+                            _renameDraft = v;
+                            if (IsMounted) Invalidate();
+                        },
+                        Trailing = new MobileButton
+                        {
+                            Label = MobileLangResources.Get(MobileLangResourceKind.Save),
+                            Variant = MobileButtonVariant.Tinted,
+                            OnClick = ev => { _ = workspace.RenameSessionAsync(Session, _renameDraft); },
+                        },
+                    },
+                ],
+            },
+            new ListItem
+            {
+                Title = MobileLangResources.Get(MobileLangResourceKind.Refresh),
+                Icon = ArcIcons.RotateCw,
+                OnClick = ev => { _ = workspace.RestartSessionAsync(Session); },
+            },
+        };
+
+        if (ownerBot is not null)
+        {
+            var capturedBot = ownerBot;
+            actionRows.Add(new ListItem
+            {
+                Title = MobileLangResources.Get(MobileLangResourceKind.BotsSessionsClear),
+                Icon = ArcIcons.Eraser,
+                OnClick = ev => { _ = workspace.ClearBotChatAsync(capturedBot, Session); },
+            });
+        }
+
+        actionRows.Add(new ListItem
+        {
+            Title = "Close Session",
+            Icon = ArcIcons.Trash2,
+            OnClick = ev =>
+            {
+                _confirmCloseOpen = true;
+                if (IsMounted) Invalidate();
+            },
+        });
 
         return new Page
         {
@@ -125,47 +183,7 @@ public sealed class SessionDetailPage : Component
                         new ListGroup
                         {
                             Inset = true,
-                            Children =
-                            [
-                                new ListCell
-                                {
-                                    Title = MobileLangResources.Get(MobileLangResourceKind.Save),
-                                    Children =
-                                    [
-                                        new TextField
-                                        {
-                                            Value = _renameDraft,
-                                            ValueChanged = v =>
-                                            {
-                                                _renameDraft = v;
-                                                if (IsMounted) Invalidate();
-                                            },
-                                            Trailing = new MobileButton
-                                            {
-                                                Label = MobileLangResources.Get(MobileLangResourceKind.Save),
-                                                Variant = MobileButtonVariant.Tinted,
-                                                OnClick = ev => { _ = workspace.RenameSessionAsync(Session, _renameDraft); },
-                                            },
-                                        },
-                                    ],
-                                },
-                                new ListItem
-                                {
-                                    Title = MobileLangResources.Get(MobileLangResourceKind.Refresh),
-                                    Icon = ArcIcons.RotateCw,
-                                    OnClick = ev => { _ = workspace.RestartSessionAsync(Session); },
-                                },
-                                new ListItem
-                                {
-                                    Title = "Close Session",
-                                    Icon = ArcIcons.Trash2,
-                                    OnClick = ev =>
-                                    {
-                                        _confirmCloseOpen = true;
-                                        if (IsMounted) Invalidate();
-                                    },
-                                },
-                            ],
+                            Children = [.. actionRows],
                         },
                     ],
                 },

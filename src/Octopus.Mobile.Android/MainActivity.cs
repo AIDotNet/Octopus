@@ -2,19 +2,23 @@ using System.Net;
 using Android.Content;
 using Android.Content.PM;
 using Android.Net;
+using Android.Opengl;
 using Android.Runtime;
 using Android.Util;
 using AwA.Arc;
 using AwA.Arc.Fonts;
 using AwAUI.Android;
+using AwAUI.Graphics;
 using AwAUI.Platform;
-using AwAUI.Render;
+using AwAUI.Rhi.Gles;
 using AwAUI.Text;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Demo;
+using Octopus.Mobile.Platform;
 using Octopus.Mobile.Updates;
 using Octopus.Mobile.Voice;
+using Octopus.Remote.Desktop.Odp;
 using Octopus.Remote.Relay;
 using AndroidBuild = Android.OS.Build;
 using AndroidContext = Android.Content.Context;
@@ -109,6 +113,7 @@ public sealed class AndroidApp : global::Android.App.Application
         };
 
         ConfigureHost(this);
+        OdpVideoDecoderRegistry.RegisterFactory(static () => new AndroidMediaCodecH264Decoder());
     }
 
     private void ConfigureBundledRoots()
@@ -216,6 +221,9 @@ public sealed class MainActivity : AwAUIAndroidActivity
     private ConnectivityManager? _connectivityManager;
     private ConnectivityManager.NetworkCallback? _networkCallback;
     private WifiNetworkObserver? _wifiObserver;
+    private RenderBackend? _renderer;
+    private MobilePlatformBridge? _platformBridge;
+    private AndroidWindow? _window;
 
     internal static WeakReference<MainActivity>? Current { get; private set; }
 
@@ -244,7 +252,28 @@ public sealed class MainActivity : AwAUIAndroidActivity
             Title = "Octopus Mobile",
         });
 
-        var renderer = new SoftwareRenderBackend();
+        // Prefer hardware OpenGL ES 3 rendering on real Android GPUs (Adreno/Mali/Immortalis/host GPU).
+        // When the OS GLES driver is CPU-emulated (e.g., Android Emulator SwiftShader/ANGLE or llvmpipe),
+        // GlesRenderer disables PartialRaster and takes 2+ seconds per frame through software Vulkan/ANGLE;
+        // AwAUI's native SoftwareRenderBackend with PartialRaster + FramebufferShift is orders of magnitude faster.
+        const long mib = 1024L * 1024L;
+        var glRenderer = ProbeGlRendererName();
+        var useSoftware = IsSoftwareEmulatedGlRenderer(glRenderer);
+        MobileHost.PreferReducedGlassEffects = useSoftware;
+        MobileHost.PreferReducedMotion = useSoftware;
+        var renderer = GlesRenderer.CreateDeferred(preferGpu: !useSoftware);
+        renderer.ConfigureCacheOptions(new RenderCacheOptions
+        {
+            MaxGpuResourceBytes = 32 * mib,
+            MaxGpuImageCacheBytes = 12 * mib,
+            MaxGpuLayerCacheBytes = 10 * mib,
+            MaxRasterImageCacheBytes = 12 * mib,
+            MaxGlyphCacheBytes = 4 * mib,
+        });
+        _renderer = renderer;
+        _window = window;
+        Log.Info("OctopusApp", $"Android GL_RENDERER='{glRenderer ?? "(unknown)"}' -> selected AwAUI renderer='{renderer.Name}'");
+
         var fonts = ArcFonts.CreateFontCollection(includeSystemFonts: true);
         var textEngine = new DefaultTextEngine(fonts);
 
@@ -258,17 +287,123 @@ public sealed class MainActivity : AwAUIAndroidActivity
 
                 if (application.PlatformBridge is { } bridge)
                 {
+                    _platformBridge = bridge;
                     bridge.AttachWindow(window);
                     host.SafeAreaChanged += bridge.SafeArea.UpdateSafeArea;
+                    SyncSystemBarInsets(bridge);
                 }
 
-                window.PrefersDarkChanged += isDark => MobilePreferences.Current.ApplyTheme(isDark);
+                window.PrefersDarkChanged += isDark =>
+                {
+                    MobilePreferences.Current.ApplyTheme(isDark);
+                    _platformBridge?.SyncSystemBars(isDark);
+                };
                 MobilePreferences.Current.ApplyTheme(window.PrefersDark);
+                _platformBridge?.SyncSystemBars(window.PrefersDark);
             },
         };
 
         var attachment = lifetime.Attach(application);
-        return new AndroidHostSession(attachment, renderer, UnregisterNetworkCallback);
+        Window?.DecorView?.Post(() =>
+        {
+            Window?.DecorView?.RequestApplyInsets();
+            if (_platformBridge is { } bridge)
+            {
+                SyncSystemBarInsets(bridge);
+            }
+
+            if (_renderer is GlesRenderBackend gles)
+            {
+                Log.Info("OctopusApp", $"AwAUI Android renderer: {gles.Name} (fallback={gles.IsSoftwareFallback}, reason={gles.FallbackReason ?? "none"})");
+            }
+        });
+        return new AndroidHostSession(attachment, renderer, () =>
+        {
+            _renderer = null;
+            _platformBridge = null;
+            _window = null;
+            UnregisterNetworkCallback();
+        });
+    }
+
+    private static bool IsSoftwareEmulatedGlRenderer(string? glRenderer)
+    {
+        var env = Environment.GetEnvironmentVariable("AWAUI_RENDERER")?.Trim();
+        if (string.Equals(env, "software", StringComparison.OrdinalIgnoreCase)) return true;
+        if (string.Equals(env, "gles", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(env, "gpu", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        if (string.IsNullOrWhiteSpace(glRenderer)) return false;
+        return glRenderer.Contains("SwiftShader", StringComparison.OrdinalIgnoreCase)
+            || glRenderer.Contains("llvmpipe", StringComparison.OrdinalIgnoreCase)
+            || glRenderer.Contains("softpipe", StringComparison.OrdinalIgnoreCase)
+            || glRenderer.Contains("Software", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static string? ProbeGlRendererName()
+    {
+        EGLDisplay? display = null;
+        EGLSurface? surface = null;
+        EGLContext? context = null;
+        try
+        {
+            display = EGL14.EglGetDisplay(EGL14.EglDefaultDisplay);
+            if (display is null || display == EGL14.EglNoDisplay) return null;
+
+            var version = new int[2];
+            if (!EGL14.EglInitialize(display, version, 0, version, 1)) return null;
+
+            int[] configAttribs =
+            [
+                EGL14.EglRenderableType, EGL14.EglOpenglEs2Bit,
+                EGL14.EglSurfaceType, EGL14.EglPbufferBit,
+                EGL14.EglNone,
+            ];
+            var configs = new EGLConfig[1];
+            var numConfigs = new int[1];
+            if (!EGL14.EglChooseConfig(display, configAttribs, 0, configs, 0, 1, numConfigs, 0)
+                || numConfigs[0] <= 0
+                || configs[0] is null)
+            {
+                return null;
+            }
+
+            int[] contextAttribs = [EGL14.EglContextClientVersion, 2, EGL14.EglNone];
+            context = EGL14.EglCreateContext(display, configs[0], EGL14.EglNoContext, contextAttribs, 0);
+            if (context is null || context == EGL14.EglNoContext) return null;
+
+            int[] surfaceAttribs = [EGL14.EglWidth, 1, EGL14.EglHeight, 1, EGL14.EglNone];
+            surface = EGL14.EglCreatePbufferSurface(display, configs[0], surfaceAttribs, 0);
+            if (surface is null || surface == EGL14.EglNoSurface) return null;
+
+            if (!EGL14.EglMakeCurrent(display, surface, surface, context)) return null;
+            return GLES20.GlGetString(GLES20.GlRenderer);
+        }
+        catch (Java.Lang.Exception)
+        {
+            return null;
+        }
+        finally
+        {
+            if (display is not null && display != EGL14.EglNoDisplay)
+            {
+                EGL14.EglMakeCurrent(display, EGL14.EglNoSurface, EGL14.EglNoSurface, EGL14.EglNoContext);
+                if (surface is not null && surface != EGL14.EglNoSurface)
+                {
+                    EGL14.EglDestroySurface(display, surface);
+                }
+
+                if (context is not null && context != EGL14.EglNoContext)
+                {
+                    EGL14.EglDestroyContext(display, context);
+                }
+
+                EGL14.EglTerminate(display);
+            }
+        }
     }
 
     protected override void OnResume()
@@ -276,6 +411,29 @@ public sealed class MainActivity : AwAUIAndroidActivity
         base.OnResume();
         Current = new WeakReference<MainActivity>(this);
         MobileHost.NotifyForegrounded();
+        Window?.DecorView?.RequestApplyInsets();
+        if (_platformBridge is { } bridge)
+        {
+            SyncSystemBarInsets(bridge);
+        }
+    }
+
+    public override void OnWindowFocusChanged(bool hasFocus)
+    {
+        base.OnWindowFocusChanged(hasFocus);
+        if (hasFocus && _platformBridge is { } bridge)
+        {
+            SyncSystemBarInsets(bridge);
+        }
+    }
+
+    public override void OnTrimMemory([GeneratedEnum] TrimMemory level)
+    {
+        base.OnTrimMemory(level);
+        if (level >= TrimMemory.RunningLow)
+        {
+            _renderer?.TrimMemory(aggressive: level >= TrimMemory.UiHidden);
+        }
     }
 
     protected override void OnStop()
@@ -284,7 +442,40 @@ public sealed class MainActivity : AwAUIAndroidActivity
         // Launching our own full-screen QrScannerActivity covers MainActivity without leaving the app.
         if (!AndroidQrScanner.IsActive)
         {
+            _renderer?.TrimMemory(aggressive: true);
             MobileHost.NotifyBackgrounded();
+        }
+    }
+
+    private void SyncSystemBarInsets(MobilePlatformBridge bridge)
+    {
+        bridge.RefreshSafeAreaFromWindow();
+        var decorView = Window?.DecorView;
+        var rootInsets = decorView?.RootWindowInsets;
+        if (rootInsets is null) return;
+
+        var density = Math.Max(1.0, _window?.RenderScale ?? Resources?.DisplayMetrics?.Density ?? 1.0);
+        if (OperatingSystem.IsAndroidVersionAtLeast(30))
+        {
+            var bars = rootInsets.GetInsets(global::Android.Views.WindowInsets.Type.SystemBars() | global::Android.Views.WindowInsets.Type.DisplayCutout());
+            if (bars is not null)
+            {
+                bridge.SafeArea.UpdateSafeArea(new Thickness(
+                    bars.Left / density,
+                    bars.Top / density,
+                    bars.Right / density,
+                    bars.Bottom / density));
+            }
+        }
+        else
+        {
+#pragma warning disable CA1422 // Fallback for Android 7-10 where WindowInsets.Type is unavailable.
+            bridge.SafeArea.UpdateSafeArea(new Thickness(
+                rootInsets.SystemWindowInsetLeft / density,
+                rootInsets.SystemWindowInsetTop / density,
+                rootInsets.SystemWindowInsetRight / density,
+                rootInsets.SystemWindowInsetBottom / density));
+#pragma warning restore CA1422
         }
     }
 
@@ -385,7 +576,7 @@ public sealed class MainActivity : AwAUIAndroidActivity
         }
     }
 
-    private sealed class AndroidHostSession(IDisposable attachment, SoftwareRenderBackend renderer, Action onDispose) : IDisposable
+    private sealed class AndroidHostSession(IDisposable attachment, RenderBackend renderer, Action onDispose) : IDisposable
     {
         private int _disposed;
 

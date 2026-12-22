@@ -278,7 +278,7 @@ internal sealed partial class RelayCoWorkJsonContext : JsonSerializerContext;
 /// </summary>
 public static class RelayCoWorkClient
 {
-    private static readonly Lazy<HttpClient> HttpClientLazy = new(static () => new HttpClient(RelayHttp.CreateRelayHandler())
+    private static readonly Lazy<HttpClient> HttpClientLazy = new(static () => new HttpClient(RelayHttp.SharedRelayHandler, disposeHandler: false)
     {
         Timeout = TimeSpan.FromSeconds(15),
     });

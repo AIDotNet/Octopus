@@ -2,6 +2,7 @@ using System.Collections.ObjectModel;
 using Octopus.Mobile.Teams;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Relay;
+using Octopus.RemoteDesktop.AwAUI;
 using Octopus.Terminal;
 
 namespace Octopus.Mobile.Workspace;
@@ -20,6 +21,8 @@ public interface IAccountSession
     Uri? PendingSignInUri => null;
     string? LastSignInError => null;
     CoWorkIntegrationStatus? CachedCoWorkStatus => null;
+    CoWorkTeamsInfo? CachedCoWorkTeams => null;
+    CoWorkRechargeOptionsInfo? CachedCoWorkRechargeOptions => null;
 
     event Action? Changed;
 
@@ -104,10 +107,16 @@ public interface IRemoteWorkspace
     Task<RemoteBot> CreateBotAsync(RemoteHost host, string name, string agentId, string soul, CancellationToken cancellationToken = default);
     Task ToggleScheduleAsync(BotCalendarEntry schedule, bool enabled, CancellationToken cancellationToken = default);
 
+    /// <summary>Removes a paired host (including stale cloud hosts) from the mobile device list (#423).</summary>
+    Task RemoveHostAsync(RemoteHost host, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
     // Interactive Bot management
     Task<RemoteSession> CreateBotChatAsync(RemoteBot bot, string? title = null, string? agentId = null, CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("Bot chat creation is not supported by this workspace.");
     Task<RemoteSession> OpenBotChatAsync(RemoteBot bot, RemoteSession chat, CancellationToken cancellationToken = default) =>
+        Task.FromResult(chat);
+    Task<RemoteSession> ClearBotChatAsync(RemoteBot bot, RemoteSession chat, CancellationToken cancellationToken = default) =>
         Task.FromResult(chat);
     Task<BotDocumentContent> ReadBotDocumentAsync(RemoteBot bot, string fileName, CancellationToken cancellationToken = default) =>
         Task.FromResult(new BotDocumentContent(fileName, string.Equals(fileName, "MEMORY.md", StringComparison.OrdinalIgnoreCase) ? bot.MemoryMarkdown : bot.SoulMarkdown, [], CanSave: true));
@@ -115,6 +124,14 @@ public interface IRemoteWorkspace
         Task.CompletedTask;
     Task SetBotPausedAsync(RemoteBot bot, bool isPaused, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
+    Task<IReadOnlyList<AgentChoiceMessage>> ListBotDefaultModelsAsync(RemoteBot bot, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<AgentChoiceMessage>>([]);
+    Task RefreshHostAgentsAsync(RemoteHost host, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+    Task UpdateBotConfigAsync(RemoteBot bot, string? backendRef, string? model, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+    Task UpdateBotConfigAsync(RemoteBot bot, string? agentId, string? backendRef, string? model, CancellationToken cancellationToken = default) =>
+        UpdateBotConfigAsync(bot, backendRef, model, cancellationToken);
     Task ToggleBotChannelAsync(RemoteBot bot, BotChannelBinding channel, bool enabled, CancellationToken cancellationToken = default) =>
         Task.CompletedTask;
     Task ResolveBotWorkItemAsync(RemoteBot bot, RemoteBotWorkItem item, string? status = null, CancellationToken cancellationToken = default) =>
@@ -129,6 +146,17 @@ public interface IRemoteWorkspace
         Task.CompletedTask;
     Task<RemoteHost?> ConnectCloudHostAsync(RemoteHost host, CancellationToken cancellationToken = default) =>
         Task.FromResult<RemoteHost?>(host);
+    Task<RemoteDesktopSession> AttachCloudDesktopAsync(
+        RemoteHost host,
+        int width = 1280,
+        int height = 800,
+        bool launchChrome = true,
+        CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("Cloud remote desktop is not supported by this workspace.");
+    Task OpenCloudDesktopUrlAsync(RemoteHost host, string url, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+    Task StopCloudDesktopAsync(RemoteHost host, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
 
     // Remote Platform Management (Usage, SSH Tunnels, Desktop Settings)
     Task<RemoteUsageSummary> GetUsageSummaryAsync(RemoteHost host, bool forceRefresh = false, CancellationToken cancellationToken = default) =>

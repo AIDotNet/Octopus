@@ -1,8 +1,11 @@
+using System.Globalization;
 using AwA.Arc;
 using AwA.Arc.Mobile;
 using AwAUI.UI;
+using Octopus.Core.Agents;
 using Octopus.Mobile.Account;
 using Octopus.Mobile.Bots;
+using Octopus.Mobile.Common;
 using Octopus.Mobile.Conversations;
 using Octopus.Mobile.Diagnostics;
 using Octopus.Mobile.Files;
@@ -34,10 +37,12 @@ public sealed class MobileAwShell : Component, INavigator
     private readonly MobileUpdater _updater;
     private readonly MobileVoiceService _voice;
     private readonly MobilePlatformBridge _bridge;
-    private MobileNavigationStack _stack = new();
+    private MobileNavigationStack _stack = new() { Key = "nav-stack-0" };
+    private int _stackGeneration;
     private readonly List<Node> _pushedPages = [];
     private MainTabsPage? _mainTabs;
     private bool _showingMainTabs;
+    private string? _pendingProviderImportUri;
     private IDisposable? _backSubscription;
 
     public MobileAwShell(
@@ -75,6 +80,8 @@ public sealed class MobileAwShell : Component, INavigator
             ArcTheme.Attach(Root);
         }
         _account.Changed += OnAccountChanged;
+        MobilePreferences.Current.Changed += OnPreferencesChanged;
+        _bridge.SafeArea.SafeAreaChanged += OnSafeAreaChanged;
         MobileHost.DeepLinkReceived += HandleDeepLink;
         _backSubscription = MobileBackNavigation.Register(MobileBackPriority.Navigation, Back);
 
@@ -88,8 +95,14 @@ public sealed class MobileAwShell : Component, INavigator
     {
         DetachBackNavigation();
         _account.Changed -= OnAccountChanged;
+        MobilePreferences.Current.Changed -= OnPreferencesChanged;
+        _bridge.SafeArea.SafeAreaChanged -= OnSafeAreaChanged;
         MobileHost.DeepLinkReceived -= HandleDeepLink;
     }
+
+    private void OnPreferencesChanged() => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
+
+    private void OnSafeAreaChanged(AwAUI.Platform.Thickness _) => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
 
     internal void DetachBackNavigation()
     {
@@ -98,12 +111,35 @@ public sealed class MobileAwShell : Component, INavigator
         _mainTabs?.DetachBackNavigation();
     }
 
-    protected override Node Build() =>
-        new Div
+    protected override Node Build()
+    {
+        var topInset = Math.Max(0, _bridge.SafeArea.Top);
+        var children = new List<Node>(2);
+        if (topInset > 0)
         {
-            Class = "mob-shell",
+            var topPx = topInset.ToString("0.##", CultureInfo.InvariantCulture);
+            var statusSpacer = new Div
+            {
+                Class = "mob-safe-top-spacer",
+                Style = $"height: {topPx}px; min-height: {topPx}px;",
+            };
+            statusSpacer.Attributes["data-testid"] = "mob-safe-top-spacer";
+            statusSpacer.Attributes["aria-hidden"] = "true";
+            children.Add(statusSpacer);
+        }
+
+        children.Add(new Div
+        {
+            Class = "mob-shell-content",
             Children = [_stack],
+        });
+
+        return new Div
+        {
+            Class = MobilePreferences.Current.CompactDensity ? "mob-shell mob-compact" : "mob-shell",
+            Children = [.. children],
         };
+    }
 
     private void OnAccountChanged()
     {
@@ -123,7 +159,14 @@ public sealed class MobileAwShell : Component, INavigator
     {
         CloseAllPushed();
         _stack.Navigated -= OnStackNavigated;
-        _stack = new MobileNavigationStack { IsSwipeBackEnabled = true };
+        // Key each stack generation so AwAUI's reconciler mounts the new MobileNavigationStack
+        // instead of adopting its props into the previous mounted instance (which would orphan _stack
+        // and silently drop all subsequent PushPage/Back calls after sign-in or Local mode).
+        _stack = new MobileNavigationStack
+        {
+            Key = $"nav-stack-{++_stackGeneration}",
+            IsSwipeBackEnabled = true,
+        };
         _stack.Navigated += OnStackNavigated;
 
         _showingMainTabs = _account.IsSignedIn || _account.IsLocalOnly;
@@ -138,6 +181,12 @@ public sealed class MobileAwShell : Component, INavigator
                 SafeArea = _bridge.SafeArea,
             };
             _stack.Root = _mainTabs;
+            if (!string.IsNullOrWhiteSpace(_pendingProviderImportUri))
+            {
+                var pendingUri = _pendingProviderImportUri;
+                _pendingProviderImportUri = null;
+                ShowProviderImport(pendingUri);
+            }
         }
         else
         {
@@ -189,6 +238,19 @@ public sealed class MobileAwShell : Component, INavigator
                 break;
             case "teams":
                 ShowTeams();
+                break;
+            case "provider":
+                if (ProviderImportLink.IsProviderImportUri(uri))
+                {
+                    if (_showingMainTabs)
+                    {
+                        ShowProviderImport(uri.AbsoluteUri);
+                    }
+                    else
+                    {
+                        _pendingProviderImportUri = uri.AbsoluteUri;
+                    }
+                }
                 break;
             case "diagnostics":
                 ShowDiagnostics();
@@ -325,6 +387,9 @@ public sealed class MobileAwShell : Component, INavigator
     public void ShowBot(RemoteBot bot, BotDetailTab initialTab = BotDetailTab.Sessions) =>
         PushPage(new BotDetailPage { Bot = bot, InitialTab = initialTab, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
 
+    public void ShowCloudDesktop(RemoteHost host) =>
+        PushPage(new CloudDesktopPage { Host = host, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
+
     public void ShowBotGroup(RemoteBotGroup group) =>
         PushPage(new BotGroupPage { Group = group, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
 
@@ -389,6 +454,15 @@ public sealed class MobileAwShell : Component, INavigator
 
     public void ShowDesktopSettings(RemoteHost? host = null) =>
         PushPage(new DesktopSettingsPage { Host = host, Workspace = _workspace, Navigator = this, SafeArea = _bridge.SafeArea });
+
+    public void ShowProviderImport(string importUri) =>
+        PushPage(new ProviderImportPage
+        {
+            ImportUri = importUri,
+            Workspace = _workspace,
+            Navigator = this,
+            SafeArea = _bridge.SafeArea,
+        });
 
     public void ShowTab(string tabId)
     {

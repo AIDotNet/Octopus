@@ -124,62 +124,55 @@ public sealed class SettingsPage : Component
         {
             Header = MobileLangResources.Get(MobileLangResourceKind.SettingsSectionAppearance),
             Inset = true,
+            Class = "mob-list-group",
             Children =
             [
-                new ListCell
-                {
-                    Title = MobileLangResources.Get(MobileLangResourceKind.SettingsTheme),
-                    Children =
-                    [
-                        new Segmented
+                BuildStackedSettingCell(
+                    title: MobileLangResources.Get(MobileLangResourceKind.SettingsTheme),
+                    subtitle: null,
+                    control: new Segmented
+                    {
+                        Value = themeValue,
+                        FullWidth = true,
+                        ValueChanged = v =>
                         {
-                            Value = themeValue,
-                            FullWidth = true,
-                            ValueChanged = v =>
+                            prefs.ThemeMode = v switch
                             {
-                                prefs.ThemeMode = v switch
-                                {
-                                    "dark" => MobileThemeMode.Dark,
-                                    "light" => MobileThemeMode.Light,
-                                    _ => MobileThemeMode.System,
-                                };
-                            },
-                            Items =
-                            [
-                                new SegmentedItem("system", MobileLangResources.Get(MobileLangResourceKind.SettingsThemeSystem)),
-                                new SegmentedItem("light", MobileLangResources.Get(MobileLangResourceKind.SettingsThemeLight)),
-                                new SegmentedItem("dark", MobileLangResources.Get(MobileLangResourceKind.SettingsThemeDark)),
-                            ],
+                                "dark" => MobileThemeMode.Dark,
+                                "light" => MobileThemeMode.Light,
+                                _ => MobileThemeMode.System,
+                            };
                         },
-                    ],
-                },
-                new ListCell
-                {
-                    Title = MobileLangResources.Get(MobileLangResourceKind.SettingsLanguage),
-                    Children =
-                    [
-                        new Segmented
+                        Items =
+                        [
+                            new SegmentedItem("system", MobileLangResources.Get(MobileLangResourceKind.SettingsThemeSystem)),
+                            new SegmentedItem("light", MobileLangResources.Get(MobileLangResourceKind.SettingsThemeLight)),
+                            new SegmentedItem("dark", MobileLangResources.Get(MobileLangResourceKind.SettingsThemeDark)),
+                        ],
+                    }),
+                BuildStackedSettingCell(
+                    title: MobileLangResources.Get(MobileLangResourceKind.SettingsLanguage),
+                    subtitle: null,
+                    control: new Segmented
+                    {
+                        Value = langValue,
+                        FullWidth = true,
+                        ValueChanged = v =>
                         {
-                            Value = langValue,
-                            FullWidth = true,
-                            ValueChanged = v =>
+                            prefs.LanguageMode = v switch
                             {
-                                prefs.LanguageMode = v switch
-                                {
-                                    "zh-CN" => MobileLanguageMode.ZhCN,
-                                    "en-US" => MobileLanguageMode.EnUS,
-                                    _ => MobileLanguageMode.System,
-                                };
-                            },
-                            Items =
-                            [
-                                new SegmentedItem("system", MobileLangResources.Get(MobileLangResourceKind.SettingsLanguageSystem)),
-                                new SegmentedItem("zh-CN", "简体中文"),
-                                new SegmentedItem("en-US", "English"),
-                            ],
+                                "zh-CN" => MobileLanguageMode.ZhCN,
+                                "en-US" => MobileLanguageMode.EnUS,
+                                _ => MobileLanguageMode.System,
+                            };
                         },
-                    ],
-                },
+                        Items =
+                        [
+                            new SegmentedItem("system", MobileLangResources.Get(MobileLangResourceKind.SettingsLanguageSystem)),
+                            new SegmentedItem("zh-CN", "简体中文"),
+                            new SegmentedItem("en-US", "English"),
+                        ],
+                    }),
                 new ListCell
                 {
                     Title = MobileLangResources.Get(MobileLangResourceKind.SettingsCompactDensity),
@@ -242,6 +235,7 @@ public sealed class SettingsPage : Component
         {
             Header = MobileLangResources.Get(MobileLangResourceKind.SettingsSectionPerformance),
             Inset = true,
+            Class = "mob-list-group",
             Children = [.. perfRows],
         };
         var perfWrap = new Div { Style = "width:100%;", Children = [perfGroup] };
@@ -253,6 +247,7 @@ public sealed class SettingsPage : Component
         {
             Header = MobileLangResources.Get(MobileLangResourceKind.SettingsSectionTerminal),
             Inset = true,
+            Class = "mob-list-group",
             Children =
             [
                 new ListItem
@@ -265,7 +260,6 @@ public sealed class SettingsPage : Component
                 },
                 new ListCell
                 {
-                    Title = MobileLangResources.Get(MobileLangResourceKind.SettingsTerminalFontSize),
                     Children =
                     [
                         new TouchSlider
@@ -326,33 +320,29 @@ public sealed class SettingsPage : Component
                     CheckedChanged = v => prefs.BackgroundNotificationsEnabled = v,
                 },
             },
-            new ListCell
-            {
-                Title = MobileLangResources.Get(MobileLangResourceKind.SettingsNotificationTier),
-                Children =
-                [
-                    new Segmented
+            BuildStackedSettingCell(
+                title: MobileLangResources.Get(MobileLangResourceKind.SettingsNotificationTier),
+                subtitle: null,
+                control: new Segmented
+                {
+                    Value = tierValue,
+                    FullWidth = true,
+                    ValueChanged = v =>
                     {
-                        Value = tierValue,
-                        FullWidth = true,
-                        ValueChanged = v =>
+                        prefs.NotificationTier = v switch
                         {
-                            prefs.NotificationTier = v switch
-                            {
-                                "action" => MobileNotificationTier.ActionRequiredOnly,
-                                "silent" => MobileNotificationTier.Silent,
-                                _ => MobileNotificationTier.All,
-                            };
-                        },
-                        Items =
-                        [
-                            new SegmentedItem("all", MobileLangResources.Get(MobileLangResourceKind.SettingsNotificationTierAll)),
-                            new SegmentedItem("action", MobileLangResources.Get(MobileLangResourceKind.SettingsNotificationTierActionOnly)),
-                            new SegmentedItem("silent", MobileLangResources.Get(MobileLangResourceKind.SettingsNotificationTierSilent)),
-                        ],
+                            "action" => MobileNotificationTier.ActionRequiredOnly,
+                            "silent" => MobileNotificationTier.Silent,
+                            _ => MobileNotificationTier.All,
+                        };
                     },
-                ],
-            },
+                    Items =
+                    [
+                        new SegmentedItem("all", MobileLangResources.Get(MobileLangResourceKind.SettingsNotificationTierAll)),
+                        new SegmentedItem("action", MobileLangResources.Get(MobileLangResourceKind.SettingsNotificationTierActionOnly)),
+                        new SegmentedItem("silent", MobileLangResources.Get(MobileLangResourceKind.SettingsNotificationTierSilent)),
+                    ],
+                }),
             new ListCell
             {
                 Title = MobileLangResources.Get(MobileLangResourceKind.SettingsNotifyApprovals),
@@ -397,44 +387,40 @@ public sealed class SettingsPage : Component
 
         if (prefs.QuietHoursEnabled)
         {
-            var quietHoursCell = new ListCell
-            {
-                Title = $"{MobileLangResources.Get(MobileLangResourceKind.SettingsQuietHoursStart)} / {MobileLangResources.Get(MobileLangResourceKind.SettingsQuietHoursEnd)}",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "mob-chip-wrap",
-                        Children =
-                        [
-                            new MobileButton
-                            {
-                                Label = $"{MobileLangResources.Get(MobileLangResourceKind.SettingsQuietHoursStart)} {prefs.QuietHoursStartHour:00}:00 (-)",
-                                Variant = MobileButtonVariant.Tinted,
-                                OnClick = _ => prefs.QuietHoursStartHour = (prefs.QuietHoursStartHour + 23) % 24,
-                            },
-                            new MobileButton
-                            {
-                                Label = $"{MobileLangResources.Get(MobileLangResourceKind.SettingsQuietHoursStart)} {prefs.QuietHoursStartHour:00}:00 (+)",
-                                Variant = MobileButtonVariant.Tinted,
-                                OnClick = _ => prefs.QuietHoursStartHour = (prefs.QuietHoursStartHour + 1) % 24,
-                            },
-                            new MobileButton
-                            {
-                                Label = $"{MobileLangResources.Get(MobileLangResourceKind.SettingsQuietHoursEnd)} {prefs.QuietHoursEndHour:00}:00 (-)",
-                                Variant = MobileButtonVariant.Tinted,
-                                OnClick = _ => prefs.QuietHoursEndHour = (prefs.QuietHoursEndHour + 23) % 24,
-                            },
-                            new MobileButton
-                            {
-                                Label = $"{MobileLangResources.Get(MobileLangResourceKind.SettingsQuietHoursEnd)} {prefs.QuietHoursEndHour:00}:00 (+)",
-                                Variant = MobileButtonVariant.Tinted,
-                                OnClick = _ => prefs.QuietHoursEndHour = (prefs.QuietHoursEndHour + 1) % 24,
-                            },
-                        ],
-                    },
-                ],
-            };
+            var quietHoursCell = BuildStackedSettingCell(
+                title: $"{MobileLangResources.Get(MobileLangResourceKind.SettingsQuietHoursStart)} / {MobileLangResources.Get(MobileLangResourceKind.SettingsQuietHoursEnd)}",
+                subtitle: null,
+                control: new Div
+                {
+                    Class = "mob-chip-wrap",
+                    Children =
+                    [
+                        new MobileButton
+                        {
+                            Label = $"{MobileLangResources.Get(MobileLangResourceKind.SettingsQuietHoursStart)} {prefs.QuietHoursStartHour:00}:00 (-)",
+                            Variant = MobileButtonVariant.Tinted,
+                            OnClick = _ => prefs.QuietHoursStartHour = (prefs.QuietHoursStartHour + 23) % 24,
+                        },
+                        new MobileButton
+                        {
+                            Label = $"{MobileLangResources.Get(MobileLangResourceKind.SettingsQuietHoursStart)} {prefs.QuietHoursStartHour:00}:00 (+)",
+                            Variant = MobileButtonVariant.Tinted,
+                            OnClick = _ => prefs.QuietHoursStartHour = (prefs.QuietHoursStartHour + 1) % 24,
+                        },
+                        new MobileButton
+                        {
+                            Label = $"{MobileLangResources.Get(MobileLangResourceKind.SettingsQuietHoursEnd)} {prefs.QuietHoursEndHour:00}:00 (-)",
+                            Variant = MobileButtonVariant.Tinted,
+                            OnClick = _ => prefs.QuietHoursEndHour = (prefs.QuietHoursEndHour + 23) % 24,
+                        },
+                        new MobileButton
+                        {
+                            Label = $"{MobileLangResources.Get(MobileLangResourceKind.SettingsQuietHoursEnd)} {prefs.QuietHoursEndHour:00}:00 (+)",
+                            Variant = MobileButtonVariant.Tinted,
+                            OnClick = _ => prefs.QuietHoursEndHour = (prefs.QuietHoursEndHour + 1) % 24,
+                        },
+                    ],
+                });
             var quietWrap = new Div { Style = "width:100%;", Children = [quietHoursCell] };
             quietWrap.Attributes["data-testid"] = "settings-quiet-hours-controls";
             notifRows.Add(quietWrap);
@@ -444,6 +430,7 @@ public sealed class SettingsPage : Component
         {
             Header = MobileLangResources.Get(MobileLangResourceKind.SettingsSectionNotifications),
             Inset = true,
+            Class = "mob-list-group",
             Children = [.. notifRows],
         });
 
@@ -462,6 +449,7 @@ public sealed class SettingsPage : Component
         {
             Header = MobileLangResources.Get(MobileLangResourceKind.SettingsSectionStorage),
             Inset = true,
+            Class = "mob-list-group",
             Children =
             [
                 new ListCell
@@ -475,38 +463,33 @@ public sealed class SettingsPage : Component
         });
 
         // 6. Updates & Defer Cadence
-        var deferCell = new ListCell
-        {
-            Title = MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDefer),
-            Subtitle = MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDeferHint),
-            Children =
-            [
-                new Segmented
+        var deferCell = BuildStackedSettingCell(
+            title: MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDefer),
+            subtitle: MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDeferHint),
+            control: new Segmented
+            {
+                Value = deferValue,
+                FullWidth = true,
+                ValueChanged = v =>
                 {
-                    Value = deferValue,
-                    FullWidth = true,
-                    ValueChanged = v =>
+                    prefs.UpdateDeferDays = v switch
                     {
-                        prefs.UpdateDeferDays = v switch
-                        {
-                            "3" => UpdateSettingValues.Defer3Days,
-                            "7" => UpdateSettingValues.Defer7Days,
-                            "14" => UpdateSettingValues.Defer14Days,
-                            "30" => UpdateSettingValues.Defer30Days,
-                            _ => UpdateSettingValues.DeferImmediate,
-                        };
-                    },
-                    Items =
-                    [
-                        new SegmentedItem("0", MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDeferImmediate)),
-                        new SegmentedItem("3", MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDefer3Days)),
-                        new SegmentedItem("7", MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDefer7Days)),
-                        new SegmentedItem("14", MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDefer14Days)),
-                        new SegmentedItem("30", MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDefer30Days)),
-                    ],
+                        "3" => UpdateSettingValues.Defer3Days,
+                        "7" => UpdateSettingValues.Defer7Days,
+                        "14" => UpdateSettingValues.Defer14Days,
+                        "30" => UpdateSettingValues.Defer30Days,
+                        _ => UpdateSettingValues.DeferImmediate,
+                    };
                 },
-            ],
-        };
+                Items =
+                [
+                    new SegmentedItem("0", MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDeferImmediate)),
+                    new SegmentedItem("3", MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDefer3Days)),
+                    new SegmentedItem("7", MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDefer7Days)),
+                    new SegmentedItem("14", MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDefer14Days)),
+                    new SegmentedItem("30", MobileLangResources.Get(MobileLangResourceKind.SettingsUpdateDefer30Days)),
+                ],
+            });
         var deferWrap = new Div { Style = "width:100%;", Children = [deferCell] };
         deferWrap.Attributes["data-testid"] = "settings-update-defer";
 
@@ -514,6 +497,7 @@ public sealed class SettingsPage : Component
         {
             Header = MobileLangResources.Get(MobileLangResourceKind.SettingsSectionUpdates),
             Inset = true,
+            Class = "mob-list-group",
             Children =
             [
                 new ListItem
@@ -542,6 +526,34 @@ public sealed class SettingsPage : Component
                 OnBack = () => Navigator?.Back(),
             },
             Children = [new Div { Class = "mob-body", Children = [.. children] }],
+        };
+    }
+
+    private static ListCell BuildStackedSettingCell(string title, string? subtitle, Node control)
+    {
+        var headerNodes = new List<Node>
+        {
+            new Text(title) { Class = "mob-setting-title" },
+        };
+        if (!string.IsNullOrWhiteSpace(subtitle))
+        {
+            headerNodes.Add(new Text(subtitle) { Class = "mob-setting-hint" });
+        }
+
+        return new ListCell
+        {
+            Children =
+            [
+                new Div
+                {
+                    Class = "mob-setting-stack",
+                    Children =
+                    [
+                        new Div { Class = "mob-setting-header", Children = [.. headerNodes] },
+                        control,
+                    ],
+                },
+            ],
         };
     }
 

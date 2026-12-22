@@ -7,12 +7,14 @@ using Octopus.App.Bots.Channels;
 using Octopus.App.Bots.Groups;
 using Octopus.App.Composition;
 using Octopus.App.Platform;
+using Octopus.App.Remote;
 using Octopus.App.Sidebar;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Bots.Channels;
 using Octopus.Core.Projects;
 using Octopus.Platform;
+using Octopus.Remote.Client;
 using Octopus.Storage;
 
 namespace Octopus.App.Bots.Live;
@@ -90,6 +92,9 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         ?? _resolvedBotScheduleMcp
         ?? _ownedBotScheduleMcp
         ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<BotScheduleMcpServer>() : null);
+
+    /// <summary>Optional delegate resolving a connected <see cref="RemoteHostClient"/> from a Bot's <see cref="BotDefinition.HostDeviceKey"/>.</summary>
+    public Func<string?, RemoteHostClient?>? RemoteHostClientResolver { get; set; }
 
     [ObservableProperty]
     public partial IReadOnlyList<BotDefinition> Bots { get; private set; } = [];
@@ -562,13 +567,103 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         return chat;
     }
 
-    /// <summary>Explicitly closes a bot chat (#391) and flushes persistence so passive operations cannot reopen it.</summary>
+    /// <summary>Explicitly closes a bot chat (#391, #413) and flushes persistence so passive operations or remote sync cannot reopen it.</summary>
     public void CloseChat(string botId, string chatId)
     {
         ThrowIfDisposed();
+        var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
         _bots.CloseChat(botId, chatId);
         _botStore.Flush();
         SyncSnapshots();
+
+        if (bot is not null && AwBotUiHelpers.IsRemote(bot))
+        {
+            var client = ResolveRemoteClient(bot.HostDeviceKey);
+            if (client is not null)
+            {
+                _ = CloseRemoteBotChatBestEffortAsync(client, bot.Id, chatId);
+            }
+        }
+    }
+
+    private RemoteHostClient? ResolveRemoteClient(string? hostDeviceKey)
+    {
+        if (string.IsNullOrWhiteSpace(hostDeviceKey))
+        {
+            return null;
+        }
+
+        if (RemoteHostClientResolver is { } resolver)
+        {
+            return resolver(hostDeviceKey);
+        }
+
+        var runtime = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<RemoteClientRuntime>() : null;
+        if (runtime is null)
+        {
+            return null;
+        }
+
+        var trimmed = hostDeviceKey.Trim();
+        if (runtime.ClientOf(trimmed) is { } direct)
+        {
+            return direct;
+        }
+
+        var normalized = trimmed.StartsWith("remote:", StringComparison.OrdinalIgnoreCase)
+            ? trimmed["remote:".Length..]
+            : trimmed.StartsWith("cloud:", StringComparison.OrdinalIgnoreCase)
+                ? trimmed["cloud:".Length..]
+                : trimmed;
+        return !string.Equals(normalized, trimmed, StringComparison.Ordinal)
+            ? runtime.ClientOf(normalized)
+            : null;
+    }
+
+    private static async Task CloseRemoteBotChatBestEffortAsync(RemoteHostClient client, string botId, string chatId)
+    {
+        try
+        {
+            await client.CloseBotChatAsync(botId, chatId, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or OperationCanceledException)
+        {
+            // Best-effort remote notification: local closed state is already persisted.
+        }
+    }
+
+    /// <summary>
+    /// Clears a bot chat's persisted session id and preview state (including Home Chat) and notifies the remote host
+    /// so the host resets its ACP conversation and never replays old messages on reconnect.
+    /// </summary>
+    public void ClearChat(string botId, string chatId)
+    {
+        ThrowIfDisposed();
+        var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+        _bots.ClearChat(botId, chatId);
+        _botStore.Flush();
+        SyncSnapshots();
+
+        if (bot is not null && AwBotUiHelpers.IsRemote(bot))
+        {
+            var client = ResolveRemoteClient(bot.HostDeviceKey);
+            if (client is not null)
+            {
+                _ = ClearRemoteBotChatBestEffortAsync(client, bot.Id, chatId);
+            }
+        }
+    }
+
+    private static async Task ClearRemoteBotChatBestEffortAsync(RemoteHostClient client, string botId, string chatId)
+    {
+        try
+        {
+            await client.ClearBotChatAsync(botId, chatId, CancellationToken.None).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or OperationCanceledException or Octopus.Remote.Protocol.RemoteException)
+        {
+            // Best-effort remote notification: local cleared state is already persisted.
+        }
     }
 
     /// <summary>Explicit user-initiated reopen of a previously closed bot chat (#391).</summary>

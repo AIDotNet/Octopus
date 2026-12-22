@@ -14,6 +14,7 @@ public static class RelayHttp
 {
     private static readonly TimeSpan DefaultConnectTimeout = TimeSpan.FromSeconds(10);
     private static readonly IWebProxy? DefaultWebSocketProxy = GetDefaultWebSocketProxy();
+    private static readonly Lazy<HttpMessageHandler> SharedRelayHandlerLazy = new(CreateRelayHandler);
 
     /// <summary>
     /// Optional platform override (for example, Android's native <c>AndroidMessageHandler</c>) configured at app
@@ -43,6 +44,13 @@ public static class RelayHttp
 
     /// <summary>Uses the platform's relay policy, bypassing a desktop system proxy for loopback requests only.</summary>
     internal static HttpMessageHandler CreateRelayHandler() => CreateHandler(automaticDecompression: false, bypassLoopbackProxy: true);
+
+    /// <summary>
+    /// Shared pooled handler for relay REST clients (<see cref="RelayAccountClient"/>, <see cref="RelayCoWorkClient"/>,
+    /// <see cref="RelayBillingClient"/>, <see cref="RelayCloudClient"/>, <see cref="RelayTeamClient"/>) so all endpoints
+    /// on the same relay origin reuse the established TLS / HTTP/2 connection instead of repeating handshakes.
+    /// </summary>
+    internal static HttpMessageHandler SharedRelayHandler => SharedRelayHandlerLazy.Value;
 
     private static HttpMessageHandler CreateHandler(bool automaticDecompression, bool bypassLoopbackProxy)
     {

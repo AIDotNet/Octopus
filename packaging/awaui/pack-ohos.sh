@@ -197,11 +197,21 @@ mkdir -p "${HAP_DIR}"
 cp -R "${LEGACY_OHOS_DIR}/Hap-template/." "${HAP_DIR}/"
 
 # Replace legacy Avalonia ArkTS/C++ entry files with the pure AwAUI.HarmonyOS host bridge.
-rm -rf "${HAP_DIR}/entry/src/main/ets"
-mkdir -p "${HAP_DIR}/entry/src/main/ets" "${HAP_DIR}/entry/src/main/cpp"
+rm -rf "${HAP_DIR}/entry/src/main/ets" "${HAP_DIR}/entry/src/main/cpp"
+mkdir -p "${HAP_DIR}/entry/src/main/ets" "${HAP_DIR}/entry/src/main/cpp/types"
 cp -R "${SCRIPT_DIR}/ohos-bridge/ets/." "${HAP_DIR}/entry/src/main/ets/"
 cp "${SCRIPT_DIR}/ohos-bridge/cpp/CMakeLists.txt" "${HAP_DIR}/entry/src/main/cpp/CMakeLists.txt"
 cp "${SCRIPT_DIR}/ohos-bridge/cpp/awaui_ohos_bridge.cpp" "${HAP_DIR}/entry/src/main/cpp/awaui_ohos_bridge.cpp"
+cp -R "${SCRIPT_DIR}/ohos-bridge/cpp/types/libawaui_ohos_bridge" "${HAP_DIR}/entry/src/main/cpp/types/libawaui_ohos_bridge"
+cp "${SCRIPT_DIR}/ohos-bridge/entry-oh-package.json5" "${HAP_DIR}/entry/oh-package.json5"
+mkdir -p "${HAP_DIR}/entry/src/main/resources/base/profile"
+cat > "${HAP_DIR}/entry/src/main/resources/base/profile/main_pages.json" <<'JSON_EOF'
+{
+  "src": [
+    "pages/Index"
+  ]
+}
+JSON_EOF
 
 # Stamp versionName & versionCode into AppScope/app.json5 when OCTOPUS_VERSION is provided.
 if [[ -n "${OCTOPUS_VERSION:-}" && -f "${HAP_DIR}/AppScope/app.json5" ]]; then

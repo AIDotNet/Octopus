@@ -3,11 +3,11 @@ using AwA.Arc.Mobile;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
+using Octopus.Mobile.Platform;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
 using MobileButton = AwA.Arc.Mobile.Button;
 using MobileButtonVariant = AwA.Arc.Mobile.ButtonVariant;
-using MobileTextArea = AwA.Arc.Mobile.TextArea;
 
 namespace Octopus.Mobile.Bots;
 
@@ -24,9 +24,15 @@ public sealed class BotsTabView : Component
 
     public IRemoteWorkspace? Workspace { get; set; }
     public INavigator? Navigator { get; set; }
+    public Action? OnOpenNewBot { get; set; }
 
     public void OpenNewBotSheet()
     {
+        if (OnOpenNewBot is { } openExternal)
+        {
+            openExternal();
+            return;
+        }
         _newBotOpen = true;
         if (IsMounted) Invalidate();
     }
@@ -41,8 +47,8 @@ public sealed class BotsTabView : Component
         Workspace?.Changed -= OnChanged; MobileLangResources.LanguageChanged -= OnLanguageChanged;
     }
 
-    private void OnChanged() { if (IsMounted) Invalidate(); }
-    private void OnLanguageChanged(object? sender, string language) { if (IsMounted) Invalidate(); }
+    private void OnChanged() => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
+    private void OnLanguageChanged(object? sender, string language) => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
 
     protected override Node Build()
     {
@@ -108,6 +114,7 @@ public sealed class BotsTabView : Component
             {
                 Header = MobileLangResources.Get(MobileLangResourceKind.GlobalSearchBotsHeader),
                 Inset = true,
+                Class = "mob-list-group",
                 Children = [.. rows],
             });
         }
@@ -131,7 +138,30 @@ public sealed class BotsTabView : Component
             {
                 Header = MobileLangResources.Get(MobileLangResourceKind.GlobalSearchGroupsHeader),
                 Inset = true,
+                Class = "mob-list-group",
                 Children = [.. rows],
+            });
+        }
+
+        if (bots.Count == 0 && groups.Count == 0)
+        {
+            children.Add(new Div
+            {
+                Class = "mob-card",
+                Children =
+                [
+                    new Text(MobileLangResources.Get(MobileLangResourceKind.BotsEmptyTitle)) { Class = "mob-card-title" },
+                    new Text(MobileLangResources.Get(MobileLangResourceKind.BotsEmptyHint)) { Class = "mob-card-muted" },
+                    new MobileButton
+                    {
+                        Label = MobileLangResources.Get(MobileLangResourceKind.BotsNewButton),
+                        Icon = ArcIcons.Plus,
+                        Variant = MobileButtonVariant.Filled,
+                        FullWidth = true,
+                        Class = "mob-btn-stretch",
+                        OnClick = _ => OpenNewBotSheet(),
+                    },
+                ],
             });
         }
 
@@ -175,7 +205,7 @@ public sealed class BotsTabView : Component
                                     if (IsMounted) Invalidate();
                                 },
                             },
-                            new MobileTextArea
+                            new MobileScrollableTextArea
                             {
                                 Label = "Soul / Instructions",
                                 Value = _newBotSoul,
@@ -185,6 +215,7 @@ public sealed class BotsTabView : Component
                                     if (IsMounted) Invalidate();
                                 },
                                 Rows = 3,
+                                MaxRows = 8,
                             },
                             new MobileButton
                             {
@@ -200,7 +231,7 @@ public sealed class BotsTabView : Component
             });
         }
 
-        var root = new Div { Class = "mob-body", Children = [.. children] };
+        var root = new Div { Class = "mob-body mob-body-tabbed", Children = [.. children] };
         root.Attributes["data-testid"] = "bots-tab-view";
         return root;
     }

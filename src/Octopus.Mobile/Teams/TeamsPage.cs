@@ -98,8 +98,11 @@ public sealed class TeamsPage : Component
             IReadOnlyList<MobileTeamSession> sessions = [];
             if (!string.IsNullOrWhiteSpace(activeId))
             {
-                machines = await workspace.ListTeamMachinesAsync(activeId, cancellationToken).ConfigureAwait(false);
-                sessions = await workspace.ListTeamSessionsAsync(activeId, cancellationToken).ConfigureAwait(false);
+                var machinesTask = workspace.ListTeamMachinesAsync(activeId, cancellationToken);
+                var sessionsTask = workspace.ListTeamSessionsAsync(activeId, cancellationToken);
+                await Task.WhenAll(machinesTask, sessionsTask).ConfigureAwait(false);
+                machines = machinesTask.Result;
+                sessions = sessionsTask.Result;
             }
 
             _teams = teams;
@@ -137,8 +140,11 @@ public sealed class TeamsPage : Component
             _activeTeamId = workspace.ActiveTeamId;
             if (!string.IsNullOrWhiteSpace(_activeTeamId))
             {
-                _machines = await workspace.ListTeamMachinesAsync(_activeTeamId, cancellationToken).ConfigureAwait(false);
-                _sessions = await workspace.ListTeamSessionsAsync(_activeTeamId, cancellationToken).ConfigureAwait(false);
+                var machinesTask = workspace.ListTeamMachinesAsync(_activeTeamId, cancellationToken);
+                var sessionsTask = workspace.ListTeamSessionsAsync(_activeTeamId, cancellationToken);
+                await Task.WhenAll(machinesTask, sessionsTask).ConfigureAwait(false);
+                _machines = machinesTask.Result;
+                _sessions = sessionsTask.Result;
             }
             else
             {
@@ -211,8 +217,8 @@ public sealed class TeamsPage : Component
                 Class = "mob-card",
                 Children =
                 [
-                    new Text("Sign in to access Team spaces") { Class = "mob-card-title" },
-                    new Text("Team machines, shared sessions, and role-scoped spaces require an Octopus account.") { Class = "mob-card-muted" },
+                    new Text(MobileLangResources.Get(MobileLangResourceKind.TeamsSignedOutTitle)) { Class = "mob-card-title" },
+                    new Text(MobileLangResources.Get(MobileLangResourceKind.TeamsSignedOutHint)) { Class = "mob-card-muted" },
                     new MobileButton
                     {
                         Label = MobileLangResources.Get(MobileLangResourceKind.SignInTitle),
@@ -231,13 +237,14 @@ public sealed class TeamsPage : Component
             // 1. Space switcher (Personal + Teams)
             var spaceRows = new List<Node>();
             var isPersonalActive = string.IsNullOrWhiteSpace(_activeTeamId);
+            var activeBadgeText = MobileLangResources.Get(MobileLangResourceKind.TeamsSpaceActiveBadge);
             var personalRow = new ListItem
             {
-                Title = "Personal Space",
-                Description = "Your own paired computers & personal cloud",
+                Title = MobileLangResources.Get(MobileLangResourceKind.TeamsPersonalSpaceTitle),
+                Description = MobileLangResources.Get(MobileLangResourceKind.TeamsPersonalSpaceHint),
                 Icon = ArcIcons.User,
                 Trailing = isPersonalActive
-                    ? new Span { Class = "mob-pill mob-pill-accent", Children = [new Text("Active")] }
+                    ? new Span { Class = "mob-pill mob-pill-accent", Children = [new Text(activeBadgeText)] }
                     : null,
                 OnClick = ev => { _ = SelectTeamAsync(null); },
             };
@@ -249,15 +256,19 @@ public sealed class TeamsPage : Component
             {
                 var captured = team;
                 var isSelected = string.Equals(captured.Id, _activeTeamId, StringComparison.Ordinal);
+                var roleText = FormatRole(captured.Role);
                 var planSuffix = string.IsNullOrWhiteSpace(captured.Plan) ? string.Empty : $" · {captured.Plan}";
+                var summary = MobileLangResources.Format(
+                    MobileLangResourceKind.TeamsSpaceSummaryFormat,
+                    [roleText, captured.MemberCount, captured.MachineCount]);
                 var row = new ListItem
                 {
                     Title = captured.Name,
-                    Description = $"{captured.Role} · {captured.MemberCount} members · {captured.MachineCount} machines{planSuffix}",
+                    Description = $"{summary}{planSuffix}",
                     Icon = ArcIcons.Users,
                     Trailing = isSelected
-                        ? new Span { Class = "mob-pill mob-pill-accent", Children = [new Text("Active")] }
-                        : new Span { Class = "mob-pill", Children = [new Text(captured.Role)] },
+                        ? new Span { Class = "mob-pill mob-pill-accent", Children = [new Text(activeBadgeText)] }
+                        : new Span { Class = "mob-pill", Children = [new Text(roleText)] },
                     OnClick = ev => { _ = SelectTeamAsync(captured.Id); },
                 };
                 var rowWrap = new Div { Style = "width:100%;", Children = [row] };
@@ -272,7 +283,7 @@ public sealed class TeamsPage : Component
                 [
                     new ListGroup
                     {
-                        Header = "Team Spaces",
+                        Header = MobileLangResources.Get(MobileLangResourceKind.TeamsSpacesHeader),
                         Inset = true,
                         Children = [.. spaceRows],
                     },
@@ -293,7 +304,7 @@ public sealed class TeamsPage : Component
                         Class = "mob-card",
                         Children =
                         [
-                            new Text("No machines in this team space yet") { Class = "mob-card-muted" },
+                            new Text(MobileLangResources.Get(MobileLangResourceKind.TeamsMachinesEmpty)) { Class = "mob-card-muted" },
                         ],
                     });
                 }
@@ -305,12 +316,16 @@ public sealed class TeamsPage : Component
                     }
                 }
 
+                var activeTeamTitle = activeTeam?.Name ?? MobileLangResources.Get(MobileLangResourceKind.TeamsDefaultTeamName);
                 var machinesSection = new Div
                 {
                     Class = "mob-col",
                     Children =
                     [
-                        new Text($"{activeTeam?.Name ?? "Team"} · Machines ({_machines.Count})") { Class = "mob-section-title" },
+                        new Text(MobileLangResources.Format(MobileLangResourceKind.TeamsMachinesSectionFormat, [activeTeamTitle, _machines.Count]))
+                        {
+                            Class = "mob-section-title",
+                        },
                         .. machineNodes,
                     ],
                 };
@@ -325,15 +340,29 @@ public sealed class TeamsPage : Component
                     var matchingMachine = _machines.FirstOrDefault(m =>
                         string.Equals(m.Id, captured.HostId, StringComparison.Ordinal)
                         || string.Equals(m.DeviceId, captured.HostDeviceId, StringComparison.Ordinal));
+                    var projectName = string.IsNullOrWhiteSpace(captured.ProjectName)
+                        ? MobileLangResources.Get(MobileLangResourceKind.TeamsSessionWorkspaceFallback)
+                        : captured.ProjectName;
+                    var agentName = string.IsNullOrWhiteSpace(captured.AgentId)
+                        ? MobileLangResources.Get(MobileLangResourceKind.TeamsSessionAgentFallback)
+                        : captured.AgentId;
+                    var statusText = FormatSessionStatus(captured.Status);
 
                     var row = new ListItem
                     {
                         Title = captured.Title,
-                        Description = $"{captured.ProjectName ?? "Workspace"} · {captured.AgentId ?? "agent"} · {captured.Status}",
+                        Description = $"{projectName} · {agentName} · {statusText}",
                         Icon = ArcIcons.MessageSquare,
                         Trailing = captured.PendingApprovalCount > 0
-                            ? new Span { Class = "mob-pill mob-pill-warning", Children = [new Text($"{captured.PendingApprovalCount} pending")] }
-                            : new Span { Class = "mob-pill", Children = [new Text(captured.Status)] },
+                            ? new Span
+                            {
+                                Class = "mob-pill mob-pill-warning",
+                                Children =
+                                [
+                                    new Text(MobileLangResources.Format(MobileLangResourceKind.TeamsSessionPendingFormat, captured.PendingApprovalCount)),
+                                ],
+                            }
+                            : new Span { Class = "mob-pill", Children = [new Text(statusText)] },
                         ShowChevron = true,
                         OnClick = ev =>
                         {
@@ -361,7 +390,7 @@ public sealed class TeamsPage : Component
                         [
                             new ListGroup
                             {
-                                Header = "Shared Sessions",
+                                Header = MobileLangResources.Get(MobileLangResourceKind.TeamsSessionsHeader),
                                 Inset = true,
                                 Children = [.. sessionRows],
                             },
@@ -375,16 +404,17 @@ public sealed class TeamsPage : Component
 
         var body = new Div { Class = "mob-body", Children = [.. children] };
         body.Attributes["data-testid"] = "teams-page";
+        var teamsTitle = MobileLangResources.Get(MobileLangResourceKind.TeamsTitle);
 
         return new Page
         {
-            Title = "Teams",
+            Title = teamsTitle,
             SafeAreaTop = SafeArea?.Top ?? 0,
             SafeAreaBottom = SafeArea?.Bottom ?? 0,
             Scrollable = true,
             Header = new Navbar
             {
-                Title = "Teams",
+                Title = teamsTitle,
                 ShowBackButton = true,
                 BackLabel = MobileLangResources.Get(MobileLangResourceKind.Back),
                 OnBack = () => Navigator?.Back(),
@@ -406,10 +436,15 @@ public sealed class TeamsPage : Component
             ? new Span { Class = "mob-pill mob-pill-success", Children = [new Text(MobileLangResources.Get(MobileLangResourceKind.MeStatusOnline))] }
             : new Span { Class = "mob-pill", Children = [new Text(MobileLangResources.Get(MobileLangResourceKind.LinkOffline))] };
 
-        var kindLabel = machine.Kind == MobileTeamMachineKind.Cloud ? "Cloud" : "Self-Hosted";
+        var kindLabel = machine.Kind == MobileTeamMachineKind.Cloud
+            ? MobileLangResources.Get(MobileLangResourceKind.TeamsMachineKindCloud)
+            : MobileLangResources.Get(MobileLangResourceKind.TeamsMachineKindSelfHosted);
+        var accessLabel = string.IsNullOrWhiteSpace(machine.AccessLevel)
+            ? null
+            : MobileLangResources.Format(MobileLangResourceKind.TeamsMachineAccessFormat, [FormatAccessLevel(machine.AccessLevel)]);
         var meta = string.Join(
             " · ",
-            new[] { kindLabel, machine.RegionOrOs, $"access: {machine.AccessLevel}" }.Where(static s => !string.IsNullOrWhiteSpace(s)));
+            new[] { kindLabel, machine.RegionOrOs, accessLabel }.Where(static s => !string.IsNullOrWhiteSpace(s)));
 
         var tagNodes = new List<Node>();
         foreach (var tag in machine.Tags)
@@ -449,7 +484,9 @@ public sealed class TeamsPage : Component
             [
                 new MobileButton
                 {
-                    Label = machine.IsOnline ? "Open Machine" : "Inspect Machine",
+                    Label = MobileLangResources.Get(machine.IsOnline
+                        ? MobileLangResourceKind.TeamsMachineOpenAction
+                        : MobileLangResourceKind.TeamsMachineInspectAction),
                     Icon = machine.Kind == MobileTeamMachineKind.Cloud ? ArcIcons.Cloud : ArcIcons.Monitor,
                     Variant = machine.IsOnline ? MobileButtonVariant.Filled : MobileButtonVariant.Tinted,
                     FullWidth = true,
@@ -464,5 +501,61 @@ public sealed class TeamsPage : Component
         var card = new Div { Class = "mob-card", Children = [.. cardChildren] };
         card.Attributes["data-testid"] = $"team-machine-{machine.Id}";
         return card;
+    }
+
+    internal static string FormatRole(string? role)
+    {
+        if (string.IsNullOrWhiteSpace(role))
+        {
+            return MobileLangResources.Get(MobileLangResourceKind.TeamsRoleMember);
+        }
+
+        return role.Trim().ToLowerInvariant() switch
+        {
+            "owner" => MobileLangResources.Get(MobileLangResourceKind.TeamsRoleOwner),
+            "admin" => MobileLangResources.Get(MobileLangResourceKind.TeamsRoleAdmin),
+            "lead" => MobileLangResources.Get(MobileLangResourceKind.TeamsRoleLead),
+            "member" => MobileLangResources.Get(MobileLangResourceKind.TeamsRoleMember),
+            "viewer" => MobileLangResources.Get(MobileLangResourceKind.TeamsRoleViewer),
+            "billing_admin" or "billingadmin" or "billing-admin" => MobileLangResources.Get(MobileLangResourceKind.TeamsRoleBillingAdmin),
+            _ => role.Trim(),
+        };
+    }
+
+    internal static string FormatAccessLevel(string? accessLevel)
+    {
+        if (string.IsNullOrWhiteSpace(accessLevel))
+        {
+            return MobileLangResources.Get(MobileLangResourceKind.TeamsAccessNone);
+        }
+
+        return accessLevel.Trim().ToLowerInvariant() switch
+        {
+            "maintainer" or "full" or "admin" or "owner" => MobileLangResources.Get(MobileLangResourceKind.TeamsAccessMaintainer),
+            "operator" or "write" or "use" => MobileLangResources.Get(MobileLangResourceKind.TeamsAccessOperator),
+            "viewer" or "read" or "readonly" or "read_only" or "read-only" => MobileLangResources.Get(MobileLangResourceKind.TeamsAccessViewer),
+            "deny" or "denied" => MobileLangResources.Get(MobileLangResourceKind.TeamsAccessDenied),
+            "none" => MobileLangResources.Get(MobileLangResourceKind.TeamsAccessNone),
+            _ => accessLevel.Trim(),
+        };
+    }
+
+    internal static string FormatSessionStatus(string? status)
+    {
+        if (string.IsNullOrWhiteSpace(status))
+        {
+            return MobileLangResources.Get(MobileLangResourceKind.TeamsSessionStatusActive);
+        }
+
+        return status.Trim().ToLowerInvariant() switch
+        {
+            "active" => MobileLangResources.Get(MobileLangResourceKind.TeamsSessionStatusActive),
+            "running" or "working" => MobileLangResources.Get(MobileLangResourceKind.TeamsSessionStatusRunning),
+            "idle" => MobileLangResources.Get(MobileLangResourceKind.TeamsSessionStatusIdle),
+            "waiting" or "pending" => MobileLangResources.Get(MobileLangResourceKind.TeamsSessionStatusWaiting),
+            "closed" or "ended" or "stopped" => MobileLangResources.Get(MobileLangResourceKind.TeamsSessionStatusClosed),
+            "error" or "failed" => MobileLangResources.Get(MobileLangResourceKind.TeamsSessionStatusError),
+            _ => status.Trim(),
+        };
     }
 }

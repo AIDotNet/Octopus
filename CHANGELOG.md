@@ -2,6 +2,92 @@
 
 版本号规则与发布流程见 `.agents/skills/publish-release/SKILL.md`。每个版本的说明会同步到对应的 GitHub Release。
 
+## 1.1.1000-preview.10 — 2026-12-22
+
+### 新功能与改进
+
+- **桌面端云主机 Bot 右侧栏内嵌云桌面标签页**：在 `AwBotRightPanelView` 新增「云桌面（`desktop`）」标签页，直接内嵌 `AwCloudDesktopPaneView` 查看与操作云主机桌面，并支持一键展开/恢复右侧栏宽度（Bot 模式下右侧栏最大拖拽宽度提升至 `1100px`，展开云桌面自动扩宽至 `≥ 760px` 并记忆原宽度）；`CloudBotTargetResolver` 同步支持结合当前选中云设备（`ActiveDevice`）解析云主机目标。
+
+## 1.1.1000-preview.9 — 2026-12-22
+
+### 修复
+
+- **修复 Android Release 构建 `CA1416` 编译错误**：在 `AndroidMediaCodecH264Decoder` 中为 `MediaFormat.KeyLowLatency` 增加 `OperatingSystem.IsAndroidVersionAtLeast(30)` 版本守卫，补发包含完整 Android APK 的预览版。
+
+## 1.1.1000-preview.8 — 2026-12-22
+
+### 新功能与改进
+
+- **云桌面 ODP（Octopus Desktop Protocol）与跨端 H.264 硬件解码**：
+  - 新增自研 ODP 远程桌面协议（`OdpProtocol` / `OdpEncoder` / `OdpClient` / `OdpTileCache`）与 X11 采集编码通道（`X11OdpCaptureAttachment` / `FfmpegH264Encoder`），并扩展 RFB Tight 解码器与像素路径；
+  - 桌面端与移动端全面接入平台原生 H.264 硬件解码器：macOS `AppleVideoToolboxH264Decoder`、Windows `WindowsMediaFoundationH264Decoder`、Android `AndroidMediaCodecH264Decoder`、HarmonyOS `OhosAvCodecH264Decoder` 及 FFmpeg 回退管线，大幅提升云桌面流畅度与带宽利用率。
+- **新增 DeepSeek Harness（`dsh`）内置智能体**：支持原生 ACP 方言（`deepseek-harness`）与 `deepseekHarnessHomeOverlay` 多协议模型提供商配置隔离，补齐图标与目录元数据。
+- **移动端 Bot 设置与编辑体验升级**：
+  - Bot 设置页新增智能体切换（`bot-agent-picker`），切换智能体时与桌面端一致自动清理旧提供商/模型覆盖，模型提供商列表与可选模型列表同步跟随所选智能体自动过滤并刷新；
+  - 新增 `MobileScrollableTextArea` 触摸滚动多行编辑器，修复 `SOUL.md` / `MEMORY.md`、文件编辑及弹窗多行输入在移动端长段落自动换行时无法滚动的问题，并补齐 `BotDetailPage` / `FileViewerPage` 软键盘避让。
+- **SSH 密码认证与智能体 CLI 更新检测**：新增 `SshPasswordAuth` 与设置页密码认证支持（`AwSshPageView`）；新增 `AgentCliUpdates` / `AgentUpgradeSource` 支持在智能体设置页检查与升级各智能体 CLI。
+- **ACP 空闲会话自动回收与多屏分屏上限策略**：新增 `AwAcpIdleReaper` 定期挂起超时无活动的 ACP 子进程释放资源（#431）；新增 `SplitScreenPolicy` 约束单屏/多屏同时分屏的 Dock 分组上限（#376）；移动端 Teams 国际化与 Wallet 账单页面性能同步优化。
+
+### 修复
+
+- **修复 Bot 群组交接将接口报错误判为已完成的问题**（#426）：新增 `BotGroupReplyClassifier`，准确识别地区限制、配额不足及 HTTP 401/403/429/5xx 等提供商错误回复，避免将异常回合标记为成功完成；同步完善 Bot 定时任务 MCP 服务与远程 Bot 对话视图。
+- **修复移动端远程会话、Bot 同步与登录提示问题**：修复 `LiveRemoteWorkspace.UpsertBotLocked` 未同步更新 `RemoteBot.AgentId` 的问题，完善移动端远程连接桥、会话详情与设备页状态同步。
+- **修复文件路径检测与时间线消息展示细节**：增强 `FilePathDetector` 路径识别，优化 `AwAgentTimelineMessageRow` 与多处对话框交互。
+
+## 1.1.1000-preview.7 — 2026-12-22
+
+### 新功能与改进
+
+- **跨端云桌面（RFB/VNC）原生查看与交互**：新增 `Octopus.RemoteDesktop.AwAUI`（`RemoteDesktopSurface` / `RemoteDesktopSession`）及原生 RFB/ZRLE 协议客户端，在无头宿主（`CloudDesktopManager`）、桌面端（`AwCloudDesktopPaneView`）与移动端（`CloudDesktopPage`）支持直接连接并操控云主机远程桌面；同步更新云主机镜像启动脚本与桌面环境配置。
+- **升级 AwAUI 至 `0.3.3`、AwAUI.Arc 至 `0.3.2`**：同步优化移动端视觉与组件体系，接入官方 `AwA.Arc.Special.GlassTabBar` 浮动底部导航栏，重构「我的」「欢迎页」「动态」「Bots」「电脑」与「系统设置」界面（补齐 CoWork 钱包卡片、2×2 快捷入口、全局快捷搜索与快速派发关闭按钮及 16px 对齐规范）。
+- **移动端全链路渲染与运行时性能优化**：
+  - Android 端启动自动探测 `GL_RENDERER`：真机 GPU（Adreno/Mali/Immortalis 等）保持 OpenGL ES 3 硬件加速；在 SwiftShader / llvmpipe 等软件模拟 GLES 模拟器上自动切换至原生 `PartialRaster` + `FramebufferShift` 渲染路径并联动降低透明模糊与弹簧帧数，单帧耗时从 2.4s+（持续 ANR）降至 14~30ms；Debug 构建关闭慢速 IL 解释器改走原生 JIT，Release 开启 Profiled AOT 与速度优化；
+  - iOS 端由纯 CPU 软件渲染切换为 `AwAUI.Rhi.Metal` 硬件 GPU 渲染（失败自动回退软件渲染）；
+  - 全移动端（Android / iOS / HarmonyOS / Desktop 预览）统一配置 `RenderCacheOptions` 缓存上限与后台 `TrimMemory` 回收，裁剪启动期未使用的 Arc 样式表，并缓存 `GlassTabBar` 页签数据、合并工作区高频刷新事件。
+- **桌面端钱包计费界面与 CoWork 网关代理增强**：重构 `AwWalletPageView` 钱包与计费面板，扩展 `RelayBillingClient` 与 `CoWorkIntegrationService` / `CoWorkGatewayProxy` 代理及计费能力。
+- **Copilot CLI 推理强度（Effort）与协作 MCP 支持**：在 `copilot.json` 与 `CollabCliMcpInjector` 中补齐 Copilot CLI effort 参数与协作 MCP 注入。
+
+### 修复
+
+- **修复移动端「我的 → 系统设置」等二级页面无法点击进入的问题**：`MobileAwShell.ResetRoot()` 为每代 `MobileNavigationStack` 分配递增 `Key`，避免从欢迎页进入主界面后 AwAUI 复用旧栈实例导致后续 `PushPage` 静默失效。
+- **修复移动端底部导航栏切换失同步与弹窗无法关闭的问题**：消除旧版 `Tabbar` CSS 过渡冻结及 `BotsTabView` 实例复用问题；为 `Page.Overlay` 内的 `Sheet` / `ActionSheet` / `Dialog` 恢复 `pointer-events: auto` 并补充关闭按钮，确保全局快捷搜索与快速派发弹窗点击遮罩或关闭按钮均可即时关闭。
+- **修复 Android 35+ 顶部状态栏与页面标题栏重叠的问题**：在 `MobileAwShell` 顶层使用安全区占位条（`mob-safe-top-spacer`）并在 `MainActivity` 同步系统栏安全区与图标反色，规避 `AwAUI.Layout` 中 `Page` header `padding-top` 的负偏移问题。
+- **修复桌面端侧边栏折叠丢失中间工作区、插件溢出与远程 Bot 链接问题**：折叠侧边栏时保留当前中间工作区上下文，修复右侧插件栏溢出显示与远程 Bot 链接跳转。
+- **修复智能体回合结束后进行中工作流任务持续旋转的问题**（#434）：在 `AwWorkflowTaskItem` / `AwActivityTrayState` / `AwAgentTurnBridge` 新增「已暂停」状态并在回合结束或历史回放时收敛未完成任务。
+
+## 1.1.1000-preview.6 — 2026-12-21
+
+### 新功能与改进
+
+- **支持 `octopus://provider/import`（OPIP v1）跨端导入服务商配置**：桌面端新增 `CloudProviderImportHelper` 并升级 `AwProviderImportDialogView`，移动端新增 `ProviderImportPage`，支持通过 `octopus://provider/import` 深链将服务商配置导入本地、Octopus Cloud 云主机（自动唤醒休眠云机）或已配对远程主机。
+
+### 修复
+
+- **修复 macOS 隐藏到托盘（或从 Avalonia 老版本更新继承 `StartInTray`）后窗口闪现隐藏且无法再打开的问题**：新增 `IAppReopenHandler` 与 `MacAppReopenHandler`，通过 Objective-C runtime 为 `NSApplicationDelegate` 注册 `applicationShouldHandleReopen:hasVisibleWindows:` 回调，点击 Dock 图标或在访达/Spotlight 再次打开应用时可正常唤醒主窗口；`OctopusAwApplication` 启动时提前挂载 `PlatformBackend` 消除 `StartInTray` 闪窗，并在自动更新完成后的首次重启（`JustUpdatedTo`）忽略 `StartInTray` 直接展示主窗口。
+- **HarmonyOS HAP `main_pages.json` 移除遗留 `AvaloniaChildWindow` 页面**：在 `packaging/awaui/pack-ohos.sh` 的 staging 阶段覆写 `entry/src/main/resources/base/profile/main_pages.json` 仅保留 `pages/Index`，并消除 `awaui_ohos_bridge.cpp` 中 `LOG_TAG` / `LOG_DOMAIN` 宏重定义警告。
+
+## 1.1.1000-preview.5 — 2026-12-21
+
+### 修复
+
+- **HarmonyOS HAP 打包移除遗留 Avalonia 桥接依赖**：`packaging/awaui/pack-ohos.sh` 在 staging 阶段改用 `entry/oh-package.json5` 并附带 `types/libawaui_ohos_bridge` 类型声明目录，同时清理遗留的 `octopus_ohos_bridge` / `libavalonia_ohos_bridge` 引用，修复 `v1.1.1000-preview.4` 中 `ohpm install` 报错 `libavalonia_ohos_bridge does not exist` 导致 HarmonyOS 发布任务失败的问题。
+
+## 1.1.1000-preview.4 — 2026-12-21
+
+### 新功能与改进
+
+- **AgentGui 工作区与流式渲染对齐**：新增 `AwAssistantSegments`、`AwWorkTickerViewport` 与 `AwArcSpinner`，还原流式回合初始「准备中」聚类（纯文本回复时自动收起）、工具未结束前保留实时工作 ticker、正文开始输出时自动折叠、每 4 秒轮换状态文案与耗时递增，以及行退出快照与弹簧位移效果；切换 Bot 会话时保留各自时间线滚动位置。
+- **桌面端与移动端 Bot 接口平台及默认模型配置**：桌面端新建 Bot 对话框（`AwNewBotDialogView`）与右侧设置面板新增「接口平台（Provider）」与默认模型选择器；移动端 Bot 详情设置页新增接口平台切换与默认模型配置（支持选择可选模型或填写自定义模型 ID），无头宿主返回的可选模型标签同步附带接口平台名称。
+- **Codex 模型目录补充 GPT-6.3 Astra 音频输入声明**（#427）：在生成的 Codex catalog 中声明 GPT-6.3 Astra 支持音频输入。
+
+### 修复
+
+- **更新「安装并重启」与退出流程加固**：统一通过 `OctopusAwApplication.RequestExplicitQuit(0)` 处理关于页、更新卡片与主壳的「安装并重启」，关于页增加重启中状态防止重复触发；`AwAppHost` 退出刷盘增加超时保护并改进 `AwUiDispatcher` 调度，新增 `UpdateRestartShutdownTests`。
+- **右侧插件栏排序持久化与溢出按钮修复**（#416）：`AwExplorerPanelState.MovePluginPanel` 触发 `PluginOrderChanged` 供运行时持久化；修复标签栏裁剪与溢出按钮 `flex-shrink: 0` / `data-window-region="client"`，拖动或恢复右侧栏宽度时同步 `AvailableTabBarWidth`。
+- **Bot 关闭会话、链接打开与移动端失效云主机清理**：修复 Bot 面板与右侧栏关闭按钮点击事件冒泡，补齐远程 Bot 关闭会话时的远端同步通知；`AwSharedBotWorkspaceView` 转发并打开 Markdown 中的 HTTP(S)/`mailto:` 链接；移动端设备页支持移除失效的云主机。
+- **文件标签滚动位置与宿主可见性**：`AwFileTabState` 跟踪宿主可见性与 Markdown 滚动位置，`AwFileTabView` 与 `AwLspHostBridge` 同步优化。
+- **进程释放时关闭重定向 stdio 句柄**（#430）：修复 `Platform` 进程释放时未关闭重定向标准输入输出句柄的问题。
+
 ## 1.1.1000-preview.3 — 2026-12-21
 
 ### 新功能与改进

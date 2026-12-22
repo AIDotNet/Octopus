@@ -1,6 +1,9 @@
+using System.Text.Json;
 using AwAUI;
+using Octopus.Acp.Dialects;
 using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
+using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
@@ -1035,6 +1038,425 @@ public sealed class LiveAcpSessionTests
         public IAwAgentTransport Create(string agentId) => create(agentId);
     }
 
+    private sealed class ControllableTimeProvider(DateTimeOffset initialUtc) : TimeProvider
+    {
+        private DateTimeOffset _utcNow = initialUtc;
+
+        public override DateTimeOffset GetUtcNow() => _utcNow;
+
+        public void Advance(TimeSpan delta) => _utcNow = _utcNow.Add(delta);
+    }
+
+    [Fact]
+    public async Task Acp_idle_reaper_suspends_inactive_sessions_and_auto_resumes_without_duplicating_history()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        // 1. Default settings: enabled = true, 7 days; bounds normalization works.
+        Assert.True(session.Settings.Current.Terminal.AutoDisconnectIdleAgents);
+        Assert.Equal(7, session.Settings.Current.Terminal.IdleDisconnectAgentsDays);
+        Assert.Equal(TimeSpan.FromDays(7), session.Settings.Current.Terminal.EffectiveAgentIdleDisconnectTimeout());
+        Assert.Equal(0, Octopus.Core.Settings.TerminalSettings.NormalizeIdleDisconnectDays(-5));
+        Assert.Equal(365, Octopus.Core.Settings.TerminalSettings.NormalizeIdleDisconnectDays(999));
+
+        var clock = new ControllableTimeProvider(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero));
+        var createdTransports = new List<InMemoryFakeAgentTransport>();
+        var factory = new DelegateTransportFactory(_ =>
+        {
+            var t = new InMemoryFakeAgentTransport();
+            createdTransports.Add(t);
+            return t;
+        });
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(
+            state,
+            factory,
+            settings: session.Settings,
+            timeProvider: clock,
+            itemId: "item-idle-431");
+        using var reaper = new AwAcpIdleReaper(session.Settings, () => [controller], timeProvider: clock);
+
+        await controller.EnsureStartedAsync(cancellationToken: ct);
+        Assert.True(controller.IsConnected);
+        var originalSessionId = controller.ConfiguredResumeSessionId;
+        Assert.False(string.IsNullOrWhiteSpace(originalSessionId));
+
+        // Send one message so timeline has existing conversation history.
+        await controller.SendPromptAsync("Hello before hibernation", cancellationToken: ct);
+        var messageCountBeforeSuspend = state.Messages.Count;
+        Assert.True(messageCountBeforeSuspend >= 1);
+
+        // 2. Before threshold (6 days): not suspended.
+        clock.Advance(TimeSpan.FromDays(6));
+        Assert.Equal(0, await reaper.SweepOnceAsync(ct));
+        Assert.True(controller.IsConnected);
+        Assert.False(controller.IsIdleSuspended);
+
+        // 3. Running activity tray or queued prompts block suspension even past 7 days.
+        clock.Advance(TimeSpan.FromDays(2));
+        state.ActivityTray.ApplyAsyncTask(new Octopus.Acp.Protocol.AcpAsyncTaskEvent("bg-1", "Build", "dotnet build", "running", null));
+        Assert.Equal(0, await reaper.SweepOnceAsync(ct));
+        Assert.True(controller.IsConnected);
+
+        // Clear running background task -> now eligible for suspension!
+        state.ActivityTray.ApplyAsyncTask(new Octopus.Acp.Protocol.AcpAsyncTaskEvent("bg-1", "Build", "dotnet build", "completed", null));
+        Assert.Equal(1, await reaper.SweepOnceAsync(ct));
+        Assert.False(controller.IsConnected);
+        Assert.True(controller.IsIdleSuspended);
+        Assert.True(createdTransports[0].IsDisposed);
+        Assert.Equal(originalSessionId, controller.ConfiguredResumeSessionId);
+        Assert.Equal(messageCountBeforeSuspend, state.Messages.Count);
+
+        // 4. Sending a prompt on the hibernated session automatically reconnects with preserved session id without duplicating timeline!
+        await controller.SendPromptAsync("Follow-up after hibernation", cancellationToken: ct);
+        Assert.True(controller.IsConnected);
+        Assert.False(controller.IsIdleSuspended);
+        Assert.Equal(2, createdTransports.Count);
+        Assert.Equal(originalSessionId, createdTransports[1].LastStartRequest?.ResumeSessionId);
+        Assert.Equal(1, state.Messages.Count(m => m.Kind == AwTimelineItemKind.User && m.VisibleUserText.Contains("Hello before hibernation", StringComparison.Ordinal)));
+        Assert.Equal(1, state.Messages.Count(m => m.Kind == AwTimelineItemKind.User && m.VisibleUserText.Contains("Follow-up after hibernation", StringComparison.Ordinal)));
+
+        // 5. Dynamic setting update (7 days -> 3 days) suspends a 4-day-idle session.
+        clock.Advance(TimeSpan.FromDays(4));
+        Assert.Equal(0, await reaper.SweepOnceAsync(ct));
+        session.Settings.Update(s => s.Terminal.IdleDisconnectAgentsDays = 3);
+        Assert.Equal(1, await reaper.SweepOnceAsync(ct));
+        Assert.True(controller.IsIdleSuspended);
+
+        // 6. Explicit ResumeFromIdleAsync wakes the tab on activation.
+        var resumed = await controller.ResumeFromIdleAsync(ct);
+        Assert.NotNull(resumed);
+        Assert.True(controller.IsConnected);
+        Assert.False(controller.IsIdleSuspended);
+    }
+
+    [Fact]
+    public async Task Live_turn_interleaves_work_clusters_and_prose_in_arrival_order()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(
+            state,
+            transport,
+            catalog: new AgentCatalog(session.Paths),
+            dispatcher: null,
+            markdownServices: AwMarkdownServicesFactory.Shared);
+        var tabView = new AwAgentGuiTabView { State = state, MarkdownServices = AwMarkdownServicesFactory.Shared };
+        controller.BindToTabView(tabView);
+        using var mounted = session.MountNode(tabView, new Size(1080, 760));
+        await controller.StartAsync(cancellationToken: ct);
+
+        transport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            transport.Emit(new AcpTextDeltaEvent("reasoning", "Looking at git state.", "m-1"));
+            EmitTool(transport, "tc-1", "execute", "git status --short");
+            transport.Emit(new AcpTextDeltaEvent("message", "First finding.", "m-1"));
+            EmitTool(transport, "tc-2", "read", "File src/Program.cs");
+            EmitTool(transport, "tc-3", "read", "File src/App.cs");
+            transport.Emit(new AcpTextDeltaEvent("message", "Second finding.", "m-1"));
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        await controller.SendPromptAsync("Review the repo", cancellationToken: ct);
+        session.PumpFrames(3);
+
+        var assistant = state.Messages[1];
+        Assert.True(assistant.UsesSegments);
+        Assert.Collection(
+            assistant.Segments,
+            s => Assert.Equal(2, Assert.IsType<AwWorkClusterSegment>(s).StepCount),
+            s => Assert.Equal("First finding.", Assert.IsType<AwMarkdownSegment>(s).Text),
+            s => Assert.Equal(2, Assert.IsType<AwWorkClusterSegment>(s).StepCount),
+            s => Assert.Equal("Second finding.", Assert.IsType<AwMarkdownSegment>(s).Text));
+
+        // The first cluster holds the thought and the git command in chronological order.
+        var first = (AwWorkClusterSegment)assistant.Segments[0];
+        Assert.True(first.Steps[0].IsThought);
+        Assert.Equal("tc-1", first.Steps[1].Tool?.Id);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.AgentGuiStepVerbExecDone), first.Steps[1].DoneVerb);
+        Assert.Equal("git status --short", first.Steps[1].Target);
+        Assert.False(first.IsActive);
+        Assert.Equal(AppLangResources.Format(AppLangResourceKind.AgentGuiWorkCompletedSteps, 2), first.Summary.Title);
+
+        var second = (AwWorkClusterSegment)assistant.Segments[2];
+        Assert.Equal(
+            "· " + AppLangResources.Format(AppLangResourceKind.AgentGuiWorkShortRead, 2),
+            second.Summary.Counts);
+
+        // The flat aggregates stay complete for copy / fork / export consumers.
+        Assert.Equal("First finding.\n\nSecond finding.", assistant.MarkdownText);
+        Assert.Equal(3, assistant.ToolCalls.Count);
+
+        // Rendered DOM keeps the same interleaving: work, prose, work, prose.
+        var row = AgentGuiWorkAreaParityTests.FindAllByAttr(mounted.Root.RootElement, "data-slot", "timeline-assistant-message").Single();
+        var order = new List<string>();
+        AgentGuiWorkAreaParityTests.CollectSlots(row, order);
+        Assert.Equal(
+            ["timeline-work-group", "timeline-markdown-body", "timeline-work-group", "timeline-markdown-body"],
+            order);
+    }
+
+    [Fact]
+    public async Task Issue433_in_progress_workflow_tasks_settle_to_paused_on_turn_end_error_cancel_disconnect_and_replay()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "agy",
+            AgentName = "Antigravity CLI",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(state, transport);
+        await controller.StartAsync(cancellationToken: ct);
+
+        static AcpPlanEntry[] BuildChecklist() =>
+        [
+            new AcpPlanEntry { Id = "1", Content = "Fix P1 host extension", Status = "completed" },
+            new AcpPlanEntry { Id = "2", Content = "Fix P1 workbench", Status = "completed" },
+            new AcpPlanEntry { Id = "3", Content = "Fix P2 motion & a11y", Status = "in_progress", ActiveForm = "Fixing P2..." },
+            new AcpPlanEntry { Id = "4", Content = "Fix P3 typography", Status = "pending" },
+            new AcpPlanEntry { Id = "5", Content = "Run full verification", Status = "pending" },
+        ];
+
+        // 1. Quota-reached end_turn mid-checklist: #3 must stop spinning and settle to paused.
+        transport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            transport.Emit(new AcpPlanEvent(BuildChecklist()));
+            Assert.True(state.ActivityTray.HasRunning);
+            Assert.True(state.ActivityTray.WorkflowTasks[2].IsInProgress);
+            Assert.True(state.ActivityTray.WorkflowTasks[2].HasActiveForm);
+            transport.Emit(new AcpTextDeltaEvent("message", "Individual quota reached. Resets in 64h.", "m-quota"));
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        await controller.SendPromptAsync("继续", cancellationToken: ct);
+        Assert.False(state.IsBusy);
+        Assert.False(state.ActivityTray.HasRunning);
+        Assert.True(state.ActivityTray.HasPaused);
+        Assert.True(state.ActivityTray.IsMuted);
+        Assert.Equal("2/5", state.ActivityTray.WorkflowProgressBadgeText);
+        Assert.True(state.ActivityTray.WorkflowTasks[0].IsCompleted);
+        Assert.True(state.ActivityTray.WorkflowTasks[1].IsCompleted);
+        Assert.True(state.ActivityTray.WorkflowTasks[2].IsPaused);
+        Assert.False(state.ActivityTray.WorkflowTasks[2].IsInProgress);
+        Assert.False(state.ActivityTray.WorkflowTasks[2].HasActiveForm);
+        Assert.True(state.ActivityTray.WorkflowTasks[3].IsPending);
+        Assert.True(state.ActivityTray.WorkflowTasks[4].IsPending);
+
+        // 2. Failed turn (AcpRpcException): #3 must also settle to paused.
+        transport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            transport.Emit(new AcpPlanEvent(BuildChecklist()));
+            Assert.True(state.ActivityTray.HasRunning);
+            return Task.FromException<AcpPromptResult>(new AcpRpcException(-32603, "Individual quota reached."));
+        };
+
+        await Assert.ThrowsAsync<AcpRpcException>(() => controller.SendPromptAsync("Retry", cancellationToken: ct));
+        Assert.False(state.IsBusy);
+        Assert.False(state.ActivityTray.HasRunning);
+        Assert.True(state.ActivityTray.HasPaused);
+        Assert.True(state.ActivityTray.WorkflowTasks[2].IsPaused);
+
+        // 3. Cancelled turn: #3 must settle to paused.
+        var cancelTurnStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.OnPrompt = async (_, _, onWritten, token) =>
+        {
+            onWritten?.Invoke();
+            transport.Emit(new AcpPlanEvent(BuildChecklist()));
+            cancelTurnStarted.TrySetResult();
+            await Task.Delay(Timeout.InfiniteTimeSpan, token);
+            return new AcpPromptResult { StopReason = "cancelled" };
+        };
+
+        var cancelTask = controller.SendPromptAsync("Keep going", cancellationToken: ct);
+        await cancelTurnStarted.Task.WaitAsync(ct);
+        Assert.True(state.ActivityTray.HasRunning);
+        await controller.CancelTurnAsync(ct);
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(() => cancelTask);
+        Assert.False(state.ActivityTray.HasRunning);
+        Assert.True(state.ActivityTray.HasPaused);
+        Assert.True(state.ActivityTray.WorkflowTasks[2].IsPaused);
+
+        // 4. Transport disconnect (AcpClosedEvent) while a checklist step is in progress.
+        var disconnectTurnStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var disconnectGate = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        transport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            transport.Emit(new AcpPlanEvent(BuildChecklist()));
+            disconnectTurnStarted.TrySetResult();
+            return disconnectGate.Task;
+        };
+
+        var disconnectTask = controller.SendPromptAsync("Resume", cancellationToken: ct);
+        await disconnectTurnStarted.Task.WaitAsync(ct);
+        Assert.True(state.ActivityTray.HasRunning);
+        transport.Emit(new AcpClosedEvent(new AcpConnectionClosedException("process exited")));
+        Assert.False(state.ActivityTray.HasRunning);
+        Assert.True(state.ActivityTray.HasPaused);
+        Assert.True(state.ActivityTray.WorkflowTasks[2].IsPaused);
+        disconnectGate.TrySetException(new AcpConnectionClosedException("process exited"));
+        await Assert.ThrowsAsync<AcpConnectionClosedException>(() => disconnectTask);
+
+        // 5. History replay containing a lingering in_progress step must also settle to paused.
+        var replayState = new AwAgentGuiTabState { AgentId = "agy", AgentName = "Antigravity CLI" };
+        using var replayBridge = new AwAgentTurnBridge(replayState);
+        replayBridge.BeginHistoryReplay(generation: 1, acceptReplay: true);
+        replayBridge.EnqueueEvent(new AcpUserMessageEvent("需要", "u-1") { IsReplay = true }, sessionGenerationOverride: 1);
+        replayBridge.EnqueueEvent(new AcpPlanEvent(BuildChecklist()) { IsReplay = true }, sessionGenerationOverride: 1);
+        replayBridge.EnqueueEvent(new AcpTextDeltaEvent("message", "Individual quota reached.", "a-1") { IsReplay = true }, sessionGenerationOverride: 1);
+        replayBridge.FinishHistoryReplay(generation: 1);
+
+        Assert.False(replayState.ActivityTray.HasRunning);
+        Assert.True(replayState.ActivityTray.HasPaused);
+        Assert.True(replayState.ActivityTray.WorkflowTasks[2].IsPaused);
+    }
+
+    [Fact]
+    public async Task Issue433_antigravity_update_steps_mounted_activity_tray_stops_spinning_after_quota_end_turn()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var agyDialect = new AcpDialectRegistry().Resolve("antigravity");
+        using var agyStepsDoc = JsonDocument.Parse("""
+            {
+              "toolCallId": "call_steps_agy_1",
+              "name": "update_steps",
+              "title": "Run update_steps",
+              "status": "completed",
+              "rawInput": {
+                "steps": [
+                  { "status": "done", "title": "修复P1宿主扩展" },
+                  { "status": "done", "title": "修复P1工作台交互" },
+                  { "status": "in_progress", "title": "修复P2主题动效焦点与无障碍" },
+                  { "status": "pending", "title": "修复P3排版细节" }
+                ]
+              }
+            }
+            """);
+        var agyStepsUpdate = AcpProtocolParser.ParseToolCallUpdate(agyStepsDoc.RootElement, agyDialect);
+        Assert.Equal("todo_write", agyStepsUpdate.WorkflowAction);
+        Assert.Equal(4, agyStepsUpdate.WorkflowTasks.Count);
+
+        var uiTransport = new InMemoryFakeAgentTransport { ProtocolVersion = 1 };
+        var uiState = new AwAgentGuiTabState
+        {
+            AgentId = "agy",
+            AgentName = "Antigravity CLI",
+            WorkingDirectory = session.Paths.Root,
+        };
+        uiState.ActivityTray.IsExpanded = true;
+        await using var uiController = new AwAcpSessionController(uiState, uiTransport);
+        var tabView = new AwAgentGuiTabView { State = uiState, MarkdownServices = AwMarkdownServicesFactory.Shared };
+        uiController.BindToTabView(tabView);
+        using var mounted = session.MountNode(tabView, new Size(1080, 760));
+        await uiController.StartAsync(cancellationToken: ct);
+        var root = mounted.Root.RootElement;
+
+        // 1. Mid-turn update_steps marks #3 in_progress; while running, header spinner is rendered.
+        //    Then quota-exhausted end_turn settles #3 to paused and removes all spinners.
+        uiTransport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            uiTransport.Emit(new AcpToolCallEvent(agyStepsUpdate));
+            session.PumpFrames(2);
+            Assert.True(uiState.ActivityTray.HasRunning);
+            Assert.Single(AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "activity-tray-spinner"));
+
+            uiTransport.Emit(new AcpTextDeltaEvent("message", "Individual quota reached. Resets in 64h.", "m-agy-quota"));
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        await uiController.SendPromptAsync("需要", cancellationToken: ct);
+        session.PumpFrames(2);
+
+        Assert.False(uiState.ActivityTray.HasRunning);
+        Assert.True(uiState.ActivityTray.HasPaused);
+        Assert.True(uiState.ActivityTray.WorkflowTasks[2].IsPaused);
+        Assert.Empty(AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "activity-tray-spinner"));
+        Assert.Single(AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "activity-tray-paused"));
+        Assert.Single(AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "agent-task-paused-icon"));
+
+        // 2. Late ACP v1 AcpPlanEvent arriving while idle must never re-arm a spinning in_progress task.
+        uiTransport.Emit(new AcpPlanEvent(
+        [
+            new AcpPlanEntry { Id = "1", Content = "修复P1宿主扩展", Status = "completed" },
+            new AcpPlanEntry { Id = "2", Content = "修复P1工作台交互", Status = "completed" },
+            new AcpPlanEntry { Id = "3", Content = "修复P2主题动效焦点与无障碍", Status = "in_progress" },
+            new AcpPlanEntry { Id = "4", Content = "修复P3排版细节", Status = "pending" },
+        ]));
+        session.PumpFrames(2);
+        Assert.False(uiState.ActivityTray.HasRunning);
+        Assert.True(uiState.ActivityTray.HasPaused);
+        Assert.True(uiState.ActivityTray.WorkflowTasks[2].IsPaused);
+        Assert.Empty(AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "activity-tray-spinner"));
+
+        // 3. Follow-up prompt completing all steps clears paused and marks 4/4 done.
+        uiTransport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            uiTransport.Emit(new AcpPlanEvent(
+            [
+                new AcpPlanEntry { Id = "1", Content = "修复P1宿主扩展", Status = "completed" },
+                new AcpPlanEntry { Id = "2", Content = "修复P1工作台交互", Status = "completed" },
+                new AcpPlanEntry { Id = "3", Content = "修复P2主题动效焦点与无障碍", Status = "completed" },
+                new AcpPlanEntry { Id = "4", Content = "修复P3排版细节", Status = "completed" },
+            ]));
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        await uiController.SendPromptAsync("继续", cancellationToken: ct);
+        session.PumpFrames(2);
+        Assert.False(uiState.ActivityTray.HasRunning);
+        Assert.False(uiState.ActivityTray.HasPaused);
+        Assert.True(uiState.ActivityTray.IsAllWorkflowTasksCompleted);
+        Assert.Empty(AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "activity-tray-spinner"));
+        Assert.Empty(AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "activity-tray-paused"));
+    }
+
+    private static void EmitTool(InMemoryFakeAgentTransport transport, string id, string kind, string title)
+    {
+        transport.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+        {
+            ToolCallId = id,
+            Title = title,
+            Kind = kind,
+            Status = "in_progress",
+        }));
+        transport.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+        {
+            ToolCallId = id,
+            Status = "completed",
+        })
+        {
+            IsToolCallUpdate = true,
+        });
+    }
+
     private sealed class InMemoryFakeAgentTransport : IAwAgentTransport
     {
         public event Action<AcpRuntimeEvent>? EventReceived;
@@ -1059,6 +1481,8 @@ public sealed class LiveAcpSessionTests
 
         public AcpSessionCallbacks? ActiveCallbacks { get; private set; }
 
+        public AwAgentTransportStartRequest? LastStartRequest { get; private set; }
+
         public string? LastSetModelId { get; private set; }
 
         public string? LastSetModeId { get; private set; }
@@ -1075,6 +1499,7 @@ public sealed class LiveAcpSessionTests
             CancellationToken cancellationToken = default)
         {
             ActiveCallbacks = callbacks;
+            LastStartRequest = request;
             SessionId = request.ResumeSessionId ?? "fake-sess-" + Guid.NewGuid().ToString("N")[..6];
             IsConnected = true;
 

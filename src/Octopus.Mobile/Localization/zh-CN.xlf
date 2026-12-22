@@ -455,6 +455,7 @@
     <unit id="BotsSessionsOpenChat"><segment><source>Open chat</source><target state="translated">打开对话</target></segment></unit>
     <unit id="BotsSessionsRename"><segment><source>Rename chat</source><target state="translated">重命名会话</target></segment></unit>
     <unit id="BotsSessionsCloseKeepHistory"><segment><source>Close chat (keep history)</source><target state="translated">关闭会话（保留历史）</target></segment></unit>
+    <unit id="BotsSessionsClear"><segment><source>Clear chat</source><target state="translated">清空会话</target></segment></unit>
     <unit id="BotsSessionsDelete"><segment><source>Delete chat</source><target state="translated">永久删除会话</target></segment></unit>
     <unit id="BotsSessionsRenameTitle"><segment><source>Rename chat</source><target state="translated">重命名会话</target></segment></unit>
     <unit id="BotsSessionsRenamePlaceholder"><segment><source>Chat title</source><target state="translated">输入新会话名称</target></segment></unit>
@@ -1581,5 +1582,61 @@
     <unit id="ConversationQuotesCount"><segment><source>{0} quotes</source><target state="translated">已引用 {0} 段</target></segment></unit>
     <unit id="ConversationClearQuotes"><segment><source>Clear</source><target state="translated">清空</target></segment></unit>
     <unit id="ConversationQuoteLineCount"><segment><source>{0} lines</source><target state="translated">{0} 行</target></segment></unit>
+    <unit id="CloudDesktopTitle"><segment><source>Remote Desktop</source><target state="translated">远程桌面</target></segment></unit>
+    <unit id="CloudDesktopSubtitle"><segment><source>XFCE desktop &amp; built-in Chrome</source><target state="translated">轻量桌面环境与内置 Chrome 浏览器</target></segment></unit>
+    <unit id="CloudDesktopOpenAction"><segment><source>Open Desktop</source><target state="translated">打开桌面</target></segment></unit>
+    <unit id="CloudDesktopUpgradeTitle"><segment><source>Cloud Desktop requires a paid plan</source><target state="translated">云端远程桌面仅限付费套餐</target></segment></unit>
+    <unit id="CloudDesktopUpgradeHint"><segment><source>Upgrade to Go, Pro, or Max to use the remote desktop and built-in Chrome browser on Octopus Cloud.</source><target state="translated">升级至 Go、Pro 或 Max 套餐后，即可在手机端使用 Octopus Cloud 远程桌面与内置 Chrome 浏览器。</target></segment></unit>
+    <unit id="CloudDesktopConnecting"><segment><source>Starting desktop &amp; browser…</source><target state="translated">正在启动桌面与浏览器…</target></segment></unit>
+    <unit id="CloudDesktopConnected"><segment><source>Connected</source><target state="translated">已连接</target></segment></unit>
+    <unit id="CloudDesktopDisconnected"><segment><source>Disconnected</source><target state="translated">未连接</target></segment></unit>
+    <unit id="CloudDesktopModeTrackpad"><segment><source>Trackpad</source><target state="translated">触控板</target></segment></unit>
+    <unit id="CloudDesktopModeDirect"><segment><source>Direct</source><target state="translated">直点</target></segment></unit>
+    <unit id="CloudDesktopOpenChrome"><segment><source>Chrome</source><target state="translated">浏览器</target></segment></unit>
+    <unit id="CloudDesktopInputPlaceholder"><segment><source>Type text to send (supports Chinese IME)…</source><target state="translated">输入文字发送到远程桌面（支持中文）…</target></segment></unit>
+    <unit id="CloudDesktopSendText"><segment><source>Send</source><target state="translated">发送</target></segment></unit>
+    <unit id="CloudDesktopRightClick"><segment><source>Right Click</source><target state="translated">右键</target></segment></unit>
+    <unit id="TeamsTitle"><segment><source>Teams</source><target state="translated">团队</target></segment></unit>
+    <unit id="TeamsSpacesHeader"><segment><source>Team Spaces</source><target state="translated">团队空间</target></segment></unit>
+    <unit id="TeamsCountFormat"><segment><source>{0} teams</source><target state="translated">{0} 个团队</target></segment></unit>
+    <unit id="TeamsEntrySubtitle"><segment><source>Team spaces &amp; shared machines</source><target state="translated">团队空间与共享设备</target></segment></unit>
+    <unit id="TeamsDevicesEntrySubtitle"><segment><source>Switch team spaces &amp; open team machines</source><target state="translated">切换团队空间并打开团队设备</target></segment></unit>
+    <unit id="TeamsActiveSummaryFormat"><segment><source>{0} · {1} machines</source><target state="translated">{0} · {1} 台设备</target></segment></unit>
+    <unit id="TeamsSignedOutTitle"><segment><source>Sign in to access Team spaces</source><target state="translated">登录以访问团队空间</target></segment></unit>
+    <unit id="TeamsSignedOutHint"><segment><source>Team machines, shared sessions, and role-scoped spaces require an Octopus account.</source><target state="translated">使用团队设备、共享会话与基于角色的协作空间需要登录 Octopus 账号。</target></segment></unit>
+    <unit id="TeamsPersonalSpaceTitle"><segment><source>Personal Space</source><target state="translated">个人空间</target></segment></unit>
+    <unit id="TeamsPersonalSpaceHint"><segment><source>Your own paired computers &amp; personal cloud</source><target state="translated">你自己的配对电脑与个人云主机</target></segment></unit>
+    <unit id="TeamsSpaceActiveBadge"><segment><source>Active</source><target state="translated">当前</target></segment></unit>
+    <unit id="TeamsSpaceSummaryFormat"><segment><source>{0} · {1} members · {2} machines</source><target state="translated">{0} · {1} 名成员 · {2} 台设备</target></segment></unit>
+    <unit id="TeamsMachinesSectionFormat"><segment><source>{0} · Machines ({1})</source><target state="translated">{0} · 设备 ({1})</target></segment></unit>
+    <unit id="TeamsDefaultTeamName"><segment><source>Team</source><target state="translated">团队</target></segment></unit>
+    <unit id="TeamsMachinesEmpty"><segment><source>No machines in this team space yet</source><target state="translated">该团队空间暂无设备</target></segment></unit>
+    <unit id="TeamsMachineKindCloud"><segment><source>Cloud</source><target state="translated">云端</target></segment></unit>
+    <unit id="TeamsMachineKindSelfHosted"><segment><source>Self-Hosted</source><target state="translated">自托管</target></segment></unit>
+    <unit id="TeamsMachineAccessFormat"><segment><source>Access: {0}</source><target state="translated">权限：{0}</target></segment></unit>
+    <unit id="TeamsMachineOpenAction"><segment><source>Open Machine</source><target state="translated">打开设备</target></segment></unit>
+    <unit id="TeamsMachineInspectAction"><segment><source>Inspect Machine</source><target state="translated">查看设备</target></segment></unit>
+    <unit id="TeamsSessionsHeader"><segment><source>Shared Sessions</source><target state="translated">共享会话</target></segment></unit>
+    <unit id="TeamsSessionWorkspaceFallback"><segment><source>Workspace</source><target state="translated">工作区</target></segment></unit>
+    <unit id="TeamsSessionAgentFallback"><segment><source>Agent</source><target state="translated">智能体</target></segment></unit>
+    <unit id="TeamsSessionPendingFormat"><segment><source>{0} pending</source><target state="translated">{0} 项待审批</target></segment></unit>
+    <unit id="TeamsRoleOwner"><segment><source>Owner</source><target state="translated">所有者</target></segment></unit>
+    <unit id="TeamsRoleAdmin"><segment><source>Admin</source><target state="translated">管理员</target></segment></unit>
+    <unit id="TeamsRoleLead"><segment><source>Lead</source><target state="translated">负责人</target></segment></unit>
+    <unit id="TeamsRoleMember"><segment><source>Member</source><target state="translated">成员</target></segment></unit>
+    <unit id="TeamsRoleViewer"><segment><source>Viewer</source><target state="translated">只读成员</target></segment></unit>
+    <unit id="TeamsRoleBillingAdmin"><segment><source>Billing Admin</source><target state="translated">计费管理员</target></segment></unit>
+    <unit id="TeamsAccessMaintainer"><segment><source>Maintainer</source><target state="translated">维护者</target></segment></unit>
+    <unit id="TeamsAccessOperator"><segment><source>Operator</source><target state="translated">操作员</target></segment></unit>
+    <unit id="TeamsAccessViewer"><segment><source>Viewer</source><target state="translated">只读</target></segment></unit>
+    <unit id="TeamsAccessDenied"><segment><source>Denied</source><target state="translated">无权限</target></segment></unit>
+    <unit id="TeamsAccessNone"><segment><source>None</source><target state="translated">无</target></segment></unit>
+    <unit id="TeamsSessionStatusActive"><segment><source>Active</source><target state="translated">进行中</target></segment></unit>
+    <unit id="TeamsSessionStatusRunning"><segment><source>Running</source><target state="translated">运行中</target></segment></unit>
+    <unit id="TeamsSessionStatusIdle"><segment><source>Idle</source><target state="translated">空闲</target></segment></unit>
+    <unit id="TeamsSessionStatusWaiting"><segment><source>Waiting</source><target state="translated">等待确认</target></segment></unit>
+    <unit id="TeamsSessionStatusClosed"><segment><source>Closed</source><target state="translated">已关闭</target></segment></unit>
+    <unit id="TeamsSessionStatusError"><segment><source>Error</source><target state="translated">错误</target></segment></unit>
+    <unit id="WalletStatusLoading"><segment><source>Loading…</source><target state="translated">加载中…</target></segment></unit>
   </file>
 </xliff>

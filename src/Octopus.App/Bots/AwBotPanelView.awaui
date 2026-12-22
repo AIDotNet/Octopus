@@ -493,7 +493,7 @@
 
                                                         <div class="octo-bot-row-hover-action"
                                                              data-action="close-bot-chat"
-                                                             @onclick="@(() => HandleCloseChat(capturedBot.Id, capturedChat.Id))">
+                                                             @onclick="@(e => { e.StopPropagation(); HandleCloseChat(capturedBot.Id, capturedChat.Id); })">
                                                             <Icon Document="@ArcIcons.X" Size="11px" />
                                                         </div>
                                                     }
@@ -545,6 +545,7 @@
     public Action<string, string>? OnSelectChat { get; set; }
     public Action<string>? OnNewChat { get; set; }
     public Action<string, string>? OnCloseChat { get; set; }
+    public Action<string, string>? OnClearChat { get; set; }
     public Action<string>? OnNewGroupThread { get; set; }
     public Action? OnOpenCalendar { get; set; }
     public Action? OnOpenConnectors { get; set; }
@@ -774,6 +775,11 @@
                 Label: AwBotUiHelpers.L(AppLangResourceKind.BotChatRenameTitle),
                 Icon: ArcIcons.Pencil,
                 OnClick: () => BeginRename("chat", chat.Id, bot.Id, chat.DisplayTitle)),
+            new(
+                Id: $"chat-ctx-clear-{chat.Id}",
+                Label: AwBotUiHelpers.L(AppLangResourceKind.BotChatClear),
+                Icon: ArcIcons.Eraser,
+                OnClick: () => HandleClearChat(bot.Id, chat.Id)),
             new(
                 Id: $"chat-ctx-close-{chat.Id}",
                 Label: AwBotUiHelpers.L(AppLangResourceKind.BotChatClose),
@@ -1195,6 +1201,18 @@
         else if (Bridge is not null)
         {
             Bridge.CloseChat(botId, chatId);
+        }
+    }
+
+    private void HandleClearChat(string botId, string chatId)
+    {
+        if (OnClearChat is not null)
+        {
+            OnClearChat.Invoke(botId, chatId);
+        }
+        else if (Bridge is not null)
+        {
+            Bridge.ClearChat(botId, chatId);
         }
     }
 

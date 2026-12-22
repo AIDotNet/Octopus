@@ -1,8 +1,9 @@
 using AwA.Arc;
 using AwA.Arc.Fonts;
+using AwAUI.Graphics;
 using AwAUI.iOS;
 using AwAUI.Platform;
-using AwAUI.Render;
+using AwAUI.Rhi.Metal;
 using AwAUI.Text;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
@@ -19,6 +20,7 @@ internal static class IosHostBootstrap
 {
     private static IosNotificationBridge? s_notifications;
     private static IosLiveActivitySyncBridge? s_liveActivitySync;
+    private static RenderBackend? s_renderer;
 
     public static KeychainMobileStore? SecretStore { get; private set; }
 
@@ -72,7 +74,18 @@ internal static class IosHostBootstrap
             Title = "Octopus Mobile",
         });
 
-        var renderer = new SoftwareRenderBackend();
+        // Prefer hardware Metal GPU rendering on iOS with automatic fallback to software rasterization.
+        const long mib = 1024L * 1024L;
+        var renderer = MetalRenderer.Create(preferGpu: true);
+        renderer.ConfigureCacheOptions(new RenderCacheOptions
+        {
+            MaxGpuResourceBytes = 32 * mib,
+            MaxGpuImageCacheBytes = 12 * mib,
+            MaxGpuLayerCacheBytes = 10 * mib,
+            MaxRasterImageCacheBytes = 12 * mib,
+            MaxGlyphCacheBytes = 4 * mib,
+        });
+        s_renderer = renderer;
         var fonts = ArcFonts.CreateFontCollection(includeSystemFonts: true);
         var textEngine = new DefaultTextEngine(fonts);
 
@@ -123,6 +136,8 @@ internal static class IosHostBootstrap
         });
     }
 
+    public static void TrimMemory() => s_renderer?.TrimMemory(aggressive: true);
+
     private static void OpenBrowser(Uri address)
     {
         if (address.Scheme is not ("https" or "http")) return;
@@ -130,13 +145,17 @@ internal static class IosHostBootstrap
             UIApplication.SharedApplication.OpenUrl(new NSUrl(address.AbsoluteUri), new UIApplicationOpenUrlOptions(), null));
     }
 
-    private sealed class IosHostSession(IDisposable attachment, SoftwareRenderBackend renderer) : IDisposable
+    private sealed class IosHostSession(IDisposable attachment, RenderBackend renderer) : IDisposable
     {
         private int _disposed;
 
         public void Dispose()
         {
             if (Interlocked.Exchange(ref _disposed, 1) != 0) return;
+            if (ReferenceEquals(s_renderer, renderer))
+            {
+                s_renderer = null;
+            }
             attachment.Dispose();
             renderer.Dispose();
         }
@@ -188,6 +207,7 @@ public sealed class AppDelegate : AwAUIAppDelegate
     public override void DidEnterBackground(UIApplication application)
     {
         base.DidEnterBackground(application);
+        IosHostBootstrap.TrimMemory();
         BeginBackgroundGraceTask();
         MobileHost.NotifyBackgrounded();
         IosLiveActivityBridge.ReloadWidgets();
@@ -313,6 +333,7 @@ public sealed class SceneDelegate : AwAUISceneDelegate
     public override void DidEnterBackground(UIScene scene)
     {
         base.DidEnterBackground(scene);
+        IosHostBootstrap.TrimMemory();
         MobileHost.NotifyBackgrounded();
         IosLiveActivityBridge.ReloadWidgets();
     }

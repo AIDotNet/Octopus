@@ -166,6 +166,68 @@ public sealed class CoWorkGatewayProxyTests
         }
     }
 
+    [Fact]
+    public void BuildTargetUri_preserves_path_prefix_and_query_string()
+    {
+        var withPrefix = CoWorkGatewayProxy.BuildTargetUri(new Uri("https://octoterm.si/v1/ai"), "/v1/messages?beta=true");
+        Assert.Equal("https://octoterm.si/v1/ai/v1/messages?beta=true", withPrefix.AbsoluteUri);
+
+        var withTrailingSlash = CoWorkGatewayProxy.BuildTargetUri(new Uri("https://octoterm.si/v1/ai/"), "/v1/models");
+        Assert.Equal("https://octoterm.si/v1/ai/v1/models", withTrailingSlash.AbsoluteUri);
+
+        var rootBase = CoWorkGatewayProxy.BuildTargetUri(new Uri("https://nextco.work"), "/v1/messages");
+        Assert.Equal("https://nextco.work/v1/messages", rootBase.AbsoluteUri);
+    }
+
+    [Fact]
+    public async Task Proxy_preserves_octopus_v1_ai_path_prefix_when_forwarding()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var upstreamPort = FreePort();
+        using var upstreamListener = new HttpListener();
+        upstreamListener.Prefixes.Add($"http://127.0.0.1:{upstreamPort}/");
+        upstreamListener.Start();
+
+        var receivedRawUrls = new List<string>();
+        using var serverCts = new CancellationTokenSource();
+        var serverTask = Task.Run(async () =>
+        {
+            while (!serverCts.IsCancellationRequested)
+            {
+                HttpListenerContext ctx;
+                try { ctx = await upstreamListener.GetContextAsync(); }
+                catch { break; }
+
+                receivedRawUrls.Add(ctx.Request.RawUrl ?? "");
+                var payload = "{\"ok\":true}"u8.ToArray();
+                ctx.Response.StatusCode = 200;
+                ctx.Response.ContentType = "application/json";
+                ctx.Response.ContentLength64 = payload.Length;
+                await ctx.Response.OutputStream.WriteAsync(payload);
+                ctx.Response.Close();
+            }
+        }, ct);
+
+        using var proxy = new CoWorkGatewayProxy((_, _) => Task.FromResult<CoWorkGatewayUpstream?>(
+            new CoWorkGatewayUpstream(new Uri($"http://127.0.0.1:{upstreamPort}/v1/ai"), "oa1.device-token", DateTimeOffset.UtcNow.AddHours(1))));
+        proxy.EnsureStarted();
+
+        using var client = new HttpClient();
+        using (var req = new HttpRequestMessage(HttpMethod.Post, proxy.AnthropicBaseUrl + "/v1/messages"))
+        {
+            req.Headers.TryAddWithoutValidation("x-api-key", proxy.LocalApiKey);
+            req.Content = new StringContent("{\"model\":\"claude-haiku-4-5\"}", Encoding.UTF8, "application/json");
+            using var resp = await client.SendAsync(req, ct);
+            Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
+        }
+
+        Assert.Equal(["/v1/ai/v1/messages"], receivedRawUrls);
+
+        serverCts.Cancel();
+        upstreamListener.Stop();
+        await serverTask;
+    }
+
     private static int FreePort()
     {
         using var tcp = new TcpListener(IPAddress.Loopback, 0);

@@ -36,6 +36,7 @@ public sealed class RemoteConnection : IAsyncDisposable
     private readonly ConcurrentDictionary<long, TaskCompletionSource<OwnedJsonDocument>> _pending = new();
     private readonly ConcurrentDictionary<long, TaskCompletionSource<TimeSpan>> _pings = new();
     private readonly ConcurrentDictionary<uint, StreamCompressionTracker> _streamCompression = new();
+    private readonly ConcurrentDictionary<uint, byte> _streamCompressionDisabled = new();
     private readonly CancellationTokenSource _closed = new();
     private readonly TaskCompletionSource _completion = new(TaskCreationOptions.RunContinuationsAsynchronously);
     private long _nextId;
@@ -221,6 +222,23 @@ public sealed class RemoteConnection : IAsyncDisposable
             JsonSerializer.Serialize(writer, parameters, parametersType);
         }, cancellationToken);
 
+    /// <summary>
+    /// Marks a stream channel as already compressed (e.g., RFB Tight/JPEG/ZRLE desktop video), bypassing redundant
+    /// Zstd/Brotli compression probes on outgoing <see cref="FrameType.StreamData"/> frames.
+    /// </summary>
+    public void SetStreamCompressionDisabled(uint channel, bool disabled)
+    {
+        if (disabled)
+        {
+            _streamCompressionDisabled[channel] = 1;
+            _streamCompression.TryRemove(channel, out _);
+        }
+        else
+        {
+            _streamCompressionDisabled.TryRemove(channel, out _);
+        }
+    }
+
     /// <summary>Sends a terminal or stream data frame on a channel.</summary>
     public ValueTask SendDataAsync(FrameType type, uint channel, ReadOnlySpan<byte> payload, CancellationToken cancellationToken = default) =>
         SendFrameAsync(new FrameHeader(type, DefaultFlags(type), channel), payload.ToArray(), cancellationToken);
@@ -228,6 +246,17 @@ public sealed class RemoteConnection : IAsyncDisposable
     /// <summary>Sends a terminal or stream data frame on a channel (async-friendly overload avoiding temporary array copies at call sites).</summary>
     public ValueTask SendDataAsync(FrameType type, uint channel, ReadOnlyMemory<byte> payload, CancellationToken cancellationToken = default) =>
         SendFrameAsync(new FrameHeader(type, DefaultFlags(type), channel), payload, cancellationToken);
+
+    /// <summary>
+    /// Sends a stream data frame with optional high-priority scheduling (preempting bulk frames in the send gate,
+    /// e.g. for remote desktop mouse/keyboard/clipboard input DVC frames).
+    /// </summary>
+    public ValueTask SendDataAsync(FrameType type, uint channel, ReadOnlyMemory<byte> payload, bool highPriority, CancellationToken cancellationToken = default)
+    {
+        var flags = DefaultFlags(type);
+        if (highPriority) flags |= FrameFlags.HighPriority;
+        return SendFrameAsync(new FrameHeader(type, flags, channel), payload, cancellationToken);
+    }
 
     /// <summary>
     /// Sends a high-priority droppable <see cref="FrameType.Ping"/> frame and awaits the peer's <see cref="FrameType.Pong"/>,
@@ -391,6 +420,11 @@ public sealed class RemoteConnection : IAsyncDisposable
         if (header.Type == FrameType.StreamEnd)
         {
             _streamCompression.TryRemove(header.Channel, out _);
+            _streamCompressionDisabled.TryRemove(header.Channel, out _);
+        }
+        else if (header.Type == FrameType.StreamData && _streamCompressionDisabled.ContainsKey(header.Channel))
+        {
+            compression = FrameCompressionKind.None;
         }
         else if (header.Type == FrameType.StreamData
             && compression != FrameCompressionKind.None

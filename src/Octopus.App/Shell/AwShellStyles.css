@@ -360,6 +360,71 @@
     background-color: transparent;
 }
 
+.octopus-sidebar-device-btn {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    height: 26px;
+    padding: 0 7px;
+    margin-left: 4px;
+    gap: 5px;
+    min-width: 0;
+    max-width: 100%;
+    border-radius: var(--octopus-theme-row-corner-radius, 6px);
+    border: 1px solid transparent;
+    background-color: transparent;
+    color: var(--arc-foreground);
+    cursor: pointer;
+    flex-shrink: 1;
+    transition: background-color 120ms ease;
+}
+
+.octopus-sidebar-device-btn:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+}
+
+.octopus-sidebar-device-name {
+    font-size: var(--arc-type-sm, 12px);
+    font-weight: 600;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    flex-shrink: 1;
+}
+
+.octopus-sidebar-device-status {
+    font-size: var(--arc-type-xs, 11px);
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.octopus-sidebar-device-badge {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 15px;
+    height: 15px;
+    padding: 0 4px;
+    border-radius: 999px;
+    background-color: var(--arc-warning);
+    color: var(--octopus-warning-badge-foreground, #1C1405);
+    font-size: 9.5px;
+    font-weight: 700;
+    flex-shrink: 0;
+    box-sizing: border-box;
+}
+
+.octopus-sidebar-device-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--arc-text-muted);
+    flex-shrink: 0;
+}
+
 .octopus-account-capsule {
     display: inline-flex;
     flex-direction: row;

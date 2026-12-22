@@ -1,6 +1,7 @@
 using Octopus.Mobile.Workspace;
 using Octopus.Remote.Relay;
 using Octopus.Remote.Security;
+using Octopus.RemoteDesktop.AwAUI;
 
 namespace Octopus.Mobile.Remote;
 
@@ -80,6 +81,7 @@ public sealed partial class LiveRemoteWorkspace
                 existingState.Host.IsPaired = true;
                 existingState.Host.AcceptsPassword = false;
                 existingState.Host.IsCloud = true;
+                existingState.Host.DesktopEnabled = mapped.DesktopEnabled;
                 existingState.Host.CloudMachineId = mapped.Id;
                 existingState.Host.CloudState = mapped.State;
                 existingState.Host.CloudStage = mapped.Stage;
@@ -140,6 +142,44 @@ public sealed partial class LiveRemoteWorkspace
         RaiseChanged();
         if (needsRefresh) _ = RefreshAsync(CancellationToken.None);
         return host;
+    }
+
+    public async Task<RemoteDesktopSession> AttachCloudDesktopAsync(
+        RemoteHost host,
+        int width = 1280,
+        int height = 800,
+        bool launchChrome = true,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        var activeHost = host;
+        if (host.IsCloudHibernated || host.Id.StartsWith("cloud:", StringComparison.Ordinal) || _connections.ClientOf(host.Id) is null)
+        {
+            activeHost = await ConnectCloudHostAsync(host, cancellationToken).ConfigureAwait(false)
+                ?? throw new IOException("Cloud computer is not connected.");
+        }
+
+        var client = _connections.ClientOf(activeHost.Id)
+            ?? throw new IOException("Cloud computer connection is unavailable.");
+        return await RemoteDesktopSession.AttachAsync(client, width, height, launchChrome, cancellationToken: cancellationToken).ConfigureAwait(false);
+    }
+
+    public async Task OpenCloudDesktopUrlAsync(RemoteHost host, string url, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        if (_connections.ClientOf(host.Id) is { } client)
+        {
+            await client.OpenDesktopUrlAsync(url, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    public async Task StopCloudDesktopAsync(RemoteHost host, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        if (_connections.ClientOf(host.Id) is { } client)
+        {
+            await client.StopDesktopAsync(cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private async Task TryRefreshCloudAsync(RelayEndpoint relay, CancellationToken cancellationToken)
@@ -216,6 +256,7 @@ public sealed partial class LiveRemoteWorkspace
                 if (_states.TryGetValue(hostKey, out var state))
                 {
                     state.Host.IsCloud = true;
+                    state.Host.DesktopEnabled = machine.DesktopEnabled;
                     state.Host.CloudMachineId = machine.Id;
                     state.Host.CloudState = machine.State;
                     state.Host.CloudStage = machine.Stage;
@@ -241,5 +282,6 @@ public sealed partial class LiveRemoteWorkspace
         TrafficLimitBytes: m.Usage.TrafficLimitBytes,
         DiskPeakBytes: m.Usage.DiskPeakBytes,
         DiskLimitBytes: m.Usage.DiskLimitBytes,
-        LastError: m.LastError);
+        LastError: m.LastError,
+        DesktopEnabled: m.DesktopEnabled || m.Plan.DesktopEnabled);
 }

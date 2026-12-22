@@ -131,6 +131,9 @@ public interface IAcpDialect
     /// <summary>Retry session creation without MCP servers the agent reports as failed instead of failing the whole session.</summary>
     bool DropFailedMcpServersOnStartup => false;
 
+    /// <summary>Always pass an empty <c>mcpServers</c> array when the ACP bridge rejects any MCP server entries (e.g. <c>@deepseek-ai/dsh-acp</c>).</summary>
+    bool SuppressSessionMcpServers => false;
+
     /// <summary>Detects whether an RPC error means authentication is required.</summary>
     bool IsAuthenticationRequired(AcpRpcException error) => error.Code == -32000;
 

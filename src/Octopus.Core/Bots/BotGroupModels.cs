@@ -176,6 +176,8 @@ public sealed class BotGroupTurn
     /// <summary>Files created, modified, moved, or deleted during this turn; null when none were recorded.</summary>
     public List<BotGroupFileChange>? ImpactedFiles { get; set; }
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
+    /// <summary>Timestamp when this turn actually transitioned from <see cref="BotGroupTurnStatus.Queued"/> to <see cref="BotGroupTurnStatus.Running"/>.</summary>
+    public DateTimeOffset? StartedAt { get; set; }
     public DateTimeOffset? CompletedAt { get; set; }
 
     /// <summary>A copy that stays as it is while the original keeps changing; texts are shared, they never change in place.</summary>

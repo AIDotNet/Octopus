@@ -28,6 +28,7 @@ public enum AwDialogKind
     Choice,
     FileConflict,
     AccessPassword,
+    SshPassword,
     SandboxLogs,
     LongText,
     AgentUpdateTerminal,
@@ -269,6 +270,21 @@ public sealed record AwAccessPasswordDialogRequest(
     string HostName,
     string? ErrorText = null);
 
+public sealed record AwSshPasswordDialogRequest(
+    string HostAlias,
+    string HostName,
+    string User,
+    int Port = 22,
+    bool IsRetry = false,
+    bool HasSavedPassword = false,
+    bool KeychainAvailable = true,
+    string? ErrorText = null,
+    Func<Task>? OnClearSavedPassword = null);
+
+public sealed record AwSshPasswordDialogResult(
+    string Password,
+    bool SaveInKeychain = false);
+
 public sealed record AwSandboxLogsDialogRequest(
     string Title,
     Func<Task<string>> LoadLogsAsync,
@@ -441,6 +457,11 @@ public interface IAwDialogService
         CancellationToken ct = default) =>
         Task.FromResult<string?>(null);
 
+    Task<AwSshPasswordDialogResult?> AskSshPasswordAsync(
+        AwSshPasswordDialogRequest request,
+        CancellationToken ct = default) =>
+        Task.FromResult<AwSshPasswordDialogResult?>(null);
+
     Task ShowSandboxLogsAsync(
         string title,
         Func<Task<string>> loadLogsAsync,
@@ -598,6 +619,14 @@ public sealed class AwDialogCoordinator : IAwDialogService
     {
         var req = new AwAccessPasswordDialogRequest(hostName, errorText);
         return EnqueueAsync<string?>(AwDialogKind.AccessPassword, req, fallbackOnCancel: null, ct);
+    }
+
+    public Task<AwSshPasswordDialogResult?> AskSshPasswordAsync(
+        AwSshPasswordDialogRequest request,
+        CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return EnqueueAsync<AwSshPasswordDialogResult?>(AwDialogKind.SshPassword, request, fallbackOnCancel: null, ct);
     }
 
     public Task ShowSandboxLogsAsync(

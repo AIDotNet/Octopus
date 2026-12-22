@@ -44,6 +44,9 @@ public sealed class OctopusAwApplication : Application
     private readonly bool _useLiveHost;
     private IDisposable? _windowPlacementTracker;
     private IDisposable? _protocolServer;
+    private IDisposable? _reopenHandlerRegistration;
+    private IAppActivationService? _activationService;
+    private string? _lastDispatchedStartupUri;
     private ISettingsStore? _subscribedSettings;
     private AwThemeService? _subscribedThemeService;
     private IItemActivityService? _subscribedTrayActivity;
@@ -57,6 +60,7 @@ public sealed class OctopusAwApplication : Application
     private AgentCliUpdates? _agentUpdates;
     private Bitmap? _trayIconBitmap;
     private bool _explicitQuitRequested;
+    private int _shutdownRequested;
     private bool _hideMainWindowAfterAttach;
     private bool _isMainWindowActive = true;
     private bool _applyingWindowGlass;
@@ -134,10 +138,17 @@ public sealed class OctopusAwApplication : Application
     /// <summary>Optional <see cref="IWindowGlass"/> override used by tests.</summary>
     internal IWindowGlass? WindowGlassOverride { get; set; }
 
+    /// <summary>Optional <see cref="IAppReopenHandler"/> override used by tests.</summary>
+    internal IAppReopenHandler? AppReopenHandlerOverride { get; set; }
+
+    /// <summary>Optional override allowing tests on <c>HeadlessPlatform</c> to exercise live desktop tray/reopen paths.</summary>
+    internal bool? IsHeadlessOverride { get; set; }
+
     private ISettingsStore EffectiveSettings => Runtime?.Settings ?? _settings;
 
     private bool IsHeadlessPlatform =>
-        string.Equals((PlatformServices?.Platform ?? _platform)?.Name, "Headless", StringComparison.OrdinalIgnoreCase);
+        IsHeadlessOverride
+        ?? string.Equals((PlatformServices?.Platform ?? _platform)?.Name, "Headless", StringComparison.OrdinalIgnoreCase);
 
     public override void Initialize()
     {
@@ -195,8 +206,26 @@ public sealed class OctopusAwApplication : Application
                 _subscribedThemeService = themeService;
                 themeService.ThemeApplied += OnThemeApplied;
 
+                if (desktop.PlatformBackend is { } desktopPlatform)
+                {
+                    if (PlatformServices?.Platform is null)
+                    {
+                        PlatformServices?.Attach(desktopPlatform);
+                        ThemeService?.AttachAppearancePreference(PlatformServices?.AppearancePreference);
+                    }
+
+                    AttachActivationService(desktopPlatform);
+                }
+
+                var justUpdated = false;
+                if (_useLiveHost && !IsHeadlessPlatform && AwAppHost.TryGet<IUpdateService>() is { } updateService)
+                {
+                    updateService.Start();
+                    justUpdated = updateService.JustUpdatedTo is not null;
+                }
+
                 desktop.ShutdownMode = _shutdownMode;
-                var startInTray = !IsHeadlessPlatform && ShouldStartInTray(desktop.Args, effectiveSettings.Current);
+                var startInTray = !IsHeadlessPlatform && ShouldStartInTray(desktop.Args, effectiveSettings.Current, justUpdated);
 
                 if (startInTray && PlatformServices?.Tray.IsSupported == true && AttachTray(desktop))
                 {
@@ -219,6 +248,11 @@ public sealed class OctopusAwApplication : Application
                         desktop.ShutdownMode = ShutdownMode.OnExplicitShutdown;
                         _hideMainWindowAfterAttach = true;
                     }
+                }
+
+                if (!IsHeadlessPlatform)
+                {
+                    AttachReopenHandler();
                 }
 
                 if (_useLiveHost && !IsHeadlessPlatform)
@@ -246,9 +280,12 @@ public sealed class OctopusAwApplication : Application
         PlatformServices?.Attach(platform, root);
         ThemeService?.AttachAppearancePreference(PlatformServices?.AppearancePreference);
         ApplyWindowGlass();
+        AttachActivationService(platform);
 
         if (Lifetime is DesktopApplicationLifetime desktop && !IsHeadlessPlatform)
         {
+            AttachReopenHandler();
+
             if (EffectiveSettings.Current.Tray.Enabled && !IsTrayAttached)
             {
                 _ = AttachTray(desktop);
@@ -472,6 +509,9 @@ public sealed class OctopusAwApplication : Application
         _protocolServer?.Dispose();
         _protocolServer = null;
 
+        _reopenHandlerRegistration?.Dispose();
+        _reopenHandlerRegistration = null;
+
         if (_trackedMainWindow is not null)
         {
             _agentUpdates?.SetWindowVisible(false);
@@ -499,12 +539,27 @@ public sealed class OctopusAwApplication : Application
         ChromeController?.Dispose();
         ChromeController = null;
 
+        // The native event loop has already stopped when OnExit runs; detach the UI dispatcher
+        // so background disposal tasks never deadlock waiting on a dead message pump.
+        PlatformServices?.Dispatcher.Shutdown();
+
         if (_useLiveHost)
         {
-            AwAppHost.TryGetExisting<SleepPreventionService>()?.Dispose();
-            (Runtime?.TunnelService ?? AwAppHost.TryGetExisting<ITunnelService>())?.StopAll();
-            Runtime?.Dispose();
-            Runtime = null;
+            try
+            {
+                AwAppHost.TryGetExisting<SleepPreventionService>()?.Dispose();
+                (Runtime?.TunnelService ?? AwAppHost.TryGetExisting<ITunnelService>())?.StopAll();
+                Runtime?.Dispose();
+            }
+            catch (Exception ex) when (AwCrashLog.ShouldRecover(ex))
+            {
+                _ = AwCrashLog.WriteUnobserved(ex);
+            }
+            finally
+            {
+                Runtime = null;
+            }
+
             AwAppHost.FlushStores();
             _ = AwAppHost.TryGetExisting<IUpdateService>()?.InstallOnExit();
             AwAppHost.Reset();
@@ -540,7 +595,7 @@ public sealed class OctopusAwApplication : Application
         return false;
     }
 
-    internal static bool ShouldStartInTray(string[]? args, AppSettingsModel settings)
+    internal static bool ShouldStartInTray(string[]? args, AppSettingsModel settings, bool justUpdated = false)
     {
         ArgumentNullException.ThrowIfNull(settings);
         if (!settings.Tray.Enabled)
@@ -553,7 +608,17 @@ public sealed class OctopusAwApplication : Application
             return false;
         }
 
-        return HasBackgroundFlag(args) || settings.Startup.StartInTray;
+        if (HasBackgroundFlag(args))
+        {
+            return true;
+        }
+
+        if (justUpdated)
+        {
+            return false;
+        }
+
+        return settings.Startup.StartInTray;
     }
 
     private Node CreateShell(
@@ -682,7 +747,59 @@ public sealed class OctopusAwApplication : Application
 
         if (AwProtocolActivation.TryParseProtocolUri(desktop.Args) is { } startupUri)
         {
+            _lastDispatchedStartupUri = startupUri.AbsoluteUri;
             PlatformServices?.Dispatcher.Post(() => _ = AwDeepLinkRouter.Dispatch(startupUri));
+        }
+    }
+
+    private void AttachActivationService(PlatformBackend platform)
+    {
+        var activation = platform.GetService<IAppActivationService>();
+        if (ReferenceEquals(_activationService, activation))
+        {
+            return;
+        }
+
+        _activationService?.Activated -= OnPlatformActivated;
+
+        _activationService = activation;
+        if (activation is null)
+        {
+            return;
+        }
+
+        activation.Activated += OnPlatformActivated;
+        if (activation.InitialActivation is { Kind: AppActivationKind.Uri, Uri: { } initialUri }
+            && !string.Equals(_lastDispatchedStartupUri, initialUri.AbsoluteUri, StringComparison.Ordinal))
+        {
+            _lastDispatchedStartupUri = initialUri.AbsoluteUri;
+            DispatchIncomingUri(initialUri);
+        }
+    }
+
+    private void OnPlatformActivated(AppActivationArgs args)
+    {
+        if (args.Kind == AppActivationKind.Uri && args.Uri is { } uri)
+        {
+            DispatchIncomingUri(uri);
+        }
+    }
+
+    private void DispatchIncomingUri(Uri uri)
+    {
+        void Handle()
+        {
+            RestoreMainWindowForeground();
+            _ = AwDeepLinkRouter.Dispatch(uri);
+        }
+
+        if (PlatformServices?.Dispatcher is { IsAttached: true, IsShutDown: false } dispatcher)
+        {
+            dispatcher.Post(Handle);
+        }
+        else
+        {
+            Handle();
         }
     }
 
@@ -849,6 +966,38 @@ public sealed class OctopusAwApplication : Application
             ? AwAppHost.TryGetExisting<IWindowGlass>() ?? AwAppHost.TryGet<IWindowGlass>()
             : null);
 
+    private IAppReopenHandler? ResolveAppReopenHandler() =>
+        AppReopenHandlerOverride
+        ?? (_useLiveHost && AwAppHost.IsInitialized
+            ? AwAppHost.TryGetExisting<IAppReopenHandler>() ?? AwAppHost.TryGet<IAppReopenHandler>()
+            : null);
+
+    private void AttachReopenHandler()
+    {
+        if (_reopenHandlerRegistration is not null)
+        {
+            return;
+        }
+
+        var handler = ResolveAppReopenHandler();
+        if (handler is null)
+        {
+            return;
+        }
+
+        _reopenHandlerRegistration = handler.Attach(() =>
+        {
+            if (PlatformServices?.Dispatcher is { IsAttached: true, IsShutDown: false } dispatcher)
+            {
+                dispatcher.Post(RestoreMainWindowForeground);
+            }
+            else
+            {
+                RestoreMainWindowForeground();
+            }
+        });
+    }
+
     private void OnThemeApplied(object? sender, ArcThemeState e) => ApplyWindowGlass();
 
     private void OnMainWindowVisibilityChanged(Window window) =>
@@ -956,10 +1105,40 @@ public sealed class OctopusAwApplication : Application
         }
     }
 
-    private void RequestExplicitQuit(DesktopApplicationLifetime desktop)
+    /// <summary>
+    /// Requests an explicit application shutdown (bypassing minimize-to-tray).
+    /// Defers <see cref="DesktopApplicationLifetime.Shutdown"/> onto the UI dispatcher on live desktop backends
+    /// so active pointer/click handlers unwind cleanly before native windows close and <see cref="UIRoot"/> unmounts.
+    /// </summary>
+    public bool RequestExplicitQuit(int exitCode = 0)
     {
         _explicitQuitRequested = true;
-        desktop.Shutdown(0);
+        if (Lifetime is not DesktopApplicationLifetime desktop)
+        {
+            return false;
+        }
+
+        if (Interlocked.Exchange(ref _shutdownRequested, 1) != 0)
+        {
+            return true;
+        }
+
+        if (!IsHeadlessPlatform && PlatformServices?.Dispatcher is { IsAttached: true, IsShutDown: false } dispatcher)
+        {
+            dispatcher.Post(() => desktop.Shutdown(exitCode));
+        }
+        else
+        {
+            desktop.Shutdown(exitCode);
+        }
+
+        return true;
+    }
+
+    private void RequestExplicitQuit(DesktopApplicationLifetime desktop)
+    {
+        _ = desktop;
+        _ = RequestExplicitQuit(0);
     }
 
     private static Bitmap? LoadTrayIconBitmap()

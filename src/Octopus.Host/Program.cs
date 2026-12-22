@@ -163,6 +163,8 @@ internal static class Program
         // Containers have no OS keyring (D-Bus/libsecret); keep remote identity/session files under
         // <RemoteDirectory>/ and persist provider/MCP/other secrets in 0600 <DataDirectory>/secrets.json.
         services.Replace(ServiceDescriptor.Singleton<ISecretStore>(sp => new CloudSecretStore(sp.GetRequiredService<IAppPaths>())));
+        services.AddSingleton(options);
+        services.AddSingleton<Octopus.Runtime.Remote.ICloudDesktopHostService, CloudDesktopManager>();
     }
 
     private static async Task StartHostAsync(
@@ -371,8 +373,9 @@ internal static class Program
                 Console.WriteLine($"[octopus-host] accessPassword={password}");
             }
 
-            // Install the octopus-preview agent skill (~/.agents/skills & friends) in the background; never blocks startup.
+            // Install the octopus-preview & octopus-desktop agent skills (~/.agents/skills & friends) in the background; never blocks startup.
             _ = CloudPreviewSkillWriter.WriteWithRetryAsync(relay, options.MachineId, cancellationToken);
+            _ = CloudDesktopSkillWriter.WriteWithRetryAsync(relay, options, cancellationToken);
 
             // Keep the 30-day refresh token rotating, keep team policy synced, and report activity heartbeats while up.
             using var activityReporter = new CloudActivityReporter(hostRuntime, service, updater);

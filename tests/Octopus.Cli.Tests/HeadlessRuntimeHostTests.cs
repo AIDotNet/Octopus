@@ -180,6 +180,79 @@ public sealed class HeadlessRuntimeHostTests
     }
 
     [Fact]
+    public async Task HeadlessHost_ClearBotChat_ClearsHomeChatSessionIdAndPersistsAcrossRestart()
+    {
+        var tempDir = Directory.CreateTempSubdirectory("octopus-clear-home-chat-").FullName;
+        var dataDir = Path.Combine(tempDir, "data");
+        try
+        {
+            static ServiceProvider BuildContainer(string dir)
+            {
+                var services = new ServiceCollection();
+                if (OperatingSystem.IsMacOS()) Octopus.Platform.MacOS.MacOSPlatformServiceCollectionExtensions.AddMacOSPlatform(services);
+                else if (OperatingSystem.IsWindows()) Octopus.Platform.Windows.WindowsPlatformServiceCollectionExtensions.AddWindowsPlatform(services);
+                else Octopus.Platform.Linux.LinuxPlatformServiceCollectionExtensions.AddLinuxPlatform(services);
+
+                services.AddOctopusHeadlessRuntime();
+                services.Replace(ServiceDescriptor.Singleton<IAppPaths>(new FixedAppPaths(dir)));
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(sp => new FileSecretStore(sp.GetRequiredService<IAppPaths>())));
+                var sp = services.BuildServiceProvider();
+                sp.GetRequiredService<ISettingsStore>().Load();
+                sp.GetRequiredService<IPluginStateStore>().Load();
+                return sp;
+            }
+
+            string botId;
+            string homeChatId;
+            await using (var sp = BuildContainer(dataDir))
+            {
+                var workspace = sp.GetRequiredService<HeadlessHostWorkspace>();
+                await workspace.InitializeAsync(deferAgentScan: true);
+                var bots = sp.GetRequiredService<Octopus.App.Bots.IBotService>();
+
+                var bot = await workspace.CreateBotAsync(new CreateBotMessage { Name = "Cloud Bot", AgentId = "claude" });
+                botId = bot.Id;
+                homeChatId = bot.HomeChatId ?? bot.Chats.Single(c => c.Kind == "home").Id;
+
+                Assert.True(bots.SetChatSessionId(homeChatId, "sess-old-acp-123", isAcp: true));
+                Assert.True(bots.SetChatSessionId(homeChatId, "sess-old-cli-456", isAcp: false));
+                sp.GetRequiredService<IBotStore>().Flush();
+
+                var cleared = await workspace.ClearBotChatAsync(botId, homeChatId);
+                Assert.Equal(homeChatId, cleared.Id);
+                Assert.True(cleared.IsOpen);
+
+                var persisted = bots.Bots.Single(b => b.Id == botId).Chats.Single(c => c.Id == homeChatId);
+                Assert.Null(persisted.AcpSessionId);
+                Assert.Null(persisted.SessionId);
+
+                // Sending /clear via PromptAsync also clears persisted session ids instead of forwarding raw text.
+                Assert.True(bots.SetChatSessionId(homeChatId, "sess-second-789", isAcp: true));
+                sp.GetRequiredService<IBotStore>().Flush();
+                await workspace.PromptAsync(new AcpPromptMessage { ItemId = homeChatId, Text = "/clear" });
+                var afterSlashClear = bots.Bots.Single(b => b.Id == botId).Chats.Single(c => c.Id == homeChatId);
+                Assert.Null(afterSlashClear.AcpSessionId);
+                Assert.Null(afterSlashClear.SessionId);
+            }
+
+            // Reload from disk to ensure cleared state survives container restart/hibernation.
+            await using (var sp2 = BuildContainer(dataDir))
+            {
+                var bots2 = sp2.GetRequiredService<Octopus.App.Bots.IBotService>();
+                bots2.Load();
+                var reloadedChat = bots2.Bots.Single(b => b.Id == botId).Chats.Single(c => c.Id == homeChatId);
+                Assert.Null(reloadedChat.AcpSessionId);
+                Assert.Null(reloadedChat.SessionId);
+                Assert.True(reloadedChat.IsOpen);
+            }
+        }
+        finally
+        {
+            try { Directory.Delete(tempDir, recursive: true); } catch { }
+        }
+    }
+
+    [Fact]
     public void HeadlessHostHello_HasFullNonUiCapabilityParityWithDesktop()
     {
         var uiOnlyCapabilities = new HashSet<string>(StringComparer.Ordinal)

@@ -133,6 +133,7 @@ public static class CollabAgentAliases
         ["kimi"] = ["kimi", "kimi-code"],
         ["minimax"] = ["minimax", "mcode", "minimax-code"],
         ["doubao"] = ["doubao", "doubao-cli", "豆包", "豆包cli"],
+        ["deepseek-harness"] = ["deepseek-harness", "dsh", "deepseek", "深度求索"],
     };
 
     /// <summary>Aliases of <paramref name="agentId"/>; empty when the agent has none.</summary>

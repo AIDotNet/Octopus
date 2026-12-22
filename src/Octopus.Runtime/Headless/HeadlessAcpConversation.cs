@@ -231,7 +231,10 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     private readonly List<IDisposable> _sessionMcpLeases = [];
 
     private IAcpSession? _session;
+    private Action<AcpRuntimeEvent>? _sessionEventHandler;
     private Task? _connectTask;
+    private CancellationTokenSource? _connectCts;
+    private long _connectEpoch;
     private Task? _pumpTask;
     private CancellationTokenSource? _activeTurnCts;
     private QueuedPromptItem? _activePrompt;
@@ -878,6 +881,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     public async ValueTask DisposeAsync()
     {
         IAcpSession? session;
+        Action<AcpRuntimeEvent>? handler;
+        CancellationTokenSource? connectCts;
         List<PendingPermission> permissions;
         List<PendingQuestion> questions;
 
@@ -885,8 +890,13 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         {
             if (_disposed) return;
             _disposed = true;
+            Interlocked.Increment(ref _connectEpoch);
             session = _session;
             _session = null;
+            handler = _sessionEventHandler;
+            _sessionEventHandler = null;
+            connectCts = _connectCts;
+            _connectCts = null;
             _subscribers.Clear();
             permissions = [.. _pendingPermissions.Values];
             _pendingPermissions.Clear();
@@ -904,11 +914,13 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             q.Tcs.TrySetResult(new AcpFormElicitationResponse(AcpElicitationAction.Cancel));
         }
 
+        try { connectCts?.Cancel(); } catch { }
+        try { connectCts?.Dispose(); } catch { }
         try { _lifecycleCts.Cancel(); } catch { }
 
         if (session is not null)
         {
-            session.EventReceived -= OnRuntimeEvent;
+            if (handler is not null) session.EventReceived -= handler;
             try { await session.DisposeAsync().ConfigureAwait(false); } catch { }
         }
 
@@ -917,9 +929,123 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         _lifecycleCts.Dispose();
     }
 
+    /// <summary>
+    /// Clears all retained timeline entries, pending approvals/questions, queued prompts, and persisted resume
+    /// session ids, then restarts the underlying ACP session fresh (<c>session/new</c>) when subscribers are attached.
+    /// Increments the connect epoch so any in-flight connect or late replay events from the prior session are dropped.
+    /// </summary>
+    public async Task ResetConversationAsync()
+    {
+        IAcpSession? oldSession;
+        Action<AcpRuntimeEvent>? oldHandler;
+        CancellationTokenSource? oldConnectCts;
+        CancellationTokenSource? oldTurnCts;
+        List<PendingPermission> permissions;
+        List<PendingQuestion> questions;
+        List<QueuedPromptItem> droppedPrompts;
+        List<string> removedIds;
+        AcpComposerMessage clearedComposer;
+        bool hasSubscribers;
+
+        lock (_gate)
+        {
+            if (_disposed) return;
+            Interlocked.Increment(ref _connectEpoch);
+
+            oldSession = _session;
+            _session = null;
+            oldHandler = _sessionEventHandler;
+            _sessionEventHandler = null;
+            oldConnectCts = _connectCts;
+            _connectCts = null;
+            oldTurnCts = _activeTurnCts;
+            _activeTurnCts = null;
+            _activePrompt = null;
+            _isTurnActive = false;
+            _manualStopRequested = true;
+            _connectTask = null;
+
+            removedIds = [.. _entries.Select(static e => e.Id)];
+            _entries.Clear();
+            _activeAssistant = null;
+
+            droppedPrompts = [.. _queuedPrompts];
+            _queuedPrompts.Clear();
+            _pendingInitialPrompt = null;
+
+            permissions = [.. _pendingPermissions.Values];
+            _pendingPermissions.Clear();
+            questions = [.. _pendingQuestions.Values];
+            _pendingQuestions.Clear();
+
+            _resumeSessionId = null;
+            _item.AcpSessionId = null;
+            _item.Launch?.SessionId = null;
+            _contextUsed = 0;
+            _contextSize = 0;
+            _tasks = null;
+            _promptSuggestion = null;
+            _errorText = null;
+            _state = AcpStates.Connecting;
+            _statusDetail = $"Starting {_definition.Name}...";
+            _composer = BuildComposerLocked();
+            clearedComposer = CloneComposer(_composer);
+            hasSubscribers = _subscribers.Count > 0;
+        }
+
+        foreach (var p in permissions)
+        {
+            p.Tcs.TrySetResult(null);
+            PermissionApprovalCleared?.Invoke(p.Approval.ApprovalId);
+        }
+        foreach (var q in questions)
+        {
+            q.Tcs.TrySetResult(new AcpFormElicitationResponse(AcpElicitationAction.Cancel));
+        }
+        for (var i = 0; i < droppedPrompts.Count; i++)
+        {
+            if (droppedPrompts[i].OperationId is { Length: > 0 } opId)
+            {
+                TurnFinished?.Invoke(_item.Id, opId, null, false, "Conversation cleared.");
+            }
+        }
+
+        try { oldTurnCts?.Cancel(); } catch { }
+        try { oldConnectCts?.Cancel(); } catch { }
+        try { oldConnectCts?.Dispose(); } catch { }
+
+        if (oldSession is not null)
+        {
+            if (oldHandler is not null) oldSession.EventReceived -= oldHandler;
+            try { await oldSession.DisposeAsync().ConfigureAwait(false); } catch { }
+        }
+        DisposeSessionMcpLeases();
+
+        Broadcast(new AcpUpdateMessage
+        {
+            ItemId = _item.Id,
+            Removed = removedIds,
+            State = AcpStates.Connecting,
+            StatusDetail = hasSubscribers ? $"Starting {_definition.Name}..." : "",
+            ErrorText = "",
+            Composer = clearedComposer,
+            QueuedCount = 0,
+            QueuedPrompts = [],
+            Tasks = [],
+        });
+        ActivityChanged?.Invoke();
+
+        if (hasSubscribers)
+        {
+            EnsureConnectStarted();
+        }
+    }
+
     private void EnsureConnectStarted()
     {
         AcpComposerMessage? clearedComposer = null;
+        long epoch;
+        CancellationToken connectToken;
         lock (_gate)
         {
             if (_disposed || _connectTask is not null)
@@ -935,7 +1061,11 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             _state = AcpStates.Connecting;
             _statusDetail = $"Starting {_definition.Name}...";
             _errorText = null;
-            _connectTask = Task.Run(ConnectCoreAsync);
+            epoch = Interlocked.Increment(ref _connectEpoch);
+            _connectCts?.Dispose();
+            _connectCts = CancellationTokenSource.CreateLinkedTokenSource(_lifecycleCts.Token);
+            connectToken = _connectCts.Token;
+            _connectTask = Task.Run(() => ConnectCoreAsync(epoch, connectToken));
         }
 
         Broadcast(new AcpUpdateMessage
@@ -949,12 +1079,12 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         ActivityChanged?.Invoke();
     }
 
-    private async Task ConnectCoreAsync()
+    private async Task ConnectCoreAsync(long epoch, CancellationToken ct)
     {
         IAcpSession? createdSession = null;
+        Action<AcpRuntimeEvent>? eventHandler = null;
         try
         {
-            var ct = _lifecycleCts.Token;
             var agentSettings = _settings.Current.Agents;
             var profile = agentSettings.ProfileOf(_definition.Id);
 
@@ -1033,7 +1163,12 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             };
 
             createdSession = _sessionFactory.Create(plan, callbacks);
-            createdSession.EventReceived += OnRuntimeEvent;
+            eventHandler = evt =>
+            {
+                if (Volatile.Read(ref _connectEpoch) != epoch) return;
+                OnRuntimeEvent(evt);
+            };
+            createdSession.EventReceived += eventHandler;
 
             UpdateStatusDetail($"Connecting to {_definition.Name}...");
             var started = await createdSession.StartAsync(
@@ -1044,16 +1179,19 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             var launchedWithFullArgs = string.Equals(permissionMode, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
                 && _definition.Acp?.FullAccessArgs is { Count: > 0 };
 
+            string? persistedSessionId;
             lock (_gate)
             {
-                if (_disposed)
+                if (_disposed || Volatile.Read(ref _connectEpoch) != epoch)
                 {
                     throw new OperationCanceledException();
                 }
 
                 _session = createdSession;
+                _sessionEventHandler = eventHandler;
                 _permissionStrategy = plan.PermissionStrategy;
                 _resumeSessionId = Blank(started.SessionId) ?? _resumeSessionId;
+                persistedSessionId = _resumeSessionId;
                 var gen = Interlocked.Increment(ref _sessionGeneration);
                 _launchedEvidence = new CollabLaunchEvidence(
                     AccountDirectory: null,
@@ -1071,10 +1209,10 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 _composer = BuildComposerLocked();
             }
 
-            if (!string.IsNullOrWhiteSpace(_resumeSessionId))
+            if (Volatile.Read(ref _connectEpoch) == epoch && !string.IsNullOrWhiteSpace(persistedSessionId))
             {
-                _item.AcpSessionId = _resumeSessionId;
-                _bots?.SetChatSessionId(_item.Id, _resumeSessionId, isAcp: true);
+                _item.AcpSessionId = persistedSessionId;
+                _bots?.SetChatSessionId(_item.Id, persistedSessionId, isAcp: true);
             }
 
             // Apply initial AgentMode permission before declaring Ready (matching Desktop startup semantics).
@@ -1134,7 +1272,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             string? initialPrompt;
             lock (_gate)
             {
-                if (_disposed)
+                if (_disposed || Volatile.Read(ref _connectEpoch) != epoch)
                 {
                     return;
                 }
@@ -1177,43 +1315,48 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         {
             if (createdSession is not null)
             {
-                createdSession.EventReceived -= OnRuntimeEvent;
+                if (eventHandler is not null) createdSession.EventReceived -= eventHandler;
                 try { await createdSession.DisposeAsync().ConfigureAwait(false); } catch { }
             }
 
+            if (Volatile.Read(ref _connectEpoch) != epoch) return;
             var methods = authEx.AuthMethods.Count > 0
                 ? $" ({string.Join(", ", authEx.AuthMethods.Select(static m => string.IsNullOrWhiteSpace(m.Name) ? m.Id : m.Name))})"
                 : "";
             var message = $"{_definition.Name} requires authentication on the host{methods}. Please sign in on the server and try again.";
-            SetConnectError(message);
+            SetConnectError(message, epoch);
         }
-        catch (OperationCanceledException) when (_lifecycleCts.IsCancellationRequested)
+        catch (OperationCanceledException) when (ct.IsCancellationRequested || Volatile.Read(ref _connectEpoch) != epoch)
         {
             if (createdSession is not null)
             {
-                createdSession.EventReceived -= OnRuntimeEvent;
+                if (eventHandler is not null) createdSession.EventReceived -= eventHandler;
                 try { await createdSession.DisposeAsync().ConfigureAwait(false); } catch { }
             }
-            lock (_gate) { _connectTask = null; }
+            lock (_gate)
+            {
+                if (Volatile.Read(ref _connectEpoch) == epoch) _connectTask = null;
+            }
         }
         catch (Exception ex)
         {
             if (createdSession is not null)
             {
-                createdSession.EventReceived -= OnRuntimeEvent;
+                if (eventHandler is not null) createdSession.EventReceived -= eventHandler;
                 try { await createdSession.DisposeAsync().ConfigureAwait(false); } catch { }
             }
-            SetConnectError(ex.Message);
+            if (Volatile.Read(ref _connectEpoch) != epoch) return;
+            SetConnectError(ex.Message, epoch);
         }
     }
 
-    private void SetConnectError(string message)
+    private void SetConnectError(string message, long epoch)
     {
         List<QueuedPromptItem> dropped;
         lock (_gate)
         {
+            if (_disposed || Volatile.Read(ref _connectEpoch) != epoch) return;
             _connectTask = null;
-            if (_disposed) return;
             _session = null;
             _state = AcpStates.Error;
             _statusDetail = null;

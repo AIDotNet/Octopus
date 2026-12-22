@@ -106,6 +106,14 @@ public static class RemoteMethods
     public const string LspStart = "lsp/start";
     public const string LspStop = "lsp/stop";
 
+    // Cloud remote desktop (XFCE4 + Xvnc + visible Chromium bridged over an encrypted RFB binary stream).
+    public const string DesktopStatus = "desktop/status";
+    public const string DesktopEnsure = "desktop/ensure";
+    public const string DesktopAttach = "desktop/attach";
+    public const string DesktopDetach = "desktop/detach";
+    public const string DesktopStop = "desktop/stop";
+    public const string DesktopOpenUrl = "desktop/open-url";
+
     // Team authentication & short-lived ticket renewal inside the encrypted E2E channel (design/team/02 §5).
     public const string TeamAuthenticate = "team/authenticate";
     public const string TeamRefreshTicket = "team/refreshTicket";
@@ -129,6 +137,7 @@ public static class RemoteMethods
     public const string BotChatCreate = "bot/chat/create";
     public const string BotChatOpen = "bot/chat/open";
     public const string BotChatClose = "bot/chat/close";
+    public const string BotChatClear = "bot/chat/clear";
     public const string BotChatRename = "bot/chat/rename";
     public const string BotChatDelete = "bot/chat/delete";
     public const string BotChatContinueInTerminal = "bot/chat/continueInTerminal";

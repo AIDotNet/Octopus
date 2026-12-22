@@ -303,6 +303,24 @@ public sealed partial class HeadlessHostWorkspace
         await _conversations.CloseAsync(chatId).ConfigureAwait(false);
     }
 
+    public async Task<BotChatMessage> ClearBotChatAsync(string botId, string chatId)
+    {
+        var bots = RequireBots();
+        var bot = FindBot(bots, botId);
+        if (bot.Chats.All(c => c.Id != chatId))
+        {
+            throw new RemoteException(RemoteMethods.NotFound, "The bot chat does not exist on the host.");
+        }
+        bots.ClearChat(botId, chatId);
+        await _sessions.CloseAsync(chatId).ConfigureAwait(false);
+        if (_conversations.Find(chatId) is { } conversation)
+        {
+            await conversation.ResetConversationAsync().ConfigureAwait(false);
+        }
+        var updated = FindBot(bots, botId);
+        return ToBotChatMessage(updated, updated.Chats.First(c => c.Id == chatId));
+    }
+
     public Task RenameBotChatAsync(string botId, string chatId, string? title)
     {
         var bots = RequireBots();
@@ -1235,9 +1253,15 @@ public sealed partial class HeadlessHostWorkspace
         {
             foreach (var p in providers)
             {
+                var providerName = string.IsNullOrWhiteSpace(p.Name) ? p.Id : p.Name.Trim();
                 foreach (var m in p.Models.Where(static m => m.Enabled))
                 {
-                    Add(m.Id, string.IsNullOrWhiteSpace(m.DisplayName) ? m.Id : m.DisplayName);
+                    var baseLabel = string.IsNullOrWhiteSpace(m.DisplayName) ? m.Id : m.DisplayName.Trim();
+                    var label = !string.IsNullOrWhiteSpace(providerName)
+                        && !baseLabel.Contains(providerName, StringComparison.OrdinalIgnoreCase)
+                        ? $"{baseLabel} · {providerName}"
+                        : baseLabel;
+                    Add(m.Id, label);
                 }
             }
         }

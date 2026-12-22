@@ -592,6 +592,76 @@ public sealed class HeadlessHostSettingsTests
     }
 
     [Fact]
+    public async Task UpdateHostSettings_upserts_provider_by_external_id_with_source_efforts_and_pinned_agents()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var fixture = await HostFixture.CreateAsync();
+
+        var first = await fixture.Workspace.UpdateHostSettingsAsync(new UpdateHostSettingsMessage
+        {
+            UpsertProviders =
+            [
+                new HostProviderUpsertMessage
+                {
+                    ExternalId = "routin-ai:plan:anthropic",
+                    Source = "routin-ai",
+                    Name = "Routin.ai Plan (Claude)",
+                    Protocol = ProviderProtocolNames.Anthropic,
+                    BaseUrl = "https://api.routin.ai/plan",
+                    ApiKey = "plan-first-key",
+                    AuthEnvPreference = "ANTHROPIC_AUTH_TOKEN",
+                    Enabled = true,
+                    ReplaceModels = true,
+                    Models =
+                    [
+                        new HostProviderModelMessage
+                        {
+                            Id = "claude-sonnet-4-6",
+                            DisplayName = "Claude Sonnet 4.6",
+                            Enabled = true,
+                            Tier = "Balanced",
+                            SupportedEfforts = ["low", "medium", "high"],
+                            ContextWindow = 200_000,
+                        },
+                    ],
+                    PinAgents = ["claude"],
+                },
+            ],
+        }, ct);
+
+        var created = Assert.Single(first.Providers, p => p.ExternalId == "routin-ai:plan:anthropic");
+        Assert.Equal("routin-ai", created.Source);
+        Assert.True(created.HasSecret);
+        var model = Assert.Single(created.Models, m => m.Id == "claude-sonnet-4-6");
+        Assert.Equal(["low", "medium", "high"], model.SupportedEfforts);
+        Assert.Equal(200_000, model.ContextWindow);
+        Assert.Contains(fixture.Providers.ListPinnedPresets(), p => p.AgentId == "claude" && p.BackendRef == AgentBackendRefs.Provider(created.Id));
+
+        // Second upsert with same ExternalId + Protocol updates the existing record in place instead of duplicating.
+        var second = await fixture.Workspace.UpdateHostSettingsAsync(new UpdateHostSettingsMessage
+        {
+            UpsertProviders =
+            [
+                new HostProviderUpsertMessage
+                {
+                    ExternalId = "routin-ai:plan:anthropic",
+                    Source = "routin-ai",
+                    Name = "Routin.ai Plan (Claude Updated)",
+                    Protocol = ProviderProtocolNames.Anthropic,
+                    BaseUrl = "https://api.routin.ai/plan",
+                    ApiKey = "plan-rotated-key",
+                    Enabled = true,
+                },
+            ],
+        }, ct);
+
+        var updated = Assert.Single(second.Providers, p => p.ExternalId == "routin-ai:plan:anthropic");
+        Assert.Equal(created.Id, updated.Id);
+        Assert.Equal("Routin.ai Plan (Claude Updated)", updated.Name);
+        Assert.Equal("plan-rotated-key", await fixture.Providers.ReadSecretAsync(created.Id, ct));
+    }
+
+    [Fact]
     public void CoWork_merge_synced_provider_preserves_disabled_models_and_provider_state()
     {
         var now = DateTimeOffset.UtcNow;

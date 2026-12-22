@@ -1216,4 +1216,58 @@ public sealed class DialogsAccountTests
             }
         }
     }
+
+    [Fact]
+    public void SshPasswordDialog_renders_host_metadata_masked_input_keychain_default_off_and_clear_action()
+    {
+        using var session = AwTestApp.Fresh();
+
+        AwSshPasswordDialogResult? submitted = null;
+        var cleared = false;
+        var req = new AwSshPasswordDialogRequest(
+            HostAlias: "lan-box",
+            HostName: "192.168.0.3",
+            User: "CaIam1Tas",
+            Port: 2222,
+            IsRetry: true,
+            HasSavedPassword: true,
+            KeychainAvailable: true,
+            ErrorText: "Permission denied",
+            OnClearSavedPassword: () =>
+            {
+                cleared = true;
+                return Task.CompletedTask;
+            });
+
+        var dialog = new AwSshPasswordDialogView
+        {
+            Request = req,
+            OnSubmit = r => submitted = r,
+            OnCancel = static () => { },
+        };
+
+        using var handle = session.MountNode(dialog, new Size(560, 480));
+        session.PumpFrames(2);
+        var root = handle.Root.RootElement;
+
+        var body = FindBySlot(root, "ssh-password-dialog-body");
+        Assert.NotNull(body);
+        var text = CollectText(body!);
+        Assert.Contains("192.168.0.3", text, StringComparison.Ordinal);
+        Assert.Contains("CaIam1Tas", text, StringComparison.Ordinal);
+        Assert.Contains("2222", text, StringComparison.Ordinal);
+        Assert.Contains("Permission denied", text, StringComparison.Ordinal);
+
+        // Save in keychain defaults to false; password starts masked.
+        Assert.False(dialog.SaveInKeychain);
+        Assert.NotNull(FindByAttr(root, "data-dialog-input", "ssh-password"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-action", "toggle-ssh-password-visibility"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-checkbox", "ssh-save-keychain"));
+        Assert.NotNull(FindByAttr(root, "data-dialog-action", "clear-saved-ssh-password"));
+
+        // Submitting with empty password fails validation and does not invoke OnSubmit.
+        Assert.False(dialog.TrySubmit());
+        Assert.Null(submitted);
+        Assert.False(cleared);
+    }
 }

@@ -194,6 +194,8 @@
         _pendingBottomSnap = true;
         _settleStableFrames = 0;
         _hasScrolledInitialHistory = true;
+        State.SavedPinnedToBottom = true;
+        State.HasSavedScrollPosition = true;
         var hadScrolledUp = _isScrolledUp;
         _isScrolledUp = false;
 
@@ -242,14 +244,12 @@
         SubscribeRootLayout();
         SyncStateSubscription();
         SyncStreamingMessageSubscription();
-        if (State.Messages.Count > 0)
-        {
-            JumpToBottomInstant();
-        }
+        RestoreOrSnapScrollForCurrentState();
     }
 
     protected override void OnUnmount()
     {
+        PersistScrollStateTo(State);
         _scrollController.Scrolled -= HandleScrolled;
         _scrollController.ScrollEnd -= HandleScrollEnd;
         UnsubscribeRootLayout();
@@ -257,6 +257,85 @@
         _pendingBottomSnap = false;
         UnsubscribeStreamingMessage();
         UnsubscribeState();
+    }
+
+    private void PersistScrollStateTo(AwAgentGuiTabState? target)
+    {
+        if (target is null)
+        {
+            return;
+        }
+
+        var currentY = _scrollController.OffsetY;
+        if (!double.IsFinite(currentY) || currentY < 0.0)
+        {
+            currentY = 0.0;
+        }
+
+        if (_hasScrolledInitialHistory || !_pinnedToBottom || currentY > 0.5)
+        {
+            target.SavedScrollOffsetY = currentY;
+            target.SavedPinnedToBottom = _pinnedToBottom;
+            target.HasSavedScrollPosition = true;
+        }
+    }
+
+    private void RestoreOrSnapScrollForCurrentState()
+    {
+        if (State.HasSavedScrollPosition && !State.SavedPinnedToBottom)
+        {
+            var restoreY = Math.Max(0.0, State.SavedScrollOffsetY);
+            _hasScrolledInitialHistory = true;
+            _pinnedToBottom = false;
+            _pendingBottomSnap = false;
+            _settleStableFrames = 0;
+            _isScrolledUp = restoreY > 0.5 || _scrollController.MaxOffset.Y > 48.0;
+            _savedScrollOffsetY = restoreY;
+            _hasSavedScrollOffset = true;
+
+            void ApplyRestore()
+            {
+                if (!IsMounted || !State.IsHostVisible || _pinnedToBottom)
+                {
+                    return;
+                }
+
+                if (_scrollController.MaxOffset.Y <= 0.5)
+                {
+                    return;
+                }
+
+                _inProgrammaticJump = true;
+                try
+                {
+                    _scrollController.JumpTo(0.0, Math.Min(restoreY, _scrollController.MaxOffset.Y));
+                }
+                finally
+                {
+                    _inProgrammaticJump = false;
+                }
+
+                _lastObservedOffsetY = _scrollController.OffsetY;
+                _lastObservedMaxY = _scrollController.MaxOffset.Y;
+            }
+
+            if (_scrollController.MaxOffset.Y > 0.5)
+            {
+                ApplyRestore();
+            }
+
+            Root?.RequestAfterLayout(ApplyRestore);
+            return;
+        }
+
+        _hasScrolledInitialHistory = false;
+        _pinnedToBottom = true;
+        _isScrolledUp = false;
+        _hasSavedScrollOffset = false;
+        if (State.Messages.Count > 0)
+        {
+            JumpToBottomInstant();
+        }
     }
 
     private void SubscribeRootLayout()
@@ -307,6 +386,9 @@
             _pinnedToBottom = false;
             _lastObservedOffsetY = offsetY;
             _lastObservedMaxY = maxY;
+            State.SavedScrollOffsetY = Math.Max(0.0, offsetY);
+            State.SavedPinnedToBottom = false;
+            State.HasSavedScrollPosition = true;
             if (!_isScrolledUp && maxY > 48.0)
             {
                 _isScrolledUp = true;
@@ -368,6 +450,11 @@
     {
         var next = (AwAgentTimelineView)other;
         var stateChanged = !ReferenceEquals(State, next.State);
+        if (stateChanged && IsMounted)
+        {
+            PersistScrollStateTo(State);
+        }
+
         State = next.State;
         MarkdownServices = next.MarkdownServices;
         PathExistsCheck = next.PathExistsCheck;
@@ -395,13 +482,7 @@
             SyncStreamingMessageSubscription();
             if (stateChanged)
             {
-                _hasScrolledInitialHistory = false;
-                _pinnedToBottom = true;
-                _isScrolledUp = false;
-                if (State.Messages.Count > 0)
-                {
-                    JumpToBottomInstant();
-                }
+                RestoreOrSnapScrollForCurrentState();
             }
         }
     }
@@ -551,6 +632,7 @@
 
         if (!visible)
         {
+            PersistScrollStateTo(State);
             _savedScrollOffsetY = _scrollController.OffsetY;
             _hasSavedScrollOffset = !_pinnedToBottom && _savedScrollOffsetY > 0.5;
             Invalidate();
@@ -559,9 +641,9 @@
 
         _dirtyWhileHidden = false;
         Invalidate();
-        if (_hasSavedScrollOffset && !_pinnedToBottom)
+        if ((_hasSavedScrollOffset || (State.HasSavedScrollPosition && !State.SavedPinnedToBottom)) && !_pinnedToBottom)
         {
-            var restoreY = _savedScrollOffsetY;
+            var restoreY = _hasSavedScrollOffset ? _savedScrollOffsetY : Math.Max(0.0, State.SavedScrollOffsetY);
             _hasSavedScrollOffset = false;
             Root?.RequestAfterLayout(() =>
             {
@@ -640,6 +722,7 @@
         if (e.PropertyName is nameof(AwTimelineMessageItem.MarkdownText)
             or nameof(AwTimelineMessageItem.ThinkingText)
             or nameof(AwTimelineMessageItem.LiveStatusText)
+            or nameof(AwTimelineMessageItem.SegmentsVersion)
             or nameof(AwTimelineMessageItem.IsStreaming)
             or nameof(AwTimelineMessageItem.CompactionNotice)
             or nameof(AwTimelineMessageItem.SessionNotice)
@@ -677,6 +760,11 @@
         }
 
         var maxY = _scrollController.MaxOffset.Y;
+        if (maxY <= 1.0 && !_pinnedToBottom && State.HasSavedScrollPosition && !State.SavedPinnedToBottom)
+        {
+            return;
+        }
+
         var atBottom = maxY <= 1.0 || (maxY - e.Offset.Y) <= 48.0;
         if (e.Delta.Y < -1.0 || !atBottom)
         {
@@ -687,6 +775,9 @@
         _pinnedToBottom = atBottom;
         _lastObservedOffsetY = e.Offset.Y;
         _lastObservedMaxY = maxY;
+        State.SavedScrollOffsetY = Math.Max(0.0, e.Offset.Y);
+        State.SavedPinnedToBottom = atBottom;
+        State.HasSavedScrollPosition = true;
         var nextScrolledUp = !atBottom && maxY > 48.0;
         if (nextScrolledUp != _isScrolledUp)
         {
@@ -703,10 +794,18 @@
         }
 
         var maxY = _scrollController.MaxOffset.Y;
+        if (maxY <= 1.0 && !_pinnedToBottom && State.HasSavedScrollPosition && !State.SavedPinnedToBottom)
+        {
+            return;
+        }
+
         var atBottom = maxY <= 1.0 || (maxY - _scrollController.OffsetY) <= 48.0;
         _pinnedToBottom = atBottom;
         _lastObservedOffsetY = _scrollController.OffsetY;
         _lastObservedMaxY = maxY;
+        State.SavedScrollOffsetY = Math.Max(0.0, _scrollController.OffsetY);
+        State.SavedPinnedToBottom = atBottom;
+        State.HasSavedScrollPosition = true;
         var nextScrolledUp = !atBottom && maxY > 48.0;
         if (nextScrolledUp != _isScrolledUp)
         {

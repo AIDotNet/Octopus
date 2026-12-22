@@ -12,6 +12,37 @@ namespace Octopus.Runtime.Headless;
 
 public sealed partial class HeadlessHostWorkspace
 {
+    // ------------------------------------------------------------------ Cloud Remote Desktop
+
+    public bool SupportsDesktop => _desktop?.IsSupported == true;
+
+    public Task<DesktopStatusMessage> GetDesktopStatusAsync(CancellationToken cancellationToken = default) =>
+        _desktop is null
+            ? Task.FromResult(new DesktopStatusMessage { Supported = false, Entitled = false, Reason = "desktop_unsupported" })
+            : _desktop.GetStatusAsync(cancellationToken);
+
+    public Task<DesktopStatusMessage> EnsureDesktopAsync(DesktopEnsureMessage request, CancellationToken cancellationToken = default) =>
+        _desktop is null
+            ? throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote desktop is not supported by this host.")
+            : _desktop.EnsureAsync(request, cancellationToken);
+
+    public Task<IDesktopStreamAttachment> AttachDesktopAsync(
+        DesktopAttachMessage request,
+        Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> onOutput,
+        Action onClosed,
+        CancellationToken cancellationToken = default) =>
+        _desktop is null
+            ? throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote desktop is not supported by this host.")
+            : _desktop.AttachAsync(request, onOutput, onClosed, cancellationToken);
+
+    public Task StopDesktopAsync(CancellationToken cancellationToken = default) =>
+        _desktop is null ? Task.CompletedTask : _desktop.StopAsync(cancellationToken);
+
+    public Task<DesktopStatusMessage> OpenDesktopUrlAsync(DesktopOpenUrlMessage request, CancellationToken cancellationToken = default) =>
+        _desktop is null
+            ? throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote desktop is not supported by this host.")
+            : _desktop.OpenUrlAsync(request, cancellationToken);
+
     // ------------------------------------------------------------------ Team Mode & LlmTunnel
 
     internal static void ApplyTeamSessionProxy(ProjectItem item, TeamSessionProxyContext? teamProxy)

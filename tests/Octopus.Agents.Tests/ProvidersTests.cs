@@ -1351,6 +1351,72 @@ public sealed class ProvidersTests : IDisposable
         }
     }
 
+    [Fact]
+    public async Task DeepSeekHarness_defaults_to_CoWork_and_materializes_isolated_dsh_home_patches()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var dir = Path.Combine(Path.GetTempPath(), "octopus-dsh-test-" + Guid.NewGuid().ToString("N"));
+        try
+        {
+            var paths = new TestAppPaths(dir);
+            var store = new JsonProviderStore(paths);
+            var secrets = new InMemorySecretStore();
+            var providers = new ModelProviderService(store, secrets);
+            var materializer = new ProviderMaterializer(paths, dir);
+            var cowork = new FakeCoWorkBridge(signedIn: true);
+
+            await providers.SaveAsync(new ModelProviderRecord
+            {
+                Id = CoWorkProviderIds.OpenAIChat,
+                Name = "CoWork (OpenAI Chat)",
+                Protocol = ProviderProtocol.OpenAIChat,
+                BaseUrl = "http://127.0.0.1:50101/v1",
+                Enabled = true,
+                Models =
+                [
+                    new ManagedModelSpec { Id = "deepseek-v4.1-flash", DisplayName = "DeepSeek V4.1 Flash", Enabled = true, ContextWindow = 131072 },
+                    new ManagedModelSpec { Id = "glm-5.4", DisplayName = "GLM-5.4", Enabled = true, ContextWindow = 131072 },
+                ],
+            }, newApiKey: null, cancellationToken: ct);
+
+            var resolver = new AgentBackendResolver(providers, materializer, cowork: cowork);
+            var def = Builtins.Get("deepseek-harness");
+            var profile = new AgentProfile();
+
+            var preferred = resolver.ResolvePreferredBackendRef(def, profile);
+            Assert.Equal(AgentBackendRefs.Provider(CoWorkProviderIds.OpenAIChat), preferred);
+
+            var resolved = await resolver.ResolveAsync(def, profile, cancellationToken: ct);
+            Assert.True(resolved.IsProvider);
+            Assert.Equal(AgentBackendRefs.Provider(CoWorkProviderIds.OpenAIChat), resolved.BackendRef);
+            Assert.NotNull(resolved.Environment);
+            var env = resolved.Environment;
+            Assert.Equal("octopus-local-cowork-key", env[ProviderMaterializer.ProviderKeyEnvName]);
+            Assert.Equal("octopus-local-cowork-key", env["DEEPSEEK_API_KEY"]);
+            Assert.True(env.TryGetValue("DSH_HOME", out var dshHome));
+            Assert.False(string.IsNullOrWhiteSpace(dshHome));
+
+            var homePatch = await File.ReadAllTextAsync(Path.Combine(dshHome!, "cordis.patch.yml"), ct);
+            Assert.Contains("- id: llm-pi-ai", homePatch);
+            Assert.Contains("api: \"openai-completions\"", homePatch);
+            Assert.Contains("baseURL: \"http://127.0.0.1:50101\"", homePatch);
+            Assert.Contains("id: \"deepseek-v4.1-flash\"", homePatch);
+            Assert.Contains("id: \"glm-5.4\"", homePatch);
+            Assert.Contains("- id: agent-default-model", homePatch);
+            Assert.Contains("provider: \"octopus\"", homePatch);
+            Assert.Contains("model: \"deepseek-v4.1-flash\"", homePatch);
+
+            var acpPatch = await File.ReadAllTextAsync(Path.Combine(dshHome!, "profiles", "acp", "cordis.patch.yml"), ct);
+            Assert.Contains("- id: acp", acpPatch);
+            Assert.Contains("provider: \"octopus\"", acpPatch);
+            Assert.Contains("model: \"deepseek-v4.1-flash\"", acpPatch);
+        }
+        finally
+        {
+            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+        }
+    }
+
     private sealed class FakeCoWorkBridge(bool signedIn) : ICoWorkProviderBridge
     {
         public bool IsSignedIn => signedIn;

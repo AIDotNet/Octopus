@@ -23,7 +23,8 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
     private readonly ConcurrentDictionary<string, SemaphoreSlim> _groupLocks = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, byte> _inFlightDeliveries = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _streamingPreviews = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, (string GroupId, string? ThreadId, string MessageId, string BotId, string ChatId)> _activeOperations = new(StringComparer.Ordinal);
+    private long _activeOpOrder;
+    private readonly ConcurrentDictionary<string, (string GroupId, string? ThreadId, string MessageId, string BotId, string ChatId, long Order)> _activeOperations = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, CancellationTokenSource> _operationCts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, BotGroupPendingApproval> _approvals = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, WiredTabRegistration> _wiredTabs = new(StringComparer.Ordinal);
@@ -1494,10 +1495,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         var resolvedOpId = operationId;
         if (string.IsNullOrWhiteSpace(resolvedOpId))
         {
-            resolvedOpId = _activeOperations
-                .FirstOrDefault(kv => string.Equals(kv.Value.ChatId, chatId, StringComparison.Ordinal)
-                    && !BotGroupMemberIdentity.TryParse(kv.Value.BotId, out _, out _))
-                .Key;
+            resolvedOpId = FindOldestActiveOperationForChat(chatId, excludeRemote: true);
         }
         if (string.IsNullOrWhiteSpace(resolvedOpId)) return;
         if (!_activeOperations.TryRemove(resolvedOpId, out var meta)) return;
@@ -1509,12 +1507,19 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             : ExtractLiveFileChangesForChat(meta.BotId, meta.ChatId, latestTurnOnly: true);
 
         var clippedReply = BotGroupContextBuilder.ClipReplyForHistory(finalMarkdown);
+        var effectiveError = error;
+        if (!cancelled && string.IsNullOrWhiteSpace(effectiveError))
+        {
+            effectiveError = BotGroupReplyClassifier.TryExtractProviderError(clippedReply);
+        }
+
         var mayHaveMentions = !cancelled
-            && string.IsNullOrWhiteSpace(error)
+            && string.IsNullOrWhiteSpace(effectiveError)
             && !string.IsNullOrWhiteSpace(finalMarkdown)
             && finalMarkdown.Contains('@');
         BotGroupMessage? updatedMessage = null;
         BotGroupTurn? updatedTurn = null;
+        (string MessageId, string OperationId)? nextQueuedForChat = null;
 
         var gate = GateFor(meta.GroupId);
         await gate.WaitAsync().ConfigureAwait(false);
@@ -1531,10 +1536,11 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                     turn.Status = BotGroupTurnStatus.Stopped;
                     if (!string.IsNullOrWhiteSpace(clippedReply)) turn.Reply = clippedReply;
                 }
-                else if (!string.IsNullOrWhiteSpace(error))
+                else if (!string.IsNullOrWhiteSpace(effectiveError))
                 {
                     turn.Status = BotGroupTurnStatus.Failed;
-                    turn.Error = error;
+                    turn.Error = effectiveError;
+                    if (!string.IsNullOrWhiteSpace(clippedReply)) turn.Reply = clippedReply;
                 }
                 else
                 {
@@ -1550,10 +1556,24 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                 {
                     turn.ImpactedFiles = resolvedFileChanges;
                 }
+                turn.StartedAt ??= turn.CreatedAt;
                 turn.CompletedAt = DateTimeOffset.UtcNow;
                 updatedMessage = msg;
                 updatedTurn = turn;
             });
+
+            var nextOpId = FindOldestActiveOperationForChat(meta.ChatId, excludeRemote: false);
+            if (!string.IsNullOrWhiteSpace(nextOpId)
+                && _activeOperations.TryGetValue(nextOpId, out var nextMeta)
+                && string.Equals(nextMeta.GroupId, meta.GroupId, StringComparison.Ordinal))
+            {
+                nextQueuedForChat = (nextMeta.MessageId, nextOpId);
+            }
+
+            if (nextQueuedForChat is { } promote)
+            {
+                MarkTurnRunning(meta.GroupId, promote.MessageId, promote.OperationId);
+            }
 
             if (updatedTurn is { Status: BotGroupTurnStatus.Completed, Reply.Length: > 0 })
             {
@@ -1652,10 +1672,16 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                     message,
                     original);
 
+                var hadExistingActiveForChat = _activeOperations.Values.Any(v =>
+                    string.Equals(v.ChatId, turn.ChatId, StringComparison.Ordinal));
+                var order = Interlocked.Increment(ref _activeOpOrder);
                 opCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
                 _operationCts[operationId] = opCts;
-                _activeOperations[operationId] = (groupId, threadId, messageId, bot.Id, turn.ChatId);
-                MarkTurnRunning(groupId, messageId, operationId);
+                _activeOperations[operationId] = (groupId, threadId, messageId, bot.Id, turn.ChatId, order);
+                if (!hadExistingActiveForChat)
+                {
+                    MarkTurnRunning(groupId, messageId, operationId);
+                }
             }
             finally
             {
@@ -1681,8 +1707,9 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
 
             if (opCts.IsCancellationRequested)
             {
-                // Stop ran while DeliverToLiveAgentTabAsync was in flight: make sure any newly-enqueued prompt is cancelled too.
+                // Stop or timeout ran while delivery was in flight: ensure the turn never stays stuck in Running.
                 _activeOperations.TryRemove(operationId, out _);
+                MarkTurnStoppedIfStillActive(groupId, messageId, operationId, "Cancelled or timed out before completion.");
                 ClearPending(groupId, operationId);
                 if (delivered)
                 {
@@ -1711,6 +1738,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
         catch (OperationCanceledException) when (opCts?.IsCancellationRequested == true)
         {
             _activeOperations.TryRemove(operationId, out _);
+            MarkTurnStoppedIfStillActive(groupId, messageId, operationId, "Cancelled or timed out before completion.");
             ClearPending(groupId, operationId);
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
@@ -1815,7 +1843,7 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
             {
                 var targetOp = !string.IsNullOrWhiteSpace(opId)
                     ? opId
-                    : _activeOperations.FirstOrDefault(kv => kv.Value.ChatId == itemId).Key;
+                    : FindOldestActiveOperationForChat(itemId, excludeRemote: true);
                 if (string.IsNullOrWhiteSpace(targetOp) || !_activeOperations.TryGetValue(targetOp, out var meta)) return;
                 PublishStreamingPreview(meta.GroupId, meta.ThreadId, targetOp, markdown);
             };
@@ -2618,6 +2646,17 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
 
     private void OnBotsChanged(object? sender, BotChangedEventArgs e)
     {
+        if (e.Kind == BotChangeKind.Items && e.Bot is { } itemBot)
+        {
+            // When a work item finishes or is updated, reconcile orphaned/idle Running handoff turns in groups
+            // containing this bot so completed work items never leave stale Running indicators (#426).
+            if (itemBot.Items.Any(static i => i.Status is BotWorkItemStatus.Done or BotWorkItemStatus.Canceled))
+            {
+                _ = ReconcileGroupsContainingBotAsync(itemBot.Id);
+            }
+            return;
+        }
+
         if (e.Kind != BotChangeKind.Bots || e.Bot is null) return;
         // If the bot still exists, re-resolve its member session directories: a bot-level override wins over the group's.
         if (_bots.Bots.FirstOrDefault(b => b.Id == e.Bot.Id) is { } existingBot)
@@ -2761,7 +2800,179 @@ public sealed partial class BotGroupService : IBotGroupService, IDisposable
                         && m.Turns[t].Status == BotGroupTurnStatus.Queued)
                     {
                         m.Turns[t].Status = BotGroupTurnStatus.Running;
+                        m.Turns[t].StartedAt ??= DateTimeOffset.UtcNow;
                     }
+                }
+                break;
+            }
+        });
+    }
+
+    public async Task<int> ReconcileRoomTurnsAsync(string groupId, string? threadId = null, CancellationToken cancellationToken = default)
+    {
+        EnsureLoaded();
+        if (string.IsNullOrWhiteSpace(groupId)) return 0;
+
+        var normalizedThread = threadId is null ? null : (string.IsNullOrWhiteSpace(threadId) ? null : threadId);
+        var filterByThread = threadId is not null;
+        var settledCount = 0;
+
+        var gate = GateFor(groupId);
+        await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            var room = _store.ReadRoom(groupId);
+            var pendingOps = room.PendingDeliveries.Count > 0
+                ? room.PendingDeliveries.Select(static p => p.OperationId).ToHashSet(StringComparer.Ordinal)
+                : null;
+
+            List<(string MessageId, string OperationId, string Reason)> stale = [];
+            foreach (var msg in room.Messages)
+            {
+                if (filterByThread && !string.Equals(msg.ThreadId, normalizedThread, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+
+                foreach (var turn in msg.Turns)
+                {
+                    if (turn.Status is not (BotGroupTurnStatus.Queued or BotGroupTurnStatus.Running))
+                    {
+                        continue;
+                    }
+
+                    if (_inFlightDeliveries.ContainsKey(turn.OperationId)
+                        || (pendingOps is not null && pendingOps.Contains(turn.OperationId)))
+                    {
+                        continue;
+                    }
+
+                    if (!_activeOperations.ContainsKey(turn.OperationId))
+                    {
+                        stale.Add((msg.Id, turn.OperationId, "No active execution or pending delivery found during status reconciliation; retry if needed."));
+                        continue;
+                    }
+
+                    // Active operation exists, but if the backing local member session is already confirmed idle
+                    // with no pending approvals, the completion callback was missed/dropped; settle it cleanly.
+                    if (turn.Source is not { HostId.Length: > 0 }
+                        && !HasPendingApprovalsForChat(groupId, msg.ThreadId, turn.BotId, turn.ChatId)
+                        && TryGetLiveMemberTab(turn.BotId, turn.ChatId) is { } liveTab)
+                    {
+                        var (streaming, toolTitle, toolCount) = liveTab.GetLiveTurnSummary(includeToolTitle: false);
+                        if (!streaming && string.IsNullOrWhiteSpace(toolTitle) && toolCount == 0)
+                        {
+                            stale.Add((msg.Id, turn.OperationId, "Target bot session is idle with no pending work; reconciled stale running status."));
+                        }
+                    }
+                }
+            }
+
+            if (stale.Count == 0)
+            {
+                return 0;
+            }
+
+            var staleByOp = stale.ToDictionary(static s => s.OperationId, static s => s.Reason, StringComparer.Ordinal);
+            var now = DateTimeOffset.UtcNow;
+            UpdateRoomTracked(groupId, doc =>
+            {
+                foreach (var msg in doc.Messages)
+                {
+                    foreach (var turn in msg.Turns)
+                    {
+                        if (turn.Status is not (BotGroupTurnStatus.Queued or BotGroupTurnStatus.Running)) continue;
+                        if (!staleByOp.TryGetValue(turn.OperationId, out var reason)) continue;
+                        turn.Status = BotGroupTurnStatus.Stopped;
+                        turn.Error = string.IsNullOrWhiteSpace(turn.Error) ? reason : turn.Error;
+                        turn.StartedAt ??= turn.CreatedAt;
+                        turn.CompletedAt ??= now;
+                        _activeOperations.TryRemove(turn.OperationId, out _);
+                        _streamingPreviews.TryRemove(turn.OperationId, out _);
+                        settledCount++;
+                    }
+                }
+            });
+        }
+        finally
+        {
+            gate.Release();
+        }
+
+        if (settledCount > 0)
+        {
+            Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Messages, groupId, normalizedThread));
+            Changed?.Invoke(this, new BotGroupChangedEventArgs(BotGroupChangeKind.Groups, groupId, normalizedThread));
+        }
+
+        return settledCount;
+    }
+
+    private async Task ReconcileGroupsContainingBotAsync(string botId)
+    {
+        try
+        {
+            var matchingGroupIds = Groups
+                .Where(g => g.Members.Any(m => string.Equals(m.BotId, botId, StringComparison.Ordinal))
+                    || g.Threads.Any(t => t.Members.Any(m => string.Equals(m.BotId, botId, StringComparison.Ordinal))))
+                .Select(static g => g.Id)
+                .ToList();
+
+            foreach (var gid in matchingGroupIds)
+            {
+                if (_disposed) return;
+                await ReconcileRoomTurnsAsync(gid).ConfigureAwait(false);
+            }
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            System.Diagnostics.Debug.WriteLine($"[BotGroupService] ReconcileGroupsContainingBotAsync failed: {ex.Message}");
+        }
+    }
+
+    private bool HasPendingApprovalsForChat(string groupId, string? threadId, string botId, string chatId) =>
+        _approvals.Values.Any(a =>
+            string.Equals(a.GroupId, groupId, StringComparison.Ordinal)
+            && string.Equals(a.ThreadId, threadId, StringComparison.Ordinal)
+            && string.Equals(a.BotId, botId, StringComparison.Ordinal)
+            && string.Equals(a.ChatId, chatId, StringComparison.Ordinal));
+
+    private string? FindOldestActiveOperationForChat(string chatId, bool excludeRemote)
+    {
+        string? oldestKey = null;
+        var oldestOrder = long.MaxValue;
+        foreach (var kv in _activeOperations)
+        {
+            if (!string.Equals(kv.Value.ChatId, chatId, StringComparison.Ordinal)) continue;
+            if (excludeRemote && BotGroupMemberIdentity.TryParse(kv.Value.BotId, out _, out _)) continue;
+            if (kv.Value.Order < oldestOrder)
+            {
+                oldestOrder = kv.Value.Order;
+                oldestKey = kv.Key;
+            }
+        }
+        return oldestKey;
+    }
+
+    private void MarkTurnStoppedIfStillActive(string groupId, string messageId, string operationId, string reason)
+    {
+        UpdateRoomTracked(groupId, doc =>
+        {
+            for (var i = doc.Messages.Count - 1; i >= 0; i--)
+            {
+                var m = doc.Messages[i];
+                if (!string.Equals(m.Id, messageId, StringComparison.Ordinal)) continue;
+                for (var t = 0; t < m.Turns.Count; t++)
+                {
+                    if (!string.Equals(m.Turns[t].OperationId, operationId, StringComparison.Ordinal)) continue;
+                    if (m.Turns[t].Status is BotGroupTurnStatus.Queued or BotGroupTurnStatus.Running)
+                    {
+                        m.Turns[t].Status = BotGroupTurnStatus.Stopped;
+                        m.Turns[t].Error ??= reason;
+                        m.Turns[t].StartedAt ??= m.Turns[t].CreatedAt;
+                        m.Turns[t].CompletedAt ??= DateTimeOffset.UtcNow;
+                    }
+                    break;
                 }
                 break;
             }

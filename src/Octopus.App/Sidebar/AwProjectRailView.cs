@@ -28,7 +28,7 @@ public sealed record AwRailDropPlan(
 
 /// <summary>
 /// Leftmost 46px/54px vertical icon rail (<c>data-slot="octopus-rail"</c>):
-/// Top fixed section (circular Device Switcher badge + Bot entry chip + divider),
+/// Top fixed section (Bot entry chip + divider),
 /// middle scrollable project list (chips, collapsible/expandable group capsules, pointer-capture drag-and-drop
 /// reorder/grouping/ungrouping, gliding spring active pill, "+" New Project and FolderInput Import External ghost icon buttons),
 /// and bottom utility dock ("..." hover-expanding overflow drawer, pinned Plugin Marketplace, and Settings gear).
@@ -120,10 +120,9 @@ public sealed class AwProjectRailView : Component
         AwSidebarStyles.EnsureRegistered();
         var state = State;
 
-        // 1. TOP fixed section: circular Device Switcher badge + Bot entry chip + fine divider
+        // 1. TOP fixed section: Bot entry chip + fine divider
         var topChildren = new NodeList
         {
-            BuildDeviceSwitcherSlot(state),
             BuildBotEntrySlot(state),
             new Div { Class = "octopus-rail-divider" },
         };
@@ -292,132 +291,6 @@ public sealed class AwProjectRailView : Component
         }
 
         return rail;
-    }
-
-    private Div BuildDeviceSwitcherSlot(AwSidebarState? state)
-    {
-        var currentDevice = state?.CurrentDevice;
-        var deviceImage = currentDevice is not null
-            ? AwSidebarStyles.TryLoadIconImage(currentDevice.IconImagePath, "device-" + currentDevice.Id)
-            : null;
-        var deviceContent = BuildDeviceAvatarContent(currentDevice, deviceImage);
-
-        var effectiveStatus = currentDevice?.Status ?? AwDeviceConnectionStatus.Online;
-        if (state?.IsAccountSignedIn == true && currentDevice?.Kind == AwDeviceKind.Local && state.IsRelayConnecting)
-        {
-            effectiveStatus = AwDeviceConnectionStatus.Connecting;
-        }
-
-        var statusDotClass = effectiveStatus switch
-        {
-            AwDeviceConnectionStatus.Online => "octopus-status-dot online",
-            AwDeviceConnectionStatus.Connecting => "octopus-status-dot waiting",
-            AwDeviceConnectionStatus.SshReady => "octopus-status-dot",
-            _ => "octopus-status-dot offline",
-        };
-        var statusDotStyle = effectiveStatus switch
-        {
-            AwDeviceConnectionStatus.SshReady => "background-color:var(--arc-accent);",
-            AwDeviceConnectionStatus.Offline => "opacity:0.55;",
-            _ => string.Empty,
-        };
-
-        var deviceTip = currentDevice is not null
-            ? $"{currentDevice.Name} · {currentDevice.StatusText}"
-            : AppLangResources.Get(AppLangResourceKind.DeviceSwitchHeader);
-        var badgeBg = deviceImage is not null
-            ? "transparent"
-            : (currentDevice?.BackgroundHex ?? "#6366F1");
-        var badgeOpacity = currentDevice?.Status == AwDeviceConnectionStatus.Offline ? "opacity:0.58;" : string.Empty;
-
-        var deviceBtn = new Div
-        {
-            Class = "octopus-rail-tile round",
-            Style = $"background-color:{badgeBg};color:#FFFFFF;{badgeOpacity}",
-            OnClick = _ => state?.RequestAccount(),
-            Children = [deviceContent],
-        };
-        deviceBtn.Attributes["data-slot"] = "rail-device-badge";
-        deviceBtn.Attributes["data-account-btn"] = "true";
-        deviceBtn.Attributes["title"] = deviceTip;
-        deviceBtn.Attributes["aria-label"] = deviceTip;
-
-        var slotChildren = new NodeList
-        {
-            new Div { Class = "octopus-rail-slot-ring round" },
-            deviceBtn,
-            // Bottom-right status dot
-            new Div
-            {
-                Class = "octopus-rail-device-status-pip",
-                Children = [new Div { Class = statusDotClass, Style = statusDotStyle }],
-            },
-        };
-
-        // Bottom-left corner: signed-in account avatar / session-ended "!" / chevron switcher cue
-        if (state?.IsAccountSessionEnded == true)
-        {
-            slotChildren.Add(new Div
-            {
-                Class = "octopus-rail-device-account-corner ended",
-                Children = [new Text("!")],
-            });
-        }
-        else if (state?.IsAccountSignedIn == true || !string.IsNullOrWhiteSpace(state?.AccountAvatarPath) || !string.IsNullOrWhiteSpace(state?.AccountInitial))
-        {
-            var acctImg = AwSidebarStyles.TryLoadIconImage(state?.AccountAvatarPath);
-            var acctInitial = !string.IsNullOrWhiteSpace(state?.AccountInitial)
-                ? state.AccountInitial
-                : (!string.IsNullOrWhiteSpace(state?.AccountName)
-                    ? char.ConvertFromUtf32(char.ConvertToUtf32(state.AccountName.Trim(), 0)).ToUpperInvariant()
-                    : "O");
-            Node acctContent = acctImg is not null
-                ? new Image { Source = acctImg, Alt = acctInitial, Class = "octopus-rail-chip-img" }
-                : new Text(acctInitial);
-            slotChildren.Add(new Div
-            {
-                Class = "octopus-rail-device-account-corner",
-                Children = [acctContent],
-            });
-        }
-        else
-        {
-            slotChildren.Add(new Div
-            {
-                Class = "octopus-rail-device-chevron-corner",
-                Children = [new Svg(ArcIcons.ChevronDown) { Style = "width:8px;height:8px;" }],
-            });
-        }
-
-        // Top-right: cross-device attention badge (waiting count or working ring on other devices)
-        var otherDevices = state?.Devices
-            .Where(d => !string.Equals(d.Id, state.ActiveDeviceId, StringComparison.Ordinal))
-            .ToList();
-        var otherWaiting = otherDevices?.Sum(static d => d.WaitingCount) ?? 0;
-        var otherWorking = otherDevices?.Any(static d => d.IsWorking) == true;
-        if (otherWaiting > 0)
-        {
-            slotChildren.Add(new Div
-            {
-                Class = "octopus-rail-count-badge",
-                Children = [new Text(otherWaiting > 9 ? "9+" : otherWaiting.ToString(CultureInfo.InvariantCulture))],
-            });
-        }
-        else if (otherWorking)
-        {
-            slotChildren.Add(new Div
-            {
-                Class = "octopus-rail-status-badge",
-                Style = "right:-1px;top:-1px;bottom:auto;",
-                Children = [AwSidebarStyles.BuildCalmRing(10)],
-            });
-        }
-
-        return new Div
-        {
-            Class = "octopus-rail-slot",
-            Children = slotChildren,
-        };
     }
 
     private Div BuildBotEntrySlot(AwSidebarState? state)
@@ -1024,58 +897,6 @@ public sealed class AwProjectRailView : Component
         {
             Class = "octopus-rail-status-badge",
             Children = [inner],
-        };
-    }
-
-    private static Node BuildDeviceAvatarContent(AwDeviceEntry? device, ImageSource? image)
-    {
-        if (image is not null)
-        {
-            return new Image
-            {
-                Source = image,
-                Alt = device?.Name ?? string.Empty,
-                Class = "octopus-rail-chip-img",
-            };
-        }
-
-        if (device?.Pixel is { } pixel)
-        {
-            return new PixelIconView { Icon = pixel, Size = 18, Foreground = Color.White };
-        }
-
-        if (AwSidebarStyles.ResolveProjectLucideIcon(device?.EffectiveLucideIconName) is { } explicitSvg)
-        {
-            return new Svg(explicitSvg)
-            {
-                Style = "width:var(--octopus-project-chip-icon-size, 14px);height:var(--octopus-project-chip-icon-size, 14px);color:#FFFFFF;",
-            };
-        }
-
-        if (device is null)
-        {
-            return new Svg(ArcIcons.User) { Style = "width:14px;height:14px;color:#FFFFFF;" };
-        }
-
-        if (device.HasCustomAppearance)
-        {
-            return new Text(device.Initial)
-            {
-                Style = "font-size:var(--arc-type-sm, 12px);font-weight:700;color:#FFFFFF;",
-            };
-        }
-
-        // Default Lucide icons matching Avalonia's DeviceEntryViewModel when uncustomized
-        var defaultSvg = device.Kind switch
-        {
-            AwDeviceKind.Local => AwSidebarStyles.LaptopIcon,
-            AwDeviceKind.Cloud => ArcIcons.Cloud,
-            AwDeviceKind.Ssh => ArcIcons.Terminal,
-            _ => ArcIcons.Monitor,
-        };
-        return new Svg(defaultSvg)
-        {
-            Style = "width:var(--octopus-project-chip-icon-size, 14px);height:var(--octopus-project-chip-icon-size, 14px);color:#FFFFFF;",
         };
     }
 

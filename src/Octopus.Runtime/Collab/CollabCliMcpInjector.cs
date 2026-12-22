@@ -146,6 +146,15 @@ public sealed class CollabCliMcpInjector(
                 args.Add("--plugin-dir");
                 args.Add(artifactPath);
                 break;
+            case AgentCliMcpModes.CopilotConfig:
+                artifactPath = WriteCopilotMcpConfig(item.Id, perLeaseFilename ? leaseId : null, forwarderExecutable!);
+                if (artifactPath is null)
+                {
+                    return null;
+                }
+                args.Add("--additional-mcp-config");
+                args.Add($"@{artifactPath}");
+                break;
             default:
                 return null;
         }
@@ -428,6 +437,63 @@ public sealed class CollabCliMcpInjector(
                     {
                         ["command"] = forwarderPath,
                         ["args"] = new JsonArray("--mcp"),
+                        ["env"] = new JsonObject
+                        {
+                            [CollabMcpServer.UrlEnvVariable] = $"${{{CollabMcpServer.UrlEnvVariable}}}",
+                            [CollabMcpServer.TokenEnvVariable] = $"${{{CollabMcpServer.TokenEnvVariable}}}",
+                            [CollabMcpServer.ItemIdEnvVariable] = $"${{{CollabMcpServer.ItemIdEnvVariable}}}",
+                        },
+                    },
+                },
+            };
+
+            var content = Encoding.UTF8.GetBytes(doc.ToJsonString(IndentedJson));
+            tempPath = Path.Combine(dir, $".{fileStem}.{Guid.NewGuid():N}.tmp");
+            WritePrivateAtomic(tempPath, path, content);
+            tempPath = null;
+            return path;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            if (tempPath is not null)
+            {
+                try { File.Delete(tempPath); } catch { }
+            }
+            return null;
+        }
+    }
+
+    private string? WriteCopilotMcpConfig(string itemId, string? leaseId, string forwarderPath)
+    {
+        string? tempPath = null;
+        try
+        {
+            var dir = EnsurePrivateDirectory();
+            if (dir is null)
+            {
+                return null;
+            }
+
+            var fileStem = $"{ArtifactStem(itemId, leaseId)}-copilot";
+            var fileName = $"{fileStem}.json";
+            var path = Path.Combine(dir, fileName);
+            if (IsSymlinkOrReparsePoint(path) || IsLiveArtifactOfAnotherItem(fileName, itemId))
+            {
+                return null;
+            }
+
+            // GitHub Copilot CLI loads local MCP servers from --additional-mcp-config @<path> and expands ${VAR}
+            // references from the process environment, keeping the bearer token out of disk files.
+            var doc = new JsonObject
+            {
+                ["mcpServers"] = new JsonObject
+                {
+                    [CollabMcpServer.ServerName] = new JsonObject
+                    {
+                        ["type"] = "local",
+                        ["command"] = forwarderPath,
+                        ["args"] = new JsonArray("--mcp"),
+                        ["tools"] = new JsonArray("*"),
                         ["env"] = new JsonObject
                         {
                             [CollabMcpServer.UrlEnvVariable] = $"${{{CollabMcpServer.UrlEnvVariable}}}",

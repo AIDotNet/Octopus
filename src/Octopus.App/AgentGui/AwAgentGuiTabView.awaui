@@ -420,7 +420,8 @@
                 <div style="flex: 1; min-height: 240px; max-height: 460px; overflow-y: auto; padding: 14px 16px;">
                     <Markdown Text="@State.ExpandedPlanMarkdown"
                               Services="@(MarkdownServices ?? AwMarkdownServicesFactory.Shared)"
-                              OpensLinks="false" />
+                              OpensLinks="false"
+                              OnLinkClicked="@(args => OnLinkClicked?.Invoke(args.Url))" />
                 </div>
             </div>
         </div>

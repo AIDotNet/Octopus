@@ -31,10 +31,9 @@
         <PackageReference Include="AwAUI.Arc.Markdown" />
         <PackageReference Include="AwAUI.Arc.StreamMark" />
         <PackageReference Include="AwAUI.Arc.StreamMark.Mermaid" />
-        <PackageReference Include="AwAUI.Arc.Special" />
+        <PackageReference Include="AwAUI.Arc.Special.Surfaces" />
         <PackageReference Include="AwAUI.Arc.Fonts" />
         <PackageReference Include="AwAUI.Arc.Themes.Corners" />
-        <PackageReference Include="AwAUI.Arc.Video" />
         <PackageReference Include="AwAUI.Arc.QrCode" />
 
         <PackageReference Include="CommunityToolkit.Mvvm" />
@@ -47,6 +46,7 @@
         <ProjectReference Include="../Octopus.Remote.Client/Octopus.Remote.Client.csproj" />
         <ProjectReference Include="../Octopus.Terminal/Octopus.Terminal.csproj" />
         <ProjectReference Include="../Octopus.Terminal.AwAUI/Octopus.Terminal.AwAUI.csproj" />
+        <ProjectReference Include="../Octopus.RemoteDesktop.AwAUI/Octopus.RemoteDesktop.AwAUI.csproj" />
         <ProjectReference Include="../Octopus.Updates/Octopus.Updates.csproj" />
         <ProjectReference Include="../Octopus.Localization.Generator/Octopus.Localization.Generator.csproj" OutputItemType="Analyzer" ReferenceOutputAssembly="false" />
     </ItemGroup>

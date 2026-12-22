@@ -17,7 +17,8 @@ public sealed record AwExplorerTabItem(
     int? BadgeCount = null,
     string? PluginPanelId = null,
     Action? OnClick = null,
-    string? BadgeColorCss = null);
+    string? BadgeColorCss = null,
+    IReadOnlyList<ArcMenuItem>? ContextMenuItems = null);
 
 /// <summary>
 /// Single-select explorer tab strip (1:1 AwAUI port of Avalonia <c>ExplorerTabGroup</c> + <c>TabLabelReveal</c>).
@@ -297,7 +298,19 @@ public sealed class AwExplorerTabStrip : Component
                 button.Attributes["data-plugin-panel-id"] = item.PluginPanelId!;
             }
 
-            innerChildren.Add(button);
+            if (item.ContextMenuItems is { Count: > 0 } menuItems)
+            {
+                innerChildren.Add(new ContextMenu
+                {
+                    Key = $"{item.Key}:ctx",
+                    Items = menuItems,
+                    Children = new NodeList { button },
+                });
+            }
+            else
+            {
+                innerChildren.Add(button);
+            }
         }
 
         return new Div

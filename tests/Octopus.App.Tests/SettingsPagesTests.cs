@@ -2,6 +2,7 @@ using AwAUI;
 using AwAUI.UI;
 using Octopus.Agents.Providers;
 using Octopus.App.Import;
+using Octopus.App.Remote;
 using Octopus.App.Settings;
 using Octopus.App.Settings.Appearance;
 using Octopus.App.Settings.Budget;
@@ -20,6 +21,7 @@ using Octopus.Core.Sandboxes;
 using Octopus.Core.Settings;
 using Octopus.Core.Updates;
 using Octopus.Platform;
+using Octopus.Remote.Relay;
 using Octopus.Ssh;
 using Octopus.Storage;
 using Xunit;
@@ -408,6 +410,197 @@ public sealed class SettingsPagesTests
         Assert.NotNull(providersPage);
         Assert.Equal("1", providersPage!.GetAttribute("data-provider-count"));
         Assert.Contains("RelayProd", CollectText(providersPage), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Provider_import_dialog_supports_target_cloud_and_both_and_settings_view_consumes_pending_deep_link()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var providerStore = new InMemoryProviderStore();
+        var secretStore = new MemorySecretStore();
+
+        const string cloudOnlyLink = "octopus://provider/import?v=1&target=cloud&cloudMachineId=cm-primary&name=RoutinCloud&protocol=anthropic&baseUrl=https%3A%2F%2Fapi.routin.ai%2Fplan&apiKey=plan-cloud-secret-9999&source=routin-ai";
+        var cloudPushedCount = 0;
+        string? capturedMachineId = null;
+        var cloudDialog = new AwProviderImportDialogView
+        {
+            ImportUriText = cloudOnlyLink,
+            ProviderStore = providerStore,
+            SecretStore = secretStore,
+            CloudImportOverride = (items, source, machineId, pinToLauncher, _) =>
+            {
+                cloudPushedCount = items.Count;
+                capturedMachineId = machineId;
+                return Task.FromResult(new CloudProviderImportResult(machineId ?? "cm-primary", "HK Cloud", items.Count, 0));
+            },
+        };
+
+        using (var cloudHandle = session.MountNode(cloudDialog, new Size(640, 760)))
+        {
+            Assert.True(cloudDialog.HasParsedPayload);
+            Assert.False(cloudDialog.IsLocalTargetSelected);
+            Assert.True(cloudDialog.IsCloudTargetSelected);
+
+            var localCreated = cloudDialog.ConfirmImport();
+            Assert.Empty(localCreated);
+            Assert.Empty(providerStore.Current.Providers);
+            Assert.NotNull(cloudDialog.LastCloudImportTask);
+            await cloudDialog.LastCloudImportTask!.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Assert.Equal(1, cloudPushedCount);
+            Assert.Equal("cm-primary", capturedMachineId);
+        }
+
+        // target=both persists locally AND pushes to Octopus Cloud.
+        const string bothLink = "octopus://provider/import?v=1&target=both&name=RoutinBoth&protocol=openaiResponses&baseUrl=https%3A%2F%2Fapi.routin.ai%2Fv1&apiKey=sk-both-secret-1111&source=routin-ai";
+        var bothCloudCount = 0;
+        var bothDialog = new AwProviderImportDialogView
+        {
+            ImportUriText = bothLink,
+            ProviderStore = providerStore,
+            SecretStore = secretStore,
+            CloudImportOverride = (items, _, _, _, _) =>
+            {
+                bothCloudCount = items.Count;
+                return Task.FromResult(new CloudProviderImportResult("cm-primary", "HK Cloud", items.Count, 0));
+            },
+        };
+
+        using (var bothHandle = session.MountNode(bothDialog, new Size(640, 760)))
+        {
+            Assert.True(bothDialog.IsLocalTargetSelected);
+            Assert.True(bothDialog.IsCloudTargetSelected);
+
+            var localCreated = bothDialog.ConfirmImport();
+            Assert.Single(localCreated);
+            Assert.Single(providerStore.Current.Providers);
+            Assert.NotNull(bothDialog.LastCloudImportTask);
+            await bothDialog.LastCloudImportTask!.WaitAsync(TimeSpan.FromSeconds(5), ct);
+            Assert.Equal(1, bothCloudCount);
+        }
+
+        // AwSettingsView consumes PendingProviderImportUri + PendingProviderImportVersion on mount.
+        var handled = false;
+        var settingsView = new AwSettingsView
+        {
+            Settings = session.Settings,
+            ProviderStore = providerStore,
+            SecretStore = secretStore,
+            InitialSection = "providers",
+            PendingProviderImportUri = cloudOnlyLink,
+            PendingProviderImportVersion = 1,
+            OnPendingProviderImportHandled = () => handled = true,
+        };
+        using var settingsHandle = session.MountNode(settingsView, new Size(1040, 760));
+        session.PumpFrames(2);
+        Assert.True(handled);
+        Assert.True(settingsView.IsProviderImportDialogOpen);
+    }
+
+    [Fact]
+    public void Wallet_page_renders_octopus_credits_overage_and_usage_tabs()
+    {
+        using var session = AwTestApp.Fresh();
+        var fakeWallet = new FakeBillingWalletService();
+        var wallet = new AwWalletPageView
+        {
+            Settings = session.Settings,
+            WalletService = fakeWallet,
+        };
+        using var handle = session.MountNode(wallet, new Size(980, 760));
+        session.PumpFrames(2);
+
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "wallet-credits-hero"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "wallet-overage-card"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "wallet-not-bound-card"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "wallet-ledger-card"));
+
+        var billingText = CollectText(handle.Root.RootElement);
+        Assert.Contains("499.69 / 500 Credits", billingText, StringComparison.Ordinal);
+        Assert.Contains("Free", billingText, StringComparison.Ordinal);
+        Assert.Contains("1,000 Credits", billingText, StringComparison.Ordinal);
+
+        wallet.SelectTab("usage");
+        session.PumpFrames(2);
+
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "wallet-sandbox-quota-card"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "wallet-usage-overview"));
+        Assert.NotNull(FindBySlot(handle.Root.RootElement, "wallet-usage-models-card"));
+
+        var usageText = CollectText(handle.Root.RootElement);
+        Assert.Contains("claude-haiku-4-5", usageText, StringComparison.Ordinal);
+        Assert.Contains("0.31 Credits", usageText, StringComparison.Ordinal);
+    }
+
+    private sealed class FakeBillingWalletService : ICoWorkWalletService
+    {
+        public event EventHandler? Changed;
+        public CoWorkIntegrationStatus? Status => null;
+        public bool IsSignedIn => true;
+        public string? AccountId => "acc_test";
+        public bool IsBound => false;
+        public IReadOnlyList<CoWorkTeamInfo> Teams => [];
+        public CoWorkRechargeOptionsInfo? CachedRechargeOptions => null;
+
+        public BillingSummaryInfo? BillingSummary { get; } = new(
+            "account",
+            "acc_test",
+            "free",
+            "Free",
+            false,
+            1000,
+            499.69m,
+            500m,
+            0m,
+            new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            0.31m,
+            0m,
+            true,
+            null,
+            1.0000m,
+            null,
+            null);
+
+        public UsageSummaryInfo? UsageSummary { get; } = new(
+            new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero),
+            new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero),
+            1000,
+            new SandboxResourceQuotaInfo(2, 2, 20, 20, 2, 2),
+            [new UsageModelRowInfo("claude-haiku-4-5", "chat", 666, 1074, 0, 0, 0, 0, 0, 0, 0.31m, 0m, 1)],
+            new UsageOverviewInfo(666, 1074, 0, 0, 0, 0.31m, 0m, 1));
+
+        public IReadOnlyList<CreditBatchInfo> CreditBatches { get; } =
+        [
+            new CreditBatchInfo(
+                "bat_free",
+                "free_cycle",
+                "free_cycle:acc_test:0",
+                "Free Monthly Credits",
+                500m,
+                499.69m,
+                0m,
+                499.69m,
+                new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero),
+                new DateTimeOffset(2027, 1, 1, 0, 0, 0, TimeSpan.Zero),
+                "active",
+                new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero)),
+        ];
+
+        public IReadOnlyList<BillingTransactionInfo> BillingTransactions { get; } =
+        [
+            new BillingTransactionInfo("tx_1", new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero), "credit_grant", "Free Monthly Credits", 500m, "Credits", "free_cycle"),
+        ];
+
+        public string? GetBindPageUrl() => "https://octoterm.si/account?view=settings";
+        public string? GetPricingPageUrl() => "https://octoterm.si/pricing";
+        public Task<CoWorkIntegrationStatus?> RefreshStatusAsync(bool autoSyncProviders = false, CancellationToken cancellationToken = default) => Task.FromResult<CoWorkIntegrationStatus?>(null);
+        public Task<BillingSummaryInfo?> RefreshBillingAsync(CancellationToken cancellationToken = default) => Task.FromResult(BillingSummary);
+        public Task<(bool Succeeded, string? Error)> SelectTeamAsync(string teamId, CancellationToken cancellationToken = default) => Task.FromResult<(bool, string?)>((false, null));
+        public Task<CoWorkRechargeOptionsResult> GetRechargeOptionsAsync(CancellationToken cancellationToken = default) => Task.FromResult(new CoWorkRechargeOptionsResult(false, null, "not_bound"));
+        public Task<CoWorkRechargeCheckoutResult> CreateRechargeCheckoutAsync(decimal amount, string? currency = null, CancellationToken cancellationToken = default) => Task.FromResult(new CoWorkRechargeCheckoutResult(false, null, "not_bound"));
+        public Task<CoWorkRechargeOrderResult> GetRechargeOrderAsync(string orderNo, CancellationToken cancellationToken = default) => Task.FromResult(new CoWorkRechargeOrderResult(false, null, "not_bound"));
+        public void RaiseChanged() => Changed?.Invoke(this, EventArgs.Empty);
     }
 
     private static Element? FindBySlot(Element root, string slot)

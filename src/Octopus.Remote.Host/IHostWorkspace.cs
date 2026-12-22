@@ -282,6 +282,22 @@ public interface IHostWorkspace
             onClosed,
             cancellationToken);
 
+    // Cloud remote desktop (XFCE4 + Xvnc + visible Chromium, DesktopMessages.cs).
+    bool SupportsDesktop => false;
+    Task<DesktopStatusMessage> GetDesktopStatusAsync(CancellationToken cancellationToken = default) =>
+        Task.FromResult(new DesktopStatusMessage { Supported = false, Entitled = false, Reason = "desktop_unsupported" });
+    Task<DesktopStatusMessage> EnsureDesktopAsync(DesktopEnsureMessage request, CancellationToken cancellationToken = default) =>
+        throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote desktop is not supported by this host.");
+    Task<IDesktopStreamAttachment> AttachDesktopAsync(
+        DesktopAttachMessage request,
+        Func<ReadOnlyMemory<byte>, CancellationToken, ValueTask> onOutput,
+        Action onClosed,
+        CancellationToken cancellationToken = default) =>
+        throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote desktop is not supported by this host.");
+    Task StopDesktopAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+    Task<DesktopStatusMessage> OpenDesktopUrlAsync(DesktopOpenUrlMessage request, CancellationToken cancellationToken = default) =>
+        throw new RemoteException(RemoteProtocol.MethodNotFound, "Remote desktop is not supported by this host.");
+
     // Bots management & session lifecycle (BotMessages.cs).
     Task<IReadOnlyList<BotMessage>> ListBotsAsync() => Task.FromResult<IReadOnlyList<BotMessage>>([]);
     Task<ProjectIconMessage> GetBotAvatarAsync(string botId) => throw NoBots();
@@ -295,6 +311,7 @@ public interface IHostWorkspace
     Task<BotChatMessage> CreateBotChatAsync(CreateBotChatMessage request) => throw NoBots();
     Task<BotChatMessage> OpenBotChatAsync(string botId, string chatId) => throw NoBots();
     Task CloseBotChatAsync(string botId, string chatId) => throw NoBots();
+    Task<BotChatMessage> ClearBotChatAsync(string botId, string chatId) => throw NoBots();
     Task RenameBotChatAsync(string botId, string chatId, string? title) => throw NoBots();
     Task DeleteBotChatAsync(string botId, string chatId) => throw NoBots();
     Task<BotChatMessage> ContinueBotChatInTerminalAsync(string botId, string chatId) =>
@@ -419,4 +436,15 @@ public interface ILspProcessAttachment : IAsyncDisposable
     string SessionId { get; }
     string ExecutablePath { get; }
     ValueTask WriteStdinAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default);
+}
+
+/// <summary>One active desktop stream (ODP v2 or RFB 3.8) bridged between the host display and a remote client channel.</summary>
+public interface IDesktopStreamAttachment : IAsyncDisposable
+{
+    string SessionId { get; }
+    int Width { get; }
+    int Height { get; }
+    bool ChromeRunning { get; }
+    string Protocol => "rfb";
+    ValueTask WriteInputAsync(ReadOnlyMemory<byte> data, CancellationToken cancellationToken = default);
 }

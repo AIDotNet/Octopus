@@ -168,7 +168,8 @@ internal static class AwAppRegistration
         services.TryAddSingleton(static sp => new BotScheduleMcpServer(
             sp.GetRequiredService<IBotService>(),
             sp.GetRequiredService<BotScheduler>(),
-            channelRuntime: () => sp.GetService<BotChannelRuntime>()));
+            channelRuntime: () => sp.GetService<BotChannelRuntime>(),
+            sessionHost: () => sp.GetService<IRuntimeSessionHost>()));
 
         services.AddSingleton(static sp => new AwBotRuntimeBridge(
             sp.GetRequiredService<IBotService>(),

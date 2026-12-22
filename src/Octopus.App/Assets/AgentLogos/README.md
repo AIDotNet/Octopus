@@ -47,6 +47,7 @@ The view box is trimmed to the artwork plus about 6% margin. Custom agents witho
 | crush.json | Crush | `charmbracelet/crush` `internal/oauth/callback/heartbit.svg` | FSL-1.1-MIT (Crush repository) |
 | cursor.json | Cursor | `@lobehub/icons-static-svg`, `icons/cursor.svg` (mono) | MIT (package) |
 | deepagents.json | DeepAgents | ACP Registry `deepagents.svg` (mono) | Apache-2.0 (ACP Registry) |
+| deepseek-harness.json | DeepSeek Harness | `@lobehub/icons-static-svg`, `icons/deepseek-color.svg` | MIT (package) |
 | devin.json | Devin CLI | `@lobehub/icons-static-svg` 1.106.0, `icons/devin-color.svg` | MIT (package) |
 | dimcode.json | DimCode | ACP Registry `dimcode.svg` (mono) | Apache-2.0 (ACP Registry) |
 | dirac.json | Dirac | `dirac.run/static/images/dirac.svg` (δ glyph converted to path + amber impulse mark) | Product mark |

@@ -136,6 +136,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
     private readonly Dictionary<string, AwBotDockController> _botDocksByBotId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string OriginalText, string ModifiedText, bool CanEdit)> _pendingDiffPayloads = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AwAcpSessionController> _agentSessions = new(StringComparer.Ordinal);
+    private readonly SshCredentialStore _sshCredentials;
+    private AwAcpIdleReaper? _acpIdleReaper;
     private readonly ConcurrentDictionary<string, AwPluginLiveSurface> _pluginSurfaces = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AwPluginPanelHost> _explorerPluginPanels = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (string ProjectId, string ItemId)> _runConfigTabs = new(StringComparer.Ordinal);
@@ -241,6 +243,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         _tunnelService = tunnelService;
         _sshHostCatalog = sshHostCatalog;
         _secretStore = secretStore;
+        _sshCredentials = new SshCredentialStore(_secretStore);
         _itemLaunchService = itemLaunchService;
         _activityService = activityService;
         _terminalSessionRegistry = terminalSessionRegistry;
@@ -251,9 +254,15 @@ public sealed class AwWorkbenchRuntime : IDisposable
         QuickJumpState = quickJumpState ?? new QuickJumpPaletteState();
         Dialogs = dialogs ?? new AwDialogCoordinator();
         ExplorerState = explorerState ?? new AwExplorerPanelState();
+        ExplorerState.SetSavedPluginOrder(_settings.Current.RightPanel.PluginPanelOrder);
+        ExplorerState.PluginOrderChanged += HandleExplorerPluginOrderChanged;
+        _botBridge?.RemoteHostClientResolver = ResolveRemoteHostClient;
+
         WarmDocking = warmDocking ?? new AwWarmAgentDocking(maxWarmHiddenViews: 3);
         TabRegistry = new AwTabContentRegistry(CreateTabContent);
         CloseConfirmation = new AwCloseConfirmation(TabRegistry, Dialogs);
+        _acpIdleReaper = new AwAcpIdleReaper(_settings, () => _agentSessions.Values);
+        _acpIdleReaper.Start();
     }
 
     public IProjectService ProjectService => _projects;
@@ -378,6 +387,64 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
     public ISshHostCatalog? SshHostCatalog => _sshHostCatalog;
 
+    public SshCredentialStore SshCredentials => _sshCredentials;
+
+    internal IFolderBrowser? CreateFolderBrowserForLocation(string location)
+    {
+        if (string.IsNullOrWhiteSpace(location)
+            || string.Equals(location, "local", StringComparison.OrdinalIgnoreCase)
+            || location.StartsWith("octopus:", StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var alias = location.StartsWith(DeviceKeys.SshPrefix, StringComparison.OrdinalIgnoreCase)
+            ? location[DeviceKeys.SshPrefix.Length..].Trim()
+            : location.Trim();
+        if (string.IsNullOrWhiteSpace(alias))
+        {
+            return null;
+        }
+
+        var hostInfo = _sshHostCatalog?.Current.Hosts
+            .FirstOrDefault(h => string.Equals(h.Alias, alias, StringComparison.OrdinalIgnoreCase));
+        var runner = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<IProcessRunner>() ?? new ProcessRunner() : new ProcessRunner();
+        var controlDir = Path.Combine(_paths.DataDirectory, "ssh-control");
+        Directory.CreateDirectory(controlDir);
+        var options = (IReadOnlyList<string>)[.. SshCommands.Unattended, .. SshCommands.SharedConnection(controlDir)];
+        return new SshFolderBrowser(
+            alias,
+            runner,
+            options,
+            displayName: hostInfo?.HostName ?? alias,
+            credentials: _sshCredentials,
+            passwordPrompter: new DialogSshPasswordPrompter(Dialogs, _sshCredentials),
+            hostInfo: hostInfo);
+    }
+
+    private sealed class DialogSshPasswordPrompter(IAwDialogService dialogs, SshCredentialStore credentials) : ISshPasswordPrompter
+    {
+        public async Task<SshPasswordPromptResult?> PromptAsync(SshPasswordPromptRequest request, CancellationToken cancellationToken = default)
+        {
+            var dialogResult = await dialogs.AskSshPasswordAsync(
+                new AwSshPasswordDialogRequest(
+                    HostAlias: request.HostAlias,
+                    HostName: request.HostName,
+                    User: request.User,
+                    Port: request.Port,
+                    IsRetry: request.IsRetry,
+                    HasSavedPassword: request.HasSavedPassword,
+                    KeychainAvailable: credentials.IsKeychainAvailable,
+                    ErrorText: request.ErrorMessage,
+                    OnClearSavedPassword: () => credentials.ClearSavedPasswordAsync(request.HostAlias)),
+                cancellationToken).ConfigureAwait(false);
+
+            return dialogResult is null
+                ? null
+                : new SshPasswordPromptResult(dialogResult.Password, dialogResult.SaveInKeychain);
+        }
+    }
+
     public int ActiveAgentSessionCount => _agentSessions.Count;
 
     public bool IsAccountSignedIn { get; private set; }
@@ -405,6 +472,38 @@ public sealed class AwWorkbenchRuntime : IDisposable
     /// <summary>Returns the live <see cref="AwAcpSessionController"/> tracked for an open AgentGui tab, if any.</summary>
     public AwAcpSessionController? FindAgentSession(string itemId) =>
         string.IsNullOrWhiteSpace(itemId) ? null : _agentSessions.GetValueOrDefault(itemId);
+
+    /// <summary>
+    /// Clears a Bot chat (including Home Chat): clears persisted session ids locally and on any remote/cloud host,
+    /// deletes cached <c>timeline.json</c>, and resets any live local ACP controller so prior turns cannot replay back.
+    /// </summary>
+    public void ClearBotChat(string botId, string chatId)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(botId) || string.IsNullOrWhiteSpace(chatId))
+        {
+            return;
+        }
+
+        _botBridge?.ClearChat(botId, chatId);
+        if (_agentSessions.TryGetValue(chatId, out var controller))
+        {
+            _ = controller.ResetForFreshSessionAsync(CancellationToken.None);
+        }
+        else if (!string.IsNullOrWhiteSpace(_paths.DataDirectory))
+        {
+            try
+            {
+                var path = AwMultiAgentTimelineLoader.FilePathFor(_paths.DataDirectory, chatId);
+                if (File.Exists(path))
+                {
+                    File.Delete(path);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+            }
+        }
+    }
 
     /// <summary>Returns the active <see cref="AwLspAttachmentHandle"/> tracked for an open file tab, if any.</summary>
     public AwLspAttachmentHandle? FindLspAttachment(string itemId) =>
@@ -5412,12 +5511,32 @@ public sealed class AwWorkbenchRuntime : IDisposable
         NotifyStateChanged();
     }
 
+    public string? PendingProviderImportUri { get; private set; }
+
+    public int ProviderImportRequestVersion { get; private set; }
+
     public void OpenSettings(string section = "general")
     {
         SettingsSection = string.IsNullOrWhiteSpace(section) ? "general" : section;
         IsSettingsOpen = true;
         CloseTransientPopovers();
         NotifyStateChanged();
+    }
+
+    public void OpenProviderImport(Uri uri)
+    {
+        ArgumentNullException.ThrowIfNull(uri);
+        PendingProviderImportUri = uri.AbsoluteUri;
+        ProviderImportRequestVersion++;
+        SettingsSection = "providers";
+        IsSettingsOpen = true;
+        CloseTransientPopovers();
+        NotifyStateChanged();
+    }
+
+    public void ClearPendingProviderImport()
+    {
+        PendingProviderImportUri = null;
     }
 
     public void CloseSettings()
@@ -5744,7 +5863,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     InitialPath: initialPath ?? string.Empty,
                     Locations: locations,
                     InitialLocation: "local",
-                    SandboxProfiles: sandboxProfiles),
+                    SandboxProfiles: sandboxProfiles,
+                    BrowserFactory: CreateFolderBrowserForLocation),
                 cancellationToken).ConfigureAwait(false)
             : await Dialogs.ShowNewProjectAsync(initialPath, cancellationToken).ConfigureAwait(false);
         if (result is null || string.IsNullOrWhiteSpace(result.Path))
@@ -6263,6 +6383,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         _disposed = true;
+        _acpIdleReaper?.Dispose();
+        _acpIdleReaper = null;
         UnsubscribeEvents();
         DisposeProjectFileWatcher();
 
@@ -6283,7 +6405,10 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         try
         {
-            _projects.FlushAsync().GetAwaiter().GetResult();
+            Task.Run(() => _projects.FlushAsync())
+                .WaitAsync(TimeSpan.FromSeconds(2))
+                .GetAwaiter()
+                .GetResult();
             _settings.Flush();
             _botStore?.Flush();
             if (_accountStore is JsonAccountStore jsonAccountStore)
@@ -6291,7 +6416,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 jsonAccountStore.Flush();
             }
         }
-        catch (ObjectDisposedException)
+        catch (Exception e) when (e is ObjectDisposedException or TimeoutException)
         {
         }
 
@@ -6766,7 +6891,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 project,
                 item,
                 onSwitchToHostDevice: () => OpenSettings("remote"),
-                onCopyMessageText: text => { _ = _platformServices.Clipboard.SetTextAsync(text); });
+                onCopyMessageText: text => { _ = _platformServices.Clipboard.SetTextAsync(text); },
+                onLinkClicked: target => HandleAgentLinkClicked(target, project.Path));
         }
 
         var isBotProject = TryResolveBotForProject(project, out var botId, out var botDefinition);
@@ -6774,6 +6900,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         {
             var remoteHostId = NormalizeRemoteHostId(botDefinition.HostDeviceKey);
             var remoteHostName = ResolveRemoteHostDisplayName(botDefinition.HostDeviceKey);
+            var remoteBotWorkingDir = botDefinition.WorkingDirectory ?? string.Empty;
             AwRemoteBotConversationView CreateRemoteBotView() => new()
             {
                 Bot = botDefinition,
@@ -6783,6 +6910,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 BotName = botDefinition.Name,
                 HostName = remoteHostName,
                 MarkdownServices = AwMarkdownServicesFactory.Shared,
+                OnLinkClicked = target => HandleAgentLinkClicked(target, remoteBotWorkingDir),
                 OnCopyMessageText = text =>
                 {
                     if (!string.IsNullOrEmpty(text))
@@ -6887,6 +7015,10 @@ public sealed class AwWorkbenchRuntime : IDisposable
             if (!_disposed && !string.IsNullOrWhiteSpace(started.SessionId))
             {
                 _projects.SetItemSessionId(item.Id, started.SessionId, isAcp: true);
+                if (isBotProject)
+                {
+                    _botBridge?.BotService.SetChatSessionId(item.Id, started.SessionId, isAcp: true);
+                }
             }
         }
 
@@ -6946,6 +7078,9 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     _ = ClearTemporaryStatusTextAsync(state, notice);
                 },
                 OnExportConversation = () => _ = ExportAgentConversationAsync(state),
+                OnClearTimeline = isBotProject && !string.IsNullOrWhiteSpace(botId)
+                    ? () => ClearBotChat(botId, item.Id)
+                    : () => _ = controller.ResetForFreshSessionAsync(CancellationToken.None),
                 OnCopyConversation = () => CopyAgentConversation(state),
                 OnOpenMcpSettings = () => OpenSettings("mcp"),
                 OnOpenCollab = () =>
@@ -7071,7 +7206,14 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 }
             },
             viewFactory: CreateAgentView,
-            onHostVisibleChanged: visible => state.SetHostVisible(visible));
+            onHostVisibleChanged: visible =>
+            {
+                state.SetHostVisible(visible);
+                if (visible && controller.IsIdleSuspended)
+                {
+                    _ = controller.ResumeFromIdleAsync();
+                }
+            });
     }
 
     /// <summary>
@@ -7295,7 +7437,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 fileState.Dispose();
                 return Task.CompletedTask;
             },
-            viewFactory: CreateFileView);
+            viewFactory: CreateFileView,
+            onHostVisibleChanged: visible => fileState.SetHostVisible(visible));
     }
 
     private IAwTabContent CreateWebPreviewTabContent(Project project, ProjectItem item)
@@ -12833,7 +12976,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
     }
 
-    private void HandleAgentLinkClicked(string? target, string workingDir)
+    internal void HandleAgentLinkClicked(string? target, string workingDir)
     {
         if (_disposed || string.IsNullOrWhiteSpace(target))
         {
@@ -12841,10 +12984,14 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         var trimmed = target.Trim();
-        if (Uri.TryCreate(trimmed, UriKind.Absolute, out var uri))
+        var uriCandidate = trimmed.StartsWith("www.", StringComparison.OrdinalIgnoreCase)
+            ? $"https://{trimmed}"
+            : trimmed;
+        if (Uri.TryCreate(uriCandidate, UriKind.Absolute, out var uri))
         {
             if (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase))
+                || string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(uri.Scheme, Uri.UriSchemeMailto, StringComparison.OrdinalIgnoreCase))
             {
                 _ = _platformServices.Launcher.LaunchUriAsync(uri);
                 return;
@@ -12852,26 +12999,87 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
             if (uri.IsFile && File.Exists(uri.LocalPath))
             {
-                OpenFileTab(uri.LocalPath);
+                OpenFileTab(uri.LocalPath, ParseLineNumberFromFragment(uri.Fragment));
                 return;
             }
         }
 
         try
         {
-            var resolved = Path.IsPathRooted(trimmed)
-                ? Path.GetFullPath(trimmed)
+            var (pathPart, lineNumber) = SplitPathAndLineNumber(trimmed);
+            var resolved = Path.IsPathRooted(pathPart)
+                ? Path.GetFullPath(pathPart)
                 : (!string.IsNullOrWhiteSpace(workingDir)
-                    ? Path.GetFullPath(Path.Combine(workingDir, trimmed))
-                    : Path.GetFullPath(trimmed));
+                    ? Path.GetFullPath(Path.Combine(workingDir, pathPart))
+                    : Path.GetFullPath(pathPart));
             if (File.Exists(resolved))
             {
-                OpenFileTab(resolved);
+                OpenFileTab(resolved, lineNumber);
             }
         }
         catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
         {
         }
+    }
+
+    private static int? ParseLineNumberFromFragment(string? fragment)
+    {
+        if (string.IsNullOrWhiteSpace(fragment))
+        {
+            return null;
+        }
+
+        var clean = fragment.TrimStart('#');
+        if (clean.StartsWith('L') || clean.StartsWith('l'))
+        {
+            clean = clean[1..];
+        }
+
+        var dash = clean.IndexOf('-');
+        if (dash > 0)
+        {
+            clean = clean[..dash];
+        }
+
+        return int.TryParse(clean, NumberStyles.Integer, CultureInfo.InvariantCulture, out var line) && line > 0
+            ? line
+            : null;
+    }
+
+    private static (string PathPart, int? LineNumber) SplitPathAndLineNumber(string raw)
+    {
+        var hashIndex = raw.IndexOf('#');
+        if (hashIndex > 0)
+        {
+            var lineFromHash = ParseLineNumberFromFragment(raw[hashIndex..]);
+            if (lineFromHash is not null)
+            {
+                return (raw[..hashIndex], lineFromHash);
+            }
+        }
+
+        var lastColon = raw.LastIndexOf(':');
+        if (lastColon > 1
+            && int.TryParse(raw[(lastColon + 1)..], NumberStyles.Integer, CultureInfo.InvariantCulture, out var lineFromColon)
+            && lineFromColon > 0)
+        {
+            return (raw[..lastColon], lineFromColon);
+        }
+
+        return (raw, null);
+    }
+
+    private void HandleExplorerPluginOrderChanged(object? sender, IReadOnlyList<string> order)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _settings.Update(settings =>
+        {
+            settings.RightPanel.PluginPanelOrder = [.. order];
+        });
     }
 
     private async Task PickAgentAttachmentsAsync(AwAgentGuiTabState state)
@@ -16073,17 +16281,13 @@ public sealed class AwWorkbenchRuntime : IDisposable
             }
         }
 
+        var asyncDisposals = new List<Task>();
+
         foreach (var key in _pluginSurfaces.Keys.ToList())
         {
             if (_pluginSurfaces.TryRemove(key, out var surface))
             {
-                try
-                {
-                    surface.DisposeAsync().AsTask().GetAwaiter().GetResult();
-                }
-                catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or InvalidOperationException)
-                {
-                }
+                asyncDisposals.Add(DisposeResourceSafelyAsync(surface));
             }
         }
 
@@ -16091,16 +16295,37 @@ public sealed class AwWorkbenchRuntime : IDisposable
         {
             if (_agentSessions.TryRemove(key, out var session))
             {
-                try
-                {
-                    session.DisposeAsync().AsTask().GetAwaiter().GetResult();
-                }
-                catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or InvalidOperationException)
-                {
-                }
+                asyncDisposals.Add(DisposeResourceSafelyAsync(session));
+            }
+        }
+
+        if (asyncDisposals.Count > 0)
+        {
+            try
+            {
+                Task.WhenAll(asyncDisposals)
+                    .WaitAsync(TimeSpan.FromSeconds(2))
+                    .GetAwaiter()
+                    .GetResult();
+            }
+            catch (TimeoutException)
+            {
+                // Bounded teardown: do not stall application exit or update restart on a hung child transport.
             }
         }
     }
+
+    private static Task DisposeResourceSafelyAsync(IAsyncDisposable resource) =>
+        Task.Run(async () =>
+        {
+            try
+            {
+                await resource.DisposeAsync().ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or InvalidOperationException)
+            {
+            }
+        });
 
     private void RunOnUi(Action action)
     {

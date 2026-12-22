@@ -24,6 +24,8 @@ public sealed class DemoAccount : IAccountSession
     private int _orderCounter = 1000;
     private readonly Dictionary<string, (decimal Amount, string Currency, string? PayCurrency, decimal? PayAmount, int PollCount)> _orders = new(StringComparer.Ordinal);
     private CoWorkIntegrationStatus? _cachedStatus;
+    private CoWorkTeamsInfo? _cachedTeams;
+    private CoWorkRechargeOptionsInfo? _cachedRechargeOptions;
 
     public DemoAccount(bool signedIn = true, bool localOnly = false)
     {
@@ -43,6 +45,8 @@ public sealed class DemoAccount : IAccountSession
     public string WalletBalanceText { get; set; } = "$24.80";
     public string? LastAccessKey { get; private set; }
     public CoWorkIntegrationStatus? CachedCoWorkStatus => _cachedStatus;
+    public CoWorkTeamsInfo? CachedCoWorkTeams => _cachedTeams;
+    public CoWorkRechargeOptionsInfo? CachedCoWorkRechargeOptions => _cachedRechargeOptions;
 
     public event Action? Changed;
 
@@ -74,6 +78,8 @@ public sealed class DemoAccount : IAccountSession
         DisplayName = "Local Mode";
         Email = null;
         _cachedStatus = null;
+        _cachedTeams = null;
+        _cachedRechargeOptions = null;
         Changed?.Invoke();
     }
 
@@ -84,6 +90,8 @@ public sealed class DemoAccount : IAccountSession
         DisplayName = "Guest";
         Email = null;
         _cachedStatus = null;
+        _cachedTeams = null;
+        _cachedRechargeOptions = null;
         Changed?.Invoke();
         return Task.CompletedTask;
     }
@@ -104,7 +112,8 @@ public sealed class DemoAccount : IAccountSession
             new("team-personal", "Personal", "Personal", "Owner", 1, string.Equals(_selectedTeamId, "team-personal", StringComparison.Ordinal)),
             new("team-eng", "Octopus Core", "Team", "Admin", 6, string.Equals(_selectedTeamId, "team-eng", StringComparison.Ordinal)),
         };
-        return Task.FromResult<CoWorkTeamsInfo?>(new CoWorkTeamsInfo(teams, _selectedTeamId));
+        _cachedTeams = new CoWorkTeamsInfo(teams, _selectedTeamId);
+        return Task.FromResult<CoWorkTeamsInfo?>(_cachedTeams);
     }
 
     public Task<(bool Succeeded, string? SelectedTeamId, string? SelectedTeamName, string? Error)> SelectCoWorkTeamAsync(
@@ -115,6 +124,8 @@ public sealed class DemoAccount : IAccountSession
         _selectedTeamId = string.Equals(teamId, "team-eng", StringComparison.Ordinal) ? "team-eng" : "team-personal";
         var teamName = _selectedTeamId == "team-eng" ? "Octopus Core" : "Personal";
         _cachedStatus = BuildStatus();
+        _cachedTeams = null;
+        _cachedRechargeOptions = null;
         Changed?.Invoke();
         return Task.FromResult<(bool, string?, string?, string?)>((true, _selectedTeamId, teamName, null));
     }
@@ -133,6 +144,7 @@ public sealed class DemoAccount : IAccountSession
                 new CoWorkPayCurrencyInfo("HKD", 7.80m),
                 new CoWorkPayCurrencyInfo("CNY", 7.20m),
             ]);
+        _cachedRechargeOptions = options;
         return Task.FromResult(new CoWorkRechargeOptionsResult(true, options, null));
     }
 
@@ -241,13 +253,35 @@ public sealed class DemoWorkspace : IRemoteWorkspace
         "claude", "Claude", "C", "#D97757",
         ["Claude Opus 4.6", "Claude Sonnet 4.6"],
         ["Low", "Medium", "High", "Max"],
-        SupportsAcp: true, DefaultGui: true);
+        SupportsAcp: true, DefaultGui: true,
+        Providers:
+        [
+            new AgentProviderOption(
+                "cowork",
+                "CoWork Gateway",
+                "anthropic",
+                [
+                    new AgentProviderModelOption("claude-opus-4-6", "Claude Opus 4.6"),
+                    new AgentProviderModelOption("claude-sonnet-4-6", "Claude Sonnet 4.6"),
+                ]),
+        ]);
 
     private static readonly AgentOption Codex = new(
         "codex", "Codex", "X", "#10A37F",
         ["GPT-5.4", "GPT-5.4 mini"],
         ["Low", "Medium", "High"],
-        SupportsAcp: true, DefaultGui: true);
+        SupportsAcp: true, DefaultGui: true,
+        Providers:
+        [
+            new AgentProviderOption(
+                "openai-gateway",
+                "OpenAI Gateway",
+                "openaiResponses",
+                [
+                    new AgentProviderModelOption("gpt-5.4", "GPT-5.4"),
+                    new AgentProviderModelOption("gpt-5.4-mini", "GPT-5.4 mini"),
+                ]),
+        ]);
 
     private readonly Dictionary<string, List<ConversationEntry>> _conversations = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<RemoteFileEntry>> _projectFiles = new(StringComparer.Ordinal);
@@ -732,6 +766,15 @@ public sealed class DemoWorkspace : IRemoteWorkspace
         return Task.FromResult(chat);
     }
 
+    public Task<RemoteSession> ClearBotChatAsync(RemoteBot bot, RemoteSession chat, CancellationToken cancellationToken = default)
+    {
+        _conversations[chat.Id] = [];
+        chat.Activity = SessionActivity.Idle;
+        chat.LastActivityAt = DateTimeOffset.UtcNow;
+        Changed?.Invoke();
+        return Task.FromResult(chat);
+    }
+
     public Task<BotDocumentContent> ReadBotDocumentAsync(RemoteBot bot, string fileName, CancellationToken cancellationToken = default)
     {
         var text = string.Equals(fileName, "MEMORY.md", StringComparison.OrdinalIgnoreCase)
@@ -763,6 +806,80 @@ public sealed class DemoWorkspace : IRemoteWorkspace
     {
         bot.IsPaused = isPaused;
         bot.IsOnline = !isPaused;
+        Changed?.Invoke();
+        return Task.CompletedTask;
+    }
+
+    public Task RemoveHostAsync(RemoteHost host, CancellationToken cancellationToken = default)
+    {
+        Hosts.Remove(host);
+        Changed?.Invoke();
+        return Task.CompletedTask;
+    }
+
+    public Task<IReadOnlyList<AgentChoiceMessage>> ListBotDefaultModelsAsync(RemoteBot bot, CancellationToken cancellationToken = default)
+    {
+        IReadOnlyList<AgentChoiceMessage> models = bot.AgentId.ToLowerInvariant() switch
+        {
+            "codex" =>
+            [
+                new() { Id = "gpt-5.4", Label = "GPT-5.4 · OpenAI Gateway" },
+                new() { Id = "gpt-5.4-mini", Label = "GPT-5.4 mini · OpenAI Gateway" },
+            ],
+            "gemini" =>
+            [
+                new() { Id = "gemini-2.5-pro", Label = "Gemini 2.5 Pro" },
+                new() { Id = "gemini-2.5-flash", Label = "Gemini 2.5 Flash" },
+            ],
+            _ =>
+            [
+                new() { Id = "claude-opus-4-6", Label = "Claude Opus 4.6 · CoWork Gateway" },
+                new() { Id = "claude-sonnet-4-6", Label = "Claude Sonnet 4.6 · CoWork Gateway" },
+            ],
+        };
+        return Task.FromResult(models);
+    }
+
+    public Task UpdateBotConfigAsync(RemoteBot bot, string? backendRef, string? model, CancellationToken cancellationToken = default) =>
+        UpdateBotConfigAsync(bot, agentId: null, backendRef: backendRef, model: model, cancellationToken);
+
+    public Task UpdateBotConfigAsync(
+        RemoteBot bot,
+        string? agentId,
+        string? backendRef,
+        string? model,
+        CancellationToken cancellationToken = default)
+    {
+        var agentChanged = false;
+        if (!string.IsNullOrWhiteSpace(agentId))
+        {
+            var trimmedAgent = agentId.Trim();
+            agentChanged = !string.Equals(bot.AgentId, trimmedAgent, StringComparison.OrdinalIgnoreCase);
+            if (agentChanged)
+            {
+                bot.AgentId = trimmedAgent;
+                if (backendRef is null)
+                {
+                    bot.BackendRef = null;
+                }
+
+                if (model is null)
+                {
+                    bot.Model = null;
+                }
+            }
+        }
+
+        if (backendRef is not null)
+        {
+            bot.BackendRef = string.IsNullOrWhiteSpace(backendRef) ? null : backendRef.Trim();
+        }
+
+        if (model is not null)
+        {
+            bot.Model = string.IsNullOrWhiteSpace(model) ? null : model.Trim();
+        }
+
         Changed?.Invoke();
         return Task.CompletedTask;
     }
@@ -1324,6 +1441,7 @@ public sealed class DemoWorkspace : IRemoteWorkspace
         Providers:
         [
             new("cowork", "CoWork Gateway", "anthropic", "https://nextco.work", true, true, 12, true),
+            new("openai-gateway", "OpenAI Gateway", "openaiResponses", "https://api.openai.com/v1", true, true, 6, true),
         ],
         CleanupDeleteMerged: true,
         CleanupDeleteUnchanged: false,

@@ -1434,6 +1434,7 @@
     <unit id="AgentGuiTaskBlockedBy"><segment><source>Waiting on {0}</source><target state="translated">等待 {0}</target></segment></unit>
     <unit id="AgentGuiTaskDagTitle"><segment><source>Task List</source><target state="translated">任务清单</target></segment></unit>
     <unit id="AgentGuiTaskInProgress"><segment><source>In progress</source><target state="translated">进行中</target></segment></unit>
+    <unit id="AgentGuiTaskPaused"><segment><source>Paused</source><target state="translated">已暂停</target></segment></unit>
     <unit id="AccountSignIn"><segment><source>Sign in</source><target state="translated">登录</target></segment></unit>
     <unit id="AccountSignInAgain"><segment><source>Sign in again</source><target state="translated">重新登录</target></segment></unit>
     <unit id="AccountWaitingCode"><segment><source>Waiting {0}</source><target state="translated">等待确认 {0}</target></segment></unit>
@@ -1713,6 +1714,7 @@
     <unit id="BotRenameTitle"><segment><source>Rename Bot</source><target state="translated">重命名 Bot</target></segment></unit>
     <unit id="BotChatRenameTitle"><segment><source>Rename chat</source><target state="translated">重命名会话</target></segment></unit>
     <unit id="BotChatClose"><segment><source>Close chat</source><target state="translated">关闭会话</target></segment></unit>
+    <unit id="BotChatClear"><segment><source>Clear chat</source><target state="translated">清空会话</target></segment></unit>
     <unit id="BotChatReopen"><segment><source>Reopen chat</source><target state="translated">重新打开</target></segment></unit>
     <unit id="BotChatDelete"><segment><source>Delete chat</source><target state="translated">删除聊天</target></segment></unit>
     <unit id="BotRightTabHome"><segment><source>Home</source><target state="translated">主页</target></segment></unit>
@@ -3217,5 +3219,44 @@
     <unit id="BotChannelsRemoteUnsupportedHint"><segment><source>This remote host version does not support managing messaging channels remotely. Update the host to add or configure channels.</source><target state="translated">当前远程主机/云主机版本暂不支持远程接入消息频道，请先升级主机后再添加或管理频道。</target></segment></unit>
     <unit id="BotChannelsRemoteOfflineHint"><segment><source>The host is currently offline. Reconnect the host to add or manage messaging channels.</source><target state="translated">主机当前离线，请重新连接后再添加或管理消息频道。</target></segment></unit>
     <unit id="BotChannelsRemoteReadOnlyHint"><segment><source>You have read-only access on this host and cannot add or modify messaging channels.</source><target state="translated">当前在该主机上只有只读权限，无法添加或修改消息频道。</target></segment></unit>
+    <unit id="CloudDesktopTitle"><segment><source>Remote Desktop</source><target state="translated">远程桌面</target></segment></unit>
+    <unit id="CloudDesktopConnect"><segment><source>Connect Desktop</source><target state="translated">连接桌面</target></segment></unit>
+    <unit id="CloudDesktopDisconnect"><segment><source>Disconnect</source><target state="translated">断开</target></segment></unit>
+    <unit id="CloudDesktopStop"><segment><source>Stop Desktop</source><target state="translated">停止桌面</target></segment></unit>
+    <unit id="CloudDesktopOpenChrome"><segment><source>Chrome</source><target state="translated">浏览器</target></segment></unit>
+    <unit id="CloudDesktopUpgradeTitle"><segment><source>Cloud Desktop requires a paid plan</source><target state="translated">云端远程桌面仅限付费套餐</target></segment></unit>
+    <unit id="CloudDesktopUpgradeDescription"><segment><source>Upgrade to Go, Pro, or Max to unlock the lightweight XFCE desktop environment and built-in Chrome browser on Octopus Cloud.</source><target state="translated">升级至 Go、Pro 或 Max 套餐，即可在 Octopus Cloud 上使用完整的轻量桌面环境与内置 Chrome 浏览器。</target></segment></unit>
+    <unit id="CloudDesktopUpgradeAction"><segment><source>Upgrade Plan</source><target state="translated">升级套餐</target></segment></unit>
+    <unit id="CloudDesktopWaking"><segment><source>Waking cloud machine…</source><target state="translated">正在唤醒云主机…</target></segment></unit>
+    <unit id="CloudDesktopConnecting"><segment><source>Starting desktop &amp; browser…</source><target state="translated">正在启动桌面与浏览器…</target></segment></unit>
+    <unit id="CloudDesktopConnected"><segment><source>Connected</source><target state="translated">已连接</target></segment></unit>
+    <unit id="CloudDesktopOfflineHint"><segment><source>Connect or wake the Octopus Cloud machine to view its desktop and built-in Chrome browser.</source><target state="translated">唤醒或连接 Octopus Cloud 云主机后，即可查看远程桌面与内置 Chrome 浏览器。</target></segment></unit>
+    <unit id="CloudDesktopWakeAction"><segment><source>Wake &amp; Connect</source><target state="translated">唤醒并连接</target></segment></unit>
+    <unit id="CloudDesktopMaximize"><segment><source>Maximize</source><target state="translated">最大化</target></segment></unit>
+    <unit id="CloudDesktopRestore"><segment><source>Split View</source><target state="translated">分栏视图</target></segment></unit>
+    <unit id="CloudDesktopHide"><segment><source>Hide Desktop</source><target state="translated">收起桌面</target></segment></unit>
+    <unit id="CloudDesktopShow"><segment><source>Show Desktop</source><target state="translated">远程桌面</target></segment></unit>
+    <unit id="CloudDesktopSyncClipboard"><segment><source>Send Clipboard</source><target state="translated">同步剪贴板</target></segment></unit>
+    <unit id="SettingsAutoDisconnectIdleAgents"><segment><source>Auto-disconnect idle ACP sessions</source><target state="translated">空闲自动断开 ACP 会话</target></segment></unit>
+    <unit id="SettingsAutoDisconnectIdleAgentsHint"><segment><source>Disconnects inactive background ACP agent processes to free memory and handles without deleting session history. Reopening a tab or sending a message resumes automatically.</source><target state="translated">仅断开后台长期无活动的 ACP 智能体子进程以释放内存和句柄，不删除会话记录；重新点开标签或发消息时自动恢复会话。</target></segment></unit>
+    <unit id="SettingsIdleDisconnectDuration"><segment><source>Idle disconnect timeout</source><target state="translated">空闲断开时长</target></segment></unit>
+    <unit id="SettingsIdleDisconnectNever"><segment><source>Never</source><target state="translated">永不</target></segment></unit>
+    <unit id="SettingsIdleDisconnectDaysFormat"><segment><source>{0} days</source><target state="translated">{0} 天</target></segment></unit>
+    <unit id="AgentGuiStatusIdleSuspended"><segment><source>Suspended (idle) · click or send to resume</source><target state="translated">已因空闲休眠 · 点击或发送消息恢复</target></segment></unit>
+    <unit id="AgentGuiStatusResuming"><segment><source>Resuming session…</source><target state="translated">正在恢复会话…</target></segment></unit>
+    <unit id="SshPasswordDialogTitle"><segment><source>SSH Password Authentication</source><target state="translated">SSH 密码认证</target></segment></unit>
+    <unit id="SshPasswordDialogSubtitle"><segment><source>The remote SSH server requires password or keyboard-interactive authentication.</source><target state="translated">远程 SSH 服务器需要密码或键盘交互认证才能继续连接。</target></segment></unit>
+    <unit id="SshPasswordDialogHostLabel"><segment><source>Host</source><target state="translated">主机地址</target></segment></unit>
+    <unit id="SshPasswordDialogUserLabel"><segment><source>Username</source><target state="translated">用户名</target></segment></unit>
+    <unit id="SshPasswordDialogPortLabel"><segment><source>Port</source><target state="translated">端口</target></segment></unit>
+    <unit id="SshPasswordDialogPasswordLabel"><segment><source>Password</source><target state="translated">密码</target></segment></unit>
+    <unit id="SshPasswordDialogPasswordPlaceholder"><segment><source>Enter SSH password…</source><target state="translated">请输入 SSH 密码…</target></segment></unit>
+    <unit id="SshPasswordDialogShowPassword"><segment><source>Show password</source><target state="translated">显示密码</target></segment></unit>
+    <unit id="SshPasswordDialogHidePassword"><segment><source>Hide password</source><target state="translated">隐藏密码</target></segment></unit>
+    <unit id="SshPasswordDialogSaveInKeychain"><segment><source>Save password in system keychain</source><target state="translated">保存密码到系统密钥库</target></segment></unit>
+    <unit id="SshPasswordDialogClearSavedPassword"><segment><source>Clear saved password</source><target state="translated">清除已保存密码</target></segment></unit>
+    <unit id="SshPasswordDialogRetryAction"><segment><source>Retry</source><target state="translated">重试</target></segment></unit>
+    <unit id="SshPasswordDialogConnectAction"><segment><source>Connect</source><target state="translated">连接</target></segment></unit>
+    <unit id="SshPasswordDialogAuthFailedHint"><segment><source>Authentication failed. Verify your password and try again.</source><target state="translated">认证失败，请核对密码后重试。</target></segment></unit>
   </file>
 </xliff>

@@ -5,6 +5,7 @@
         <AssemblyName>octopus-host</AssemblyName>
         <RootNamespace>Octopus.Host</RootNamespace>
         <IsAotCompatible>true</IsAotCompatible>
+        <AllowUnsafeBlocks>true</AllowUnsafeBlocks>
         <!-- Workstation GC avoids per-vCPU heap overhead in containerized cloud sandboxes. -->
         <ServerGarbageCollection>false</ServerGarbageCollection>
     </PropertyGroup>

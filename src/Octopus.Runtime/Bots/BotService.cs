@@ -1022,6 +1022,42 @@ public sealed class BotService : IBotService
         });
     }
 
+    public bool ClearChat(string botId, string chatId)
+    {
+        EnsureLoaded();
+        var bot = FindBot(botId);
+        var chat = bot?.Chats.FirstOrDefault(c => c.Id == chatId);
+        if (bot is null || chat is null) return false;
+
+        _store.Update(d =>
+        {
+            if (d.Bots.FirstOrDefault(b => b.Id == botId) is not { } target) return;
+            if (target.Chats.FirstOrDefault(c => c.Id == chatId) is not { } targetChat) return;
+            targetChat.AcpSessionId = null;
+            targetChat.SessionId = null;
+            targetChat.Subtitle = targetChat.Kind == BotChatKind.Home
+                ? BotServiceStrings.HomeChatSubtitle(target.Name)
+                : null;
+            targetChat.Status = targetChat.IsOpen ? BotChatStatus.Idle : BotChatStatus.Closed;
+            targetChat.LastActivityAt = DateTimeOffset.UtcNow;
+        });
+        // Flush immediately so cleared session ids survive host hibernation or restart without replaying old history.
+        _store.Flush();
+
+        ProjectItem? backingItem = null;
+        if (_backingProjects.TryGetValue(botId, out var backing)
+            && backing.Items.FirstOrDefault(i => i.Id == chatId) is { } item)
+        {
+            ApplySessionIdToBackingItem(item, sessionId: null, isAcp: true);
+            backingItem = item;
+        }
+
+        var updated = FindBot(botId);
+        var updatedChat = updated?.Chats.FirstOrDefault(c => c.Id == chatId);
+        Changed?.Invoke(this, new BotChangedEventArgs(BotChangeKind.Chats, updated, updatedChat ?? chat, backingItem));
+        return true;
+    }
+
     public void RenameChat(string botId, string chatId, string? customTitle)
     {
         EnsureLoaded();

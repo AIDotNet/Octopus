@@ -11,7 +11,7 @@ public class CatalogTests
          "cline", "kilo", "auggie", "codebuddy", "qoder", "qoder-cn", "vibe", "pi", "openhands",
          "continue", "junie", "letta", "codebuff", "nanocoder", "jules", "omp",
          "devin", "hermes", "autohand", "mimo", "vtcode", "bob", "stakpak", "minimax",
-         "glm", "comate", "trae", "doubao", "dimcode", "cortex", "poolside", "deepagents", "fast-agent",
+         "glm", "comate", "trae", "doubao", "deepseek-harness", "dimcode", "cortex", "poolside", "deepagents", "fast-agent",
          "dirac", "sigit", "nova", "kimchi", "harn", "crow", "corust", "minion",
          "agoragentic", "oz", "forge", "openclaw"];
 
@@ -95,6 +95,9 @@ public class CatalogTests
         Assert.Equal(AgentCliMcpModes.CursorPlugin, Builtins.Get("cursor").CliMcp?.Mode);
         Assert.Equal("2026.11.30", Builtins.Get("cursor").CliMcp?.MinVersion);
         Assert.Null(Builtins.Get("cursor").CliMcp?.ApproveArgs);
+        Assert.Equal(AgentCliMcpModes.CopilotConfig, Builtins.Get("copilot").CliMcp?.Mode);
+        Assert.Equal("1.0.88", Builtins.Get("copilot").CliMcp?.MinVersion);
+        Assert.Equal(["--reasoning-effort", "{value}"], Builtins.Get("copilot").Capabilities.Effort?.Args);
 
         var gemini = Builtins.Get("gemini").CliMcp;
         var agy = Builtins.Get("agy").CliMcp;
@@ -407,7 +410,7 @@ public class CatalogTests
         var acpAgents = Builtins.All.Definitions.Where(d => d.SupportsAcp).ToList();
         var terminalOnly = Builtins.All.Definitions.Where(d => !d.SupportsAcp).Select(d => d.Id).Order().ToList();
 
-        Assert.Equal(49, acpAgents.Count);
+        Assert.Equal(50, acpAgents.Count);
         Assert.Equal(
             ["agoragentic", "aider", "codebuff", "comate", "continue", "crush", "forge", "jules", "letta", "nanocoder", "openclaw", "oz", "trae"],
             terminalOnly);
@@ -672,5 +675,26 @@ public class CatalogTests
         Assert.Equal("auto", def.Acp.PermissionModes[PermissionModes.Auto]);
         Assert.Equal("plan", def.Acp.PermissionModes[PermissionModes.Plan]);
         Assert.Equal("bypass_permissions", def.Acp.PermissionModes[PermissionModes.Full]);
+    }
+
+    [Fact]
+    public void DeepSeekHarness_definition_declares_cli_cowork_provider_and_native_acp()
+    {
+        var def = Builtins.Get("deepseek-harness");
+
+        Assert.Equal("DeepSeek Harness", def.Name);
+        Assert.Equal(["dsh"], def.Detect.Executables);
+        Assert.Contains(def.Detect.InstallHints, h => h.Kind == "npm" && h.Command.Contains("@deepseek-ai/dsh", StringComparison.Ordinal));
+
+        Assert.True(def.SupportsAcp);
+        Assert.NotNull(def.Acp);
+        Assert.Equal("native", def.Acp!.Mode);
+        Assert.Equal(["--profile", "acp"], def.Acp.Args);
+        Assert.Equal("deepseek-harness", def.Acp.Dialect);
+
+        Assert.True(def.SupportsManagedProviders);
+        Assert.Equal(ProviderMaterializeStrategies.DeepSeekHarnessHomeOverlay, def.ProviderSupport!.Strategy);
+        Assert.Equal(ProviderProtocolNames.OpenAIChat, def.ProviderSupport.Protocols[0]);
+        Assert.Contains(ProviderProtocolNames.Anthropic, def.ProviderSupport.Protocols);
     }
 }

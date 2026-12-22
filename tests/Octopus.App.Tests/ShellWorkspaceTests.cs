@@ -709,8 +709,12 @@ public sealed class ShellWorkspaceTests
         {
             var root = mountedEmpty.Root.RootElement;
             Assert.NotNull(FindByAttr(root, "data-slot", "octopus-sidebar-island"));
-            Assert.NotNull(FindByAttr(root, "data-slot", "octopus-sidebar-lead"));
-            Assert.NotNull(FindByAttr(root, "data-slot", "octopus-account-capsule"));
+            var sidebarLead = FindByAttr(root, "data-slot", "octopus-sidebar-lead");
+            Assert.NotNull(sidebarLead);
+            Assert.Null(FindByAttr(sidebarLead!, "data-slot", "octopus-brand-logo"));
+            Assert.Null(FindByAttr(root, "data-slot", "rail-device-badge"));
+            var leadDeviceMenu = FindByAttr(sidebarLead!, "data-slot", "panel-device-echo");
+            Assert.NotNull(leadDeviceMenu);
             Assert.NotNull(FindByAttr(root, "data-slot", "octopus-workspace-island"));
             Assert.NotNull(FindByAttr(root, "data-slot", "no-project-view"));
             Assert.Null(FindByAttr(root, "data-slot", "bot-panel-view"));
@@ -1986,6 +1990,239 @@ public sealed class ShellWorkspaceTests
         Assert.Equal(2, workspace.AllGroups().Count());
     }
 
+    [Fact]
+    public void Collapsing_left_sidebar_preserves_mounted_workspace_pane_content()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var project = new Project { Id = "proj-collapse", Name = "Octopus", Path = "/tmp/octopus" };
+        var probe = new MountCountingProbeComponent("codex-acp-probe");
+        var registry = new AwTabContentRegistry((_, item) => new AwTabContentHandle(item.Id, item.Kind, probe));
+        var dialogs = new AwDialogCoordinator();
+        var confirmation = new AwCloseConfirmation(registry, dialogs);
+        using var dock = new AwProjectDockController(project, registry, confirmation);
+        var agentItem = new ProjectItem { Id = "agent-1", Kind = ProjectItemKind.Agent, Title = "更新项目代码", AgentId = "codex" };
+        project.Items.Add(agentItem);
+        _ = dock.OpenItem(agentItem, activate: true);
+
+        var sidebar = new AwSidebarState();
+        sidebar.SetProjects([new AwProjectChipItem(project.Id, project.Name, project.Path, "local", "#4F46E5")], []);
+
+        var shell = new OctopusAwShell
+        {
+            SidebarState = sidebar,
+            ProjectDock = dock,
+            ThemeService = session.ThemeService,
+        };
+
+        using var handle = session.MountNode(shell, new Size(1280, 800));
+        var root = handle.Root.RootElement;
+
+        Assert.Equal(1, probe.MountCount);
+        Assert.Equal(0, probe.UnmountCount);
+        Assert.NotNull(FindByAttr(root, "data-probe-id", "codex-acp-probe"));
+
+        // Collapse left sidebar -> center workspace must NOT unmount/blank the active pane!
+        sidebar.ToggleSidebarCollapsed();
+        Assert.True(session.PumpUntil(() => FindByAttr(root, "data-slot", "octopus-left-clip") is null, maxFrames: 80));
+        session.PumpFrames(2);
+
+        Assert.NotNull(FindByAttr(root, "data-slot", "octopus-collapsed-lead"));
+        Assert.True(probe.IsMounted, "Active workspace pane component was unmounted when left sidebar collapsed.");
+        Assert.Equal(0, probe.UnmountCount);
+        Assert.NotNull(FindByAttr(root, "data-probe-id", "codex-acp-probe"));
+
+        // Expanding again keeps the same mounted pane intact.
+        sidebar.ToggleSidebarCollapsed();
+        Assert.True(session.PumpUntil(() => FindByAttr(root, "data-slot", "octopus-left-clip") is not null && FindByAttr(root, "data-slot", "octopus-collapsed-lead") is null, maxFrames: 80));
+        session.PumpFrames(2);
+
+        Assert.True(probe.IsMounted);
+        Assert.Equal(0, probe.UnmountCount);
+        Assert.NotNull(FindByAttr(root, "data-probe-id", "codex-acp-probe"));
+    }
+
+    [Fact]
+    public void Sidebar_lead_hosts_device_switcher_without_brand_logo_or_rail_avatar()
+    {
+        using var session = AwTestApp.Fresh();
+        Octopus.App.Localization.AppLangResources.SetLanguage("zh-CN");
+
+        var sidebar = new AwSidebarState();
+        sidebar.SetDevices(
+        [
+            new AwDeviceEntry("local", "Token的Mac", "Local", AwDeviceKind.Local, AwDeviceConnectionStatus.Online, ProjectCount: 1),
+            new AwDeviceEntry("remote:dev", "Linux Dev", "Desktop", AwDeviceKind.Remote, AwDeviceConnectionStatus.Online, ProjectCount: 2),
+        ], activeDeviceId: "local");
+        sidebar.SetProjects(
+        [
+            new AwProjectChipItem("p1", "Octopus", "/Users/token/code/Octopus/Octopus", "local"),
+        ], []);
+        sidebar.SelectProject("p1");
+
+        var shell = new OctopusAwShell
+        {
+            ThemeService = session.ThemeService,
+            SidebarState = sidebar,
+        };
+
+        using var mounted = session.MountNode(shell, new Size(1280, 800));
+        session.PumpFrames(2);
+        var root = mounted.Root.RootElement;
+
+        var sidebarLead = FindByAttr(root, "data-slot", "octopus-sidebar-lead");
+        var rail = FindByAttr(root, "data-slot", "octopus-rail");
+        var panel = FindByAttr(root, "data-slot", "octopus-project-panel");
+        Assert.NotNull(sidebarLead);
+        Assert.NotNull(rail);
+        Assert.NotNull(panel);
+
+        // Brand logo/name removed from top-left sidebar lead
+        Assert.Null(FindByAttr(sidebarLead!, "data-slot", "octopus-brand-logo"));
+        Assert.Null(FindByAttr(sidebarLead!, "data-slot", "octopus-account-capsule"));
+        var leadText = CollectText(sidebarLead!);
+        Assert.DoesNotContain("Octopus", leadText);
+        Assert.Contains("Token的Mac", leadText);
+        Assert.Contains("本机", leadText);
+
+        // Circular device/account avatar removed from left rail; duplicate row removed from project panel
+        Assert.Null(FindByAttr(rail!, "data-slot", "rail-device-badge"));
+        Assert.Null(FindByAttr(panel!, "data-slot", "panel-device-echo"));
+
+        // Device menu lives in sidebar lead above the project panel and rail bot chip, left of toggle-sidebar
+        var deviceMenu = FindByAttr(sidebarLead!, "data-slot", "panel-device-echo");
+        var toggleBtn = FindByAttr(sidebarLead!, "data-action", "toggle-sidebar");
+        var projectName = FindByAttr(panel!, "data-slot", "panel-project-name");
+        var botChip = FindByAttr(rail!, "data-slot", "rail-bot-chip");
+        Assert.NotNull(deviceMenu);
+        Assert.NotNull(toggleBtn);
+        Assert.NotNull(projectName);
+        Assert.NotNull(botChip);
+
+        var leadRect = sidebarLead!.GetBoundingRect();
+        var deviceRect = deviceMenu!.GetBoundingRect();
+        var toggleRect = toggleBtn!.GetBoundingRect();
+        var projectRect = projectName!.GetBoundingRect();
+        var botRect = botChip!.GetBoundingRect();
+
+        Assert.True(deviceRect.Width > 0 && deviceRect.Height > 0);
+        Assert.True(deviceRect.Y >= leadRect.Y - 1 && deviceRect.Y + deviceRect.Height <= leadRect.Y + leadRect.Height + 1);
+        Assert.True(deviceRect.X + deviceRect.Width <= toggleRect.X + 1);
+        Assert.True(deviceRect.Y + deviceRect.Height <= projectRect.Y + 1);
+        Assert.True(deviceRect.Y + deviceRect.Height <= botRect.Y + 1);
+
+        // Clicking the moved device menu opens the device switcher popover
+        Assert.False(sidebar.IsDeviceSwitcherOpen);
+        var clickPoint = new Point(deviceRect.X + deviceRect.Width / 2, deviceRect.Y + deviceRect.Height / 2);
+        mounted.Root.Input.DispatchPointer(
+            new RawPointerEvent(
+                RawPointerEventType.Down,
+                PointerType.Mouse,
+                0,
+                clickPoint,
+                PointerButtons.Left,
+                PointerButtons.Left,
+                KeyModifiers.None,
+                TimeSpan.Zero),
+            deviceMenu);
+        mounted.Root.Input.DispatchPointer(
+            new RawPointerEvent(
+                RawPointerEventType.Up,
+                PointerType.Mouse,
+                0,
+                clickPoint,
+                PointerButtons.Left,
+                PointerButtons.None,
+                KeyModifiers.None,
+                TimeSpan.FromMilliseconds(10)),
+            deviceMenu);
+        session.PumpFrames(2);
+
+        Assert.True(sidebar.IsDeviceSwitcherOpen);
+        var popover = FindByAttr(root, "data-slot", "octopus-device-popover");
+        Assert.NotNull(popover);
+        var popoverText = CollectText(popover!);
+        Assert.Contains("Token的Mac", popoverText);
+        Assert.Contains("Linux Dev", popoverText);
+    }
+
+    [Fact]
+    public void SplitScreenPolicy_and_dock_controllers_cap_groups_at_four_per_screen()
+    {
+        // Pure policy edge cases (#376): missing, zero, negative, or >4 screen counts fall back to 1 screen (cap 4).
+        Assert.Equal(1, Octopus.Core.Common.SplitScreenPolicy.NormalizeScreenCount(null));
+        Assert.Equal(1, Octopus.Core.Common.SplitScreenPolicy.NormalizeScreenCount(0));
+        Assert.Equal(1, Octopus.Core.Common.SplitScreenPolicy.NormalizeScreenCount(-2));
+        Assert.Equal(1, Octopus.Core.Common.SplitScreenPolicy.NormalizeScreenCount(5));
+        Assert.Equal(2, Octopus.Core.Common.SplitScreenPolicy.NormalizeScreenCount(2));
+        Assert.Equal(4, Octopus.Core.Common.SplitScreenPolicy.NormalizeScreenCount(4));
+        Assert.Equal(4, Octopus.Core.Common.SplitScreenPolicy.GetMaxGroupsPerWindow(null));
+        Assert.Equal(4, Octopus.Core.Common.SplitScreenPolicy.GetMaxGroupsPerWindow(0));
+        Assert.Equal(4, Octopus.Core.Common.SplitScreenPolicy.GetMaxGroupsPerWindow(8));
+        Assert.Equal(4, Octopus.Core.Common.SplitScreenPolicy.GetMaxTotalGroups(0));
+        Assert.Equal(8, Octopus.Core.Common.SplitScreenPolicy.GetMaxTotalGroups(2));
+        Assert.True(Octopus.Core.Common.SplitScreenPolicy.CanCreateSplitGroup(3));
+        Assert.False(Octopus.Core.Common.SplitScreenPolicy.CanCreateSplitGroup(4));
+
+        // Project dock controller caps splits at 4 groups and silently rejects a 5th split without creating extra terminals.
+        var project = new Project { Id = "proj-split", Name = "SplitProj", Path = "/tmp/split" };
+        var createdTerminals = 0;
+        var projectRegistry = new AwTabContentRegistry((_, item) => new AwTabContentHandle(item.Id, item.Kind, new Div()));
+        using var projectDock = new AwProjectDockController(
+            project,
+            projectRegistry,
+            newTerminalFactory: () =>
+            {
+                createdTerminals++;
+                return new ProjectItem { Id = $"term-{createdTerminals}", Kind = ProjectItemKind.Terminal, Title = $"Term {createdTerminals}" };
+            });
+
+        projectDock.OpenItem(new ProjectItem { Id = "t0", Kind = ProjectItemKind.Terminal, Title = "T0" });
+        Assert.True(projectDock.CanSplitGroup);
+        Assert.True(projectDock.SplitRight());
+        Assert.True(projectDock.SplitDown());
+        Assert.True(projectDock.SplitRight());
+        Assert.Equal(4, projectDock.Workspace.AllGroups().Count());
+        Assert.False(projectDock.CanSplitGroup);
+
+        var countBeforeBlockedSplit = createdTerminals;
+        Assert.False(projectDock.SplitRight());
+        Assert.False(projectDock.SplitDown());
+        Assert.Equal(4, projectDock.Workspace.AllGroups().Count());
+        Assert.Equal(countBeforeBlockedSplit, createdTerminals);
+
+        // AwDockLayoutView.TrySplitDockTab also blocks creating a 5th group from a multi-pane group.
+        var firstGroup = projectDock.Workspace.AllGroups().First();
+        var extraPane = projectDock.OpenItem(
+            new ProjectItem { Id = "t-extra", Kind = ProjectItemKind.Terminal, Title = "Extra" },
+            activate: true,
+            targetGroup: firstGroup);
+        var layoutView = new AwDockLayoutView { Workspace = projectDock.Workspace };
+        Assert.False(layoutView.TrySplitDockTab(extraPane, firstGroup, DockDropZone.Right));
+        Assert.Equal(4, projectDock.Workspace.AllGroups().Count());
+
+        // Bot dock controller enforces the exact same 4-group policy.
+        var botRegistry = new AwTabContentRegistry((_, item) => new AwTabContentHandle(item.Id, item.Kind, new Div()));
+        using var botDock = new AwBotDockController(
+            "bot-1",
+            "Bot",
+            "/tmp/bot",
+            botRegistry);
+        var b1 = botDock.OpenChatTab("c1", "Chat 1");
+        var b2 = botDock.OpenChatTab("c2", "Chat 2");
+        var b3 = botDock.OpenChatTab("c3", "Chat 3");
+        var b4 = botDock.OpenChatTab("c4", "Chat 4");
+        var b5 = botDock.OpenChatTab("c5", "Chat 5");
+        Assert.True(botDock.SplitRight(b2.Id));
+        Assert.True(botDock.SplitDown(b3.Id));
+        Assert.True(botDock.SplitRight(b4.Id));
+        Assert.Equal(4, botDock.Workspace.AllGroups().Count());
+        Assert.False(botDock.CanSplitGroup);
+        Assert.False(botDock.SplitRight(b5.Id));
+        Assert.False(botDock.SplitDown(b1.Id));
+        Assert.Equal(4, botDock.Workspace.AllGroups().Count());
+    }
+
     private static Element? FindPaneHost(Element root, string paneId)
     {
         if (string.Equals(root.GetAttribute("data-slot"), "octopus-dock-pane-host", StringComparison.Ordinal)
@@ -2038,5 +2275,25 @@ public sealed class ShellWorkspaceTests
         }
 
         return null;
+    }
+
+    private static string CollectText(Element root)
+    {
+        var sb = new System.Text.StringBuilder();
+        CollectTextCore(root, sb);
+        return sb.ToString();
+    }
+
+    private static void CollectTextCore(Element node, System.Text.StringBuilder sb)
+    {
+        if (!string.IsNullOrWhiteSpace(node.TextContent))
+        {
+            sb.Append(node.TextContent).Append(' ');
+        }
+
+        foreach (var child in node.Children)
+        {
+            CollectTextCore(child, sb);
+        }
     }
 }

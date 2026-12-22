@@ -197,7 +197,14 @@ public sealed class RelayMobileAccountSession : IAccountSession, IDisposable
     private readonly RelaySession _session;
     private readonly MobileRemoteSettings _settings;
     private readonly string _deviceName;
+    private readonly Lock _coWorkGate = new();
     private CoWorkIntegrationStatus? _cachedCoWorkStatus;
+    private CoWorkTeamsInfo? _cachedCoWorkTeams;
+    private CoWorkRechargeOptionsInfo? _cachedCoWorkRechargeOptions;
+    private Task<CoWorkIntegrationStatus?>? _inFlightStatusTask;
+    private Task<CoWorkTeamsInfo?>? _inFlightTeamsTask;
+    private Task<CoWorkRechargeOptionsResult>? _inFlightOptionsTask;
+    private long _coWorkCacheVersion;
     private bool _disposed;
 
     public RelayMobileAccountSession(RelaySession session, MobileRemoteSettings settings, string deviceName)
@@ -215,7 +222,9 @@ public sealed class RelayMobileAccountSession : IAccountSession, IDisposable
     public string? Email => _session.Account?.Email;
     public string? Server => string.IsNullOrWhiteSpace(_settings.Server) ? null : _settings.Server;
     public string WalletBalanceText { get; set; } = "--";
-    public CoWorkIntegrationStatus? CachedCoWorkStatus => _cachedCoWorkStatus;
+    public CoWorkIntegrationStatus? CachedCoWorkStatus { get { lock (_coWorkGate) return _cachedCoWorkStatus; } }
+    public CoWorkTeamsInfo? CachedCoWorkTeams { get { lock (_coWorkGate) return _cachedCoWorkTeams; } }
+    public CoWorkRechargeOptionsInfo? CachedCoWorkRechargeOptions { get { lock (_coWorkGate) return _cachedCoWorkRechargeOptions; } }
     public bool SignInEnded => _session.SignInEnded;
     public bool IsSigningIn { get; private set; }
     public string? PendingSignInCode { get; private set; }
@@ -344,38 +353,47 @@ public sealed class RelayMobileAccountSession : IAccountSession, IDisposable
     public async Task SignOutAsync(CancellationToken cancellationToken = default)
     {
         _settings.LocalOnly = false;
-        _cachedCoWorkStatus = null;
+        InvalidateCoWorkCache(clearStatus: true);
         WalletBalanceText = "--";
         await _session.SignOutAsync().WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    public async Task<CoWorkIntegrationStatus?> GetCoWorkStatusAsync(CancellationToken cancellationToken = default)
+    public Task<CoWorkIntegrationStatus?> GetCoWorkStatusAsync(CancellationToken cancellationToken = default)
     {
-        var endpoint = await _session.GetAsync(fresh: false, cancellationToken).ConfigureAwait(false);
-        if (endpoint is null)
+        Task<CoWorkIntegrationStatus?> shared;
+        lock (_coWorkGate)
         {
-            _cachedCoWorkStatus = null;
-            WalletBalanceText = "--";
-            Changed?.Invoke();
-            return null;
+            if (_inFlightStatusTask is { IsCompleted: false } existing)
+            {
+                shared = existing;
+            }
+            else
+            {
+                var version = _coWorkCacheVersion;
+                shared = _inFlightStatusTask = FetchCoWorkStatusCoreAsync(version);
+            }
         }
 
-        var status = await RelayCoWorkClient.GetStatusAsync(endpoint.Url, endpoint.Token, cancellationToken).ConfigureAwait(false);
-        _cachedCoWorkStatus = status;
-        if (status?.Wallet is { } wallet)
-        {
-            WalletBalanceText = FormatWalletCurrency(wallet.Currency, wallet.AvailableBalance);
-        }
-        Changed?.Invoke();
-        return status;
+        return shared.WaitAsync(cancellationToken);
     }
 
-    public async Task<CoWorkTeamsInfo?> GetCoWorkTeamsAsync(CancellationToken cancellationToken = default)
+    public Task<CoWorkTeamsInfo?> GetCoWorkTeamsAsync(CancellationToken cancellationToken = default)
     {
-        var endpoint = await _session.GetAsync(fresh: false, cancellationToken).ConfigureAwait(false);
-        return endpoint is null
-            ? null
-            : await RelayCoWorkClient.GetTeamsAsync(endpoint.Url, endpoint.Token, cancellationToken).ConfigureAwait(false);
+        Task<CoWorkTeamsInfo?> shared;
+        lock (_coWorkGate)
+        {
+            if (_inFlightTeamsTask is { IsCompleted: false } existing)
+            {
+                shared = existing;
+            }
+            else
+            {
+                var version = _coWorkCacheVersion;
+                shared = _inFlightTeamsTask = FetchCoWorkTeamsCoreAsync(version);
+            }
+        }
+
+        return shared.WaitAsync(cancellationToken);
     }
 
     public async Task<(bool Succeeded, string? SelectedTeamId, string? SelectedTeamName, string? Error)> SelectCoWorkTeamAsync(
@@ -391,18 +409,186 @@ public sealed class RelayMobileAccountSession : IAccountSession, IDisposable
         var result = await RelayCoWorkClient.SelectTeamAsync(endpoint.Url, endpoint.Token, teamId, cancellationToken).ConfigureAwait(false);
         if (result.Succeeded)
         {
-            await GetCoWorkStatusAsync(cancellationToken).ConfigureAwait(false);
+            InvalidateCoWorkCache(clearStatus: false);
         }
 
         return result;
     }
 
-    public async Task<CoWorkRechargeOptionsResult> GetCoWorkRechargeOptionsAsync(CancellationToken cancellationToken = default)
+    public Task<CoWorkRechargeOptionsResult> GetCoWorkRechargeOptionsAsync(CancellationToken cancellationToken = default)
     {
-        var endpoint = await _session.GetAsync(fresh: false, cancellationToken).ConfigureAwait(false);
-        return endpoint is null
-            ? new CoWorkRechargeOptionsResult(false, null, "not_signed_in")
-            : await RelayCoWorkClient.GetRechargeOptionsAsync(endpoint.Url, endpoint.Token, cancellationToken).ConfigureAwait(false);
+        Task<CoWorkRechargeOptionsResult> shared;
+        lock (_coWorkGate)
+        {
+            if (_inFlightOptionsTask is { IsCompleted: false } existing)
+            {
+                shared = existing;
+            }
+            else
+            {
+                var version = _coWorkCacheVersion;
+                shared = _inFlightOptionsTask = FetchCoWorkRechargeOptionsCoreAsync(version);
+            }
+        }
+
+        return shared.WaitAsync(cancellationToken);
+    }
+
+    private void InvalidateCoWorkCache(bool clearStatus)
+    {
+        lock (_coWorkGate)
+        {
+            _coWorkCacheVersion++;
+            if (clearStatus)
+            {
+                _cachedCoWorkStatus = null;
+            }
+
+            _cachedCoWorkTeams = null;
+            _cachedCoWorkRechargeOptions = null;
+            _inFlightStatusTask = null;
+            _inFlightTeamsTask = null;
+            _inFlightOptionsTask = null;
+        }
+    }
+
+    private async Task<CoWorkIntegrationStatus?> FetchCoWorkStatusCoreAsync(long version)
+    {
+        try
+        {
+            var endpoint = await _session.GetAsync(fresh: false, CancellationToken.None).ConfigureAwait(false);
+            if (endpoint is null)
+            {
+                var applied = false;
+                lock (_coWorkGate)
+                {
+                    if (_coWorkCacheVersion == version)
+                    {
+                        _cachedCoWorkStatus = null;
+                        _cachedCoWorkTeams = null;
+                        _cachedCoWorkRechargeOptions = null;
+                        applied = true;
+                    }
+                }
+
+                if (applied)
+                {
+                    WalletBalanceText = "--";
+                    Changed?.Invoke();
+                }
+
+                return null;
+            }
+
+            var status = await RelayCoWorkClient.GetStatusAsync(endpoint.Url, endpoint.Token, CancellationToken.None).ConfigureAwait(false);
+            var updated = false;
+            lock (_coWorkGate)
+            {
+                if (_coWorkCacheVersion == version)
+                {
+                    var teamChanged = !string.Equals(_cachedCoWorkStatus?.SelectedTeamId, status?.SelectedTeamId, StringComparison.Ordinal);
+                    _cachedCoWorkStatus = status;
+                    if (teamChanged || status is not { Bound: true, Status: "active" })
+                    {
+                        _cachedCoWorkRechargeOptions = null;
+                        if (status is not { Bound: true, Status: "active" })
+                        {
+                            _cachedCoWorkTeams = null;
+                        }
+                    }
+
+                    updated = true;
+                }
+            }
+
+            if (updated)
+            {
+                if (status?.Wallet is { } wallet)
+                {
+                    WalletBalanceText = FormatWalletCurrency(wallet.Currency, wallet.AvailableBalance);
+                }
+
+                Changed?.Invoke();
+            }
+
+            return status;
+        }
+        finally
+        {
+            lock (_coWorkGate)
+            {
+                if (_coWorkCacheVersion == version)
+                {
+                    _inFlightStatusTask = null;
+                }
+            }
+        }
+    }
+
+    private async Task<CoWorkTeamsInfo?> FetchCoWorkTeamsCoreAsync(long version)
+    {
+        try
+        {
+            var endpoint = await _session.GetAsync(fresh: false, CancellationToken.None).ConfigureAwait(false);
+            if (endpoint is null)
+            {
+                return null;
+            }
+
+            var teams = await RelayCoWorkClient.GetTeamsAsync(endpoint.Url, endpoint.Token, CancellationToken.None).ConfigureAwait(false);
+            lock (_coWorkGate)
+            {
+                if (_coWorkCacheVersion == version && teams is not null)
+                {
+                    _cachedCoWorkTeams = teams;
+                }
+            }
+
+            return teams;
+        }
+        finally
+        {
+            lock (_coWorkGate)
+            {
+                if (_coWorkCacheVersion == version)
+                {
+                    _inFlightTeamsTask = null;
+                }
+            }
+        }
+    }
+
+    private async Task<CoWorkRechargeOptionsResult> FetchCoWorkRechargeOptionsCoreAsync(long version)
+    {
+        try
+        {
+            var endpoint = await _session.GetAsync(fresh: false, CancellationToken.None).ConfigureAwait(false);
+            if (endpoint is null)
+            {
+                return new CoWorkRechargeOptionsResult(false, null, "not_signed_in");
+            }
+
+            var result = await RelayCoWorkClient.GetRechargeOptionsAsync(endpoint.Url, endpoint.Token, CancellationToken.None).ConfigureAwait(false);
+            lock (_coWorkGate)
+            {
+                if (_coWorkCacheVersion == version && result.Succeeded && result.Options is not null)
+                {
+                    _cachedCoWorkRechargeOptions = result.Options;
+                }
+            }
+
+            return result;
+        }
+        finally
+        {
+            lock (_coWorkGate)
+            {
+                if (_coWorkCacheVersion == version)
+                {
+                    _inFlightOptionsTask = null;
+                }
+            }
+        }
     }
 
     public async Task<CoWorkRechargeCheckoutResult> CreateCoWorkRechargeCheckoutAsync(

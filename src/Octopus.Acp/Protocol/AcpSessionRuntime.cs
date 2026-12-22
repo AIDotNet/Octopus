@@ -387,10 +387,12 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         CancellationToken cancellationToken = default)
     {
         var init = await InitializeAsync(cancellationToken).ConfigureAwait(false);
-        var (mcpServers, initialMcpReport) = AcpProtocolParser.SerializeMcpServersWithReport(
-            _options.McpServers,
-            init.AgentCapabilities.McpCapabilities,
-            init.ProtocolVersion);
+        var (mcpServers, initialMcpReport) = _options.Dialect.SuppressSessionMcpServers
+            ? (new JsonArray(), new List<AcpMcpAttachmentStatus>())
+            : AcpProtocolParser.SerializeMcpServersWithReport(
+                _options.McpServers,
+                init.AgentCapabilities.McpCapabilities,
+                init.ProtocolVersion);
 
         async Task<AcpSessionStartResult> OpenAsync()
         {
@@ -659,7 +661,9 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
         var req = new JsonObject
         {
             ["sessionId"] = sourceId,
-            ["mcpServers"] = AcpProtocolParser.SerializeMcpServers(_options.McpServers, init.AgentCapabilities.McpCapabilities, init.ProtocolVersion),
+            ["mcpServers"] = _options.Dialect.SuppressSessionMcpServers
+                ? new JsonArray()
+                : AcpProtocolParser.SerializeMcpServers(_options.McpServers, init.AgentCapabilities.McpCapabilities, init.ProtocolVersion),
         };
         if (!string.IsNullOrWhiteSpace(workingDirectory)) req["cwd"] = workingDirectory;
         if (!string.IsNullOrWhiteSpace(cursorId)) req["cursorId"] = cursorId;

@@ -2,12 +2,17 @@
 @using global::Octopus.Agents.Providers
 @using global::Octopus.Core.Agents
 @using global::Octopus.Platform
+@using global::Octopus.Remote.Client
+@using global::Octopus.Remote.Protocol
+@using global::Octopus.Remote.Relay
+@using global::Octopus.Remote.Security
 @using global::Octopus.Storage
 @using Octopus.App.Composition
 @using Octopus.App.Platform
+@using Octopus.App.Remote
 
 <div class="octo-settings-card octo-settings-dialog-surface"
-     style="width: 560px; max-width: 94vw;"
+     style="width: 580px; max-width: 94vw; max-height: 88vh; overflow-y: auto;"
      data-slot="provider-import-dialog"
      data-lang="@LangVersion"
      data-rev="@Revision"
@@ -40,13 +45,13 @@
         <div class="octo-col" style="gap: 10px;" data-slot="provider-import-input-step">
             <text class="octo-settings-row-desc">
                 @AwSettingsText.Bi(
-                    "粘贴来自 New API、中转站控制台或团队成员分享的 octopus://provider/import 链接，或直接粘贴 OPIP v1 JSON。",
-                    "Paste an octopus://provider/import deep link from New API, a relay dashboard, or a teammate, or paste raw OPIP v1 JSON.")
+                    "粘贴来自 Routin.ai、New API、中转站控制台或团队成员分享的 octopus://provider/import 链接，或直接粘贴 OPIP v1 JSON。",
+                    "Paste an octopus://provider/import deep link from Routin.ai, New API, a relay dashboard, or a teammate, or paste raw OPIP v1 JSON.")
             </text>
             <AwA.Arc.Textarea Value="@DraftInputText"
                               ValueChanged="@(v => DraftInputText = v)"
                               Rows="4"
-                              Placeholder="octopus://provider/import?v=1&name=...&protocol=anthropic&baseUrl=https://...&apiKey=sk-..." />
+                              Placeholder="octopus://provider/import?v=1&target=local&name=...&protocol=anthropic&baseUrl=https://...&apiKey=sk-..." />
             <div class="octo-row-between">
                 <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
                     @AppLangResources.Get(AppLangResourceKind.Cancel)
@@ -91,6 +96,80 @@
                            Description="@AwSettingsText.Bi("该链接包含非加密 HTTP 地址，API 密钥可能被中间人窃取。", "This link uses plaintext HTTP; your API key may be intercepted.")" />
         }
 
+        <!-- Import Destination Selector (Local / Octopus Cloud / Both) -->
+        <AwSettingsGroup Header="@AwSettingsText.Bi("导入目标", "Import Destination")">
+            <div class="octo-settings-row" data-slot="provider-import-target-local">
+                <div class="octo-row-inline" style="flex: 1; min-width: 0;">
+                    <AwA.Arc.Checkbox Checked="@ImportToLocal" CheckedChanged="@(v => { ImportToLocal = v; Revision++; })" />
+                    <Icon Document="@ArcIcons.Laptop" Size="14px" />
+                    <div class="octo-col" style="gap: 1px; min-width: 0;">
+                        <text style="font-weight: 600;">@AwSettingsText.Bi("本机桌面客户端", "This Computer (Local)")</text>
+                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("写入本机提供商配置与系统钥匙串", "Save to local providers and OS keychain")</text>
+                    </div>
+                </div>
+            </div>
+
+            <div class="octo-settings-row" data-slot="provider-import-target-cloud">
+                <div class="octo-row-inline" style="flex: 1; min-width: 0;">
+                    <AwA.Arc.Checkbox Checked="@ImportToCloud" CheckedChanged="@(v => OnToggleCloudTarget(v))" />
+                    <Icon Document="@ArcIcons.Cloud" Size="14px" />
+                    <div class="octo-col" style="gap: 1px; min-width: 0;">
+                        <div class="octo-row-inline">
+                            <text style="font-weight: 600;">Octopus Cloud</text>
+                            <AwA.Arc.Badge Variant="@CloudStatusBadgeVariant">@CloudStatusBadgeText</AwA.Arc.Badge>
+                        </div>
+                        <text class="octo-settings-row-desc">@CloudTargetSubtitle</text>
+                    </div>
+                </div>
+                @if (!IsSignedIn && OnSignInRequested is not null)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                    Size="ControlSize.Small"
+                                    Rest="@(new AttributeDictionary { ["data-action"] = "provider-import-signin" })"
+                                    OnClick="@(_ => OnSignInRequested?.Invoke())">
+                        @AwSettingsText.Bi("去登录", "Sign In")
+                    </AwA.Arc.Button>
+                }
+                else if (IsSignedIn && _cloudMachines.Count == 0 && !IsLoadingCloudStatus && OnOpenCloudSettings is not null)
+                {
+                    <AwA.Arc.Button Variant="ButtonVariant.Ghost"
+                                    Size="ControlSize.Small"
+                                    OnClick="@(_ => OnOpenCloudSettings?.Invoke())">
+                        @AwSettingsText.Bi("云主机设置", "Cloud Settings")
+                    </AwA.Arc.Button>
+                }
+            </div>
+
+            @if (ImportToCloud && _cloudMachines.Count > 1)
+            {
+                <div class="octo-settings-row" data-slot="provider-import-cloud-picker">
+                    <div class="octo-col" style="gap: 6px; flex: 1;">
+                        <text class="octo-settings-row-desc">@AwSettingsText.Bi("选择目标 Octopus Cloud 云主机：", "Select target Octopus Cloud machine:")</text>
+                        <div class="octo-row-inline" style="flex-wrap: wrap; gap: 6px;">
+                            @foreach (var machine in _cloudMachines)
+                            {
+                                var capturedMachine = machine;
+                                var isSelectedMachine = string.Equals(SelectedCloudMachineId, capturedMachine.Id, StringComparison.OrdinalIgnoreCase);
+                                <AwA.Arc.Button @key="@capturedMachine.Id"
+                                                Variant="@(isSelectedMachine ? ButtonVariant.Primary : ButtonVariant.Secondary)"
+                                                Size="ControlSize.Small"
+                                                OnClick="@(_ => { SelectedCloudMachineId = capturedMachine.Id; Revision++; })">
+                                    @(string.IsNullOrWhiteSpace(capturedMachine.Name) ? capturedMachine.Id : capturedMachine.Name)
+                                </AwA.Arc.Button>
+                            }
+                        </div>
+                    </div>
+                </div>
+            }
+        </AwSettingsGroup>
+
+        @if (ImportToCloud && !IsSignedIn)
+        {
+            <AwA.Arc.Alert Tone="AlertTone.Warning"
+                           Title="@AwSettingsText.Bi("需要先登录 Octopus 账号", "Octopus Account Sign-In Required")"
+                           Description="@AwSettingsText.Bi("配置到 Octopus Cloud 需要先登录账号。点击上方「去登录」完成登录后，本窗口会自动刷新云主机状态。", "Sign in to your Octopus account to push providers to Octopus Cloud. This dialog refreshes automatically after sign-in.")" />
+        }
+
         <!-- Masked/Redacted API Key Display -->
         <div class="octo-settings-card" data-slot="provider-import-credentials">
             <div class="octo-row-between">
@@ -108,7 +187,9 @@
             <div class="octo-row-inline">
                 <Icon Document="@ArcIcons.Lock" Size="12px" />
                 <text class="octo-settings-row-desc">
-                    @AppLangResources.Get(AppLangResourceKind.ProvidersApiKeySavedHint)
+                    @(ImportToCloud && !ImportToLocal
+                        ? AwSettingsText.Bi("密钥将经端到端加密隧道直接写入你的 Octopus Cloud 容器密钥库，不经过中继明文存储。", "The key is pushed over an end-to-end encrypted tunnel straight to your Octopus Cloud container secret store.")
+                        : AppLangResources.Get(AppLangResourceKind.ProvidersApiKeySavedHint))
                 </text>
             </div>
         </div>
@@ -149,6 +230,11 @@
             </AwSettingsRow>
         </AwSettingsGroup>
 
+        @if (!string.IsNullOrWhiteSpace(CloudErrorMessage))
+        {
+            <AwA.Arc.Alert Tone="AlertTone.Danger" Title="@CloudErrorMessage" Dismissible="true" OnDismiss="@(() => CloudErrorMessage = "")" />
+        }
+
         @if (!string.IsNullOrWhiteSpace(StatusMessage))
         {
             <AwA.Arc.Alert Tone="AlertTone.Success" Title="@StatusMessage" />
@@ -166,15 +252,15 @@
             </div>
             <div class="octo-row-inline">
                 <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnClose?.Invoke())">
-                    @AppLangResources.Get(AppLangResourceKind.Cancel)
+                    @(ImportCompleted ? AwSettingsText.Bi("完成", "Done") : AppLangResources.Get(AppLangResourceKind.Cancel))
                 </AwA.Arc.Button>
                 <AwA.Arc.Button Variant="ButtonVariant.Primary"
                                 Size="ControlSize.Small"
-                                IsLoading="@IsFetchingModels"
-                                Disabled="@IsFetchingModels"
+                                IsLoading="@IsBusy"
+                                Disabled="@(IsBusy || (!ImportToLocal && !ImportToCloud) || (ImportToCloud && !ImportToLocal && !IsSignedIn && CloudImportOverride is null))"
                                 Rest="@(new AttributeDictionary { ["data-action"] = "provider-import-confirm" })"
                                 OnClick="OnConfirmImport">
-                    @AwSettingsText.Bi("确认导入", "Confirm Import")
+                    @ConfirmButtonLabel
                 </AwA.Arc.Button>
             </div>
         </div>
@@ -196,9 +282,25 @@
 
     public IAgentScanner? AgentScanner { get; set; }
 
+    public RelayAccess? RelayAccess { get; set; }
+
+    public RemoteClientRuntime? RemoteClientRuntime { get; set; }
+
+    public AwCloudAutoStartService? CloudAutoStartService { get; set; }
+
+    public IReadOnlyList<CloudMachineInfo>? CloudMachinesOverride { get; set; }
+
+    public Func<IReadOnlyList<ProviderImportItem>, string?, string?, bool, CancellationToken, Task<CloudProviderImportResult>>? CloudImportOverride { get; set; }
+
+    public Action? OnSignInRequested { get; set; }
+
+    public Action? OnOpenCloudSettings { get; set; }
+
     public Action<ProviderImportPayload>? OnImported { get; set; }
 
     public Action<IReadOnlyList<ModelProviderRecord>>? OnProvidersPersisted { get; set; }
+
+    public Action<CloudProviderImportResult>? OnCloudImported { get; set; }
 
     public Action? OnClose { get; set; }
 
@@ -218,7 +320,31 @@
     private bool _pinToLauncher = true;
 
     [State]
+    private bool _importToLocal = true;
+
+    [State]
+    private bool _importToCloud;
+
+    [State]
+    private string _selectedCloudMachineId = "";
+
+    [State]
+    private bool _isLoadingCloudStatus;
+
+    [State]
+    private bool _isSignedIn;
+
+    [State]
+    private bool _isCloudEnabled;
+
+    [State]
     private bool _isFetchingModels;
+
+    [State]
+    private bool _isImportingCloud;
+
+    [State]
+    private bool _importCompleted;
 
     [State]
     private string _parseError = "";
@@ -227,10 +353,16 @@
     private string _statusMessage = "";
 
     [State]
+    private string _cloudErrorMessage = "";
+
+    [State]
     private int _revision;
 
     private ProviderImportPayload? _payload;
     private readonly HashSet<string> _selectedKeys = new(StringComparer.Ordinal);
+    private List<CloudMachineInfo> _cloudMachines = [];
+    private RelayAccess? _subscribedRelay;
+    private AwCloudAutoStartService? _subscribedCloud;
     private bool _mounted;
 
     private IProviderStore? EffectiveProviderStore => AwSettingsServices.Resolve(ProviderStore);
@@ -243,13 +375,25 @@
 
     private IAgentScanner? EffectiveAgentScanner => AwSettingsServices.Resolve(AgentScanner);
 
+    private RelayAccess? EffectiveRelay => AwSettingsServices.Resolve(RelayAccess);
+
+    private RemoteClientRuntime? EffectiveRemoteClientRuntime => AwSettingsServices.Resolve(RemoteClientRuntime);
+
+    private AwCloudAutoStartService? EffectiveCloudAutoStart => AwSettingsServices.Resolve(CloudAutoStartService);
+
     public bool HasParsedPayload => _payload is not null;
 
     public bool IsFetchModelsEnabled => FetchModels;
 
     public bool IsPinToLauncherEnabled => PinToLauncher;
 
+    public bool IsLocalTargetSelected => ImportToLocal;
+
+    public bool IsCloudTargetSelected => ImportToCloud;
+
     public Task? LastModelFetchTask { get; private set; }
+
+    public Task? LastCloudImportTask { get; private set; }
 
     public string RawApiKey => _payload?.Items.FirstOrDefault(i => !string.IsNullOrEmpty(i.ApiKey))?.ApiKey ?? "";
 
@@ -262,18 +406,103 @@
 
     public bool HasInsecureHttp => _payload?.Items.Any(i => i.IsInsecureHttp) ?? false;
 
+    private bool IsBusy => IsFetchingModels || IsImportingCloud;
+
+    private CloudMachineInfo? SelectedCloudMachine =>
+        !string.IsNullOrWhiteSpace(SelectedCloudMachineId)
+            ? _cloudMachines.FirstOrDefault(m => string.Equals(m.Id, SelectedCloudMachineId, StringComparison.OrdinalIgnoreCase))
+              ?? _cloudMachines.FirstOrDefault()
+            : _cloudMachines.FirstOrDefault();
+
+    private BadgeVariant CloudStatusBadgeVariant
+    {
+        get
+        {
+            if (IsLoadingCloudStatus) return BadgeVariant.Secondary;
+            if (!IsSignedIn && CloudImportOverride is null) return BadgeVariant.Warning;
+            var machine = SelectedCloudMachine;
+            if (machine is null) return BadgeVariant.Secondary;
+            return string.Equals(machine.State, "running", StringComparison.OrdinalIgnoreCase)
+                ? BadgeVariant.Success
+                : BadgeVariant.Accent;
+        }
+    }
+
+    private string CloudStatusBadgeText
+    {
+        get
+        {
+            if (IsLoadingCloudStatus) return AwSettingsText.Bi("检测中…", "Checking…");
+            if (!IsSignedIn && CloudImportOverride is null) return AwSettingsText.Bi("未登录", "Sign in required");
+            var machine = SelectedCloudMachine;
+            if (machine is null)
+            {
+                return IsCloudEnabled
+                    ? AwSettingsText.Bi("未创建云主机", "No cloud machine")
+                    : AwSettingsText.Bi("未开通", "Unavailable");
+            }
+
+            return machine.State.ToLowerInvariant() switch
+            {
+                "running" => AwSettingsText.Bi("在线", "Online"),
+                "hibernated" or "stopped" or "paused" => AwSettingsText.Bi("已休眠 · 自动唤醒", "Hibernated · Auto-wake"),
+                "provisioning" or "starting" => AwSettingsText.Bi("启动中", "Starting"),
+                _ => machine.State,
+            };
+        }
+    }
+
+    private string CloudTargetSubtitle
+    {
+        get
+        {
+            if (!IsSignedIn && CloudImportOverride is null)
+            {
+                return AwSettingsText.Bi("登录 Octopus 账号后可直接下发到你的云主机", "Sign in to push directly to your Octopus Cloud machine");
+            }
+
+            if (SelectedCloudMachine is { } machine)
+            {
+                var displayName = string.IsNullOrWhiteSpace(machine.Name) ? machine.Id : machine.Name;
+                return string.Equals(machine.State, "running", StringComparison.OrdinalIgnoreCase)
+                    ? AwSettingsText.Bi($"目标云主机：{displayName}（经 E2E 加密隧道下发）", $"Target cloud: {displayName} (via E2E encrypted tunnel)")
+                    : AwSettingsText.Bi($"目标云主机：{displayName}（确认后自动唤醒并写入）", $"Target cloud: {displayName} (auto-wakes on confirm)");
+            }
+
+            return AwSettingsText.Bi("经 E2E 加密隧道同步到当前登录账号的 Octopus Cloud", "Sync via E2E encrypted tunnel to your signed-in Octopus Cloud");
+        }
+    }
+
+    private string ConfirmButtonLabel
+    {
+        get
+        {
+            if (IsImportingCloud) return AwSettingsText.Bi("正在配置云主机…", "Configuring Cloud…");
+            if (IsFetchingModels) return AwSettingsText.Bi("正在拉取模型…", "Fetching Models…");
+            return (ImportToLocal, ImportToCloud) switch
+            {
+                (true, true) => AwSettingsText.Bi("导入到本机与 Cloud", "Import to Local & Cloud"),
+                (false, true) => AwSettingsText.Bi("配置到 Octopus Cloud", "Configure Octopus Cloud"),
+                _ => AwSettingsText.Bi("确认导入", "Confirm Import"),
+            };
+        }
+    }
+
     protected override void OnMount()
     {
         _mounted = true;
         AwSettingsStyles.EnsureRegistered();
         LoadInitialPayload();
+        SubscribeCloudSources();
         AppLangResources.LanguageChanged += OnLanguageChanged;
+        _ = RefreshCloudStatusAsync();
     }
 
     protected override void OnUnmount()
     {
         _mounted = false;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
+        UnsubscribeCloudSources();
     }
 
     public static string MaskSecret(string? secret)
@@ -298,6 +527,8 @@
         DraftInputText = text ?? "";
         _selectedKeys.Clear();
         StatusMessage = "";
+        CloudErrorMessage = "";
+        ImportCompleted = false;
 
         if (string.IsNullOrWhiteSpace(text))
         {
@@ -327,6 +558,12 @@
             return [];
         }
 
+        if (!ImportToLocal && !ImportToCloud)
+        {
+            ParseError = AwSettingsText.Bi("请至少选择一个导入目标（本机或 Octopus Cloud）。", "Select at least one import target (Local or Octopus Cloud).");
+            return [];
+        }
+
         var selectedItems = _payload.Items
             .Where(item => _selectedKeys.Contains(KeyOf(item)))
             .ToList();
@@ -337,28 +574,62 @@
         }
 
         ParseError = "";
-        var (persisted, fetchTargets) = PersistSelectedItems(selectedItems, _payload.Source);
-        StatusMessage = FetchModels && EffectiveProviderService is not null && fetchTargets.Count > 0
-            ? AwSettingsText.Bi(
-                $"已安全导入 {persisted.Count} 个模型提供商，正在拉取远端模型列表…",
-                $"Imported {persisted.Count} model provider(s); fetching remote models…")
-            : AwSettingsText.Bi($"已安全导入 {persisted.Count} 个模型提供商。", $"Imported {persisted.Count} model provider(s).");
+        CloudErrorMessage = "";
 
-        if (FetchModels && EffectiveProviderService is { } providerService && fetchTargets.Count > 0)
+        List<ModelProviderRecord> persisted = [];
+        List<(ModelProviderRecord Record, string? ApiKey, IReadOnlyList<string> PinAgents)> fetchTargets = [];
+
+        if (ImportToLocal)
         {
-            LastModelFetchTask = FetchRemoteModelsForImportedAsync(providerService, fetchTargets, PinToLauncher);
+            (persisted, fetchTargets) = PersistSelectedItems(selectedItems, _payload.Source);
+            OnProvidersPersisted?.Invoke(persisted);
+        }
+
+        if (ImportToCloud)
+        {
+            StatusMessage = ImportToLocal
+                ? AwSettingsText.Bi(
+                    $"已写入本机 {persisted.Count} 个提供商，正在配置 Octopus Cloud…",
+                    $"Saved {persisted.Count} local provider(s); configuring Octopus Cloud…")
+                : AwSettingsText.Bi(
+                    "正在连接并配置 Octopus Cloud…",
+                    "Connecting and configuring Octopus Cloud…");
+            LastModelFetchTask = null;
+            LastCloudImportTask = RunCloudImportAsync(
+                selectedItems,
+                _payload.Source,
+                fetchTargets,
+                SelectedCloudMachineId,
+                FetchModels,
+                PinToLauncher);
         }
         else
         {
-            LastModelFetchTask = null;
+            ImportCompleted = true;
+            StatusMessage = FetchModels && EffectiveProviderService is not null && fetchTargets.Count > 0
+                ? AwSettingsText.Bi(
+                    $"已安全导入 {persisted.Count} 个模型提供商，正在拉取远端模型列表…",
+                    $"Imported {persisted.Count} model provider(s); fetching remote models…")
+                : AwSettingsText.Bi($"已安全导入 {persisted.Count} 个模型提供商。", $"Imported {persisted.Count} model provider(s).");
+
+            LastCloudImportTask = null;
+            if (FetchModels && EffectiveProviderService is { } providerService && fetchTargets.Count > 0)
+            {
+                LastModelFetchTask = FetchRemoteModelsForImportedAsync(providerService, fetchTargets, PinToLauncher);
+            }
+            else
+            {
+                LastModelFetchTask = null;
+            }
         }
 
-        OnProvidersPersisted?.Invoke(persisted);
         OnImported?.Invoke(new ProviderImportPayload
         {
             Version = _payload.Version,
             Source = _payload.Source,
             HomepageUrl = _payload.HomepageUrl,
+            Target = (ImportToLocal ? ProviderImportTarget.Local : 0) | (ImportToCloud ? ProviderImportTarget.Cloud : 0),
+            CloudMachineId = SelectedCloudMachineId,
             IsAutoProtocolFanOut = _payload.IsAutoProtocolFanOut,
             Items = selectedItems,
         });
@@ -391,6 +662,25 @@
     {
         _payload = payload;
         ParseError = "";
+        CloudErrorMessage = "";
+        StatusMessage = "";
+        ImportCompleted = false;
+        ImportToLocal = payload.Target.HasFlag(ProviderImportTarget.Local);
+        ImportToCloud = payload.Target.HasFlag(ProviderImportTarget.Cloud);
+        if (!ImportToLocal && !ImportToCloud)
+        {
+            ImportToLocal = true;
+        }
+
+        if (!string.IsNullOrWhiteSpace(payload.CloudMachineId))
+        {
+            SelectedCloudMachineId = payload.CloudMachineId;
+        }
+        else
+        {
+            SelectedCloudMachineId = "";
+        }
+
         _selectedKeys.Clear();
         foreach (var item in payload.Items.Where(static i => i.SelectedByDefault))
         {
@@ -403,6 +693,401 @@
         }
 
         Revision++;
+        if (_mounted)
+        {
+            _ = RefreshCloudStatusAsync();
+        }
+    }
+
+    private void SubscribeCloudSources()
+    {
+        _subscribedRelay = EffectiveRelay;
+        if (_subscribedRelay is not null)
+        {
+            _subscribedRelay.Changed += OnRelayChanged;
+        }
+
+        _subscribedCloud = EffectiveCloudAutoStart;
+        if (_subscribedCloud is not null)
+        {
+            _subscribedCloud.Changed += OnCloudSourceChanged;
+        }
+    }
+
+    private void UnsubscribeCloudSources()
+    {
+        if (_subscribedRelay is not null)
+        {
+            _subscribedRelay.Changed -= OnRelayChanged;
+            _subscribedRelay = null;
+        }
+
+        if (_subscribedCloud is not null)
+        {
+            _subscribedCloud.Changed -= OnCloudSourceChanged;
+            _subscribedCloud = null;
+        }
+    }
+
+    private void OnRelayChanged() => _ = RefreshCloudStatusAsync();
+
+    private void OnCloudSourceChanged(object? sender, EventArgs e) => _ = RefreshCloudStatusAsync();
+
+    private void OnToggleCloudTarget(bool selected)
+    {
+        ImportToCloud = selected;
+        CloudErrorMessage = "";
+        Revision++;
+        if (selected && _cloudMachines.Count == 0)
+        {
+            _ = RefreshCloudStatusAsync();
+        }
+    }
+
+    private async Task RefreshCloudStatusAsync()
+    {
+        if (CloudMachinesOverride is { } overrideMachines)
+        {
+            RunOnUiThread(() =>
+            {
+                if (!_mounted) return;
+                IsSignedIn = true;
+                IsCloudEnabled = overrideMachines.Count > 0;
+                _cloudMachines = [.. overrideMachines];
+                EnsureSelectedCloudMachine();
+                IsLoadingCloudStatus = false;
+                Revision++;
+            });
+            return;
+        }
+
+        var relay = EffectiveRelay;
+        if (relay is null)
+        {
+            RunOnUiThread(() =>
+            {
+                if (!_mounted) return;
+                IsSignedIn = CloudImportOverride is not null;
+                IsCloudEnabled = CloudImportOverride is not null;
+                _cloudMachines = [];
+                IsLoadingCloudStatus = false;
+                Revision++;
+            });
+            return;
+        }
+
+        RunOnUiThread(() =>
+        {
+            if (_mounted)
+            {
+                IsLoadingCloudStatus = true;
+            }
+        });
+
+        try
+        {
+            await relay.LoadAsync().ConfigureAwait(false);
+            var endpoint = await relay.GetAsync().ConfigureAwait(false);
+            if (endpoint is null)
+            {
+                RunOnUiThread(() =>
+                {
+                    if (!_mounted) return;
+                    IsSignedIn = false;
+                    IsCloudEnabled = false;
+                    _cloudMachines = [];
+                    IsLoadingCloudStatus = false;
+                    Revision++;
+                });
+                return;
+            }
+
+            List<CloudMachineInfo> machines = [];
+            var cloudEnabled = false;
+            try
+            {
+                var list = await RelayCloudClient.ListMachinesAsync(endpoint).ConfigureAwait(false);
+                if (list is not null)
+                {
+                    cloudEnabled = list.Enabled;
+                    machines = [.. list.Machines];
+                }
+            }
+            catch (Exception ex) when (ex is RelayException or IOException or OperationCanceledException)
+            {
+                if (EffectiveCloudAutoStart?.Machine is { } cached)
+                {
+                    cloudEnabled = true;
+                    machines = [cached];
+                }
+            }
+
+            RunOnUiThread(() =>
+            {
+                if (!_mounted) return;
+                IsSignedIn = true;
+                IsCloudEnabled = cloudEnabled;
+                _cloudMachines = machines;
+                EnsureSelectedCloudMachine();
+                IsLoadingCloudStatus = false;
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is RelayException or IOException or OperationCanceledException or InvalidOperationException)
+        {
+            RunOnUiThread(() =>
+            {
+                if (!_mounted) return;
+                IsLoadingCloudStatus = false;
+                Revision++;
+            });
+        }
+    }
+
+    private void EnsureSelectedCloudMachine()
+    {
+        if (_cloudMachines.Count == 0)
+        {
+            return;
+        }
+
+        if (!string.IsNullOrWhiteSpace(SelectedCloudMachineId)
+            && _cloudMachines.Any(m => string.Equals(m.Id, SelectedCloudMachineId, StringComparison.OrdinalIgnoreCase)))
+        {
+            return;
+        }
+
+        SelectedCloudMachineId = _cloudMachines[0].Id;
+    }
+
+    private async Task RunCloudImportAsync(
+        List<ProviderImportItem> selectedItems,
+        string? source,
+        List<(ModelProviderRecord Record, string? ApiKey, IReadOnlyList<string> PinAgents)> localTargets,
+        string? requestedMachineId,
+        bool fetchRemoteModels,
+        bool pinToLauncher)
+    {
+        RunOnUiThread(() =>
+        {
+            if (_mounted)
+            {
+                IsImportingCloud = true;
+                CloudErrorMessage = "";
+            }
+        });
+
+        try
+        {
+            Dictionary<string, IReadOnlyList<ManagedModelSpec>>? fetchedModels = null;
+            var discoveredTotal = 0;
+
+            if (fetchRemoteModels && EffectiveProviderService is { } providerService)
+            {
+                RunOnUiThread(() =>
+                {
+                    if (_mounted)
+                    {
+                        StatusMessage = AwSettingsText.Bi("正在拉取远端模型列表…", "Fetching remote model list…");
+                    }
+                });
+
+                fetchedModels = new Dictionary<string, IReadOnlyList<ManagedModelSpec>>(StringComparer.Ordinal);
+                foreach (var item in selectedItems)
+                {
+                    try
+                    {
+                        var probeRecord = new ModelProviderRecord
+                        {
+                            Id = "",
+                            Name = item.Name,
+                            Protocol = item.Protocol,
+                            BaseUrl = item.BaseUrl.Trim(),
+                            AuthEnvPreference = item.AuthEnvPreference,
+                            Headers = new Dictionary<string, string>(item.Headers, StringComparer.Ordinal),
+                            Enabled = true,
+                        };
+                        var discovered = await providerService.FetchRemoteModelsAsync(probeRecord, item.ApiKey?.Trim()).ConfigureAwait(false);
+                        if (discovered.Count > 0)
+                        {
+                            fetchedModels[KeyOf(item)] = discovered;
+                            discoveredTotal += discovered.Count;
+                        }
+                    }
+                    catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException or OperationCanceledException)
+                    {
+                    }
+                }
+
+                if (localTargets.Count > 0 && fetchedModels.Count > 0)
+                {
+                    ApplyFetchedModelsToLocalTargets(localTargets, fetchedModels, pinToLauncher);
+                }
+            }
+
+            CloudProviderImportResult result;
+            if (CloudImportOverride is not null)
+            {
+                result = await CloudImportOverride(selectedItems, source, requestedMachineId, pinToLauncher, CancellationToken.None).ConfigureAwait(false);
+            }
+            else
+            {
+                var relay = EffectiveRelay
+                    ?? throw new InvalidOperationException(AwSettingsText.Bi("账号服务不可用，请先登录 Octopus 账号。", "Account service unavailable. Sign in first."));
+                var clientRuntime = EffectiveRemoteClientRuntime
+                    ?? throw new InvalidOperationException(AwSettingsText.Bi("远程主机运行时不可用。", "Remote host runtime is unavailable."));
+
+                var (remoteClient, machine) = await CloudProviderImportHelper.EnsureCloudConnectedAsync(
+                    relay,
+                    clientRuntime,
+                    requestedMachineId,
+                    phase => RunOnUiThread(() =>
+                    {
+                        if (!_mounted) return;
+                        StatusMessage = phase switch
+                        {
+                            "waking" => AwSettingsText.Bi("正在唤醒 Octopus Cloud 云主机…", "Waking Octopus Cloud machine…"),
+                            "starting" => AwSettingsText.Bi("等待 Octopus Cloud 启动就绪…", "Waiting for Octopus Cloud to become ready…"),
+                            "connecting" => AwSettingsText.Bi("正在建立端到端加密连接…", "Establishing E2E encrypted tunnel…"),
+                            _ => AwSettingsText.Bi("正在连接 Octopus Cloud…", "Connecting to Octopus Cloud…"),
+                        };
+                    })).ConfigureAwait(false);
+
+                RunOnUiThread(() =>
+                {
+                    if (_mounted)
+                    {
+                        StatusMessage = AwSettingsText.Bi("正在加密推送提供商配置到 Octopus Cloud…", "Pushing providers to Octopus Cloud…");
+                    }
+                });
+
+                var count = await CloudProviderImportHelper.PushItemsToRemoteClientAsync(
+                    remoteClient,
+                    selectedItems,
+                    source,
+                    fetchedModels,
+                    pinToLauncher).ConfigureAwait(false);
+
+                result = new CloudProviderImportResult(
+                    machine.Id,
+                    string.IsNullOrWhiteSpace(machine.Name) ? machine.Id : machine.Name,
+                    count,
+                    discoveredTotal);
+            }
+
+            RunOnUiThread(() =>
+            {
+                if (!_mounted) return;
+                IsImportingCloud = false;
+                ImportCompleted = true;
+                StatusMessage = localTargets.Count > 0
+                    ? AwSettingsText.Bi(
+                        $"已成功导入 {result.UpsertedCount} 个提供商到本机与 Octopus Cloud「{result.MachineName}」。",
+                        $"Imported {result.UpsertedCount} provider(s) to Local and Octopus Cloud \"{result.MachineName}\".")
+                    : AwSettingsText.Bi(
+                        $"已成功配置 {result.UpsertedCount} 个提供商到 Octopus Cloud「{result.MachineName}」。",
+                        $"Configured {result.UpsertedCount} provider(s) on Octopus Cloud \"{result.MachineName}\".");
+                OnCloudImported?.Invoke(result);
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is IOException or RemoteException or RelayException or InvalidOperationException or OperationCanceledException)
+        {
+            RunOnUiThread(() =>
+            {
+                if (!_mounted) return;
+                IsImportingCloud = false;
+                CloudErrorMessage = AwSettingsText.Bi(
+                    $"配置 Octopus Cloud 失败：{ex.Message}",
+                    $"Failed to configure Octopus Cloud: {ex.Message}");
+                if (localTargets.Count > 0)
+                {
+                    StatusMessage = AwSettingsText.Bi(
+                        $"本机已导入 {localTargets.Count} 个提供商；云端失败可重试。",
+                        $"Saved {localTargets.Count} local provider(s); you can retry Cloud push.");
+                }
+                else
+                {
+                    StatusMessage = "";
+                }
+                Revision++;
+            });
+        }
+    }
+
+    private void ApplyFetchedModelsToLocalTargets(
+        List<(ModelProviderRecord Record, string? ApiKey, IReadOnlyList<string> PinAgents)> targets,
+        Dictionary<string, IReadOnlyList<ManagedModelSpec>> fetchedByKey,
+        bool updatePinnedPresets)
+    {
+        var store = EffectiveProviderStore;
+        foreach (var (record, _, _) in targets)
+        {
+            var matchKey = fetchedByKey.Keys.FirstOrDefault(k => k.StartsWith($"{record.Protocol}:{record.BaseUrl}:", StringComparison.Ordinal));
+            if (matchKey is null || !fetchedByKey.TryGetValue(matchKey, out var fetched) || fetched.Count == 0)
+            {
+                continue;
+            }
+
+            var existingIds = new HashSet<string>(record.Models.Select(static m => m.Id), StringComparer.OrdinalIgnoreCase);
+            var addedCount = 0;
+            foreach (var spec in fetched)
+            {
+                if (record.Models.Count >= ProviderImportLink.MaxModelsPerProvider) break;
+                if (!existingIds.Add(spec.Id)) continue;
+                record.Models.Add(new ManagedModelSpec
+                {
+                    Id = spec.Id,
+                    DisplayName = spec.DisplayName,
+                    Enabled = spec.Enabled,
+                    Tier = spec.Tier,
+                    SupportedEfforts = spec.SupportedEfforts is { Count: > 0 } ? [.. spec.SupportedEfforts] : null,
+                    ContextWindow = spec.ContextWindow,
+                });
+                addedCount++;
+            }
+
+            if (addedCount > 0)
+            {
+                ModelEffortInference.FillMissingEfforts(record.Models, record.Protocol);
+                if (record.Protocol == ProviderProtocol.Anthropic)
+                {
+                    ProviderImportPlanner.InferAnthropicTiers(record.Models);
+                }
+
+                if (store is not null)
+                {
+                    store.Update(doc =>
+                    {
+                        var idx = doc.Providers.FindIndex(p => string.Equals(p.Id, record.Id, StringComparison.Ordinal));
+                        if (idx >= 0)
+                        {
+                            doc.Providers[idx].Models = [.. record.Models];
+                        }
+                    });
+                }
+
+                if (updatePinnedPresets && store is not null)
+                {
+                    var firstModelId = record.Models.FirstOrDefault(static m => m.Enabled)?.Id;
+                    if (!string.IsNullOrWhiteSpace(firstModelId))
+                    {
+                        var backendRef = AgentBackendRefs.Provider(record.Id);
+                        store.Update(doc =>
+                        {
+                            foreach (var preset in doc.PinnedPresets)
+                            {
+                                if (string.Equals(preset.BackendRef, backendRef, StringComparison.Ordinal)
+                                    && string.IsNullOrWhiteSpace(preset.ModelId))
+                                {
+                                    preset.ModelId = firstModelId;
+                                }
+                            }
+                        });
+                    }
+                }
+            }
+        }
     }
 
     private (List<ModelProviderRecord> Created, List<(ModelProviderRecord Record, string? ApiKey, IReadOnlyList<string> PinAgents)> FetchTargets) PersistSelectedItems(
@@ -444,12 +1129,21 @@
                 CreatedAt = DateTimeOffset.UtcNow,
             };
 
+            ModelEffortInference.FillMissingEfforts(record.Models, record.Protocol);
+            if (record.Protocol == ProviderProtocol.Anthropic)
+            {
+                ProviderImportPlanner.InferAnthropicTiers(record.Models);
+            }
+
             if (store is not null)
             {
                 store.Update(doc =>
                 {
                     var existingIdx = !string.IsNullOrWhiteSpace(record.ExternalId)
-                        ? doc.Providers.FindIndex(p => string.Equals(p.ExternalId, record.ExternalId, StringComparison.Ordinal))
+                        ? doc.Providers.FindIndex(p =>
+                            !CoWorkProviderIds.IsCoWorkProvider(p.Id)
+                            && p.Protocol == record.Protocol
+                            && string.Equals(p.ExternalId, record.ExternalId, StringComparison.Ordinal))
                         : -1;
                     if (existingIdx >= 0)
                     {
@@ -638,6 +1332,12 @@
                     totalDiscovered += fetched.Count;
                     if (addedCount > 0)
                     {
+                        ModelEffortInference.FillMissingEfforts(record.Models, record.Protocol);
+                        if (record.Protocol == ProviderProtocol.Anthropic)
+                        {
+                            ProviderImportPlanner.InferAnthropicTiers(record.Models);
+                        }
+
                         if (store is not null)
                         {
                             store.Update(doc =>
@@ -728,6 +1428,8 @@
         _selectedKeys.Clear();
         ParseError = "";
         StatusMessage = "";
+        CloudErrorMessage = "";
+        ImportCompleted = false;
         Revision++;
     }
 
@@ -758,5 +1460,5 @@
     }
 
     private static string KeyOf(ProviderImportItem item) =>
-        $"{item.Protocol}:{item.BaseUrl}:{item.Name}";
+        CloudProviderImportHelper.KeyOf(item);
 }

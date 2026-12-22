@@ -122,6 +122,8 @@ public sealed class AwBotDockController : IDisposable
 
     public bool ActivateTab(string itemId) => _inner.ActivateTab(itemId);
 
+    public bool CanSplitGroup => _inner.CanSplitGroup;
+
     public bool SplitRight(string? paneId = null) => _inner.SplitRight(paneId);
 
     public bool SplitDown(string? paneId = null) => _inner.SplitDown(paneId);

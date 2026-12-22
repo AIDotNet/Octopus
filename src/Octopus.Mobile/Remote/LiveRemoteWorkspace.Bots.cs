@@ -90,6 +90,43 @@ public sealed partial class LiveRemoteWorkspace
         }
     }
 
+    public async Task<RemoteSession> ClearBotChatAsync(
+        RemoteBot bot,
+        RemoteSession chat,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(bot);
+        ArgumentNullException.ThrowIfNull(chat);
+        try
+        {
+            var client = await EnsureClientAsync(bot.Host.Id, cancellationToken).ConfigureAwait(false);
+            var cleared = await client.ClearBotChatAsync(bot.Id, chat.Id, cancellationToken).ConfigureAwait(false);
+            var session = await UiAsync(() =>
+            {
+                if (_conversationTracks.TryGetValue(chat.Id, out var track))
+                {
+                    track.WireEntries.Clear();
+                    track.RenderedEntries.Clear();
+                    track.PermissionOptions.Clear();
+                }
+                for (var i = PendingApprovals.Count - 1; i >= 0; i--)
+                {
+                    if (string.Equals(PendingApprovals[i].Session.Id, chat.Id, StringComparison.Ordinal))
+                    {
+                        PendingApprovals.RemoveAt(i);
+                    }
+                }
+                return UpsertBotChatLocked(bot, cleared, insertFirst: false);
+            }).ConfigureAwait(false);
+            RaiseChanged();
+            return session;
+        }
+        catch (RemoteException e)
+        {
+            throw new IOException(e.Message, e);
+        }
+    }
+
     public async Task<BotDocumentContent> ReadBotDocumentAsync(
         RemoteBot bot,
         string fileName,
@@ -350,6 +387,66 @@ public sealed partial class LiveRemoteWorkspace
         }
     }
 
+    public async Task<IReadOnlyList<AgentChoiceMessage>> ListBotDefaultModelsAsync(
+        RemoteBot bot,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(bot);
+        try
+        {
+            var client = await EnsureClientAsync(bot.Host.Id, cancellationToken).ConfigureAwait(false);
+            var response = await client.ListBotDefaultModelsAsync(
+                new BotDefaultModelsRequest
+                {
+                    BotId = bot.Id,
+                    AgentId = bot.AgentId,
+                },
+                cancellationToken).ConfigureAwait(false);
+            return response.Models;
+        }
+        catch (RemoteException e)
+        {
+            throw new IOException(e.Message, e);
+        }
+    }
+
+    public Task UpdateBotConfigAsync(
+        RemoteBot bot,
+        string? backendRef,
+        string? model,
+        CancellationToken cancellationToken = default) =>
+        UpdateBotConfigAsync(bot, agentId: null, backendRef: backendRef, model: model, cancellationToken);
+
+    public async Task UpdateBotConfigAsync(
+        RemoteBot bot,
+        string? agentId,
+        string? backendRef,
+        string? model,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(bot);
+        try
+        {
+            var client = await EnsureClientAsync(bot.Host.Id, cancellationToken).ConfigureAwait(false);
+            var targetAgentId = string.IsNullOrWhiteSpace(agentId) ? bot.AgentId : agentId.Trim();
+            var updated = await client.UpdateBotAsync(
+                new UpdateBotMessage
+                {
+                    BotId = bot.Id,
+                    AgentId = targetAgentId,
+                    BackendRef = backendRef,
+                    Model = model,
+                },
+                cancellationToken).ConfigureAwait(false);
+            await UiAsync(() => UpsertBotLocked(bot.Host, updated)).ConfigureAwait(false);
+            RaiseChanged();
+        }
+        catch (RemoteException e)
+        {
+            throw new IOException(e.Message, e);
+        }
+    }
+
     private static void ApplyBotDocumentLocalLocked(RemoteBot bot, string fileName, string content)
     {
         if (string.Equals(fileName, "MEMORY.md", StringComparison.OrdinalIgnoreCase))
@@ -392,9 +489,12 @@ public sealed partial class LiveRemoteWorkspace
             string.IsNullOrWhiteSpace(msg.Color) ? "#5B5BD6" : msg.Color);
 
         bot.Name = msg.Name;
+        bot.AgentId = msg.AgentId;
         bot.RoleSummary = msg.SoulSummary ?? msg.Slug;
         bot.SoulMarkdown = msg.SoulSummary ?? string.Empty;
         bot.HomePath = msg.HomePath;
+        bot.Model = msg.Model;
+        bot.BackendRef = msg.BackendRef;
         bot.IsPaused = msg.IsPaused;
         bot.IsOnline = !msg.IsPaused;
 

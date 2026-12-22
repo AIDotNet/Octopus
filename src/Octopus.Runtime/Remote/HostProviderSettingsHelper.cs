@@ -1,3 +1,4 @@
+using Octopus.Agents;
 using Octopus.Agents.Providers;
 using Octopus.Core.Agents;
 using Octopus.Remote.Protocol;
@@ -20,6 +21,7 @@ internal static class HostProviderSettingsHelper
         AuthEnvPreference = provider.AuthEnvPreference,
         IsolateConfigDir = provider.IsolateConfigDir,
         EnableAutoModeServer = provider.EnableAutoModeServer,
+        ExternalId = provider.ExternalId,
         Source = provider.Source,
         ModelIds = [.. provider.Models.Where(static m => m.Enabled).Select(static m => m.Id)],
         Models =
@@ -30,6 +32,8 @@ internal static class HostProviderSettingsHelper
                 DisplayName = m.DisplayName,
                 Enabled = m.Enabled,
                 Tier = m.Tier == ModelSlotTier.None ? null : m.Tier.ToString(),
+                SupportedEfforts = m.SupportedEfforts is { Count: > 0 } ? [.. m.SupportedEfforts] : null,
+                ContextWindow = m.ContextWindow,
             }),
         ],
     };
@@ -37,7 +41,9 @@ internal static class HostProviderSettingsHelper
     public static async Task<bool> ApplyProviderUpdatesAsync(
         IModelProviderService? providers,
         UpdateHostSettingsMessage request,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        IAgentCatalog? catalog = null,
+        IAgentScanner? scanner = null)
     {
         if (providers is null) return false;
         var changed = false;
@@ -79,10 +85,17 @@ internal static class HostProviderSettingsHelper
             {
                 if (string.IsNullOrWhiteSpace(incoming.Name)) continue;
 
+                var incomingProtocol = ParseProviderProtocol(incoming.Protocol);
                 var existing = !string.IsNullOrWhiteSpace(incoming.Id)
                     ? providers.Find(incoming.Id)
-                    : providers.ListProviders().FirstOrDefault(p =>
-                        string.Equals(p.Name, incoming.Name.Trim(), StringComparison.OrdinalIgnoreCase));
+                    : !string.IsNullOrWhiteSpace(incoming.ExternalId)
+                        ? providers.ListProviders().FirstOrDefault(p =>
+                            !CoWorkProviderIds.IsCoWorkProvider(p.Id)
+                            && p.Protocol == incomingProtocol
+                            && string.Equals(p.ExternalId, incoming.ExternalId.Trim(), StringComparison.Ordinal))
+                        : providers.ListProviders().FirstOrDefault(p =>
+                            !CoWorkProviderIds.IsCoWorkProvider(p.Id)
+                            && string.Equals(p.Name, incoming.Name.Trim(), StringComparison.OrdinalIgnoreCase));
 
                 if (existing is not null && IsTeamProvider(existing))
                 {
@@ -97,12 +110,24 @@ internal static class HostProviderSettingsHelper
                 };
 
                 record.Name = incoming.Name.Trim();
-                record.Protocol = ParseProviderProtocol(incoming.Protocol);
+                record.Protocol = incomingProtocol;
                 record.BaseUrl = record.Protocol == ProviderProtocol.GeminiOfficialKey
                     ? ""
                     : incoming.BaseUrl?.Trim() ?? "";
                 record.Enabled = incoming.Enabled;
                 record.AllowRemoteTunnel = incoming.AllowRemoteTunnel;
+
+                if (incoming.ExternalId is not null)
+                {
+                    var extId = incoming.ExternalId.Trim();
+                    record.ExternalId = extId.Length == 0 ? null : extId;
+                }
+
+                if (incoming.Source is not null)
+                {
+                    var src = incoming.Source.Trim();
+                    record.Source = src.Length == 0 ? null : src;
+                }
 
                 if (incoming.ModelVendor is not null)
                 {
@@ -150,8 +175,10 @@ internal static class HostProviderSettingsHelper
                                     : preserved.DisplayName,
                                 Enabled = rawModel!.Enabled,
                                 Tier = TryParseModelTier(rawModel.Tier) ?? preserved.Tier,
-                                SupportedEfforts = preserved.SupportedEfforts is { Count: > 0 } ? [.. preserved.SupportedEfforts] : null,
-                                ContextWindow = preserved.ContextWindow,
+                                SupportedEfforts = rawModel.SupportedEfforts is { Count: > 0 }
+                                    ? [.. rawModel.SupportedEfforts]
+                                    : (preserved.SupportedEfforts is { Count: > 0 } ? [.. preserved.SupportedEfforts] : null),
+                                ContextWindow = rawModel.ContextWindow is > 0 ? rawModel.ContextWindow : preserved.ContextWindow,
                             });
                         }
                         else
@@ -162,6 +189,8 @@ internal static class HostProviderSettingsHelper
                                 DisplayName = string.IsNullOrWhiteSpace(rawModel!.DisplayName) ? trimmedId : rawModel.DisplayName.Trim(),
                                 Enabled = rawModel.Enabled,
                                 Tier = TryParseModelTier(rawModel.Tier) ?? ModelSlotTier.None,
+                                SupportedEfforts = rawModel.SupportedEfforts is { Count: > 0 } ? [.. rawModel.SupportedEfforts] : null,
+                                ContextWindow = rawModel.ContextWindow is > 0 ? rawModel.ContextWindow : null,
                             });
                         }
                     }
@@ -201,6 +230,12 @@ internal static class HostProviderSettingsHelper
                     record.Models = nextModels;
                 }
 
+                ModelEffortInference.FillMissingEfforts(record.Models, record.Protocol);
+                if (record.Protocol == ProviderProtocol.Anthropic)
+                {
+                    ProviderImportPlanner.InferAnthropicTiers(record.Models);
+                }
+
                 string? secretToWrite = null;
                 if (incoming.ClearApiKey == true)
                 {
@@ -211,12 +246,73 @@ internal static class HostProviderSettingsHelper
                     secretToWrite = incoming.ApiKey.Trim();
                 }
 
-                await providers.SaveAsync(record, secretToWrite, cancellationToken).ConfigureAwait(false);
+                var saved = await providers.SaveAsync(record, secretToWrite, cancellationToken).ConfigureAwait(false);
+                if (incoming.PinAgents is { Count: > 0 })
+                {
+                    PinRequestedAgents(saved, incoming.PinAgents, providers, catalog, scanner);
+                }
+
                 changed = true;
             }
         }
 
         return changed;
+    }
+
+    private static void PinRequestedAgents(
+        ModelProviderRecord record,
+        IReadOnlyList<string> requestedAgents,
+        IModelProviderService providers,
+        IAgentCatalog? catalog,
+        IAgentScanner? scanner)
+    {
+        var targets = new List<string>();
+        if (catalog is not null)
+        {
+            var compatible = catalog.Definitions
+                .Where(d => d.ProviderSupport?.SupportsProtocol(record.Protocol) == true)
+                .ToList();
+            foreach (var requested in requestedAgents)
+            {
+                var match = compatible.FirstOrDefault(d => string.Equals(d.Id, requested, StringComparison.OrdinalIgnoreCase));
+                if (match is not null && !targets.Contains(match.Id, StringComparer.OrdinalIgnoreCase))
+                {
+                    targets.Add(match.Id);
+                }
+            }
+
+            if (targets.Count == 0 && compatible.Count > 0)
+            {
+                var preferred = scanner is not null
+                    ? compatible.FirstOrDefault(d => scanner.Find(d.Id) is not null) ?? compatible[0]
+                    : compatible[0];
+                targets.Add(preferred.Id);
+            }
+        }
+
+        if (targets.Count == 0)
+        {
+            foreach (var requested in requestedAgents)
+            {
+                if (!string.IsNullOrWhiteSpace(requested) && !targets.Contains(requested.Trim(), StringComparer.OrdinalIgnoreCase))
+                {
+                    targets.Add(requested.Trim());
+                }
+            }
+        }
+
+        var defaultModel = record.Models.FirstOrDefault(static m => m.Enabled)?.Id;
+        var backendRef = AgentBackendRefs.Provider(record.Id);
+        foreach (var agentId in targets)
+        {
+            providers.PinPreset(new PinnedLaunchPreset
+            {
+                Id = Guid.NewGuid().ToString("N")[..12],
+                AgentId = agentId,
+                BackendRef = backendRef,
+                ModelId = defaultModel,
+            });
+        }
     }
 
     public static bool IsTeamProvider(ModelProviderRecord record) =>

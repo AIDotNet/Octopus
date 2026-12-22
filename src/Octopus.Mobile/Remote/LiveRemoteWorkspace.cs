@@ -437,12 +437,32 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
         ArgumentNullException.ThrowIfNull(session);
         return WithClientAsync(session.Project.Host, async client =>
         {
-            await client.RemoveItemAsync(session.Id, cancellationToken).ConfigureAwait(false);
-            await UiAsync(() =>
+            RemoteBot? ownerBot = null;
+            lock (_stateGate)
             {
-                session.Project.Sessions.Remove(session);
-                RemoveConversationStateLocked(session.Id);
-            }).ConfigureAwait(false);
+                ownerBot = session.Project.Host.Bots.FirstOrDefault(b =>
+                    b.Sessions.Any(s => string.Equals(s.Id, session.Id, StringComparison.Ordinal)));
+            }
+
+            if (ownerBot is not null)
+            {
+                await client.CloseBotChatAsync(ownerBot.Id, session.Id, cancellationToken).ConfigureAwait(false);
+                await UiAsync(() =>
+                {
+                    ownerBot.Sessions.Remove(session);
+                    RemoveConversationStateLocked(session.Id);
+                }).ConfigureAwait(false);
+            }
+            else
+            {
+                await client.RemoveItemAsync(session.Id, cancellationToken).ConfigureAwait(false);
+                await UiAsync(() =>
+                {
+                    session.Project.Sessions.Remove(session);
+                    RemoveConversationStateLocked(session.Id);
+                }).ConfigureAwait(false);
+            }
+
             RaiseChanged();
         }, cancellationToken);
     }
@@ -587,11 +607,32 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
         var wanted = new Dictionary<string, (string Name, bool Paired, bool Online, DateTimeOffset? LastSeen, bool AcceptsPassword, string? Platform, bool IsCloud, string? CloudState)>(StringComparer.Ordinal);
         var order = new List<string>();
         var others = new List<AccountDevice>();
+        var serverDeviceIds = devices is not null
+            ? new HashSet<string>(devices.Select(static d => d.Id), StringComparer.Ordinal)
+            : null;
+        var staleCloudPeerIds = new List<string>();
 
         foreach (var peer in paired)
         {
-            wanted[peer.Id] = (peer.Name, true, false, peer.LastSeenAt, false, null, false, null);
+            var isPairedCloud = peer.Kind == DeviceKind.Cloud
+                || peer.Id.StartsWith("cloud:", StringComparison.Ordinal);
+            var isCurrentCloud = _cloudMachine is { } cm
+                && (string.Equals(cm.DeviceId, peer.Id, StringComparison.Ordinal)
+                    || string.Equals($"cloud:{cm.Id}", peer.Id, StringComparison.Ordinal));
+            if (isPairedCloud && serverDeviceIds is not null && !serverDeviceIds.Contains(peer.Id) && !isCurrentCloud)
+            {
+                // Cloud machine no longer exists on the server (#423): prune stale local pairing instead of showing a ghost device.
+                staleCloudPeerIds.Add(peer.Id);
+                continue;
+            }
+
+            wanted[peer.Id] = (peer.Name, true, false, peer.LastSeenAt, false, null, isPairedCloud, null);
             order.Add(peer.Id);
+        }
+
+        foreach (var staleId in staleCloudPeerIds)
+        {
+            _ = RemoveStalePairedPeerBestEffortAsync(staleId);
         }
 
         foreach (var device in devices ?? [])
@@ -657,6 +698,37 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
             }
 
             SyncHostStateLocked(state);
+        }
+    }
+
+    public async Task RemoveHostAsync(RemoteHost host, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        await _connections.RemoveHostAsync(host.Id).ConfigureAwait(false);
+        await UiAsync(() =>
+        {
+            if (_states.Remove(host.Id, out var state))
+            {
+                Hosts.Remove(state.Host);
+            }
+            else
+            {
+                Hosts.Remove(host);
+            }
+
+            RemoveHostApprovalsLocked(host.Id);
+        }).ConfigureAwait(false);
+        RaiseChanged();
+    }
+
+    private async Task RemoveStalePairedPeerBestEffortAsync(string peerId)
+    {
+        try
+        {
+            await _connections.RemoveHostAsync(peerId).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or ObjectDisposedException)
+        {
         }
     }
 
@@ -814,6 +886,24 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
         catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
         {
         }
+    }
+
+    public async Task RefreshHostAgentsAsync(RemoteHost host, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(host);
+        if (_disposed) return;
+
+        var client = await EnsureClientAsync(host.Id, cancellationToken).ConfigureAwait(false);
+        var agents = await LoadAgentsSafeAsync(client, cancellationToken).ConfigureAwait(false);
+        if (agents.Count == 0) return;
+
+        await UiAsync(() =>
+        {
+            if (_disposed || !_states.TryGetValue(host.Id, out var state)) return;
+            state.Agents = agents.ToDictionary(static a => a.Id, StringComparer.Ordinal);
+            state.Host.Agents = [.. agents.Select(MapAgentOption)];
+        }).ConfigureAwait(false);
+        RaiseChanged();
     }
 
     private static async Task<IReadOnlyList<AgentMessage>> LoadAgentsSafeAsync(RemoteHostClient client, CancellationToken cancellationToken)
@@ -979,6 +1069,21 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
             : agent.Name[..1].ToUpperInvariant();
         var models = agent.Models.Select(static m => string.IsNullOrWhiteSpace(m.Label) ? m.Id : m.Label).ToList();
         var efforts = agent.Efforts.Select(static e => string.IsNullOrWhiteSpace(e.Label) ? e.Id : e.Label).ToList();
+        var providers = agent.Providers
+            .Where(static p => !string.IsNullOrWhiteSpace(p.Id))
+            .Select(static p => new AgentProviderOption(
+                p.Id,
+                string.IsNullOrWhiteSpace(p.Name) ? p.Id : p.Name,
+                p.Protocol,
+                [
+                    .. p.Models
+                        .Where(static m => !string.IsNullOrWhiteSpace(m.Id))
+                        .Select(static m => new AgentProviderModelOption(
+                            m.Id,
+                            string.IsNullOrWhiteSpace(m.Label) ? m.Id : m.Label,
+                            m.Tier)),
+                ]))
+            .ToList();
         return new AgentOption(
             agent.Id,
             agent.Name,
@@ -987,7 +1092,8 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
             models,
             efforts,
             SupportsAcp: agent.SupportsAcp,
-            DefaultGui: string.Equals(agent.DefaultSurface, ItemSurfaces.Gui, StringComparison.OrdinalIgnoreCase));
+            DefaultGui: string.Equals(agent.DefaultSurface, ItemSurfaces.Gui, StringComparison.OrdinalIgnoreCase),
+            Providers: providers);
     }
 
     private static string PickAgentColor(string agentId) => agentId.ToLowerInvariant() switch
@@ -1433,7 +1539,16 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
         }
     }
 
-    private void RaiseChanged() => Changed?.Invoke();
+    private void RaiseChanged()
+    {
+        if (_dispatchToUi is { } dispatch)
+        {
+            dispatch(() => Changed?.Invoke());
+            return;
+        }
+
+        Changed?.Invoke();
+    }
 
     private static DateTimeOffset? Later(DateTimeOffset? a, DateTimeOffset? b) =>
         a is null ? b : b is null ? a : a > b ? a : b;

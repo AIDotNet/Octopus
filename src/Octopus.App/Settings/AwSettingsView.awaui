@@ -347,11 +347,18 @@
         <div class="octo-settings-modal-backdrop"
              data-slot="settings-provider-import-modal"
              @onclick="@(() => CloseProviderImportDialog())">
-            <AwProviderImportDialogView ImportUriText="@ProviderImportUri"
+            <AwProviderImportDialogView @key="@($"provider-import-{ProviderImportDialogRevision}")"
+                                        ImportUriText="@ProviderImportUri"
                                         Payload="@_pendingProviderPayload"
                                         ProviderStore="@EffectiveProviderStore"
                                         SecretStore="@EffectiveSecretStore"
                                         ModelProviderService="@EffectiveProviderService"
+                                        AgentCatalog="@EffectiveAgentCatalog"
+                                        RelayAccess="@EffectiveRelayAccess"
+                                        RemoteClientRuntime="@EffectiveRemoteClientRuntime"
+                                        CloudAutoStartService="@EffectiveCloudAutoStartService"
+                                        OnSignInRequested="@OnSignInRequested"
+                                        OnOpenCloudSettings="@HandleOpenCloudSettingsFromImport"
                                         OnProvidersPersisted="HandleProvidersPersisted"
                                         OnImported="@(_ => ProvidersRevision++)"
                                         OnClose="@(() => CloseProviderImportDialog())" />
@@ -432,6 +439,10 @@
 
     public RemoteClientRuntime? RemoteClientRuntime { get; set; }
 
+    public RelayAccess? RelayAccess { get; set; }
+
+    public AwCloudAutoStartService? CloudAutoStartService { get; set; }
+
     public IUsageBudgetGuard? UsageBudgetGuard { get; set; }
 
     public string? ProjectRoot { get; set; }
@@ -439,6 +450,12 @@
     public IReadOnlyList<AwSettingsDeviceOption>? Devices { get; set; }
 
     public string InitialSection { get; set; } = "general";
+
+    public string? PendingProviderImportUri { get; set; }
+
+    public int PendingProviderImportVersion { get; set; }
+
+    public Action? OnPendingProviderImportHandled { get; set; }
 
     public Action? OnBack { get; set; }
 
@@ -507,11 +524,15 @@
     private int _providersRevision;
 
     [State]
+    private int _providerImportDialogRevision;
+
+    [State]
     private int _devicesRevision;
 
     private AwRemoteHostBridge? _subscribedBridge;
     private RemoteClientRuntime? _subscribedClient;
     private bool _mounted;
+    private int _lastHandledProviderImportVersion;
     private ProviderImportPayload? _pendingProviderPayload;
     private readonly IReadOnlyList<AwSettingsNavItem> _allNavItems;
 
@@ -584,6 +605,10 @@
     private AwRemoteHostBridge? EffectiveRemoteHostBridge => AwSettingsServices.Resolve(RemoteHostBridge);
 
     private RemoteClientRuntime? EffectiveRemoteClientRuntime => AwSettingsServices.Resolve(RemoteClientRuntime);
+
+    private RelayAccess? EffectiveRelayAccess => AwSettingsServices.Resolve(RelayAccess);
+
+    private AwCloudAutoStartService? EffectiveCloudAutoStartService => AwSettingsServices.Resolve(CloudAutoStartService);
 
     private IUsageBudgetGuard? EffectiveBudgetGuard => AwSettingsServices.Resolve(UsageBudgetGuard);
 
@@ -730,6 +755,60 @@
         }
 
         AppLangResources.LanguageChanged += OnLanguageChanged;
+        ConsumePendingProviderImport();
+    }
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        base.AdoptProps(other);
+        if (other is AwSettingsView next)
+        {
+            Settings = next.Settings;
+            ThemeService = next.ThemeService;
+            EffectsState = next.EffectsState;
+            AgentCatalog = next.AgentCatalog;
+            CustomizationService = next.CustomizationService;
+            ProviderStore = next.ProviderStore;
+            SecretStore = next.SecretStore;
+            ModelProviderService = next.ModelProviderService;
+            AccountStore = next.AccountStore;
+            SandboxStore = next.SandboxStore;
+            PluginStateStore = next.PluginStateStore;
+            PluginManager = next.PluginManager;
+            PluginCatalog = next.PluginCatalog;
+            PluginRuntimeHost = next.PluginRuntimeHost;
+            SshHostCatalog = next.SshHostCatalog;
+            RemoteHostBridge = next.RemoteHostBridge;
+            RemoteClientRuntime = next.RemoteClientRuntime;
+            RelayAccess = next.RelayAccess;
+            CloudAutoStartService = next.CloudAutoStartService;
+            UsageBudgetGuard = next.UsageBudgetGuard;
+            ProjectRoot = next.ProjectRoot;
+            Devices = next.Devices;
+            InitialSection = next.InitialSection;
+            PendingProviderImportUri = next.PendingProviderImportUri;
+            PendingProviderImportVersion = next.PendingProviderImportVersion;
+            OnPendingProviderImportHandled = next.OnPendingProviderImportHandled;
+            OnBack = next.OnBack;
+            OnImportDeepLinkRequested = next.OnImportDeepLinkRequested;
+            OnExternalImportRequested = next.OnExternalImportRequested;
+            OnSectionChanged = next.OnSectionChanged;
+            OnSignInRequested = next.OnSignInRequested;
+            OnOpenQrPairingRequested = next.OnOpenQrPairingRequested;
+            ConsumePendingProviderImport();
+        }
+    }
+
+    private void ConsumePendingProviderImport()
+    {
+        if (PendingProviderImportVersion > _lastHandledProviderImportVersion
+            && !string.IsNullOrWhiteSpace(PendingProviderImportUri))
+        {
+            _lastHandledProviderImportVersion = PendingProviderImportVersion;
+            SelectSection("providers");
+            OpenProviderImportDialog(PendingProviderImportUri);
+            OnPendingProviderImportHandled?.Invoke();
+        }
     }
 
     protected override void OnUnmount()
@@ -807,6 +886,7 @@
     {
         _pendingProviderPayload = payload;
         ProviderImportUri = importUriText ?? "";
+        ProviderImportDialogRevision++;
         IsExternalImportOpen = false;
         IsProviderImportOpen = true;
     }
@@ -839,7 +919,12 @@
     private void HandleProvidersPersisted(IReadOnlyList<ModelProviderRecord> _)
     {
         ProvidersRevision++;
+    }
+
+    private void HandleOpenCloudSettingsFromImport()
+    {
         CloseProviderImportDialog();
+        SelectSection("account-devices");
     }
 
     private void HandleOpenQrPairingRequested()

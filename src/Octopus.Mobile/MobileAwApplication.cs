@@ -4,7 +4,6 @@ using AwA.Arc.Mobile;
 using AwA.Arc.QrCode;
 using AwA.Arc.Special;
 using AwA.Arc.Terminal;
-using AwA.Arc.Video;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
@@ -126,6 +125,8 @@ public static class MobileHost
     public static Func<Task<string?>>? ScanQrCode { get; set; }
     public static bool SupportsAppleSignIn { get; set; } = OperatingSystem.IsIOS();
     public static bool SupportsExternalTopUp { get; set; } = !OperatingSystem.IsIOS();
+    public static bool PreferReducedGlassEffects { get; set; }
+    public static bool PreferReducedMotion { get; set; }
     public static Func<CancellationToken, Task<NativeAppleSignInResult>>? NativeAppleSignIn { get; set; }
     public static MobilePlatformBridge? PlatformBridge { get; internal set; }
 
@@ -357,6 +358,8 @@ public static class MobileHost
         CaptureAudioAsync = null;
         OpenBrowser = static _ => { };
         ScanQrCode = null;
+        PreferReducedGlassEffects = false;
+        PreferReducedMotion = false;
     }
 }
 
@@ -416,12 +419,13 @@ public sealed class MobileAwApplication : Application
 
     public override void Initialize()
     {
+        // Register only stylesheets actually used by mobile screens (mirrors Octopus.App).
+        // Avoids matching every element against unused Charts/Tables/Extras/Video/Motion/Visuals CSS rules.
         ArcMobileControls.Register();
-        ArcBundleControls.Register();
+        ArcControls.RegisterPrimitives();
+        ArcSpecialSurfacesControls.Register();
         ArcTerminalControls.Register();
-        ArcVideoControls.Register();
         ArcQrCodeControls.Register();
-        ArcSpecialControls.Register();
         ArcTheme.Register();
         MobileThemeStyles.Register();
 

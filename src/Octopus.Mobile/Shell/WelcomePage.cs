@@ -132,12 +132,11 @@ public sealed class WelcomePage : Component
         {
             new Div
             {
-                Class = "mob-card",
-                Style = "align-items: center; text-align: center;",
+                Class = "mob-welcome-hero",
                 Children =
                 [
-                    MobileAssets.BuildAgentBadge("agy", "Octopus", "#2563EB", 56),
-                    new Text("Octopus") { Style = "font-size: 24px; font-weight: 700;" },
+                    MobileAssets.BuildAppLogoTile(tileSize: 68, imageSize: 48),
+                    new Text(MobileLangResources.Get(MobileLangResourceKind.SignInTitle)) { Class = "mob-welcome-title" },
                     new Text(MobileLangResources.Get(MobileLangResourceKind.WelcomeTagline)) { Class = "mob-card-muted" },
                 ],
             },
@@ -191,9 +190,18 @@ public sealed class WelcomePage : Component
 
         bodyChildren.Add(new Div { Class = "mob-card", Children = [.. actions] });
 
+        if (!string.IsNullOrWhiteSpace(officialHost))
+        {
+            bodyChildren.Add(new Text(officialHost)
+            {
+                Class = "mob-card-muted",
+                Style = "text-align: center; font-size: 12px; opacity: 0.7;",
+            });
+        }
+
         return new Page
         {
-            Title = "Octopus",
+            Title = string.Empty,
             SafeAreaTop = SafeArea?.Top ?? 0,
             SafeAreaBottom = SafeArea?.Bottom ?? 0,
             Scrollable = true,
@@ -201,8 +209,7 @@ public sealed class WelcomePage : Component
             [
                 new Div
                 {
-                    Class = "mob-body",
-                    Style = "justify-content: center; padding-top: 40px;",
+                    Class = "mob-welcome-wrap",
                     Children = [.. bodyChildren],
                 },
             ],

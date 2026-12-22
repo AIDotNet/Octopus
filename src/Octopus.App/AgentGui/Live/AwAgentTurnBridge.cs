@@ -184,7 +184,8 @@ public sealed class AwAgentTurnBridge : IDisposable
     private long _impactedFileSequence;
     private readonly List<string> _effortOptionValues = [];
     private readonly List<MarkdownStream> _ownedStreams = [];
-    private readonly Queue<(AwTimelineMessageItem Item, MarkdownStream Stream)> _completedStreams = new();
+    private readonly Queue<(AwTimelineMessageItem Item, AwMarkdownSegment Segment, MarkdownStream Stream)> _completedStreams = new();
+    private readonly Dictionary<string, long> _toolStartTimestamps = new(StringComparer.Ordinal);
     private readonly Dictionary<string, StringBuilder> _activeToolOutputBuffers = new(StringComparer.Ordinal);
     private readonly HashSet<string> _spilledToolOutputIds = new(StringComparer.Ordinal);
     private readonly AwToolOutputSpillStore _outputSpillStore = new();
@@ -222,6 +223,7 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     private AwTimelineMessageItem? _activeAssistantItem;
     private StringBuilder? _activeMarkdownBuffer;
+    private int _activeSegmentStart;
     private StringBuilder? _pendingHiddenMarkdownDelta;
     private StringBuilder? _activeThinkingBuffer;
     private long _lastThinkingFlushTimestamp;
@@ -567,6 +569,8 @@ public sealed class AwAgentTurnBridge : IDisposable
                                         Status = MapToolStatus(string.IsNullOrWhiteSpace(savedTool.Status) ? "completed" : savedTool.Status),
                                         CommandPreview = savedTool.CommandText ?? string.Empty,
                                         TerminalOutput = savedTool.OutputText ?? string.Empty,
+                                        Kind = string.IsNullOrWhiteSpace(savedTool.Kind) ? "other" : savedTool.Kind,
+                                        PrimaryPath = savedTool.PrimaryPath ?? string.Empty,
                                     };
 
                                     if (!string.IsNullOrWhiteSpace(savedTool.DiffText))
@@ -724,6 +728,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                         TimestampText = FormatTimestamp(timestamp),
                         IsStreaming = false,
                     };
+                    currentAssistant.EnableSegments(startPreparing: false);
                     _state.Messages.Add(currentAssistant);
                     addedCount++;
                     return currentAssistant;
@@ -754,6 +759,8 @@ public sealed class AwAgentTurnBridge : IDisposable
                             if (!string.IsNullOrWhiteSpace(turn.Text))
                             {
                                 var assistant = EnsureAssistant(turn.Timestamp);
+                                var joined = assistant.ActiveMarkdownSegment is { Text.Length: > 0 } ? "\n\n" + turn.Text : turn.Text;
+                                assistant.AppendStaticMarkdown(joined);
                                 assistant.MarkdownText = string.IsNullOrEmpty(assistant.MarkdownText)
                                     ? turn.Text
                                     : assistant.MarkdownText + "\n\n" + turn.Text;
@@ -772,14 +779,18 @@ public sealed class AwAgentTurnBridge : IDisposable
                                 ? turn.Text
                                 : (turn.Files?.FirstOrDefault() ?? string.Empty);
                             var stepId = $"local-tool-{++toolSeq}";
-                            assistant.ToolCalls.Add(new AwToolCallStep
+                            var localTool = new AwToolCallStep
                             {
                                 Id = stepId,
                                 Title = title,
                                 Target = target,
                                 Status = "done",
                                 TerminalOutput = turn.Output ?? string.Empty,
-                            });
+                                Kind = AwToolCallStep.InferKind(turn.ToolName),
+                                PrimaryPath = turn.Files?.FirstOrDefault() ?? string.Empty,
+                            };
+                            assistant.ToolCalls.Add(localTool);
+                            assistant.AddToolStep(localTool);
 
                             if (turn.Files is { Count: > 0 })
                             {
@@ -1095,7 +1106,10 @@ public sealed class AwAgentTurnBridge : IDisposable
                 TimestampText = timestamp,
                 MarkdownStream = stream,
                 IsStreaming = true,
+                TimeProvider = _timeProvider,
+                TurnStartedAtUtc = _timeProvider.GetUtcNow(),
             };
+            assistantMsg.EnableSegments(startPreparing: true);
 
             _state.Messages.Add(userMsg);
             _state.Messages.Add(assistantMsg);
@@ -1103,6 +1117,7 @@ public sealed class AwAgentTurnBridge : IDisposable
 
             _activeAssistantItem = assistantMsg;
             _activeMarkdownBuffer = new StringBuilder();
+            _activeSegmentStart = 0;
             _pendingHiddenMarkdownDelta = null;
             _activeThinkingBuffer = new StringBuilder();
             _lastThinkingFlushTimestamp = 0;
@@ -1144,6 +1159,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _hasSettledTurn = true;
             var activeAssistant = _activeAssistantItem;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
+            _state.ActivityTray.SettleInProgressWorkflowTasks();
 
             if (result?.Usage is { } usage)
             {
@@ -1247,6 +1263,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _turnErrorMessage = null;
             _turnProducedVisibleOutput = false;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
+            _state.ActivityTray.SettleInProgressWorkflowTasks();
 
             var interruptedText = string.IsNullOrWhiteSpace(reason)
                 ? AppLangResources.Get(AppLangResourceKind.AgentGuiInterruptedTurnMessage)
@@ -1296,6 +1313,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _turnErrorMessage = null;
             _turnProducedVisibleOutput = false;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
+            _state.ActivityTray.SettleInProgressWorkflowTasks();
 
             var summary = FormatErrorBannerSummary(errorMessage);
             _state.Messages.Add(new AwTimelineMessageItem
@@ -1870,21 +1888,33 @@ public sealed class AwAgentTurnBridge : IDisposable
         _state.HostVisibilityChanged -= OnHostVisibilityChanged;
         CancelAllPendingApprovals();
 
-        RunOnUiSync(() =>
+        // Never block a background disposal continuation on InvokeAsync().GetAwaiter().GetResult():
+        // during app exit the UI thread is waiting for session disposal (or has exited its run loop),
+        // which deadlocks if Dispose() synchronously marshals back to the UI thread.
+        if (_dispatcher is null || _dispatcher.CheckAccess() || _dispatcher.IsShutDown)
         {
-            CompleteActiveAssistantOnUi(removeIfEmpty: false);
-            _completedStreams.Clear();
-            _activeToolOutputBuffers.Clear();
-            _spilledToolOutputIds.Clear();
-            foreach (var stream in _ownedStreams)
-            {
-                stream.Dispose();
-            }
-
-            _ownedStreams.Clear();
-        });
+            CleanupOwnedStreamsOnUi();
+        }
+        else
+        {
+            _dispatcher.Post(CleanupOwnedStreamsOnUi);
+        }
 
         _outputSpillStore.Dispose();
+    }
+
+    private void CleanupOwnedStreamsOnUi()
+    {
+        CompleteActiveAssistantOnUi(removeIfEmpty: false);
+        _completedStreams.Clear();
+        _activeToolOutputBuffers.Clear();
+        _spilledToolOutputIds.Clear();
+        foreach (var stream in _ownedStreams)
+        {
+            stream.Dispose();
+        }
+
+        _ownedStreams.Clear();
     }
 
     private async Task<TResult> RunApprovalCardAsync<TResult>(
@@ -2358,6 +2388,8 @@ public sealed class AwAgentTurnBridge : IDisposable
                         if (string.Equals(delta.Channel, "reasoning", StringComparison.Ordinal))
                         {
                             assistant.WorkGroupStartedAtUtc ??= _timeProvider.GetUtcNow();
+                            SealActiveMarkdownSegmentOnUi(assistant);
+                            assistant.AppendThought(text);
                             _activeThinkingBuffer ??= new StringBuilder(assistant.ThinkingText);
                             AppendBounded(_activeThinkingBuffer, text, MaxThinkingChars, "… (earlier thinking truncated)\n");
                             _hasUnflushedThinking = true;
@@ -2375,9 +2407,18 @@ public sealed class AwAgentTurnBridge : IDisposable
                                 _lastThinkingFlushTimestamp = nowTicks;
                                 _hasUnflushedThinking = false;
                                 assistant.ThinkingText = _activeThinkingBuffer.ToString();
+                                assistant.NotifySegmentsChanged();
                             }
+
+                            break;
                         }
-                        else if (assistant.MarkdownStream is { } activeStream && _state.IsHostVisible)
+
+                        if (!BeginMarkdownSegmentOnUi(assistant, text))
+                        {
+                            break;
+                        }
+
+                        if (assistant.ActiveMarkdownStream is { } activeStream && _state.IsHostVisible)
                         {
                             // Push incrementally to StreamMark and buffer in StringBuilder without
                             // O(N^2) MarkdownText allocations or per-chunk MessageRow rebuilds.
@@ -2392,13 +2433,18 @@ public sealed class AwAgentTurnBridge : IDisposable
                             // parsing, Monarch highlighting, or StreamPacer timers while invisible.
                             _activeMarkdownBuffer ??= new StringBuilder(assistant.MarkdownText);
                             _activeMarkdownBuffer.Append(text);
-                            if (assistant.MarkdownStream is not null)
+                            if (assistant.ActiveMarkdownStream is not null)
                             {
                                 _pendingHiddenMarkdownDelta ??= new StringBuilder();
                                 _pendingHiddenMarkdownDelta.Append(text);
                             }
                             else if (_state.IsHostVisible)
                             {
+                                if (assistant.ActiveMarkdownSegment is { } staticSegment)
+                                {
+                                    staticSegment.Text = ActiveSegmentBacklog() ?? string.Empty;
+                                }
+
                                 assistant.MarkdownText = _activeMarkdownBuffer.ToString();
                             }
                         }
@@ -2689,6 +2735,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 Volatile.Write(ref _currentTurnEpoch, 0);
                 CancelAllPendingApprovals(AppLangResources.Get(AppLangResourceKind.AgentGuiStatusDisconnected));
                 CompleteActiveAssistantOnUi(removeIfEmpty: false);
+                _state.ActivityTray.SettleInProgressWorkflowTasks();
                 _state.IsBusy = false;
                 _state.Composer.IsTurnActive = false;
                 _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusDisconnected);
@@ -2820,8 +2867,19 @@ public sealed class AwAgentTurnBridge : IDisposable
                 Target = ResolveToolTarget(update),
                 Status = effectiveStatus,
                 CommandPreview = update.Command ?? string.Empty,
+                Kind = string.IsNullOrWhiteSpace(update.Kind) ? "other" : update.Kind,
+                Description = update.Description ?? string.Empty,
+                PrimaryPath = ResolveToolPrimaryPath(update),
+                ExitCode = update.ExitCode,
             };
+            if (!isReplay)
+            {
+                SealActiveMarkdownSegmentOnUi(assistant);
+                _toolStartTimestamps[stepId] = _timeProvider.GetTimestamp();
+            }
+
             assistant.ToolCalls.Add(step);
+            assistant.AddToolStep(step);
             if (!isReplay)
             {
                 _state.SessionToolCallCount++;
@@ -2841,15 +2899,50 @@ public sealed class AwAgentTurnBridge : IDisposable
                 step.Target = target;
             }
 
+            if (!string.IsNullOrWhiteSpace(update.Kind))
+            {
+                step.Kind = update.Kind;
+            }
+
+            if (!string.IsNullOrWhiteSpace(update.Description))
+            {
+                step.Description = update.Description;
+            }
+
+            var primaryPath = ResolveToolPrimaryPath(update);
+            if (!string.IsNullOrWhiteSpace(primaryPath))
+            {
+                step.PrimaryPath = primaryPath;
+            }
+
+            if (update.ExitCode is { } exitCode)
+            {
+                step.ExitCode = exitCode;
+            }
+
             if (!string.IsNullOrWhiteSpace(update.Status))
             {
+                var wasRunning = step.IsRunning;
                 step.Status = MapToolStatus(update.Status);
+                if (wasRunning
+                    && !step.IsRunning
+                    && string.IsNullOrWhiteSpace(step.DurationText)
+                    && _toolStartTimestamps.Remove(step.Id, out var startedAt))
+                {
+                    var seconds = _timeProvider.GetElapsedTime(startedAt).TotalSeconds;
+                    if (seconds >= 0.1)
+                    {
+                        step.DurationText = AwWorkFormat.FormatShortDuration(seconds);
+                    }
+                }
             }
 
             if (!string.IsNullOrWhiteSpace(update.Command))
             {
                 step.CommandPreview = update.Command;
             }
+
+            assistant.NotifyToolStepUpdated();
         }
 
         if (!string.IsNullOrEmpty(update.StdoutDelta))
@@ -2965,6 +3058,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         CloseLingeringAssistantOnUi();
+        _state.ActivityTray.SettleInProgressWorkflowTasks();
         _state.IsBusy = false;
         _state.Composer.IsTurnActive = false;
 
@@ -3011,6 +3105,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         {
             _hasSettledTurn = true;
             CloseLingeringAssistantOnUi();
+            _state.ActivityTray.SettleInProgressWorkflowTasks();
             _state.IsBusy = false;
             _state.Composer.IsTurnActive = false;
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
@@ -3223,17 +3318,21 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     private void SyncWorkflowTasksOnUi(IReadOnlyList<AcpPlanEntry> entries)
     {
+        var settleInProgress = !HasActiveRootTurnOnUi();
         _state.ActivityTray.WorkflowTasks.Clear();
         for (var i = 0; i < entries.Count; i++)
         {
             var entry = entries[i];
             var id = string.IsNullOrWhiteSpace(entry.Id) ? (i + 1).ToString(CultureInfo.InvariantCulture) : entry.Id;
             var blockedBy = entry.BlockedBy.Count > 0 ? string.Join(", ", entry.BlockedBy) : null;
+            var status = settleInProgress && string.Equals(entry.Status, "in_progress", StringComparison.OrdinalIgnoreCase)
+                ? "paused"
+                : entry.Status;
             _state.ActivityTray.WorkflowTasks.Add(new AwWorkflowTaskItem(
                 Id: id,
                 DisplayId: $"#{id}",
                 DisplayTitle: entry.Content,
-                Status: entry.Status,
+                Status: status,
                 ActiveForm: entry.ActiveForm,
                 Owner: entry.Owner,
                 BlockedByText: blockedBy));
@@ -3325,6 +3424,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 TimestampText = FormatTimestamp(),
                 IsStreaming = false,
             };
+            currentAssistant.EnableSegments(startPreparing: false);
             built.Add(currentAssistant);
             assistantMarkdownBuf = new StringBuilder();
             assistantThinkingBuf = new StringBuilder();
@@ -3343,11 +3443,13 @@ public sealed class AwAgentTurnBridge : IDisposable
             var assistant = EnsureAssistant();
             if (string.Equals(replayDeltaChannel, "reasoning", StringComparison.Ordinal))
             {
+                assistant.AppendThought(text, isActive: false);
                 assistantThinkingBuf ??= new StringBuilder(assistant.ThinkingText);
                 AppendBounded(assistantThinkingBuf, text, MaxThinkingChars, "… (earlier thinking truncated)\n");
             }
             else
             {
+                assistant.AppendStaticMarkdown(text);
                 assistantMarkdownBuf ??= new StringBuilder(assistant.MarkdownText);
                 assistantMarkdownBuf.Append(text);
             }
@@ -3522,6 +3624,10 @@ public sealed class AwAgentTurnBridge : IDisposable
         FlushReplayTextDelta();
         CommitUser();
         CommitAssistant();
+        if (!HasActiveRootTurnOnUi())
+        {
+            _state.ActivityTray.SettleInProgressWorkflowTasks();
+        }
 
         if (built.Count == 0)
         {
@@ -3613,10 +3719,12 @@ public sealed class AwAgentTurnBridge : IDisposable
         var assistant = EnsureReplayAssistantOnUi();
         if (string.Equals(channel, "reasoning", StringComparison.Ordinal))
         {
+            assistant.AppendThought(text, isActive: false);
             assistant.ThinkingText += text;
         }
         else
         {
+            assistant.AppendStaticMarkdown(text);
             assistant.MarkdownText += text;
         }
     }
@@ -3639,6 +3747,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             TimestampText = FormatTimestamp(),
             IsStreaming = false,
         };
+        created.EnableSegments(startPreparing: false);
         _state.Messages.Add(created);
         _replayAssistantItem = created;
         return created;
@@ -4462,11 +4571,15 @@ public sealed class AwAgentTurnBridge : IDisposable
             TimestampText = FormatTimestamp(),
             MarkdownStream = stream,
             IsStreaming = true,
+            TimeProvider = _timeProvider,
+            TurnStartedAtUtc = _timeProvider.GetUtcNow(),
         };
+        created.EnableSegments(startPreparing: true);
 
         _state.Messages.Add(created);
         _activeAssistantItem = created;
         _activeMarkdownBuffer = new StringBuilder();
+        _activeSegmentStart = 0;
         _pendingHiddenMarkdownDelta = null;
         _activeThinkingBuffer = new StringBuilder();
         _lastThinkingFlushTimestamp = 0;
@@ -4498,7 +4611,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             }
 
             var pushedBacklog = false;
-            if (active.MarkdownStream is { } existingStream)
+            if (active.ActiveMarkdownStream is { } existingStream)
             {
                 if (_pendingHiddenMarkdownDelta is { Length: > 0 } delta)
                 {
@@ -4525,9 +4638,9 @@ public sealed class AwAgentTurnBridge : IDisposable
                     }
                 }
             }
-            else
+            else if (active.ActiveMarkdownSegment is not null)
             {
-                var backlog = _activeMarkdownBuffer is { Length: > 0 } buf ? buf.ToString() : null;
+                var backlog = ActiveSegmentBacklog();
                 var resumedStream = AwMarkdownServicesFactory.CreateStream(_markdownServices, smooth: backlog is null);
                 _ownedStreams.Add(resumedStream);
                 if (backlog is not null)
@@ -4537,7 +4650,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 }
 
                 _pendingHiddenMarkdownDelta?.Clear();
-                active.MarkdownStream = resumedStream;
+                active.SetActiveMarkdownStream(resumedStream);
             }
 
             if (pushedBacklog)
@@ -4552,7 +4665,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         _ownedStreams.Remove(staleStream);
         staleStream.Dispose();
 
-        var backlog = _activeMarkdownBuffer is { Length: > 0 } buf ? buf.ToString() : null;
+        var backlog = ActiveSegmentBacklog();
         var catchupStream = AwMarkdownServicesFactory.CreateStream(_markdownServices, smooth: false);
         _ownedStreams.Add(catchupStream);
         if (backlog is not null)
@@ -4561,7 +4674,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         _pendingHiddenMarkdownDelta?.Clear();
-        active.MarkdownStream = catchupStream;
+        active.SetActiveMarkdownStream(catchupStream);
     }
 
     private void CloseLingeringAssistantOnUi()
@@ -4586,7 +4699,19 @@ public sealed class AwAgentTurnBridge : IDisposable
             item.ThinkingText = thinking.ToString();
         }
 
-        var completedStream = item.MarkdownStream;
+        var activeSegment = item.ActiveMarkdownSegment;
+        activeSegment?.Text = ActiveSegmentBacklog() ?? activeSegment.Text;
+
+        var completedStream = item.ActiveMarkdownStream;
+        if (completedStream is not null && activeSegment is null && item.UsesSegments)
+        {
+            // The turn stream was never adopted by a prose segment (no reply text arrived).
+            item.SetActiveMarkdownStream(null);
+            _ownedStreams.Remove(completedStream);
+            completedStream.Dispose();
+            completedStream = null;
+        }
+
         string? pendingDeltaText = null;
         if (completedStream is not null && _pendingHiddenMarkdownDelta is { Length: > 0 } pendingDelta)
         {
@@ -4596,8 +4721,8 @@ public sealed class AwAgentTurnBridge : IDisposable
             }
             else
             {
-                // Completed while hidden with un-pushed delta: detach stale stream so MarkdownText renders cleanly.
-                item.MarkdownStream = null;
+                // Completed while hidden with un-pushed delta: detach stale stream so the static text renders cleanly.
+                item.SetActiveMarkdownStream(null);
                 _ownedStreams.Remove(completedStream);
                 completedStream.Dispose();
                 completedStream = null;
@@ -4620,14 +4745,25 @@ public sealed class AwAgentTurnBridge : IDisposable
             catch (ArgumentOutOfRangeException)
             {
                 // Upstream StreamMark StreamPacer can throw negative-length Array.Copy under
-                // high-frequency concurrent push/completion; item.MarkdownText already holds the full text.
-                item.MarkdownStream = null;
+                // high-frequency concurrent push/completion; the segment text already holds the full prose.
+                item.SetActiveMarkdownStream(null);
                 _ownedStreams.Remove(completedStream);
                 completedStream.Dispose();
                 completedStream = null;
             }
         }
 
+        string? turnDuration = null;
+        if (item.TurnStartedAtUtc is { } turnStart)
+        {
+            var turnElapsed = _timeProvider.GetUtcNow() - turnStart;
+            if (turnElapsed.TotalMilliseconds >= 100)
+            {
+                turnDuration = AwWorkFormat.FormatShortDuration(turnElapsed.TotalSeconds);
+            }
+        }
+
+        item.CompleteSegments(turnDuration);
         item.IsStreaming = false;
         if (item.WorkGroupStartedAtUtc is { } wgStart && string.IsNullOrWhiteSpace(item.WorkGroupDurationText))
         {
@@ -4648,39 +4784,156 @@ public sealed class AwAgentTurnBridge : IDisposable
             _state.Messages.Remove(item);
             if (completedStream is not null)
             {
-                item.MarkdownStream = null;
+                item.SetActiveMarkdownStream(null);
                 _ownedStreams.Remove(completedStream);
                 completedStream.Dispose();
             }
         }
         else if (completedStream is not null)
         {
-            _completedStreams.Enqueue((item, completedStream));
-            PruneCompletedStreamsOnUi();
+            if (activeSegment is not null)
+            {
+                _completedStreams.Enqueue((item, activeSegment, completedStream));
+                PruneCompletedStreamsOnUi();
+            }
         }
 
         _activeAssistantItem = null;
         _activeMarkdownBuffer = null;
+        _activeSegmentStart = 0;
         _pendingHiddenMarkdownDelta = null;
         _activeThinkingBuffer = null;
         _lastThinkingFlushTimestamp = 0;
         _hasUnflushedThinking = false;
         _activeToolOutputBuffers.Clear();
+        _toolStartTimestamps.Clear();
     }
 
     private void PruneCompletedStreamsOnUi()
     {
         while (_completedStreams.Count > MaxRetainedCompletedStreams)
         {
-            var (oldItem, oldStream) = _completedStreams.Dequeue();
-            if (ReferenceEquals(oldItem.MarkdownStream, oldStream))
+            var (oldItem, oldSegment, oldStream) = _completedStreams.Dequeue();
+            if (ReferenceEquals(oldSegment.Stream, oldStream))
             {
-                oldItem.MarkdownStream = null;
+                // Fall back to the sealed static prose so retired streams release their AST and pacer.
+                oldSegment.Stream = null;
+                oldItem.NotifySegmentsChanged();
             }
 
             _ownedStreams.Remove(oldStream);
             oldStream.Dispose();
         }
+    }
+
+    /// <summary>Text of the active prose segment inside the turn-wide markdown buffer.</summary>
+    private string? ActiveSegmentBacklog()
+    {
+        if (_activeMarkdownBuffer is not { } buffer || buffer.Length <= _activeSegmentStart)
+        {
+            return null;
+        }
+
+        return buffer.ToString(_activeSegmentStart, buffer.Length - _activeSegmentStart);
+    }
+
+    /// <summary>
+    /// Routes a reply delta into the tail prose segment, opening a new segment (with its own live stream) when the
+    /// previous block is a work cluster. Returns false when the delta is dropped (whitespace before any prose).
+    /// </summary>
+    private bool BeginMarkdownSegmentOnUi(AwTimelineMessageItem assistant, string text)
+    {
+        var (segment, isNew) = assistant.BeginMarkdown(text);
+        if (segment is null)
+        {
+            return false;
+        }
+
+        if (!isNew)
+        {
+            return true;
+        }
+
+        _activeMarkdownBuffer ??= new StringBuilder(assistant.MarkdownText);
+        if (_activeMarkdownBuffer.Length > 0)
+        {
+            _activeMarkdownBuffer.Append("\n\n");
+        }
+
+        _activeSegmentStart = _activeMarkdownBuffer.Length;
+        _pendingHiddenMarkdownDelta?.Clear();
+        if (segment.Stream is null && _state.IsHostVisible)
+        {
+            var stream = AwMarkdownServicesFactory.CreateStream(_markdownServices, smooth: true);
+            _ownedStreams.Add(stream);
+            assistant.SetActiveMarkdownStream(stream);
+        }
+
+        return true;
+    }
+
+    /// <summary>
+    /// Seals the streaming prose segment in place before a thought or tool opens the next work cluster: freezes its
+    /// text, completes (or detaches) its stream, and retains the stream within the completed-stream budget.
+    /// </summary>
+    private void SealActiveMarkdownSegmentOnUi(AwTimelineMessageItem assistant)
+    {
+        if (assistant.ActiveMarkdownSegment is not { } segment)
+        {
+            return;
+        }
+
+        segment.Text = ActiveSegmentBacklog() ?? segment.Text;
+        var stream = segment.Stream;
+        if (stream is not null)
+        {
+            string? pendingText = null;
+            if (_pendingHiddenMarkdownDelta is { Length: > 0 } pending)
+            {
+                if (_state.IsHostVisible)
+                {
+                    pendingText = pending.ToString();
+                }
+                else
+                {
+                    segment.Stream = null;
+                    _ownedStreams.Remove(stream);
+                    stream.Dispose();
+                    stream = null;
+                }
+
+                pending.Clear();
+            }
+
+            if (stream is not null)
+            {
+                try
+                {
+                    if (pendingText is not null)
+                    {
+                        stream.Push(pendingText);
+                    }
+
+                    stream.Complete();
+                }
+                catch (ArgumentOutOfRangeException)
+                {
+                    segment.Stream = null;
+                    _ownedStreams.Remove(stream);
+                    stream.Dispose();
+                    stream = null;
+                }
+            }
+
+            if (stream is not null)
+            {
+                _completedStreams.Enqueue((assistant, segment, stream));
+                PruneCompletedStreamsOnUi();
+            }
+        }
+
+        assistant.SealActiveMarkdown();
+        assistant.MarkdownText = _activeMarkdownBuffer?.ToString() ?? assistant.MarkdownText;
     }
 
     private static void AppendBounded(StringBuilder buffer, string delta, int maxChars, string truncationPrefix)
@@ -4735,7 +4988,7 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     private void RunOnUiSync(Action action)
     {
-        if (_dispatcher is null || _dispatcher.CheckAccess())
+        if (_dispatcher is null || _dispatcher.CheckAccess() || _dispatcher.IsShutDown)
         {
             action();
             return;
@@ -4800,6 +5053,18 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         return update.Description ?? update.WorkingDirectory ?? string.Empty;
+    }
+
+    private static string ResolveToolPrimaryPath(AcpToolCallUpdate update)
+    {
+        if (update.Diffs.Count > 0 && !string.IsNullOrWhiteSpace(update.Diffs[0].Path))
+        {
+            return update.Diffs[0].Path;
+        }
+
+        return update.Locations.Count > 0 && !string.IsNullOrWhiteSpace(update.Locations[0].Path)
+            ? update.Locations[0].Path
+            : string.Empty;
     }
 
     private static string MapToolStatus(string? status) =>

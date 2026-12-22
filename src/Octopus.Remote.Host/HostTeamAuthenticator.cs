@@ -468,6 +468,7 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.UsageSummary
                 or RemoteMethods.TransportP2pHandshake
                 or RemoteMethods.TeamSessionMeta
+                or RemoteMethods.DesktopStatus
                 => principal.HasLevel(LevelViewer)
                     ? (true, null)
                     : (false, "access_level_denied"),
@@ -487,10 +488,15 @@ public static class HostRpcAccessPolicy
                     ? (true, null)
                     : (false, "file_read_denied"),
 
-            // Terminal write / resize / execution
+            // Terminal write / resize / execution & interactive cloud desktop
             RemoteMethods.SessionResize
                 or RemoteMethods.ProcessRun
                 or RemoteMethods.SystemSignalProcess
+                or RemoteMethods.DesktopEnsure
+                or RemoteMethods.DesktopAttach
+                or RemoteMethods.DesktopDetach
+                or RemoteMethods.DesktopStop
+                or RemoteMethods.DesktopOpenUrl
                 => principal.HasLevel(LevelOperator) && principal.HasPermission("cloud.machine.shell")
                     ? (true, null)
                     : (false, "terminal_write_denied"),
@@ -515,6 +521,7 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.BotChatCreate
                 or RemoteMethods.BotChatOpen
                 or RemoteMethods.BotChatClose
+                or RemoteMethods.BotChatClear
                 or RemoteMethods.BotChatRename
                 or RemoteMethods.BotChatDelete
                 or RemoteMethods.BotItemCreate

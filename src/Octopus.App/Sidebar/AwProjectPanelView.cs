@@ -16,7 +16,6 @@ public sealed record AwSessionDropTarget(string TargetSessionId, bool InsertAfte
 
 /// <summary>
 /// Classic primary project sidebar panel:
-/// Row 0: Device Echo Pill (always shown when a device is active, localized status text),
 /// Row 1: Group Name (when project belongs to a group),
 /// Row 2: Project Name (hover pencil + inline rename),
 /// Row 3: Project Path + Run/Test pill,
@@ -133,55 +132,6 @@ public sealed class AwProjectPanelView : Component
         {
             _isRenamingProject = false;
             _renamingProjectId = null;
-        }
-
-        // Row 0: Device Echo Pill — ALWAYS shown when CurrentDevice is present (no duplicate "+" button)
-        if (state?.CurrentDevice is { } device)
-        {
-            var dotClass = device.Status switch
-            {
-                AwDeviceConnectionStatus.Online => "octopus-status-dot online",
-                AwDeviceConnectionStatus.Connecting => "octopus-status-dot waiting",
-                AwDeviceConnectionStatus.SshReady => "octopus-status-dot",
-                _ => "octopus-status-dot offline",
-            };
-            var dotStyle = device.Status switch
-            {
-                AwDeviceConnectionStatus.SshReady => "background-color:var(--arc-accent);",
-                AwDeviceConnectionStatus.Offline => "opacity:0.55;",
-                _ => string.Empty,
-            };
-            var deviceTip = AppLangResources.Get(AppLangResourceKind.DeviceSwitchHeader);
-            var deviceEcho = new Div
-            {
-                Class = "octopus-panel-device-echo",
-                OnClick = _ => state.ToggleDeviceSwitcher(),
-                Children =
-                [
-                    new Div { Class = dotClass, Style = dotStyle },
-                    new Text(device.Name)
-                    {
-                        Style = "font-size:var(--arc-type-xs, 11px);font-weight:600;color:var(--arc-foreground);max-width:130px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
-                    },
-                    new Text(device.StatusText)
-                    {
-                        Style = "font-size:var(--arc-type-xs, 11px);color:var(--arc-text-muted);flex-shrink:0;",
-                    },
-                    new Svg(ArcIcons.ChevronDown)
-                    {
-                        Style = "width:11px;height:11px;color:var(--arc-text-muted);flex-shrink:0;",
-                    },
-                ],
-            };
-            deviceEcho.Attributes["data-slot"] = "panel-device-echo";
-            deviceEcho.Attributes["title"] = deviceTip;
-            deviceEcho.Attributes["aria-label"] = deviceTip;
-
-            children.Add(new Div
-            {
-                Class = "octopus-panel-device-row",
-                Children = [deviceEcho],
-            });
         }
 
         var contentChildren = new NodeList();

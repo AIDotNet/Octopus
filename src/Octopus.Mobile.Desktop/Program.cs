@@ -40,7 +40,16 @@ internal static class Program
 
         var application = new MobileAwApplication();
 
+        const long mib = 1024L * 1024L;
         using var builder = AwAppBuilder.Create()
+            .UseRenderCacheOptions(static options =>
+            {
+                options.MaxGpuResourceBytes = 32 * mib;
+                options.MaxGpuImageCacheBytes = 12 * mib;
+                options.MaxGpuLayerCacheBytes = 10 * mib;
+                options.MaxRasterImageCacheBytes = 12 * mib;
+                options.MaxGlyphCacheBytes = 4 * mib;
+            })
             .ConfigureFonts(static fonts => fonts.UseArcFonts())
             .UseMedia()
             .UseAppId("dev.octopus.mobile.preview")

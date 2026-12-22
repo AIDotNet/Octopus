@@ -102,6 +102,7 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
     private int _ghostAnchorColumn = 1;
     private IReadOnlyList<AwMarkdownChecklistItem> _markdownChecklistItems = [];
     private AwMarkdownFrontmatter? _markdownFrontmatter;
+    private bool _isHostVisible = true;
     private bool _disposed;
 
     public AwFileTabState(AwFileLocation location, AwFileKind? kind = null, string? languageId = null)
@@ -130,6 +131,30 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
     public bool HasBom => _hasBom;
 
     public string LineEnding => _newLine;
+
+    public bool IsHostVisible => _isHostVisible;
+
+    /// <summary>Captured <see cref="AwA.Arc.CodeEditorViewState"/> preserving scroll &amp; cursor across tab switches (#415).</summary>
+    public AwA.Arc.CodeEditorViewState? SavedCodeEditorViewState { get; set; }
+
+    /// <summary>Captured vertical scroll offset for Markdown preview mode across tab switches (#415).</summary>
+    public double SavedMarkdownScrollOffsetY { get; set; }
+
+    /// <summary>True once a Markdown preview scroll offset has been recorded for this file tab.</summary>
+    public bool HasSavedMarkdownScrollPosition { get; set; }
+
+    public event EventHandler<bool>? HostVisibilityChanged;
+
+    public void SetHostVisible(bool visible)
+    {
+        if (_isHostVisible == visible)
+        {
+            return;
+        }
+
+        _isHostVisible = visible;
+        HostVisibilityChanged?.Invoke(this, visible);
+    }
 
     public bool IsWatchingLocalFile
     {

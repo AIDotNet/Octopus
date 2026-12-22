@@ -84,6 +84,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     private readonly IPluginCatalog? _pluginCatalog;
     private readonly PluginManager? _pluginManager;
     private readonly IGitHubTaskProvider? _taskProvider;
+    private readonly ICloudDesktopHostService? _desktop;
     private readonly HostAgentModels _agentModels;
     private readonly HeadlessTerminalRegistry _sessions = new();
     private readonly Lock _projectsGate = new();
@@ -141,7 +142,8 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         IGitHubTaskProvider? taskProvider = null,
         ISubagentService? subagents = null,
         BotChannelRuntime? channels = null,
-        IBotChannelStore? channelStore = null)
+        IBotChannelStore? channelStore = null,
+        ICloudDesktopHostService? desktop = null)
     {
         _projectsStore = projectsStore;
         _settings = settings;
@@ -173,6 +175,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         _groupMemberRuntime = groupMemberRuntime;
         _icons = icons;
         _activity = activity;
+        _desktop = desktop;
         _subagents = subagents;
         _usage = usage;
         _accounts = accounts;
@@ -1174,6 +1177,14 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     public Task PromptAsync(AcpPromptMessage prompt, PromptSenderContext? sender)
     {
         _ = sender;
+        var trimmedCommand = prompt.Text?.Trim();
+        if ((string.Equals(trimmedCommand, "/clear", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(trimmedCommand, "/reset", StringComparison.OrdinalIgnoreCase))
+            && (prompt.Attachments is null || prompt.Attachments.Count == 0)
+            && _bots?.FindBotByChatId(prompt.ItemId) is { } clearBot)
+        {
+            return ClearBotChatAsync(clearBot.Id, prompt.ItemId);
+        }
         // Sending a prompt is unmistakable user intent: reopen the chat first, mirroring the desktop host.
         // Passive operations (attach, cancel, respond, options) never resurrect closed chats (#391).
         if (_bots?.FindBotByChatId(prompt.ItemId) is { } promptBot
@@ -1499,7 +1510,9 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         var providersChanged = await HostProviderSettingsHelper.ApplyProviderUpdatesAsync(
             _providers,
             request,
-            cancellationToken).ConfigureAwait(false);
+            cancellationToken,
+            _catalog,
+            _scanner).ConfigureAwait(false);
         if (request.SyncCoWorkProviders == true && _cowork is not null)
         {
             try

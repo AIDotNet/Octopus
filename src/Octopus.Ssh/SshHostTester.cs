@@ -26,6 +26,10 @@ public sealed record SshTestResult(SshTestOutcome Outcome, string Detail = "");
 public interface ISshHostTester
 {
     Task<SshTestResult> TestAsync(SshHostDraft draft, CancellationToken cancellationToken = default);
+
+    /// <summary>Tests an SSH host using password / keyboard-interactive authentication via <c>SSH_ASKPASS</c> (#437).</summary>
+    Task<SshTestResult> TestWithPasswordAsync(SshHostDraft draft, string password, CancellationToken cancellationToken = default) =>
+        TestAsync(draft, cancellationToken);
 }
 
 /// <summary>
@@ -48,7 +52,7 @@ public sealed class SshHostTester(IProcessRunner runner) : ISshHostTester
         {
             return draft.Protocol == SshHostProtocol.Telnet
                 ? await TestTelnetAsync(draft, cancellationToken)
-                : await TestSshAsync(draft, cancellationToken);
+                : await TestSshAsync(draft, password: null, cancellationToken);
         }
         catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
         {
@@ -61,12 +65,38 @@ public sealed class SshHostTester(IProcessRunner runner) : ISshHostTester
         }
     }
 
+    public async Task<SshTestResult> TestWithPasswordAsync(SshHostDraft draft, string password, CancellationToken cancellationToken = default)
+    {
+        if (string.IsNullOrEmpty(password))
+        {
+            return new SshTestResult(SshTestOutcome.AuthenticationNeeded, "Password is required.");
+        }
+
+        try
+        {
+            return draft.Protocol == SshHostProtocol.Telnet
+                ? await TestTelnetAsync(draft, cancellationToken)
+                : await TestSshAsync(draft, password, cancellationToken);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            return new SshTestResult(SshTestOutcome.Failed, "Timed out");
+        }
+        catch (Exception e) when (e is not OperationCanceledException)
+        {
+            return new SshTestResult(SshTestOutcome.Failed, e.Message);
+        }
+    }
+
     /// <summary>The arguments of the ssh run that tests a host, as they are given to the program (nothing is quoted for a shell).</summary>
-    public static IReadOnlyList<string> Arguments(SshHostDraft draft)
+    public static IReadOnlyList<string> Arguments(SshHostDraft draft) => Arguments(draft, allowPasswordAuth: false);
+
+    /// <summary>Builds ssh test arguments, enabling <c>SSH_ASKPASS</c> password auth when <paramref name="allowPasswordAuth"/> is true (#437).</summary>
+    public static IReadOnlyList<string> Arguments(SshHostDraft draft, bool allowPasswordAuth)
     {
         var args = new List<string>
         {
-            "-o", "BatchMode=yes",
+            "-o", allowPasswordAuth ? "BatchMode=no" : "BatchMode=yes",
             "-o", "ConnectTimeout=" + (int)Timeout.TotalSeconds,
             // A test must leave nothing behind: a host key that is not known yet is not written to the known hosts.
             "-o", "StrictHostKeyChecking=no",
@@ -75,6 +105,10 @@ public sealed class SshHostTester(IProcessRunner runner) : ISshHostTester
             "-o", "ControlMaster=no",
             "-o", "ControlPath=none",
         };
+        if (allowPasswordAuth)
+        {
+            args.AddRange(["-o", "NumberOfPasswordPrompts=1"]);
+        }
         AddOption(args, "-p", draft.Port);
         AddOption(args, "-l", draft.User);
         AddOption(args, "-i", draft.IdentityFile);
@@ -98,9 +132,28 @@ public sealed class SshHostTester(IProcessRunner runner) : ISshHostTester
         }
     }
 
-    private async Task<SshTestResult> TestSshAsync(SshHostDraft draft, CancellationToken cancellationToken)
+    private async Task<SshTestResult> TestSshAsync(SshHostDraft draft, string? password, CancellationToken cancellationToken)
     {
-        var result = await runner.RunAsync("ssh", Arguments(draft), timeout: Timeout + TimeSpan.FromSeconds(5), cancellationToken: cancellationToken);
+        ProcessResult result;
+        if (!string.IsNullOrEmpty(password))
+        {
+            using var askPass = new SshAskPassSession(password);
+            result = await runner.RunAsync(
+                "ssh",
+                Arguments(draft, allowPasswordAuth: true),
+                environment: askPass.BuildEnvironment(),
+                timeout: Timeout + TimeSpan.FromSeconds(5),
+                cancellationToken: cancellationToken);
+        }
+        else
+        {
+            result = await runner.RunAsync(
+                "ssh",
+                Arguments(draft, allowPasswordAuth: false),
+                timeout: Timeout + TimeSpan.FromSeconds(5),
+                cancellationToken: cancellationToken);
+        }
+
         if (result.TimedOut)
         {
             return new SshTestResult(SshTestOutcome.Failed, "Timed out");
@@ -114,9 +167,7 @@ public sealed class SshHostTester(IProcessRunner runner) : ISshHostTester
         {
             return new SshTestResult(SshTestOutcome.Connected);
         }
-        if (detail.Contains("Permission denied", StringComparison.Ordinal)
-            || detail.Contains("Authentication failed", StringComparison.OrdinalIgnoreCase)
-            || detail.Contains("Too many authentication failures", StringComparison.OrdinalIgnoreCase))
+        if (SshAuthErrorDetector.IsAuthenticationFailure(detail) || SshAuthErrorDetector.IsAuthenticationFailure(result.StandardError))
         {
             return new SshTestResult(SshTestOutcome.AuthenticationNeeded, detail);
         }

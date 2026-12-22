@@ -312,6 +312,30 @@ public sealed class CoWorkGatewayProxy : IDisposable
         }
     }
 
+    /// <summary>
+    /// Joins an upstream gateway <paramref name="baseUrl"/> with an incoming request's raw path and query while
+    /// preserving any non-root path prefix on <paramref name="baseUrl"/> (for example,
+    /// <c>https://octoterm.si/v1/ai</c> + <c>/v1/messages</c> -&gt; <c>https://octoterm.si/v1/ai/v1/messages</c>).
+    /// </summary>
+    public static Uri BuildTargetUri(Uri baseUrl, string rawPathAndQuery)
+    {
+        ArgumentNullException.ThrowIfNull(baseUrl);
+        var relative = string.IsNullOrEmpty(rawPathAndQuery) ? "/" : rawPathAndQuery;
+        var basePath = baseUrl.AbsolutePath.TrimEnd('/');
+        if (string.IsNullOrEmpty(basePath))
+        {
+            return new Uri(baseUrl, relative);
+        }
+
+        if (!relative.StartsWith('/'))
+        {
+            relative = "/" + relative;
+        }
+
+        var root = new Uri(baseUrl.GetLeftPart(UriPartial.Authority), UriKind.Absolute);
+        return new Uri(root, basePath + relative);
+    }
+
     private Task<HttpResponseMessage> ForwardOnceAsync(
         HttpListenerRequest req,
         byte[]? requestBody,
@@ -319,7 +343,7 @@ public sealed class CoWorkGatewayProxy : IDisposable
         CancellationToken cancellationToken)
     {
         var rawPathAndQuery = req.RawUrl ?? "/";
-        var targetUri = new Uri(upstream.BaseUrl, rawPathAndQuery);
+        var targetUri = BuildTargetUri(upstream.BaseUrl, rawPathAndQuery);
         var outbound = new HttpRequestMessage(new HttpMethod(req.HttpMethod), targetUri);
         outbound.Headers.Authorization = new AuthenticationHeaderValue("Bearer", upstream.DelegatedAccessToken);
         outbound.Headers.TryAddWithoutValidation("User-Agent", _userAgent);

@@ -62,7 +62,7 @@ public sealed class AgentGuiParityTests
         using var mounted = session.MountNode(host, new Size(340, 720));
         var root = mounted.Root.RootElement;
 
-        // Rail parity slots
+        // Rail parity slots (device avatar removed from rail; device switcher moved to sidebar top bar)
         Assert.NotNull(FindByAttr(root, "data-slot", "octopus-rail"));
         Assert.NotNull(FindByAttr(root, "data-project-chip", "proj-1"));
         Assert.NotNull(FindByAttr(root, "data-slot", "rail-active-pill"));
@@ -70,10 +70,10 @@ public sealed class AgentGuiParityTests
         Assert.NotNull(FindByAttr(root, "data-slot", "rail-bot-chip"));
         Assert.NotNull(FindByAttr(root, "data-slot", "rail-marketplace-btn"));
         Assert.NotNull(FindByAttr(root, "data-slot", "rail-settings-btn"));
-        Assert.NotNull(FindByAttr(root, "data-slot", "rail-device-badge"));
+        Assert.Null(FindByAttr(root, "data-slot", "rail-device-badge"));
 
-        // Panel parity slots: remote device selector, dirty pill, compact session row with hover close/popout
-        Assert.NotNull(FindByAttr(root, "data-slot", "panel-device-echo"));
+        // Panel parity slots: dirty pill, compact session row with hover close/popout (device echo moved to sidebar lead)
+        Assert.Null(FindByAttr(root, "data-slot", "panel-device-echo"));
         Assert.NotNull(FindByAttr(root, "data-slot", "panel-new-session-btn"));
         Assert.NotNull(FindByAttr(root, "data-slot", "workspace-dirty-pill"));
         Assert.NotNull(FindByAttr(root, "data-session-row", "s-1"));
@@ -632,7 +632,7 @@ public sealed class AgentGuiParityTests
     }
 
     [Fact]
-    public void Timeline_work_group_tool_step_approval_and_trays_use_AwSmoothCollapse()
+    public void Timeline_work_group_and_tool_step_expand_instantly_while_approval_and_trays_use_AwSmoothCollapse()
     {
         using var session = AwTestApp.Fresh();
         ArcThemeManager.Apply(b => b.Motion(ArcMotionLevel.Reduced));
@@ -698,24 +698,18 @@ public sealed class AgentGuiParityTests
             session.PumpFrames(2);
             var root = mounted.Root.RootElement;
 
-            // 1. Work group starts collapsed via AwSmoothCollapse (lazy-unmounted)
-            var workCollapse = FindByAttr(root, "data-slot", "work-group-collapse");
-            Assert.NotNull(workCollapse);
-            Assert.Equal("false", workCollapse!.GetAttribute("data-expanded"));
-            Assert.Equal("0", workCollapse.GetAttribute("data-collapse-progress"));
+            // 1. Work group starts collapsed with its step log unmounted (Avalonia: Border IsVisible, no tween)
+            var workGroup = FindByAttr(root, "data-slot", "timeline-work-group");
+            Assert.NotNull(workGroup);
+            Assert.Equal("false", workGroup!.GetAttribute("data-expanded"));
             Assert.Null(FindByAttr(root, "data-slot", "timeline-tool-calls"));
 
-            // Expand work group -> mounts rail with collapsed thinking & tool step AwSmoothCollapse wrappers
+            // Expand work group -> lazily mounts the pure-text step log with collapsed thought & tool rows
             assistant.IsWorkGroupExpanded = true;
             session.PumpFrames(2);
-            workCollapse = FindByAttr(root, "data-slot", "work-group-collapse");
-            Assert.Equal("true", workCollapse?.GetAttribute("data-expanded"));
-            Assert.Equal("1", workCollapse?.GetAttribute("data-collapse-progress"));
+            Assert.Equal("true", FindByAttr(root, "data-slot", "timeline-work-group")?.GetAttribute("data-expanded"));
             Assert.NotNull(FindByAttr(root, "data-slot", "timeline-tool-calls"));
-
-            var toolCollapse = FindByAttr(root, "data-slot", "tool-detail-collapse");
-            Assert.NotNull(toolCollapse);
-            Assert.Equal("false", toolCollapse!.GetAttribute("data-expanded"));
+            Assert.NotNull(FindByAttr(root, "data-slot", "timeline-thinking-block"));
             Assert.Null(FindByAttr(root, "data-slot", "timeline-tool-details"));
 
             // Expand tool step -> mounts pure-text detail rail
@@ -723,9 +717,7 @@ public sealed class AgentGuiParityTests
             Assert.NotNull(toolHeader);
             ClickElement(mounted, toolHeader!);
             session.PumpFrames(2);
-            toolCollapse = FindByAttr(root, "data-slot", "tool-detail-collapse");
-            Assert.Equal("true", toolCollapse?.GetAttribute("data-expanded"));
-            Assert.Equal("1", toolCollapse?.GetAttribute("data-collapse-progress"));
+            Assert.Equal("true", FindByAttr(root, "data-slot", "timeline-tool-card")?.GetAttribute("data-expanded"));
             Assert.NotNull(FindByAttr(root, "data-slot", "timeline-tool-details"));
             Assert.NotNull(FindByAttr(root, "data-slot", "timeline-tool-diff"));
             Assert.NotNull(FindByAttr(root, "data-slot", "timeline-tool-stdout"));
@@ -802,23 +794,29 @@ public sealed class AgentGuiParityTests
                 assistant.ToolCalls.Add(new AwToolCallStep
                 {
                     Id = $"tc-{i}",
-                    Title = "Bash",
-                    Target = $"step-{i}",
+                    Title = $"step-{i}",
+                    Kind = "execute",
                     Status = i == 6 ? "running" : "completed",
                 });
             }
 
             tabState.Messages.Add(assistant);
 
-            var lines = assistant.GetLiveTickerLines(static s => s);
-            Assert.Equal(AwTimelineMessageItem.MaxLiveTickerRows, lines.Count);
-            Assert.Equal("tc-2", lines[0].Key);
-            Assert.Equal("tc-6", lines[^1].Key);
-            Assert.Equal(0.28, lines[0].Opacity, precision: 2);
-            Assert.Equal(0.40, lines[1].Opacity, precision: 2);
-            Assert.Equal(0.56, lines[2].Opacity, precision: 2);
-            Assert.Equal(0.76, lines[3].Opacity, precision: 2);
-            Assert.Equal(1.00, lines[4].Opacity, precision: 2);
+            // Latest five steps in creation order with the Avalonia distance opacities.
+            var cluster = Assert.IsType<AwWorkClusterSegment>(Assert.Single(assistant.GetRenderSegments()));
+            var model = new AwWorkTickerModel();
+            model.Sync(cluster.Steps);
+            Assert.Equal(AwWorkTickerModel.MaxLines, model.VisibleCount);
+            Assert.Equal("step-2", model.GetLine(0).Target);
+            Assert.Equal("step-6", model.GetLine(4).Target);
+            Assert.True(model.GetLine(4).IsRunning);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.AgentGuiStepVerbExecActive), model.GetLine(4).Verb);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.AgentGuiStepVerbExecDone), model.GetLine(0).Verb);
+            Assert.Equal(0.28, AwWorkTickerShift.ComputeRowOpacity(0, 5), precision: 2);
+            Assert.Equal(0.40, AwWorkTickerShift.ComputeRowOpacity(1, 5), precision: 2);
+            Assert.Equal(0.56, AwWorkTickerShift.ComputeRowOpacity(2, 5), precision: 2);
+            Assert.Equal(0.76, AwWorkTickerShift.ComputeRowOpacity(3, 5), precision: 2);
+            Assert.Equal(1.00, AwWorkTickerShift.ComputeRowOpacity(4, 5), precision: 2);
 
             var tabView = new AwAgentGuiTabView
             {
@@ -830,29 +828,26 @@ public sealed class AgentGuiParityTests
             session.PumpFrames(2);
             var root = mounted.Root.RootElement;
 
-            var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
-            Assert.Equal(isZh ? "工作区" : "Workspace", assistant.WorkGroupHeaderTitle);
+            Assert.Equal(AppLangResources.Get(AppLangResourceKind.AgentGuiWorkAreaLabel), assistant.WorkGroupHeaderTitle);
+            Assert.Equal(
+                AppLangResources.Format(AppLangResourceKind.AgentGuiWorkCountExec, 6) + " · "
+                + AppLangResources.Format(AppLangResourceKind.AgentGuiWorkCountThink, 1),
+                assistant.WorkGroupHeaderCounts);
 
-            var tickerCollapse = FindByAttr(root, "data-slot", "work-group-ticker-collapse");
-            Assert.NotNull(tickerCollapse);
-            Assert.Equal("true", tickerCollapse!.GetAttribute("data-expanded"));
+            Assert.NotNull(FindByAttr(root, "data-slot", "timeline-work-ticker"));
+            Assert.Equal(5, FindAllByAttr(root, "data-slot", "timeline-work-ticker-row").Count);
 
-            var tickerRows = FindAllByAttr(root, "data-slot", "timeline-work-ticker-row");
-            Assert.Equal(5, tickerRows.Count);
-
-            // Expanding full work group dynamically collapses the 5-row live ticker.
+            // Expanding the work group unmounts the live ticker.
             assistant.IsWorkGroupExpanded = true;
             session.PumpFrames(2);
-            tickerCollapse = FindByAttr(root, "data-slot", "work-group-ticker-collapse");
-            Assert.Equal("false", tickerCollapse?.GetAttribute("data-expanded"));
+            Assert.Null(FindByAttr(root, "data-slot", "timeline-work-ticker"));
 
-            // Finishing the turn collapses the live ticker even when the work group is collapsed.
+            // Finishing the turn removes the live ticker and seals the header to the completed summary.
             assistant.IsWorkGroupExpanded = false;
             assistant.IsStreaming = false;
             session.PumpFrames(2);
-            tickerCollapse = FindByAttr(root, "data-slot", "work-group-ticker-collapse");
-            Assert.Equal("false", tickerCollapse?.GetAttribute("data-expanded"));
-            Assert.Equal(isZh ? "已完成 7 步" : "Completed 7 steps", assistant.WorkGroupHeaderTitle);
+            Assert.Null(FindByAttr(root, "data-slot", "timeline-work-ticker"));
+            Assert.Equal(AppLangResources.Format(AppLangResourceKind.AgentGuiWorkCompletedSteps, 7), assistant.WorkGroupHeaderTitle);
 
             // In-place tool step status/duration mutation must immediately re-render the row (live subscription).
             assistant.IsStreaming = true;
@@ -860,6 +855,7 @@ public sealed class AgentGuiParityTests
             session.PumpFrames(2);
             Assert.NotNull(FindByAttr(root, "data-slot", "timeline-work-waiting"));
 
+            assistant.IsStreaming = false;
             assistant.WorkGroupDurationText = "1.2s";
             session.PumpFrames(2);
             Assert.Equal("1.2s", ExtractText(FindByAttr(root, "data-slot", "timeline-work-duration")));
@@ -976,7 +972,7 @@ public sealed class AgentGuiParityTests
         Assert.False(shortUser.CanCollapseUserTurn);
         Assert.True(longUser.CanCollapseUserTurn);
         Assert.True(longUser.IsCollapsedUserTurn);
-        Assert.Equal("· Bash 1", assistant.WorkGroupHeaderCounts);
+        Assert.Equal("· " + AppLangResources.Format(AppLangResourceKind.AgentGuiWorkShortOther, 1), assistant.WorkGroupHeaderCounts);
 
         var timeline = new AwAgentTimelineView
         {
@@ -1224,6 +1220,46 @@ public sealed class AgentGuiParityTests
         Assert.Equal("true", doneFill!.GetAttribute("data-done"));
         Assert.Null(FindByAttr(root, "data-slot", "activity-tray-summary"));
         Assert.Null(FindByAttr(root, "data-slot", "activity-tray-active-task"));
+    }
+
+    [Fact]
+    public void ActivityTray_renders_paused_icon_and_badge_without_spinner_when_workflow_tasks_settle_paused()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwActivityTrayState { IsExpanded = true };
+        state.WorkflowTasks.Add(new AwWorkflowTaskItem("t1", "#1", "Inspect models", "completed"));
+        state.WorkflowTasks.Add(new AwWorkflowTaskItem("t2", "#2", "Patch views", "in_progress", ActiveForm: "Patching views..."));
+        state.WorkflowTasks.Add(new AwWorkflowTaskItem("t3", "#3", "Run tests", "pending"));
+        state.NotifyDerivedChanged();
+
+        var view = new AwActivityTrayView { State = state };
+        using var mounted = session.MountNode(view, new Size(760, 260));
+        session.PumpFrames(2);
+        var root = mounted.Root.RootElement;
+
+        Assert.NotNull(FindByAttr(root, "data-slot", "activity-tray-spinner"));
+        Assert.Null(FindByAttr(root, "data-slot", "activity-tray-paused"));
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.AgentGuiTaskInProgress), ExtractText(root), StringComparison.Ordinal);
+
+        Assert.True(state.SettleInProgressWorkflowTasks());
+        session.PumpFrames(2);
+
+        var tray = FindByAttr(root, "data-slot", "activity-tray");
+        Assert.NotNull(tray);
+        Assert.Equal("false", tray!.GetAttribute("data-running"));
+        Assert.Equal("true", tray.GetAttribute("data-paused"));
+        Assert.Equal("true", tray.GetAttribute("data-muted"));
+        Assert.Null(FindByAttr(root, "data-slot", "activity-tray-spinner"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "activity-tray-paused"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-task-paused-icon"));
+
+        var pausedRow = FindByAttr(root, "data-status", "paused");
+        Assert.NotNull(pausedRow);
+        var renderedText = ExtractText(root);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.AgentGuiTaskPaused), renderedText, StringComparison.Ordinal);
+        Assert.DoesNotContain(AppLangResources.Get(AppLangResourceKind.AgentGuiTaskInProgress), renderedText, StringComparison.Ordinal);
+        Assert.DoesNotContain("Patching views...", renderedText, StringComparison.Ordinal);
     }
 
     [Fact]

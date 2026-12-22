@@ -5,6 +5,7 @@ using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Platform;
 using Octopus.Mobile.Shell;
+using Octopus.Mobile.Teams;
 using Octopus.Mobile.Workspace;
 using MobileButton = AwA.Arc.Mobile.Button;
 using MobileButtonVariant = AwA.Arc.Mobile.ButtonVariant;
@@ -51,16 +52,19 @@ public sealed class DevicesTabView : Component
             var activeTeam = workspace.Teams.FirstOrDefault(t => string.Equals(t.Id, workspace.ActiveTeamId, StringComparison.Ordinal));
             var teamsRow = new ListGroup
             {
-                Header = "Teams",
+                Header = MobileLangResources.Get(MobileLangResourceKind.TeamsTitle),
                 Inset = true,
+                Class = "mob-list-group",
                 Children =
                 [
                     new ListItem
                     {
-                        Title = activeTeam?.Name ?? "Team Spaces",
+                        Title = activeTeam?.Name ?? MobileLangResources.Get(MobileLangResourceKind.TeamsSpacesHeader),
                         Description = activeTeam is not null
-                            ? $"{activeTeam.Role} · {activeTeam.MachineCount} machines"
-                            : "Switch team spaces & open team machines",
+                            ? MobileLangResources.Format(
+                                MobileLangResourceKind.TeamsActiveSummaryFormat,
+                                [TeamsPage.FormatRole(activeTeam.Role), activeTeam.MachineCount])
+                            : MobileLangResources.Get(MobileLangResourceKind.TeamsDevicesEntrySubtitle),
                         Icon = ArcIcons.Users,
                         ShowChevron = true,
                         OnClick = _ => Navigator?.ShowTeams(),
@@ -87,6 +91,7 @@ public sealed class DevicesTabView : Component
             {
                 Header = MobileLangResources.Get(MobileLangResourceKind.HostsOnline),
                 Inset = true,
+                Class = "mob-list-group",
                 Children = [.. rows],
             });
         }
@@ -102,6 +107,7 @@ public sealed class DevicesTabView : Component
             {
                 Header = MobileLangResources.Get(MobileLangResourceKind.HostsOffline),
                 Inset = true,
+                Class = "mob-list-group",
                 Children = [.. rows],
             });
         }
@@ -139,21 +145,46 @@ public sealed class DevicesTabView : Component
             {
                 Header = MobileLangResources.Get(MobileLangResourceKind.HostsNotPaired),
                 Inset = true,
+                Class = "mob-list-group",
                 Children = [.. rows],
             });
         }
 
-        children.Add(new MobileButton
+        if (online.Count == 0 && offline.Count == 0 && unpaired.Count == 0)
         {
-            Label = MobileLangResources.Get(MobileLangResourceKind.AddHost),
-            Icon = ArcIcons.Plus,
-            Variant = MobileButtonVariant.Tinted,
-            FullWidth = true,
-            Class = "mob-btn-stretch",
-            OnClick = _ => Navigator?.ShowAddHost(),
-        });
+            children.Add(new Div
+            {
+                Class = "mob-card",
+                Children =
+                [
+                    new Text(MobileLangResources.Get(MobileLangResourceKind.HostsEmpty)) { Class = "mob-card-title" },
+                    new Text(MobileLangResources.Get(MobileLangResourceKind.AddHostHint)) { Class = "mob-card-muted" },
+                    new MobileButton
+                    {
+                        Label = MobileLangResources.Get(MobileLangResourceKind.AddHost),
+                        Icon = ArcIcons.Plus,
+                        Variant = MobileButtonVariant.Filled,
+                        FullWidth = true,
+                        Class = "mob-btn-stretch",
+                        OnClick = _ => Navigator?.ShowAddHost(),
+                    },
+                ],
+            });
+        }
+        else
+        {
+            children.Add(new MobileButton
+            {
+                Label = MobileLangResources.Get(MobileLangResourceKind.AddHost),
+                Icon = ArcIcons.Plus,
+                Variant = MobileButtonVariant.Tinted,
+                FullWidth = true,
+                Class = "mob-btn-stretch",
+                OnClick = _ => Navigator?.ShowAddHost(),
+            });
+        }
 
-        var root = new Div { Class = "mob-body", Children = [.. children] };
+        var root = new Div { Class = "mob-body mob-body-tabbed", Children = [.. children] };
         root.Attributes["data-testid"] = "devices-tab-view";
         return root;
     }
@@ -338,6 +369,11 @@ public sealed class DevicesTabView : Component
                     Icon: ArcIcons.RefreshCw,
                     Primary: true,
                     OnInvoke: () => _ = workspace.RefreshAsync()),
+                new SwipeRowAction(
+                    Label: MobileLangResources.Get(MobileLangResourceKind.TunnelsDelete),
+                    Icon: ArcIcons.Trash2,
+                    Destructive: true,
+                    OnInvoke: () => _ = workspace.RemoveHostAsync(host)),
             ],
             Children =
             [
