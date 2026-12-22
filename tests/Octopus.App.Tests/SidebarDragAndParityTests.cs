@@ -383,10 +383,15 @@ public sealed class SidebarDragAndParityTests
             var grpA = projectService.AddGroup("Group A", [pA1.Id, pA2.Id]);
             var grpB = projectService.AddGroup("Group B", [pB1.Id, pB2.Id, pB3.Id]);
 
-            var sessionA1 = new ProjectItem { Id = "sess-a1", Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "BG A1" };
+            var fileA1 = Path.Combine(dirA1, "a1.txt");
+            var fileB3 = Path.Combine(dirB3, "b3.txt");
+            await File.WriteAllTextAsync(fileA1, "alpha", ct);
+            await File.WriteAllTextAsync(fileB3, "beta", ct);
+
+            var sessionA1 = new ProjectItem { Id = "sess-a1", Kind = ProjectItemKind.File, FilePath = fileA1, Title = "BG A1" };
             var sessionB1 = new ProjectItem { Id = "sess-b1", Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "BG B1" };
             var sessionB3 = new ProjectItem { Id = "sess-b3", Kind = ProjectItemKind.Terminal, Title = "Term B3" };
-            var sessionB3Alt = new ProjectItem { Id = "sess-b3-alt", Kind = ProjectItemKind.Terminal, Title = "Term B3 Alt" };
+            var sessionB3Alt = new ProjectItem { Id = "sess-b3-alt", Kind = ProjectItemKind.File, FilePath = fileB3, Title = "File B3 Alt" };
             projectService.AddItem(pA1, sessionA1, activate: false);
             projectService.AddItem(pB1, sessionB1, activate: false);
             projectService.AddItem(pB3, sessionB3, activate: false);
