@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Security.Cryptography;
 using System.Text;
 using System.Text.Json;
@@ -16,11 +17,16 @@ namespace Octopus.Storage;
 public sealed class TeamConfigService : ITeamConfigService
 {
     private const long MaxTeamConfigBytes = 2 * 1024 * 1024;
+    private const int MaxCachedFiles = 256;
+
+    private static readonly StringComparer PathComparer =
+        OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
 
     private readonly ISettingsStore _settings;
     private readonly ISecretStore? _secrets;
     private readonly Func<string, string?> _envReader;
-    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, TeamCloudConfigSnapshot> _cloudConfigs = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, TeamCloudConfigSnapshot> _cloudConfigs = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, CachedTeamConfigEntry> _fileCache = new(PathComparer);
 
     public TeamConfigService(
         ISettingsStore settings,
@@ -76,40 +82,86 @@ public sealed class TeamConfigService : ITeamConfigService
 
     public TeamConfigLoadResult LoadFromRoot(string? workspaceRoot, string? fallbackProjectRoot = null, string? trustKey = null)
     {
-        var (filePath, effectiveRoot) = ResolveTeamConfigFile(workspaceRoot, fallbackProjectRoot);
-        if (filePath is null || effectiveRoot is null)
+        var (info, effectiveRoot) = ResolveTeamConfigFileInfo(workspaceRoot, fallbackProjectRoot);
+        if (info is null || effectiveRoot is null)
         {
             return TeamConfigLoadResult.Empty;
         }
 
+        var filePath = info.FullName;
         var resolvedTrustKey = !string.IsNullOrWhiteSpace(trustKey)
             ? trustKey.Trim()
             : NormalizeTrustKeyPath(fallbackProjectRoot ?? effectiveRoot);
 
+        long lastWriteTicks;
+        long fileLength;
+        try
+        {
+            if (!info.Exists || info.Length == 0)
+            {
+                _fileCache.TryRemove(filePath, out _);
+                return TeamConfigLoadResult.Empty;
+            }
+
+            fileLength = info.Length;
+            lastWriteTicks = info.LastWriteTimeUtc.Ticks;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
+        {
+            return InvalidResult(
+                filePath,
+                effectiveRoot,
+                resolvedTrustKey,
+                new TeamConfigWarning(
+                    TeamConfigWarningKind.InvalidJson,
+                    TeamConfigDocument.RelativeFilePath,
+                    $"Could not read .octopus/team.json: {ex.Message}"));
+        }
+
+        // Reuse the parsed/sanitized result + canonical SHA-256 whenever the file's stat metadata is unchanged,
+        // while still re-evaluating Workspace Trust against current settings on every call.
+        if (_fileCache.TryGetValue(filePath, out var cached)
+            && cached.LastWriteTicks == lastWriteTicks
+            && cached.FileLength == fileLength
+            && PathComparer.Equals(cached.EffectiveRoot, effectiveRoot))
+        {
+            return ProjectCachedResult(cached.Result, resolvedTrustKey);
+        }
+
+        if (fileLength > MaxTeamConfigBytes)
+        {
+            var oversized = InvalidResult(
+                filePath,
+                effectiveRoot,
+                resolvedTrustKey,
+                new TeamConfigWarning(
+                    TeamConfigWarningKind.InvalidJson,
+                    TeamConfigDocument.RelativeFilePath,
+                    ".octopus/team.json exceeds maximum allowed size and was ignored."));
+            CacheFileResult(filePath, effectiveRoot, lastWriteTicks, fileLength, oversized);
+            return oversized;
+        }
+
         TeamConfigDocument? raw;
         try
         {
-            var info = new FileInfo(filePath);
-            if (!info.Exists || info.Length == 0)
-            {
-                return TeamConfigLoadResult.Empty;
-            }
-            if (info.Length > MaxTeamConfigBytes)
-            {
-                return InvalidResult(
-                    filePath,
-                    effectiveRoot,
-                    resolvedTrustKey,
-                    new TeamConfigWarning(
-                        TeamConfigWarningKind.InvalidJson,
-                        TeamConfigDocument.RelativeFilePath,
-                        ".octopus/team.json exceeds maximum allowed size and was ignored."));
-            }
-
             var json = File.ReadAllText(filePath, Encoding.UTF8);
             raw = JsonSerializer.Deserialize(json, TeamConfigJsonContext.Default.TeamConfigDocument);
         }
-        catch (Exception ex) when (ex is JsonException or IOException or UnauthorizedAccessException or NotSupportedException)
+        catch (JsonException ex)
+        {
+            var malformed = InvalidResult(
+                filePath,
+                effectiveRoot,
+                resolvedTrustKey,
+                new TeamConfigWarning(
+                    TeamConfigWarningKind.InvalidJson,
+                    TeamConfigDocument.RelativeFilePath,
+                    $"Could not read .octopus/team.json: {ex.Message}"));
+            CacheFileResult(filePath, effectiveRoot, lastWriteTicks, fileLength, malformed);
+            return malformed;
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or NotSupportedException)
         {
             return InvalidResult(
                 filePath,
@@ -123,7 +175,7 @@ public sealed class TeamConfigService : ITeamConfigService
 
         if (raw is null)
         {
-            return InvalidResult(
+            var emptyResult = InvalidResult(
                 filePath,
                 effectiveRoot,
                 resolvedTrustKey,
@@ -131,11 +183,13 @@ public sealed class TeamConfigService : ITeamConfigService
                     TeamConfigWarningKind.InvalidJson,
                     TeamConfigDocument.RelativeFilePath,
                     ".octopus/team.json is empty or null."));
+            CacheFileResult(filePath, effectiveRoot, lastWriteTicks, fileLength, emptyResult);
+            return emptyResult;
         }
 
         if (raw.SchemaVersion != TeamConfigDocument.CurrentSchemaVersion)
         {
-            return InvalidResult(
+            var unsupported = InvalidResult(
                 filePath,
                 effectiveRoot,
                 resolvedTrustKey,
@@ -143,6 +197,8 @@ public sealed class TeamConfigService : ITeamConfigService
                     TeamConfigWarningKind.SchemaVersionUnsupported,
                     "schemaVersion",
                     $"Unsupported .octopus/team.json schemaVersion {raw.SchemaVersion} (expected {TeamConfigDocument.CurrentSchemaVersion})."));
+            CacheFileResult(filePath, effectiveRoot, lastWriteTicks, fileLength, unsupported);
+            return unsupported;
         }
 
         var warnings = new List<TeamConfigWarning>();
@@ -162,7 +218,7 @@ public sealed class TeamConfigService : ITeamConfigService
         var isTrusted = !hasExecutable || IsTrusted(resolvedTrustKey, executableHash);
         var requiresTrust = hasExecutable && !isTrusted;
 
-        return new TeamConfigLoadResult(
+        var loaded = new TeamConfigLoadResult(
             Exists: true,
             IsValid: true,
             FilePath: filePath,
@@ -177,7 +233,59 @@ public sealed class TeamConfigService : ITeamConfigService
             RequiresTrust: requiresTrust,
             ExecutableHash: executableHash,
             Warnings: warnings);
+
+        CacheFileResult(filePath, effectiveRoot, lastWriteTicks, fileLength, loaded);
+        return loaded;
     }
+
+    private TeamConfigLoadResult ProjectCachedResult(TeamConfigLoadResult cached, string resolvedTrustKey)
+    {
+        if (!cached.IsValid)
+        {
+            return string.Equals(cached.TrustKey, resolvedTrustKey, StringComparison.Ordinal)
+                ? cached
+                : cached with { TrustKey = resolvedTrustKey };
+        }
+
+        var hasExecutable = cached.HasExecutableEntries;
+        var isTrusted = !hasExecutable || IsTrusted(resolvedTrustKey, cached.ExecutableHash);
+        var requiresTrust = hasExecutable && !isTrusted;
+
+        if (string.Equals(cached.TrustKey, resolvedTrustKey, StringComparison.Ordinal)
+            && cached.IsTrusted == isTrusted
+            && cached.RequiresTrust == requiresTrust)
+        {
+            return cached;
+        }
+
+        return cached with
+        {
+            TrustKey = resolvedTrustKey,
+            IsTrusted = isTrusted,
+            RequiresTrust = requiresTrust,
+        };
+    }
+
+    private void CacheFileResult(
+        string filePath,
+        string effectiveRoot,
+        long lastWriteTicks,
+        long fileLength,
+        TeamConfigLoadResult result)
+    {
+        if (_fileCache.Count >= MaxCachedFiles && !_fileCache.ContainsKey(filePath))
+        {
+            _fileCache.Clear();
+        }
+
+        _fileCache[filePath] = new CachedTeamConfigEntry(effectiveRoot, lastWriteTicks, fileLength, result);
+    }
+
+    private sealed record CachedTeamConfigEntry(
+        string EffectiveRoot,
+        long LastWriteTicks,
+        long FileLength,
+        TeamConfigLoadResult Result);
 
     public bool IsTrusted(string trustKey, string? executableHash)
     {
@@ -869,6 +977,7 @@ public sealed class TeamConfigService : ITeamConfigService
         {
             var preview = await PreviewExportAsync(project, options, cancellationToken).ConfigureAwait(false);
             AtomicFile.WriteAllText(preview.TargetPath, preview.PreviewJson);
+            _fileCache.TryRemove(SafeFullPath(preview.TargetPath) ?? preview.TargetPath, out _);
 
             if (options.TrustExportedFile)
             {
@@ -976,17 +1085,19 @@ public sealed class TeamConfigService : ITeamConfigService
     public static string ResolveTrustKey(Project project) =>
         !string.IsNullOrWhiteSpace(project.Id) ? project.Id.Trim() : NormalizeTrustKeyPath(project.Path);
 
-    private static (string? FilePath, string? EffectiveRoot) ResolveTeamConfigFile(string? workspaceRoot, string? fallbackProjectRoot)
+    private static (FileInfo? Info, string? EffectiveRoot) ResolveTeamConfigFileInfo(string? workspaceRoot, string? fallbackProjectRoot)
     {
+        string? checkedWs = null;
         if (!string.IsNullOrWhiteSpace(workspaceRoot))
         {
             var fullWs = SafeFullPath(workspaceRoot);
             if (fullWs is not null)
             {
-                var candidate = Path.Combine(fullWs, ".octopus", "team.json");
-                if (File.Exists(candidate))
+                checkedWs = fullWs;
+                var info = new FileInfo(Path.Combine(fullWs, ".octopus", "team.json"));
+                if (info.Exists)
                 {
-                    return (candidate, fullWs);
+                    return (info, fullWs);
                 }
             }
         }
@@ -994,12 +1105,12 @@ public sealed class TeamConfigService : ITeamConfigService
         if (!string.IsNullOrWhiteSpace(fallbackProjectRoot))
         {
             var fullProj = SafeFullPath(fallbackProjectRoot);
-            if (fullProj is not null)
+            if (fullProj is not null && (checkedWs is null || !PathComparer.Equals(checkedWs, fullProj)))
             {
-                var candidate = Path.Combine(fullProj, ".octopus", "team.json");
-                if (File.Exists(candidate))
+                var info = new FileInfo(Path.Combine(fullProj, ".octopus", "team.json"));
+                if (info.Exists)
                 {
-                    return (candidate, fullProj);
+                    return (info, fullProj);
                 }
             }
         }

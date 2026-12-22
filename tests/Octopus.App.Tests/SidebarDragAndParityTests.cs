@@ -93,6 +93,28 @@ public sealed class SidebarDragAndParityTests
     }
 
     [Fact]
+    public void SidebarState_excludes_file_items_from_session_list()
+    {
+        var state = new AwSidebarState();
+        state.SetProjects([new AwProjectChipItem("p1", "Alpha", "/tmp/a")], []);
+
+        state.SetProjectSessions(
+            "p1",
+            [
+                new AwSessionRowItem("a1", "p1", "Claude", ProjectItemKind.Agent, AgentId: "claude"),
+                new AwSessionRowItem("f1", "p1", "README.md", ProjectItemKind.File),
+                new AwSessionRowItem("d1", "p1", "Program.cs (Diff)", ProjectItemKind.File),
+                new AwSessionRowItem("t1", "p1", "zsh", ProjectItemKind.Terminal),
+            ]);
+
+        state.AddSession(new AwSessionRowItem("f2", "p1", "Notes.md", ProjectItemKind.File));
+
+        var sessions = state.GetAllSessions("p1");
+        Assert.Equal(["a1", "t1"], sessions.Select(static s => s.Id).ToArray());
+        Assert.DoesNotContain(sessions, static s => s.Kind == ProjectItemKind.File);
+    }
+
+    [Fact]
     public async Task WorkbenchRuntime_persists_sidebar_drag_reorder_and_grouping_to_project_service()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -146,6 +168,163 @@ public sealed class SidebarDragAndParityTests
             // Ungroup Alpha via SidebarState drag event
             Assert.True(runtime.SidebarState.UngroupProject(pA.Id));
             Assert.Null(projectService.Projects.Single(p => p.Id == pA.Id).GroupId);
+        }
+        finally
+        {
+            AwAppHost.Reset();
+            AwAppHost.ConfigureOverrides = null;
+            AwAppHost.PlatformBackend = null;
+            AppLangResources.SetLanguage("zh-CN");
+            ArcThemeManager.Apply(ArcThemeState.Default);
+        }
+    }
+
+    [Fact]
+    public void SidebarState_SelectProject_keeps_selected_group_expanded_and_collapses_unselected_groups()
+    {
+        var state = new AwSidebarState();
+        state.SetProjects(
+            [
+                new AwProjectChipItem("p-ungrouped", "Solo", "/tmp/solo"),
+                new AwProjectChipItem("p-a1", "Alpha 1", "/tmp/a1", GroupId: "grp-a"),
+                new AwProjectChipItem("p-a2", "Alpha 2", "/tmp/a2", GroupId: "grp-a"),
+                new AwProjectChipItem("p-b1", "Beta 1", "/tmp/b1", GroupId: "grp-b"),
+            ],
+            [
+                new AwProjectGroupItem("grp-a", "Group A", "#0EA5E9", IsExpanded: true),
+                new AwProjectGroupItem("grp-b", "Group B", "#10B981", IsExpanded: true),
+            ]);
+
+        var expandedEvents = new List<string?>();
+        state.GroupExpandedChanged += (_, id) => expandedEvents.Add(id);
+
+        // Selecting a project in Group A keeps Group A expanded and collapses Group B
+        state.SelectProject("p-a1");
+        Assert.Equal("p-a1", state.ActiveProjectId);
+        Assert.True(state.GetProjectGroup("grp-a")!.IsExpanded);
+        Assert.False(state.GetProjectGroup("grp-b")!.IsExpanded);
+
+        // Selecting a project in Group B expands Group B and collapses Group A
+        state.SelectProject("p-b1");
+        Assert.Equal("p-b1", state.ActiveProjectId);
+        Assert.False(state.GetProjectGroup("grp-a")!.IsExpanded);
+        Assert.True(state.GetProjectGroup("grp-b")!.IsExpanded);
+
+        // Selecting an ungrouped project collapses all groups
+        state.SelectProject("p-ungrouped");
+        Assert.Equal("p-ungrouped", state.ActiveProjectId);
+        Assert.False(state.GetProjectGroup("grp-a")!.IsExpanded);
+        Assert.False(state.GetProjectGroup("grp-b")!.IsExpanded);
+
+        // ToggleGroupExpanded expands target group, collapses others, and notifies listeners
+        state.ToggleGroupExpanded("grp-a");
+        Assert.True(state.GetProjectGroup("grp-a")!.IsExpanded);
+        Assert.False(state.GetProjectGroup("grp-b")!.IsExpanded);
+
+        state.ToggleGroupExpanded("grp-b");
+        Assert.False(state.GetProjectGroup("grp-a")!.IsExpanded);
+        Assert.True(state.GetProjectGroup("grp-b")!.IsExpanded);
+
+        state.ToggleGroupExpanded("grp-b");
+        Assert.False(state.GetProjectGroup("grp-a")!.IsExpanded);
+        Assert.False(state.GetProjectGroup("grp-b")!.IsExpanded);
+        Assert.Equal(["grp-a", "grp-b", null], expandedEvents);
+
+        // Activating a session in the same project preserves manual collapse; switching project syncs group expansion
+        state.SelectProject("p-a1");
+        state.ToggleGroupExpanded("grp-a");
+        Assert.False(state.GetProjectGroup("grp-a")!.IsExpanded);
+
+        var sameProjectSession = new AwSessionRowItem("s-a", "p-a1", "Terminal", ProjectItemKind.Terminal);
+        var otherProjectSession = new AwSessionRowItem("s-b", "p-b1", "Terminal", ProjectItemKind.Terminal);
+        state.SetProjectSessions("p-a1", [sameProjectSession]);
+        state.SetProjectSessions("p-b1", [otherProjectSession]);
+
+        state.ActivateSession(sameProjectSession);
+        Assert.False(state.GetProjectGroup("grp-a")!.IsExpanded);
+
+        state.ActivateSession(otherProjectSession);
+        Assert.False(state.GetProjectGroup("grp-a")!.IsExpanded);
+        Assert.True(state.GetProjectGroup("grp-b")!.IsExpanded);
+    }
+
+    [Fact]
+    public async Task WorkbenchRuntime_selecting_grouped_project_keeps_its_group_expanded_and_collapses_other_groups()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        Directory.CreateDirectory(session.Paths.DataDirectory);
+        Directory.CreateDirectory(session.Paths.CacheDirectory);
+        Directory.CreateDirectory(session.Paths.Home);
+
+        try
+        {
+            AwAppHost.Reset();
+            AwAppHost.PlatformBackend = session.Platform;
+            AwAppHost.ConfigureOverrides = services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAppPaths>(session.Paths));
+                services.Replace(ServiceDescriptor.Singleton<IAutoStartService, NoAutoStartService>());
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new FileSecretStore(session.Paths)));
+                services.Replace(ServiceDescriptor.Singleton(new UserHome(session.Paths.Home)));
+                services.Replace(ServiceDescriptor.Singleton(new AgentCustomizationService(session.Paths.Home)));
+            };
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            var projectService = AwAppHost.Get<IProjectService>();
+            await runtime.InitializeAsync(ct);
+
+            var dirSolo = Path.Combine(session.Paths.Root, "solo");
+            var dirA1 = Path.Combine(session.Paths.Root, "a1");
+            var dirA2 = Path.Combine(session.Paths.Root, "a2");
+            var dirB1 = Path.Combine(session.Paths.Root, "b1");
+            Directory.CreateDirectory(dirSolo);
+            Directory.CreateDirectory(dirA1);
+            Directory.CreateDirectory(dirA2);
+            Directory.CreateDirectory(dirB1);
+
+            var pSolo = await runtime.AddProjectAsync(dirSolo, "Solo", activate: true, ct);
+            var pA1 = await runtime.AddProjectAsync(dirA1, "Alpha 1", activate: false, ct);
+            var pA2 = await runtime.AddProjectAsync(dirA2, "Alpha 2", activate: false, ct);
+            var pB1 = await runtime.AddProjectAsync(dirB1, "Beta 1", activate: false, ct);
+
+            var grpA = projectService.AddGroup("Group A", [pA1.Id, pA2.Id]);
+            var grpB = projectService.AddGroup("Group B", [pB1.Id]);
+            projectService.SetExpandedGroup(null);
+
+            // Expand Group A via sidebar rail toggle -> persisted in IProjectService
+            runtime.SidebarState.ToggleGroupExpanded(grpA.Id);
+            Assert.Equal(grpA.Id, projectService.ExpandedGroupId);
+            Assert.True(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
+            Assert.False(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
+
+            // Selecting a project inside Group A keeps Group A expanded and Group B collapsed
+            await runtime.SelectProjectAsync(pA1.Id, ct);
+            Assert.Equal(pA1.Id, projectService.Current?.Id);
+            Assert.Equal(grpA.Id, projectService.ExpandedGroupId);
+            Assert.True(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
+            Assert.False(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
+
+            // Selecting another project inside Group A still keeps Group A expanded
+            await runtime.SelectProjectAsync(pA2.Id, ct);
+            Assert.Equal(pA2.Id, projectService.Current?.Id);
+            Assert.Equal(grpA.Id, projectService.ExpandedGroupId);
+            Assert.True(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
+            Assert.False(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
+
+            // Selecting a project inside Group B expands Group B and collapses Group A
+            await runtime.SelectProjectAsync(pB1.Id, ct);
+            Assert.Equal(pB1.Id, projectService.Current?.Id);
+            Assert.Equal(grpB.Id, projectService.ExpandedGroupId);
+            Assert.False(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
+            Assert.True(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
+
+            // Selecting an ungrouped project collapses all groups
+            await runtime.SelectProjectAsync(pSolo.Id, ct);
+            Assert.Equal(pSolo.Id, projectService.Current?.Id);
+            Assert.Null(projectService.ExpandedGroupId);
+            Assert.False(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
+            Assert.False(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
         }
         finally
         {

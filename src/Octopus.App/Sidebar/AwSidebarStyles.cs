@@ -1,3 +1,4 @@
+using System.Collections.Concurrent;
 using System.Globalization;
 using AwA.Arc;
 using AwAUI.Platform;
@@ -22,8 +23,11 @@ public static partial class AwSidebarStyles
     public const int MaxCachedIcons = 64;
     public const long MaxCachedIconBytes = 16L * 1024 * 1024;
     private const long MaxSingleIconBytes = 4L * 1024 * 1024;
+    private const long IconPathCacheTtlMs = 15_000;
+    private const int MaxIconPathCacheEntries = 512;
 
     private static int s_registered;
+    private static readonly ConcurrentDictionary<string, (string? Path, long ExpiryTicks)> IconPathCache = new(StringComparer.Ordinal);
     private static readonly AwBoundedImageCache IconCache = new(
         "sidebar-icon",
         MaxCachedIcons,
@@ -34,7 +38,29 @@ public static partial class AwSidebarStyles
 
     internal static long CachedIconBytes => IconCache.TotalBytes;
 
-    public static void ClearIconCache() => IconCache.Clear();
+    public static void ClearIconCache()
+    {
+        IconCache.Clear();
+        IconPathCache.Clear();
+    }
+
+    public static void InvalidateIconPathCache(string? entityId = null)
+    {
+        if (string.IsNullOrWhiteSpace(entityId))
+        {
+            IconPathCache.Clear();
+            return;
+        }
+
+        var suffix = "\0" + entityId;
+        foreach (var key in IconPathCache.Keys)
+        {
+            if (key.EndsWith(suffix, StringComparison.Ordinal))
+            {
+                IconPathCache.TryRemove(key, out _);
+            }
+        }
+    }
 
     /// <summary>
     /// Returns true when <paramref name="e"/> represents a right-click or macOS Ctrl+click context-menu trigger
@@ -305,24 +331,47 @@ public static partial class AwSidebarStyles
 
         if (!string.IsNullOrWhiteSpace(entityId) && !string.IsNullOrWhiteSpace(dataDir))
         {
+            var cacheKey = string.Concat(dataDir, "\0", entityId);
+            var now = Environment.TickCount64;
+            if (IconPathCache.TryGetValue(cacheKey, out var cached) && now < cached.ExpiryTicks)
+            {
+                return cached.Path;
+            }
+
             var iconsDir = Path.Combine(dataDir, "project-icons");
-            var png = Path.Combine(iconsDir, entityId + ".png");
-            if (File.Exists(png))
+            string? resolved = null;
+            if (Directory.Exists(iconsDir))
             {
-                return png;
+                var png = Path.Combine(iconsDir, entityId + ".png");
+                if (File.Exists(png))
+                {
+                    resolved = png;
+                }
+                else
+                {
+                    var jpg = Path.Combine(iconsDir, entityId + ".jpg");
+                    if (File.Exists(jpg))
+                    {
+                        resolved = jpg;
+                    }
+                    else
+                    {
+                        var webp = Path.Combine(iconsDir, entityId + ".webp");
+                        if (File.Exists(webp))
+                        {
+                            resolved = webp;
+                        }
+                    }
+                }
             }
 
-            var jpg = Path.Combine(iconsDir, entityId + ".jpg");
-            if (File.Exists(jpg))
+            if (IconPathCache.Count >= MaxIconPathCacheEntries)
             {
-                return jpg;
+                IconPathCache.Clear();
             }
 
-            var webp = Path.Combine(iconsDir, entityId + ".webp");
-            if (File.Exists(webp))
-            {
-                return webp;
-            }
+            IconPathCache[cacheKey] = (resolved, now + IconPathCacheTtlMs);
+            return resolved;
         }
 
         return null;

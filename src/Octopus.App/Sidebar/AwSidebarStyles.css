@@ -377,38 +377,18 @@
 
 .octopus-rail-group-header {
     display: flex;
-    flex-direction: column;
     align-items: center;
     justify-content: center;
-    gap: 1px;
-    width: calc(100% - 4px);
-    min-width: var(--octopus-project-chip-size, 28px);
-    min-height: var(--octopus-group-header-height, 22px);
-    padding: 3px 2px 2px 2px;
+    width: var(--octopus-project-chip-size, 28px);
+    height: var(--octopus-group-header-height, 22px);
     border-radius: var(--octopus-theme-row-corner-radius, 6px);
     cursor: pointer;
     background-color: transparent;
-    box-sizing: border-box;
     transition: background-color 120ms ease;
 }
 
 .octopus-rail-group-header:hover {
     background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
-}
-
-.octopus-rail-group-header-label {
-    display: block;
-    width: 100%;
-    max-width: 100%;
-    font-size: 9px;
-    font-weight: 600;
-    line-height: 1.15;
-    text-align: center;
-    color: var(--arc-foreground);
-    white-space: nowrap;
-    overflow: hidden;
-    text-overflow: ellipsis;
-    box-sizing: border-box;
 }
 
 .octopus-rail-group-preview-grid {
@@ -1495,7 +1475,6 @@
     color: var(--arc-foreground);
     font-family: var(--arc-font-body);
     box-sizing: border-box;
-    animation: octopus-popover-in 120ms ease-out;
 }
 
 .octopus-device-popover-account-row {

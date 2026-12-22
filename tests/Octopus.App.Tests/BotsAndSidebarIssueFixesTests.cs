@@ -25,7 +25,7 @@ namespace Octopus.App.Tests;
 public sealed class BotsAndSidebarIssueFixesTests
 {
     [Fact]
-    public void ProjectGroupView_expanded_header_renders_visible_group_name_and_preserves_tooltip()
+    public void ProjectGroupView_expanded_header_shows_icon_only_and_preserves_tooltip()
     {
         using var session = AwTestApp.Fresh();
 
@@ -62,16 +62,13 @@ public sealed class BotsAndSidebarIssueFixesTests
             session.PumpFrames(2);
             var root = mounted.Root.RootElement;
             var header = Assert.IsAssignableFrom<Element>(FindByAttr(root, "data-rail-group-header", "grp-cloud"));
-            var label = Assert.IsAssignableFrom<Element>(FindByAttr(header, "data-slot", "rail-group-header-label"));
-
-            var headerText = CollectText(header);
-            Assert.Contains("Cloud Ops", headerText, StringComparison.Ordinal);
-            Assert.Contains("Cloud Ops", CollectText(label), StringComparison.Ordinal);
+            Assert.Null(FindByAttr(header, "data-slot", "rail-group-header-label"));
+            Assert.Equal(string.Empty, CollectText(header));
             Assert.Contains("Cloud Ops", header.GetAttribute("title") ?? string.Empty, StringComparison.Ordinal);
             Assert.Contains("Cloud Ops", header.GetAttribute("aria-label") ?? string.Empty, StringComparison.Ordinal);
         }
 
-        // Collapsed state keeps the compact 2x2 preview tile without the expanded header label.
+        // Collapsed state keeps the compact 2x2 preview tile without any header label.
         var collapsedHost = new Div
         {
             Class = "octopus-rail-column",
@@ -104,7 +101,7 @@ public sealed class BotsAndSidebarIssueFixesTests
     }
 
     [Fact]
-    public void ProjectRailView_distinguishes_multiple_expanded_groups_sharing_project_initials()
+    public void ProjectRailView_distinguishes_multiple_expanded_groups_via_header_tooltips()
     {
         using var session = AwTestApp.Fresh();
 
@@ -126,8 +123,10 @@ public sealed class BotsAndSidebarIssueFixesTests
         var workHeader = Assert.IsType<Element>(FindByAttr(root, "data-rail-group-header", "grp-work"));
         var personalHeader = Assert.IsType<Element>(FindByAttr(root, "data-rail-group-header", "grp-personal"));
 
-        Assert.Contains("Work", CollectText(workHeader), StringComparison.Ordinal);
-        Assert.Contains("Personal", CollectText(personalHeader), StringComparison.Ordinal);
+        Assert.Equal(string.Empty, CollectText(workHeader));
+        Assert.Equal(string.Empty, CollectText(personalHeader));
+        Assert.Contains("Work", workHeader.GetAttribute("title") ?? string.Empty, StringComparison.Ordinal);
+        Assert.Contains("Personal", personalHeader.GetAttribute("title") ?? string.Empty, StringComparison.Ordinal);
     }
 
     [Fact]

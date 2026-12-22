@@ -11,6 +11,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
+using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.App.AgentGui;
 using Octopus.App.AgentGui.Live;
@@ -102,13 +103,18 @@ public sealed class LiveRuntimeIntegrationTests
             Assert.False(fileView.State.HasUnsavedChanges);
             Assert.Contains("Saved from AwAUI", await File.ReadAllTextAsync(programPath, ct), StringComparison.Ordinal);
 
-            // 5. Open real Git diff tab
+            // 5. Open real Git diff tab -> collapses unchanged regions by default, and neither files nor diffs appear in sidebar sessions
             var programChange = repo.UnstagedChanges.First(static c => c.Path == "Program.cs");
             var diffPane = await runtime.OpenGitDiffTabAsync(repo.RootPath, programChange, ct);
             Assert.NotNull(diffPane);
             var diffView = Assert.IsType<AwDiffTabView>(diffPane!.Content);
+            Assert.True(diffView.State.HideUnchangedRegions);
             Assert.Contains("InitialVersion", diffView.State.OriginalText, StringComparison.Ordinal);
             Assert.Contains("HelloAwAUI", diffView.State.ModifiedText, StringComparison.Ordinal);
+            Assert.True(runtime.ActiveProjectDock!.Panes.ContainsKey(filePane.Id));
+            Assert.True(runtime.ActiveProjectDock.Panes.ContainsKey(diffPane.Id));
+            Assert.DoesNotContain(runtime.SidebarState.GetAllSessions(project.Id), s => s.Id == filePane.Id || s.Id == diffPane.Id);
+            Assert.DoesNotContain(runtime.SidebarState.GetAllSessions(project.Id), static s => s.Kind == ProjectItemKind.File);
 
             // 6. Open real HTML preview tab -> AutoFreezeOnOverlay unconditionally true
             var htmlPath = Path.Combine(projectDir, "index.html");
@@ -1654,6 +1660,618 @@ public sealed class LiveRuntimeIntegrationTests
         }
     }
 
+    [Fact]
+    public async Task AgentLaunchOptions_Prompt_waits_for_startup_then_auto_sends_once_without_leaving_in_composer()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "launch-prompt-auto-send");
+
+        try
+        {
+            var startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var fakeFactory = new GatedRecordingTransportFactory { StartGate = startGate.Task };
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(fakeFactory));
+            });
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "Launch Prompt", activate: true, ct);
+
+            var launch = new AgentLaunchOptions
+            {
+                Surface = AgentSurface.Gui,
+                Prompt = "  Summarize this repository  ",
+            };
+            var pane = runtime.OpenAgentTab("claude", launch: launch);
+            Assert.NotNull(pane);
+            var view = Assert.IsType<AwAgentGuiTabView>(pane!.Content);
+            var controller = runtime.FindAgentSession(pane.Id);
+            Assert.NotNull(controller);
+
+            // While startup is still pending, the prompt must NOT be left in Composer.InputText or sent prematurely.
+            await WaitUntilAsync(() => fakeFactory.StartCallCount == 1, ct);
+            Assert.Equal(string.Empty, view.State.Composer.InputText);
+            Assert.Empty(fakeFactory.SentPrompts);
+            Assert.Empty(view.State.Messages);
+
+            // Once startup finishes, the initial launch prompt is immediately dispatched automatically.
+            startGate.TrySetResult();
+            await WaitUntilAsync(() => view.State.Messages.Count == 2 && !controller!.IsBusy, ct);
+
+            Assert.Equal(["Summarize this repository"], fakeFactory.SentPrompts);
+            Assert.Equal(AwTimelineItemKind.User, view.State.Messages[0].Kind);
+            Assert.Equal("Summarize this repository", view.State.Messages[0].Text);
+            Assert.Equal(AwTimelineItemKind.Assistant, view.State.Messages[1].Kind);
+            Assert.Equal(string.Empty, view.State.Composer.InputText);
+            Assert.Null(controller!.PendingInitialPrompt);
+
+            // Reconnecting later must never re-send the consumed initial launch prompt.
+            fakeFactory.StartGate = null;
+            Assert.True(await runtime.RefreshAgentModelsAsync(pane.Id, ct));
+            Assert.Single(fakeFactory.SentPrompts);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
+    public async Task AgentLaunchOptions_DraftText_populates_composer_without_auto_sending()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "launch-draft-only");
+
+        try
+        {
+            var fakeFactory = new GatedRecordingTransportFactory();
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(fakeFactory));
+            });
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "Draft Only", activate: true, ct);
+
+            var pane = runtime.OpenAgentTab("claude", launch: new AgentLaunchOptions
+            {
+                Surface = AgentSurface.Gui,
+                DraftText = "Finish editing before send",
+            });
+            Assert.NotNull(pane);
+            var view = Assert.IsType<AwAgentGuiTabView>(pane!.Content);
+            var controller = runtime.FindAgentSession(pane.Id);
+            Assert.NotNull(controller);
+
+            await WaitUntilAsync(() => controller!.IsConnected, ct);
+            Assert.Equal("Finish editing before send", view.State.Composer.InputText);
+            Assert.Empty(fakeFactory.SentPrompts);
+            Assert.Empty(view.State.Messages);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
+    public async Task AgentLaunchOptions_Prompt_dispatches_after_reconnect_when_initial_start_fails()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "launch-prompt-retry");
+
+        try
+        {
+            var fakeFactory = new GatedRecordingTransportFactory { FailStart = true };
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(fakeFactory));
+            });
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "Retry Prompt", activate: true, ct);
+
+            var pane = runtime.OpenAgentTab("claude", launch: new AgentLaunchOptions
+            {
+                Surface = AgentSurface.Gui,
+                Prompt = "Run diagnostics after auth",
+            });
+            Assert.NotNull(pane);
+            var view = Assert.IsType<AwAgentGuiTabView>(pane!.Content);
+            var controller = runtime.FindAgentSession(pane.Id);
+            Assert.NotNull(controller);
+
+            await WaitUntilAsync(() => fakeFactory.StartCallCount == 1 && !view.State.IsConnecting, ct);
+            Assert.False(controller!.IsConnected);
+            Assert.Empty(fakeFactory.SentPrompts);
+            Assert.Equal("Run diagnostics after auth", controller.PendingInitialPrompt);
+
+            fakeFactory.FailStart = false;
+            Assert.True(await runtime.RefreshAgentModelsAsync(pane.Id, ct));
+            await WaitUntilAsync(() => view.State.Messages.Count == 2 && !controller.IsBusy, ct);
+
+            Assert.Equal(["Run diagnostics after auth"], fakeFactory.SentPrompts);
+            Assert.Null(controller.PendingInitialPrompt);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
+    public async Task AgentLaunchOptions_Prompt_and_manual_send_while_connecting_execute_in_order()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "launch-prompt-ordered-queue");
+
+        try
+        {
+            var startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var fakeFactory = new GatedRecordingTransportFactory { StartGate = startGate.Task };
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(fakeFactory));
+            });
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "Ordered Prompts", activate: true, ct);
+
+            var pane = runtime.OpenAgentTab("claude", launch: new AgentLaunchOptions
+            {
+                Surface = AgentSurface.Gui,
+                Prompt = "First initial prompt",
+            });
+            Assert.NotNull(pane);
+            var view = Assert.IsType<AwAgentGuiTabView>(pane!.Content);
+            var controller = runtime.FindAgentSession(pane.Id);
+            Assert.NotNull(controller);
+
+            await WaitUntilAsync(() => fakeFactory.StartCallCount == 1, ct);
+            var manualSendTask = runtime.SendAgentPromptAsync(pane.Id, CreateSendPayload("Second manual prompt"), ct);
+
+            startGate.TrySetResult();
+            Assert.True(await manualSendTask);
+            await WaitUntilAsync(() => fakeFactory.SentPrompts.Count == 2 && view.State.Messages.Count == 4 && !controller!.IsBusy, ct);
+
+            Assert.Equal(["First initial prompt", "Second manual prompt"], fakeFactory.SentPrompts);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
+    public async Task Shell_agent_launch_panel_prompt_auto_sends_after_startup_instead_of_staying_in_composer()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "shell-launch-panel-prompt");
+
+        try
+        {
+            var startGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var fakeFactory = new GatedRecordingTransportFactory { StartGate = startGate.Task };
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(fakeFactory));
+            });
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "Shell Launch", activate: true, ct);
+
+            using var session = AwTestApp.Fresh();
+            var shell = new OctopusAwShell
+            {
+                Runtime = runtime,
+                ThemeService = runtime.ThemeService,
+            };
+
+            using var mounted = session.MountNode(shell, new AwAUI.Size(1280, 800));
+            session.PumpFrames(2);
+
+            runtime.OpenAgentLaunchPanel("claude");
+            session.PumpFrames(3);
+
+            var modal = FindByAttr(mounted.Root.RootElement, "data-slot", "octopus-agent-launch-modal");
+            Assert.NotNull(modal);
+
+            var promptSection = FindByAttr(modal!, "data-slot", "launcher-prompt-section");
+            Assert.NotNull(promptSection);
+            var textarea = FindByTag(promptSection!, "textarea");
+            Assert.NotNull(textarea);
+            ClickElementSync(mounted, textarea!);
+            Assert.True(textarea!.Focus());
+            mounted.Window.TypeText("Auto send from launcher popup");
+            session.PumpFrames(2);
+
+            var launchGuiBtn = FindByAttr(modal!, "data-action", "launch-gui");
+            Assert.NotNull(launchGuiBtn);
+            ClickElementSync(mounted, launchGuiBtn!);
+            session.PumpFrames(3);
+
+            var activePane = runtime.ActiveProjectDock?.ActivePane;
+            Assert.NotNull(activePane);
+            var agentView = Assert.IsType<AwAgentGuiTabView>(activePane!.Content);
+            var controller = runtime.FindAgentSession(activePane.Id);
+            Assert.NotNull(controller);
+
+            SpinWaitUntil(() => fakeFactory.StartCallCount == 1, () => session.PumpFrames(1));
+            Assert.Equal(string.Empty, agentView.State.Composer.InputText);
+            Assert.Empty(fakeFactory.SentPrompts);
+
+            startGate.TrySetResult();
+            SpinWaitUntil(() => fakeFactory.SentPrompts.Count == 1 && agentView.State.Messages.Count == 2 && !controller!.IsBusy, () => session.PumpFrames(1));
+
+            Assert.Equal(["Auto send from launcher popup"], fakeFactory.SentPrompts);
+            Assert.Equal(string.Empty, agentView.State.Composer.InputText);
+            Assert.Equal("Auto send from launcher popup", agentView.State.Messages[0].Text);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
+    public async Task MidTurn_model_switch_in_flight_is_awaited_before_SendQueuedNow_sends_prompt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "midturn-inflight-model");
+
+        try
+        {
+            var turn1Started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var setModelStarted = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var setModelGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var factory = new MidTurnModelSwitchTransportFactory
+            {
+                InitialModelId = "model-a",
+                HoldFirstTurnUntilCancelled = true,
+                OnFirstTurnStarted = () => turn1Started.TrySetResult(),
+                OnSetModelStarted = () => setModelStarted.TrySetResult(),
+                SetModelGate = setModelGate.Task,
+            };
+
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(factory));
+            });
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "InFlight Model", activate: true, ct);
+
+            var pane = runtime.OpenAgentTab("claude");
+            Assert.NotNull(pane);
+            var view = Assert.IsType<AwAgentGuiTabView>(pane!.Content);
+            var controller = runtime.FindAgentSession(pane.Id);
+            Assert.NotNull(controller);
+
+            await WaitUntilAsync(() => controller!.IsConnected, ct);
+
+            // Start turn 1 and wait until transport is actively running it.
+            var turn1Task = runtime.SendAgentPromptAsync(pane.Id, CreateSendPayload("Long running turn 1"), ct);
+            await turn1Started.Task.WaitAsync(ct);
+
+            // Switch model mid-turn (SetModelAsync stays in flight behind setModelGate).
+            view.State.Composer.SelectedModelId = "model-b";
+            await setModelStarted.Task.WaitAsync(ct);
+
+            // Immediately enqueue and trigger "Send Now" (steer-while-running).
+            var queued = controller!.EnqueuePrompt(CreateSendPayload("Immediate turn 2"));
+            var sendNowTask = controller.SendQueuedNowAsync(queued.Id, ct);
+
+            // Release the in-flight SetModelAsync after SendQueuedNowAsync has already started cancelling/waiting.
+            await Task.Delay(30, ct);
+            setModelGate.TrySetResult();
+
+            await sendNowTask;
+            _ = await turn1Task;
+
+            Assert.Equal(2, factory.PromptRuns.Count);
+            Assert.Equal(("claude", "model-a", "Long running turn 1"), factory.PromptRuns[0]);
+            Assert.Equal(("claude", "model-b", "Immediate turn 2"), factory.PromptRuns[1]);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
+    public async Task MidTurn_model_switch_rejected_while_busy_retries_after_cancel_before_SendQueuedNow()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "midturn-rejected-model");
+
+        try
+        {
+            var turn1Started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var factory = new MidTurnModelSwitchTransportFactory
+            {
+                InitialModelId = "model-a",
+                HoldFirstTurnUntilCancelled = true,
+                RejectSetModelWhileBusy = true,
+                OnFirstTurnStarted = () => turn1Started.TrySetResult(),
+            };
+
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(factory));
+            });
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "Busy Reject Model", activate: true, ct);
+
+            var pane = runtime.OpenAgentTab("claude");
+            Assert.NotNull(pane);
+            var view = Assert.IsType<AwAgentGuiTabView>(pane!.Content);
+            var controller = runtime.FindAgentSession(pane.Id);
+            Assert.NotNull(controller);
+
+            await WaitUntilAsync(() => controller!.IsConnected, ct);
+
+            var turn1Task = runtime.SendAgentPromptAsync(pane.Id, CreateSendPayload("Busy turn 1"), ct);
+            await turn1Started.Task.WaitAsync(ct);
+
+            // Switching model mid-turn gets rejected with AcpRpcException while busy, so it must remain pending.
+            view.State.Composer.SelectedModelId = "model-b";
+            await WaitUntilAsync(() => factory.SetModelAttempts.Count == 1, ct);
+            Assert.True(controller!.HasPendingModelSwitch);
+
+            // Trigger "Send Now": cancels turn 1, retries SetModelAsync("model-b") now idle, then runs turn 2 on model-b.
+            var queued = controller.EnqueuePrompt(CreateSendPayload("Turn 2 on new model"));
+            await controller.SendQueuedNowAsync(queued.Id, ct);
+            _ = await turn1Task;
+
+            Assert.False(controller.HasPendingModelSwitch);
+            Assert.True(factory.SetModelAttempts.Count >= 2);
+            Assert.Equal(("claude", "model-a", "Busy turn 1"), factory.PromptRuns[0]);
+            Assert.Equal(("claude", "model-b", "Turn 2 on new model"), factory.PromptRuns[1]);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
+    public async Task MidTurn_custom_model_switch_reconnects_after_cancel_before_SendQueuedNow()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "midturn-custom-model-reconnect");
+
+        try
+        {
+            var turn1Started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var factory = new MidTurnModelSwitchTransportFactory
+            {
+                InitialModelId = "claude-sonnet-4",
+                HoldFirstTurnUntilCancelled = true,
+                AlwaysRejectSetModelForCustom = true,
+                OnFirstTurnStarted = () => turn1Started.TrySetResult(),
+            };
+
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(factory));
+            });
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "Custom Model Reconnect", activate: true, ct);
+
+            var pane = runtime.OpenAgentTab("claude");
+            Assert.NotNull(pane);
+            var view = Assert.IsType<AwAgentGuiTabView>(pane!.Content);
+            var controller = runtime.FindAgentSession(pane.Id);
+            Assert.NotNull(controller);
+
+            await WaitUntilAsync(() => controller!.IsConnected, ct);
+            Assert.Equal(1, factory.StartCount);
+
+            var turn1Task = runtime.SendAgentPromptAsync(pane.Id, CreateSendPayload("Turn 1 built-in"), ct);
+            await turn1Started.Task.WaitAsync(ct);
+
+            // Switch to a custom model mid-turn: must NOT kill turn 1 while turn 1 is still active.
+            view.State.Composer.SelectedModelId = "openrouter/custom-model";
+            await WaitUntilAsync(() => factory.SetModelAttempts.Count == 1, ct);
+            Assert.Equal(1, factory.StartCount);
+            Assert.True(controller!.HasPendingModelSwitch);
+
+            // Trigger "Send Now": cancels turn 1, reconnects with InitialModelId = "openrouter/custom-model", then sends turn 2.
+            var queued = controller.EnqueuePrompt(CreateSendPayload("Turn 2 custom model"));
+            await controller.SendQueuedNowAsync(queued.Id, ct);
+            _ = await turn1Task;
+
+            Assert.Equal(2, factory.StartCount);
+            Assert.Equal("openrouter/custom-model", view.State.Composer.SelectedModelId);
+            Assert.Equal(("claude", "claude-sonnet-4", "Turn 1 built-in"), factory.PromptRuns[0]);
+            Assert.Equal(("claude", "openrouter/custom-model", "Turn 2 custom model"), factory.PromptRuns[1]);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
+    public async Task MidTurn_cross_agent_switch_does_not_misfire_old_transport_or_pause_queued_prompt()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "midturn-cross-agent-switch");
+
+        try
+        {
+            var turn1Started = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var codexStartGate = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            var factory = new MidTurnModelSwitchTransportFactory
+            {
+                InitialModelId = "claude-sonnet-4",
+                HoldFirstTurnUntilCancelled = true,
+                OnFirstTurnStarted = () => turn1Started.TrySetResult(),
+                PerAgentStartGate = agentId => string.Equals(agentId, "codex", StringComparison.OrdinalIgnoreCase)
+                    ? codexStartGate.Task
+                    : null,
+            };
+
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(factory));
+            });
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "Cross Agent Switch", activate: true, ct);
+
+            var pane = runtime.OpenAgentTab("claude");
+            Assert.NotNull(pane);
+            var view = Assert.IsType<AwAgentGuiTabView>(pane!.Content);
+            var controller = runtime.FindAgentSession(pane.Id);
+            Assert.NotNull(controller);
+
+            await WaitUntilAsync(() => controller!.IsConnected, ct);
+
+            var turn1Task = runtime.SendAgentPromptAsync(pane.Id, CreateSendPayload("Turn 1 on claude"), ct);
+            await turn1Started.Task.WaitAsync(ct);
+
+            // Simulate picking codex + gpt-5 in the composer while claude is executing.
+            view.State.Composer.SetSelectedModel("gpt-5", "GPT-5", "codex", suppressTransportSync: true);
+            var switchTask = runtime.SwitchAgentOnTabAsync(pane.Id, "codex", "gpt-5", ct);
+
+            // Enqueue a prompt while the switch is still in flight; it must wait for codex and auto-drain without pausing.
+            controller!.EnqueuePrompt(CreateSendPayload("Turn 2 on codex"));
+
+            codexStartGate.TrySetResult();
+            await switchTask;
+            _ = await turn1Task;
+
+            await WaitUntilAsync(() => factory.PromptRuns.Count == 2 && !controller.IsBusy, ct);
+
+            Assert.False(view.State.QueuedPrompts.IsQueuePaused);
+            Assert.DoesNotContain(factory.SetModelAttempts, static a => a.AgentId == "claude" && a.ModelId == "gpt-5");
+            Assert.Equal(("claude", "claude-sonnet-4", "Turn 1 on claude"), factory.PromptRuns[0]);
+            Assert.Equal("codex", factory.PromptRuns[1].AgentId);
+            Assert.Equal("gpt-5", factory.PromptRuns[1].ModelId);
+            Assert.Contains("<session_handoff>", factory.PromptRuns[1].Prompt, StringComparison.Ordinal);
+            Assert.Contains("Turn 1 on claude", factory.PromptRuns[1].Prompt, StringComparison.Ordinal);
+            Assert.EndsWith("Turn 2 on codex", factory.PromptRuns[1].Prompt, StringComparison.Ordinal);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
+    public async Task SwitchAgentOnTabAsync_carries_session_handoff_to_next_agent_and_updates_tab_title()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "agent-switch-handoff");
+
+        try
+        {
+            var factory = new MidTurnModelSwitchTransportFactory
+            {
+                InitialModelId = "claude-sonnet-4",
+            };
+
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(factory));
+            });
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "Agent Switch Handoff", activate: true, ct);
+
+            var pane = runtime.OpenAgentTab("claude");
+            Assert.NotNull(pane);
+            var view = Assert.IsType<AwAgentGuiTabView>(pane!.Content);
+            var controller = runtime.FindAgentSession(pane.Id);
+            Assert.NotNull(controller);
+
+            await WaitUntilAsync(() => controller!.IsConnected, ct);
+
+            // Turn 1 on Claude Code completes normally.
+            Assert.True(await runtime.SendAgentPromptAsync(pane.Id, CreateSendPayload("Audit the login flow"), ct));
+            Assert.Single(factory.PromptRuns);
+            Assert.Equal(("claude", "claude-sonnet-4", "Audit the login flow"), factory.PromptRuns[0]);
+
+            // Switch the open tab from Claude Code -> Codex.
+            await runtime.SwitchAgentOnTabAsync(pane.Id, "codex", "gpt-5", ct);
+            await WaitUntilAsync(() => controller!.IsConnected && string.Equals(controller.AgentId, "codex", StringComparison.OrdinalIgnoreCase), ct);
+
+            Assert.Equal("Codex CLI", pane.Title);
+            Assert.NotNull(controller!.PendingHandoffContext);
+            Assert.Contains("Claude Code", controller.PendingHandoffContext, StringComparison.Ordinal);
+            Assert.Contains("Codex CLI", controller.PendingHandoffContext, StringComparison.Ordinal);
+            Assert.Contains("Audit the login flow", controller.PendingHandoffContext, StringComparison.Ordinal);
+
+            // First prompt after switching must carry <session_handoff>, while keeping the visible bubble clean.
+            Assert.True(await runtime.SendAgentPromptAsync(pane.Id, CreateSendPayload("继续"), ct));
+            Assert.Equal(2, factory.PromptRuns.Count);
+            Assert.Equal("codex", factory.PromptRuns[1].AgentId);
+            Assert.Equal("gpt-5", factory.PromptRuns[1].ModelId);
+            Assert.Contains("<session_handoff>", factory.PromptRuns[1].Prompt, StringComparison.Ordinal);
+            Assert.Contains("from Claude Code to Codex CLI", factory.PromptRuns[1].Prompt, StringComparison.Ordinal);
+            Assert.Contains("Audit the login flow", factory.PromptRuns[1].Prompt, StringComparison.Ordinal);
+            Assert.Contains("Reply [claude-sonnet-4]: Audit the login flow", factory.PromptRuns[1].Prompt, StringComparison.Ordinal);
+            Assert.EndsWith("继续", factory.PromptRuns[1].Prompt, StringComparison.Ordinal);
+            Assert.Null(controller.PendingHandoffContext);
+
+            var lastUserMsg = view.State.Messages.Last(static m => m.Kind == AwTimelineItemKind.User);
+            Assert.Equal("继续", lastUserMsg.VisibleUserText);
+
+            // Subsequent prompt on the same switched agent must not re-inject <session_handoff>.
+            Assert.True(await runtime.SendAgentPromptAsync(pane.Id, CreateSendPayload("Next step"), ct));
+            Assert.Equal(3, factory.PromptRuns.Count);
+            Assert.Equal(("codex", "gpt-5", "Next step"), factory.PromptRuns[2]);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
     private sealed class UnregisteredProbeService
     {
     }
@@ -2078,6 +2696,365 @@ public sealed class LiveRuntimeIntegrationTests
             public Task SetModelAsync(string modelId, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
             public Task SetConfigOptionAsync(string configId, string value, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task SetBooleanConfigOptionAsync(string configId, bool value, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public ValueTask DisposeAsync()
+            {
+                _connected = false;
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
+
+    private static Element? FindByTag(Element root, string tag)
+    {
+        if (string.Equals(root.Tag, tag, StringComparison.OrdinalIgnoreCase))
+        {
+            return root;
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindByTag(child, tag) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static void ClickElementSync(AwMountedNodeHandle handle, Element element)
+    {
+        var rect = element.GetBoundingRect();
+        Assert.True(rect.Width > 0 && rect.Height > 0, $"Expected clickable element to have positive bounds, got {rect.Width}x{rect.Height}.");
+        var center = new AwAUI.Point((float)(rect.X + (rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
+        var down = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 1,
+            center,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(10));
+        var up = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 1,
+            center,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(20));
+        handle.Window.SendPointer(in down);
+        handle.Window.SendPointer(in up);
+        handle.Session.PumpFrames(2);
+    }
+
+    private static void SpinWaitUntil(Func<bool> predicate, Action pump, int timeoutMs = 5000)
+    {
+        var sw = Stopwatch.StartNew();
+        while (!predicate())
+        {
+            if (sw.ElapsedMilliseconds > timeoutMs)
+            {
+                throw new TimeoutException($"Condition was not met within {timeoutMs}ms.");
+            }
+
+            pump();
+            Thread.Sleep(15);
+        }
+    }
+
+    private sealed class GatedRecordingTransportFactory : IAwAgentTransportFactory
+    {
+        private readonly object _gate = new();
+        private readonly List<string> _sentPrompts = [];
+        private int _startCallCount;
+
+        public bool FailStart { get; set; }
+
+        public Task? StartGate { get; set; }
+
+        public int StartCallCount => Volatile.Read(ref _startCallCount);
+
+        public IReadOnlyList<string> SentPrompts
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return [.. _sentPrompts];
+                }
+            }
+        }
+
+        public IAwAgentTransport Create(string agentId) => new GatedRecordingTransport(this, agentId);
+
+        private void RecordPrompt(string text)
+        {
+            lock (_gate)
+            {
+                _sentPrompts.Add(text);
+            }
+        }
+
+        private sealed class GatedRecordingTransport(GatedRecordingTransportFactory owner, string agentId) : IAwAgentTransport
+        {
+            private bool _connected;
+
+            public event Action<AcpRuntimeEvent>? EventReceived;
+
+            public bool IsConnected => _connected;
+
+            public string? SessionId => _connected ? "sess-" + agentId : null;
+
+            public int ProtocolVersion => 2;
+
+            public string SourceLabel => "FakeACP";
+
+            public AcpSessionModeState? Modes => null;
+
+            public AcpSessionModelState? Models => null;
+
+            public IReadOnlyList<AcpSessionConfigOption> ConfigOptions => [];
+
+            public IReadOnlyList<AcpAvailableCommand> AvailableCommands => [];
+
+            public async Task<AcpSessionStartResult> StartAsync(
+                AwAgentTransportStartRequest request,
+                AcpSessionCallbacks callbacks,
+                CancellationToken cancellationToken = default)
+            {
+                Interlocked.Increment(ref owner._startCallCount);
+                if (owner.StartGate is { } gate)
+                {
+                    await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                if (owner.FailStart)
+                {
+                    throw new FileNotFoundException($"CLI binary for '{agentId}' is not installed on PATH.");
+                }
+
+                _connected = true;
+                return new AcpSessionStartResult
+                {
+                    SessionId = "sess-" + agentId,
+                };
+            }
+
+            public Task<AcpPromptResult> PromptAsync(
+                string text,
+                IReadOnlyList<AcpPromptAttachment>? attachments = null,
+                Action? onPromptWritten = null,
+                CancellationToken cancellationToken = default)
+            {
+                owner.RecordPrompt(text);
+                onPromptWritten?.Invoke();
+                EventReceived?.Invoke(new AcpTextDeltaEvent("message", $"Streamed reply from {agentId}: {text}", "m-" + owner.SentPrompts.Count));
+                return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+            }
+
+            public Task CancelAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task SetModeAsync(string modeId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task SetModelAsync(string modelId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task SetConfigOptionAsync(string configId, string value, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task SetBooleanConfigOptionAsync(string configId, bool value, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public ValueTask DisposeAsync()
+            {
+                _connected = false;
+                return ValueTask.CompletedTask;
+            }
+        }
+    }
+
+    private sealed class MidTurnModelSwitchTransportFactory : IAwAgentTransportFactory
+    {
+        private readonly object _gate = new();
+        private readonly List<(string AgentId, string ModelId, string Prompt)> _promptRuns = [];
+        private readonly List<(string AgentId, string ModelId)> _setModelAttempts = [];
+        private int _startCount;
+        private int _turnCount;
+
+        public string InitialModelId { get; set; } = "model-a";
+
+        public bool HoldFirstTurnUntilCancelled { get; set; }
+
+        public bool RejectSetModelWhileBusy { get; set; }
+
+        public bool AlwaysRejectSetModelForCustom { get; set; }
+
+        public Task? SetModelGate { get; set; }
+
+        public Func<string, Task?>? PerAgentStartGate { get; set; }
+
+        public Action? OnFirstTurnStarted { get; set; }
+
+        public Action? OnSetModelStarted { get; set; }
+
+        public int StartCount => Volatile.Read(ref _startCount);
+
+        public IReadOnlyList<(string AgentId, string ModelId, string Prompt)> PromptRuns
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return [.. _promptRuns];
+                }
+            }
+        }
+
+        public IReadOnlyList<(string AgentId, string ModelId)> SetModelAttempts
+        {
+            get
+            {
+                lock (_gate)
+                {
+                    return [.. _setModelAttempts];
+                }
+            }
+        }
+
+        public IAwAgentTransport Create(string agentId) => new MidTurnTransport(this, agentId);
+
+        private void RecordPromptRun(string agentId, string modelId, string prompt)
+        {
+            lock (_gate)
+            {
+                _promptRuns.Add((agentId, modelId, prompt));
+            }
+        }
+
+        private void RecordSetModelAttempt(string agentId, string modelId)
+        {
+            lock (_gate)
+            {
+                _setModelAttempts.Add((agentId, modelId));
+            }
+        }
+
+        private sealed class MidTurnTransport(MidTurnModelSwitchTransportFactory owner, string agentId) : IAwAgentTransport
+        {
+            private bool _connected;
+            private bool _promptInFlight;
+            private string _activeModelId = owner.InitialModelId;
+
+            public event Action<AcpRuntimeEvent>? EventReceived;
+
+            public bool IsConnected => _connected;
+
+            public string? SessionId => _connected ? "sess-" + agentId : null;
+
+            public int ProtocolVersion => 2;
+
+            public string SourceLabel => "FakeMidTurnACP";
+
+            public AcpSessionModeState? Modes => null;
+
+            public AcpSessionModelState? Models => new()
+            {
+                CurrentModelId = _activeModelId,
+                AvailableModels =
+                [
+                    new AcpModelInfo { ModelId = owner.InitialModelId, Name = owner.InitialModelId },
+                    new AcpModelInfo { ModelId = "model-b", Name = "Model B" },
+                    new AcpModelInfo { ModelId = "gpt-5", Name = "GPT-5" },
+                ],
+            };
+
+            public IReadOnlyList<AcpSessionConfigOption> ConfigOptions => [];
+
+            public IReadOnlyList<AcpAvailableCommand> AvailableCommands => [];
+
+            public async Task<AcpSessionStartResult> StartAsync(
+                AwAgentTransportStartRequest request,
+                AcpSessionCallbacks callbacks,
+                CancellationToken cancellationToken = default)
+            {
+                if (owner.PerAgentStartGate?.Invoke(agentId) is { } gate)
+                {
+                    await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                Interlocked.Increment(ref owner._startCount);
+                _activeModelId = !string.IsNullOrWhiteSpace(request.InitialModelId)
+                    && (string.Equals(request.InitialModelId, "model-b", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(request.InitialModelId, "gpt-5", StringComparison.OrdinalIgnoreCase)
+                        || request.InitialModelId.Contains('/', StringComparison.Ordinal))
+                    ? request.InitialModelId!
+                    : owner.InitialModelId;
+                _connected = true;
+                return new AcpSessionStartResult
+                {
+                    SessionId = "sess-" + agentId,
+                    Models = Models,
+                };
+            }
+
+            public async Task<AcpPromptResult> PromptAsync(
+                string text,
+                IReadOnlyList<AcpPromptAttachment>? attachments = null,
+                Action? onPromptWritten = null,
+                CancellationToken cancellationToken = default)
+            {
+                var turnIndex = Interlocked.Increment(ref owner._turnCount);
+                _promptInFlight = true;
+                owner.RecordPromptRun(agentId, _activeModelId, text);
+                onPromptWritten?.Invoke();
+                try
+                {
+                    if (turnIndex == 1 && owner.HoldFirstTurnUntilCancelled)
+                    {
+                        owner.OnFirstTurnStarted?.Invoke();
+                        await Task.Delay(Timeout.Infinite, cancellationToken).ConfigureAwait(false);
+                    }
+
+                    EventReceived?.Invoke(new AcpTextDeltaEvent("message", $"Reply [{_activeModelId}]: {text}", "m-" + turnIndex));
+                    return new AcpPromptResult { StopReason = "end_turn" };
+                }
+                finally
+                {
+                    _promptInFlight = false;
+                }
+            }
+
+            public Task CancelAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public Task SetModeAsync(string modeId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+            public async Task SetModelAsync(string modelId, CancellationToken cancellationToken = default)
+            {
+                owner.RecordSetModelAttempt(agentId, modelId);
+                owner.OnSetModelStarted?.Invoke();
+                if (owner.SetModelGate is { } gate)
+                {
+                    await gate.WaitAsync(cancellationToken).ConfigureAwait(false);
+                }
+
+                if (owner.RejectSetModelWhileBusy && _promptInFlight)
+                {
+                    throw new AcpRpcException(-32000, "Cannot switch model while a turn is active.");
+                }
+
+                if (owner.AlwaysRejectSetModelForCustom && modelId.Contains('/', StringComparison.Ordinal))
+                {
+                    throw new AcpRpcException(-32602, "Unsupported custom model id.");
+                }
+
+                _activeModelId = modelId;
+            }
+
+            public Task SetConfigOptionAsync(string configId, string value, CancellationToken cancellationToken = default) =>
+                SetModelAsync(value, cancellationToken);
 
             public Task SetBooleanConfigOptionAsync(string configId, bool value, CancellationToken cancellationToken = default) => Task.CompletedTask;
 

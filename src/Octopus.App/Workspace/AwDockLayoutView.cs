@@ -25,8 +25,8 @@ public sealed class AwDockLayoutView : Component
     /// <summary>Pointer travel distance in pixels before a tab press enters active drag mode.</summary>
     public const double DragThreshold = 6.0;
 
-    /// <summary>Maximum number of recently active panes kept mounted (hidden via <c>display: none</c>) per dock group for instant tab switching.</summary>
-    public const int MaxWarmMountedPanesPerGroup = 3;
+    /// <summary>Maximum number of recently active panes kept mounted (hidden via <c>display: none</c>) per dock group for instant tab switching without LRU thrashing across 7-8 active agents.</summary>
+    public const int MaxWarmMountedPanesPerGroup = 8;
 
     /// <summary>Horizontal breathing room (px) kept around a newly revealed tab so it clears the edge fade masks.</summary>
     public const double TabRevealEdgePadding = 24.0;
@@ -63,6 +63,9 @@ public sealed class AwDockLayoutView : Component
     private double _dragLastCoord;
     private long _lastCaptionDownMs;
     private int _renderVersion;
+    private int _suppressWorkspaceBumpDepth;
+    private bool _workspaceBumpPending;
+    private string? _lastActiveChangedPaneId;
 
     // Tab drag-and-drop state
     private DockPane? _pendingDragPane;
@@ -302,14 +305,27 @@ public sealed class AwDockLayoutView : Component
             effectiveIndex = Math.Clamp(insertIndex.Value, 0, targetGroup.Panes.Count);
         }
 
-        var docked = workspace.DockPane(pane, targetGroup, DockDropZone.Center, effectiveIndex);
-        if (!docked)
+        _suppressWorkspaceBumpDepth++;
+        try
         {
-            return false;
-        }
+            var docked = workspace.DockPane(pane, targetGroup, DockDropZone.Center, effectiveIndex);
+            if (!docked)
+            {
+                return false;
+            }
 
-        ActivatePane(pane);
-        return true;
+            ActivatePane(pane);
+            return true;
+        }
+        finally
+        {
+            _suppressWorkspaceBumpDepth--;
+            if (_suppressWorkspaceBumpDepth == 0 && _workspaceBumpPending)
+            {
+                _workspaceBumpPending = false;
+                Bump();
+            }
+        }
     }
 
     /// <summary>
@@ -344,14 +360,27 @@ public sealed class AwDockLayoutView : Component
             return false;
         }
 
-        var split = workspace.SplitGroup(targetGroup, pane, zone, 0.5);
-        if (!split)
+        _suppressWorkspaceBumpDepth++;
+        try
         {
-            return false;
-        }
+            var split = workspace.SplitGroup(targetGroup, pane, zone, 0.5);
+            if (!split)
+            {
+                return false;
+            }
 
-        ActivatePane(pane);
-        return true;
+            ActivatePane(pane);
+            return true;
+        }
+        finally
+        {
+            _suppressWorkspaceBumpDepth--;
+            if (_suppressWorkspaceBumpDepth == 0 && _workspaceBumpPending)
+            {
+                _workspaceBumpPending = false;
+                Bump();
+            }
+        }
     }
 
     protected override void OnMount()
@@ -377,6 +406,9 @@ public sealed class AwDockLayoutView : Component
 
         ResetTabDragState(clearSuppressClick: true);
         _draggingSplit = null;
+        _suppressWorkspaceBumpDepth = 0;
+        _workspaceBumpPending = false;
+        _lastActiveChangedPaneId = null;
         _openMenuGroupId = null;
         _openTabListGroupId = null;
         _tabListFilter = string.Empty;
@@ -489,6 +521,7 @@ public sealed class AwDockLayoutView : Component
 
             ResetTabDragState(clearSuppressClick: true);
             _draggingSplit = null;
+            _lastActiveChangedPaneId = null;
             CloseAllPopovers();
             ClearGroupStripStates();
             _groupStripRefs.Clear();
@@ -547,13 +580,38 @@ public sealed class AwDockLayoutView : Component
         }
     }
 
-    private void OnWorkspaceChanged(object? sender, EventArgs e) => Bump();
+    private void OnWorkspaceChanged(object? sender, DockLayoutChangedEventArgs e)
+    {
+        if (e.Kind == DockLayoutChangeKind.Activate
+            && _lastActiveChangedPaneId is not null
+            && string.Equals(Workspace?.ActivePane?.Id, _lastActiveChangedPaneId, StringComparison.Ordinal))
+        {
+            _lastActiveChangedPaneId = null;
+            return;
+        }
+
+        _lastActiveChangedPaneId = null;
+        if (_suppressWorkspaceBumpDepth > 0)
+        {
+            _workspaceBumpPending = true;
+            return;
+        }
+
+        Bump();
+    }
 
     private void OnActivePaneChanged(object? sender, DockPaneEventArgs e)
     {
+        _lastActiveChangedPaneId = e.Pane?.Id;
         if (e.Pane?.Group is { } group)
         {
             RequestRevealPane(group.Id, e.Pane.Id, instant: false);
+        }
+
+        if (_suppressWorkspaceBumpDepth > 0)
+        {
+            _workspaceBumpPending = true;
+            return;
         }
 
         Bump();
@@ -1180,16 +1238,13 @@ public sealed class AwDockLayoutView : Component
             Children = contentChildren,
         };
 
-        var groupChildren = new NodeList { strip, body };
-        if (isTabListOpen)
+        var groupChildren = new NodeList
         {
-            groupChildren.Add(BuildGroupTabsPopover(capturedGroup, stripState, isTopRight));
-        }
-
-        if (isMenuOpen)
-        {
-            groupChildren.Add(BuildGroupOverflowMenu(capturedGroup, stripState, isTopRight));
-        }
+            strip,
+            body,
+            BuildGroupTabsPopover(capturedGroup, stripState, isTopRight, isTabListOpen),
+            BuildGroupOverflowMenu(capturedGroup, stripState, isTopRight, isMenuOpen),
+        };
 
         return new Div
         {
@@ -1287,8 +1342,22 @@ public sealed class AwDockLayoutView : Component
         return isTopRight ? "42px" : "8px";
     }
 
-    private Node BuildGroupTabsPopover(DockGroup group, GroupTabStripState stripState, bool isTopRight)
+    private Node BuildGroupTabsPopover(DockGroup group, GroupTabStripState stripState, bool isTopRight, bool isOpen)
     {
+        if (!isOpen)
+        {
+            return new AwArcPopupSurface
+            {
+                Key = $"dock-tabs-popover-{group.Id}",
+                Present = false,
+                Class = "octopus-floating-menu octopus-dock-tabs-popover",
+                Side = "bottom",
+                Origin = "top right",
+                Slot = "dock-group-tabs-popover",
+                StopPointerDown = true,
+            };
+        }
+
         const double popoverWidth = 276.0;
         var rightOffset = ResolvePopoverRightOffset(group, stripState.PickerTriggerRef, popoverWidth, isTopRight);
         var activePane = group.ActivePane;
@@ -1510,19 +1579,22 @@ public sealed class AwDockLayoutView : Component
             }
         }
 
-        return new Div
+        return new AwArcPopupSurface
         {
             Key = $"dock-tabs-popover-{group.Id}",
+            Present = true,
             Class = "octopus-floating-menu octopus-dock-tabs-popover",
+            Side = "bottom",
+            Origin = "top right",
             Style = FormattableString.Invariant(
                 $"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + 2px); right: {rightOffset}; width: {popoverWidth:0}px; z-index: 42;"),
-            Attributes =
+            Slot = "dock-group-tabs-popover",
+            StopPointerDown = true,
+            Attributes = new AttributeDictionary
             {
-                ["data-slot"] = "dock-group-tabs-popover",
                 ["data-group-id"] = group.Id,
                 ["data-window-region"] = "client",
             },
-            OnPointerDown = e => e.StopPropagation(),
             Children =
             [
                 new Div
@@ -1548,8 +1620,22 @@ public sealed class AwDockLayoutView : Component
         };
     }
 
-    private Node BuildGroupOverflowMenu(DockGroup group, GroupTabStripState stripState, bool isTopRight)
+    private Node BuildGroupOverflowMenu(DockGroup group, GroupTabStripState stripState, bool isTopRight, bool isOpen)
     {
+        if (!isOpen)
+        {
+            return new AwArcPopupSurface
+            {
+                Key = $"dock-overflow-menu-{group.Id}",
+                Present = false,
+                Class = "octopus-floating-menu",
+                Side = "bottom",
+                Origin = "top right",
+                Slot = "dock-group-overflow-menu",
+                StopPointerDown = true,
+            };
+        }
+
         var rightOffset = ResolvePopoverRightOffset(group, stripState.MenuTriggerRef, 176.0, isTopRight);
         var hasMultiple = group.Panes.Count > 1;
         var hasAny = group.Panes.Count > 0;
@@ -1584,12 +1670,16 @@ public sealed class AwDockLayoutView : Component
             }),
         };
 
-        return new Div
+        return new AwArcPopupSurface
         {
+            Key = $"dock-overflow-menu-{group.Id}",
+            Present = true,
             Class = "octopus-floating-menu",
+            Side = "bottom",
+            Origin = "top right",
             Style = $"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + 2px); right: {rightOffset}; width: 176px; z-index: 42;",
-            Attributes = { ["data-slot"] = "dock-group-overflow-menu" },
-            OnPointerDown = e => e.StopPropagation(),
+            Slot = "dock-group-overflow-menu",
+            StopPointerDown = true,
             Children = items,
         };
     }
@@ -1919,36 +2009,62 @@ public sealed class AwDockLayoutView : Component
 
     private void ActivatePane(DockPane pane)
     {
-        OnHydratePane?.Invoke(pane);
-        if (OnActivatePane is not null)
+        _suppressWorkspaceBumpDepth++;
+        try
         {
-            OnActivatePane(pane);
-        }
-        else
-        {
-            Workspace?.ActivatePane(pane);
-        }
+            OnHydratePane?.Invoke(pane);
+            if (OnActivatePane is not null)
+            {
+                OnActivatePane(pane);
+            }
+            else
+            {
+                Workspace?.ActivatePane(pane);
+            }
 
-        if (pane.Group is { } group)
-        {
-            RequestRevealPane(group.Id, pane.Id, instant: false);
-        }
+            if (pane.Group is { } group)
+            {
+                RequestRevealPane(group.Id, pane.Id, instant: false);
+            }
 
-        Bump();
+            _workspaceBumpPending = true;
+        }
+        finally
+        {
+            _suppressWorkspaceBumpDepth--;
+            if (_suppressWorkspaceBumpDepth == 0 && _workspaceBumpPending)
+            {
+                _workspaceBumpPending = false;
+                Bump();
+            }
+        }
     }
 
     private void ClosePane(DockPane pane)
     {
-        if (OnClosePane is not null)
+        _suppressWorkspaceBumpDepth++;
+        try
         {
-            OnClosePane(pane);
-        }
-        else
-        {
-            Workspace?.ClosePane(pane);
-        }
+            if (OnClosePane is not null)
+            {
+                OnClosePane(pane);
+            }
+            else
+            {
+                Workspace?.ClosePane(pane);
+            }
 
-        Bump();
+            _workspaceBumpPending = true;
+        }
+        finally
+        {
+            _suppressWorkspaceBumpDepth--;
+            if (_suppressWorkspaceBumpDepth == 0 && _workspaceBumpPending)
+            {
+                _workspaceBumpPending = false;
+                Bump();
+            }
+        }
     }
 
     private static Ref<Element> GetOrCreateRef(Dictionary<string, Ref<Element>> map, string key)

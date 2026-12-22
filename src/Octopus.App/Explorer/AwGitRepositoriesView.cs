@@ -23,6 +23,8 @@ public sealed class AwGitRepositoriesView : Component
     private readonly List<AwGitRepositoryGroup> _subscribedRepos = [];
     private readonly List<AwGitCommitEntry> _subscribedCommits = [];
 
+    public int RenderVersion { get; set; }
+
     public IReadOnlyList<AwGitRepositoryGroup> Repositories { get; set; } = [];
 
     public bool IsLoading { get; set; }
@@ -210,11 +212,16 @@ public sealed class AwGitRepositoriesView : Component
         };
     }
 
-    protected override bool PropsEqual(Component other) => false;
+    protected override bool PropsEqual(Component other) =>
+        other is AwGitRepositoriesView o
+        && RenderVersion == o.RenderVersion
+        && ReferenceEquals(Repositories, o.Repositories)
+        && IsLoading == o.IsLoading;
 
     protected override void AdoptProps(Component other)
     {
         var o = (AwGitRepositoriesView)other;
+        RenderVersion = o.RenderVersion;
         Repositories = o.Repositories;
         IsLoading = o.IsLoading;
         OnOpenDiff = o.OnOpenDiff;

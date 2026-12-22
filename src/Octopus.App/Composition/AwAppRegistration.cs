@@ -12,6 +12,7 @@ using Octopus.App.Bots;
 using Octopus.App.Bots.Channels;
 using Octopus.App.Bots.Groups;
 using Octopus.App.Bots.Live;
+using Octopus.App.Collab;
 using Octopus.App.Common.Abstractions;
 using Octopus.App.Dialogs;
 using Octopus.App.Explorer;
@@ -25,6 +26,7 @@ using Octopus.App.Settings.Agents;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
+using Octopus.Core.Agents;
 using Octopus.Core.Updates;
 using Octopus.FileSystem;
 using Octopus.Git;
@@ -214,7 +216,11 @@ internal static class AwAppRegistration
                 resolveDeviceName: clientRuntime is null
                     ? null
                     : hostId => clientRuntime.Hosts.Peers
-                        .FirstOrDefault(p => string.Equals(p.Id, hostId, StringComparison.Ordinal))?.Name);
+                        .FirstOrDefault(p => string.Equals(p.Id, hostId, StringComparison.Ordinal))?.Name,
+                agentScanner: sp.GetService<IAgentScanner>(),
+                resolveDeviceAgents: clientRuntime is null
+                    ? null
+                    : hostId => ResolveRemoteDeviceMentionAgents(clientRuntime, hostId));
         });
 
         // End-to-end live workbench runtime coordinator.
@@ -257,6 +263,21 @@ internal static class AwAppRegistration
 
         return services;
     }
+
+    private static IReadOnlyList<CollabAvailableAgentInfo> ResolveRemoteDeviceMentionAgents(
+        RemoteClientRuntime clientRuntime,
+        string hostId) =>
+        clientRuntime.AgentsOf(hostId)
+            .OrderByDescending(static a => a.IsDefault)
+            .Select(static a => new CollabAvailableAgentInfo(
+                AgentId: a.Id,
+                Name: string.IsNullOrWhiteSpace(a.Name) ? a.Id : a.Name,
+                SupportsAcp: a.SupportsAcp,
+                DefaultSurface: string.IsNullOrWhiteSpace(a.DefaultSurface)
+                    ? (a.SupportsAcp ? "gui" : "terminal")
+                    : a.DefaultSurface,
+                Aliases: CollabAgentAliases.For(a.Id).ToArray()))
+            .ToList();
 
     private static string[] ResolveBuiltinPluginRoots()
     {

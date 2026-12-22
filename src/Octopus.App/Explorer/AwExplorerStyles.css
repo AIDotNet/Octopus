@@ -638,7 +638,6 @@
 
 .octopus-git-status-strip.success {
     background-color: var(--octopus-success-tint-background, var(--arc-surface));
-    border-color: var(--arc-success);
 }
 
 .octopus-git-status-strip.error {
@@ -1284,7 +1283,6 @@
 }
 
 .octopus-collab-delivery-pill.ok {
-    border-color: var(--arc-success);
     color: var(--arc-success);
 }
 

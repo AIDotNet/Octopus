@@ -33,6 +33,10 @@ public sealed class AwProjectDockController : IDisposable
     private readonly HashSet<string> _awaitingCloseReleases = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Task> _pendingCloseReleases = new(StringComparer.Ordinal);
     private bool _isProjectVisible = true;
+    private int _batchDepth;
+    private bool _pendingChanged;
+    private bool _pendingPersistLayout;
+    private string? _lastActivePaneEventId;
     private readonly Lock _layoutSaveGate = new();
     private Timer? _resizeSaveTimer;
     private bool _resizeSavePending;
@@ -47,7 +51,8 @@ public sealed class AwProjectDockController : IDisposable
         AwWarmAgentDocking? warmDocking = null,
         IProjectService? projects = null,
         Action<string?>? onLayoutSaved = null,
-        IItemActivityService? activityService = null)
+        IItemActivityService? activityService = null,
+        bool initialVisible = true)
     {
         _project = project ?? throw new ArgumentNullException(nameof(project));
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
@@ -56,6 +61,7 @@ public sealed class AwProjectDockController : IDisposable
         _projects = projects;
         _onLayoutSaved = onLayoutSaved;
         _activityService = activityService;
+        _isProjectVisible = initialVisible;
         WarmDocking = warmDocking ?? new AwWarmAgentDocking();
 
         Workspace = new DockWorkspace
@@ -149,11 +155,15 @@ public sealed class AwProjectDockController : IDisposable
 
     public int GroupCount => Workspace.AllGroups().Count();
 
+    public bool IsProjectVisible => _isProjectVisible;
+
     public event EventHandler? Changed;
 
     public event EventHandler<DockPane?>? ActivePaneChanged;
 
     public event EventHandler<DockPane>? PaneRevealRequested;
+
+    internal event EventHandler<bool>? VisibilityChanged;
 
     public bool IsPaneDeferred(string itemId) => _deferredPaneIds.Contains(itemId);
 
@@ -216,37 +226,54 @@ public sealed class AwProjectDockController : IDisposable
             return existing;
         }
 
-        var pane = CreatePaneForItem(item, deferContent: false);
-
-        var group = targetGroup ?? Workspace.DocumentArea?.FindFirstGroup() ?? Workspace.AllGroups().FirstOrDefault();
-        if (group is not null)
+        DockPane pane;
+        using (BeginInternalBatch())
         {
-            if (!activate && group.Panes.Count > 0)
+            pane = CreatePaneForItem(item, deferContent: false);
+
+            var group = targetGroup ?? Workspace.DocumentArea?.FindFirstGroup() ?? Workspace.AllGroups().FirstOrDefault();
+            if (group is not null)
             {
-                group.AddPane(pane, activate: false);
+                if (!activate && group.Panes.Count > 0)
+                {
+                    group.AddPane(pane, activate: false);
+                }
+                else
+                {
+                    Workspace.DockPane(pane, group, DockDropZone.Center, null);
+                }
             }
             else
             {
-                Workspace.DockPane(pane, group, DockDropZone.Center, null);
+                var area = new DockDocumentArea(new DockGroup(DockGroupKind.Document, pane));
+                Workspace.Root = area;
             }
-        }
-        else
-        {
-            var area = new DockDocumentArea(new DockGroup(DockGroupKind.Document, pane));
-            Workspace.Root = area;
+
+            if (activate)
+            {
+                ActivatePane(pane);
+            }
+            else
+            {
+                // Ensure newly hydrated non-active panes immediately pause host-visible rendering and sync warm LRU state.
+                if (pane.Group is { } paneGroup)
+                {
+                    SyncGroupWarmVisibility(paneGroup);
+                }
+                else
+                {
+                    _registry.Find(pane.Id)?.SetHostVisible(false);
+                    if (item.Kind == ProjectItemKind.Agent)
+                    {
+                        EvictWarmViews(WarmDocking.MarkHidden(item.Id));
+                    }
+                }
+            }
+
+            RequestPersistLayout();
+            RequestChanged();
         }
 
-        if (activate)
-        {
-            ActivatePane(pane);
-        }
-        else if (item.Kind == ProjectItemKind.Agent)
-        {
-            EvictWarmViews(WarmDocking.MarkHidden(item.Id));
-        }
-
-        PersistLayoutNow();
-        Changed?.Invoke(this, EventArgs.Empty);
         return pane;
     }
 
@@ -268,19 +295,23 @@ public sealed class AwProjectDockController : IDisposable
             return false;
         }
 
-        var item = _project.Items.FirstOrDefault(i => string.Equals(i.Id, pane.Id, StringComparison.Ordinal));
-        EnsurePaneHydrated(pane, item);
-        if (item is not null)
+        bool activated;
+        using (BeginInternalBatch())
         {
-            RestoreWarmContentIfNeeded(pane, item);
-        }
+            var item = _project.Items.FirstOrDefault(i => string.Equals(i.Id, pane.Id, StringComparison.Ordinal));
+            EnsurePaneHydrated(pane, item);
+            if (item is not null)
+            {
+                RestoreWarmContentIfNeeded(pane, item);
+            }
 
-        var activated = Workspace.ActivatePane(pane);
-        _project.ActiveItemId = pane.Id;
-        if (!activated)
-        {
-            SyncGroupWarmVisibility(pane.Group);
-            Changed?.Invoke(this, EventArgs.Empty);
+            activated = Workspace.ActivatePane(pane);
+            _project.ActiveItemId = pane.Id;
+            if (!activated)
+            {
+                SyncGroupWarmVisibility(pane.Group);
+                RequestChanged();
+            }
         }
 
         _registry.Find(pane.Id)?.FocusContent();
@@ -299,6 +330,7 @@ public sealed class AwProjectDockController : IDisposable
             return;
         }
 
+        var visibilityChanged = _isProjectVisible != visible;
         _isProjectVisible = visible;
 
         foreach (var group in Workspace.AllGroups())
@@ -324,6 +356,11 @@ public sealed class AwProjectDockController : IDisposable
                 var shouldBeVisible = visible && isFront;
                 _registry.Find(member.Id)?.SetHostVisible(shouldBeVisible);
             }
+        }
+
+        if (visibilityChanged)
+        {
+            VisibilityChanged?.Invoke(this, visible);
         }
     }
 
@@ -358,14 +395,18 @@ public sealed class AwProjectDockController : IDisposable
 
         if (group.Panes.Count > 1)
         {
-            var split = Workspace.SplitGroup(group, pane, DockDropZone.Right, 0.5);
-            if (split)
+            using (BeginInternalBatch())
             {
-                HydrateVisiblePanes();
-                ActivatePane(pane);
-            }
+                var split = Workspace.SplitGroup(group, pane, DockDropZone.Right, 0.5);
+                if (split)
+                {
+                    HydrateVisiblePanes();
+                    SyncAllGroupsWarmVisibility();
+                    ActivatePane(pane);
+                }
 
-            return split;
+                return split;
+            }
         }
 
         var created = _newTerminalFactory?.Invoke();
@@ -374,14 +415,19 @@ public sealed class AwProjectDockController : IDisposable
             return false;
         }
 
-        var newPane = OpenItem(created, activate: false, targetGroup: group);
-        var ok = Workspace.SplitGroup(group, newPane, DockDropZone.Right, 0.5);
-        if (ok)
+        using (BeginInternalBatch())
         {
-            ActivatePane(newPane);
-        }
+            var newPane = OpenItem(created, activate: false, targetGroup: group);
+            var ok = Workspace.SplitGroup(group, newPane, DockDropZone.Right, 0.5);
+            if (ok)
+            {
+                HydrateVisiblePanes();
+                SyncAllGroupsWarmVisibility();
+                ActivatePane(newPane);
+            }
 
-        return ok;
+            return ok;
+        }
     }
 
     /// <summary>
@@ -412,14 +458,18 @@ public sealed class AwProjectDockController : IDisposable
 
         if (group.Panes.Count > 1)
         {
-            var split = Workspace.SplitGroup(group, pane, DockDropZone.Bottom, 0.5);
-            if (split)
+            using (BeginInternalBatch())
             {
-                HydrateVisiblePanes();
-                ActivatePane(pane);
-            }
+                var split = Workspace.SplitGroup(group, pane, DockDropZone.Bottom, 0.5);
+                if (split)
+                {
+                    HydrateVisiblePanes();
+                    SyncAllGroupsWarmVisibility();
+                    ActivatePane(pane);
+                }
 
-            return split;
+                return split;
+            }
         }
 
         var created = _newTerminalFactory?.Invoke();
@@ -428,14 +478,19 @@ public sealed class AwProjectDockController : IDisposable
             return false;
         }
 
-        var newPane = OpenItem(created, activate: false, targetGroup: group);
-        var ok = Workspace.SplitGroup(group, newPane, DockDropZone.Bottom, 0.5);
-        if (ok)
+        using (BeginInternalBatch())
         {
-            ActivatePane(newPane);
-        }
+            var newPane = OpenItem(created, activate: false, targetGroup: group);
+            var ok = Workspace.SplitGroup(group, newPane, DockDropZone.Bottom, 0.5);
+            if (ok)
+            {
+                HydrateVisiblePanes();
+                SyncAllGroupsWarmVisibility();
+                ActivatePane(newPane);
+            }
 
-        return ok;
+            return ok;
+        }
     }
 
     public bool SelectTab(int oneBasedNumber)
@@ -490,7 +545,12 @@ public sealed class AwProjectDockController : IDisposable
         Task? releaseTask = null;
         try
         {
-            var closed = Workspace.ClosePane(pane, force: true);
+            bool closed;
+            using (BeginInternalBatch())
+            {
+                closed = Workspace.ClosePane(pane, force: true);
+            }
+
             if (!closed)
             {
                 _approvedClose.Remove(itemId);
@@ -801,6 +861,19 @@ public sealed class AwProjectDockController : IDisposable
         }
     }
 
+    private void SyncAllGroupsWarmVisibility()
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        foreach (var group in Workspace.AllGroups())
+        {
+            SyncGroupWarmVisibility(group);
+        }
+    }
+
     private void SyncGroupWarmVisibility(DockGroup? group)
     {
         if (group is null || _disposed)
@@ -854,6 +927,7 @@ public sealed class AwProjectDockController : IDisposable
 
         if (e.Pane is { } pane)
         {
+            _lastActivePaneEventId = pane.Id;
             _project.ActiveItemId = pane.Id;
             var item = _project.Items.FirstOrDefault(i => string.Equals(i.Id, pane.Id, StringComparison.Ordinal));
             EnsurePaneHydrated(pane, item);
@@ -863,11 +937,15 @@ public sealed class AwProjectDockController : IDisposable
             }
 
             SyncGroupWarmVisibility(pane.Group);
-            PersistLayoutNow();
+            RequestPersistLayout();
+        }
+        else
+        {
+            _lastActivePaneEventId = null;
         }
 
         ActivePaneChanged?.Invoke(this, e.Pane);
-        Changed?.Invoke(this, EventArgs.Empty);
+        RequestChanged();
     }
 
     private void OnWorkspacePaneClosing(object? sender, DockPaneClosingEventArgs e)
@@ -919,8 +997,9 @@ public sealed class AwProjectDockController : IDisposable
         _project.Items.RemoveAll(i => string.Equals(i.Id, id, StringComparison.Ordinal));
         _project.ActiveItemId = Workspace.ActivePane?.Id;
         HydrateVisiblePanes();
-        PersistLayoutNow();
-        Changed?.Invoke(this, EventArgs.Empty);
+        SyncAllGroupsWarmVisibility();
+        RequestPersistLayout();
+        RequestChanged();
     }
 
     private void OnWorkspaceChanged(object? sender, DockLayoutChangedEventArgs e)
@@ -930,15 +1009,35 @@ public sealed class AwProjectDockController : IDisposable
             return;
         }
 
+        if (e.Kind == DockLayoutChangeKind.Activate)
+        {
+            var handledByActivePaneEvent = _lastActivePaneEventId is not null
+                && string.Equals(Workspace.ActivePane?.Id, _lastActivePaneEventId, StringComparison.Ordinal);
+            _lastActivePaneEventId = null;
+            if (handledByActivePaneEvent)
+            {
+                // OnWorkspaceActivePaneChanged already hydrated, synced warm visibility, requested persist and Changed.
+                return;
+            }
+
+            HydrateVisiblePanes();
+            SyncGroupWarmVisibility(Workspace.ActivePane?.Group);
+            RequestPersistLayout();
+            RequestChanged();
+            return;
+        }
+
+        _lastActivePaneEventId = null;
+
         if (e.Kind is DockLayoutChangeKind.Structure
             or DockLayoutChangeKind.Move
             or DockLayoutChangeKind.Dock
             or DockLayoutChangeKind.Close
             or DockLayoutChangeKind.Open
-            or DockLayoutChangeKind.Restore
-            or DockLayoutChangeKind.Activate)
+            or DockLayoutChangeKind.Restore)
         {
             HydrateVisiblePanes();
+            SyncAllGroupsWarmVisibility();
         }
 
         if (e.Kind == DockLayoutChangeKind.Resize)
@@ -947,10 +1046,72 @@ public sealed class AwProjectDockController : IDisposable
         }
         else if (e.Kind != DockLayoutChangeKind.Load)
         {
+            RequestPersistLayout();
+        }
+
+        RequestChanged();
+    }
+
+    private InternalBatchScope BeginInternalBatch()
+    {
+        _batchDepth++;
+        return new InternalBatchScope(this);
+    }
+
+    private void EndInternalBatch()
+    {
+        if (_batchDepth <= 0)
+        {
+            return;
+        }
+
+        _batchDepth--;
+        if (_batchDepth > 0 || _disposed)
+        {
+            return;
+        }
+
+        var shouldPersist = _pendingPersistLayout;
+        var shouldNotify = _pendingChanged;
+        _pendingPersistLayout = false;
+        _pendingChanged = false;
+
+        if (shouldPersist)
+        {
             PersistLayoutNow();
         }
 
+        if (shouldNotify)
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private void RequestChanged()
+    {
+        if (_batchDepth > 0)
+        {
+            _pendingChanged = true;
+            return;
+        }
+
         Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private void RequestPersistLayout()
+    {
+        if (_batchDepth > 0)
+        {
+            _pendingPersistLayout = true;
+            return;
+        }
+
+        PersistLayoutNow();
+    }
+
+    private readonly struct InternalBatchScope(AwProjectDockController owner) : IDisposable
+    {
+        public void Dispose() => owner.EndInternalBatch();
     }
 
     private void ScheduleResizeLayoutSave()

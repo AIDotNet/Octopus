@@ -27,6 +27,8 @@ public sealed class AwWorkspaceView : Component
     private int _dockChangeVersion;
     private string? _revealPaneId;
     private int _revealVersion;
+    private bool _dirtyWhileHidden;
+    private bool _lastDockVisible = true;
 
     public AwProjectDockController? ProjectDock { get; set; }
 
@@ -103,6 +105,10 @@ public sealed class AwWorkspaceView : Component
 
     private int ActivePaneCount => IsBotMode ? BotDock?.PaneCount ?? 0 : ProjectDock?.PaneCount ?? 0;
 
+    private bool IsActiveDockVisible => IsBotMode
+        ? BotDock?.IsProjectVisible ?? true
+        : ProjectDock?.IsProjectVisible ?? true;
+
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
@@ -113,37 +119,90 @@ public sealed class AwWorkspaceView : Component
             () => AwProjectSwitchMotion.ResolveEffectiveMotionLevel(Root, MotionLevelOverride, ClockOverride));
         _lastContextKey = ResolveContextKey();
         _lastIsBotMode = IsBotMode;
+        _lastDockVisible = IsActiveDockVisible;
         ProjectDock?.Changed += OnDockChanged;
         ProjectDock?.PaneRevealRequested += OnPaneRevealRequested;
+        ProjectDock?.VisibilityChanged += OnDockVisibilityChanged;
         BotDock?.Changed += OnDockChanged;
         BotDock?.PaneRevealRequested += OnPaneRevealRequested;
+        BotDock?.VisibilityChanged += OnDockVisibilityChanged;
     }
 
     protected override void OnUnmount()
     {
         ProjectDock?.Changed -= OnDockChanged;
         ProjectDock?.PaneRevealRequested -= OnPaneRevealRequested;
+        ProjectDock?.VisibilityChanged -= OnDockVisibilityChanged;
         BotDock?.Changed -= OnDockChanged;
         BotDock?.PaneRevealRequested -= OnPaneRevealRequested;
+        BotDock?.VisibilityChanged -= OnDockVisibilityChanged;
+        _dirtyWhileHidden = false;
         _switchMotion?.Dispose();
         _switchMotion = null;
     }
 
     private void OnDockChanged(object? sender, EventArgs e)
     {
+        if ((IsBotMode && !ReferenceEquals(sender, BotDock))
+            || (!IsBotMode && !ReferenceEquals(sender, ProjectDock)))
+        {
+            return;
+        }
+
         _dockChangeVersion++;
+        if (!IsActiveDockVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+
         Invalidate();
     }
 
     private void OnPaneRevealRequested(object? sender, DockPane pane)
     {
+        if ((IsBotMode && !ReferenceEquals(sender, BotDock))
+            || (!IsBotMode && !ReferenceEquals(sender, ProjectDock)))
+        {
+            return;
+        }
+
         _revealPaneId = pane.Id;
         _revealVersion++;
+        if (!IsActiveDockVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+
         Invalidate();
+    }
+
+    private void OnDockVisibilityChanged(object? sender, bool visible)
+    {
+        if ((IsBotMode && !ReferenceEquals(sender, BotDock))
+            || (!IsBotMode && !ReferenceEquals(sender, ProjectDock)))
+        {
+            return;
+        }
+
+        _lastDockVisible = visible;
+        if (visible && _dirtyWhileHidden)
+        {
+            _dirtyWhileHidden = false;
+            Invalidate();
+        }
     }
 
     protected override Node Build()
     {
+        var activeVisible = IsActiveDockVisible;
+        _lastDockVisible = activeVisible;
+        if (activeVisible)
+        {
+            _dirtyWhileHidden = false;
+        }
+
         var activeWorkspace = ActiveWorkspace;
         NodeList motionChildren;
 
@@ -488,6 +547,8 @@ public sealed class AwWorkspaceView : Component
         && SwitchDirection == o.SwitchDirection
         && ReferenceEquals(ClockOverride, o.ClockOverride)
         && ReferenceEquals(MotionLevelOverride, o.MotionLevelOverride)
+        && IsActiveDockVisible == _lastDockVisible
+        && !(IsActiveDockVisible && _dirtyWhileHidden)
         && (TopBarChromeKey.HasValue && o.TopBarChromeKey.HasValue
             ? TopBarChromeKey.Value == o.TopBarChromeKey.Value
             : ReferenceEquals(TopLeading, o.TopLeading) && ReferenceEquals(TopTrailing, o.TopTrailing));
@@ -501,6 +562,7 @@ public sealed class AwWorkspaceView : Component
             {
                 ProjectDock?.Changed -= OnDockChanged;
                 ProjectDock?.PaneRevealRequested -= OnPaneRevealRequested;
+                ProjectDock?.VisibilityChanged -= OnDockVisibilityChanged;
             }
 
             ProjectDock = o.ProjectDock;
@@ -508,6 +570,7 @@ public sealed class AwWorkspaceView : Component
             {
                 ProjectDock?.Changed += OnDockChanged;
                 ProjectDock?.PaneRevealRequested += OnPaneRevealRequested;
+                ProjectDock?.VisibilityChanged += OnDockVisibilityChanged;
             }
         }
 
@@ -517,6 +580,7 @@ public sealed class AwWorkspaceView : Component
             {
                 BotDock?.Changed -= OnDockChanged;
                 BotDock?.PaneRevealRequested -= OnPaneRevealRequested;
+                BotDock?.VisibilityChanged -= OnDockVisibilityChanged;
             }
 
             BotDock = o.BotDock;
@@ -524,6 +588,7 @@ public sealed class AwWorkspaceView : Component
             {
                 BotDock?.Changed += OnDockChanged;
                 BotDock?.PaneRevealRequested += OnPaneRevealRequested;
+                BotDock?.VisibilityChanged += OnDockVisibilityChanged;
             }
         }
 
@@ -560,6 +625,13 @@ public sealed class AwWorkspaceView : Component
         OnTitleDoubleClick = o.OnTitleDoubleClick;
         OnActivePaneChanged = o.OnActivePaneChanged;
         OnDetachTabRequested = o.OnDetachTabRequested;
+
+        var activeVisible = IsActiveDockVisible;
+        _lastDockVisible = activeVisible;
+        if (activeVisible)
+        {
+            _dirtyWhileHidden = false;
+        }
 
         var nextContextKey = ResolveContextKey();
         _lastContextKey = nextContextKey;

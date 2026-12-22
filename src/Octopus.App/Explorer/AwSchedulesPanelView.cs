@@ -15,6 +15,8 @@ namespace Octopus.App.Explorer;
 /// </summary>
 public sealed class AwSchedulesPanelView : Component
 {
+    public int RenderVersion { get; set; }
+
     public AwSchedulesPanelState State { get; set; } = new();
 
     public Action? OnRefresh { get; set; }
@@ -40,11 +42,15 @@ public sealed class AwSchedulesPanelView : Component
         return State.IsEditing ? BuildEditorPage() : BuildListPage();
     }
 
-    protected override bool PropsEqual(Component other) => false;
+    protected override bool PropsEqual(Component other) =>
+        other is AwSchedulesPanelView o
+        && RenderVersion == o.RenderVersion
+        && ReferenceEquals(State, o.State);
 
     protected override void AdoptProps(Component other)
     {
         var o = (AwSchedulesPanelView)other;
+        RenderVersion = o.RenderVersion;
         State = o.State;
         OnRefresh = o.OnRefresh;
         OnRunNow = o.OnRunNow;

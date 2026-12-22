@@ -371,6 +371,43 @@
                             }
                         </div>
                     }
+                    else if (GetWarmProjectDocksForRender() is { Count: > 0 } warmDocks)
+                    {
+                        @foreach (var warmDock in warmDocks)
+                        {
+                            var isActiveWarm = ReferenceEquals(warmDock, EffectiveProjectDock);
+                            <div @key="@($"project-ws-{warmDock.Project.Id}")"
+                                 data-slot="@(isActiveWarm ? "octopus-warm-workspace-active" : "octopus-warm-workspace-hidden")"
+                                 data-project-id="@warmDock.Project.Id"
+                                 style="@(isActiveWarm ? "display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0;" : "display: none;")">
+                                <AwWorkspaceView ProjectDock="@warmDock"
+                                                 BotDock="@null"
+                                                 IsBotMode="false"
+                                                 HasProject="true"
+                                                 ShowTopStrip="true"
+                                                 TopLeading="@(isActiveWarm ? BuildWorkspaceTopLeading() : null)"
+                                                 TopTrailing="@(isActiveWarm ? BuildWorkspaceTopTrailing() : null)"
+                                                 TopBarChromeKey="@(isActiveWarm ? ComputeWorkspaceChromeKey() : 0)"
+                                                 OnAddTabRequested="HandleWorkspaceAddTabRequested"
+                                                 OnDragStart="BeginWindowDragMove"
+                                                 OnTitleDoubleClick="ToggleWindowMaximize"
+                                                 OnNewProject="OpenNewProjectDialog"
+                                                 OnNewTerminal="CreateNewTerminalTab"
+                                                 OnNewAgent="HandleEmptyProjectNewAgent"
+                                                 OnNewAgentAnchored="HandleEmptyProjectNewAgentAt"
+                                                 OnOpenFile="HandleLauncherOpenFile"
+                                                 OnStarOnGitHub="HandleOpenGitHubStar"
+                                                 OnOpenOnboarding="HandleLauncherOpenOnboarding"
+                                                 OnRenamePane="HandleRenameDockPane"
+                                                 OnOpenPaneExternal="HandleOpenPaneExternal"
+                                                 OnRevealPaneFile="HandleRevealPaneFile"
+                                                 OnCopyPanePath="HandleCopyPanePath"
+                                                 IsPaneFileTab="IsDockPaneFileTab"
+                                                 IsPaneDetached="IsDockPaneDetached"
+                                                 OnDetachTabRequested="HandleDetachDockPaneRequested" />
+                            </div>
+                        }
+                    }
                     else
                     {
                         <AwWorkspaceView ProjectDock="@EffectiveProjectDock"
@@ -656,7 +693,15 @@
             @if (IsDeviceSwitcherOpen)
             {
                 <div @key="@("workbench-device-scrim")" style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => EffectiveSidebarState.CloseDeviceSwitcher())"></div>
-                <div @key="@("workbench-device-popover")" style="@DevicePopoverStyle" data-slot="octopus-device-popover">
+            }
+            <AwArcPopupSurface @key="@("workbench-device-popover")"
+                               Present="@IsDeviceSwitcherOpen"
+                               Side="bottom"
+                               Origin="top left"
+                               Style="@DevicePopoverStyle"
+                               Slot="octopus-device-popover">
+                @if (IsDeviceSwitcherOpen)
+                {
                     <AwDeviceSwitcherView State="@EffectiveSidebarState"
                                           IsAccountSignedIn="@EffectiveIsAccountSignedIn"
                                           AccountDisplayName="@EffectiveAccountDisplayName"
@@ -669,13 +714,21 @@
                                           OnManageRemoteHosts="HandleManageRemoteHosts"
                                           OnManageSshHosts="HandleManageSshHosts"
                                           OnCustomizeDevice="HandleCustomizeDevice" />
-                </div>
-            }
+                }
+            </AwArcPopupSurface>
 
             @if (IsLauncherPopoverOpen)
             {
                 <div @key="@("workbench-launcher-scrim")" style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => CloseLauncherPopover())"></div>
-                <div @key="@("workbench-launcher-popover")" style="@LauncherPopoverStyle" data-slot="octopus-launcher-popover">
+            }
+            <AwArcPopupSurface @key="@("workbench-launcher-popover")"
+                               Present="@IsLauncherPopoverOpen"
+                               Side="@LauncherPopoverSide"
+                               Origin="@LauncherPopoverOrigin"
+                               Style="@LauncherPopoverStyle"
+                               Slot="octopus-launcher-popover">
+                @if (IsLauncherPopoverOpen)
+                {
                     <AwLauncherMenuView Agents="@BuildLauncherAgents()"
                                         PinnedPresets="@BuildLauncherPinnedPresets()"
                                         PluginViews="@BuildLauncherPluginViews()"
@@ -709,20 +762,26 @@
                                         OnOpenMcpSettings="HandleLauncherOpenMcpSettings"
                                         OnOpenAgentSettings="HandleLauncherOpenAgentSettings"
                                         OnExpandedChanged="HandleLauncherExpandedChanged" />
-                </div>
-            }
+                }
+            </AwArcPopupSurface>
 
             @if (Runtime is { IsRunConfigsOpen: true } rcRuntime)
             {
                 <div @key="@("workbench-run-configs-scrim")" style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => rcRuntime.CloseRunConfigs())"></div>
-                <div @key="@("workbench-run-configs-popover")"
-                     class="octopus-floating-menu"
-                     style="@RunConfigsPopoverStyle"
-                     data-slot="octopus-run-configs-popover"
-                     @onpointerdown="@(e => e.StopPropagation())">
-                    <AwRunConfigsView State="@rcRuntime.ExplorerState.RunConfigs" />
-                </div>
             }
+            <AwArcPopupSurface @key="@("workbench-run-configs-popover")"
+                               Present="@(Runtime is { IsRunConfigsOpen: true })"
+                               Class="octopus-floating-menu"
+                               Side="bottom"
+                               Origin="top right"
+                               Style="@RunConfigsPopoverStyle"
+                               Slot="octopus-run-configs-popover"
+                               StopPointerDown="true">
+                @if (Runtime is { IsRunConfigsOpen: true } rcRuntimeBody)
+                {
+                    <AwRunConfigsView State="@rcRuntimeBody.ExplorerState.RunConfigs" />
+                }
+            </AwArcPopupSurface>
 
             @if (Runtime is { IsAgentLaunchPanelOpen: true } launchRuntime)
             {
@@ -745,7 +804,15 @@
             @if (IsAccountMenuOpen)
             {
                 <div @key="@("workbench-account-scrim")" style="position: absolute; inset: 0; z-index: 47;" @onpointerdown="@(_ => CloseAccountMenu())"></div>
-                <div @key="@("workbench-account-popover")" style="position: absolute; top: 44px; left: 12px; z-index: 48;" data-slot="octopus-account-popover">
+            }
+            <AwArcPopupSurface @key="@("workbench-account-popover")"
+                               Present="@IsAccountMenuOpen"
+                               Side="bottom"
+                               Origin="top left"
+                               Style="position: absolute; top: 44px; left: 12px; z-index: 48;"
+                               Slot="octopus-account-popover">
+                @if (IsAccountMenuOpen)
+                {
                     <AwAccountMenuView IsSignedIn="@EffectiveIsAccountSignedIn"
                                        DisplayName="@EffectiveAccountDisplayName"
                                        Email="@EffectiveAccountEmail"
@@ -761,8 +828,8 @@
                                        OnSignIn="OpenAccountSignIn"
                                        OnSignOut="HandleAccountSignOut"
                                        OnOpenDevices="HandleOpenAccountDevices" />
-                </div>
-            }
+                }
+            </AwArcPopupSurface>
 
             @if (Runtime is { IsQrPairingOpen: true } qrRuntime)
             {
@@ -1003,16 +1070,23 @@
         </div>
     }
 
-    @if (HasActivePluginPopover && _activePluginPopoverSurface is { } popoverSurface)
+    @if (HasActivePluginPopover && _activePluginPopoverSurface is not null)
     {
         <div style="position: absolute; inset: 0; z-index: 47;"
              data-slot="plugin-indicator-popover-backdrop"
              @onpointerdown="@(_ => ClosePluginPopover())"></div>
-        <div class="octopus-plugin-popover"
-             data-slot="plugin-indicator-popover"
-             data-popover-key="@_activePluginPopoverKey"
-             style="@PluginPopoverStyle"
-             @onpointerdown="@(e => e.StopPropagation())">
+    }
+    <AwArcPopupSurface @key="@("workbench-plugin-popover")"
+                       Present="@(HasActivePluginPopover && _activePluginPopoverSurface is not null)"
+                       Class="octopus-plugin-popover"
+                       Side="@(_activePluginPopoverFromStatusBar ? "top" : "bottom")"
+                       Origin="@(_activePluginPopoverFromStatusBar ? "bottom right" : "top right")"
+                       Style="@PluginPopoverStyle"
+                       Slot="plugin-indicator-popover"
+                       StopPointerDown="true"
+                       data-popover-key="@_activePluginPopoverKey">
+        @if (HasActivePluginPopover && _activePluginPopoverSurface is { } popoverSurface)
+        {
             @if (!string.IsNullOrWhiteSpace(popoverSurface.ErrorMessage) || popoverSurface.IsLoading)
             {
                 <div class="octopus-plugin-popover-header">
@@ -1041,8 +1115,8 @@
                     @popoverSurface.RenderNode()
                 }
             </div>
-        </div>
-    }
+        }
+    </AwArcPopupSurface>
 
     @if (_activePluginDialog is { } pluginDialog)
     {
@@ -1439,6 +1513,31 @@
 
     private AwProjectDockController? EffectiveProjectDock => Runtime is not null ? Runtime.ActiveProjectDock : ProjectDock;
 
+    private IReadOnlyList<AwProjectDockController> GetWarmProjectDocksForRender()
+    {
+        if (!HasCurrentProject || Runtime is not { } runtime || EffectiveProjectDock is not { } activeDock)
+        {
+            return [];
+        }
+
+        const int maxWarmProjects = 4;
+        var warmDocks = runtime.GetWarmProjectDocks(maxWarmProjects);
+        if (warmDocks.Count == 0)
+        {
+            return [];
+        }
+
+        for (var i = 0; i < warmDocks.Count; i++)
+        {
+            if (ReferenceEquals(warmDocks[i], activeDock))
+            {
+                return warmDocks;
+            }
+        }
+
+        return [];
+    }
+
     private AwBotDockController? EffectiveBotDock => ResolveBotDock(EffectiveSelectedBotId);
 
     public AwBotDockController? GetBotDock(string? botId) => ResolveBotDock(botId);
@@ -1594,6 +1693,32 @@
             return (_launcherAnchorX - 12.0) + firstWidth + subWidth + 8.0 > viewportWidth;
         }
     }
+
+    private bool IsLauncherAnchoredBottom
+    {
+        get
+        {
+            if (_launcherAnchorY is not { } anchorY)
+            {
+                return false;
+            }
+
+            var viewportHeight = Root?.ViewportSize.Height ?? 800.0;
+            const double estimatedHeight = 540.0;
+            return anchorY + estimatedHeight + 12.0 > viewportHeight && anchorY > viewportHeight * 0.5;
+        }
+    }
+
+    private string LauncherPopoverSide => IsLauncherAnchoredBottom ? "top" : "bottom";
+
+    private string LauncherPopoverOrigin =>
+        (IsLauncherAnchoredBottom, IsLauncherPanelOnLeft) switch
+        {
+            (true, true) => "bottom right",
+            (true, false) => "bottom left",
+            (false, true) => "top right",
+            (false, false) => "top left",
+        };
 
     private string LauncherPopoverStyle
     {
@@ -3697,11 +3822,16 @@
         var projectId = EffectiveSidebarState.CurrentProject?.Id ?? string.Empty;
         var existingSession = EffectiveSidebarState.GetAllSessions(projectId)
             .FirstOrDefault(s => string.Equals(s.Id, pane.Id, StringComparison.Ordinal));
+        var resolvedKind = Runtime?.CurrentProject?.Items
+            .FirstOrDefault(i => string.Equals(i.Id, pane.Id, StringComparison.Ordinal))?.Kind
+            ?? (pane.Id.StartsWith("file-", StringComparison.Ordinal) || pane.Id.StartsWith("diff-", StringComparison.Ordinal)
+                ? ProjectItemKind.File
+                : ProjectItemKind.Agent);
         var session = existingSession ?? new AwSessionRowItem(
             pane.Id,
             projectId,
             pane.Title,
-            ProjectItemKind.Agent);
+            resolvedKind);
         _ = DetachSession(session);
     }
 
@@ -4520,7 +4650,14 @@
 
     private double? _savedRightPanelWidthBeforeDesktop;
 
-    private void ToggleRightPanel() => EffectiveLayoutState.ToggleSecondarySidebar();
+    private void ToggleRightPanel()
+    {
+        EffectiveLayoutState.ToggleSecondarySidebar();
+        if (EffectiveLayoutState.ShowSecondarySidebar)
+        {
+            Runtime?.FlushDeferredExplorerRefreshIfVisible();
+        }
+    }
 
     private void HandleCloudDesktopExpandRequested(bool expanded)
     {
@@ -5735,9 +5872,13 @@
         hc.Add(ShowMacCustomCaptions);
         hc.Add(ShowWindowsCustomCaptions);
         hc.Add(ChromeController.IsMaximized);
-        hc.Add(HasSidebarAttention);
-        hc.Add(ActiveSessionTitle, StringComparer.Ordinal);
-        hc.Add(ActiveSessionSubtitle, StringComparer.Ordinal);
+        if (IsSidebarHidden && !IsLeftSliding)
+        {
+            hc.Add(HasSidebarAttention);
+            hc.Add(ActiveSessionTitle, StringComparer.Ordinal);
+            hc.Add(ActiveSessionSubtitle, StringComparer.Ordinal);
+        }
+
         hc.Add(ShowSecondarySidebar);
         hc.Add(IsBotMode);
         hc.Add(IsPluginMarketplaceMode);
@@ -5763,7 +5904,9 @@
             hc.Add(ind.IconName, StringComparer.Ordinal);
         }
 
-        return hc.ToHashCode();
+        var hash = hc.ToHashCode();
+        // Reserve 0 exclusively for inactive warm workspaces so switching hidden -> active always invalidates chrome.
+        return hash == 0 ? 1 : hash;
     }
 
     private int ComputeRightPanelChromeKey() =>
@@ -6004,11 +6147,9 @@
             return;
         }
 
-        var projId = SidebarState.CurrentProject?.Id ?? "default-project";
         var id = "file-" + Guid.NewGuid().ToString("N")[..8];
         var item = new ProjectItem { Id = id, Kind = ProjectItemKind.File, Title = "README.md" };
         ProjectDock?.OpenItem(item);
-        SidebarState.AddSession(new AwSessionRowItem(id, projId, item.Title, ProjectItemKind.File));
     }
 
     private void HandleExplorerOpenFile(AwFileTreeNode node)
@@ -6293,7 +6434,9 @@
                 AgentName: agentName,
                 Title: title,
                 Subtitle: subtitleParts.Count > 0 ? string.Join(" · ", subtitleParts) : null,
-                BackendRef: string.IsNullOrWhiteSpace(preset.BackendRef) ? null : preset.BackendRef,
+                BackendRef: string.IsNullOrWhiteSpace(preset.BackendRef)
+                    ? Octopus.Core.Agents.AgentBackendRefs.Account(Octopus.Core.Agents.AgentAccountRecord.DefaultId)
+                    : preset.BackendRef,
                 ModelId: preset.ModelId,
                 Effort: preset.Effort));
         }
@@ -6653,7 +6796,6 @@
             Surface = effectiveSurface,
             McpServers = mcpNames,
             Prompt = spec.Prompt,
-            DraftText = spec.Prompt,
         };
 
         if (effectiveSurface == Octopus.Core.Agents.AgentSurface.Terminal)
@@ -6662,11 +6804,7 @@
             return;
         }
 
-        var pane = Runtime.OpenAgentTab(spec.AgentId, workspaceId: workspaceId, targetGroup: targetGroup);
-        if (pane is not null && Runtime.CurrentProject?.Items.FirstOrDefault(i => string.Equals(i.Id, pane.Id, StringComparison.Ordinal)) is { } launchedItem)
-        {
-            launchedItem.Launch = launchOptions;
-        }
+        var pane = Runtime.OpenAgentTab(spec.AgentId, workspaceId: workspaceId, targetGroup: targetGroup, launch: launchOptions);
 
         if (pane?.Content is Octopus.App.AgentGui.AwAgentGuiTabView agentView)
         {
@@ -6750,11 +6888,6 @@
                     ? "bypassPermissions"
                     : spec.Permission;
                 composer.SelectPermission(uiPerm);
-            }
-
-            if (!string.IsNullOrWhiteSpace(spec.Prompt))
-            {
-                composer.InputText = spec.Prompt;
             }
         }
     }

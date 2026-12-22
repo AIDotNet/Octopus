@@ -91,7 +91,7 @@ public sealed partial class AwDiffTabState : ObservableObject, IDisposable
     public partial bool RenderSideBySide { get; set; } = true;
 
     [ObservableProperty]
-    public partial bool HideUnchangedRegions { get; set; }
+    public partial bool HideUnchangedRegions { get; set; } = true;
 
     [ObservableProperty]
     public partial bool WordWrap { get; set; }

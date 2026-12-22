@@ -12,6 +12,8 @@ namespace Octopus.App.Explorer;
 /// </summary>
 public sealed class AwTunnelsPanelView : Component
 {
+    public int RenderVersion { get; set; }
+
     public IReadOnlyList<AwTunnelRow> Tunnels { get; set; } = [];
 
     public Action<AwTunnelRow>? OnToggleTunnel { get; set; }
@@ -257,11 +259,15 @@ public sealed class AwTunnelsPanelView : Component
         };
     }
 
-    protected override bool PropsEqual(Component other) => false;
+    protected override bool PropsEqual(Component other) =>
+        other is AwTunnelsPanelView o
+        && RenderVersion == o.RenderVersion
+        && ReferenceEquals(Tunnels, o.Tunnels);
 
     protected override void AdoptProps(Component other)
     {
         var o = (AwTunnelsPanelView)other;
+        RenderVersion = o.RenderVersion;
         Tunnels = o.Tunnels;
         OnToggleTunnel = o.OnToggleTunnel;
         OnOpenPreviewUrl = o.OnOpenPreviewUrl;

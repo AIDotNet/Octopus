@@ -305,6 +305,10 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public bool SupportsAcpV2 =>
         SupportsAcpGui && _sharedCapabilities.Contains(RemoteMethods.CapabilityAcpV2);
 
+    /// <summary>The host lists mention targets and reads inline <c>@</c> mentions (<see cref="RemoteMethods.CapabilityAcpMentions"/>).</summary>
+    public bool SupportsAcpMentions =>
+        SupportsAcpGui && _sharedCapabilities.Contains(RemoteMethods.CapabilityAcpMentions);
+
     /// <summary>Both sides support mid-session agent switching (<see cref="RemoteMethods.CapabilityAcpSwitchAgent"/>).</summary>
     public bool SupportsAcpSwitchAgent =>
         SupportsAcpGui && _sharedCapabilities.Contains(RemoteMethods.CapabilityAcpSwitchAgent);

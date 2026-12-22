@@ -195,6 +195,7 @@ public sealed class AwDiffTabView : Component
             {
                 ["data-slot"] = "diff-tab-view",
                 ["data-diff-mode"] = State.RenderSideBySide ? "side-by-side" : "inline",
+                ["data-hide-unchanged"] = State.HideUnchangedRegions ? "true" : "false",
                 ["data-word-wrap"] = State.WordWrap ? "true" : "false",
             },
             Style = "display: flex; flex-direction: column; width: 100%; height: 100%; "

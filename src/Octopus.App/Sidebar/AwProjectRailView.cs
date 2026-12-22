@@ -731,11 +731,12 @@ public sealed class AwProjectRailView : Component
             return slotted;
         }
 
-        return new ContextMenu
+        return new LazyProjectContextMenu
         {
             Key = $"rail-project-ctx-{project.Id}",
-            Items = BuildProjectContextMenuItems(state, project),
-            Children = [slotted],
+            State = state,
+            Project = project,
+            Child = slotted,
         };
     }
 
@@ -760,14 +761,40 @@ public sealed class AwProjectRailView : Component
     internal static IReadOnlyList<ArcMenuItem> BuildProjectContextMenuItems(AwSidebarState state, AwProjectChipItem project)
     {
         var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
-        var siblings = state.Projects
-            .Where(p => p.IsHidden == project.IsHidden
-                && string.Equals(p.DeviceId, project.DeviceId, StringComparison.Ordinal)
-                && string.Equals(p.GroupId ?? string.Empty, project.GroupId ?? string.Empty, StringComparison.Ordinal))
-            .ToList();
-        var siblingIndex = siblings.FindIndex(p => string.Equals(p.Id, project.Id, StringComparison.Ordinal));
-        var canMoveUp = siblingIndex > 0;
-        var canMoveDown = siblingIndex >= 0 && siblingIndex < siblings.Count - 1;
+        var projectGroup = project.GroupId ?? string.Empty;
+        var foundSelf = false;
+        var canMoveUp = false;
+        var canMoveDown = false;
+        var projects = state.Projects;
+        for (var i = 0; i < projects.Count; i++)
+        {
+            var candidate = projects[i];
+            if (candidate.IsHidden != project.IsHidden
+                || !string.Equals(candidate.DeviceId, project.DeviceId, StringComparison.Ordinal)
+                || !string.Equals(candidate.GroupId ?? string.Empty, projectGroup, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            if (string.Equals(candidate.Id, project.Id, StringComparison.Ordinal))
+            {
+                foundSelf = true;
+            }
+            else if (!foundSelf)
+            {
+                canMoveUp = true;
+            }
+            else
+            {
+                canMoveDown = true;
+                break;
+            }
+        }
+
+        if (!foundSelf)
+        {
+            canMoveUp = false;
+        }
 
         var items = new List<ArcMenuItem>
         {
@@ -1494,6 +1521,59 @@ public sealed class AwProjectRailView : Component
             _activePillPlaced = false;
             _lastActiveSelectionKey = null;
             SchedulePillSync();
+        }
+    }
+
+    private sealed class LazyProjectContextMenu : Component
+    {
+        private bool _isOpen;
+
+        public AwSidebarState? State { get; set; }
+
+        public AwProjectChipItem? Project { get; set; }
+
+        public Node? Child { get; set; }
+
+        protected override Node Build()
+        {
+            var items = _isOpen && State is not null && Project is not null
+                ? BuildProjectContextMenuItems(State, Project)
+                : Array.Empty<ArcMenuItem>();
+
+            return new ContextMenu
+            {
+                Items = items,
+                OpenChanged = HandleOpenChanged,
+                Children = Child is not null ? [Child] : [],
+            };
+        }
+
+        private void HandleOpenChanged(bool open)
+        {
+            if (_isOpen == open)
+            {
+                return;
+            }
+
+            _isOpen = open;
+            if (open)
+            {
+                Invalidate();
+            }
+        }
+
+        protected override bool PropsEqual(Component other) =>
+            other is LazyProjectContextMenu o
+            && ReferenceEquals(State, o.State)
+            && Equals(Project, o.Project)
+            && ReferenceEquals(Child, o.Child);
+
+        protected override void AdoptProps(Component other)
+        {
+            var o = (LazyProjectContextMenu)other;
+            State = o.State;
+            Project = o.Project;
+            Child = o.Child;
         }
     }
 }

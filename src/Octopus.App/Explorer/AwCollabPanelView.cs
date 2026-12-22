@@ -13,6 +13,8 @@ namespace Octopus.App.Explorer;
 /// </summary>
 public sealed class AwCollabPanelView : Component
 {
+    public int RenderVersion { get; set; }
+
     public AwCollabPanelState State { get; set; } = new();
 
     public Action? OnOpenFanOut { get; set; }
@@ -210,11 +212,15 @@ public sealed class AwCollabPanelView : Component
         };
     }
 
-    protected override bool PropsEqual(Component other) => false;
+    protected override bool PropsEqual(Component other) =>
+        other is AwCollabPanelView o
+        && RenderVersion == o.RenderVersion
+        && ReferenceEquals(State, o.State);
 
     protected override void AdoptProps(Component other)
     {
         var o = (AwCollabPanelView)other;
+        RenderVersion = o.RenderVersion;
         State = o.State;
         OnOpenFanOut = o.OnOpenFanOut;
         OnOpenConvergence = o.OnOpenConvergence;

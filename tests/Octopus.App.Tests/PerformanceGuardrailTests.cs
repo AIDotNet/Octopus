@@ -4,17 +4,27 @@ using System.Text;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
 using Octopus.App.AgentGui.Live;
 using Octopus.App.Appearance.Overlays;
 using Octopus.App.Common;
+using Octopus.App.Composition;
 using Octopus.App.Explorer;
 using Octopus.App.Files;
+using Octopus.App.Platform;
 using Octopus.App.Plugins;
+using Octopus.App.Runtime;
+using Octopus.App.Shell;
+using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
 using Octopus.Core.Plugins;
 using Octopus.Core.Projects;
+using Octopus.Platform;
+using Octopus.Plugins.Customizations;
+using Octopus.Plugins.Security;
 using StreamMark.AwAUI;
 using Xunit;
 
@@ -867,6 +877,304 @@ public sealed class PerformanceGuardrailTests
         var topRows = FindAllBySlot(mounted.Root.RootElement, "timeline-item");
         Assert.NotEmpty(topRows);
         Assert.All(topRows, static el => Assert.Null(el.GetAttribute("data-deferred")));
+    }
+
+    [Fact]
+    public void Sidebar_DeferNotifications_collapses_multi_project_sync_into_single_notification()
+    {
+        var sidebar = new AwSidebarState();
+        var changedCount = 0;
+        sidebar.Changed += (_, _) => changedCount++;
+
+        var projects = new List<AwProjectChipItem>(20);
+        using (sidebar.DeferNotifications())
+        {
+            sidebar.SetDevices(
+            [
+                new AwDeviceEntry("local", "Local", "Local", AwDeviceKind.Local, AwDeviceConnectionStatus.Online, "#6366F1", ProjectCount: 20),
+            ], activeDeviceId: "local");
+
+            for (var i = 0; i < 20; i++)
+            {
+                var projId = $"proj-{i}";
+                projects.Add(new AwProjectChipItem(projId, $"Project {i}", $"/tmp/proj-{i}", "local", "#0EA5E9"));
+                sidebar.SetProjectWorkspaces(projId, []);
+                sidebar.SetProjectSessions(projId,
+                [
+                    new AwSessionRowItem($"sess-{i}-a", projId, $"Agent {i}A", ProjectItemKind.Agent, "claude"),
+                    new AwSessionRowItem($"sess-{i}-b", projId, $"Agent {i}B", ProjectItemKind.Agent, "codex"),
+                ]);
+            }
+
+            sidebar.SetProjects(projects);
+            sidebar.ActiveProjectId = "proj-0";
+            sidebar.ActiveSessionId = "sess-0-a";
+        }
+
+        // 20 projects * 2 calls + SetDevices + SetProjects + ActiveProjectId + ActiveSessionId => collapsed to 1 notification.
+        Assert.Equal(1, changedCount);
+
+        // In-place title update changes only the target session with 1 notification.
+        Assert.True(sidebar.TryUpdateSessionTitle("proj-3", "sess-3-a", "Renamed Session"));
+        Assert.Equal(2, changedCount);
+        Assert.Contains(
+            sidebar.GetAllSessions("proj-3"),
+            static s => s.Id == "sess-3-a" && s.Title == "Renamed Session");
+    }
+
+    [Fact]
+    public void Explorer_BeginBatchUpdate_collapses_200_file_additions_into_single_commit_and_keeps_view_mounted()
+    {
+        using var session = AwTestApp.Fresh();
+        var explorerState = new AwExplorerPanelState { ProjectName = "BatchPerf", ProjectPath = session.Paths.Root };
+        var batchCommits = 0;
+        var unbatchedCollectionEvents = 0;
+        explorerState.BatchCommitted += (_, _) => batchCommits++;
+        explorerState.RootFiles.CollectionChanged += (_, _) =>
+        {
+            if (!explorerState.IsBatchUpdating)
+            {
+                unbatchedCollectionEvents++;
+            }
+        };
+
+        var panel = new AwExplorerPanelView
+        {
+            State = explorerState,
+            TopBarChromeKey = 1,
+        };
+        using var mounted = session.MountNode(panel, new Size(360, 640));
+        var panelElBefore = FindBySlot(mounted.Root.RootElement, "explorer-panel-view");
+        Assert.NotNull(panelElBefore);
+
+        using (explorerState.BeginBatchUpdate())
+        {
+            explorerState.RootFiles.Clear();
+            for (var i = 0; i < 200; i++)
+            {
+                var name = $"File{i}.cs";
+                explorerState.RootFiles.Add(new AwFileTreeNode(Path.Combine(session.Paths.Root, name), name, name, isDirectory: false));
+            }
+        }
+
+        session.PumpFrames(2);
+
+        Assert.Equal(200, explorerState.RootFiles.Count);
+        Assert.Equal(0, unbatchedCollectionEvents);
+        Assert.Equal(1, batchCommits);
+        Assert.Same(panelElBefore, FindBySlot(mounted.Root.RootElement, "explorer-panel-view"));
+    }
+
+    [Fact]
+    public void Hidden_agent_turn_bridge_defers_stdout_and_diff_work_until_visible_then_flushes_cleanly()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        var dispatcher = new AwUiDispatcher(null);
+        using var bridge = new AwAgentTurnBridge(
+            state,
+            dispatcher: dispatcher,
+            markdownServices: AwMarkdownServicesFactory.Shared);
+
+        var impactedResetsWhileHidden = 0;
+        state.ImpactedFiles.CollectionChanged += (_, args) =>
+        {
+            if (!state.IsHostVisible && args.Action == NotifyCollectionChangedAction.Reset)
+            {
+                impactedResetsWhileHidden++;
+            }
+        };
+
+        // Start a turn, then switch tab to hidden while the agent keeps streaming stdout, diffs, and markdown.
+        var epoch = bridge.BeginUserTurn("Run full build and patch files");
+        state.SetHostVisible(false);
+
+        var bigDiff = new StringBuilder();
+        for (var i = 0; i < 500; i++)
+        {
+            bigDiff.Append("+ line ").Append(i).Append('\n');
+        }
+
+        bridge.EnqueueEvent(new AcpToolCallEvent(new AcpToolCallUpdate
+        {
+            ToolCallId = "tc-hidden-1",
+            Title = "Edit",
+            Kind = "edit",
+            Status = "in_progress",
+            Diffs = [new AcpToolDiff { Path = "src/Worker.cs", OldText = "old", NewText = "new", GitPatch = bigDiff.ToString() }],
+        }));
+
+        var chunk = new string('z', 4096);
+        for (var i = 0; i < 16; i++)
+        {
+            bridge.EnqueueEvent(new AcpToolCallEvent(new AcpToolCallUpdate
+            {
+                ToolCallId = "tc-hidden-1",
+                Status = "in_progress",
+                StdoutDelta = chunk,
+            })
+            {
+                IsToolCallUpdate = true,
+                IsTerminalOutput = true,
+            });
+        }
+
+        for (var i = 0; i < 30; i++)
+        {
+            bridge.EnqueueEvent(new AcpTextDeltaEvent("message", $"hidden_chunk_{i} ", "m-hidden"));
+        }
+
+        bridge.FlushPendingEvents();
+
+        // While hidden, impacted-file ObservableCollection churn and per-chunk stdout/diff materialization are deferred.
+        Assert.Equal(0, impactedResetsWhileHidden);
+        var assistant = state.Messages[^1];
+        var tool = Assert.Single(assistant.ToolCalls);
+        Assert.Equal(string.Empty, tool.TerminalOutput);
+        Assert.Empty(tool.DiffLines);
+
+        // Returning visibility flushes deferred stdout, diffs, impacted files, and buffered markdown cleanly once.
+        state.SetHostVisible(true);
+        Assert.NotEmpty(tool.TerminalOutput);
+        Assert.True(tool.TerminalOutput.Length <= AwAgentTurnBridge.MaxToolOutputChars);
+        Assert.NotEmpty(tool.DiffLines);
+        Assert.Equal(1, state.ImpactedFilesCount);
+
+        bridge.EndUserTurn(epoch, new AcpPromptResult { StopReason = "end_turn" });
+        Assert.Contains("hidden_chunk_29", assistant.MarkdownText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task Warm_multi_project_pool_preserves_mounted_agent_timelines_across_project_switches_with_8_active_agents()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var paths = new TempAppPaths();
+        Directory.CreateDirectory(paths.DataDirectory);
+        Directory.CreateDirectory(paths.CacheDirectory);
+        Directory.CreateDirectory(paths.Home);
+
+        AwAppHost.Reset();
+        AwAppHost.PlatformBackend = null;
+        AwAppHost.ConfigureOverrides = services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IAppPaths>(paths));
+            services.Replace(ServiceDescriptor.Singleton<IAutoStartService, NoAutoStartService>());
+            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new FileSecretStore(paths)));
+            services.Replace(ServiceDescriptor.Singleton(new UserHome(paths.Home)));
+            services.Replace(ServiceDescriptor.Singleton(new AgentCustomizationService(paths.Home)));
+        };
+
+        try
+        {
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+
+            var projectIds = new List<string>(4);
+            var primaryPaneIds = new Dictionary<string, string>(StringComparer.Ordinal);
+            var agentStates = new List<AwAgentGuiTabState>(8);
+
+            // Create 4 projects with 2 active agent sessions each (8 agents total).
+            for (var p = 0; p < 4; p++)
+            {
+                var dir = Path.Combine(paths.Root, $"perf-proj-{p}");
+                Directory.CreateDirectory(dir);
+                var proj = await runtime.AddProjectAsync(dir, $"Proj {p}", activate: true, ct);
+                projectIds.Add(proj.Id);
+
+                var paneA = runtime.OpenAgentTab("claude", title: $"P{p}-Claude");
+                var paneB = runtime.OpenAgentTab("codex", title: $"P{p}-Codex");
+                Assert.NotNull(paneA);
+                Assert.NotNull(paneB);
+                primaryPaneIds[proj.Id] = paneB!.Id;
+
+                foreach (var pane in new[] { paneA!, paneB! })
+                {
+                    var view = Assert.IsType<AwAgentGuiTabView>(pane.Content);
+                    view.State.Messages.Add(new AwTimelineMessageItem
+                    {
+                        Id = $"msg-{pane.Id}",
+                        Kind = AwTimelineItemKind.Assistant,
+                        AuthorName = view.State.AgentName,
+                        AgentId = view.State.AgentId,
+                        MarkdownText = $"Active output for **{pane.Title}**.",
+                    });
+                    agentStates.Add(view.State);
+                }
+            }
+
+            // Now mount OctopusAwShell synchronously on the headless UI thread (no await after AwTestApp.Fresh()).
+            using var session = AwTestApp.Fresh();
+            var shell = new OctopusAwShell
+            {
+                Runtime = runtime,
+                ThemeService = runtime.ThemeService,
+            };
+            using var mounted = session.MountNode(shell, new Size(1280, 800));
+            session.PumpFrames(3);
+
+            // All 4 warm projects are mounted in the warm pool (active visible, 3 warm hidden via display: none).
+            var warmDocks = runtime.GetWarmProjectDocks(maxWarmProjects: 4);
+            Assert.Equal(4, warmDocks.Count);
+
+            var hostByProject = new Dictionary<string, Element>(StringComparer.Ordinal);
+            foreach (var pid in projectIds)
+            {
+                var host = FindByAttr(mounted.Root.RootElement, "data-project-id", pid)
+                    ?? FindByAttr(mounted.Root.RootElement, "data-pane-id", primaryPaneIds[pid]);
+                Assert.NotNull(host);
+                hostByProject[pid] = host!;
+            }
+
+            // Measure sidebar notifications and mounted element identity across 12 warm cross-project switches.
+            var sidebarNotifies = 0;
+            runtime.SidebarState.Changed += (_, _) => sidebarNotifies++;
+
+            var switchSw = Stopwatch.StartNew();
+            for (var round = 0; round < 3; round++)
+            {
+                foreach (var pid in projectIds)
+                {
+                    runtime.SidebarState.SelectProject(pid);
+                    session.PumpFrames(2);
+                }
+            }
+
+            switchSw.Stop();
+
+            // Guardrail 1: Zero unmount/remount churn for all 4 warm projects' active pane hosts across 12 project switches.
+            foreach (var pid in projectIds)
+            {
+                var currentHost = FindByAttr(mounted.Root.RootElement, "data-project-id", pid)
+                    ?? FindByAttr(mounted.Root.RootElement, "data-pane-id", primaryPaneIds[pid]);
+                Assert.Same(hostByProject[pid], currentHost);
+            }
+
+            // Guardrail 2: Only the active project's active tab has IsHostVisible == true; the other 7 agents are paused.
+            Assert.Equal(1, agentStates.Count(static s => s.IsHostVisible));
+            Assert.Equal(7, agentStates.Count(static s => !s.IsHostVisible));
+
+            // Guardrail 3: Deferred notifications keep 12 project switches well under the old 50x-per-switch storm budget.
+            Assert.True(
+                sidebarNotifies <= 48,
+                $"Expected <= 48 sidebar notifications across 12 project switches, got {sidebarNotifies}.");
+            Assert.True(
+                switchSw.ElapsedMilliseconds < 4_000,
+                $"12 warm cross-project switches with 8 agents took {switchSw.ElapsedMilliseconds}ms (budget: < 4000ms).");
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            AwAppHost.Reset();
+            AwAppHost.ConfigureOverrides = null;
+            AwAppHost.PlatformBackend = null;
+        }
     }
 
     private static void RightClickElement(AwMountedNodeHandle handle, Element element)

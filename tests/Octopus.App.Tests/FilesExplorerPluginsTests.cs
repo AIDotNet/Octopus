@@ -161,16 +161,22 @@ public sealed class FilesExplorerPluginsTests
         var root = FindByAttribute(handle.Root.RootElement, "data-slot", "diff-tab-view");
         Assert.NotNull(root);
         Assert.Equal("side-by-side", root!.GetAttribute("data-diff-mode"));
+        Assert.Equal("true", root.GetAttribute("data-hide-unchanged"));
+        Assert.True(diffState.HideUnchangedRegions);
         Assert.NotNull(FindByAttribute(handle.Root.RootElement, "data-slot", "inline-ai-diff-bar"));
         Assert.NotNull(FindByAttribute(handle.Root.RootElement, "data-slot", "pr-review-drawer"));
         Assert.NotNull(FindByAttribute(handle.Root.RootElement, "data-slot", "pr-review-comment"));
         Assert.NotNull(diffView.ActiveDiffEditor);
+        Assert.True(diffView.ActiveDiffEditor!.HideUnchangedRegions);
 
-        // Toggle to inline diff mode and verify re-render.
+        // Toggle to inline diff mode and expand unchanged regions; verify re-render.
         diffState.RenderSideBySide = false;
+        diffState.HideUnchangedRegions = false;
         session.PumpFrames(2);
         root = FindByAttribute(handle.Root.RootElement, "data-slot", "diff-tab-view");
         Assert.Equal("inline", root?.GetAttribute("data-diff-mode"));
+        Assert.Equal("false", root?.GetAttribute("data-hide-unchanged"));
+        Assert.False(diffView.ActiveDiffEditor.HideUnchangedRegions);
 
         // Verify diff navigation and review submission hooks.
         _ = diffView.GoToNextDiff();

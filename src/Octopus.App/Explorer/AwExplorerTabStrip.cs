@@ -333,7 +333,12 @@ public sealed class AwExplorerTabStrip : Component
         };
     }
 
-    protected override bool PropsEqual(Component other) => false;
+    protected override bool PropsEqual(Component other) =>
+        other is AwExplorerTabStrip o
+        && string.Equals(ActiveKey, o.ActiveKey, StringComparison.Ordinal)
+        && ReferenceEquals(ClockOverride, o.ClockOverride)
+        && ReferenceEquals(MotionLevelOverride, o.MotionLevelOverride)
+        && TabItemsVisuallyEqual(Items, o.Items);
 
     protected override void AdoptProps(Component other)
     {
@@ -912,6 +917,72 @@ public sealed class AwExplorerTabStrip : Component
 
         created = new TabVisualState(item.Key, item.Label, motion, expanded);
         return created;
+    }
+
+    private static bool TabItemsVisuallyEqual(IReadOnlyList<AwExplorerTabItem> a, IReadOnlyList<AwExplorerTabItem> b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a.Count != b.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < a.Count; i++)
+        {
+            var ia = a[i];
+            var ib = b[i];
+            if (!string.Equals(ia.Key, ib.Key, StringComparison.Ordinal)
+                || !string.Equals(ia.Label, ib.Label, StringComparison.Ordinal)
+                || !string.Equals(ia.Tooltip, ib.Tooltip, StringComparison.Ordinal)
+                || !ReferenceEquals(ia.Icon, ib.Icon)
+                || !string.Equals(ia.Slot, ib.Slot, StringComparison.Ordinal)
+                || ia.BadgeCount != ib.BadgeCount
+                || !string.Equals(ia.PluginPanelId, ib.PluginPanelId, StringComparison.Ordinal)
+                || !string.Equals(ia.BadgeColorCss, ib.BadgeColorCss, StringComparison.Ordinal)
+                || !MenuItemsVisuallyEqual(ia.ContextMenuItems, ib.ContextMenuItems))
+            {
+                return false;
+            }
+        }
+
+        return true;
+    }
+
+    private static bool MenuItemsVisuallyEqual(IReadOnlyList<ArcMenuItem>? a, IReadOnlyList<ArcMenuItem>? b)
+    {
+        if (ReferenceEquals(a, b))
+        {
+            return true;
+        }
+
+        if (a is null || b is null)
+        {
+            return (a?.Count ?? 0) == 0 && (b?.Count ?? 0) == 0;
+        }
+
+        if (a.Count != b.Count)
+        {
+            return false;
+        }
+
+        for (var i = 0; i < a.Count; i++)
+        {
+            var ma = a[i];
+            var mb = b[i];
+            if (!string.Equals(ma.Id, mb.Id, StringComparison.Ordinal)
+                || !string.Equals(ma.Label, mb.Label, StringComparison.Ordinal)
+                || ma.IsEnabled != mb.IsEnabled
+                || ma.Danger != mb.Danger)
+            {
+                return false;
+            }
+        }
+
+        return true;
     }
 
     private static bool TabKeysEqual(List<string> previous, IReadOnlyList<AwExplorerTabItem> next)

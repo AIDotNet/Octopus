@@ -17,6 +17,8 @@ public sealed class AwSessionsPanelView : Component
 {
     private AwSessionsPanelState? _subscribedState;
 
+    public int RenderVersion { get; set; }
+
     public AwSessionsPanelState State { get; set; } = new();
 
     public string WorkspaceFilter { get; set; } = "all";
@@ -58,11 +60,17 @@ public sealed class AwSessionsPanelView : Component
         return BuildAgentsPage();
     }
 
-    protected override bool PropsEqual(Component other) => false;
+    protected override bool PropsEqual(Component other) =>
+        other is AwSessionsPanelView o
+        && RenderVersion == o.RenderVersion
+        && ReferenceEquals(State, o.State)
+        && string.Equals(WorkspaceFilter, o.WorkspaceFilter, StringComparison.Ordinal)
+        && ReferenceEquals(AvailableWorkspaces, o.AvailableWorkspaces);
 
     protected override void AdoptProps(Component other)
     {
         var o = (AwSessionsPanelView)other;
+        RenderVersion = o.RenderVersion;
         State = o.State;
         WorkspaceFilter = o.WorkspaceFilter;
         AvailableWorkspaces = o.AvailableWorkspaces;

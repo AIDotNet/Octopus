@@ -22,6 +22,8 @@ public sealed class AwFileTreeView : Component
 
     private string? _activeDropTargetKey;
 
+    public int RenderVersion { get; set; }
+
     public IReadOnlyList<AwFileTreeNode> RootNodes { get; set; } = [];
 
     public IReadOnlyList<AwFileTreeNode>? NameSearchResults { get; set; }
@@ -196,11 +198,41 @@ public sealed class AwFileTreeView : Component
         };
     }
 
-    protected override bool PropsEqual(Component other) => false;
+    protected override bool PropsEqual(Component other) =>
+        other is AwFileTreeView o
+        && RenderVersion == o.RenderVersion
+        && ReferenceEquals(RootNodes, o.RootNodes)
+        && ReferenceEquals(NameSearchResults, o.NameSearchResults)
+        && string.Equals(ProjectName, o.ProjectName, StringComparison.Ordinal)
+        && string.Equals(ProjectPath, o.ProjectPath, StringComparison.Ordinal)
+        && IsGitRepository == o.IsGitRepository
+        && IsLoading == o.IsLoading
+        && IsSearching == o.IsSearching
+        && ShowGitStatus == o.ShowGitStatus
+        && ShowHiddenFiles == o.ShowHiddenFiles
+        && CanLocateActiveFile == o.CanLocateActiveFile
+        && SearchMode == o.SearchMode
+        && string.Equals(FilterText, o.FilterText, StringComparison.Ordinal)
+        && string.Equals(ContentQuery, o.ContentQuery, StringComparison.Ordinal)
+        && string.Equals(ContentIncludeGlob, o.ContentIncludeGlob, StringComparison.Ordinal)
+        && string.Equals(ContentExcludeGlob, o.ContentExcludeGlob, StringComparison.Ordinal)
+        && string.Equals(ContentReplaceText, o.ContentReplaceText, StringComparison.Ordinal)
+        && ContentCaseSensitive == o.ContentCaseSensitive
+        && ContentWholeWord == o.ContentWholeWord
+        && ContentUseRegex == o.ContentUseRegex
+        && ShowContentFilters == o.ShowContentFilters
+        && ShowContentReplace == o.ShowContentReplace
+        && ReferenceEquals(ContentResults, o.ContentResults)
+        && string.Equals(ContentSearchError, o.ContentSearchError, StringComparison.Ordinal)
+        && IsContentSearchTruncated == o.IsContentSearchTruncated
+        && CanUndoLastReplace == o.CanUndoLastReplace
+        && string.Equals(LastReplaceSummary, o.LastReplaceSummary, StringComparison.Ordinal)
+        && string.Equals(SelectedPath, o.SelectedPath, StringComparison.Ordinal);
 
     protected override void AdoptProps(Component other)
     {
         var o = (AwFileTreeView)other;
+        RenderVersion = o.RenderVersion;
         RootNodes = o.RootNodes;
         NameSearchResults = o.NameSearchResults;
         ProjectName = o.ProjectName;
@@ -720,6 +752,7 @@ public sealed class AwFileTreeView : Component
 
     private Node BuildInlineContentResults() => new AwSearchPanelView
     {
+        RenderVersion = RenderVersion,
         ResultsOnly = true,
         IsSearching = IsSearching,
         SearchError = ContentSearchError,

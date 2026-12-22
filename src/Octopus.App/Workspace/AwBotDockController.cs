@@ -63,6 +63,10 @@ public sealed class AwBotDockController : IDisposable
 
     public int DeferredPaneCount => _inner.DeferredPaneCount;
 
+    public bool IsProjectVisible => _inner.IsProjectVisible;
+
+    public void SetProjectVisible(bool visible) => _inner.SetProjectVisible(visible);
+
     public bool IsPaneDeferred(string itemId) => _inner.IsPaneDeferred(itemId);
 
     public string SaveLayout() => _inner.SaveLayout();
@@ -81,6 +85,12 @@ public sealed class AwBotDockController : IDisposable
     {
         add => _inner.PaneRevealRequested += value;
         remove => _inner.PaneRevealRequested -= value;
+    }
+
+    internal event EventHandler<bool>? VisibilityChanged
+    {
+        add => _inner.VisibilityChanged += value;
+        remove => _inner.VisibilityChanged -= value;
     }
 
     public void UpdateMetadata(string? botName, string? botHomePath)

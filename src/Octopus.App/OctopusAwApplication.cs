@@ -515,6 +515,7 @@ public sealed class OctopusAwApplication : Application
         if (_trackedMainWindow is not null)
         {
             _agentUpdates?.SetWindowVisible(false);
+            Runtime?.SetWindowHostVisible(false);
             _trackedMainWindow.StateChanged -= OnMainWindowVisibilityChanged;
             _trackedMainWindow.Closed -= OnMainWindowVisibilityChanged;
             _trackedMainWindow.Activated -= OnMainWindowActivated;
@@ -700,6 +701,7 @@ public sealed class OctopusAwApplication : Application
         mainWindow.StateChanged += OnMainWindowVisibilityChanged;
         mainWindow.Closed += OnMainWindowVisibilityChanged;
         _agentUpdates?.SetWindowVisible(true);
+        Runtime?.SetWindowHostVisible(true);
         mainWindow.Deactivated += OnMainWindowDeactivated;
         mainWindow.ClosingRequested += OnMainWindowClosingRequested;
         MemoryTrimService?.AttachWindow(mainWindow);
@@ -1000,8 +1002,12 @@ public sealed class OctopusAwApplication : Application
 
     private void OnThemeApplied(object? sender, ArcThemeState e) => ApplyWindowGlass();
 
-    private void OnMainWindowVisibilityChanged(Window window) =>
-        _agentUpdates?.SetWindowVisible(window.IsVisible && !window.IsClosed && window.WindowState != WindowState.Minimized);
+    private void OnMainWindowVisibilityChanged(Window window)
+    {
+        var visible = window.IsVisible && !window.IsClosed && window.WindowState != WindowState.Minimized;
+        _agentUpdates?.SetWindowVisible(visible);
+        Runtime?.SetWindowHostVisible(visible);
+    }
 
     private void OnMainWindowActivated(Window window)
     {
@@ -1044,6 +1050,7 @@ public sealed class OctopusAwApplication : Application
         {
             window.Hide();
             _agentUpdates?.SetWindowVisible(false);
+            Runtime?.SetWindowHostVisible(false);
             MemoryTrimService?.NotifyWindowHidden();
         }
     }
@@ -1059,6 +1066,7 @@ public sealed class OctopusAwApplication : Application
             var window = EnsureMainWindow(desktop, themeService, chromeController, detachedWindows);
             window.Show();
             chromeController.RestoreForeground();
+            OnMainWindowVisibilityChanged(window);
             MemoryTrimService?.NotifyWindowShown();
             return;
         }
@@ -1066,10 +1074,14 @@ public sealed class OctopusAwApplication : Application
         if (_trackedMainWindow is { IsClosed: false } existing && !existing.IsVisible)
         {
             existing.Show();
-            OnMainWindowVisibilityChanged(existing);
         }
 
         ChromeController?.RestoreForeground();
+        if (_trackedMainWindow is { IsClosed: false } restoredWindow)
+        {
+            OnMainWindowVisibilityChanged(restoredWindow);
+        }
+
         MemoryTrimService?.NotifyWindowShown();
     }
 

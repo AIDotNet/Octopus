@@ -25,11 +25,21 @@ public sealed class AwExplorerPanelView : Component
 {
     private AwExplorerPanelState? _subscribedState;
     private readonly List<AwGitRepositoryGroup> _subscribedRepos = [];
+    private readonly List<AwTunnelRow> _subscribedTunnels = [];
     private readonly Ref<Element> _stageMotionRef = new();
     private AwProjectSwitchMotion.ContentEntranceTransition? _stageTransition;
     private string _lastProjectPath = string.Empty;
     private string _lastActiveTabKey = string.Empty;
+    private string _lastLanguage = string.Empty;
     private int _lastTabIndex = -1;
+    private bool _pendingStageMotionCheck;
+    private int _filesVersion;
+    private int _gitVersion;
+    private int _sessionsVersion;
+    private int _collabVersion;
+    private int _schedulesVersion;
+    private int _searchVersion;
+    private int _tunnelsVersion;
 
     public AwExplorerPanelState State { get; set; } = new();
 
@@ -226,12 +236,14 @@ public sealed class AwExplorerPanelView : Component
             () => AwProjectSwitchMotion.ResolveEffectiveMotionLevel(Root, MotionLevelOverride, ClockOverride));
         _lastProjectPath = State.ProjectPath;
         _lastActiveTabKey = ResolveActiveTabKey(State);
+        _lastLanguage = AppLangResources.CurrentLanguage;
         _lastTabIndex = ResolveTabIndex(State, _lastActiveTabKey);
         SubscribeState(State);
     }
 
     protected override void OnUnmount()
     {
+        _pendingStageMotionCheck = false;
         UnsubscribeState();
         _stageTransition?.Dispose();
         _stageTransition = null;
@@ -241,6 +253,13 @@ public sealed class AwExplorerPanelView : Component
     {
         AwExplorerStyles.EnsureRegistered();
         SubscribeState(State);
+
+        var currentLang = AppLangResources.CurrentLanguage;
+        if (!string.Equals(_lastLanguage, currentLang, StringComparison.OrdinalIgnoreCase))
+        {
+            _lastLanguage = currentLang;
+            BumpAllTabVersions();
+        }
 
         var activeTabKey = ResolveActiveTabKey(State);
 
@@ -894,6 +913,7 @@ public sealed class AwExplorerPanelView : Component
         {
             AwExplorerTabKind.Files => new AwFileTreeView
             {
+                RenderVersion = _filesVersion,
                 RootNodes = State.RootFiles,
                 NameSearchResults = State.NameSearchResults,
                 ProjectName = State.ResolvedProjectName,
@@ -962,11 +982,13 @@ public sealed class AwExplorerPanelView : Component
                 OnCollapseAll = () =>
                 {
                     State.CollapseAllFolders();
+                    _filesVersion++;
                     Invalidate();
                 },
             },
             AwExplorerTabKind.Git => new AwGitRepositoriesView
             {
+                RenderVersion = _gitVersion,
                 Repositories = State.GitRepositories,
                 IsLoading = State.IsLoadingGit,
                 OnOpenDiff = OnOpenGitDiff,
@@ -1005,6 +1027,7 @@ public sealed class AwExplorerPanelView : Component
             },
             AwExplorerTabKind.Sessions => new AwSessionsPanelView
             {
+                RenderVersion = _sessionsVersion,
                 State = State.Sessions,
                 WorkspaceFilter = State.SessionWorkspaceFilter,
                 AvailableWorkspaces = State.AvailableSessionWorkspaces,
@@ -1014,6 +1037,7 @@ public sealed class AwExplorerPanelView : Component
             },
             AwExplorerTabKind.Collab => new AwCollabPanelView
             {
+                RenderVersion = _collabVersion,
                 State = State.Collab,
                 OnOpenFanOut = OnOpenCollabFanOut,
                 OnOpenConvergence = OnOpenCollabConvergence,
@@ -1024,6 +1048,7 @@ public sealed class AwExplorerPanelView : Component
             },
             AwExplorerTabKind.Schedules => new AwSchedulesPanelView
             {
+                RenderVersion = _schedulesVersion,
                 State = State.Schedules,
                 OnRefresh = OnRefreshSchedules,
                 OnRunNow = OnRunScheduleNow,
@@ -1034,6 +1059,7 @@ public sealed class AwExplorerPanelView : Component
             },
             AwExplorerTabKind.Search => new AwSearchPanelView
             {
+                RenderVersion = _searchVersion,
                 Query = State.SearchQuery,
                 IncludeGlob = State.SearchIncludeGlob,
                 ExcludeGlob = State.SearchExcludeGlob,
@@ -1066,6 +1092,7 @@ public sealed class AwExplorerPanelView : Component
             },
             AwExplorerTabKind.Tunnels => new AwTunnelsPanelView
             {
+                RenderVersion = _tunnelsVersion,
                 Tunnels = State.Tunnels,
                 OnToggleTunnel = OnToggleTunnel,
                 OnOpenPreviewUrl = OnOpenTunnelPreview,
@@ -1126,23 +1153,267 @@ public sealed class AwExplorerPanelView : Component
         _ => AwExplorerIcons.Blocks,
     };
 
-    private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
+    private void BumpAllTabVersions()
     {
-        if (e.PropertyName is nameof(AwExplorerPanelState.ProjectPath)
+        _filesVersion++;
+        _gitVersion++;
+        _sessionsVersion++;
+        _collabVersion++;
+        _schedulesVersion++;
+        _searchVersion++;
+        _tunnelsVersion++;
+    }
+
+    private void HandleExplorerStatePropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        var isMotionProperty = e.PropertyName is nameof(AwExplorerPanelState.ProjectPath)
             or nameof(AwExplorerPanelState.ActiveTab)
-            or nameof(AwExplorerPanelState.ActivePluginPanelId))
+            or nameof(AwExplorerPanelState.ActivePluginPanelId);
+
+        if (_subscribedState?.IsBatchUpdating == true)
+        {
+            if (isMotionProperty)
+            {
+                _pendingStageMotionCheck = true;
+            }
+
+            return;
+        }
+
+        if (isMotionProperty)
         {
             CheckAndTriggerStageMotion();
+        }
+
+        switch (e.PropertyName)
+        {
+            case null or "" or nameof(AwExplorerPanelState.ProjectPath):
+                BumpAllTabVersions();
+                break;
+            case nameof(AwExplorerPanelState.IsLoadingGit):
+                _gitVersion++;
+                break;
+            case nameof(AwExplorerPanelState.SessionWorkspaceFilter):
+                _sessionsVersion++;
+                break;
+            case nameof(AwExplorerPanelState.ShowTunnelsTab):
+                _tunnelsVersion++;
+                break;
+            case nameof(AwExplorerPanelState.ActiveTab)
+                or nameof(AwExplorerPanelState.ActivePluginPanelId)
+                or nameof(AwExplorerPanelState.AvailableTabBarWidth)
+                or nameof(AwExplorerPanelState.SavedPluginOrder)
+                or nameof(AwExplorerPanelState.WorkspaceBranchBanner)
+                or nameof(AwExplorerPanelState.IsWorktreeWorkspace)
+                or nameof(AwExplorerPanelState.IsRemoteWorkspace)
+                or nameof(AwExplorerPanelState.IsCloudWorkspace)
+                or nameof(AwExplorerPanelState.RemoteHostLabel):
+                break;
+            case nameof(AwExplorerPanelState.SearchQuery)
+                or nameof(AwExplorerPanelState.SearchIncludeGlob)
+                or nameof(AwExplorerPanelState.SearchExcludeGlob)
+                or nameof(AwExplorerPanelState.SearchReplaceText)
+                or nameof(AwExplorerPanelState.ShowSearchFilters)
+                or nameof(AwExplorerPanelState.ShowSearchReplace)
+                or nameof(AwExplorerPanelState.SearchCaseSensitive)
+                or nameof(AwExplorerPanelState.SearchWholeWord)
+                or nameof(AwExplorerPanelState.SearchUseRegex)
+                or nameof(AwExplorerPanelState.IsSearching)
+                or nameof(AwExplorerPanelState.SearchError)
+                or nameof(AwExplorerPanelState.IsSearchTruncated)
+                or nameof(AwExplorerPanelState.CanUndoLastReplace)
+                or nameof(AwExplorerPanelState.LastReplaceSummary):
+                _filesVersion++;
+                _searchVersion++;
+                break;
+            case nameof(AwExplorerPanelState.ProjectName)
+                or nameof(AwExplorerPanelState.SearchMode)
+                or nameof(AwExplorerPanelState.ShowGitStatus)
+                or nameof(AwExplorerPanelState.ShowHiddenFiles)
+                or nameof(AwExplorerPanelState.FileFilterText)
+                or nameof(AwExplorerPanelState.SelectedFilePath)
+                or nameof(AwExplorerPanelState.IsLoadingFiles)
+                or nameof(AwExplorerPanelState.RootFiles):
+                _filesVersion++;
+                break;
+            default:
+                BumpAllTabVersions();
+                break;
         }
 
         Invalidate();
     }
 
-    private void HandleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => Invalidate();
+    private void HandleFilesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_subscribedState?.IsBatchUpdating == true)
+        {
+            return;
+        }
+
+        _filesVersion++;
+        Invalidate();
+    }
+
+    private void HandleSearchResultsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_subscribedState?.IsBatchUpdating == true)
+        {
+            return;
+        }
+
+        _filesVersion++;
+        _searchVersion++;
+        Invalidate();
+    }
 
     private void HandleGitRepositoriesChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        if (_subscribedState?.IsBatchUpdating == true)
+        {
+            return;
+        }
+
         SyncGitRepositorySubscriptions();
+        _gitVersion++;
+        _filesVersion++;
+        Invalidate();
+    }
+
+    private void HandleGitRepoPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_subscribedState?.IsBatchUpdating == true)
+        {
+            return;
+        }
+
+        _gitVersion++;
+        _filesVersion++;
+        Invalidate();
+    }
+
+    private void HandleGitRepoCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_subscribedState?.IsBatchUpdating == true)
+        {
+            return;
+        }
+
+        _gitVersion++;
+        _filesVersion++;
+        Invalidate();
+    }
+
+    private void HandleTunnelsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_subscribedState?.IsBatchUpdating == true)
+        {
+            return;
+        }
+
+        SyncTunnelSubscriptions();
+        _tunnelsVersion++;
+        Invalidate();
+    }
+
+    private void HandleTunnelRowPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_subscribedState?.IsBatchUpdating == true)
+        {
+            return;
+        }
+
+        _tunnelsVersion++;
+        Invalidate();
+    }
+
+    private void HandlePluginPanelsChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_subscribedState?.IsBatchUpdating == true)
+        {
+            return;
+        }
+
+        Invalidate();
+    }
+
+    private void HandleSessionsPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_subscribedState?.IsBatchUpdating == true)
+        {
+            return;
+        }
+
+        _sessionsVersion++;
+        Invalidate();
+    }
+
+    private void HandleSessionsCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_subscribedState?.IsBatchUpdating == true)
+        {
+            return;
+        }
+
+        _sessionsVersion++;
+        Invalidate();
+    }
+
+    private void HandleCollabPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_subscribedState?.IsBatchUpdating == true)
+        {
+            return;
+        }
+
+        _collabVersion++;
+        Invalidate();
+    }
+
+    private void HandleCollabCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_subscribedState?.IsBatchUpdating == true)
+        {
+            return;
+        }
+
+        _collabVersion++;
+        Invalidate();
+    }
+
+    private void HandleSchedulesPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_subscribedState?.IsBatchUpdating == true)
+        {
+            return;
+        }
+
+        _schedulesVersion++;
+        Invalidate();
+    }
+
+    private void HandleSchedulesCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_subscribedState?.IsBatchUpdating == true)
+        {
+            return;
+        }
+
+        _schedulesVersion++;
+        Invalidate();
+    }
+
+    private void HandleBatchCommitted(object? sender, EventArgs e)
+    {
+        SyncGitRepositorySubscriptions();
+        SyncTunnelSubscriptions();
+        if (_pendingStageMotionCheck)
+        {
+            _pendingStageMotionCheck = false;
+            CheckAndTriggerStageMotion();
+        }
+
+        BumpAllTabVersions();
         Invalidate();
     }
 
@@ -1150,11 +1421,11 @@ public sealed class AwExplorerPanelView : Component
     {
         foreach (var repo in _subscribedRepos)
         {
-            repo.PropertyChanged -= HandleStateChanged;
-            repo.StagedChanges.CollectionChanged -= HandleCollectionChanged;
-            repo.UnstagedChanges.CollectionChanged -= HandleCollectionChanged;
-            repo.CommitEntries.CollectionChanged -= HandleCollectionChanged;
-            repo.BranchGraphCommits.CollectionChanged -= HandleCollectionChanged;
+            repo.PropertyChanged -= HandleGitRepoPropertyChanged;
+            repo.StagedChanges.CollectionChanged -= HandleGitRepoCollectionChanged;
+            repo.UnstagedChanges.CollectionChanged -= HandleGitRepoCollectionChanged;
+            repo.CommitEntries.CollectionChanged -= HandleGitRepoCollectionChanged;
+            repo.BranchGraphCommits.CollectionChanged -= HandleGitRepoCollectionChanged;
         }
 
         _subscribedRepos.Clear();
@@ -1165,12 +1436,32 @@ public sealed class AwExplorerPanelView : Component
 
         foreach (var repo in _subscribedState.GitRepositories)
         {
-            repo.PropertyChanged += HandleStateChanged;
-            repo.StagedChanges.CollectionChanged += HandleCollectionChanged;
-            repo.UnstagedChanges.CollectionChanged += HandleCollectionChanged;
-            repo.CommitEntries.CollectionChanged += HandleCollectionChanged;
-            repo.BranchGraphCommits.CollectionChanged += HandleCollectionChanged;
+            repo.PropertyChanged += HandleGitRepoPropertyChanged;
+            repo.StagedChanges.CollectionChanged += HandleGitRepoCollectionChanged;
+            repo.UnstagedChanges.CollectionChanged += HandleGitRepoCollectionChanged;
+            repo.CommitEntries.CollectionChanged += HandleGitRepoCollectionChanged;
+            repo.BranchGraphCommits.CollectionChanged += HandleGitRepoCollectionChanged;
             _subscribedRepos.Add(repo);
+        }
+    }
+
+    private void SyncTunnelSubscriptions()
+    {
+        foreach (var tunnel in _subscribedTunnels)
+        {
+            tunnel.PropertyChanged -= HandleTunnelRowPropertyChanged;
+        }
+
+        _subscribedTunnels.Clear();
+        if (_subscribedState is null)
+        {
+            return;
+        }
+
+        foreach (var tunnel in _subscribedState.Tunnels)
+        {
+            tunnel.PropertyChanged += HandleTunnelRowPropertyChanged;
+            _subscribedTunnels.Add(tunnel);
         }
     }
 
@@ -1183,23 +1474,28 @@ public sealed class AwExplorerPanelView : Component
 
         UnsubscribeState();
         _subscribedState = target;
-        _subscribedState.PropertyChanged += HandleStateChanged;
-        _subscribedState.RootFiles.CollectionChanged += HandleCollectionChanged;
-        _subscribedState.NameSearchResults.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.PropertyChanged += HandleExplorerStatePropertyChanged;
+        _subscribedState.BatchCommitted += HandleBatchCommitted;
+        _subscribedState.RootFiles.CollectionChanged += HandleFilesCollectionChanged;
+        _subscribedState.NameSearchResults.CollectionChanged += HandleFilesCollectionChanged;
         _subscribedState.GitRepositories.CollectionChanged += HandleGitRepositoriesChanged;
-        _subscribedState.SearchResults.CollectionChanged += HandleCollectionChanged;
-        _subscribedState.Tunnels.CollectionChanged += HandleCollectionChanged;
-        _subscribedState.PluginPanels.CollectionChanged += HandleCollectionChanged;
-        _subscribedState.Sessions.PropertyChanged += HandleStateChanged;
-        _subscribedState.Sessions.Agents.CollectionChanged += HandleCollectionChanged;
-        _subscribedState.AvailableSessionWorkspaces.CollectionChanged += HandleCollectionChanged;
-        _subscribedState.Collab.PropertyChanged += HandleStateChanged;
-        _subscribedState.Collab.PendingApprovals.CollectionChanged += HandleCollectionChanged;
-        _subscribedState.Collab.Batches.CollectionChanged += HandleCollectionChanged;
-        _subscribedState.Collab.StandaloneTasks.CollectionChanged += HandleCollectionChanged;
-        _subscribedState.Schedules.PropertyChanged += HandleStateChanged;
-        _subscribedState.Schedules.Schedules.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.SearchResults.CollectionChanged += HandleSearchResultsChanged;
+        _subscribedState.Tunnels.CollectionChanged += HandleTunnelsChanged;
+        _subscribedState.PluginPanels.CollectionChanged += HandlePluginPanelsChanged;
+        _subscribedState.Sessions.PropertyChanged += HandleSessionsPropertyChanged;
+        _subscribedState.Sessions.Agents.CollectionChanged += HandleSessionsCollectionChanged;
+        _subscribedState.Sessions.QuietAgents.CollectionChanged += HandleSessionsCollectionChanged;
+        _subscribedState.AvailableSessionWorkspaces.CollectionChanged += HandleSessionsCollectionChanged;
+        _subscribedState.Collab.PropertyChanged += HandleCollabPropertyChanged;
+        _subscribedState.Collab.PendingApprovals.CollectionChanged += HandleCollabCollectionChanged;
+        _subscribedState.Collab.Batches.CollectionChanged += HandleCollabCollectionChanged;
+        _subscribedState.Collab.StandaloneTasks.CollectionChanged += HandleCollabCollectionChanged;
+        _subscribedState.Collab.LedgerEntries.CollectionChanged += HandleCollabCollectionChanged;
+        _subscribedState.Schedules.PropertyChanged += HandleSchedulesPropertyChanged;
+        _subscribedState.Schedules.Schedules.CollectionChanged += HandleSchedulesCollectionChanged;
         SyncGitRepositorySubscriptions();
+        SyncTunnelSubscriptions();
+        BumpAllTabVersions();
     }
 
     private void UnsubscribeState()
@@ -1209,23 +1505,27 @@ public sealed class AwExplorerPanelView : Component
             return;
         }
 
-        _subscribedState.PropertyChanged -= HandleStateChanged;
-        _subscribedState.RootFiles.CollectionChanged -= HandleCollectionChanged;
-        _subscribedState.NameSearchResults.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.PropertyChanged -= HandleExplorerStatePropertyChanged;
+        _subscribedState.BatchCommitted -= HandleBatchCommitted;
+        _subscribedState.RootFiles.CollectionChanged -= HandleFilesCollectionChanged;
+        _subscribedState.NameSearchResults.CollectionChanged -= HandleFilesCollectionChanged;
         _subscribedState.GitRepositories.CollectionChanged -= HandleGitRepositoriesChanged;
-        _subscribedState.SearchResults.CollectionChanged -= HandleCollectionChanged;
-        _subscribedState.Tunnels.CollectionChanged -= HandleCollectionChanged;
-        _subscribedState.PluginPanels.CollectionChanged -= HandleCollectionChanged;
-        _subscribedState.Sessions.PropertyChanged -= HandleStateChanged;
-        _subscribedState.Sessions.Agents.CollectionChanged -= HandleCollectionChanged;
-        _subscribedState.AvailableSessionWorkspaces.CollectionChanged -= HandleCollectionChanged;
-        _subscribedState.Collab.PropertyChanged -= HandleStateChanged;
-        _subscribedState.Collab.PendingApprovals.CollectionChanged -= HandleCollectionChanged;
-        _subscribedState.Collab.Batches.CollectionChanged -= HandleCollectionChanged;
-        _subscribedState.Collab.StandaloneTasks.CollectionChanged -= HandleCollectionChanged;
-        _subscribedState.Schedules.PropertyChanged -= HandleStateChanged;
-        _subscribedState.Schedules.Schedules.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.SearchResults.CollectionChanged -= HandleSearchResultsChanged;
+        _subscribedState.Tunnels.CollectionChanged -= HandleTunnelsChanged;
+        _subscribedState.PluginPanels.CollectionChanged -= HandlePluginPanelsChanged;
+        _subscribedState.Sessions.PropertyChanged -= HandleSessionsPropertyChanged;
+        _subscribedState.Sessions.Agents.CollectionChanged -= HandleSessionsCollectionChanged;
+        _subscribedState.Sessions.QuietAgents.CollectionChanged -= HandleSessionsCollectionChanged;
+        _subscribedState.AvailableSessionWorkspaces.CollectionChanged -= HandleSessionsCollectionChanged;
+        _subscribedState.Collab.PropertyChanged -= HandleCollabPropertyChanged;
+        _subscribedState.Collab.PendingApprovals.CollectionChanged -= HandleCollabCollectionChanged;
+        _subscribedState.Collab.Batches.CollectionChanged -= HandleCollabCollectionChanged;
+        _subscribedState.Collab.StandaloneTasks.CollectionChanged -= HandleCollabCollectionChanged;
+        _subscribedState.Collab.LedgerEntries.CollectionChanged -= HandleCollabCollectionChanged;
+        _subscribedState.Schedules.PropertyChanged -= HandleSchedulesPropertyChanged;
+        _subscribedState.Schedules.Schedules.CollectionChanged -= HandleSchedulesCollectionChanged;
         _subscribedState = null;
         SyncGitRepositorySubscriptions();
+        SyncTunnelSubscriptions();
     }
 }

@@ -815,11 +815,42 @@ public sealed partial class AwExplorerPanelState : ObservableObject
 {
     private const double OuterChromeWidth = 16.0;
     private const double OverflowButtonReserve = 32.0;
+    private int _batchUpdateDepth;
 
     public AwExplorerPanelState(string? projectPath = null)
     {
         ProjectPath = projectPath ?? string.Empty;
         RunConfigs = new AwRunConfigsState(projectPath);
+    }
+
+    public bool IsBatchUpdating { get; private set; }
+
+    public event EventHandler? BatchCommitted;
+
+    /// <summary>
+    /// Ref-counted batching scope that marks <see cref="IsBatchUpdating"/> while active and raises
+    /// <see cref="BatchCommitted"/> once when the outermost scope disposes.
+    /// </summary>
+    public IDisposable BeginBatchUpdate()
+    {
+        _batchUpdateDepth++;
+        IsBatchUpdating = true;
+        return new BatchUpdateScope(this);
+    }
+
+    private void EndBatchUpdate()
+    {
+        if (_batchUpdateDepth <= 0)
+        {
+            return;
+        }
+
+        _batchUpdateDepth--;
+        if (_batchUpdateDepth == 0)
+        {
+            IsBatchUpdating = false;
+            BatchCommitted?.Invoke(this, EventArgs.Empty);
+        }
     }
 
     [ObservableProperty]
@@ -1082,5 +1113,16 @@ public sealed partial class AwExplorerPanelState : ObservableObject
         }
 
         return (ordered.Take(inlineCount).ToList(), ordered.Skip(inlineCount).ToList());
+    }
+
+    private sealed class BatchUpdateScope(AwExplorerPanelState owner) : IDisposable
+    {
+        private AwExplorerPanelState? _owner = owner;
+
+        public void Dispose()
+        {
+            var target = Interlocked.Exchange(ref _owner, null);
+            target?.EndBatchUpdate();
+        }
     }
 }
