@@ -4868,7 +4868,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _state.Composer.SelectedModelLabel = matched.Label;
             _state.Composer.SelectedModelIconKey = matched.ModelIconKey ?? _state.AgentId;
             _state.Composer.EnginePicker.SelectedEngineId = _state.AgentId;
-            _state.Composer.EnginePicker.SelectModel(matched.Id);
+            _state.Composer.EnginePicker.SelectModel(matched.Id, _state.AgentId);
             _state.Composer.EnginePicker.PreviewEffortModelLabel = matched.Label;
             _state.Composer.EnginePicker.PreviewEffortModelIconKey = matched.ModelIconKey ?? _state.AgentId;
             _state.Composer.ShowModelSelector = true;

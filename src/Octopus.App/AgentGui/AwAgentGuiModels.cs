@@ -3575,6 +3575,15 @@ public sealed record AwEngineModelItem(
     bool IsPinned = false,
     bool IsSelected = false);
 
+/// <summary>One section of the engine picker model list: pinned favorites or models of one agent/provider.</summary>
+public sealed record AwEngineModelGroup(
+    string Key,
+    string EngineId,
+    string Title,
+    string? Subtitle,
+    bool IsPinnedGroup,
+    IReadOnlyList<AwEngineModelItem> Models);
+
 public sealed partial class AwEnginePickerState : ObservableObject
 {
     [ObservableProperty]
@@ -3651,7 +3660,15 @@ public sealed partial class AwEnginePickerState : ObservableObject
 
     public ObservableCollection<string> EffortLabels { get; } = ["Low", "Medium", "High", "Max"];
 
-    public IReadOnlyList<AwEngineModelItem> FilteredModels
+    /// <summary>Models in display order: pinned favorites first, then grouped by agent and provider.</summary>
+    public IReadOnlyList<AwEngineModelItem> FilteredModels => FilteredModelGroups.SelectMany(static g => g.Models).ToList();
+
+    /// <summary>
+    /// Models split into visible sections. Pinned favorites form the first section when present; the remaining models
+    /// are grouped by agent and, when the rows come from different providers (for example OpenCode with several
+    /// configured providers), by provider so a long search result list stays readable.
+    /// </summary>
+    public IReadOnlyList<AwEngineModelGroup> FilteredModelGroups
     {
         get
         {
@@ -3672,27 +3689,121 @@ public sealed partial class AwEnginePickerState : ObservableObject
                 items = items.Where(m =>
                     m.Label.Contains(q, StringComparison.OrdinalIgnoreCase)
                     || m.Id.Contains(q, StringComparison.OrdinalIgnoreCase)
-                    || (m.Description?.Contains(q, StringComparison.OrdinalIgnoreCase) == true));
+                    || (m.Description?.Contains(q, StringComparison.OrdinalIgnoreCase) == true)
+                    || (m.Meta?.Contains(q, StringComparison.OrdinalIgnoreCase) == true)
+                    || EngineNameOf(m.EngineId).Contains(q, StringComparison.OrdinalIgnoreCase));
             }
 
-            return items.OrderByDescending(static m => m.IsPinned).ToList();
+            var visible = items.ToList();
+            if (visible.Count == 0)
+            {
+                return [];
+            }
+
+            var groups = new List<AwEngineModelGroup>();
+            var pinned = visible.Where(static m => m.IsPinned).ToList();
+            if (pinned.Count > 0)
+            {
+                groups.Add(new AwEngineModelGroup("pinned", string.Empty, string.Empty, null, IsPinnedGroup: true, pinned));
+            }
+
+            var bucketOrder = new List<string>();
+            var buckets = new Dictionary<string, (string EngineId, string Provider, List<AwEngineModelItem> Models)>(StringComparer.Ordinal);
+            foreach (var model in visible)
+            {
+                if (model.IsPinned)
+                {
+                    continue;
+                }
+
+                var provider = ResolveModelProviderTag(model);
+                var key = $"{model.EngineId.Trim().ToLowerInvariant()}\u001f{provider.ToLowerInvariant()}";
+                if (!buckets.TryGetValue(key, out var bucket))
+                {
+                    bucket = (model.EngineId, provider, []);
+                    buckets[key] = bucket;
+                    bucketOrder.Add(key);
+                }
+
+                bucket.Models.Add(model);
+            }
+
+            foreach (var key in bucketOrder)
+            {
+                var bucket = buckets[key];
+                var engineName = EngineNameOf(bucket.EngineId);
+                var title = bucket.Provider.Length > 0 ? bucket.Provider : engineName;
+                var subtitle = bucket.Provider.Length > 0
+                    && !string.Equals(bucket.Provider, engineName, StringComparison.OrdinalIgnoreCase)
+                        ? engineName
+                        : null;
+                groups.Add(new AwEngineModelGroup(key, bucket.EngineId, title, subtitle, IsPinnedGroup: false, bucket.Models));
+            }
+
+            return groups;
         }
+    }
+
+    private string EngineNameOf(string engineId)
+    {
+        foreach (var engine in Engines)
+        {
+            if (string.Equals(engine.Id, engineId, StringComparison.OrdinalIgnoreCase))
+            {
+                return string.IsNullOrWhiteSpace(engine.Name) ? engine.Id : engine.Name;
+            }
+        }
+
+        return engineId;
+    }
+
+    /// <summary>
+    /// Provider/source label used to group rows. Native catalogs often prefix display names as
+    /// <c>provider / model</c>; OpenCode-style ids also start with <c>provider/</c>. Managed provider models use the
+    /// provider name kept in <see cref="AwEngineModelItem.Meta"/>.
+    /// </summary>
+    private static string ResolveModelProviderTag(AwEngineModelItem model)
+    {
+        var label = model.Label ?? string.Empty;
+        var labelSlash = label.IndexOf(" / ", StringComparison.Ordinal);
+        if (labelSlash > 0)
+        {
+            return label[..labelSlash].Trim();
+        }
+
+        var id = model.Id ?? string.Empty;
+        var idSlash = id.IndexOf('/');
+        if (idSlash > 0)
+        {
+            return id[..idSlash].Trim();
+        }
+
+        return string.IsNullOrWhiteSpace(model.Meta) ? string.Empty : model.Meta.Trim();
+    }
+
+    private void NotifyModelListChanged()
+    {
+        OnPropertyChanged(nameof(FilteredModelGroups));
+        OnPropertyChanged(nameof(FilteredModels));
     }
 
     public void ToggleFavorites()
     {
         IsFavoritesMode = !IsFavoritesMode;
-        OnPropertyChanged(nameof(FilteredModels));
+        NotifyModelListChanged();
     }
 
-    public bool TogglePin(string modelId)
+    /// <summary>Pins or unpins one model of <paramref name="engineId"/>; the same id under another agent is untouched.</summary>
+    public bool TogglePin(string engineId, string modelId)
     {
         for (var i = 0; i < Models.Count; i++)
         {
-            if (string.Equals(Models[i].Id, modelId, StringComparison.Ordinal))
+            if (string.Equals(Models[i].Id, modelId, StringComparison.Ordinal)
+                && (string.IsNullOrWhiteSpace(engineId)
+                    || string.Equals(Models[i].EngineId, engineId, StringComparison.OrdinalIgnoreCase)))
             {
                 Models[i] = Models[i] with { IsPinned = !Models[i].IsPinned };
-                OnPropertyChanged(nameof(FilteredModels));
+                NotifyModelListChanged();
                 return Models[i].IsPinned;
             }
         }
@@ -3700,19 +3811,21 @@ public sealed partial class AwEnginePickerState : ObservableObject
         return false;
     }
 
-    public void SelectModel(string modelId)
+    public void SelectModel(string modelId, string? engineId = null)
     {
         SelectedModelId = modelId;
         for (var i = 0; i < Models.Count; i++)
         {
-            var isSel = string.Equals(Models[i].Id, modelId, StringComparison.Ordinal);
+            var isSel = string.Equals(Models[i].Id, modelId, StringComparison.Ordinal)
+                && (string.IsNullOrWhiteSpace(engineId)
+                    || string.Equals(Models[i].EngineId, engineId, StringComparison.OrdinalIgnoreCase));
             if (Models[i].IsSelected != isSel)
             {
                 Models[i] = Models[i] with { IsSelected = isSel };
             }
         }
 
-        OnPropertyChanged(nameof(FilteredModels));
+        NotifyModelListChanged();
     }
 }
 

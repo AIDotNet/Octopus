@@ -2722,7 +2722,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                     State.Composer.SelectedModelIconKey = matched?.ModelIconKey
                         ?? ModelIcons.KeyFor(requestedModelId)
                         ?? resolvedId;
-                    State.Composer.EnginePicker.SelectModel(requestedModelId);
+                    State.Composer.EnginePicker.SelectModel(requestedModelId, resolvedId);
                     State.Composer.ShowModelSelector = true;
                 }
                 else
@@ -3102,7 +3102,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             _syncingComposerFromController = true;
             try
             {
-                State.Composer.EnginePicker.SelectModel(modelId);
+                State.Composer.EnginePicker.SelectModel(modelId, State.AgentId);
                 var matched = State.Composer.EnginePicker.Models.FirstOrDefault(m =>
                     string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase));
                 State.Composer.SelectedModelId = modelId;

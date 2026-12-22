@@ -135,11 +135,13 @@
         </div>
     }
 
-    <!-- Section 3: Model list with hover-revealed inline effort bars, pin star, checkmark & keyboard highlight -->
+    <!-- Section 3: Model list with pinned favorites, agent/provider groups, inline effort bars & keyboard highlight -->
     @{
-        var models = FilteredModels;
+        var groups = ModelGroups;
+        var modelCount = groups.Sum(static g => g.Models.Count);
+        var showGroupHeaders = groups.Count > 1;
     }
-    @if (State.IsLoadingModels && models.Count == 0)
+    @if (State.IsLoadingModels && modelCount == 0)
     {
         <div class="aw-engine-loading-row" data-slot="engine-picker-loading">
             <ProgressRing Indeterminate="true" Size="13f" />
@@ -148,7 +150,7 @@
             </text>
         </div>
     }
-    else if (models.Count == 0)
+    else if (modelCount == 0)
     {
         <div style="padding: 18px 14px; display: flex; flex-direction: column; align-items: center; gap: 6px;" data-slot="engine-picker-empty">
             <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);">
@@ -168,92 +170,121 @@
     else
     {
         <div class="aw-engine-model-scroll" data-slot="engine-picker-model-list">
-            @for (var i = 0; i < models.Count; i++)
+            @{
+                var rowIndex = 0;
+            }
+            @foreach (var group in groups)
             {
-                var rowIndex = i;
-                var model = models[rowIndex];
-                var isKbFocused = State.HighlightedIndex == rowIndex;
-                var rowClass = isKbFocused
-                    ? (model.IsSelected ? "aw-engine-model-row selected kb-focus" : "aw-engine-model-row kb-focus")
-                    : (model.IsSelected ? "aw-engine-model-row selected" : "aw-engine-model-row");
-                var isHoveringInline = string.Equals(_hoveredInlineModelId, model.Id, StringComparison.Ordinal) && _hoveredInlineEffortIndex >= 0;
-                var displayedEffortIdx = isHoveringInline
-                    ? Math.Clamp(_hoveredInlineEffortIndex, 0, Math.Max(0, State.EffortLabels.Count - 1))
-                    : Math.Clamp(State.EffortIndex, 0, Math.Max(0, State.EffortLabels.Count - 1));
-                var displayedEffortLabel = State.EffortLabels.Count > 0 ? State.EffortLabels[displayedEffortIdx] : string.Empty;
-
-                <div @key="@($"{model.EngineId}:{model.Id}")"
-                     class="@rowClass"
-                     data-slot="engine-picker-model-row"
-                     data-model-id="@model.Id"
-                     data-selected="@(model.IsSelected ? "true" : "false")"
-                     data-kb-focused="@(isKbFocused ? "true" : "false")"
-                     @onclick="@(_ => HandleSelectModel(model))">
-                    <div class="aw-engine-model-left">
-                        <ModelIconView IconKey="@(model.ModelIconKey ?? ModelIcons.KeyFor(model.Id))" Size="16" />
-                        <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1;">
-                            <div style="display: flex; flex-direction: row; align-items: center; gap: 7px; min-width: 0;">
-                                <text class="aw-engine-model-label">@model.Label</text>
-                                @if (model.IsSelected)
-                                {
-                                    <span class="aw-engine-model-check" data-slot="engine-picker-model-check">
-                                        <Icon Document="@ArcIcons.Check" Size="13.5px" />
-                                    </span>
-                                }
-                            </div>
-                            @if (!string.IsNullOrWhiteSpace(model.Description))
-                            {
-                                <text class="aw-engine-model-desc">@model.Description</text>
-                            }
-                        </div>
-                    </div>
-
-                    <div class="aw-engine-model-trailing">
-                        @if (!string.IsNullOrWhiteSpace(model.Meta))
+                var capturedGroup = group;
+                @if (showGroupHeaders)
+                {
+                    <div @key="@($"group:{capturedGroup.Key}")"
+                         class="aw-engine-model-group-header"
+                         data-slot="engine-picker-model-group"
+                         data-group-key="@capturedGroup.Key"
+                         data-pinned-group="@(capturedGroup.IsPinnedGroup ? "true" : "false")">
+                        @if (capturedGroup.IsPinnedGroup)
                         {
-                            <div class="aw-engine-model-meta">
-                                <text>@model.Meta</text>
-                            </div>
+                            <span class="aw-engine-model-group-star">
+                                <Icon Document="@ArcIcons.Star" Size="11px" />
+                            </span>
                         }
-
-                        @if (ShowInlineRowEffort)
+                        <text class="aw-engine-model-group-title">@GroupTitle(capturedGroup)</text>
+                        @if (!string.IsNullOrWhiteSpace(capturedGroup.Subtitle))
                         {
-                            var capturedModel = model;
-                            <div class="aw-inline-effort"
-                                 data-slot="engine-picker-inline-effort"
-                                 @onpointerleave="@(_ => ClearInlineEffortHover(capturedModel.Id))">
-                                <text class="@(isHoveringInline ? "aw-inline-effort-label bright" : "aw-inline-effort-label")">
-                                    @displayedEffortLabel
-                                </text>
-                                <div class="aw-inline-effort-bars">
-                                    @for (var b = 0; b < State.EffortLabels.Count; b++)
+                            <text class="aw-engine-model-group-subtitle">@capturedGroup.Subtitle</text>
+                        }
+                        <text class="aw-engine-model-group-count">@capturedGroup.Models.Count</text>
+                    </div>
+                }
+                @for (var m = 0; m < capturedGroup.Models.Count; m++)
+                {
+                    var currentIndex = rowIndex;
+                    rowIndex++;
+                    var model = capturedGroup.Models[m];
+                    var isKbFocused = State.HighlightedIndex == currentIndex;
+                    var rowClass = isKbFocused
+                        ? (model.IsSelected ? "aw-engine-model-row selected kb-focus" : "aw-engine-model-row kb-focus")
+                        : (model.IsSelected ? "aw-engine-model-row selected" : "aw-engine-model-row");
+                    var isHoveringInline = string.Equals(_hoveredInlineModelId, model.Id, StringComparison.Ordinal) && _hoveredInlineEffortIndex >= 0;
+                    var displayedEffortIdx = isHoveringInline
+                        ? Math.Clamp(_hoveredInlineEffortIndex, 0, Math.Max(0, State.EffortLabels.Count - 1))
+                        : Math.Clamp(State.EffortIndex, 0, Math.Max(0, State.EffortLabels.Count - 1));
+                    var displayedEffortLabel = State.EffortLabels.Count > 0 ? State.EffortLabels[displayedEffortIdx] : string.Empty;
+
+                    <div @key="@($"{model.EngineId}:{model.Id}")"
+                         class="@rowClass"
+                         data-slot="engine-picker-model-row"
+                         data-model-id="@model.Id"
+                         data-selected="@(model.IsSelected ? "true" : "false")"
+                         data-kb-focused="@(isKbFocused ? "true" : "false")"
+                         @onclick="@(_ => HandleSelectModel(model))">
+                        <div class="aw-engine-model-left">
+                            <ModelIconView IconKey="@(model.ModelIconKey ?? ModelIcons.KeyFor(model.Id))" Size="16" />
+                            <div style="display: flex; flex-direction: column; gap: 1px; min-width: 0; flex: 1;">
+                                <div style="display: flex; flex-direction: row; align-items: center; gap: 7px; min-width: 0;">
+                                    <text class="aw-engine-model-label">@model.Label</text>
+                                    @if (model.IsSelected)
                                     {
-                                        var barIndex = b;
-                                        var isLit = barIndex <= displayedEffortIdx;
-                                        var barHeight = InlineBarHeight(barIndex, State.EffortLabels.Count);
-                                        var barClass = isLit
-                                            ? (isHoveringInline ? "aw-inline-effort-bar on bright" : "aw-inline-effort-bar on")
-                                            : "aw-inline-effort-bar";
-                                        <span @key="@barIndex"
-                                              class="aw-inline-effort-hit"
-                                              @onpointerenter="@(_ => SetInlineEffortHover(capturedModel.Id, barIndex))"
-                                              @onclick="@(e => HandleInlineEffortPicked(e, capturedModel, barIndex))">
-                                            <span class="@barClass" style="@($"height:{barHeight}px;")"></span>
+                                        <span class="aw-engine-model-check" data-slot="engine-picker-model-check">
+                                            <Icon Document="@ArcIcons.Check" Size="13.5px" />
                                         </span>
                                     }
                                 </div>
+                                @if (!string.IsNullOrWhiteSpace(model.Description))
+                                {
+                                    <text class="aw-engine-model-desc">@model.Description</text>
+                                }
                             </div>
-                        }
+                        </div>
 
-                        <span class="@(model.IsPinned ? "aw-engine-model-star pinned" : "aw-engine-model-star")"
-                              data-slot="engine-picker-model-star"
-                              data-pinned="@(model.IsPinned ? "true" : "false")"
-                              title="@AppLangResources.Get(AppLangResourceKind.CommonTogglePin)"
-                              @onclick="@(e => HandlePinClick(e, model.Id))">
-                            <Icon Document="@ArcIcons.Star" Size="13px" />
-                        </span>
+                        <div class="aw-engine-model-trailing">
+                            @if (!string.IsNullOrWhiteSpace(model.Meta))
+                            {
+                                <div class="aw-engine-model-meta">
+                                    <text>@model.Meta</text>
+                                </div>
+                            }
+
+                            @if (ShowInlineRowEffort)
+                            {
+                                var capturedModel = model;
+                                <div class="aw-inline-effort"
+                                     data-slot="engine-picker-inline-effort"
+                                     @onpointerleave="@(_ => ClearInlineEffortHover(capturedModel.Id))">
+                                    <text class="@(isHoveringInline ? "aw-inline-effort-label bright" : "aw-inline-effort-label")">
+                                        @displayedEffortLabel
+                                    </text>
+                                    <div class="aw-inline-effort-bars">
+                                        @for (var b = 0; b < State.EffortLabels.Count; b++)
+                                        {
+                                            var barIndex = b;
+                                            var isLit = barIndex <= displayedEffortIdx;
+                                            var barHeight = InlineBarHeight(barIndex, State.EffortLabels.Count);
+                                            var barClass = isLit
+                                                ? (isHoveringInline ? "aw-inline-effort-bar on bright" : "aw-inline-effort-bar on")
+                                                : "aw-inline-effort-bar";
+                                            <span @key="@barIndex"
+                                                  class="aw-inline-effort-hit"
+                                                  @onpointerenter="@(_ => SetInlineEffortHover(capturedModel.Id, barIndex))"
+                                                  @onclick="@(e => HandleInlineEffortPicked(e, capturedModel, barIndex))">
+                                                <span class="@barClass" style="@($"height:{barHeight}px;")"></span>
+                                            </span>
+                                        }
+                                    </div>
+                                </div>
+                            }
+
+                            <span class="@(model.IsPinned ? "aw-engine-model-star pinned" : "aw-engine-model-star")"
+                                  data-slot="engine-picker-model-star"
+                                  data-pinned="@(model.IsPinned ? "true" : "false")"
+                                  title="@AppLangResources.Get(AppLangResourceKind.CommonTogglePin)"
+                                  @onclick="@(e => HandlePinClick(e, capturedGroup.EngineId, model))">
+                                <Icon Document="@ArcIcons.Star" Size="13px" />
+                            </span>
+                        </div>
                     </div>
-                </div>
+                }
             }
         </div>
     }
@@ -353,6 +384,8 @@
 
     public Action<AwEngineModelItem>? OnModelSelected { get; set; }
 
+    public Action<string, string>? OnModelPinToggled { get; set; }
+
     public Action<string>? OnCustomModelSelected { get; set; }
 
     public Action<int>? OnEffortChanged { get; set; }
@@ -377,6 +410,13 @@
     private int _hoveredInlineEffortIndex = -1;
 
     private List<AwEngineModelItem> FilteredModels => State.FilteredModels.ToList();
+
+    private List<AwEngineModelGroup> ModelGroups => State.FilteredModelGroups.ToList();
+
+    private static string GroupTitle(AwEngineModelGroup group) =>
+        group.IsPinnedGroup
+            ? AppLangResources.Get(AppLangResourceKind.EnginePickerPinnedGroup)
+            : group.Title;
 
     private bool EffectiveShowFastToggle => ShowFastToggle && State.SupportsFastMode;
 
@@ -546,6 +586,7 @@
         OnEngineTabSelected = next.OnEngineTabSelected;
         OnBackendSelected = next.OnBackendSelected;
         OnModelSelected = next.OnModelSelected;
+        OnModelPinToggled = next.OnModelPinToggled;
         OnCustomModelSelected = next.OnCustomModelSelected;
         OnEffortChanged = next.OnEffortChanged;
         OnFastModeChanged = next.OnFastModeChanged;
@@ -701,7 +742,7 @@
             State.SelectedEngineId = model.EngineId;
         }
 
-        State.SelectModel(model.Id);
+        State.SelectModel(model.Id, model.EngineId);
         OnModelSelected?.Invoke(model);
         Invalidate();
     }
@@ -717,7 +758,7 @@
             State.SelectedEngineId = model.EngineId;
         }
 
-        State.SelectModel(model.Id);
+        State.SelectModel(model.Id, model.EngineId);
         OnModelSelected?.Invoke(model);
         Invalidate();
     }
@@ -742,10 +783,19 @@
         }
     }
 
-    private void HandlePinClick(global::AwAUI.UI.PointerEvent e, string modelId)
+    private void HandlePinClick(global::AwAUI.UI.PointerEvent e, string engineId, AwEngineModelItem model)
     {
         e.StopPropagation();
-        State.TogglePin(modelId);
+        var effectiveEngineId = string.IsNullOrWhiteSpace(model.EngineId) ? engineId : model.EngineId;
+        if (OnModelPinToggled is not null)
+        {
+            OnModelPinToggled.Invoke(effectiveEngineId, model.Id);
+        }
+        else
+        {
+            State.TogglePin(effectiveEngineId, model.Id);
+        }
+
         Invalidate();
     }
 

@@ -1844,6 +1844,45 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     }
 
     /// <summary>
+    /// Pins or unpins one model in the composer picker and persists it in <see cref="AgentSettings.PinnedModels"/> so
+    /// favorites stay at the top across picker rebuilds, model refreshes and app restarts.
+    /// </summary>
+    public bool ToggleModelPin(string itemId, string engineId, string modelId)
+    {
+        if (_disposed
+            || string.IsNullOrWhiteSpace(itemId)
+            || string.IsNullOrWhiteSpace(engineId)
+            || string.IsNullOrWhiteSpace(modelId)
+            || !_agentSessions.TryGetValue(itemId, out var controller))
+        {
+            return false;
+        }
+
+        var picker = controller.State.Composer.EnginePicker;
+        var pinned = picker.TogglePin(engineId, modelId);
+        var key = AgentSettings.PinnedModelKey(engineId, modelId);
+        _settings.Update(settings =>
+        {
+            var next = new List<string>(settings.Agents.PinnedModels.Count + 1);
+            foreach (var existing in settings.Agents.PinnedModels)
+            {
+                if (!string.Equals(existing, key, StringComparison.Ordinal))
+                {
+                    next.Add(existing);
+                }
+            }
+
+            if (pinned)
+            {
+                next.Add(key);
+            }
+
+            settings.Agents.PinnedModels = next;
+        });
+        return pinned;
+    }
+
+    /// <summary>
     /// Switches the active ACP agent in place on an open agent tab (<paramref name="itemId"/>), updating the
     /// persisted <see cref="ProjectItem.AgentId"/>, account badge/env, composer models, sidebar icon, and live
     /// ACP session transport (optionally applying <paramref name="modelId"/>).
@@ -7432,6 +7471,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 OnRefreshModels = () => _ = RefreshAgentModelsOrPreviewAsync(item.Id),
                 OnEngineTabSelected = engineId => PreviewEngineInPicker(item.Id, engineId),
                 OnBackendSelected = (engineId, backendRef) => PreviewEngineInPicker(item.Id, engineId, backendRef),
+                OnModelPinToggled = (engineId, modelId) => ToggleModelPin(item.Id, engineId, modelId),
                 OnReconnect = () => _ = RefreshAgentModelsAsync(item.Id),
                 OnSwitchAgent = (engineId, modelId) => _ = SwitchAgentOnTabAsync(item.Id, engineId, modelId),
                 OnNewSession = () => OpenAgentTab(state.AgentId, workingDir, item.WorkspaceId),
@@ -8285,7 +8325,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     picker,
                     def.Id,
                     catalogModels,
-                    activeModelId: isActiveEngine ? state.Composer.SelectedModelId : null);
+                    activeModelId: isActiveEngine ? state.Composer.SelectedModelId : null,
+                    _settings.Current.Agents);
             }
 
             ApplyPreviewCapabilitiesToPicker(
@@ -8393,7 +8434,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     picker,
                     def.Id,
                     normalized,
-                    activeModelId: isActiveEngine ? state.Composer.SelectedModelId : null);
+                    activeModelId: isActiveEngine ? state.Composer.SelectedModelId : null,
+                    _settings.Current.Agents);
 
                 if (stillPreviewingSame)
                 {
@@ -8419,20 +8461,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         AwEnginePickerState picker,
         string engineId,
         IReadOnlyList<(string Id, string Label, string? Description, string? Meta)> models,
-        string? activeModelId)
+        string? activeModelId,
+        AgentSettings agentSettings)
     {
-        var pinnedIds = new HashSet<string>(StringComparer.Ordinal);
         var firstRemovedIndex = -1;
         for (var i = picker.Models.Count - 1; i >= 0; i--)
         {
             var existing = picker.Models[i];
             if (string.Equals(existing.EngineId, engineId, StringComparison.OrdinalIgnoreCase))
             {
-                if (existing.IsPinned)
-                {
-                    pinnedIds.Add(existing.Id);
-                }
-
                 firstRemovedIndex = i;
                 picker.Models.RemoveAt(i);
             }
@@ -8453,7 +8490,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 Description: model.Description,
                 Meta: model.Meta,
                 ModelIconKey: ModelIcons.KeyFor(model.Id) ?? ModelIcons.KeyFor(model.Label) ?? engineId,
-                IsPinned: pinnedIds.Contains(model.Id),
+                IsPinned: agentSettings.IsModelPinned(engineId, model.Id),
                 IsSelected: isSelected));
         }
     }
@@ -8651,6 +8688,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     Description: model.Description,
                     Meta: model.Meta,
                     ModelIconKey: ModelIcons.KeyFor(model.Id) ?? ModelIcons.KeyFor(model.Label) ?? def.Id,
+                    IsPinned: agentSettings.IsModelPinned(def.Id, model.Id),
                     IsSelected: isCurrent
                         && string.Equals(model.Id, activeDefaultModel, StringComparison.Ordinal)));
             }
@@ -8664,7 +8702,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             state.Composer.SelectedModelIconKey = ModelIcons.KeyFor(activeDefaultModel)
                 ?? ModelIcons.KeyFor(activeDefaultLabel)
                 ?? state.AgentId;
-            picker.SelectModel(activeDefaultModel);
+            picker.SelectModel(activeDefaultModel, state.AgentId);
             state.Composer.ShowModelSelector = true;
         }
         else

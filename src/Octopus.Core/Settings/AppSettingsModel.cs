@@ -710,8 +710,24 @@ public sealed class AgentSettings
     public string? NpmRegistry { get; set; }
     public Dictionary<string, AgentProfile> Profiles { get; set; } = [];
 
+    /// <summary>
+    /// Favorite (pinned) models in the engine picker, keyed by <see cref="PinnedModelKey"/> so the same model id
+    /// offered by two agents does not collide. Persisted so favorites survive picker rebuilds and app restarts.
+    /// </summary>
+    public List<string> PinnedModels { get; set; } = [];
+
     /// <summary>The last expanded/collapsed choice for each agent on the settings page.</summary>
     public Dictionary<string, bool> ExpansionStates { get; set; } = [];
+
+    /// <summary>Stable key of one favorite model within an agent.</summary>
+    public static string PinnedModelKey(string engineId, string modelId) =>
+        $"{engineId.Trim().ToLowerInvariant()}\u001f{modelId}";
+
+    /// <summary>True when the model is pinned in the engine picker.</summary>
+    public bool IsModelPinned(string engineId, string modelId) =>
+        !string.IsNullOrWhiteSpace(engineId)
+        && !string.IsNullOrWhiteSpace(modelId)
+        && PinnedModels.Contains(PinnedModelKey(engineId, modelId), StringComparer.Ordinal);
 
     /// <summary>The profile of an agent; a new, unsaved one when the user has not configured it.</summary>
     public AgentProfile ProfileOf(string agentId) =>

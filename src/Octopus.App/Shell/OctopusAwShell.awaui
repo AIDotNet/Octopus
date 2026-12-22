@@ -6910,7 +6910,7 @@
                 composer.SelectedModelId = spec.ModelId;
                 composer.SelectedModelLabel = matched?.Label ?? spec.ModelId;
                 composer.SelectedModelIconKey = ModelIcons.KeyFor(spec.ModelId, matched?.Label, null, spec.AgentId) ?? spec.AgentId;
-                composer.EnginePicker.SelectModel(spec.ModelId);
+                composer.EnginePicker.SelectModel(spec.ModelId, spec.AgentId);
             }
 
             if (!string.IsNullOrWhiteSpace(spec.Effort)
