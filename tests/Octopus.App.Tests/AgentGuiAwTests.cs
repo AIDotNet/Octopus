@@ -1513,10 +1513,9 @@ public sealed class AgentGuiAwTests
         // Configure: claude installed & enabled, codex installed & disabled, gemini not installed but custom command & enabled.
         session.Settings.Update(s =>
         {
-            s.Agents.ProfileOf("claude").Enabled = true;
-            s.Agents.ProfileOf("codex").Enabled = false;
-            s.Agents.ProfileOf("gemini").Enabled = true;
-            s.Agents.ProfileOf("gemini").Command = "/custom/bin/gemini";
+            s.Agents.Profiles["claude"] = new AgentProfile { Enabled = true };
+            s.Agents.Profiles["codex"] = new AgentProfile { Enabled = false };
+            s.Agents.Profiles["gemini"] = new AgentProfile { Enabled = true, Command = "/custom/bin/gemini" };
         });
 
         var scanner = new StubAgentScanner(
