@@ -42,7 +42,7 @@
          silently falling back to CPU software rasterization. -->
     <ItemGroup Condition="'$(PublishAot)' == 'true'">
         <RuntimeHostConfigurationOption Include="AwAUI.Diagnostics.Enabled" Value="false" Trim="true" />
-        <RuntimeHostConfigurationOption Include="AwAUI.UI.DesignMode.Enabled" Value="false" Trim="true" />
+        <RuntimeHostConfigurationOption Include="AwAUI.UI.DesignMode" Value="false" Trim="true" />
     </ItemGroup>
 
     <!-- Keep DevTools/Diagnostics available for local dev runs, but exclude them from packaged NativeAOT builds

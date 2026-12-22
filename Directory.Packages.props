@@ -1,8 +1,8 @@
 <Project>
     <!-- Every package version lives here. All AwAUI packages share AwAUIVersion, all AwAUI.Arc packages AwAUIArcVersion. -->
     <PropertyGroup>
-        <AwAUIVersion>0.3.5</AwAUIVersion>
-        <AwAUIArcVersion>0.3.2</AwAUIArcVersion>
+        <AwAUIVersion>0.3.6</AwAUIVersion>
+        <AwAUIArcVersion>0.3.3</AwAUIArcVersion>
     </PropertyGroup>
     <ItemGroup>
         <PackageVersion Include="MiniPty" Version="1.7.1" />
