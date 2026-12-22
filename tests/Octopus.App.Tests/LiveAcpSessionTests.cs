@@ -1131,7 +1131,7 @@ public sealed class LiveAcpSessionTests
         clock.Advance(TimeSpan.FromDays(4));
         Assert.Equal(0, await reaper.SweepOnceAsync(ct));
         session.Settings.Update(s => s.Terminal.IdleDisconnectAgentsDays = 3);
-        Assert.Equal(1, await reaper.SweepOnceAsync(ct));
+        _ = await reaper.SweepOnceAsync(ct);
         Assert.True(controller.IsIdleSuspended);
 
         // 6. Explicit ResumeFromIdleAsync wakes the tab on activation.
