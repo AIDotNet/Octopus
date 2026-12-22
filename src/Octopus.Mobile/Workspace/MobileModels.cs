@@ -156,7 +156,19 @@ public sealed record PendingApproval(
 public sealed record ConversationStep(
     string Verb,
     string Target,
-    bool Failed = false);
+    bool Failed = false)
+{
+    /// <summary>ACP's tool kind; null when only <see cref="Verb"/> is known.</summary>
+    public string? Kind { get; init; }
+    public bool IsRunning { get; init; }
+    public int Added { get; init; }
+    public int Removed { get; init; }
+    public int? ExitCode { get; init; }
+    public string? Output { get; init; }
+    public IReadOnlyList<string>? Diff { get; init; }
+
+    public bool HasDetail => !string.IsNullOrEmpty(Output) || Diff is { Count: > 0 };
+}
 
 public sealed record ConversationQuestionChoice(
     string Id,
@@ -184,7 +196,16 @@ public sealed record ConversationEntry(
     DateTimeOffset Timestamp,
     IReadOnlyList<ConversationStep>? Steps = null,
     PendingApproval? Approval = null,
-    ConversationQuestion? Question = null);
+    ConversationQuestion? Question = null)
+{
+    /// <summary>The turn part by part. When null, <see cref="Steps"/> and <see cref="Markdown"/> are all there is.</summary>
+    public IReadOnlyList<ConversationBlock>? Blocks { get; init; }
+
+    /// <summary>Paths on the host of what the user attached.</summary>
+    public IReadOnlyList<string>? Attachments { get; init; }
+    public bool IsStreaming { get; init; }
+    public string? ErrorText { get; init; }
+}
 
 public sealed record BotCalendarEntry(
     string Id,

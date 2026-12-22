@@ -294,7 +294,358 @@ public sealed class MobileLiveRemoteTests : IDisposable
         Assert.Equal("Phone Shell Host", MobileHost.Workspace.Hosts[0].Name);
     }
 
-    private MobileRemoteClientBridge CreateBridge(string subFolder, LoopbackRemoteHost host)
+    [Fact]
+    public async Task LiveConversation_StreamingBurst_NotifiesOnlyTheConversation_AtALimitedRate_AndEndsWithTheFullText()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = new LoopbackRemoteHost("Streaming Host");
+        host.OpenPairing();
+        using var ui = new PostingDispatcher();
+        using var bridge = CreateBridge("test-burst", host, ui.Post);
+        var (workspace, guiSession) = await AttachGuiSessionAsync(bridge, ct);
+        await host.PushAcpTextAsync(guiSession.Id, "asst", "start", ct);
+        await WaitUntilAsync(() => ui.Run(() => guiSession.Activity) == SessionActivity.Working, ct);
+        await ui.DrainAsync();
+        var untouched = ui.Run(() => workspace.GetConversationEntries(guiSession)[0]);
+
+        var globalChanges = 0;
+        var conversationChanges = 0;
+        var lastSeen = string.Empty;
+        workspace.Changed += () => Interlocked.Increment(ref globalChanges);
+        workspace.ConversationChanged += changed =>
+        {
+            Assert.Same(guiSession, changed);
+            Interlocked.Increment(ref conversationChanges);
+            Volatile.Write(ref lastSeen, workspace.GetConversationEntries(guiSession)[^1].Markdown);
+        };
+
+        // Longer than the 120 characters the session summary keeps, so the summary cannot be what refreshes the page.
+        const int deltas = 200;
+        var watch = System.Diagnostics.Stopwatch.StartNew();
+        for (var i = 0; i < deltas; i++)
+        {
+            await host.PushAcpTextAsync(guiSession.Id, "asst", $" w{i}", ct);
+        }
+
+        await WaitUntilAsync(() => Volatile.Read(ref lastSeen).EndsWith($" w{deltas - 1}", StringComparison.Ordinal), ct);
+        var allowed = (watch.ElapsedMilliseconds / LiveRemoteWorkspace.ConversationPublishIntervalMs) + 2;
+
+        Assert.InRange(Volatile.Read(ref conversationChanges), 1, allowed);
+        Assert.Equal(0, Volatile.Read(ref globalChanges));
+        Assert.Same(untouched, ui.Run(() => workspace.GetConversationEntries(guiSession)[0]));
+
+        // The list pages were not told about the text, so leaving the conversation has to refresh them.
+        await workspace.DetachConversationAsync(guiSession, ct);
+        await WaitUntilAsync(() => Volatile.Read(ref globalChanges) > 0, ct);
+    }
+
+    [Fact]
+    public async Task LiveConversation_SequenceGap_ResyncsFromASnapshot_WhenTheUiDispatcherPosts()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = new LoopbackRemoteHost("Gap Host");
+        host.OpenPairing();
+        using var ui = new PostingDispatcher();
+        using var bridge = CreateBridge("test-gap", host, ui.Post);
+        var (workspace, guiSession) = await AttachGuiSessionAsync(bridge, ct);
+
+        host.PostReconnectMessage = "Recovered from the snapshot";
+        host.SkipAcpSequence();
+        await host.PushAcpTextAsync(guiSession.Id, "asst", "after a lost update", ct);
+
+        await WaitUntilAsync(
+            () => workspace.GetConversationEntries(guiSession)
+                .Any(static e => e.Markdown.Contains("Recovered from the snapshot", StringComparison.Ordinal)),
+            ct);
+    }
+
+    [Fact]
+    public async Task LiveConversation_ResolvedApproval_StaysResolvedWhileTheReplyStreams()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = new LoopbackRemoteHost("Approval Host");
+        host.OpenPairing();
+        using var ui = new PostingDispatcher();
+        using var bridge = CreateBridge("test-approval-stream", host, ui.Post);
+        var (workspace, guiSession) = await AttachGuiSessionAsync(bridge, ct);
+        var approval = ui.Run(() => Assert.Single(workspace.PendingApprovals));
+        await workspace.ResolveApprovalAsync(approval, allow: true, ct);
+
+        await host.PushAcpTextAsync(guiSession.Id, "asst", "Running it now", ct);
+        await WaitUntilAsync(() => workspace.GetConversationEntries(guiSession).Any(static e => e.Markdown == "Running it now"), ct);
+
+        Assert.True(workspace.GetConversationEntries(guiSession).Single(static e => e.Approval is not null).Approval!.IsResolved);
+        Assert.Empty(ui.Run(() => workspace.PendingApprovals.ToList()));
+    }
+
+    [Fact]
+    public async Task ConversationDetails_ComeWithTheSnapshot_AndFollowUpdatesFieldByField()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = new LoopbackRemoteHost("Details Host");
+        host.OpenPairing();
+        host.PrepareSnapshot = static snapshot =>
+        {
+            snapshot.HasEarlier = true;
+            snapshot.QueuedCount = 1;
+            snapshot.QueuedPrompts = [new AcpQueuedPromptMessage { Id = "q-1", Text = "then lint", Attachments = ["/tmp/a.png"] }];
+            snapshot.Tasks = [new AcpWorkflowTaskMessage { Id = "1", Title = "Build", Status = "in_progress" }];
+            snapshot.Composer = new AcpComposerMessage
+            {
+                Models = [new AcpOptionMessage { Id = "opus", Label = "Opus" }, new AcpOptionMessage { Id = "sonnet", Label = "Sonnet" }],
+                Model = "opus",
+                ShowFastToggle = true,
+                Commands = [new AcpSlashCommandMessage { Name = "deploy" }],
+            };
+        };
+        using var ui = new PostingDispatcher();
+        using var bridge = CreateBridge("test-details", host, ui.Post);
+        var (workspace, session) = await AttachGuiSessionAsync(bridge, ct);
+
+        var details = workspace.GetConversationDetails(session);
+        Assert.True(details.HasEarlier);
+        Assert.True(details.CanAttach);
+        Assert.Equal("then lint", Assert.Single(details.Queue).Text);
+        Assert.True(Assert.Single(details.Tasks).IsInProgress);
+        Assert.Equal("opus", details.Choices.Model);
+        Assert.False(details.Choices.FastMode);
+        Assert.Null(details.Choices.ThinkingEnabled);
+        Assert.Equal("/deploy", Assert.Single(details.Choices.Commands));
+
+        // Streaming text leaves the instance alone, which is what spares the composer a repaint.
+        await host.PushAcpTextAsync(session.Id, "asst", "word", ct);
+        await WaitUntilAsync(() => workspace.GetConversationEntries(session).Count == 3, ct);
+        Assert.Same(details, workspace.GetConversationDetails(session));
+
+        await host.PushAcpUpdateAsync(session.Id, static u => u.QueuedPrompts = [], ct);
+        await WaitUntilAsync(() => workspace.GetConversationDetails(session).QueuedCount == 0, ct);
+        details = workspace.GetConversationDetails(session);
+        Assert.Empty(details.Queue);
+        Assert.Single(details.Tasks);
+        Assert.Equal("opus", details.Choices.Model);
+        Assert.True(details.HasEarlier);
+    }
+
+    [Fact]
+    public async Task AHostWithoutMentions_OffersNone_InsteadOfFailing()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = new LoopbackRemoteHost("Old Host") { OmittedCapability = RemoteMethods.CapabilityAcpMentions };
+        host.OpenPairing();
+        using var bridge = CreateBridge("test-old-mentions", host);
+        var (workspace, session) = await AttachGuiSessionAsync(bridge, ct);
+
+        Assert.Empty(await workspace.ListMentionTargetsAsync(session, ct));
+
+        await workspace.SendConversationMessageAsync(session, new ConversationMessage(
+            "ask @Claude",
+            Mentions: [new ConversationMention("agent", "claude", "@Claude", "claude")]), ct);
+        Assert.Null(Assert.Single(host.ReceivedPrompts).Mentions);
+    }
+
+    [Fact]
+    public async Task ConversationRequests_ReachTheHost_WithAttachmentsOptionsAndQueueActions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = new LoopbackRemoteHost("Request Host") { OmittedCapability = RemoteMethods.CapabilityFileStream };
+        host.OpenPairing();
+        using var bridge = CreateBridge("test-requests", host);
+        var (workspace, session) = await AttachGuiSessionAsync(bridge, ct);
+
+        var progress = new List<double>();
+        var bytes = Enumerable.Range(0, 100_000).Select(static i => (byte)i).ToArray();
+        var path = await workspace.UploadConversationAttachmentAsync(session, "a.png", bytes, new RecordingProgress(progress), ct);
+        Assert.Equal("/host/a.png", path);
+        Assert.Equal(bytes, host.UploadedBytes);
+        Assert.Equal(1, progress[^1]);
+
+        await workspace.SendConversationMessageAsync(session, new ConversationMessage(
+            "look @Codex（重构）",
+            [path],
+            Immediate: true,
+            [new ConversationMention("session", "s-9", "@Codex（重构）", "codex")]), ct);
+        var prompt = Assert.Single(host.ReceivedPrompts);
+        Assert.Equal([path], prompt.Attachments);
+        Assert.True(prompt.Immediate);
+        var mention = Assert.Single(prompt.Mentions!);
+        Assert.Equal(("session", "s-9", "@Codex（重构）", "codex"), (mention.Kind, mention.TargetId, mention.Text, mention.AgentId));
+
+        // Kinds this app does not know could not be sent back, so they are not offered.
+        var targets = await workspace.ListMentionTargetsAsync(session, ct);
+        Assert.Equal(2, targets.Count);
+        Assert.Equal(("session", "s-9", "Codex", "重构"), (targets[0].Kind, targets[0].TargetId, targets[0].Name, targets[0].Detail));
+        Assert.Equal(("device-agent", "host-2/claude", "MacBook/Claude", "claude"), (targets[1].Kind, targets[1].TargetId, targets[1].Name, targets[1].AgentId));
+
+        Assert.Equal([path], workspace.GetConversationEntries(session)[^1].Attachments);
+
+        await workspace.SetConversationOptionAsync(session, AcpOptionKinds.Custom, "true", "verbose", ct);
+        var option = Assert.Single(host.ReceivedOptions);
+        Assert.Equal(("custom", "true", "verbose"), (option.Kind, option.Value, option.ConfigId));
+
+        await workspace.ManageConversationQueueAsync(session, AcpQueueActions.MoveUp, "q-2", ct);
+        var action = Assert.Single(host.ReceivedQueueActions);
+        Assert.Equal(("moveUp", "q-2"), (action.Action, action.PromptId));
+    }
+
+    [Fact]
+    public async Task SendingBehindARunningTurn_LeavesTheTimelineAlone()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = new LoopbackRemoteHost("Queue Host");
+        host.OpenPairing();
+        using var bridge = CreateBridge("test-queue", host);
+        var (workspace, session) = await AttachGuiSessionAsync(bridge, ct);
+        await host.PushAcpTextAsync(session.Id, "asst", "working", ct);
+        await WaitUntilAsync(() => session.Activity == SessionActivity.Working, ct);
+        var count = workspace.GetConversationEntries(session).Count;
+
+        await workspace.SendConversationMessageAsync(session, "next one", ct);
+
+        Assert.Single(host.ReceivedPrompts);
+        Assert.Equal(count, workspace.GetConversationEntries(session).Count);
+    }
+
+    [Fact]
+    public async Task EarlierEntries_ArePrependedOnce_AndSurviveAFreshSnapshot()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = new LoopbackRemoteHost("History Host");
+        host.OpenPairing();
+        host.PrepareSnapshot = static snapshot => snapshot.HasEarlier = true;
+        using var bridge = CreateBridge("test-history", host);
+        var (workspace, session) = await AttachGuiSessionAsync(bridge, ct);
+
+        Assert.True(await workspace.LoadEarlierConversationEntriesAsync(session, ct));
+
+        Assert.Equal("u-1", Assert.Single(host.ReceivedHistoryRequests).BeforeId);
+        Assert.Equal(["old-1", "old-2", "u-1", "appr-1"], workspace.GetConversationEntries(session).Select(static e => e.Id));
+        Assert.False(workspace.GetConversationDetails(session).HasEarlier);
+
+        // A reconnect answers with the latest entries only.
+        await workspace.AttachConversationAsync(session, reconnect: true, ct);
+        Assert.Equal(["old-1", "old-2", "u-1", "appr-1"], workspace.GetConversationEntries(session).Select(static e => e.Id));
+        Assert.False(workspace.GetConversationDetails(session).HasEarlier);
+    }
+
+    [Fact]
+    public async Task AssistantTurn_KeepsThinkingToolsAndTextInOrder()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = new LoopbackRemoteHost("Blocks Host");
+        host.OpenPairing();
+        using var bridge = CreateBridge("test-blocks", host);
+        var (workspace, session) = await AttachGuiSessionAsync(bridge, ct);
+
+        await host.PushAcpUpdateAsync(session.Id, static u => u.Upserts =
+        [
+            new AcpEntryMessage
+            {
+                Id = "v2",
+                Tools =
+                [
+                    new AcpToolMessage { Id = "t1", Kind = "execute", Command = "ls", Status = "failed", ExitCode = 2, Output = "nope" },
+                    new AcpToolMessage { Id = "t2", Kind = "read", Path = "a.cs", Status = "in_progress" },
+                ],
+                Blocks =
+                [
+                    new AcpBlockMessage { Id = "b1", Kind = AcpBlockKinds.Thought, Text = "hmm" },
+                    new AcpBlockMessage { Id = "b2", Kind = AcpBlockKinds.Tool, ToolId = "t1" },
+                    new AcpBlockMessage { Id = "b3", Kind = AcpBlockKinds.Markdown, Text = "Failed." },
+                ],
+            },
+            new AcpEntryMessage
+            {
+                Id = "v1",
+                Thought = "older host",
+                Text = "Answer",
+                ErrorText = "limit",
+                Plan = [new AcpPlanEntryMessage { Content = "one", Status = "completed" }],
+            },
+        ], ct);
+        await WaitUntilAsync(() => workspace.GetConversationEntries(session).Count == 4, ct);
+
+        var entries = workspace.GetConversationEntries(session);
+        var v2 = entries.Single(static e => e.Id == "v2");
+        // t2 has no block of its own; it must not vanish.
+        Assert.Equal(["b1", "tool:t1", "tool:t2", "b3"], v2.Blocks!.Select(static b => b.Id));
+        var failed = v2.Blocks![1].Step!;
+        Assert.Equal((true, false, 2, "nope"), (failed.Failed, failed.IsRunning, failed.ExitCode!.Value, failed.Output));
+        Assert.True(v2.Blocks[2].Step!.IsRunning);
+
+        var v1 = entries.Single(static e => e.Id == "v1");
+        Assert.Equal(
+            [ConversationBlockKind.Thought, ConversationBlockKind.Plan, ConversationBlockKind.Markdown],
+            v1.Blocks!.Select(static b => b.Kind));
+        Assert.Equal("limit", v1.ErrorText);
+    }
+
+    private sealed class RecordingProgress(List<double> reports) : IProgress<double>
+    {
+        public void Report(double value) => reports.Add(value);
+    }
+
+    private static async Task<(LiveRemoteWorkspace Workspace, RemoteSession Session)> AttachGuiSessionAsync(
+        MobileRemoteClientBridge bridge,
+        CancellationToken ct)
+    {
+        var workspace = bridge.LiveWorkspace;
+        await workspace.PairWithCodeAsync(LoopbackRemoteHost.DirectAddress, cancellationToken: ct);
+        await WaitUntilAsync(() => workspace.Hosts.Count == 1 && workspace.Hosts[0].Projects.Count == 1, ct);
+        var guiSession = workspace.Hosts[0].Projects[0].Sessions.Single(static s => s.IsGuiConversation);
+        await workspace.AttachConversationAsync(guiSession, cancellationToken: ct);
+        return (workspace, guiSession);
+    }
+
+    /// <summary>Always posts, as the platform dispatcher does on a phone, instead of running the action inline.</summary>
+    private sealed class PostingDispatcher : IDisposable
+    {
+        private readonly BlockingCollection<Action> _queue = [];
+        private readonly Thread _thread;
+
+        public PostingDispatcher()
+        {
+            _thread = new Thread(() =>
+            {
+                foreach (var action in _queue.GetConsumingEnumerable()) action();
+            })
+            { IsBackground = true };
+            _thread.Start();
+        }
+
+        public void Post(Action action)
+        {
+            // Late connection callbacks may still arrive while the test shuts down.
+            if (!_queue.IsAddingCompleted) _queue.TryAdd(action);
+        }
+
+        public Task DrainAsync()
+        {
+            var done = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+            Post(done.SetResult);
+            return done.Task;
+        }
+
+        public T Run<T>(Func<T> read)
+        {
+            T value = default!;
+            using var done = new ManualResetEventSlim();
+            Post(() =>
+            {
+                value = read();
+                done.Set();
+            });
+            Assert.True(done.Wait(TimeoutLimit));
+            return value;
+        }
+
+        public void Dispose()
+        {
+            _queue.CompleteAdding();
+            _thread.Join(TimeoutLimit);
+        }
+    }
+
+    private MobileRemoteClientBridge CreateBridge(string subFolder, LoopbackRemoteHost host, Action<Action>? dispatchToUi = null)
     {
         var dir = Path.Combine(_tempDir, subFolder);
         Directory.CreateDirectory(dir);
@@ -303,7 +654,7 @@ public sealed class MobileLiveRemoteTests : IDisposable
             store,
             deviceName: "Test iPhone",
             officialServer: string.Empty,
-            dispatchToUi: null,
+            dispatchToUi: dispatchToUi,
             dial: host.DialAsync,
             startBackgroundRefresh: false,
             localOnly: true);
@@ -447,6 +798,12 @@ public sealed class MobileLiveRemoteTests : IDisposable
         public string? PostReconnectMessage { get; set; }
         public ConcurrentQueue<AcpPromptMessage> ReceivedPrompts { get; } = new();
         public ConcurrentQueue<AcpRespondMessage> ReceivedApprovalResponses { get; } = new();
+        public ConcurrentQueue<AcpSetOptionMessage> ReceivedOptions { get; } = new();
+        public ConcurrentQueue<AcpQueueActionMessage> ReceivedQueueActions { get; } = new();
+        public ConcurrentQueue<AcpHistoryRequestMessage> ReceivedHistoryRequests { get; } = new();
+        public byte[] UploadedBytes { get; private set; } = [];
+        public string? OmittedCapability { get; set; }
+        public Action<AcpSnapshotMessage>? PrepareSnapshot { get; set; }
         public ConcurrentQueue<string> RestartedItems { get; } = new();
         public ConcurrentQueue<string> ReceivedTerminalInputs { get; } = new();
         public ConcurrentQueue<ResizeMessage> ReceivedResizes { get; } = new();
@@ -541,6 +898,42 @@ public sealed class MobileLiveRemoteTests : IDisposable
                 cancellationToken).ConfigureAwait(false);
         }
 
+        public async Task PushAcpUpdateAsync(string itemId, Action<AcpUpdateMessage> fill, CancellationToken cancellationToken)
+        {
+            var active = _activeConnection ?? throw new InvalidOperationException("No active loopback connection.");
+            var update = new AcpUpdateMessage { ItemId = itemId, Sequence = Interlocked.Increment(ref _acpSequence) };
+            fill(update);
+            await active.NotifyAsync(RemoteMethods.AcpUpdate, update, RemoteJsonContext.Default.AcpUpdateMessage, cancellationToken).ConfigureAwait(false);
+        }
+
+        public void SkipAcpSequence() => Interlocked.Increment(ref _acpSequence);
+
+        public async Task PushAcpTextAsync(string itemId, string entryId, string text, CancellationToken cancellationToken)
+        {
+            var active = _activeConnection ?? throw new InvalidOperationException("No active loopback connection.");
+            await active.NotifyAsync(
+                RemoteMethods.AcpUpdate,
+                new AcpUpdateMessage
+                {
+                    ItemId = itemId,
+                    Sequence = Interlocked.Increment(ref _acpSequence),
+                    State = AcpStates.Working,
+                    BlockDeltas =
+                    [
+                        new AcpBlockDeltaMessage
+                        {
+                            EntryId = entryId,
+                            BlockId = "blk-1",
+                            Kind = AcpBlockKinds.Markdown,
+                            AppendText = text,
+                            IsStreaming = true,
+                        },
+                    ],
+                },
+                RemoteJsonContext.Default.AcpUpdateMessage,
+                cancellationToken).ConfigureAwait(false);
+        }
+
         private async Task AcceptLoopAsync(IMessageTransport hostSide, CancellationToken cancellationToken)
         {
             try
@@ -579,7 +972,7 @@ public sealed class MobileLiveRemoteTests : IDisposable
                 MinProtocol = RemoteProtocol.Version,
                 MaxProtocol = RemoteProtocol.LatestVersion,
                 AppVersion = "1.0.0-test",
-                Capabilities = [.. MobileRemoteClientBridge.Hello.Capabilities],
+                Capabilities = [.. MobileRemoteClientBridge.Hello.Capabilities.Where(c => c != OmittedCapability)],
                 HostInfo = new HostInfoMessage
                 {
                     Name = _hostName,
@@ -789,7 +1182,7 @@ public sealed class MobileLiveRemoteTests : IDisposable
                     });
                 }
 
-                return Task.FromResult(new AcpSnapshotMessage
+                var snapshot = new AcpSnapshotMessage
                 {
                     ItemId = req.ItemId,
                     ProtocolVersion = AcpProtocolVersions.V2,
@@ -798,7 +1191,9 @@ public sealed class MobileLiveRemoteTests : IDisposable
                     AgentId = "claude",
                     AgentName = "Claude",
                     Entries = entries,
-                });
+                };
+                PrepareSnapshot?.Invoke(snapshot);
+                return Task.FromResult(snapshot);
             });
 
             connection.Handle(RemoteMethods.AcpDetach, json.AcpRefMessage, json.Nothing, (_, _) =>
@@ -814,6 +1209,52 @@ public sealed class MobileLiveRemoteTests : IDisposable
             {
                 ReceivedApprovalResponses.Enqueue(req);
                 return Task.FromResult(new Nothing());
+            });
+
+            connection.Handle(RemoteMethods.AcpSetOption, json.AcpSetOptionMessage, json.Nothing, (req, _) =>
+            {
+                ReceivedOptions.Enqueue(req);
+                return Task.FromResult(new Nothing());
+            });
+
+            connection.Handle(RemoteMethods.AcpMentionTargets, json.AcpMentionTargetsRequestMessage, json.AcpMentionTargetsMessage, (_, _) =>
+                OmittedCapability == RemoteMethods.CapabilityAcpMentions
+                    ? throw new RemoteException(RemoteMethods.NotAllowed, "unknown request")
+                    : Task.FromResult(new AcpMentionTargetsMessage
+                    {
+                        Targets =
+                        [
+                            new AcpMentionTargetMessage { Kind = "session", TargetId = "s-9", Name = "Codex", Detail = "重构", AgentId = "codex" },
+                            new AcpMentionTargetMessage { Kind = "device-agent", TargetId = "host-2/claude", Name = "MacBook/Claude", AgentId = "claude" },
+                            new AcpMentionTargetMessage { Kind = "from-the-future", TargetId = "x", Name = "X" },
+                        ],
+                    }));
+
+            connection.Handle(RemoteMethods.AcpQueueAction, json.AcpQueueActionMessage, json.Nothing, (req, _) =>
+            {
+                ReceivedQueueActions.Enqueue(req);
+                return Task.FromResult(new Nothing());
+            });
+
+            connection.Handle(RemoteMethods.AcpHistory, json.AcpHistoryRequestMessage, json.AcpHistoryMessage, (req, _) =>
+            {
+                ReceivedHistoryRequests.Enqueue(req);
+                return Task.FromResult(new AcpHistoryMessage
+                {
+                    ItemId = req.ItemId,
+                    Entries =
+                    [
+                        new AcpEntryMessage { Id = "old-1", Kind = AcpEntryKinds.User, Text = "first" },
+                        new AcpEntryMessage { Id = "old-2", Text = "reply" },
+                        new AcpEntryMessage { Id = "u-1", Kind = AcpEntryKinds.User, Text = "overlap" },
+                    ],
+                });
+            });
+
+            connection.Handle(RemoteMethods.FsUpload, json.UploadMessage, json.UploadedMessage, (req, _) =>
+            {
+                UploadedBytes = [.. UploadedBytes, .. Convert.FromBase64String(req.Data)];
+                return Task.FromResult(new UploadedMessage { Path = req.Last ? $"/host/{req.Name}" : "" });
             });
 
             // Terminal mirroring handlers

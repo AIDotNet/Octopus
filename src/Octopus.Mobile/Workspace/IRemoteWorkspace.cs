@@ -68,6 +68,16 @@ public interface IRemoteWorkspace
 
     event Action? Changed;
 
+    /// <summary>
+    /// Raised, rate limited, while one conversation's text streams. <see cref="Changed"/> stays quiet for those updates so
+    /// that only the open conversation repaints.
+    /// </summary>
+    event Action<RemoteSession>? ConversationChanged
+    {
+        add { }
+        remove { }
+    }
+
     Task RefreshAsync(CancellationToken cancellationToken = default);
     void OnAppBackgrounded();
     void OnAppForegrounded();
@@ -90,6 +100,45 @@ public interface IRemoteWorkspace
     Task<IReadOnlyList<ConversationEntry>> AttachConversationAsync(RemoteSession session, CancellationToken cancellationToken = default);
     Task DetachConversationAsync(RemoteSession session, CancellationToken cancellationToken = default);
     Task<ConversationEntry> SendConversationMessageAsync(RemoteSession session, string text, CancellationToken cancellationToken = default);
+
+    /// <summary>Sends text with attachments; behind a running turn it waits in the host's queue unless it is immediate.</summary>
+    Task<ConversationEntry> SendConversationMessageAsync(RemoteSession session, ConversationMessage message, CancellationToken cancellationToken = default) =>
+        SendConversationMessageAsync(session, message.Text, cancellationToken);
+
+    /// <summary>The choices, queue and tasks of an attached conversation; the same instance until one of them changes.</summary>
+    ConversationDetails GetConversationDetails(RemoteSession session) => ConversationDetails.Empty;
+
+    /// <param name="session">The conversation.</param>
+    /// <param name="kind">One of <see cref="Octopus.Remote.Protocol.AcpOptionKinds"/>.</param>
+    /// <param name="value">The chosen id, or <c>true</c>/<c>false</c> for a switch.</param>
+    /// <param name="configId">Which custom option, when <paramref name="kind"/> is custom.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    Task SetConversationOptionAsync(RemoteSession session, string kind, string value, string? configId = null, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
+    /// <param name="session">The conversation.</param>
+    /// <param name="action">One of <see cref="Octopus.Remote.Protocol.AcpQueueActions"/>.</param>
+    /// <param name="promptId">The queued prompt; null for clear.</param>
+    /// <param name="cancellationToken">Cancels the request.</param>
+    Task ManageConversationQueueAsync(RemoteSession session, string action, string? promptId = null, CancellationToken cancellationToken = default) =>
+        Task.CompletedTask;
+
+    /// <summary>Whom a prompt of this conversation can address with <c>@</c>; empty when the host cannot say.</summary>
+    Task<IReadOnlyList<ConversationMentionTarget>> ListMentionTargetsAsync(RemoteSession session, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<ConversationMentionTarget>>([]);
+
+    /// <summary>Fetches entries older than the first one here. Returns false when there was nothing to add.</summary>
+    Task<bool> LoadEarlierConversationEntriesAsync(RemoteSession session, CancellationToken cancellationToken = default) => Task.FromResult(false);
+
+    /// <summary>Hands the host a file for this conversation and returns the path it has there.</summary>
+    Task<string> UploadConversationAttachmentAsync(
+        RemoteSession session,
+        string name,
+        byte[] data,
+        IProgress<double>? progress = null,
+        CancellationToken cancellationToken = default) =>
+        Task.FromException<string>(new NotSupportedException());
+
     Task CancelConversationAsync(RemoteSession session, CancellationToken cancellationToken = default);
     Task AnswerQuestionAsync(
         RemoteSession session,

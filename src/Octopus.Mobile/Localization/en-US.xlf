@@ -1020,6 +1020,14 @@
     <unit id="FileShareCancelled"><segment><source>Share cancelled</source></segment></unit>
     <unit id="PhotoPickerOpenFailed"><segment><source>Could not open the photo picker.</source></segment></unit>
     <unit id="PhotoPickerReadFailed"><segment><source>Could not read the chosen picture.</source></segment></unit>
+    <unit id="ConversationLoadEarlier"><segment><source>Load earlier messages</source></segment></unit>
+    <unit id="ConversationAgentMode"><segment><source>Mode</source></segment></unit>
+    <unit id="ConversationFastMode"><segment><source>Fast mode</source></segment></unit>
+    <unit id="ConversationThinkingMode"><segment><source>Extended thinking</source></segment></unit>
+    <unit id="ConversationModelSearch"><segment><source>Search models…</source></segment></unit>
+    <unit id="ConversationFileTooLarge"><segment><source>The file is too large: at most {0} MB.</source></segment></unit>
+    <unit id="ConversationFileFailed"><segment><source>The file was not sent: {0}</source></segment></unit>
+    <unit id="ConversationFileUploading"><segment><source>Uploading file… {0}%</source></segment></unit>
     <unit id="FileShareUnavailable"><segment><source>Unable to open the system share sheet.</source></segment></unit>
     <unit id="FileDownloadWriteFailed"><segment><source>Could not write the downloaded file.</source></segment></unit>
     <unit id="TimeRelativeJustNow"><segment><source>Just now</source></segment></unit>

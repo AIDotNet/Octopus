@@ -245,7 +245,7 @@ public sealed class DemoAccount : IAccountSession
 /// paired LAN/Relay/Offline hosts, unpaired password host, projects, worktrees, terminal &amp; GUI agent sessions,
 /// Markdown + Mermaid conversation history, pending approvals, Bots, Schedules, Channels, and multi-format files.
 /// </summary>
-public sealed class DemoWorkspace : IRemoteWorkspace
+public sealed partial class DemoWorkspace : IRemoteWorkspace
 {
     public const string DemoAccessPassword = "DEMO-2345";
 

@@ -166,6 +166,7 @@ public sealed class AndroidApp : global::Android.App.Application
         MobileHost.SupportsAppleSignIn = false;
         MobileHost.SupportsExternalTopUp = true;
         MobileHost.ScanQrCode = () => AndroidQrScanner.ScanAsync(context);
+        MobileHost.ShrinkImage = AndroidPhotoCodec.Shrink;
         MobileHost.Updater = new MobileUpdater(new AndroidUpdatePlatform(context), MobilePreferences.Current);
         MobileHost.OnNotificationDispatched = notifications.Dispatch;
         MobileHost.OnLiveActivitySync = liveActivity.Sync;

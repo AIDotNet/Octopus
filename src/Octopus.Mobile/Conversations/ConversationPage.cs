@@ -2,43 +2,53 @@ using System.ComponentModel;
 using AwA.Arc;
 using AwA.Arc.Mobile;
 using AwAUI.UI;
-using Octopus.App.Common.Mentions;
-using Octopus.Mobile.Common;
-using Octopus.Mobile.Hosts;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Platform;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Voice;
 using Octopus.Mobile.Workspace;
+using Octopus.Remote.Protocol;
 using MobileButton = AwA.Arc.Mobile.Button;
 using MobileButtonVariant = AwA.Arc.Mobile.ButtonVariant;
 
 namespace Octopus.Mobile.Conversations;
 
 /// <summary>
-/// Mobile AI conversation stream:
+/// Mobile AI conversation stream, kept at its newest message while the reader is there:
 /// - Attaches/detaches live ACP streams in <see cref="OnMount"/>/<see cref="OnUnmount"/>.
 /// - Renders assistant turns via <see cref="AwA.Arc.Markdown"/> + <see cref="StreamMark.Mermaid.MermaidPlugin"/>.
 /// - Displays collapsible tool steps, inline approval cards (#410-safe 2-column buttons), and interactive
 ///   <c>AskUserQuestion</c> option cards, plus a Stop/Cancel button during active turns.
-/// - Composer supports <c>@</c> mention autocomplete (<see cref="MentionText"/>), <c>/</c> slash commands
-///   (<see cref="SlashCommandText"/>), quoted excerpts (<see cref="QuoteText"/>), and async hold-to-talk voice bar.
+/// - Composer supports <c>@</c> mention autocomplete (<c>MentionText</c>), <c>/</c> slash commands
+///   (<c>SlashCommandText</c>), quoted excerpts (<c>QuoteText</c>), and async hold-to-talk voice bar.
 /// </summary>
 public sealed class ConversationPage : AwAUI.UI.Component
 {
-    private static readonly string[] BuiltInSlashCommands = ["/plan", "/compact", "/review", "/test", "/diff"];
+    /// <summary>A long conversation opens on its newest entries; the rest is laid out only when asked for.</summary>
+    internal const int InitialVisibleEntries = 18;
+    internal const int LoadEarlierBatchSize = 24;
+    private const int MentionTargetsLifetimeMs = 20_000;
 
-    private string _draft = string.Empty;
-    private string? _stagedQuote;
-    private bool _voiceMode;
-    private bool _stepsExpanded = true;
+    private readonly ConversationComposerState _composer = new();
+    private readonly Ref<Element> _timeline = new();
+    private readonly TimelineFollower _follower;
+    private string? _firstVisibleId;
+    private int _visibleCount = InitialVisibleEntries;
+    private int _languageRevision;
+    private int _invalidateQueued;
+    private bool _loadingEarlier;
+    private bool _loadingMentionTargets;
+    private long? _mentionTargetsAt;
     private bool _attaching;
-    private bool _cancelling;
     private string? _attachError;
     private CancellationTokenSource? _lifecycleCts;
-    private readonly List<MentionToken> _mentions = [];
-    private readonly Dictionary<(string EntryId, string FieldId), HashSet<string>> _questionSelections = [];
-    private readonly Dictionary<(string EntryId, string FieldId), string> _questionFreeText = [];
+
+    public ConversationPage()
+    {
+        _follower = new TimelineFollower(
+            () => _timeline.Current?.Parent?.ScrollController,
+            () => _composer.SetShowJumpToEnd(!_follower!.IsFollowing));
+    }
 
     public required RemoteSession Session { get; set; }
     public IRemoteWorkspace? Workspace { get; set; }
@@ -48,45 +58,48 @@ public sealed class ConversationPage : AwAUI.UI.Component
 
     public string Draft
     {
-        get => _draft;
-        set
-        {
-            _draft = value ?? string.Empty;
-            if (IsMounted) Invalidate();
-        }
+        get => _composer.Draft;
+        set => _composer.SetDraft(value);
     }
 
     public bool IsVoiceMode
     {
-        get => _voiceMode;
-        set
-        {
-            _voiceMode = value;
-            if (IsMounted) Invalidate();
-        }
+        get => _composer.IsVoiceMode;
+        set => _composer.SetVoiceMode(value);
     }
 
-    public IReadOnlyList<string> ActiveAutocompleteSuggestions => ComputeSuggestions();
+    internal ConversationComposerState Composer => _composer;
+    internal TimelineFollower Follower => _follower;
+
+    public IReadOnlyList<string> ActiveAutocompleteSuggestions =>
+        [.. _composer.ComputeSuggestions().Select(static s => s.Text)];
 
     protected override void OnMount()
     {
         var workspace = Workspace ?? MobileHost.Workspace;
         workspace.Changed += OnChanged;
+        workspace.ConversationChanged += OnConversationChanged;
+        _composer.Changed += OnComposerChanged;
         Session.PropertyChanged += OnSessionPropertyChanged;
         SafeArea?.SafeAreaChanged += OnSafeAreaChanged;
         MobileLangResources.LanguageChanged += OnLanguageChanged;
 
+        if (Root is { } root) _follower.Attach(root);
+        _composer.SetDetails(workspace.GetConversationDetails(Session));
         _lifecycleCts = new CancellationTokenSource();
-        _ = AttachAsync(workspace, _lifecycleCts.Token);
+        _ = OpenConversationAsync(workspace, _lifecycleCts.Token);
     }
 
     protected override void OnUnmount()
     {
         var workspace = Workspace ?? MobileHost.Workspace;
         workspace.Changed -= OnChanged;
+        workspace.ConversationChanged -= OnConversationChanged;
+        _composer.Changed -= OnComposerChanged;
         Session.PropertyChanged -= OnSessionPropertyChanged;
         SafeArea?.SafeAreaChanged -= OnSafeAreaChanged;
         MobileLangResources.LanguageChanged -= OnLanguageChanged;
+        _follower.Detach();
 
         var cts = Interlocked.Exchange(ref _lifecycleCts, null);
         if (cts is not null)
@@ -104,15 +117,38 @@ public sealed class ConversationPage : AwAUI.UI.Component
         _ = DetachQuietlyAsync(workspace);
     }
 
-    private void OnChanged() => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
+    private void OnChanged()
+    {
+        if (Interlocked.Exchange(ref _invalidateQueued, 1) != 0) return;
+        MobileUiDispatcher.Post(() =>
+        {
+            Volatile.Write(ref _invalidateQueued, 0);
+            if (!IsMounted) return;
+            _composer.SetDetails((Workspace ?? MobileHost.Workspace).GetConversationDetails(Session));
+            Invalidate();
+        });
+    }
 
-    private void OnSessionPropertyChanged(object? sender, PropertyChangedEventArgs e) =>
-        MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
+    private void OnConversationChanged(RemoteSession session)
+    {
+        if (string.Equals(session.Id, Session.Id, StringComparison.Ordinal)) OnChanged();
+    }
+
+    private void OnSessionPropertyChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        // The header shows only these. Summary changes with every streamed word.
+        if (e.PropertyName is nameof(RemoteSession.Title) or nameof(RemoteSession.Subtitle)) OnChanged();
+    }
 
     private void OnSafeAreaChanged(AwAUI.Platform.Thickness _) { if (IsMounted) Invalidate(); }
-    private void OnLanguageChanged(object? sender, string language) { if (IsMounted) Invalidate(); }
 
-    private async Task AttachAsync(IRemoteWorkspace workspace, CancellationToken ct)
+    private void OnLanguageChanged(object? sender, string language)
+    {
+        _languageRevision++;
+        if (IsMounted) Invalidate();
+    }
+
+    private async Task OpenConversationAsync(IRemoteWorkspace workspace, CancellationToken ct)
     {
         _attaching = true;
         _attachError = null;
@@ -159,9 +195,8 @@ public sealed class ConversationPage : AwAUI.UI.Component
 
     private async Task CancelTurnAsync(IRemoteWorkspace workspace)
     {
-        if (_cancelling) return;
-        _cancelling = true;
-        if (IsMounted) Invalidate();
+        if (_composer.IsCancelling) return;
+        _composer.SetCancelling(true);
 
         try
         {
@@ -177,74 +212,225 @@ public sealed class ConversationPage : AwAUI.UI.Component
         }
         finally
         {
-            MobileUiDispatcher.Post(() =>
-            {
-                _cancelling = false;
-                if (IsMounted) Invalidate();
-            });
+            MobileUiDispatcher.Post(() => _composer.SetCancelling(false));
         }
     }
 
-    public void StageQuote(string selection)
-    {
-        var normalized = QuoteText.Normalize(selection);
-        _stagedQuote = normalized.Length > 0 ? normalized : null;
-        if (IsMounted) Invalidate();
-    }
+    public void StageQuote(string selection) => _composer.StageQuote(selection);
 
     public void ApplySuggestion(string suggestion)
     {
-        var spans = MentionText.Scan(_draft, _mentions);
-        if (SlashCommandText.FindQuery(_draft, _draft.Length, spans) is { } slash)
-        {
-            var (text, _) = SlashCommandText.ApplyInsertion(_draft, _draft.Length, slash, suggestion);
-            _draft = text;
-        }
-        else if (MentionText.FindQuery(_draft, _draft.Length, spans) is { } mention)
-        {
-            var tokenText = suggestion.StartsWith('@') ? suggestion : "@" + suggestion;
-            var token = new MentionToken("agent", suggestion.TrimStart('@').ToLowerInvariant(), tokenText);
-            _mentions.Add(token);
-            _draft = _draft[..mention.Start] + tokenText + " " + _draft[mention.End..];
-        }
-        else
-        {
-            _draft = string.IsNullOrEmpty(_draft) ? suggestion + " " : _draft + " " + suggestion + " ";
-        }
-        if (IsMounted) Invalidate();
+        if (_composer.ComputeSuggestions().FirstOrDefault(s => s.Text == suggestion) is { } match) _composer.ApplySuggestion(match);
     }
 
-    public void SendDraft()
+    /// <summary>Sessions come and go, so the list is asked for again when an <c>@</c> is typed and it is no longer fresh.</summary>
+    private void OnComposerChanged()
     {
-        var body = _draft.Trim();
-        if (body.Length == 0 && string.IsNullOrEmpty(_stagedQuote)) return;
-
-        var composed = string.IsNullOrEmpty(_stagedQuote)
-            ? body
-            : $"> {_stagedQuote.Replace("\n", "\n> ", StringComparison.Ordinal)}\n\n{body}";
-
+        if (!_composer.IsMentioning || _loadingMentionTargets) return;
+        var now = Environment.TickCount64;
+        if (_mentionTargetsAt is { } at && now - at < MentionTargetsLifetimeMs) return;
+        _loadingMentionTargets = true;
         var workspace = Workspace ?? MobileHost.Workspace;
-        _ = SendMessageSafeAsync(workspace, composed);
-        _draft = string.Empty;
-        _stagedQuote = null;
-        _mentions.Clear();
-        if (IsMounted) Invalidate();
+        var ct = _lifecycleCts?.Token ?? CancellationToken.None;
+        _ = LoadMentionTargetsAsync(workspace, ct);
     }
 
-    private async Task SendMessageSafeAsync(IRemoteWorkspace workspace, string composed)
+    private async Task LoadMentionTargetsAsync(IRemoteWorkspace workspace, CancellationToken ct)
     {
         try
         {
-            await workspace.SendConversationMessageAsync(Session, composed).ConfigureAwait(false);
-        }
-        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException)
-        {
+            var targets = await workspace.ListMentionTargetsAsync(Session, ct).ConfigureAwait(false);
             MobileUiDispatcher.Post(() =>
             {
-                _attachError = ex.Message;
-                if (IsMounted) Invalidate();
+                _loadingMentionTargets = false;
+                if (!IsMounted || ct.IsCancellationRequested) return;
+                _mentionTargetsAt = Environment.TickCount64;
+                _composer.SetMentionTargets(targets);
             });
         }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or OperationCanceledException)
+        {
+            // Typing @ while temporarily disconnected should not surface an error banner; leave the timestamp unset so it retries next time.
+            MobileUiDispatcher.Post(() => _loadingMentionTargets = false);
+        }
+    }
+
+    public void SendDraft() => SendDraft(immediate: false);
+
+    internal void SendDraft(bool immediate)
+    {
+        if (_composer.TakeMessage() is not { } message) return;
+        _follower.FollowNow();
+        _ = SendMessageSafeAsync(Workspace ?? MobileHost.Workspace, message, immediate);
+    }
+
+    internal void LoadEarlier()
+    {
+        _visibleCount += LoadEarlierBatchSize;
+        _firstVisibleId = null;
+        _follower.StopFollowing();
+        if (!IsMounted) return;
+
+        // The button sits at the very top, where the framework does not anchor scrolling: keep the distance to the end instead.
+        if (_timeline.Current?.Parent?.ScrollController is { } scroll)
+        {
+            var fromEnd = scroll.MaxOffset.Y - scroll.OffsetY;
+            Root?.RequestAfterLayout(() => _follower.Move(() => scroll.JumpTo(scroll.OffsetX, Math.Max(0, scroll.MaxOffset.Y - fromEnd))));
+        }
+
+        Invalidate();
+    }
+
+    /// <summary>Fetches entries the phone does not have yet, then shows them like the ones it kept back.</summary>
+    internal async Task LoadEarlierFromHostAsync()
+    {
+        if (_loadingEarlier) return;
+        _loadingEarlier = true;
+        _follower.StopFollowing();
+        if (IsMounted) Invalidate();
+        var workspace = Workspace ?? MobileHost.Workspace;
+        var ct = _lifecycleCts?.Token ?? CancellationToken.None;
+        var added = false;
+        await RunSafeAsync(async () => added = await workspace.LoadEarlierConversationEntriesAsync(Session, ct).ConfigureAwait(false)).ConfigureAwait(false);
+        MobileUiDispatcher.Post(() =>
+        {
+            _loadingEarlier = false;
+            if (!IsMounted) return;
+            if (added) LoadEarlier();
+            else Invalidate();
+        });
+    }
+
+    /// <summary>Runs a request to the host; a failure becomes a line above the input instead of getting lost.</summary>
+    private async Task<bool> RunSafeAsync(Func<Task> call, Func<Exception, string>? describe = null)
+    {
+        try
+        {
+            await call().ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException) when (_lifecycleCts is null or { IsCancellationRequested: true })
+        {
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or OperationCanceledException
+            or UnauthorizedAccessException or NotSupportedException or InvalidDataException)
+        {
+            MobileUiDispatcher.Post(() => _composer.SetNotice(describe?.Invoke(ex) ?? ex.Message));
+        }
+
+        return false;
+    }
+
+    internal async Task AttachAsync(bool isImage)
+    {
+        if (_composer.UploadText is not null) return;
+        var workspace = Workspace ?? MobileHost.Workspace;
+        var ct = _lifecycleCts?.Token ?? CancellationToken.None;
+        var asImage = isImage;
+        await RunSafeAsync(
+            async () =>
+            {
+                var picked = isImage
+                    ? await ConversationAttachments.PickImageAsync(ct).ConfigureAwait(false)
+                    : await ConversationAttachments.PickFileAsync(ct).ConfigureAwait(false);
+                if (picked is null) return;
+
+                asImage = isImage || ConversationAttachments.IsImage(picked);
+                ShowUploadProgress(asImage, 0);
+                var ready = await Task.Run(() => ConversationAttachments.Prepare(picked, asImage), ct).ConfigureAwait(false);
+                var progress = new InlineProgress(share => ShowUploadProgress(asImage, share));
+                var path = await workspace.UploadConversationAttachmentAsync(Session, ready.Name, ready.Data, progress, ct).ConfigureAwait(false);
+                MobileUiDispatcher.Post(() => _composer.AddAttachment(ready.Name, path, asImage));
+            },
+            ex => ex switch
+            {
+                AttachmentTooLargeException => MobileLangResources.Format(
+                    asImage ? MobileLangResourceKind.UploadTooLarge : MobileLangResourceKind.ConversationFileTooLarge,
+                    RemoteMethods.UploadMaxBytes / (1024 * 1024)),
+                InvalidDataException => MobileLangResources.Get(MobileLangResourceKind.UploadUnreadable),
+                _ => MobileLangResources.Format(
+                    asImage ? MobileLangResourceKind.UploadFailed : MobileLangResourceKind.ConversationFileFailed,
+                    (object)ex.Message),
+            }).ConfigureAwait(false);
+        MobileUiDispatcher.Post(() => _composer.SetUploadText(null));
+    }
+
+    private void ShowUploadProgress(bool isImage, double share)
+    {
+        var text = MobileLangResources.Format(
+            isImage ? MobileLangResourceKind.UploadProgress : MobileLangResourceKind.ConversationFileUploading,
+            (int)Math.Round(share * 100));
+        MobileUiDispatcher.Post(() => _composer.SetUploadText(text));
+    }
+
+    // Progress<T> posts on its own, so a late report could bring the line back after the upload ended.
+    private sealed class InlineProgress(Action<double> report) : IProgress<double>
+    {
+        public void Report(double value) => report(value);
+    }
+
+    private void SetOption(string kind, string value, string? configId)
+    {
+        var workspace = Workspace ?? MobileHost.Workspace;
+        _ = RunSafeAsync(() => workspace.SetConversationOptionAsync(Session, kind, value, configId));
+    }
+
+    internal async Task ManageQueueAsync(string action, ConversationQueuedPrompt? prompt)
+    {
+        var workspace = Workspace ?? MobileHost.Workspace;
+        await RunSafeAsync(() => workspace.ManageConversationQueueAsync(Session, action, prompt?.Id)).ConfigureAwait(false);
+    }
+
+    /// <summary>Takes a message off the host's queue and puts it back into the composer.</summary>
+    internal async Task EditQueuedAsync(ConversationQueuedPrompt prompt)
+    {
+        var workspace = Workspace ?? MobileHost.Workspace;
+
+        // Only once the host let go of it; otherwise it would be sent twice.
+        if (await RunSafeAsync(() => workspace.ManageConversationQueueAsync(Session, AcpQueueActions.Remove, prompt.Id)).ConfigureAwait(false))
+        {
+            MobileUiDispatcher.Post(() => _composer.RestoreQueued(prompt));
+        }
+    }
+
+    /// <summary>
+    /// The first entry stays put while new ones arrive, so nothing disappears under a reader. The window is taken from the
+    /// end again only when that entry is gone or the reader asked for more.
+    /// </summary>
+    private int ResolveFirstVisible(IReadOnlyList<ConversationEntry> entries)
+    {
+        // Following a long session would otherwise lay out more and more of it. At the end nobody sees the top go.
+        if (_follower.IsFollowing && _visibleCount > InitialVisibleEntries + LoadEarlierBatchSize)
+        {
+            _visibleCount = InitialVisibleEntries;
+            _firstVisibleId = null;
+        }
+
+        if (_firstVisibleId is not null)
+        {
+            for (var i = 0; i < entries.Count; i++)
+            {
+                if (!string.Equals(entries[i].Id, _firstVisibleId, StringComparison.Ordinal)) continue;
+                _visibleCount = Math.Max(InitialVisibleEntries, entries.Count - i);
+                return i;
+            }
+        }
+
+        var first = Math.Max(0, entries.Count - _visibleCount);
+        _firstVisibleId = entries.Count > 0 ? entries[first].Id : null;
+        return first;
+    }
+
+    private async Task SendMessageSafeAsync(IRemoteWorkspace workspace, TakenMessage taken, bool immediate)
+    {
+        _composer.SetSending(true);
+        var message = new ConversationMessage(taken.Text, [.. taken.Attachments.Select(static a => a.RemotePath)], immediate, taken.Mentions);
+        var sent = await RunSafeAsync(() => workspace.SendConversationMessageAsync(Session, message)).ConfigureAwait(false);
+        MobileUiDispatcher.Post(() =>
+        {
+            _composer.SetSending(false);
+            if (!sent) _composer.Restore(taken);
+        });
     }
 
     protected override Node Build()
@@ -272,7 +458,7 @@ public sealed class ConversationPage : AwAUI.UI.Component
                         OnClick = ev =>
                         {
                             var token = _lifecycleCts?.Token ?? CancellationToken.None;
-                            _ = AttachAsync(workspace, token);
+                            _ = OpenConversationAsync(workspace, token);
                         },
                     },
                 ],
@@ -292,159 +478,78 @@ public sealed class ConversationPage : AwAUI.UI.Component
         }
         else
         {
-            foreach (var entry in entries)
+            var first = ResolveFirstVisible(entries);
+            if (first > 0)
             {
-                timelineNodes.Add(BuildEntry(workspace, entry));
-            }
-        }
-
-        var footerNodes = new List<Node>();
-
-        if (!string.IsNullOrEmpty(_stagedQuote))
-        {
-            footerNodes.Add(new Div
-            {
-                Class = "mob-step-row",
-                Children =
-                [
-                    new Text($"> {_stagedQuote}") { Class = "mob-col" },
-                    new IconButton
-                    {
-                        Icon = ArcIcons.X,
-                        Variant = IconButtonVariant.Plain,
-                        AriaLabel = MobileLangResources.Get(MobileLangResourceKind.Cancel),
-                        OnClick = ev =>
-                        {
-                            _stagedQuote = null;
-                            if (IsMounted) Invalidate();
-                        },
-                    },
-                ],
-            });
-        }
-
-        var suggestions = ComputeSuggestions();
-        if (suggestions.Count > 0)
-        {
-            var items = new List<Node>();
-            foreach (var suggestion in suggestions)
-            {
-                var captured = suggestion;
-                items.Add(new MobileButton
+                var earlier = new Div
                 {
-                    Label = captured,
-                    Variant = MobileButtonVariant.Plain,
-                    FullWidth = true,
-                    Class = "mob-btn-stretch",
-                    OnClick = _ => ApplySuggestion(captured),
-                });
-            }
-            var ac = new Div { Class = "mob-autocomplete", Children = [.. items] };
-            ac.Attributes["data-testid"] = "conversation-autocomplete";
-            footerNodes.Add(ac);
-        }
-
-        var isWorking = Session.Activity == SessionActivity.Working;
-        if (_voiceMode)
-        {
-            var listening = voice.State == VoiceCaptureState.Listening;
-            var voiceLabel = listening
-                ? (string.IsNullOrWhiteSpace(voice.PartialTranscript)
-                    ? MobileLangResources.Get(MobileLangResourceKind.VoiceListening)
-                    : voice.PartialTranscript)
-                : MobileLangResources.Get(MobileLangResourceKind.VoiceHoldToTalk);
-
-            var voiceRow = new List<Node>
-            {
-                new IconButton
-                {
-                    Icon = ArcIcons.Keyboard,
-                    Variant = IconButtonVariant.Tinted,
-                    AriaLabel = MobileLangResources.Get(MobileLangResourceKind.VoiceSwitchToKeyboard),
-                    OnClick = ev =>
-                    {
-                        _voiceMode = false;
-                        if (IsMounted) Invalidate();
-                    },
-                },
-                new Div
-                {
-                    Class = "mob-col",
+                    Key = "load-earlier",
                     Children =
                     [
                         new MobileButton
                         {
-                            Label = voiceLabel,
-                            Icon = ArcIcons.Mic,
-                            Variant = listening ? MobileButtonVariant.Filled : MobileButtonVariant.Tinted,
+                            Label = MobileLangResources.Format(MobileLangResourceKind.ConversationLoadEarlierVisible, first),
+                            Variant = MobileButtonVariant.Plain,
                             FullWidth = true,
                             Class = "mob-btn-stretch",
-                            OnClick = _ => ToggleHoldToTalk(voice),
+                            OnClick = _ => LoadEarlier(),
                         },
                     ],
-                },
-            };
-
-            if (isWorking)
-            {
-                voiceRow.Add(BuildStopButton(workspace));
+                };
+                earlier.Attributes["data-testid"] = "conversation-load-earlier";
+                timelineNodes.Add(earlier);
             }
 
-            footerNodes.Add(new Div { Class = "mob-composer-row", Children = [.. voiceRow] });
-        }
-        else
-        {
-            var composerRow = new List<Node>
+            else if (_composer.Details.HasEarlier)
             {
-                new IconButton
+                var older = new Div
                 {
-                    Icon = ArcIcons.Mic,
-                    Variant = IconButtonVariant.Plain,
-                    AriaLabel = MobileLangResources.Get(MobileLangResourceKind.VoiceSwitchToVoice),
-                    OnClick = ev =>
-                    {
-                        _voiceMode = true;
-                        if (IsMounted) Invalidate();
-                    },
-                },
-                new Div
-                {
-                    Class = "mob-col",
+                    Key = "load-earlier",
                     Children =
                     [
-                        new TextField
+                        new MobileButton
                         {
-                            Placeholder = MobileLangResources.Get(MobileLangResourceKind.ConversationPlaceholder),
-                            Value = _draft,
-                            ValueChanged = v =>
-                            {
-                                _draft = v;
-                                if (IsMounted) Invalidate();
-                            },
-                            OnSubmit = _ => SendDraft(),
+                            Label = MobileLangResources.Get(MobileLangResourceKind.ConversationLoadEarlier),
+                            Variant = MobileButtonVariant.Plain,
+                            FullWidth = true,
+                            Class = "mob-btn-stretch",
+                            IsLoading = _loadingEarlier,
+                            Disabled = _loadingEarlier,
+                            OnClick = ev => { _ = LoadEarlierFromHostAsync(); },
                         },
                     ],
-                },
-            };
-
-            if (isWorking)
-            {
-                composerRow.Add(BuildStopButton(workspace));
+                };
+                older.Attributes["data-testid"] = "conversation-load-earlier-host";
+                timelineNodes.Add(older);
             }
 
-            composerRow.Add(new IconButton
+            for (var i = first; i < entries.Count; i++)
             {
-                Icon = ArcIcons.ArrowUp,
-                Variant = IconButtonVariant.Filled,
-                AriaLabel = MobileLangResources.Get(MobileLangResourceKind.Send),
-                OnClick = _ => SendDraft(),
-            });
-
-            footerNodes.Add(new Div { Class = "mob-composer-row", Children = [.. composerRow] });
+                timelineNodes.Add(new ConversationEntryView
+                {
+                    Key = entries[i].Id,
+                    Entry = entries[i],
+                    Workspace = workspace,
+                    LanguageRevision = _languageRevision,
+                    OnAnswer = (entryId, answers, freeText) => _ = AnswerQuestionSafeAsync(workspace, entryId, answers, freeText),
+                });
+            }
         }
 
-        var composer = new Div { Class = "mob-composer", Children = [.. footerNodes] };
-        composer.Attributes["data-testid"] = "conversation-composer";
+        var composer = new ConversationComposerView
+        {
+            Key = "composer",
+            State = _composer,
+            Session = Session,
+            Voice = voice,
+            LanguageRevision = _languageRevision,
+            OnSend = SendDraft,
+            OnJumpToEnd = _follower.FollowNow,
+            OnManageQueue = (action, prompt) => _ = ManageQueueAsync(action, prompt),
+            OnEditQueued = prompt => _ = EditQueuedAsync(prompt),
+            OnCancel = () => _ = CancelTurnAsync(workspace),
+            OnToggleVoice = () => ToggleHoldToTalk(voice),
+        };
 
         return new Page
         {
@@ -467,7 +572,16 @@ public sealed class ConversationPage : AwAUI.UI.Component
                 },
             },
             Footer = composer,
-            Children = [new Div { Class = "mob-body", Children = [.. timelineNodes] }],
+            Overlay = new ConversationSheets
+            {
+                Key = "sheets",
+                State = _composer,
+                LanguageRevision = _languageRevision,
+                OnAttach = isImage => _ = AttachAsync(isImage),
+                OnSetOption = SetOption,
+                OnClearQueue = () => _ = ManageQueueAsync(AcpQueueActions.Clear, null),
+            },
+            Children = [new Div { Class = "mob-body", Ref = _timeline, Children = [.. timelineNodes] }],
         };
     }
 
@@ -502,279 +616,6 @@ public sealed class ConversationPage : AwAUI.UI.Component
         return actions;
     }
 
-    private Node BuildStopButton(IRemoteWorkspace workspace)
-    {
-        var btn = new MobileButton
-        {
-            Label = MobileLangResources.Get(MobileLangResourceKind.ConversationStop),
-            Icon = ArcIcons.Square,
-            Variant = MobileButtonVariant.Tinted,
-            Destructive = true,
-            Disabled = _cancelling,
-            Class = "mob-chip",
-            OnClick = ev => _ = CancelTurnAsync(workspace),
-        };
-        var wrap = new Div { Children = [btn] };
-        wrap.Attributes["data-testid"] = "conversation-cancel-btn";
-        return wrap;
-    }
-
-    private Node BuildEntry(IRemoteWorkspace workspace, ConversationEntry entry)
-    {
-        if (entry.IsUser)
-        {
-            return new Div
-            {
-                Class = "mob-user-bubble",
-                Children =
-                [
-                    new Text(entry.Markdown)
-                    {
-                        Style = "min-width: 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;",
-                    },
-                ],
-            };
-        }
-
-        var parts = new List<Node>();
-
-        if (entry.Steps is { Count: > 0 })
-        {
-            parts.Add(new MobileButton
-            {
-                Label = $"{MobileLangResources.Get(MobileLangResourceKind.ConversationWorkArea)} ({entry.Steps.Count})",
-                Variant = MobileButtonVariant.Plain,
-                OnClick = ev =>
-                {
-                    _stepsExpanded = !_stepsExpanded;
-                    if (IsMounted) Invalidate();
-                },
-            });
-
-            if (_stepsExpanded)
-            {
-                foreach (var step in entry.Steps)
-                {
-                    parts.Add(new Div
-                    {
-                        Class = "mob-step-row",
-                        Children =
-                        [
-                            new Text(step.Verb) { Class = "mob-step-verb" },
-                            new Text(step.Target) { Class = "mob-step-target" },
-                        ],
-                    });
-                }
-            }
-        }
-
-        if (entry.Question is null && !string.IsNullOrEmpty(entry.Markdown))
-        {
-            parts.Add(MobileMarkdownRenderer.Build(entry.Markdown));
-        }
-
-        if (entry.Question is { } question)
-        {
-            parts.Add(BuildQuestionCard(workspace, question));
-        }
-
-        if (entry.Approval is { } approval)
-        {
-            if (approval.IsResolved)
-            {
-                parts.Add(new Div
-                {
-                    Class = "mob-step-row",
-                    Children =
-                    [
-                        new Text($"{MobileLangResources.Get(MobileLangResourceKind.ConversationResolved)}: {approval.Resolution}")
-                        {
-                            Style = "flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; word-break: break-word;",
-                        },
-                    ],
-                });
-            }
-            else
-            {
-                var approvalCard = new Div
-                {
-                    Class = "mob-perm-strip",
-                    Children =
-                    [
-                        new Text(approval.Title) { Class = "mob-card-title" },
-                        new Div
-                        {
-                            Class = "mob-code-view",
-                            Children =
-                            [
-                                new Text(approval.CommandSummary)
-                                {
-                                    Style = "min-width: 0; max-width: 100%; white-space: pre-wrap; overflow-wrap: anywhere; word-break: break-word;",
-                                },
-                            ],
-                        },
-                        ActivityTabView.BuildTwoColumnActionButtons(
-                            leftId: $"conv-deny-{approval.Id}",
-                            leftLabel: MobileLangResources.Get(MobileLangResourceKind.Cancel),
-                            leftVariant: MobileButtonVariant.Tinted,
-                            leftDestructive: true,
-                            leftClick: () => _ = workspace.ResolveApprovalAsync(approval, allow: false),
-                            rightId: $"conv-allow-{approval.Id}",
-                            rightLabel: MobileLangResources.Get(MobileLangResourceKind.ConversationSubmit),
-                            rightVariant: MobileButtonVariant.Filled,
-                            rightDestructive: false,
-                            rightClick: () => _ = workspace.ResolveApprovalAsync(approval, allow: true)),
-                    ],
-                };
-                approvalCard.Attributes["data-testid"] = $"conv-approval-{approval.Id}";
-                parts.Add(approvalCard);
-            }
-        }
-
-        return new Div { Class = "mob-assistant-block", Children = [.. parts] };
-    }
-
-    private Node BuildQuestionCard(IRemoteWorkspace workspace, ConversationQuestion question)
-    {
-        if (question.IsResolved)
-        {
-            return new Div
-            {
-                Class = "mob-step-row",
-                Children =
-                [
-                    new Text($"{question.Title} — {MobileLangResources.Get(MobileLangResourceKind.ConversationResolved)}: {question.ResolvedSummary}")
-                    {
-                        Style = "flex: 1 1 0; min-width: 0; overflow-wrap: anywhere; word-break: break-word;",
-                    },
-                ],
-            };
-        }
-
-        var singleDirect = question.Fields.Count == 1 && !question.Fields[0].MultiSelect && !question.Fields[0].AllowFreeText;
-        var cardChildren = new List<Node>
-        {
-            new Text(question.Title) { Class = "mob-card-title" },
-        };
-
-        foreach (var field in question.Fields)
-        {
-            var capturedField = field;
-            if (!string.IsNullOrWhiteSpace(capturedField.Prompt))
-            {
-                cardChildren.Add(new Text(capturedField.Prompt) { Class = "mob-card-muted" });
-            }
-
-            var key = (question.EntryId, capturedField.Id);
-            _questionSelections.TryGetValue(key, out var selectedSet);
-
-            foreach (var choice in capturedField.Choices)
-            {
-                var capturedChoice = choice;
-                var isSelected = selectedSet is not null && selectedSet.Contains(capturedChoice.Id);
-                var label = string.IsNullOrWhiteSpace(capturedChoice.Detail)
-                    ? capturedChoice.Label
-                    : $"{capturedChoice.Label} — {capturedChoice.Detail}";
-
-                cardChildren.Add(new MobileButton
-                {
-                    Label = label,
-                    Variant = isSelected ? MobileButtonVariant.Filled : MobileButtonVariant.Tinted,
-                    FullWidth = true,
-                    Class = "mob-choice-btn",
-                    OnClick = ev =>
-                    {
-                        if (singleDirect)
-                        {
-                            var payload = new Dictionary<string, List<string>>(StringComparer.Ordinal)
-                            {
-                                [capturedField.Id] = [capturedChoice.Id],
-                            };
-                            _ = AnswerQuestionSafeAsync(workspace, question.EntryId, payload, null);
-                            return;
-                        }
-
-                        if (!_questionSelections.TryGetValue(key, out var set))
-                        {
-                            set = new HashSet<string>(StringComparer.Ordinal);
-                            _questionSelections[key] = set;
-                        }
-
-                        if (capturedField.MultiSelect)
-                        {
-                            if (!set.Add(capturedChoice.Id))
-                            {
-                                set.Remove(capturedChoice.Id);
-                            }
-                        }
-                        else
-                        {
-                            set.Clear();
-                            set.Add(capturedChoice.Id);
-                        }
-
-                        if (IsMounted) Invalidate();
-                    },
-                });
-            }
-
-            if (capturedField.AllowFreeText)
-            {
-                _questionFreeText.TryGetValue(key, out var currentText);
-                cardChildren.Add(new TextField
-                {
-                    Placeholder = MobileLangResources.Get(MobileLangResourceKind.ReplyPlaceholder),
-                    Value = currentText ?? string.Empty,
-                    ValueChanged = v =>
-                    {
-                        _questionFreeText[key] = v;
-                        if (IsMounted) Invalidate();
-                    },
-                });
-            }
-        }
-
-        if (!singleDirect)
-        {
-            cardChildren.Add(new MobileButton
-            {
-                Label = MobileLangResources.Get(MobileLangResourceKind.ConversationSubmit),
-                Variant = MobileButtonVariant.Filled,
-                FullWidth = true,
-                Class = "mob-btn-stretch",
-                OnClick = _ => SubmitQuestion(workspace, question),
-            });
-        }
-
-        var card = new Div
-        {
-            Class = "mob-perm-strip",
-            Children = [.. cardChildren],
-        };
-        card.Attributes["data-testid"] = $"conv-question-{question.EntryId}";
-        return card;
-    }
-
-    private void SubmitQuestion(IRemoteWorkspace workspace, ConversationQuestion question)
-    {
-        var answers = new Dictionary<string, List<string>>(StringComparer.Ordinal);
-        var freeText = new Dictionary<string, string>(StringComparer.Ordinal);
-        foreach (var field in question.Fields)
-        {
-            var key = (question.EntryId, field.Id);
-            if (_questionSelections.TryGetValue(key, out var set) && set.Count > 0)
-            {
-                answers[field.Id] = [.. set];
-            }
-            if (_questionFreeText.TryGetValue(key, out var text) && !string.IsNullOrWhiteSpace(text))
-            {
-                freeText[field.Id] = text.Trim();
-            }
-        }
-
-        _ = AnswerQuestionSafeAsync(workspace, question.EntryId, answers, freeText.Count > 0 ? freeText : null);
-    }
-
     private async Task AnswerQuestionSafeAsync(
         IRemoteWorkspace workspace,
         string entryId,
@@ -795,33 +636,6 @@ public sealed class ConversationPage : AwAUI.UI.Component
         }
     }
 
-    private IReadOnlyList<string> ComputeSuggestions()
-    {
-        if (string.IsNullOrEmpty(_draft)) return [];
-        var spans = MentionText.Scan(_draft, _mentions);
-
-        if (SlashCommandText.FindQuery(_draft, _draft.Length, spans) is { } slash)
-        {
-            return BuiltInSlashCommands
-                .Where(c => c[1..].StartsWith(slash.Query, StringComparison.OrdinalIgnoreCase))
-                .ToArray();
-        }
-
-        if (MentionText.FindQuery(_draft, _draft.Length, spans) is { } mention)
-        {
-            var candidates = Session.Project.Host.Agents.Select(static a => "@" + a.Name)
-                .Concat(Session.Project.Sessions.Select(static s => "@" + s.Title))
-                .Distinct(StringComparer.OrdinalIgnoreCase);
-
-            return candidates
-                .Where(c => c[1..].Contains(mention.Query, StringComparison.OrdinalIgnoreCase))
-                .Take(5)
-                .ToArray();
-        }
-
-        return [];
-    }
-
     private void ToggleHoldToTalk(MobileVoiceService voice)
     {
         if (voice.State == VoiceCaptureState.Listening)
@@ -831,7 +645,7 @@ public sealed class ConversationPage : AwAUI.UI.Component
         else
         {
             voice.BeginHoldToTalk();
-            if (IsMounted) Invalidate();
+            _composer.NotifyChanged();
         }
     }
 
@@ -846,11 +660,9 @@ public sealed class ConversationPage : AwAUI.UI.Component
             MobileUiDispatcher.Post(() =>
             {
                 if (!IsMounted || ct.IsCancellationRequested) return;
-                if (!string.IsNullOrWhiteSpace(text))
-                {
-                    _draft = string.IsNullOrEmpty(_draft) ? text : _draft + " " + text;
-                }
-                Invalidate();
+                _composer.SetDraft(string.IsNullOrWhiteSpace(text)
+                    ? _composer.Draft
+                    : string.IsNullOrEmpty(_composer.Draft) ? text : _composer.Draft + " " + text);
             });
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)

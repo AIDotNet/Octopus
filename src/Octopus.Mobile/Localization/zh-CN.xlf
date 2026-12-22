@@ -1020,6 +1020,14 @@
     <unit id="FileShareCancelled"><segment><source>Share cancelled</source><target state="translated">已取消分享</target></segment></unit>
     <unit id="PhotoPickerOpenFailed"><segment><source>Could not open the photo picker.</source><target state="translated">无法打开图片选择器。</target></segment></unit>
     <unit id="PhotoPickerReadFailed"><segment><source>Could not read the chosen picture.</source><target state="translated">无法读取所选图片。</target></segment></unit>
+    <unit id="ConversationLoadEarlier"><segment><source>Load earlier messages</source><target state="translated">载入更早的消息</target></segment></unit>
+    <unit id="ConversationAgentMode"><segment><source>Mode</source><target state="translated">模式</target></segment></unit>
+    <unit id="ConversationFastMode"><segment><source>Fast mode</source><target state="translated">快速模式</target></segment></unit>
+    <unit id="ConversationThinkingMode"><segment><source>Extended thinking</source><target state="translated">深度思考</target></segment></unit>
+    <unit id="ConversationModelSearch"><segment><source>Search models…</source><target state="translated">搜索模型…</target></segment></unit>
+    <unit id="ConversationFileTooLarge"><segment><source>The file is too large: at most {0} MB.</source><target state="translated">文件过大，最多 {0} MB。</target></segment></unit>
+    <unit id="ConversationFileFailed"><segment><source>The file was not sent: {0}</source><target state="translated">文件没有发出：{0}</target></segment></unit>
+    <unit id="ConversationFileUploading"><segment><source>Uploading file… {0}%</source><target state="translated">正在上传文件… {0}%</target></segment></unit>
     <unit id="FileShareUnavailable"><segment><source>Unable to open the system share sheet.</source><target state="translated">无法打开系统分享面板。</target></segment></unit>
     <unit id="FileDownloadWriteFailed"><segment><source>Could not write the downloaded file.</source><target state="translated">无法写入下载文件。</target></segment></unit>
     <unit id="TimeRelativeJustNow"><segment><source>Just now</source><target state="translated">刚刚</target></segment></unit>

@@ -8,6 +8,7 @@ using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
+using Octopus.Mobile.Conversations;
 using Octopus.Mobile.Demo;
 using Octopus.Mobile.Diagnostics;
 using Octopus.Mobile.Notifications;
@@ -123,6 +124,12 @@ public static class MobileHost
     public static Func<CancellationToken, Task<byte[]>>? CaptureAudioAsync { get; set; }
     public static Action<Uri> OpenBrowser { get; set; } = static _ => { };
     public static Func<Task<string?>>? ScanQrCode { get; set; }
+
+    /// <summary>The system photo library, where the generic file picker does not reach it. Returns null when cancelled.</summary>
+    public static Func<CancellationToken, Task<PickedFile?>>? PickPhotoAsync { get; set; }
+
+    /// <summary>Turns a picture upright, scales its longer side to the given number of pixels and returns a JPEG; null when it cannot be read.</summary>
+    public static Func<byte[], int, byte[]?>? ShrinkImage { get; set; }
     public static bool SupportsAppleSignIn { get; set; } = OperatingSystem.IsIOS();
     public static bool SupportsExternalTopUp { get; set; } = !OperatingSystem.IsIOS();
     public static bool PreferReducedGlassEffects { get; set; }
@@ -358,6 +365,8 @@ public static class MobileHost
         CaptureAudioAsync = null;
         OpenBrowser = static _ => { };
         ScanQrCode = null;
+        PickPhotoAsync = null;
+        ShrinkImage = null;
         PreferReducedGlassEffects = false;
         PreferReducedMotion = false;
     }

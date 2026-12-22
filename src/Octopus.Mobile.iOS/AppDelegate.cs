@@ -55,6 +55,8 @@ internal static class IosHostBootstrap
         MobileHost.SupportsExternalTopUp = false;
         MobileHost.NativeAppleSignIn = IosAuth.SignInWithAppleAsync;
         MobileHost.ScanQrCode = IosQrScanner.ScanAsync;
+        MobileHost.PickPhotoAsync = IosImagePicker.PickAsync;
+        MobileHost.ShrinkImage = IosImagePicker.Shrink;
         MobileHost.OnNotificationDispatched = s_notifications.Dispatch;
         MobileHost.OnLiveActivitySync = s_liveActivitySync.Sync;
         MobileHost.Voice = new MobileVoiceService
