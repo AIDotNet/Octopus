@@ -408,6 +408,170 @@ public sealed class MobileConversationComposerTests
     }
 
     [Fact]
+    public void QuickMentionButton_AppendsAtSign_AndOpensMultiCategoryPicker()
+    {
+        using var test = new OpenConversation(Messages(1));
+        test.Page.Draft = "check";
+        test.Pump();
+
+        test.Tap("conversation-mention-btn");
+
+        Assert.Equal("check @", test.Page.Draft);
+        Assert.NotNull(test.Find("conversation-autocomplete"));
+        Assert.NotNull(test.Find("mention-cat-all"));
+        Assert.NotNull(test.Find("mention-cat-devices"));
+        Assert.NotNull(test.Find("mention-cat-agents"));
+        Assert.NotNull(test.Find("mention-cat-sessions"));
+        Assert.NotNull(test.Find("mention-cat-files"));
+        Assert.NotNull(test.Find("mention-cat-skills"));
+    }
+
+    [Fact]
+    public void MentionWorkspaceFile_AttachesFile_AndRemovesQueryFromDraft()
+    {
+        using var test = new OpenConversation(Messages(1));
+        test.Page.Draft = "inspect @README";
+        test.Pump();
+
+        test.Tap("mention-cat-files");
+        test.Tap("mention-item-0");
+
+        Assert.Equal("inspect ", test.Page.Draft);
+        var attached = Assert.Single(test.Page.Composer.Attachments);
+        Assert.Equal("README.md", attached.Name);
+        Assert.False(attached.IsImage);
+
+        // Picking the same workspace file again does not duplicate the attachment.
+        test.Page.Draft = "inspect @README";
+        test.Pump();
+        test.Tap("mention-cat-files");
+        test.Tap("mention-item-0");
+        Assert.Single(test.Page.Composer.Attachments);
+    }
+
+    [Fact]
+    public void SkillTrigger_WorksFromDollarSigil_AndAtMentionPicker()
+    {
+        using var test = new OpenConversation(Messages(1));
+
+        // Mid-sentence $ trigger offers skills only (never non-skill slash commands).
+        test.Page.Draft = "please $";
+        test.Pump();
+        Assert.Contains("$tdd", test.Page.ActiveAutocompleteSuggestions);
+        Assert.DoesNotContain("/plan", test.Page.ActiveAutocompleteSuggestions);
+        test.Page.ApplySuggestion("$tdd");
+        Assert.Equal("please $tdd ", test.Page.Draft);
+
+        // Skills also appear in the @ mention picker under Skills and are never sent as collab mentions.
+        test.Page.Draft = "run @td";
+        test.Pump();
+        test.Tap("mention-cat-skills");
+        test.Tap("mention-item-0");
+        Assert.Equal("run $tdd ", test.Page.Draft);
+
+        test.Page.SendDraft();
+        test.Pump();
+        var sent = Assert.Single(test.Session.Workspace.SentMessages);
+        Assert.Equal("run $tdd", sent.Text);
+        Assert.Empty(sent.Mentions!);
+    }
+
+    [Fact]
+    public void CrossDeviceDirectMention_DispatchesDirectly_AndOpensCreatedSession()
+    {
+        using var test = new OpenConversation(Messages(1));
+        var station = test.Session.Workspace.Hosts.Single(static h => h.Id == "station");
+        var stationProject = station.Projects[0];
+        var sessionsBefore = stationProject.Sessions.Count;
+        var currentEntriesBefore = test.Entries.Count;
+
+        test.Page.Draft = "@工作站";
+        test.Pump();
+        test.Tap("mention-cat-devices");
+        test.Tap("mention-item-0");
+        Assert.StartsWith("@工作站/Codex ", test.Page.Draft, StringComparison.Ordinal);
+        Assert.NotNull(test.Find("conversation-direct-dispatch"));
+
+        test.Page.Draft += "run migrations";
+        test.Page.SendDraft();
+        test.Pump();
+
+        // Direct-only dispatch skips the current conversation and starts a GUI session on the remote host with the single token stripped.
+        Assert.Equal(currentEntriesBefore, test.Entries.Count);
+        Assert.Equal(sessionsBefore + 1, stationProject.Sessions.Count);
+        var created = stationProject.Sessions[0];
+        Assert.Equal("run migrations", created.Title);
+        Assert.Equal("codex", created.AgentId);
+
+        Assert.NotNull(test.Find("conversation-dispatched"));
+        test.Tap("conversation-dispatched-open");
+        var opened = Assert.IsType<ConversationPage>(test.Phone.Shell.TopPage);
+        Assert.Equal(created.Id, opened.Session.Id);
+    }
+
+    [Fact]
+    public void CrossDeviceMixedMention_DispatchesRemoteSession_AndSendsToCurrentHost()
+    {
+        using var test = new OpenConversation(Messages(1));
+        var station = test.Session.Workspace.Hosts.Single(static h => h.Id == "station");
+        var remoteSession = station.Projects[0].Sessions[0];
+        var remoteEntriesBefore = test.Session.Workspace.GetConversationEntries(remoteSession).Count;
+        var currentEntriesBefore = test.Entries.Count;
+
+        test.Page.Draft = "@升级数据库";
+        test.Pump();
+        test.Tap("mention-cat-sessions");
+        test.Tap("mention-item-0");
+        test.Page.Draft += "and @Cla";
+        test.Pump();
+        test.Tap("mention-cat-agents");
+        test.Tap("mention-item-0");
+
+        var banner = test.Find("conversation-direct-dispatch");
+        Assert.NotNull(banner);
+        Assert.Contains(
+            MobileLangResources.Get(MobileLangResourceKind.MentionDirectDispatchMixedBanner),
+            banner.TextContent,
+            StringComparison.Ordinal);
+
+        test.Page.SendDraft();
+        test.Pump();
+
+        Assert.True(test.Session.Workspace.GetConversationEntries(remoteSession).Count > remoteEntriesBefore);
+        Assert.True(test.Entries.Count > currentEntriesBefore);
+        Assert.Contains(
+            test.Session.Workspace.SentMessages,
+            m => m.Mentions?.Any(static x => x.Kind == "agent" && x.Text == "@Claude") == true);
+    }
+
+    [Fact]
+    public void CrossDeviceDirectMention_WithoutRemoteProject_RestoresDraftAndShowsNotice()
+    {
+        using var test = new OpenConversation(Messages(1));
+        var emptyHost = new RemoteHost("empty-box", "Empty Box", HostLink.Lan, isPaired: true)
+        {
+            Agents = [new AgentOption("codex", "Codex", "X", "#10A37F", [], [], SupportsAcp: true, DefaultGui: true)],
+        };
+        test.Session.Workspace.Hosts.Add(emptyHost);
+
+        test.Page.Draft = "@Empty";
+        test.Pump();
+        test.Tap("mention-cat-devices");
+        test.Tap("mention-item-0");
+        test.Page.Draft += "check health";
+
+        test.Page.SendDraft();
+        test.Pump();
+
+        Assert.Contains("@Empty Box/Codex", test.Page.Draft, StringComparison.Ordinal);
+        Assert.Contains("check health", test.Page.Draft, StringComparison.Ordinal);
+        Assert.Contains(
+            MobileLangResources.Format(MobileLangResourceKind.MentionDispatchNoProject, "Empty Box"),
+            test.Find("conversation-notice")!.TextContent,
+            StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void EditingAQueuedMessage_KeepsWhomItAddresses()
     {
         using var test = new OpenConversation(Messages(1));

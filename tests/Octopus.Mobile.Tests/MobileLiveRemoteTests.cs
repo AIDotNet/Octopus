@@ -417,6 +417,22 @@ public sealed class MobileLiveRemoteTests : IDisposable
         await WaitUntilAsync(() => workspace.GetConversationEntries(session).Count == 3, ct);
         Assert.Same(details, workspace.GetConversationDetails(session));
 
+        await host.PushAcpUpdateAsync(session.Id, static u => u.Composer = new AcpComposerMessage
+        {
+            Models = [new AcpOptionMessage { Id = "opus", Label = "Opus" }],
+            Model = "opus",
+            Commands =
+            [
+                new AcpSlashCommandMessage { Name = "plan", Description = "Plan first", Prefix = "/" },
+                new AcpSlashCommandMessage { Name = "tdd", Description = "Test driven", IsSkill = true, Prefix = "$" },
+            ],
+        }, ct);
+        await WaitUntilAsync(() => workspace.GetConversationDetails(session).Choices.SlashCommands.Count == 2, ct);
+        details = workspace.GetConversationDetails(session);
+        Assert.Equal(["/plan", "$tdd"], details.Choices.Commands);
+        var skill = Assert.Single(details.Choices.SlashCommands, static c => c.IsSkill);
+        Assert.Equal(("tdd", "$tdd", "Test driven"), (skill.Name, skill.InsertToken, skill.Description));
+
         await host.PushAcpUpdateAsync(session.Id, static u => u.QueuedPrompts = [], ct);
         await WaitUntilAsync(() => workspace.GetConversationDetails(session).QueuedCount == 0, ct);
         details = workspace.GetConversationDetails(session);

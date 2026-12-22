@@ -1232,6 +1232,9 @@ public sealed partial class LiveRemoteWorkspace
             : [.. composer.CustomOptions.Select(static o => new ConversationCustomOption(
                 o.Id, o.Name, o.Description, o.IsBoolean, o.BoolValue, o.SelectedValue, MapOptions(o.Choices)))],
         Commands = composer.Commands is null ? [] : [.. composer.Commands.Select(static c => (c.Prefix ?? "/") + c.Name.TrimStart('/'))],
+        SlashCommands = composer.Commands is null
+            ? []
+            : [.. composer.Commands.Select(static c => new ConversationSlashCommand(c.Name, c.Description, c.InputHint, c.IsSkill, c.Prefix))],
         PromptSuggestion = AcpPromptSuggestionValidation.Validate(composer.PromptSuggestion),
     };
 

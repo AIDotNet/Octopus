@@ -28,6 +28,7 @@ public sealed class ConversationPage : AwAUI.UI.Component
     internal const int InitialVisibleEntries = 18;
     internal const int LoadEarlierBatchSize = 24;
     private const int MentionTargetsLifetimeMs = 20_000;
+    private const int WorkspaceFilesLifetimeMs = 30_000;
 
     private readonly ConversationComposerState _composer = new();
     private readonly Ref<Element> _timeline = new();
@@ -39,6 +40,9 @@ public sealed class ConversationPage : AwAUI.UI.Component
     private bool _loadingEarlier;
     private bool _loadingMentionTargets;
     private long? _mentionTargetsAt;
+    private bool _loadingWorkspaceFiles;
+    private long? _workspaceFilesAt;
+    private bool _refreshingMentionSources;
     private bool _attaching;
     private string? _attachError;
     private CancellationTokenSource? _lifecycleCts;
@@ -223,16 +227,50 @@ public sealed class ConversationPage : AwAUI.UI.Component
         if (_composer.ComputeSuggestions().FirstOrDefault(s => s.Text == suggestion) is { } match) _composer.ApplySuggestion(match);
     }
 
-    /// <summary>Sessions come and go, so the list is asked for again when an <c>@</c> is typed and it is no longer fresh.</summary>
+    /// <summary>Sessions, remote machines, and workspace files come and go, so refresh them when an <c>@</c> is typed.</summary>
     private void OnComposerChanged()
     {
-        if (!_composer.IsMentioning || _loadingMentionTargets) return;
-        var now = Environment.TickCount64;
-        if (_mentionTargetsAt is { } at && now - at < MentionTargetsLifetimeMs) return;
-        _loadingMentionTargets = true;
-        var workspace = Workspace ?? MobileHost.Workspace;
-        var ct = _lifecycleCts?.Token ?? CancellationToken.None;
-        _ = LoadMentionTargetsAsync(workspace, ct);
+        if (!_composer.IsMentioning || _refreshingMentionSources) return;
+        _refreshingMentionSources = true;
+        try
+        {
+            var workspace = Workspace ?? MobileHost.Workspace;
+            var ct = _lifecycleCts?.Token ?? CancellationToken.None;
+            var now = Environment.TickCount64;
+
+            _composer.SetCrossHostMentionTargets(ConversationMentionService.BuildCrossHostTargets(Session, workspace.Hosts));
+
+            if (!_loadingMentionTargets && (_mentionTargetsAt is not { } at || now - at >= MentionTargetsLifetimeMs))
+            {
+                _loadingMentionTargets = true;
+                _ = LoadMentionTargetsAsync(workspace, ct);
+            }
+
+            if (!_loadingWorkspaceFiles && (_workspaceFilesAt is not { } filesAt || now - filesAt >= WorkspaceFilesLifetimeMs))
+            {
+                _loadingWorkspaceFiles = true;
+                _composer.SetLoadingMentionFiles(true);
+                _ = LoadWorkspaceFilesAsync(workspace, ct);
+            }
+        }
+        finally
+        {
+            _refreshingMentionSources = false;
+        }
+    }
+
+    private void UpdateMentionSources(Action update)
+    {
+        var previous = _refreshingMentionSources;
+        _refreshingMentionSources = true;
+        try
+        {
+            update();
+        }
+        finally
+        {
+            _refreshingMentionSources = previous;
+        }
     }
 
     private async Task LoadMentionTargetsAsync(IRemoteWorkspace workspace, CancellationToken ct)
@@ -240,18 +278,45 @@ public sealed class ConversationPage : AwAUI.UI.Component
         try
         {
             var targets = await workspace.ListMentionTargetsAsync(Session, ct).ConfigureAwait(false);
-            MobileUiDispatcher.Post(() =>
+            MobileUiDispatcher.Post(() => UpdateMentionSources(() =>
             {
                 _loadingMentionTargets = false;
                 if (!IsMounted || ct.IsCancellationRequested) return;
                 _mentionTargetsAt = Environment.TickCount64;
-                _composer.SetMentionTargets(targets);
-            });
+                _composer.SetMentionTargets(ConversationMentionService.EnrichHostTargets(targets, workspace.Hosts));
+            }));
         }
         catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or OperationCanceledException)
         {
             // Typing @ while temporarily disconnected should not surface an error banner; leave the timestamp unset so it retries next time.
             MobileUiDispatcher.Post(() => _loadingMentionTargets = false);
+        }
+    }
+
+    private async Task LoadWorkspaceFilesAsync(IRemoteWorkspace workspace, CancellationToken ct)
+    {
+        try
+        {
+            var files = await ConversationMentionService.ScanWorkspaceFilesAsync(workspace, Session.Project, ct).ConfigureAwait(false);
+            MobileUiDispatcher.Post(() => UpdateMentionSources(() =>
+            {
+                _loadingWorkspaceFiles = false;
+                if (IsMounted && !ct.IsCancellationRequested)
+                {
+                    _workspaceFilesAt = Environment.TickCount64;
+                    _composer.SetWorkspaceFileTargets(files);
+                }
+
+                _composer.SetLoadingMentionFiles(false);
+            }));
+        }
+        catch (Exception ex) when (ex is IOException or InvalidOperationException or TimeoutException or OperationCanceledException or NotSupportedException)
+        {
+            MobileUiDispatcher.Post(() => UpdateMentionSources(() =>
+            {
+                _loadingWorkspaceFiles = false;
+                _composer.SetLoadingMentionFiles(false);
+            }));
         }
     }
 
@@ -424,13 +489,49 @@ public sealed class ConversationPage : AwAUI.UI.Component
     private async Task SendMessageSafeAsync(IRemoteWorkspace workspace, TakenMessage taken, bool immediate)
     {
         _composer.SetSending(true);
-        var message = new ConversationMessage(taken.Text, [.. taken.Attachments.Select(static a => a.RemotePath)], immediate, taken.Mentions);
-        var sent = await RunSafeAsync(() => workspace.SendConversationMessageAsync(Session, message)).ConfigureAwait(false);
+        var ct = _lifecycleCts?.Token ?? CancellationToken.None;
+        var anyDelivered = false;
+        DirectDispatchResult? dispatch = null;
+
+        if (taken.DirectMentions.Count > 0)
+        {
+            dispatch = await ConversationMentionService.DispatchDirectMentionsAsync(workspace, Session, taken, ct).ConfigureAwait(false);
+            anyDelivered = dispatch.Dispatched.Count > 0;
+        }
+
+        var sentToHost = true;
+        if (taken.SendToCurrentHost)
+        {
+            var message = new ConversationMessage(taken.Text, [.. taken.Attachments.Select(static a => a.RemotePath)], immediate, taken.Mentions);
+            sentToHost = await RunSafeAsync(() => workspace.SendConversationMessageAsync(Session, message, ct)).ConfigureAwait(false);
+            anyDelivered |= sentToHost;
+        }
+
         MobileUiDispatcher.Post(() =>
         {
             _composer.SetSending(false);
-            if (!sent) _composer.Restore(taken);
+            if (dispatch is { Dispatched.Count: > 0 })
+            {
+                _composer.SetDispatchedTask(dispatch.Dispatched[^1], dispatch.Summary);
+            }
+
+            if (dispatch is { Errors.Count: > 0 })
+            {
+                _composer.SetNotice(string.Join("\n", dispatch.Errors));
+            }
+
+            if (!anyDelivered && (!sentToHost || dispatch is { Errors.Count: > 0 }))
+            {
+                _composer.Restore(taken);
+            }
         });
+    }
+
+    private void OpenDispatchedSession()
+    {
+        if (_composer.LastDispatchedTask is not { Session: { } session }) return;
+        _composer.ClearDispatchedTask();
+        Navigator?.ShowConversation(session);
     }
 
     protected override Node Build()
@@ -547,6 +648,7 @@ public sealed class ConversationPage : AwAUI.UI.Component
             OnJumpToEnd = _follower.FollowNow,
             OnManageQueue = (action, prompt) => _ = ManageQueueAsync(action, prompt),
             OnEditQueued = prompt => _ = EditQueuedAsync(prompt),
+            OnOpenDispatched = OpenDispatchedSession,
             OnCancel = () => _ = CancelTurnAsync(workspace),
             OnToggleVoice = () => ToggleHoldToTalk(voice),
         };

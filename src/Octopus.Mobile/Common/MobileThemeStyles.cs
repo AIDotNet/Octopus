@@ -847,11 +847,66 @@ public static class MobileThemeStyles
         .mob-autocomplete {
             display: flex;
             flex-direction: column;
-            gap: 4px;
+            gap: 6px;
             padding: 8px;
-            border-radius: 12px;
+            border-radius: 14px;
             background-color: var(--arc-surface-raised);
             border: 1px solid var(--arc-border);
+        }
+
+        .mob-autocomplete-list {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            max-height: 220px;
+            overflow-y: auto;
+        }
+
+        .mob-mention-tabs {
+            display: flex;
+            flex-direction: row;
+            flex-wrap: wrap;
+            gap: 6px;
+            width: 100%;
+            min-width: 0;
+        }
+
+        .mob-mention-tab {
+            display: inline-flex;
+            align-items: center;
+            min-height: 28px;
+            padding: 4px 10px;
+            border-radius: 999px;
+            border: 1px solid transparent;
+            background-color: var(--arc-surface-muted);
+            color: var(--arc-text-secondary);
+            font-size: var(--arc-type-xs);
+            font-weight: 600;
+            white-space: nowrap;
+        }
+
+        .mob-mention-tab-active {
+            background-color: var(--arc-accent-subtle);
+            border-color: var(--arc-accent);
+            color: var(--arc-accent);
+        }
+
+        .mob-mention-row {
+            width: 100%;
+            min-height: 38px;
+            justify-content: flex-start;
+            text-align: left;
+        }
+
+        .mob-mention-empty {
+            padding: 8px 6px;
+            text-align: center;
+            font-size: var(--arc-type-xs);
+        }
+
+        .mob-dispatch-banner {
+            background-color: var(--arc-accent-subtle);
+            color: var(--arc-accent);
         }
 
         .mob-term-host {

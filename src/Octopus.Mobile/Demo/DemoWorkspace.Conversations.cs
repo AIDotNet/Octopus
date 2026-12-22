@@ -21,6 +21,15 @@ public sealed partial class DemoWorkspace
             Modes = [new("default", "Ask"), new("acceptEdits", "Accept edits"), new("plan", "Plan")],
             Mode = "default",
             Commands = ["/plan", "/compact", "/review", "/test", "/diff"],
+            SlashCommands =
+            [
+                new("plan", "Switch to plan mode"),
+                new("compact", "Compact conversation context"),
+                new("review", "Review current diff"),
+                new("test", "Run project test suite"),
+                new("diff", "Inspect git diff"),
+                new("tdd", "Run test-driven workflow", IsSkill: true, Prefix: "$"),
+            ],
         },
     };
 

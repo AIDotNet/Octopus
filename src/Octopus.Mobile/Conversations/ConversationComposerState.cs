@@ -15,20 +15,44 @@ internal sealed record TakenMessage(
     string Draft,
     string? Quote,
     IReadOnlyList<ConversationAttachment> Attachments,
-    IReadOnlyList<MentionToken> Tokens)
+    IReadOnlyList<MentionToken> Tokens,
+    IReadOnlyDictionary<(string Kind, string TargetId), ConversationMentionTarget>? MentionTargets = null)
 {
-    /// <summary>Whom the text still addresses: a token that was edited away, even partly, no longer counts.</summary>
+    /// <summary>Host-dispatched mentions still present in the draft.</summary>
     public IReadOnlyList<ConversationMention> Mentions { get; } =
     [
         .. MentionText.DistinctInOrder(MentionText.Scan(Draft, Tokens))
-            .Where(static t => CollabMentionKinds.IsCollab(t.Kind))
+            .Where(static t => MobileMentionKinds.IsHostCollab(t.Kind))
             .Select(static t => new ConversationMention(t.Kind, t.TargetId, t.Text, t.AgentId)),
     ];
+
+    /// <summary>Cross-device direct-dispatch mentions still present in the draft.</summary>
+    public IReadOnlyList<MentionToken> DirectMentions { get; } =
+    [
+        .. MentionText.DistinctInOrder(MentionText.Scan(Draft, Tokens))
+            .Where(static t => MobileMentionKinds.IsDirectDispatch(t.Kind)),
+    ];
+
+    /// <summary>False when the message only dispatches directly to remote machines with no local collab targets or attachments.</summary>
+    public bool SendToCurrentHost => DirectMentions.Count == 0 || Mentions.Count > 0 || Attachments.Count > 0;
 }
 
-/// <param name="Text">What it puts into the draft.</param>
-/// <param name="Target">Whom it addresses; null for a slash command.</param>
-internal sealed record ComposerSuggestion(string Text, ConversationMentionTarget? Target = null);
+/// <param name="Text">What it puts into the draft (or the file name for a workspace file target).</param>
+/// <param name="Target">Whom it addresses; null for a slash command or inline skill trigger.</param>
+/// <param name="Command">Structured slash command or skill metadata when triggered via <c>/</c> or <c>$</c>.</param>
+internal sealed record ComposerSuggestion(
+    string Text,
+    ConversationMentionTarget? Target = null,
+    ConversationSlashCommand? Command = null);
+
+internal sealed record MentionCategoryCount(MentionCategory Category, int Count);
+
+internal sealed record MentionPickerSnapshot(
+    IReadOnlyList<ComposerSuggestion> Items,
+    IReadOnlyList<MentionCategoryCount> Categories,
+    MentionCategory SelectedCategory,
+    bool IsLoadingFiles,
+    bool IsEmptyCategory);
 
 internal enum ComposerTray
 {
@@ -49,12 +73,35 @@ internal enum ComposerSheet
 /// <summary>What the user is writing. Held apart from the page so that a keystroke repaints the composer, not the timeline.</summary>
 internal sealed class ConversationComposerState
 {
-    private const int MaxSuggestions = 6;
-    private static readonly string[] BuiltInSlashCommands = ["/plan", "/compact", "/review", "/test", "/diff"];
+    private const int MaxSlashSuggestions = 12;
+    private const int MaxAllMentionSuggestions = 24;
+    private const int MaxCategoryMentionSuggestions = 30;
+
+    private static readonly ConversationSlashCommand[] BuiltInSlashCommands =
+    [
+        new("plan"),
+        new("compact"),
+        new("review"),
+        new("test"),
+        new("diff"),
+    ];
+
+    private static readonly MentionCategory[] AllMentionCategories =
+    [
+        MentionCategory.All,
+        MentionCategory.Devices,
+        MentionCategory.Agents,
+        MentionCategory.Sessions,
+        MentionCategory.Files,
+        MentionCategory.Skills,
+    ];
 
     private readonly List<MentionToken> _mentions = [];
+    private readonly Dictionary<(string Kind, string TargetId), ConversationMentionTarget> _mentionTargetMap = [];
     private readonly List<ConversationAttachment> _attachments = [];
-    private IReadOnlyList<ConversationMentionTarget> _mentionTargets = [];
+    private IReadOnlyList<ConversationMentionTarget> _hostMentionTargets = [];
+    private IReadOnlyList<ConversationMentionTarget> _crossHostMentionTargets = [];
+    private IReadOnlyList<ConversationMentionTarget> _workspaceFileTargets = [];
 
     // The queue gives back plain text, so editing a queued message looks up here whom its tokens meant.
     // By token text, the latest wins.
@@ -77,16 +124,49 @@ internal sealed class ConversationComposerState
     public ComposerTray Tray { get; private set; }
     public ComposerSheet Sheet { get; private set; }
     public ConversationDetails Details { get; private set; } = ConversationDetails.Empty;
+    public MentionCategory SelectedMentionCategory { get; private set; } = MentionCategory.All;
+    public bool IsLoadingMentionFiles { get; private set; }
+    public ConversationDispatchedTask? LastDispatchedTask { get; private set; }
+    public string? LastDispatchedSummary { get; private set; }
     public IReadOnlyList<ConversationAttachment> Attachments => _attachments;
 
     public bool HasInput => !string.IsNullOrWhiteSpace(Draft) || _attachments.Count > 0 || !string.IsNullOrEmpty(StagedQuote);
     public bool CanSend => HasInput && !IsSending && UploadText is null;
+
+    /// <summary>Short banner text when the draft contains cross-device direct-dispatch mentions, or null otherwise.</summary>
+    public string? DirectDispatchBanner
+    {
+        get
+        {
+            var active = MentionText.DistinctInOrder(MentionText.Scan(Draft, _mentions));
+            var hasDirect = active.Any(static t => MobileMentionKinds.IsDirectDispatch(t.Kind));
+            if (!hasDirect) return null;
+            var hasHostCollab = active.Any(static t => MobileMentionKinds.IsHostCollab(t.Kind));
+            return MobileLangResources.Get(hasHostCollab
+                ? MobileLangResourceKind.MentionDirectDispatchMixedBanner
+                : MobileLangResourceKind.MentionDirectDispatchBanner);
+        }
+    }
 
     public void NotifyChanged() => Changed?.Invoke();
 
     public void SetDraft(string? value)
     {
         Draft = value ?? string.Empty;
+        if (!IsMentioning && SelectedMentionCategory != MentionCategory.All)
+        {
+            SelectedMentionCategory = MentionCategory.All;
+        }
+
+        NotifyChanged();
+    }
+
+    /// <summary>Appends an <c>@</c> trigger so phone users can open the mention picker in one tap.</summary>
+    public void StartMention()
+    {
+        var lead = Draft.Length > 0 && !char.IsWhiteSpace(Draft[^1]) ? " " : string.Empty;
+        Draft += lead + "@";
+        SelectedMentionCategory = MentionCategory.All;
         NotifyChanged();
     }
 
@@ -108,7 +188,18 @@ internal sealed class ConversationComposerState
     public void SetUploadText(string? value) => Set(UploadText, value, v => UploadText = v);
     public void SetNotice(string? value) => Set(Notice, value, v => Notice = v);
     public void SetSheet(ComposerSheet value) => Set(Sheet, value, v => Sheet = v);
+    public void SetLoadingMentionFiles(bool value) => Set(IsLoadingMentionFiles, value, v => IsLoadingMentionFiles = v);
+    public void SelectMentionCategory(MentionCategory category) => Set(SelectedMentionCategory, category, v => SelectedMentionCategory = v);
     public void ToggleTray(ComposerTray tray) => Set(Tray, Tray == tray ? ComposerTray.None : tray, v => Tray = v);
+
+    public void SetDispatchedTask(ConversationDispatchedTask? task, string? summary)
+    {
+        LastDispatchedTask = task;
+        LastDispatchedSummary = summary;
+        NotifyChanged();
+    }
+
+    public void ClearDispatchedTask() => SetDispatchedTask(null, null);
 
     public void SetDetails(ConversationDetails value)
     {
@@ -125,9 +216,14 @@ internal sealed class ConversationComposerState
         NotifyChanged();
     }
 
-    /// <summary>Adds an uploaded file. A picture is also named in the text, so a sentence can say which one it means.</summary>
+    /// <summary>Adds an uploaded or workspace file. A picture is also named in the text, so a sentence can say which one it means.</summary>
     public void AddAttachment(string name, string remotePath, bool isImage)
     {
+        if (!isImage && _attachments.Any(a => string.Equals(a.RemotePath, remotePath, StringComparison.Ordinal)))
+        {
+            return;
+        }
+
         if (isImage)
         {
             var label = MobileLangResources.Format(MobileLangResourceKind.UploadImageLabel, MentionText.NextImageNumber(_mentions));
@@ -198,6 +294,11 @@ internal sealed class ConversationComposerState
             _attachments.AddRange(message.Attachments);
             _mentions.Clear();
             _mentions.AddRange(message.Tokens);
+            _mentionTargetMap.Clear();
+            if (message.MentionTargets is not null)
+            {
+                foreach (var (key, target) in message.MentionTargets) _mentionTargetMap[key] = target;
+            }
         }
 
         NotifyChanged();
@@ -220,7 +321,13 @@ internal sealed class ConversationComposerState
             ? body
             : $"> {StagedQuote.Replace("\n", "\n> ", StringComparison.Ordinal)}\n\n{body}";
 
-        var taken = new TakenMessage(composed.Trim(), Draft, StagedQuote, [.. _attachments], [.. _mentions]);
+        var taken = new TakenMessage(
+            composed.Trim(),
+            Draft,
+            StagedQuote,
+            [.. _attachments],
+            [.. _mentions],
+            new Dictionary<(string Kind, string TargetId), ConversationMentionTarget>(_mentionTargetMap));
         foreach (var span in MentionText.Scan(Draft, _mentions)) _sentMentions[span.Token.Text] = span.Token;
         foreach (var attachment in _attachments) _sentAttachments[attachment.RemotePath] = attachment;
 
@@ -228,8 +335,10 @@ internal sealed class ConversationComposerState
         StagedQuote = null;
         IsExpanded = false;
         Notice = null;
+        SelectedMentionCategory = MentionCategory.All;
         _attachments.Clear();
         _mentions.Clear();
+        _mentionTargetMap.Clear();
         NotifyChanged();
         return taken;
     }
@@ -239,78 +348,326 @@ internal sealed class ConversationComposerState
 
     public void SetMentionTargets(IReadOnlyList<ConversationMentionTarget> targets)
     {
-        _mentionTargets = targets;
+        _hostMentionTargets = targets;
+        NotifyChanged();
+    }
+
+    public void SetCrossHostMentionTargets(IReadOnlyList<ConversationMentionTarget> targets)
+    {
+        if (_crossHostMentionTargets.SequenceEqual(targets)) return;
+        _crossHostMentionTargets = targets;
+        NotifyChanged();
+    }
+
+    public void SetWorkspaceFileTargets(IReadOnlyList<ConversationMentionTarget> targets)
+    {
+        _workspaceFileTargets = targets;
         NotifyChanged();
     }
 
     private MentionQuery? FindMention() => MentionText.FindQuery(Draft, Draft.Length, MentionText.Scan(Draft, _mentions));
 
+    private IReadOnlyList<ConversationSlashCommand> ActiveCommands()
+    {
+        if (Details.Choices.SlashCommands.Count > 0) return Details.Choices.SlashCommands;
+        if (Details.Choices.Commands.Count > 0)
+        {
+            return
+            [
+                .. Details.Choices.Commands
+                    .Where(static c => c.Length > 1 && c[0] is '/' or '$')
+                    .Select(static c => new ConversationSlashCommand(c[1..], Prefix: c[..1], IsSkill: c[0] == '$')),
+            ];
+        }
+
+        return BuiltInSlashCommands;
+    }
+
+    private static char? SkillSigilOf(IReadOnlyList<ConversationSlashCommand> commands) =>
+        commands.Any(static c => c.EffectivePrefix == "$") ? '$' : null;
+
     /// <summary>The token for a target, for example <c>@Codex（重构登录）</c>; unique among those already in the draft.</summary>
-    private string TokenOf(ConversationMentionTarget target) => MentionText.BuildLabel(
-        target.Name.TrimStart('@'),
-        target.Kind == CollabMentionKinds.Session ? target.Detail : null,
-        target.Kind,
-        target.TargetId,
-        _mentions);
+    private string TokenOf(ConversationMentionTarget target)
+    {
+        if (target.IsFile) return target.Name;
+        if (target.IsSkill) return target.SkillCommand?.InsertToken ?? target.Name;
+        var tokenName = target.IsRemoteSession && !string.IsNullOrWhiteSpace(target.HostName)
+            ? $"{target.HostName}·{target.Name}"
+            : target.Name.TrimStart('@');
+        return MentionText.BuildLabel(
+            tokenName,
+            target.IsSession ? target.Detail : null,
+            target.Kind,
+            target.TargetId,
+            _mentions);
+    }
 
     public void ApplySuggestion(ComposerSuggestion suggestion)
     {
         var spans = MentionText.Scan(Draft, _mentions);
         if (suggestion.Target is { } target)
         {
+            var mention = MentionText.FindQuery(Draft, Draft.Length, spans);
+            var start = mention?.Start ?? Draft.Length;
+            var end = mention?.End ?? Draft.Length;
+
+            if (target.IsFile)
+            {
+                var remotePath = target.FileRemotePath ?? target.TargetId;
+                if (!string.IsNullOrWhiteSpace(remotePath)
+                    && !_attachments.Any(a => string.Equals(a.RemotePath, remotePath, StringComparison.Ordinal)))
+                {
+                    var displayName = Path.GetFileName(target.Name) is { Length: > 0 } file ? file : target.Name;
+                    _attachments.Add(new ConversationAttachment(displayName, remotePath, IsImage: false));
+                }
+
+                Draft = string.Concat(Draft.AsSpan(0, start), Draft.AsSpan(end));
+                SelectedMentionCategory = MentionCategory.All;
+                NotifyChanged();
+                return;
+            }
+
+            if (target.IsSkill)
+            {
+                var insertText = target.SkillCommand?.InsertToken ?? suggestion.Text;
+                var skillToken = new MentionToken(MentionText.SkillKind, target.TargetId, insertText);
+                if (!_mentions.Any(m => m.Kind == skillToken.Kind && m.TargetId == skillToken.TargetId)) _mentions.Add(skillToken);
+                Draft = MentionText.InsertToken(Draft, start, end, insertText).Text;
+                SelectedMentionCategory = MentionCategory.All;
+                NotifyChanged();
+                return;
+            }
+
             var token = new MentionToken(target.Kind, target.TargetId, suggestion.Text, target.AgentId);
             if (!_mentions.Any(m => m.Kind == token.Kind && m.TargetId == token.TargetId)) _mentions.Add(token);
-            var start = MentionText.FindQuery(Draft, Draft.Length, spans)?.Start ?? Draft.Length;
-            Draft = MentionText.InsertToken(Draft, start, Draft.Length, token.Text).Text;
+            _mentionTargetMap[(target.Kind, target.TargetId)] = target;
+            Draft = MentionText.InsertToken(Draft, start, end, token.Text).Text;
+            SelectedMentionCategory = MentionCategory.All;
+            NotifyChanged();
+            return;
         }
-        else if (SlashCommandText.FindQuery(Draft, Draft.Length, spans) is { } slash)
+
+        var commands = ActiveCommands();
+        if (SlashCommandText.FindQuery(Draft, Draft.Length, spans, SkillSigilOf(commands)) is { } slash)
         {
-            Draft = SlashCommandText.ApplyInsertion(Draft, Draft.Length, slash, suggestion.Text).Text;
+            var aliases = suggestion.Command is { } cmd ? new[] { cmd.Name } : null;
+            Draft = SlashCommandText.ApplyInsertion(Draft, Draft.Length, slash, suggestion.Text, aliases).Text;
+            if (suggestion.Command is { IsSkill: true } skill)
+            {
+                var skillToken = new MentionToken(MentionText.SkillKind, skill.Name, skill.InsertToken);
+                if (!_mentions.Any(m => m.Kind == skillToken.Kind && m.TargetId == skillToken.TargetId)) _mentions.Add(skillToken);
+            }
         }
 
         NotifyChanged();
     }
 
-    public IReadOnlyList<ComposerSuggestion> ComputeSuggestions()
+    /// <summary>Computes slash/skill suggestions when a <c>/</c> or <c>$</c> trigger is active ahead of any <c>@</c> trigger.</summary>
+    public IReadOnlyList<ComposerSuggestion> ComputeSlashSuggestions()
     {
         if (string.IsNullOrEmpty(Draft)) return [];
         var spans = MentionText.Scan(Draft, _mentions);
+        var commands = ActiveCommands();
+        var slash = SlashCommandText.FindQuery(Draft, Draft.Length, spans, SkillSigilOf(commands));
+        if (slash is not { } slashQuery) return [];
+        if (MentionText.FindQuery(Draft, Draft.Length, spans) is { } mention && mention.Start > slashQuery.Start) return [];
 
-        if (SlashCommandText.FindQuery(Draft, Draft.Length, spans) is { } slash)
+        var q = slashQuery.Query.StartsWith("skill:", StringComparison.Ordinal) ? slashQuery.Query[6..] : slashQuery.Query;
+        var scored = new List<(int Rank, ConversationSlashCommand Command)>();
+        foreach (var command in commands)
         {
-            var commands = Details.Choices.Commands.Count > 0
-                ? Details.Choices.Commands.Where(static c => c.StartsWith('/')).ToArray()
-                : BuiltInSlashCommands;
-            return
-            [
-                .. commands
-                    .Where(c => c[1..].StartsWith(slash.Query, StringComparison.OrdinalIgnoreCase))
-                    .Take(MaxSuggestions)
-                    .Select(static c => new ComposerSuggestion(c)),
-            ];
+            if (!slashQuery.IsLeading && !command.IsSkill) continue;
+            var rank = q.Length == 0 ? 0
+                : string.Equals(command.Name, q, StringComparison.OrdinalIgnoreCase) ? 0
+                : command.Name.StartsWith(q, StringComparison.OrdinalIgnoreCase) ? 1
+                : command.Name.Contains(q, StringComparison.OrdinalIgnoreCase) ? 2
+                : command.Description.Contains(q, StringComparison.OrdinalIgnoreCase) ? 3
+                : -1;
+            if (rank >= 0) scored.Add((rank, command));
         }
 
-        if (MentionText.FindQuery(Draft, Draft.Length, spans) is { } mention)
-        {
-            return
-            [
-                .. _mentionTargets
-                    .Select(t => (Target: t, Rank: RankOf(t, mention.Query)))
-                    .Where(static t => t.Rank >= 0)
-                    .OrderBy(static t => t.Rank)
-                    .Take(MaxSuggestions)
-                    .Select(t => new ComposerSuggestion(TokenOf(t.Target), t.Target)),
-            ];
-        }
-
-        return [];
+        return
+        [
+            .. scored
+                .OrderBy(static item => item.Rank)
+                .Take(MaxSlashSuggestions)
+                .Select(static item => new ComposerSuggestion(item.Command.InsertToken, Command: item.Command)),
+        ];
     }
 
-    /// <summary>0 when a name starts with the query, 1 when one contains it, -1 when none does.</summary>
-    private static int RankOf(ConversationMentionTarget target, string query)
+    /// <summary>Computes the multi-category <c>@</c> mention picker snapshot, or null when no mention query is active.</summary>
+    public MentionPickerSnapshot? ComputeMentionPicker()
     {
-        string?[] names = [target.Name, target.Detail, target.AgentId, .. target.Aliases ?? []];
-        if (names.Any(n => n?.StartsWith(query, StringComparison.OrdinalIgnoreCase) == true)) return 0;
-        return names.Any(n => n?.Contains(query, StringComparison.OrdinalIgnoreCase) == true) ? 1 : -1;
+        if (string.IsNullOrEmpty(Draft)) return null;
+        var spans = MentionText.Scan(Draft, _mentions);
+        var mention = MentionText.FindQuery(Draft, Draft.Length, spans);
+        if (mention is not { } mentionQuery) return null;
+
+        var commands = ActiveCommands();
+        if (SlashCommandText.FindQuery(Draft, Draft.Length, spans, SkillSigilOf(commands)) is { } slash && slash.Start >= mentionQuery.Start)
+        {
+            return null;
+        }
+
+        var all = CollectMentionTargets(commands);
+        var q = mentionQuery.Query.Trim();
+        var matched = new List<(int Priority, ConversationMentionTarget Target)>(all.Count);
+        int deviceCount = 0, agentCount = 0, sessionCount = 0, fileCount = 0, skillCount = 0;
+
+        foreach (var target in all)
+        {
+            var rank = ScoreMentionMatch(target, q);
+            if (rank < 0) continue;
+
+            var sourceOrder = target.Kind switch
+            {
+                CollabMentionKinds.DeviceAgent or CollabMentionKinds.Session or CollabMentionKinds.Agent => 0,
+                MobileMentionKinds.RemoteDeviceAgent => 1,
+                MobileMentionKinds.RemoteSession => 2,
+                MobileMentionKinds.File => 3,
+                MentionText.SkillKind => 4,
+                _ => 5,
+            };
+
+            matched.Add((rank * 10 + sourceOrder, target));
+
+            switch (target.Category)
+            {
+                case MentionCategory.Devices: deviceCount++; break;
+                case MentionCategory.Agents: agentCount++; break;
+                case MentionCategory.Sessions: sessionCount++; break;
+                case MentionCategory.Files: fileCount++; break;
+                case MentionCategory.Skills: skillCount++; break;
+            }
+        }
+
+        var hasAnyOverall = matched.Count > 0 || (SelectedMentionCategory == MentionCategory.Files && IsLoadingMentionFiles);
+        if (!hasAnyOverall) return null;
+
+        var categories = new List<MentionCategoryCount>(AllMentionCategories.Length);
+        foreach (var cat in AllMentionCategories)
+        {
+            var count = cat switch
+            {
+                MentionCategory.All => matched.Count,
+                MentionCategory.Devices => deviceCount,
+                MentionCategory.Agents => agentCount,
+                MentionCategory.Sessions => sessionCount,
+                MentionCategory.Files => fileCount,
+                MentionCategory.Skills => skillCount,
+                _ => 0,
+            };
+            categories.Add(new MentionCategoryCount(cat, count));
+        }
+
+        var category = SelectedMentionCategory;
+        var limit = category == MentionCategory.All ? MaxAllMentionSuggestions : MaxCategoryMentionSuggestions;
+        var items = matched
+            .Where(item => category == MentionCategory.All || item.Target.Category == category)
+            .OrderBy(static item => item.Priority)
+            .Take(limit)
+            .Select(item => new ComposerSuggestion(TokenOf(item.Target), item.Target))
+            .ToList();
+
+        var isEmptyCategory = items.Count == 0 && !(category == MentionCategory.Files && IsLoadingMentionFiles);
+        return new MentionPickerSnapshot(items, categories, category, IsLoadingMentionFiles, isEmptyCategory);
+    }
+
+    public IReadOnlyList<ComposerSuggestion> ComputeSuggestions()
+    {
+        var slash = ComputeSlashSuggestions();
+        if (slash.Count > 0) return slash;
+        return ComputeMentionPicker()?.Items ?? [];
+    }
+
+    private List<ConversationMentionTarget> CollectMentionTargets(IReadOnlyList<ConversationSlashCommand> commands)
+    {
+        var all = new List<ConversationMentionTarget>(_hostMentionTargets.Count + _crossHostMentionTargets.Count + _workspaceFileTargets.Count);
+        var hostDeviceAgents = new HashSet<(string HostId, string AgentId)>();
+        var hostSessionIds = new HashSet<string>(StringComparer.Ordinal);
+
+        foreach (var raw in _hostMentionTargets)
+        {
+            if (raw.Kind == CollabMentionKinds.DeviceAgent
+                && CollabMentionKinds.TryParseDeviceAgent(raw.TargetId, out var devHostId, out var devAgentId))
+            {
+                hostDeviceAgents.Add((devHostId, devAgentId.ToLowerInvariant()));
+            }
+            else if (raw.Kind == CollabMentionKinds.Session)
+            {
+                hostSessionIds.Add(raw.TargetId);
+            }
+
+            all.Add(raw);
+        }
+
+        foreach (var target in _crossHostMentionTargets)
+        {
+            if (target.Kind == MobileMentionKinds.RemoteDeviceAgent
+                && CollabMentionKinds.TryParseDeviceAgent(target.TargetId, out var devHostId, out var devAgentId)
+                && hostDeviceAgents.Contains((devHostId, devAgentId.ToLowerInvariant())))
+            {
+                continue;
+            }
+
+            if (target.Kind == MobileMentionKinds.RemoteSession
+                && target.TargetSession is { } remoteSession
+                && hostSessionIds.Contains(remoteSession.Id))
+            {
+                continue;
+            }
+
+            all.Add(target);
+        }
+
+        all.AddRange(_workspaceFileTargets);
+
+        foreach (var cmd in commands)
+        {
+            if (!cmd.IsSkill) continue;
+            all.Add(new ConversationMentionTarget(
+                Kind: MentionText.SkillKind,
+                TargetId: cmd.Name,
+                Name: cmd.InsertToken,
+                Detail: cmd.Name,
+                Subtitle: string.IsNullOrWhiteSpace(cmd.Description) ? null : cmd.Description,
+                SkillCommand: cmd));
+        }
+
+        return all;
+    }
+
+    /// <summary>0 on exact match, 1 on prefix match, 2 on substring match, -1 when nothing matches.</summary>
+    private static int ScoreMentionMatch(ConversationMentionTarget target, string query)
+    {
+        if (query.Length == 0) return 0;
+
+        if (string.Equals(target.Name, query, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(target.TargetId, query, StringComparison.OrdinalIgnoreCase)
+            || (target.Aliases?.Any(a => string.Equals(a, query, StringComparison.OrdinalIgnoreCase)) ?? false))
+        {
+            return 0;
+        }
+
+        if (target.Name.StartsWith(query, StringComparison.OrdinalIgnoreCase)
+            || (target.HostName?.StartsWith(query, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (target.AgentId?.StartsWith(query, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (target.Aliases?.Any(a => a.StartsWith(query, StringComparison.OrdinalIgnoreCase)) ?? false))
+        {
+            return 1;
+        }
+
+        if (target.Name.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || (target.Detail?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (target.HostName?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+            || target.TargetId.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || (target.AgentId?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (target.Subtitle?.Contains(query, StringComparison.OrdinalIgnoreCase) ?? false)
+            || (target.Aliases?.Any(a => a.Contains(query, StringComparison.OrdinalIgnoreCase)) ?? false))
+        {
+            return 2;
+        }
+
+        return -1;
     }
 }
