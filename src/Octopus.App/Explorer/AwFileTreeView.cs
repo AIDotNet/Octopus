@@ -803,9 +803,14 @@ public sealed class AwFileTreeView : Component
         }
 
         var flatRows = new List<AwFileTreeNode>();
-        if (isNameSearchActive && NameSearchResults is { Count: > 0 })
+        // Only fall back to filtering loaded nodes when workspace search is unavailable.
+        if (isNameSearchActive && NameSearchResults is not null)
         {
-            flatRows.AddRange(NameSearchResults);
+            foreach (var node in NameSearchResults)
+            {
+                if (!ShowHiddenFiles && (node.RelativePath.StartsWith('.') || node.RelativePath.Contains("/.", StringComparison.Ordinal))) continue;
+                flatRows.Add(node);
+            }
         }
         else
         {

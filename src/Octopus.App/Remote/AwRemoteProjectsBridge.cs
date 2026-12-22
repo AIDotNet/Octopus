@@ -380,7 +380,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
                 _explorerState.ProjectName = _projects.Current?.Name ?? ExtractRemoteName(remotePath);
                 _explorerState.WorkspaceBranchBanner = null;
                 _explorerState.RootFiles.Clear();
-                _explorerState.NameSearchResults.Clear();
+                _explorerState.NameSearchResults = [];
                 _explorerState.GitRepositories.Clear();
                 _explorerState.SearchResults.Clear();
                 _explorerState.SearchError = null;

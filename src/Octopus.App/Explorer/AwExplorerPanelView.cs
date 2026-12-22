@@ -950,7 +950,7 @@ public sealed class AwExplorerPanelView : Component
             {
                 RenderVersion = _filesVersion,
                 RootNodes = State.RootFiles,
-                NameSearchResults = State.NameSearchResults,
+                NameSearchResults = State.CanSearchLocalFiles && OnSearchSubmitted is not null ? State.NameSearchResults : null,
                 ProjectName = State.ResolvedProjectName,
                 ProjectPath = State.ProjectPath,
                 IsGitRepository = State.HasGitRepositories,
@@ -982,7 +982,11 @@ public sealed class AwExplorerPanelView : Component
                 OnUploadFiles = OnUploadFiles,
                 OnLocateActiveFile = OnLocateActiveFile,
                 OnRevealProject = OnRevealProject,
-                OnFilterChanged = v => State.FileFilterText = v,
+                OnFilterChanged = query =>
+                {
+                    State.FileFilterText = query;
+                    if (State.CanSearchLocalFiles) OnSearchSubmitted?.Invoke(query);
+                },
                 OnContentQueryChanged = v => State.SearchQuery = v,
                 OnContentIncludeGlobChanged = v => State.SearchIncludeGlob = v,
                 OnContentExcludeGlobChanged = v => State.SearchExcludeGlob = v,
@@ -1277,7 +1281,8 @@ public sealed class AwExplorerPanelView : Component
                 or nameof(AwExplorerPanelState.FileFilterText)
                 or nameof(AwExplorerPanelState.SelectedFilePath)
                 or nameof(AwExplorerPanelState.IsLoadingFiles)
-                or nameof(AwExplorerPanelState.RootFiles):
+                or nameof(AwExplorerPanelState.RootFiles)
+                or nameof(AwExplorerPanelState.NameSearchResults):
                 _filesVersion++;
                 break;
             default:
@@ -1521,7 +1526,6 @@ public sealed class AwExplorerPanelView : Component
         _subscribedState.PropertyChanged += HandleExplorerStatePropertyChanged;
         _subscribedState.BatchCommitted += HandleBatchCommitted;
         _subscribedState.RootFiles.CollectionChanged += HandleFilesCollectionChanged;
-        _subscribedState.NameSearchResults.CollectionChanged += HandleFilesCollectionChanged;
         _subscribedState.GitRepositories.CollectionChanged += HandleGitRepositoriesChanged;
         _subscribedState.SearchResults.CollectionChanged += HandleSearchResultsChanged;
         _subscribedState.Tunnels.CollectionChanged += HandleTunnelsChanged;
@@ -1552,7 +1556,6 @@ public sealed class AwExplorerPanelView : Component
         _subscribedState.PropertyChanged -= HandleExplorerStatePropertyChanged;
         _subscribedState.BatchCommitted -= HandleBatchCommitted;
         _subscribedState.RootFiles.CollectionChanged -= HandleFilesCollectionChanged;
-        _subscribedState.NameSearchResults.CollectionChanged -= HandleFilesCollectionChanged;
         _subscribedState.GitRepositories.CollectionChanged -= HandleGitRepositoriesChanged;
         _subscribedState.SearchResults.CollectionChanged -= HandleSearchResultsChanged;
         _subscribedState.Tunnels.CollectionChanged -= HandleTunnelsChanged;

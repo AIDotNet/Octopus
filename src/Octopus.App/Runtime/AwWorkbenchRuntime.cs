@@ -86,6 +86,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     private const int InitialFileTreeDepth = 1;
     private const int MaxFileTreeEntriesPerDirectory = 200;
     private long _explorerRefreshGeneration;
+    private long _contentSearchGeneration;
+    private CancellationTokenSource? _nameSearchCts;
+    internal const int MaxNameSearchResults = 200;
     private const int MaxSearchMatches = 120;
     private const int MaxQuickJumpIndexedFiles = 1000;
     private const int MaxQuickJumpHistoricalSessions = 25;
@@ -283,6 +286,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         ExplorerState = explorerState ?? new AwExplorerPanelState();
         ExplorerState.SetSavedPluginOrder(_settings.Current.RightPanel.PluginPanelOrder);
         ExplorerState.PluginOrderChanged += HandleExplorerPluginOrderChanged;
+        ExplorerState.PropertyChanged += OnSearchWorkspaceChanged;
         if (_botBridge is not null)
         {
             _botBridge.RemoteHostClientResolver = ResolveRemoteHostClient;
@@ -2280,6 +2284,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 }
 
                 UpdateProjectFileWatcher(fullRoot);
+                RefreshNameSearchIfActive();
 
                 SyncRunConfigsForCurrentProject();
                 SyncTunnelsForCurrentProject();
@@ -5513,6 +5518,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     public async Task SearchInProjectAsync(string query, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        var generation = Interlocked.Increment(ref _contentSearchGeneration);
         ExplorerState.SearchQuery = query ?? string.Empty;
         ExplorerState.SearchResults.Clear();
         ExplorerState.SearchError = null;
@@ -5520,7 +5526,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         var root = ExplorerState.ProjectPath;
         if (string.IsNullOrWhiteSpace(query)
-            || string.IsNullOrWhiteSpace(root)
+            || !ExplorerState.CanSearchLocalFiles
             || (_projects.Current is { } searchProject && !ProjectLocation.IsOnThisComputer(searchProject))
             || !Directory.Exists(root))
         {
@@ -5550,6 +5556,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         ExplorerState.IsSearching = true;
         NotifyStateChanged();
 
+        var groups = new List<AwSearchResultGroup>();
+        var truncated = false;
+        string? error = null;
         try
         {
             var excludeRaw = string.IsNullOrWhiteSpace(ExplorerState.SearchExcludeGlob)
@@ -5565,7 +5574,6 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
             var byFile = new Dictionary<string, List<AwSearchResultMatch>>(StringComparer.OrdinalIgnoreCase);
             var count = 0;
-            var truncated = false;
 
             await foreach (var match in _fileSearch.SearchContentAsync(
                 root,
@@ -5604,19 +5612,28 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             foreach (var (filePath, matches) in byFile)
             {
                 var rel = Path.GetRelativePath(root, filePath).Replace('\\', '/');
-                ExplorerState.SearchResults.Add(new AwSearchResultGroup(filePath, rel, matches));
+                groups.Add(new AwSearchResultGroup(filePath, rel, matches));
             }
-
-            ExplorerState.IsSearchTruncated = truncated;
         }
         catch (ArgumentException ex)
         {
-            ExplorerState.SearchError = ex.Message;
+            error = ex.Message;
         }
         finally
         {
-            ExplorerState.IsSearching = false;
-            NotifyStateChanged();
+            await _platformServices.Dispatcher.InvokeAsync(() =>
+            {
+                if (_disposed || generation != Volatile.Read(ref _contentSearchGeneration)) return;
+                ExplorerState.IsSearching = false;
+                if (ExplorerState.ProjectPath == root && !cancellationToken.IsCancellationRequested)
+                {
+                    foreach (var group in groups) ExplorerState.SearchResults.Add(group);
+                    ExplorerState.IsSearchTruncated = truncated;
+                    ExplorerState.SearchError = error;
+                }
+
+                NotifyStateChanged();
+            }, CancellationToken.None).ConfigureAwait(false);
         }
     }
 
@@ -5631,24 +5648,103 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         var root = ExplorerState.ProjectPath;
         var trimmed = query?.Trim() ?? string.Empty;
-        if (trimmed.Length == 0
-            || string.IsNullOrWhiteSpace(root)
-            || (_projects.Current is { } nameSearchProject && !ProjectLocation.IsOnThisComputer(nameSearchProject))
-            || !Directory.Exists(root))
+        using var request = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        ReplaceNameSearch(request);
+        try
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            var canSearchLocal = ExplorerState.CanSearchLocalFiles
+                && (_projects.Current is not { } nameSearchProject || ProjectLocation.IsOnThisComputer(nameSearchProject));
+            if (trimmed.Length == 0 || !canSearchLocal || !Directory.Exists(root))
+            {
+                RunOnUi(() =>
+                {
+                    if (_disposed || request.IsCancellationRequested || !ReferenceEquals(_nameSearchCts, request)) return;
+                    ExplorerState.NameSearchResults = [];
+                    NotifyStateChanged();
+                });
+                return [];
+            }
+
+            var results = await FindFilesByNameAsync(root, trimmed, request.Token).ConfigureAwait(false);
+            await _platformServices.Dispatcher.InvokeAsync(() =>
+            {
+                if (_disposed || request.IsCancellationRequested || !ReferenceEquals(_nameSearchCts, request)) return;
+                ExplorerState.NameSearchResults = results;
+                NotifyStateChanged();
+            }, request.Token).ConfigureAwait(false);
+            return results;
+        }
+        catch (OperationCanceledException) when (request.IsCancellationRequested && !cancellationToken.IsCancellationRequested)
+        {
+            return [];
+        }
+        finally
+        {
+            Interlocked.CompareExchange(ref _nameSearchCts, null, request);
+        }
+    }
+
+    private void RefreshNameSearchIfActive()
+    {
+        if (ExplorerState.CanSearchLocalFiles && ExplorerState.SearchMode == AwExplorerSearchMode.Name
+            && !string.IsNullOrWhiteSpace(ExplorerState.FileFilterText))
+        {
+            _ = SearchFilesByNameAsync(ExplorerState.FileFilterText);
+        }
+    }
+
+    private void OnSearchWorkspaceChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (_disposed) return;
+        if (e.PropertyName is nameof(AwExplorerPanelState.ShowHiddenFiles) or nameof(AwExplorerPanelState.SearchMode))
         {
             RunOnUi(() =>
             {
-                ExplorerState.NameSearchResults.Clear();
-                NotifyStateChanged();
+                if (!_disposed) RefreshNameSearchIfActive();
             });
-            return [];
         }
+        else if (e.PropertyName is nameof(AwExplorerPanelState.ProjectPath) or nameof(AwExplorerPanelState.IsRemoteWorkspace)
+            or nameof(AwExplorerPanelState.IsCloudWorkspace))
+        {
+            ReplaceNameSearch(null);
+            // Content matches carry absolute paths used by Replace All.
+            Interlocked.Increment(ref _contentSearchGeneration);
+            RunOnUi(() =>
+            {
+                if (_disposed) return;
+                ExplorerState.FileFilterText = string.Empty;
+                ExplorerState.NameSearchResults = [];
+                ExplorerState.SearchQuery = string.Empty;
+                ExplorerState.SearchResults.Clear();
+                ExplorerState.SearchError = null;
+                ExplorerState.IsSearchTruncated = false;
+                ExplorerState.IsSearching = false;
+            });
+        }
+    }
 
+    private void ReplaceNameSearch(CancellationTokenSource? next)
+    {
+        var previous = Interlocked.Exchange(ref _nameSearchCts, next);
+        try
+        {
+            previous?.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+            // The previous search finished between the exchange and cancellation.
+        }
+    }
+
+    private async Task<List<AwFileTreeNode>> FindFilesByNameAsync(string root, string query, CancellationToken cancellationToken)
+    {
         var statusByFullPath = BuildCurrentGitStatusMap();
         var results = new List<AwFileTreeNode>();
         var seen = new HashSet<string>(OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
 
-        await foreach (var entry in _fileSearch.SearchNamesAsync(root, trimmed, cancellationToken).ConfigureAwait(false))
+        var entries = _fileSearch.SearchNamesAsync(root, query, ExplorerState.ShowHiddenFiles, cancellationToken);
+        await foreach (var entry in entries.ConfigureAwait(false))
         {
             var full = Path.GetFullPath(entry.FullPath);
             if (!seen.Add(full))
@@ -5664,27 +5760,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
             statusByFullPath.TryGetValue(full, out var letter);
             results.Add(new AwFileTreeNode(full, entry.Name, rel, entry.IsDirectory, depth: 0, gitStatusLetter: letter));
-            if (results.Count >= 200)
+            if (results.Count >= MaxNameSearchResults)
             {
                 break;
             }
         }
-
-        await _platformServices.Dispatcher.InvokeAsync(() =>
-        {
-            if (_disposed)
-            {
-                return;
-            }
-
-            ExplorerState.NameSearchResults.Clear();
-            foreach (var node in results)
-            {
-                ExplorerState.NameSearchResults.Add(node);
-            }
-
-            NotifyStateChanged();
-        }, cancellationToken).ConfigureAwait(false);
 
         return results;
     }
@@ -5779,17 +5859,27 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             NotifyStateChanged();
         });
 
-        if (!string.IsNullOrWhiteSpace(ExplorerState.SearchQuery))
-        {
-            await SearchInProjectAsync(ExplorerState.SearchQuery, cancellationToken).ConfigureAwait(false);
-        }
+        await RefreshAfterReplaceAsync(cancellationToken).ConfigureAwait(false);
+        return restoredFiles.Count;
+    }
 
-        if (!string.IsNullOrWhiteSpace(ExplorerState.ProjectPath))
+    private async Task RefreshAfterReplaceAsync(CancellationToken cancellationToken)
+    {
+        // Replace and undo finish on a worker. The user may have changed the query while files were being written.
+        var search = Task.CompletedTask;
+        await _platformServices.Dispatcher.InvokeAsync(() =>
+        {
+            if (!_disposed && ExplorerState.CanSearchLocalFiles && !string.IsNullOrWhiteSpace(ExplorerState.SearchQuery))
+            {
+                search = SearchInProjectAsync(ExplorerState.SearchQuery, cancellationToken);
+            }
+        }, cancellationToken).ConfigureAwait(false);
+        await search.ConfigureAwait(false);
+
+        if (!_disposed && ExplorerState.CanSearchLocalFiles)
         {
             await RefreshExplorerAsync(ExplorerState.ProjectPath, cancellationToken).ConfigureAwait(false);
         }
-
-        return restoredFiles.Count;
     }
 
     /// <summary>Lists branches for <paramref name="repo"/> via <see cref="IGitService"/> and opens the QuickJump switcher.</summary>
@@ -7067,6 +7157,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         _disposed = true;
         LiveRuntimes.TryRemove(this, out _);
+        ExplorerState.PropertyChanged -= OnSearchWorkspaceChanged;
+        ReplaceNameSearch(null);
         _acpIdleReaper?.Dispose();
         _acpIdleReaper = null;
         UnsubscribeEvents();
@@ -7189,6 +7281,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         else
         {
             SyncFromProjectService();
+            if (!isCurrentProject && ReferenceEquals(_projects.Current, project)
+                && !ExplorerState.IsRemoteWorkspace && !ExplorerState.IsCloudWorkspace)
+            {
+                // A recent session can activate a different project without going through SelectProjectAsync.
+                _ = RefreshExplorerAsync(project.Path);
+            }
+
             RefreshQuickJumpSources();
             NotifyStateChanged();
         }
@@ -11333,7 +11432,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             ExplorerState.SshHost = null;
             ExplorerState.ShowTunnelsTab = false;
             ExplorerState.RootFiles.Clear();
-            ExplorerState.NameSearchResults.Clear();
+            ExplorerState.NameSearchResults = [];
             ExplorerState.GitRepositories.Clear();
             ExplorerState.SearchResults.Clear();
             ExplorerState.SearchError = null;
@@ -18972,11 +19071,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (totalReplacements > 0)
         {
-            await SearchInProjectAsync(query, cancellationToken).ConfigureAwait(false);
-            if (!string.IsNullOrWhiteSpace(ExplorerState.ProjectPath))
-            {
-                await RefreshExplorerAsync(ExplorerState.ProjectPath, cancellationToken).ConfigureAwait(false);
-            }
+            await RefreshAfterReplaceAsync(cancellationToken).ConfigureAwait(false);
         }
 
         return totalReplacements;

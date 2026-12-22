@@ -1006,7 +1006,10 @@ public sealed partial class AwExplorerPanelState : ObservableObject
 
     public ObservableCollection<AwFileTreeNode> RootFiles { get; } = [];
 
-    public ObservableCollection<AwFileTreeNode> NameSearchResults { get; } = [];
+    internal bool CanSearchLocalFiles => !IsRemoteWorkspace && !IsCloudWorkspace && !string.IsNullOrWhiteSpace(ProjectPath);
+
+    [ObservableProperty]
+    public partial IReadOnlyList<AwFileTreeNode> NameSearchResults { get; internal set; } = [];
 
     public ObservableCollection<AwGitRepositoryGroup> GitRepositories { get; } = [];
 

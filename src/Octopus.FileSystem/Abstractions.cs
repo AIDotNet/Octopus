@@ -129,6 +129,10 @@ public interface IFileSearchService
     /// <summary>Files and folders whose name contains <paramref name="query"/> (case-insensitive), best matches first.</summary>
     IAsyncEnumerable<FileEntry> SearchNamesAsync(string root, string query, CancellationToken cancellationToken = default);
 
+    /// <summary>Optionally skip hidden entries and subtrees before ranking and limiting matches.</summary>
+    IAsyncEnumerable<FileEntry> SearchNamesAsync(string root, string query, bool includeHidden, CancellationToken cancellationToken = default) =>
+        SearchNamesAsync(root, query, cancellationToken);
+
     /// <summary>
     /// Lines that contain <paramref name="query"/> (case-insensitive) in text files below <paramref name="root"/>.
     /// Skips binary files, files over 1 MB and the folders nobody wants searched (.git, node_modules, bin, obj, …).
