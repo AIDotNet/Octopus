@@ -1652,6 +1652,7 @@
     <unit id="AgentGuiQuoteReply"><segment><source>Quote reply</source></segment></unit>
     <unit id="AgentGuiSideQuest"><segment><source>New session with selection</source></segment></unit>
     <unit id="AgentGuiSessionHistory"><segment><source>ACP sessions</source></segment></unit>
+    <unit id="AgentGuiSlashSessionsDescription"><segment><source>Quickly open session history to switch conversations</source></segment></unit>
     <unit id="AgentGuiSessionHistoryEmpty"><segment><source>No saved ACP sessions found for this workspace.</source></segment></unit>
     <unit id="AgentGuiSessionDelete"><segment><source>Delete session</source></segment></unit>
     <unit id="AgentGuiSessionSwitch"><segment><source>Load session</source></segment></unit>

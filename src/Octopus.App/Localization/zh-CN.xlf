@@ -1653,6 +1653,7 @@
     <unit id="AgentGuiQuoteReply"><segment><source>Quote reply</source><target state="translated">引用回复</target></segment></unit>
     <unit id="AgentGuiSideQuest"><segment><source>New session with selection</source><target state="translated">带着选中内容开新会话</target></segment></unit>
     <unit id="AgentGuiSessionHistory"><segment><source>ACP sessions</source><target state="translated">ACP 会话历史</target></segment></unit>
+    <unit id="AgentGuiSlashSessionsDescription"><segment><source>Quickly open session history to switch conversations</source><target state="translated">快速打开会话历史并切换会话记录</target></segment></unit>
     <unit id="AgentGuiSessionHistoryEmpty"><segment><source>No saved ACP sessions found for this workspace.</source><target state="translated">当前工作区暂无可恢复的 ACP 会话。</target></segment></unit>
     <unit id="AgentGuiSessionDelete"><segment><source>Delete session</source><target state="translated">删除会话</target></segment></unit>
     <unit id="AgentGuiSessionSwitch"><segment><source>Load session</source><target state="translated">加载会话</target></segment></unit>

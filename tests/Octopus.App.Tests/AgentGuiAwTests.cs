@@ -313,6 +313,53 @@ public sealed class AgentGuiAwTests
     }
 
     [Fact]
+    public void AgentComposerView_sessions_slash_command_opens_history_without_sending_prompt()
+    {
+        using var session = AwTestApp.Fresh();
+        var composerState = new AwComposerState();
+        composerState.MentionPicker.AllItems.Add(new AwMentionRow("cmd-1", "/review", "/review", AwMentionCategory.Commands, Subtitle: "Run code review"));
+
+        AwComposerSendPayload? sentPayload = null;
+        var openedHistory = 0;
+        var composerView = new AwAgentComposerView
+        {
+            State = composerState,
+            OnSend = payload => sentPayload = payload,
+            OnOpenSessionHistory = () => openedHistory++,
+        };
+
+        using var mounted = session.MountNode(composerView, new Size(920, 320));
+
+        // Typing /sessions opens the slash picker with the built-in command first.
+        composerState.InputText = "/sessions";
+        composerState.MentionPicker.OpenSlashCommands("sessions");
+        session.PumpFrames(2);
+        var rows = composerState.MentionPicker.FilteredRows;
+        var row = Assert.Single(rows);
+        Assert.True(row.IsBuiltIn);
+        Assert.Equal("builtin-sessions", row.Id);
+        Assert.Equal("/sessions", row.Title);
+        Assert.Equal("builtin:builtin-sessions", composerState.MentionPicker.DisplayRows[0].Key);
+        Assert.Equal(0, composerState.MentionPicker.SelectedIndex);
+
+        // Selecting /sessions clears the draft, closes the picker and opens history instead of sending.
+        composerView.ApplyMentionSelection(row);
+        session.PumpFrames(2);
+        Assert.Equal(string.Empty, composerState.InputText);
+        Assert.False(composerState.MentionPicker.IsOpen);
+        Assert.Equal(1, openedHistory);
+        Assert.Null(sentPayload);
+
+        // Direct submission of /sessions (picker closed) also runs the command without sending to the agent.
+        composerState.InputText = "/sessions";
+        Assert.True(composerView.Submit());
+        session.PumpFrames(2);
+        Assert.Equal(string.Empty, composerState.InputText);
+        Assert.Equal(2, openedHistory);
+        Assert.Null(sentPayload);
+    }
+
+    [Fact]
     public void AgentComposerView_handles_mentions_attachments_custom_agents_sliders_voice_and_send()
     {
         using var session = AwTestApp.Fresh();

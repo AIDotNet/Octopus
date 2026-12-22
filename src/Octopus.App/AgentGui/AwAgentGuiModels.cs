@@ -2455,7 +2455,8 @@ public sealed record AwMentionRow(
     string? FileIconKey = null,
     bool IsCategoryEntry = false,
     bool IsRunning = false,
-    string? PluginSlashCommandId = null);
+    string? PluginSlashCommandId = null,
+    bool IsBuiltIn = false);
 
 public enum AwMentionDisplayRowKind
 {
@@ -2861,9 +2862,11 @@ public sealed partial class AwMentionPickerState : ObservableObject
             var q = Query.Trim();
             if (Mode == AwMentionPickerMode.SlashCommand)
             {
-                return AllItems
-                    .Where(r => r.Category == AwMentionCategory.Commands && MatchesQuery(r, q))
+                var slashRows = GetBuiltInSlashCommandRows()
+                    .Where(r => MatchesQuery(r, q))
                     .ToList();
+                slashRows.AddRange(AllItems.Where(r => r.Category == AwMentionCategory.Commands && MatchesQuery(r, q)));
+                return slashRows;
             }
 
             var buckets = BucketMentionItems(q);
@@ -2996,9 +2999,38 @@ public sealed partial class AwMentionPickerState : ObservableObject
         }
     }
 
+    private static IEnumerable<AwMentionRow> GetBuiltInSlashCommandRows()
+    {
+        yield return new AwMentionRow(
+            Id: "builtin-sessions",
+            Title: "/sessions",
+            InsertText: "/sessions",
+            Category: AwMentionCategory.Commands,
+            Subtitle: AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSessionsDescription),
+            IsBuiltIn: true);
+    }
+
     private List<AwMentionDisplayRow> BuildSlashCommandDisplayRows(string query)
     {
         var rows = new List<AwMentionDisplayRow>();
+        foreach (var item in GetBuiltInSlashCommandRows())
+        {
+            if (!MatchesQuery(item, query))
+            {
+                continue;
+            }
+
+            rows.Add(new AwMentionDisplayRow(
+                Key: "builtin:" + item.Id,
+                Kind: AwMentionDisplayRowKind.Suggestion,
+                Category: AwMentionCategory.Commands,
+                Title: item.Title,
+                Subtitle: item.Subtitle,
+                BadgeText: item.BadgeText,
+                Source: item,
+                IsSlashCommand: true));
+        }
+
         foreach (var item in AllItems)
         {
             if (item.Category != AwMentionCategory.Commands || !MatchesQuery(item, query))

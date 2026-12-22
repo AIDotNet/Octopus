@@ -403,6 +403,7 @@
                              OnConfigureCustomAgents="@OnConfigureCustomAgents"
                              OnVoiceRecordingChanged="@OnVoiceRecordingChanged"
                              OnOpenSettings="@OnOpenSettings"
+                             OnOpenSessionHistory="@OnOpenHistory"
                              OnRefreshModels="@OnRefreshModels"
                              OnEngineTabSelected="@OnEngineTabSelected"
                              OnBackendSelected="@OnBackendSelected"
