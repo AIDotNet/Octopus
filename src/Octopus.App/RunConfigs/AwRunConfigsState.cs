@@ -129,7 +129,47 @@ public sealed partial class AwRunConfigsState : ObservableObject
 
     partial void OnEditWorkingDirectoryChanged(string value) => UpdateEffectiveCwdPreview();
 
-    partial void OnCanManageChanged(bool value) => OnPropertyChanged(nameof(CanExportTeamConfig));
+    partial void OnCanManageChanged(bool value)
+    {
+        if (!value)
+        {
+            var hadRunning = _runningIds.Count > 0;
+            CancelEdit();
+            _runningIds.Clear();
+            EditorError = null;
+            CwdError = null;
+            if (hadRunning)
+            {
+                OnPropertyChanged(nameof(RunningCount));
+            }
+        }
+
+        OnPropertyChanged(nameof(CanExportTeamConfig));
+    }
+
+    public void Reset()
+    {
+        var hadRunning = _runningIds.Count > 0;
+        _runningIds.Clear();
+        CancelEdit();
+        EditName = string.Empty;
+        EditCommand = string.Empty;
+        EditWorkingDirectory = string.Empty;
+        Configurations.Clear();
+        Workspaces.Clear();
+        EditEnvRows.Clear();
+        EditorError = null;
+        CwdError = null;
+        TargetWorkspacePath = string.Empty;
+        SelectedWorkspaceId = null;
+        ShowUntrustedTeamNotice = false;
+        UntrustedTeamRunConfigCount = 0;
+        UntrustedTeamNoticeText = string.Empty;
+        if (hadRunning)
+        {
+            OnPropertyChanged(nameof(RunningCount));
+        }
+    }
 
     public void SelectWorkspace(string workspaceId)
     {

@@ -226,7 +226,10 @@
                                                 SectionKey="@SelectedKey"
                                                 IsOnline="@CurrentDevice.IsOnline"
                                                 IsCloud="@CurrentDevice.IsCloud"
+                                                IsHibernated="@CurrentRemoteIsHibernated"
+                                                CloudMachineId="@CurrentRemoteCloudMachineId"
                                                 RemoteClientRuntime="@EffectiveRemoteClientRuntime"
+                                                RelayAccess="@EffectiveRelayAccess"
                                                 OnPushFromLocal="@(() => { SyncError = ""; IsSyncModalOpen = true; })"
                                                 OnSwitchToLocal="@(() => SelectDevice(AwSettingsDeviceOption.LocalKey))"
                                                 OnWoken="@(() => RemoteSettingsRevision++)" />
@@ -735,6 +738,70 @@
         SelectedDeviceKey.StartsWith("remote:", StringComparison.Ordinal) && SelectedDeviceKey.Length > "remote:".Length
             ? SelectedDeviceKey["remote:".Length..]
             : null;
+
+    private string? CurrentRemoteCloudMachineId
+    {
+        get
+        {
+            var hostId = CurrentRemoteHostId;
+            if (string.IsNullOrWhiteSpace(hostId))
+            {
+                return null;
+            }
+
+            if (EffectiveCloudAutoStartService is { Machine: { } personal }
+                && (EffectiveCloudAutoStartService.IsCloudHost(hostId)
+                    || string.Equals(personal.DeviceId, hostId, StringComparison.Ordinal)))
+            {
+                return personal.Id;
+            }
+
+            if (AwSettingsServices.Resolve<AwTeamSyncBridge>(null) is { } teamSync)
+            {
+                var teamMachine = teamSync.CloudMachines.FirstOrDefault(m =>
+                    !string.IsNullOrWhiteSpace(m.DeviceId)
+                    && string.Equals(m.DeviceId, hostId, StringComparison.Ordinal));
+                if (teamMachine is not null)
+                {
+                    return teamMachine.Id;
+                }
+            }
+
+            return null;
+        }
+    }
+
+    private bool CurrentRemoteIsHibernated
+    {
+        get
+        {
+            var hostId = CurrentRemoteHostId;
+            if (string.IsNullOrWhiteSpace(hostId))
+            {
+                return false;
+            }
+
+            if (EffectiveCloudAutoStartService is { Machine: { } personal }
+                && (EffectiveCloudAutoStartService.IsCloudHost(hostId)
+                    || string.Equals(personal.DeviceId, hostId, StringComparison.Ordinal)))
+            {
+                return string.Equals(personal.State, "hibernated", StringComparison.OrdinalIgnoreCase);
+            }
+
+            if (AwSettingsServices.Resolve<AwTeamSyncBridge>(null) is { } teamSync)
+            {
+                var teamMachine = teamSync.CloudMachines.FirstOrDefault(m =>
+                    !string.IsNullOrWhiteSpace(m.DeviceId)
+                    && string.Equals(m.DeviceId, hostId, StringComparison.Ordinal));
+                if (teamMachine is not null)
+                {
+                    return string.Equals(teamMachine.State, "hibernated", StringComparison.OrdinalIgnoreCase);
+                }
+            }
+
+            return false;
+        }
+    }
 
     private string CurrentSectionTitle =>
         _allNavItems.FirstOrDefault(i => string.Equals(i.Key, SelectedKey, StringComparison.Ordinal))?.Title ?? SelectedKey;

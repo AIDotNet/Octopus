@@ -503,6 +503,9 @@ public sealed class AwDockLayoutView : Component
         && ReferenceEquals(Workspace, o.Workspace)
         && DockVersion == o.DockVersion
         && RevealVersion == o.RevealVersion
+        && (OnOpenPaneExternal is not null) == (o.OnOpenPaneExternal is not null)
+        && (OnRevealPaneFile is not null) == (o.OnRevealPaneFile is not null)
+        && (OnCopyPanePath is not null) == (o.OnCopyPanePath is not null)
         && (TopBarChromeKey.HasValue && o.TopBarChromeKey.HasValue
             ? TopBarChromeKey.Value == o.TopBarChromeKey.Value
             : ReferenceEquals(TopLeading, o.TopLeading) && ReferenceEquals(TopTrailing, o.TopTrailing));

@@ -605,6 +605,85 @@ public sealed class LiveRuntimeIntegrationTests
     }
 
     [Fact]
+    public async Task Closing_agent_top_tab_keeps_sidebar_session_detaches_view_and_reopens_live_state()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "agent-tab-hide-project");
+        var fakeFactory = new FakeStreamingTransportFactory();
+
+        try
+        {
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(fakeFactory));
+            });
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "Tab Hide Project", activate: true, ct);
+
+            var project = Assert.IsType<Project>(AwAppHost.Get<IProjectService>().Current);
+            var pane = runtime.OpenAgentTab("claude");
+            Assert.NotNull(pane);
+            var itemId = pane!.Id;
+            var initialView = Assert.IsType<AwAgentGuiTabView>(pane.Content);
+            var controller = Assert.IsType<AwAcpSessionController>(runtime.FindAgentSession(itemId));
+
+            Assert.True(await runtime.SendAgentPromptAsync(itemId, CreateSendPayload("Keep this session alive"), ct));
+            Assert.Equal(2, initialView.State.Messages.Count);
+
+            // Closing the top tab (without force) hides only the tab, keeping the left sidebar session and live controller.
+            var dock = Assert.IsType<AwProjectDockController>(runtime.ActiveProjectDock);
+            Assert.True(await dock.CloseTabAsync(itemId));
+            Assert.Equal(0, dock.PaneCount);
+            Assert.False(dock.Panes.ContainsKey(itemId));
+
+            var trackedItem = Assert.Single(project.Items, i => string.Equals(i.Id, itemId, StringComparison.Ordinal));
+            Assert.True(trackedItem.TabClosed);
+            var sidebarRow = Assert.Single(
+                runtime.SidebarState.GetAllSessions(project.Id),
+                s => string.Equals(s.Id, itemId, StringComparison.Ordinal));
+            Assert.Same(controller, runtime.FindAgentSession(itemId));
+            Assert.Equal(1, runtime.ActiveAgentSessionCount);
+
+            var handle = Assert.IsType<AwTabContentHandle>(runtime.TabRegistry.Find(itemId));
+            Assert.False(handle.IsHostVisible);
+            Assert.False(handle.IsReleased);
+            Assert.Equal(1, Assert.IsType<AwTabContentRegistry>(runtime.TabRegistry).DetachedCount);
+
+            // Clicking the session row in the left sidebar reopens a fresh AwAgentGuiTabView bound to the same live session.
+            runtime.SidebarState.ActivateSession(sidebarRow);
+            Assert.False(trackedItem.TabClosed);
+            Assert.Equal(1, dock.PaneCount);
+            Assert.True(dock.Panes.TryGetValue(itemId, out var reopenedPane));
+            var reopenedView = Assert.IsType<AwAgentGuiTabView>(reopenedPane!.Content);
+            Assert.NotSame(initialView, reopenedView);
+            Assert.Same(initialView.State, reopenedView.State);
+            Assert.Same(controller, runtime.FindAgentSession(itemId));
+            Assert.Equal(2, reopenedView.State.Messages.Count);
+            Assert.True(handle.IsHostVisible);
+
+            // Closing the top tab again and then closing from the left sidebar permanently removes & disposes the session.
+            Assert.True(await dock.CloseTabAsync(itemId));
+            Assert.Equal(0, dock.PaneCount);
+            Assert.Equal(1, runtime.ActiveAgentSessionCount);
+
+            runtime.SidebarState.CloseSession(sidebarRow);
+            await WaitUntilAsync(() => runtime.ActiveAgentSessionCount == 0 && runtime.FindAgentSession(itemId) is null, ct);
+            Assert.DoesNotContain(project.Items, i => string.Equals(i.Id, itemId, StringComparison.Ordinal));
+            Assert.Empty(runtime.SidebarState.GetAllSessions(project.Id));
+            Assert.Null(runtime.TabRegistry.Find(itemId));
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
     public async Task Wave4_plugin_view_tab_and_file_watch_wire_into_AwWorkbenchRuntime()
     {
         var ct = TestContext.Current.CancellationToken;

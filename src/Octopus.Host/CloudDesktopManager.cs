@@ -3,18 +3,17 @@ using System.Collections.Concurrent;
 using System.Diagnostics;
 using System.Globalization;
 using System.Net.Sockets;
-using Octopus.App.Remote;
 using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
-using Octopus.Remote.Relay;
 using Octopus.Runtime.Remote;
 
 namespace Octopus.Host;
 
 /// <summary>
 /// Manages the on-demand lightweight desktop environment (TigerVNC <c>Xvnc</c> + XFCE4 + visible Chromium with CDP
-/// on <c>127.0.0.1:9222</c>) inside an Octopus Cloud sandbox. Enforces paid-plan entitlement, lazily starts processes
-/// on first client attach, bridges RFB sockets over the encrypted remote channel, and reclaims idle desktop memory.
+/// on <c>127.0.0.1:9222</c>) inside an Octopus Cloud sandbox. Lazily starts processes on first client attach,
+/// bridges RFB/ODP sockets over the encrypted remote channel (metered through normal relay/cloud traffic), and
+/// reclaims idle desktop memory.
 /// </summary>
 internal sealed class CloudDesktopManager : ICloudDesktopHostService
 {
@@ -24,12 +23,9 @@ internal sealed class CloudDesktopManager : ICloudDesktopHostService
     private const string XvncBinary = "/usr/bin/Xvnc";
     private const string XstartupScript = "/usr/local/bin/octopus-desktop-xstartup";
     private const string ChromeWrapper = "/usr/local/bin/octopus-chrome";
-    private static readonly TimeSpan EntitlementCacheTtl = TimeSpan.FromSeconds(60);
     private static readonly TimeSpan IdleReclaimTimeout = TimeSpan.FromMinutes(15);
     private static readonly HttpClient CdpProbeHttp = new() { Timeout = TimeSpan.FromSeconds(1) };
 
-    private readonly CloudHostOptions _options;
-    private readonly RelayAccess _relay;
     private readonly SemaphoreSlim _lifecycleGate = new(1, 1);
     private readonly ConcurrentDictionary<string, IDesktopStreamAttachment> _attachments = new(StringComparer.Ordinal);
     private readonly Timer _idleTimer;
@@ -39,29 +35,24 @@ internal sealed class CloudDesktopManager : ICloudDesktopHostService
     private Process? _chromeProcess;
     private int _width = 1280;
     private int _height = 800;
-    private bool _cachedEntitled;
-    private DateTimeOffset _entitlementExpiresAt = DateTimeOffset.MinValue;
     private DateTimeOffset _lastAttachmentActivityUtc = DateTimeOffset.UtcNow;
     private int _disposed;
 
-    public CloudDesktopManager(CloudHostOptions options, RelayAccess relay)
+    public CloudDesktopManager()
     {
-        _options = options;
-        _relay = relay;
         _idleTimer = new Timer(_ => _ = ReclaimIfIdleAsync(), null, TimeSpan.FromMinutes(1), TimeSpan.FromMinutes(1));
     }
 
     public bool IsSupported => OperatingSystem.IsLinux() && File.Exists(XvncBinary);
 
-    public async Task<DesktopStatusMessage> GetStatusAsync(CancellationToken cancellationToken = default)
+    public Task<DesktopStatusMessage> GetStatusAsync(CancellationToken cancellationToken = default)
     {
         if (!IsSupported)
         {
-            return new DesktopStatusMessage { Supported = false, Entitled = false, Reason = "desktop_unsupported" };
+            return Task.FromResult(new DesktopStatusMessage { Supported = false, Entitled = false, Reason = "desktop_unsupported" });
         }
 
-        var entitled = await CheckEntitledAsync(forceRefresh: false, cancellationToken).ConfigureAwait(false);
-        return BuildStatus(entitled, entitled ? null : "desktop_not_entitled");
+        return Task.FromResult(BuildStatus(entitled: true, reason: null));
     }
 
     public async Task<DesktopStatusMessage> EnsureAsync(DesktopEnsureMessage request, CancellationToken cancellationToken = default)
@@ -69,13 +60,6 @@ internal sealed class CloudDesktopManager : ICloudDesktopHostService
         if (!IsSupported)
         {
             return new DesktopStatusMessage { Supported = false, Entitled = false, Reason = "desktop_unsupported" };
-        }
-
-        var entitled = await CheckEntitledAsync(forceRefresh: true, cancellationToken).ConfigureAwait(false);
-        if (!entitled)
-        {
-            await StopAsync(cancellationToken).ConfigureAwait(false);
-            throw new RemoteException(RemoteMethods.NotAllowed, "desktop_not_entitled");
         }
 
         await EnsureProcessesRunningAsync(request.Width, request.Height, request.LaunchChrome, request.InitialUrl, cancellationToken).ConfigureAwait(false);
@@ -91,13 +75,6 @@ internal sealed class CloudDesktopManager : ICloudDesktopHostService
         if (!IsSupported)
         {
             throw new RemoteException(RemoteProtocol.MethodNotFound, "desktop_unsupported");
-        }
-
-        var entitled = await CheckEntitledAsync(forceRefresh: true, cancellationToken).ConfigureAwait(false);
-        if (!entitled)
-        {
-            await StopAsync(cancellationToken).ConfigureAwait(false);
-            throw new RemoteException(RemoteMethods.NotAllowed, "desktop_not_entitled");
         }
 
         await EnsureProcessesRunningAsync(request.Width, request.Height, request.LaunchChrome, request.InitialUrl, cancellationToken).ConfigureAwait(false);
@@ -174,12 +151,6 @@ internal sealed class CloudDesktopManager : ICloudDesktopHostService
             throw new RemoteException(RemoteProtocol.MethodNotFound, "desktop_unsupported");
         }
 
-        var entitled = await CheckEntitledAsync(forceRefresh: false, cancellationToken).ConfigureAwait(false);
-        if (!entitled)
-        {
-            throw new RemoteException(RemoteMethods.NotAllowed, "desktop_not_entitled");
-        }
-
         var url = SanitizeBrowserUrl(request.Url);
         await EnsureProcessesRunningAsync(_width, _height, launchChrome: true, initialUrl: url, cancellationToken).ConfigureAwait(false);
         return BuildStatus(entitled: true, reason: null);
@@ -214,50 +185,6 @@ internal sealed class CloudDesktopManager : ICloudDesktopHostService
         await _idleTimer.DisposeAsync().ConfigureAwait(false);
         await StopAsync(CancellationToken.None).ConfigureAwait(false);
         _lifecycleGate.Dispose();
-    }
-
-    internal async Task<bool> CheckEntitledAsync(bool forceRefresh, CancellationToken cancellationToken)
-    {
-        if (_options.TeamMode)
-        {
-            return true;
-        }
-
-        var envOverride = Environment.GetEnvironmentVariable("OCTOPUS_CLOUD_DESKTOP_ENABLED");
-        if (string.Equals(envOverride, "1", StringComparison.Ordinal)
-            || string.Equals(envOverride, "true", StringComparison.OrdinalIgnoreCase))
-        {
-            return true;
-        }
-
-        var now = DateTimeOffset.UtcNow;
-        if (!forceRefresh && now < _entitlementExpiresAt)
-        {
-            return _cachedEntitled;
-        }
-
-        if (string.IsNullOrWhiteSpace(_options.MachineId))
-        {
-            return false;
-        }
-
-        try
-        {
-            var endpoint = await _relay.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-            if (endpoint is null)
-            {
-                return _cachedEntitled && now < _entitlementExpiresAt;
-            }
-
-            var machine = await RelayAccountClient.GetCloudMachineAsync(endpoint, _options.MachineId, cancellationToken).ConfigureAwait(false);
-            _cachedEntitled = machine?.DesktopEnabled == true;
-            _entitlementExpiresAt = DateTimeOffset.UtcNow + EntitlementCacheTtl;
-            return _cachedEntitled;
-        }
-        catch (Exception ex) when (ex is RelayException or IOException or OperationCanceledException)
-        {
-            return _cachedEntitled && now < _entitlementExpiresAt;
-        }
     }
 
     private async Task EnsureProcessesRunningAsync(

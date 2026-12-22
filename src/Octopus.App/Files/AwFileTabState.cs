@@ -407,7 +407,7 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
             return existing;
         }
 
-        var uri = LspDocumentUri ?? BuildDefaultDocumentUri(Location.FilePath);
+        var uri = LspDocumentUri ?? BuildDefaultDocumentUri(Location.DisplayPath, IsRemoteFile);
         _editorDocument = new EditorDocument(uri, Text, LanguageId);
         return _editorDocument;
     }
@@ -747,6 +747,12 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
             return false;
         }
 
+        if (IsRemoteFile && SaveHandler is null)
+        {
+            SaveError = "Remote save handler is not available.";
+            return false;
+        }
+
         var encodedBytes = AwCodeFileText.Encode(Text, _hasBom, _newLine);
         Volatile.Write(ref _suppressLocalWatchUntilTick, Environment.TickCount64 + SelfSaveSuppressionWindowMs);
 
@@ -757,7 +763,7 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
                 var toSave = AwCodeFileText.ApplyNewLine(Text, _newLine);
                 await SaveHandler(toSave, ct);
             }
-            else if (!string.IsNullOrWhiteSpace(Location.FilePath))
+            else if (!IsRemoteFile && !string.IsNullOrWhiteSpace(Location.FilePath))
             {
                 await AwAtomicFileWriter.WriteAllBytesAsync(Location.FilePath, encodedBytes, ct);
             }
@@ -1586,7 +1592,7 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
             return null;
         }
 
-        var uri = LspDocumentUri ?? BuildDefaultDocumentUri(Location.FilePath);
+        var uri = LspDocumentUri ?? BuildDefaultDocumentUri(Location.DisplayPath, IsRemoteFile);
         if (_lspBinding is not null
             && ReferenceEquals(_lspBoundEditor, editor)
             && ReferenceEquals(_lspBoundClient, LanguageClient)
@@ -2044,12 +2050,29 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
         return Task.FromResult(work());
     }
 
-    private static Uri BuildDefaultDocumentUri(string path)
+    internal static Uri BuildDefaultDocumentUri(string path, bool isRemote = false)
     {
         if (!string.IsNullOrWhiteSpace(path))
         {
             try
             {
+                if (isRemote)
+                {
+                    var normalized = path.Replace('\\', '/');
+                    if (!normalized.StartsWith('/'))
+                    {
+                        normalized = "/" + normalized;
+                    }
+
+                    var builder = new UriBuilder
+                    {
+                        Scheme = Uri.UriSchemeFile,
+                        Host = string.Empty,
+                        Path = normalized,
+                    };
+                    return builder.Uri;
+                }
+
                 return new Uri(Path.GetFullPath(path));
             }
             catch (Exception e) when (e is ArgumentException or UriFormatException or NotSupportedException)

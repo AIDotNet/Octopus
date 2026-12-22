@@ -8,9 +8,10 @@
 @using Octopus.Core.Settings
 @using Octopus.Storage
 
-<div class="@(PanelOnLeft ? "octopus-launcher-popover panel-left" : "octopus-launcher-popover")"
+<div class="@PopoverClass"
      data-slot="launcher-menu-view"
-     data-panel-on-left="@(PanelOnLeft ? "true" : "false")">
+     data-panel-on-left="@(PanelOnLeft ? "true" : "false")"
+     data-opens-upward="@(OpensUpward ? "true" : "false")">
     <div class="octopus-launcher-first" data-slot="launcher-first-level">
         @if (!string.IsNullOrWhiteSpace(WorkspaceScopeText))
         {
@@ -225,7 +226,9 @@
 
     @if (ExpandedAgent is { } activeSubAgent)
     {
-        <div class="octopus-launcher-sub" data-slot="launcher-sub-panel">
+        <div class="octopus-launcher-sub"
+             style="@SubPanelStyle"
+             data-slot="launcher-sub-panel">
             <AwAgentLaunchPanel @key="@activeSubAgent.Id"
                                 SelectedAgentId="@activeSubAgent.Id"
                                 SelectedAgentName="@activeSubAgent.Name"
@@ -285,6 +288,10 @@
     public bool CanOpenOnboarding { get; set; }
 
     public bool PanelOnLeft { get; set; }
+
+    public bool OpensUpward { get; set; }
+
+    public double? SubPanelMaxHeight { get; set; }
 
     public Action? OnOpenOnboarding { get; set; }
 
@@ -347,6 +354,18 @@
             : EffectiveAgents.FirstOrDefault(a => string.Equals(a.Id, ExpandedAgentId, StringComparison.OrdinalIgnoreCase));
 
     private static string NewTerminalHint => OperatingSystem.IsMacOS() ? "⌘T" : "Ctrl+T";
+
+    private string PopoverClass => (PanelOnLeft, OpensUpward) switch
+    {
+        (true, true) => "octopus-launcher-popover panel-left opens-upward",
+        (true, false) => "octopus-launcher-popover panel-left",
+        (false, true) => "octopus-launcher-popover opens-upward",
+        (false, false) => "octopus-launcher-popover",
+    };
+
+    private string? SubPanelStyle => SubPanelMaxHeight is { } maxHeight
+        ? FormattableString.Invariant($"max-height: {maxHeight:0.##}px;")
+        : null;
 
     protected override void OnMount()
     {

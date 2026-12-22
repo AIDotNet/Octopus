@@ -12,17 +12,17 @@ namespace Octopus.App.Sidebar;
 /// Compact 24px/28px sidebar session row supporting Agent (<see cref="AgentIcon"/> 15px SVG logo),
 /// Terminal (<c>SquareTerminal</c> 14px), File, Plugin, and WebPreview kinds, full-width ellipsis title
 /// (zero horizontal space reserved for hover actions), Calm Activity Indicators (PulseDot / ShimmerBar),
-/// overlay hover-revealed popout &amp; close actions, progressive Line 2 metadata, spawned child rows,
-/// and nested <see cref="AwSubagentListView"/>.
+/// overlay hover-revealed popout &amp; close actions, progressive Line 2 metadata, and one nested list
+/// holding both the sessions this one delegated to and its subagents (<see cref="AwSubagentListView"/>).
 /// 1:1 AwAUI counterpart of <c>ItemRowView</c>.
 /// </summary>
 public sealed class AwItemRowView : Component
 {
-    private bool _isSpawnedExpanded;
-
     public AwSessionRowItem? Item { get; set; }
 
     public AwSidebarState? State { get; set; }
+
+    public bool? IsLocalProject { get; set; }
 
     public bool IsActive { get; set; }
 
@@ -35,6 +35,12 @@ public sealed class AwItemRowView : Component
 
     /// <summary>True when this row participates in drag-and-drop reordering and should reveal a hover drag grip.</summary>
     public bool CanReorder { get; set; }
+
+    /// <summary>True for a top-level row listed under its worktree's header, which already names the device, branch and sync state.</summary>
+    public bool IsInsideWorktreeGroup { get; set; }
+
+    /// <summary>True when that header also says which computer the work came from.</summary>
+    public bool GroupShowsOrigin { get; set; }
 
     /// <summary>True while this row is actively lifted and dragged.</summary>
     public bool IsDragging { get; set; }
@@ -57,6 +63,7 @@ public sealed class AwItemRowView : Component
             return new Fragment([]);
         }
 
+        item = AwSessionRowMeta.ForPlacement(item, IsInsideWorktreeGroup, isNested: !IsTopLevel, GroupShowsOrigin);
         var hasMeta = !string.IsNullOrWhiteSpace(item.HostBadge)
             || !string.IsNullOrWhiteSpace(item.BranchLabel)
             || !string.IsNullOrWhiteSpace(item.OriginText)
@@ -86,12 +93,19 @@ public sealed class AwItemRowView : Component
             _ => new Svg(ArcIcons.Globe) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);flex-shrink:0;" },
         };
 
-        var showSubagents = IsSubagentsExpanded || State?.AreSubagentsExpanded(item.Id) == true;
+        var delegated = item.SpawnedChildren ?? [];
+        var subagents = item.Subagents ?? [];
+        var nestedCount = delegated.Count + subagents.Count;
+        var showNested = nestedCount > 0 && (State?.AreSubagentsExpanded(item.Id) ?? IsSubagentsExpanded);
         var statusNodes = new NodeList();
-        if (item.Subagents is { Count: > 0 } subagents)
+        if (nestedCount > 0)
         {
-            var runningCount = subagents.Count(static s => s.Status == AwSubagentStatus.Running);
-            var chevronClass = showSubagents ? "octopus-disclosure-chevron expanded" : "octopus-disclosure-chevron";
+            var runningCount = delegated.Count(AwSessionTree.IsWorking)
+                + subagents.Count(static s => s.Status == AwSubagentStatus.Running);
+            // Like the fold below, "done" leaves failures out.
+            var doneCount = delegated.Count(static c => !AwSessionTree.IsWorking(c) && c.Activity != AwSessionActivity.Error)
+                + subagents.Count(static s => s.Status is AwSubagentStatus.Done or AwSubagentStatus.Interrupted);
+            var chevronClass = showNested ? "octopus-disclosure-chevron expanded" : "octopus-disclosure-chevron";
             var pill = new Div
             {
                 Style = "display:inline-flex;align-items:center;gap:3px;height:17px;padding:0 5px;border-radius:999px;background-color:var(--arc-surface-muted);border:1px solid var(--arc-border-subtle);font-family:var(--arc-font-mono);font-size:10px;font-weight:600;color:var(--arc-text-secondary);cursor:pointer;flex-shrink:0;",
@@ -113,7 +127,10 @@ public sealed class AwItemRowView : Component
                             ? "width:10px;height:10px;color:var(--arc-accent-strong);"
                             : "width:10px;height:10px;color:var(--arc-success);",
                     },
-                    new Text(string.Create(CultureInfo.InvariantCulture, $"{subagents.Count - runningCount}/{subagents.Count}")),
+                    new Text(string.Create(CultureInfo.InvariantCulture, $"{doneCount}/{nestedCount}")),
+                    delegated.Any(AwSessionTree.IsWaiting)
+                        ? new Div { Style = "width:5px;height:5px;border-radius:999px;background-color:var(--arc-warning);flex-shrink:0;" }
+                        : new Fragment([]),
                     new Div
                     {
                         Class = chevronClass,
@@ -122,7 +139,27 @@ public sealed class AwItemRowView : Component
                 ],
             };
             pill.Attributes["data-slot"] = "session-subagents-toggle";
+            pill.Attributes["title"] = AppLangResources.Get(AppLangResourceKind.SubagentsToggle);
+            pill.Attributes["aria-expanded"] = showNested ? "true" : "false";
             statusNodes.Add(pill);
+        }
+
+        if (item.PeerThreadCount > 0)
+        {
+            var peerBadge = new Div
+            {
+                Class = "octopus-peer-badge",
+                Children = [new Svg(AwSidebarStyles.ArrowLeftRightIcon) { Class = "octopus-meta-icon" }],
+            };
+            peerBadge.Attributes["data-slot"] = "session-peer-badge";
+            statusNodes.Add(peerBadge);
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.IsolationBadge) && string.IsNullOrWhiteSpace(item.HostBadge))
+        {
+            var isolationBadge = new Div { Class = "octopus-isolation-badge", Children = [new Text(item.IsolationBadge)] };
+            isolationBadge.Attributes["data-slot"] = "session-isolation-badge";
+            statusNodes.Add(isolationBadge);
         }
 
         if (!string.IsNullOrWhiteSpace(item.DecorationBadge))
@@ -158,12 +195,18 @@ public sealed class AwItemRowView : Component
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(item.ModelName))
+        // The second line and the nested sessions say more about the row than its model does; the tip still has it.
+        if (!string.IsNullOrWhiteSpace(item.ModelName) && !hasMeta && delegated.Count == 0)
         {
-            statusNodes.Add(new Text(item.ModelName)
+            var modelNode = new Div { Class = "octopus-session-model" };
+            modelNode.Attributes["data-slot"] = "session-model";
+            if (item.IsTunnelModel)
             {
-                Style = "font-size:10.5px;color:var(--arc-text-muted);max-width:64px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
-            });
+                modelNode.Children.Add(new Svg(ArcIcons.Zap) { Class = "octopus-meta-icon tunnel" });
+            }
+
+            modelNode.Children.Add(new Text(item.ModelName) { Class = "octopus-meta-text" });
+            statusNodes.Add(modelNode);
         }
 
         // Attention-tiered Calm Activity Indicators
@@ -195,7 +238,7 @@ public sealed class AwItemRowView : Component
         }
 
         var titleNode = new Text(item.Title) { Class = "octopus-session-row-title" };
-        titleNode.Attributes["title"] = item.Title;
+        titleNode.Attributes["title"] = string.IsNullOrEmpty(item.TipDetails) ? item.Title : $"{item.Title}\n{item.TipDetails}";
 
         var iconSlotChildren = new NodeList { iconNode };
         if (IsTopLevel && CanReorder)
@@ -216,12 +259,20 @@ public sealed class AwItemRowView : Component
             Children = iconSlotChildren,
         };
 
+        var hoverActions = BuildHoverActions(item);
+        if (nestedCount > 0)
+        {
+            // Beside the toggle instead of over it, or a click on the chevron would close the session.
+            hoverActions.Class += " beside-status";
+            statusNodes.Add(hoverActions);
+        }
+
         var line1Children = new NodeList { iconSlot, titleNode };
         if (statusNodes.Count > 0)
         {
             line1Children.Add(new Div
             {
-                Style = "display:flex;flex-direction:row;align-items:center;gap:4px;flex-shrink:0;",
+                Style = "position:relative;display:flex;flex-direction:row;align-items:center;gap:4px;flex-shrink:0;",
                 Children = statusNodes,
             });
         }
@@ -240,45 +291,165 @@ public sealed class AwItemRowView : Component
             var metaNodes = new NodeList();
             if (!string.IsNullOrWhiteSpace(item.HostBadge))
             {
-                metaNodes.Add(new Text(item.HostBadge)
-                {
-                    Style = item.IsCloudHost
-                        ? "font-size:10px;font-weight:600;color:var(--octopus-cloud-foreground);white-space:nowrap;"
-                        : "font-size:10px;font-weight:600;color:var(--arc-accent-strong);white-space:nowrap;",
-                });
+                metaNodes.Add(AwSidebarStyles.BuildMetaEntry(
+                    "session-host",
+                    item.IsCloudHost ? "device cloud" : "device",
+                    item.IsCloudHost ? ArcIcons.Cloud : ArcIcons.Monitor,
+                    item.HostBadge,
+                    item.HostBadgeTip,
+                    maxTextWidth: 88));
             }
 
             if (!string.IsNullOrWhiteSpace(item.BranchLabel))
             {
-                metaNodes.Add(new Text(item.BranchLabel)
-                {
-                    Style = "font-size:10px;font-family:var(--arc-font-mono);color:var(--arc-text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
-                });
+                metaNodes.Add(AwSidebarStyles.BuildMetaEntry(
+                    "session-branch", "branch", ArcIcons.GitBranch, item.BranchLabel, item.BranchTip, maxTextWidth: 86));
             }
 
             if (!string.IsNullOrWhiteSpace(item.OriginText))
             {
-                metaNodes.Add(new Text(item.OriginText)
-                {
-                    Style = "font-size:10px;color:var(--arc-warning);white-space:nowrap;",
-                });
+                metaNodes.Add(AwSidebarStyles.BuildMetaEntry(
+                    "session-origin", "origin", AwSidebarStyles.ArrowDownLeftIcon, item.OriginText, item.OriginTip, maxTextWidth: 115));
             }
 
             if (!string.IsNullOrWhiteSpace(item.SyncStatusText))
             {
-                metaNodes.Add(new Text(item.SyncStatusText)
+                var tone = item.SyncTone switch
                 {
-                    Style = "font-size:10px;color:var(--arc-text-muted);white-space:nowrap;",
-                });
+                    AwSyncTone.Success => "sync success",
+                    AwSyncTone.Warning => "sync warning",
+                    AwSyncTone.Danger => "sync danger",
+                    _ => "sync",
+                };
+                metaNodes.Add(AwSidebarStyles.BuildMetaEntry("session-sync", tone, icon: null, item.SyncStatusText));
             }
 
             rowChildren.Add(new Div
             {
-                Style = "display:flex;flex-direction:row;align-items:center;gap:6px;padding-left:21px;min-width:0;overflow:hidden;",
+                Class = "octopus-meta-line session",
                 Children = metaNodes,
             });
         }
 
+        if (nestedCount == 0)
+        {
+            rowChildren.Add(hoverActions);
+        }
+
+        var row = new Div
+        {
+            Class = rowClass,
+            OnClick = e =>
+            {
+                if (AwSidebarStyles.IsContextMenuGesture(e) || ShouldSuppressClick?.Invoke() == true)
+                {
+                    return;
+                }
+
+                State?.ActivateSession(item);
+            },
+            OnDoubleClick = e =>
+            {
+                if (AwSidebarStyles.IsContextMenuGesture(e) || ShouldSuppressClick?.Invoke() == true)
+                {
+                    return;
+                }
+
+                e.StopPropagation();
+                State?.RequestRenameSession(item);
+            },
+            Children = rowChildren,
+        };
+        row.Attributes["data-session-row"] = item.Id;
+        if (IsTopLevel)
+        {
+            row.Attributes["data-session-top-row"] = item.Id;
+        }
+
+        var isLocalProject = ResolveIsLocalProject(State, item, IsLocalProject);
+        Node rowNode = State is null
+            ? row
+            : new ContextMenu
+            {
+                Key = $"session-ctx-{item.Id}",
+                Items = BuildSessionContextMenuItems(State, item, canArrange: IsTopLevel && item.CanReorder, isLocalProject: isLocalProject),
+                Children = [row],
+            };
+
+        var wrapperChildren = new NodeList { rowNode };
+
+        if (showNested)
+        {
+            var nestedRows = new NodeList();
+            foreach (var child in delegated)
+            {
+                nestedRows.Add(AwSidebarStyles.BuildNestedRow(
+                    new AwItemRowView
+                    {
+                        Item = child,
+                        State = State,
+                        IsLocalProject = IsLocalProject,
+                        IsActive = string.Equals(State?.ActiveSessionId, child.Id, StringComparison.Ordinal),
+                        IsSubagentsExpanded = State?.AreSubagentsExpanded(child.Id) == true,
+                        IsFinishedSubagentsExpanded = State?.AreFinishedSubagentsExpanded(child.Id) == true,
+                        IsTopLevel = false,
+                        CanReorder = false,
+                    },
+                    key: $"session-child-{child.Id}"));
+            }
+
+            if (subagents.Count > 0)
+            {
+                nestedRows.Add(new AwSubagentListView
+                {
+                    Key = "session-subagents",
+                    Subagents = subagents,
+                    IsFinishedExpanded = IsFinishedSubagentsExpanded || State?.AreFinishedSubagentsExpanded(item.Id) == true,
+                    OnToggleFinished = () => State?.ToggleFinishedSubagentsExpanded(item.Id),
+                    OnActivateSubagent = subagent => State?.ActivateSubagent(item, subagent),
+                });
+            }
+
+            var nestedList = new Div { Class = "octopus-nested-list", Children = nestedRows };
+            nestedList.Attributes["data-slot"] = "session-nested-list";
+            wrapperChildren.Add(nestedList);
+        }
+
+        if (!IsTopLevel)
+        {
+            return new Div
+            {
+                Style = "display:flex;flex-direction:column;gap:1px;",
+                Children = wrapperChildren,
+            };
+        }
+
+        var liftBackdrop = new Div { Class = "octopus-item-lift-backdrop" };
+        liftBackdrop.Attributes["data-slot"] = "session-lift-backdrop";
+
+        var content = new Div
+        {
+            Class = "octopus-session-row-content",
+            Children = wrapperChildren,
+        };
+
+        var root = new Div
+        {
+            Class = IsDragging ? "octopus-session-row-root dragging" : "octopus-session-row-root",
+            Children = [liftBackdrop, content],
+        };
+        root.Attributes["data-session-drag-slot"] = item.Id;
+        root.Attributes["data-draggable"] = CanReorder ? "true" : "false";
+        if (IsDragging)
+        {
+            root.Attributes["data-dragging"] = "true";
+        }
+
+        return root;
+    }
+
+    private Div BuildHoverActions(AwSessionRowItem item)
+    {
         // Overlay hover-revealed action buttons (popout + close "x"): zero permanent horizontal reservation at rest
         var popoutBtn = new Div
         {
@@ -317,162 +488,39 @@ public sealed class AwItemRowView : Component
         closeBtn.Attributes["title"] = closeLabel;
         closeBtn.Attributes["aria-label"] = closeLabel;
 
-        rowChildren.Add(new Div
+        return new Div
         {
             Class = item.IsDetached ? "octopus-row-hover-actions always-visible" : "octopus-row-hover-actions",
             Children = [popoutBtn, closeBtn],
-        });
-
-        var row = new Div
-        {
-            Class = rowClass,
-            OnClick = e =>
-            {
-                if (AwSidebarStyles.IsContextMenuGesture(e) || ShouldSuppressClick?.Invoke() == true)
-                {
-                    return;
-                }
-
-                State?.ActivateSession(item);
-            },
-            OnDoubleClick = e =>
-            {
-                if (AwSidebarStyles.IsContextMenuGesture(e) || ShouldSuppressClick?.Invoke() == true)
-                {
-                    return;
-                }
-
-                e.StopPropagation();
-                State?.RequestRenameSession(item);
-            },
-            Children = rowChildren,
         };
-        row.Attributes["data-session-row"] = item.Id;
-        if (IsTopLevel)
-        {
-            row.Attributes["data-session-top-row"] = item.Id;
-        }
-
-        Node rowNode = State is null
-            ? row
-            : new ContextMenu
-            {
-                Key = $"session-ctx-{item.Id}",
-                Items = BuildSessionContextMenuItems(State, item),
-                Children = [row],
-            };
-
-        var wrapperChildren = new NodeList { rowNode };
-
-        if (item.SpawnedChildren is { Count: > 0 } children)
-        {
-            var hasWaitingChild = children.Any(static c => c.Activity == AwSessionActivity.Waiting);
-            var toggleChildren = new NodeList
-            {
-                new Svg(_isSpawnedExpanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight)
-                {
-                    Style = "width:11px;height:11px;color:var(--arc-text-muted);flex-shrink:0;",
-                },
-                new Text(string.Create(CultureInfo.InvariantCulture, $"{children.Count}"))
-                {
-                    Style = "font-size:10px;color:var(--arc-text-muted);font-weight:500;",
-                },
-            };
-            if (hasWaitingChild)
-            {
-                toggleChildren.Add(new Div
-                {
-                    Style = "width:5px;height:5px;border-radius:999px;background-color:var(--arc-warning);flex-shrink:0;",
-                });
-            }
-
-            var togglePill = new Div
-            {
-                Style = "display:inline-flex;flex-direction:row;align-items:center;gap:3px;align-self:flex-start;margin-left:20px;padding:1px 6px;border-radius:999px;cursor:pointer;background:var(--arc-surface-subtle,transparent);border:1px solid var(--arc-border-subtle);",
-                OnClick = e =>
-                {
-                    e.StopPropagation();
-                    _isSpawnedExpanded = !_isSpawnedExpanded;
-                    Invalidate();
-                },
-                Children = toggleChildren,
-            };
-            togglePill.Attributes["data-slot"] = "session-spawned-toggle";
-            togglePill.Attributes["aria-expanded"] = _isSpawnedExpanded ? "true" : "false";
-            wrapperChildren.Add(togglePill);
-
-            if (_isSpawnedExpanded)
-            {
-                var childNodes = new NodeList();
-                foreach (var child in children)
-                {
-                    childNodes.Add(new AwItemRowView
-                    {
-                        Key = $"session-child-{child.Id}",
-                        Item = child,
-                        State = State,
-                        IsActive = string.Equals(State?.ActiveSessionId, child.Id, StringComparison.Ordinal),
-                        IsSubagentsExpanded = State?.AreSubagentsExpanded(child.Id) == true,
-                        IsFinishedSubagentsExpanded = State?.AreFinishedSubagentsExpanded(child.Id) == true,
-                        IsTopLevel = false,
-                        CanReorder = false,
-                    });
-                }
-
-                wrapperChildren.Add(new Div
-                {
-                    Style = "display:flex;flex-direction:column;gap:1px;margin-left:14px;padding-left:6px;border-left:1px solid var(--arc-border-subtle);",
-                    Children = childNodes,
-                });
-            }
-        }
-
-        if (item.Subagents is { Count: > 0 } subs && showSubagents)
-        {
-            wrapperChildren.Add(new AwSubagentListView
-            {
-                Subagents = subs,
-                IsFinishedExpanded = IsFinishedSubagentsExpanded || State?.AreFinishedSubagentsExpanded(item.Id) == true,
-                OnToggleFinished = () => State?.ToggleFinishedSubagentsExpanded(item.Id),
-                OnActivateSubagent = subagent => State?.ActivateSubagent(item, subagent),
-            });
-        }
-
-        if (!IsTopLevel)
-        {
-            return new Div
-            {
-                Style = "display:flex;flex-direction:column;gap:1px;",
-                Children = wrapperChildren,
-            };
-        }
-
-        var liftBackdrop = new Div { Class = "octopus-item-lift-backdrop" };
-        liftBackdrop.Attributes["data-slot"] = "session-lift-backdrop";
-
-        var content = new Div
-        {
-            Class = "octopus-session-row-content",
-            Children = wrapperChildren,
-        };
-
-        var root = new Div
-        {
-            Class = IsDragging ? "octopus-session-row-root dragging" : "octopus-session-row-root",
-            Children = [liftBackdrop, content],
-        };
-        root.Attributes["data-session-drag-slot"] = item.Id;
-        root.Attributes["data-draggable"] = CanReorder ? "true" : "false";
-        if (IsDragging)
-        {
-            root.Attributes["data-dragging"] = "true";
-        }
-
-        return root;
     }
 
-    private static IReadOnlyList<ArcMenuItem> BuildSessionContextMenuItems(AwSidebarState state, AwSessionRowItem item)
+    private static bool ResolveIsLocalProject(AwSidebarState? state, AwSessionRowItem item, bool? explicitLocal)
     {
+        if (explicitLocal is { } flag)
+        {
+            return flag;
+        }
+
+        if (state is not null)
+        {
+            var project = state.Projects.FirstOrDefault(p => string.Equals(p.Id, item.ProjectId, StringComparison.Ordinal));
+            if (project is not null)
+            {
+                return string.Equals(project.DeviceId, "local", StringComparison.OrdinalIgnoreCase);
+            }
+        }
+
+        return !item.IsCloudHost && string.IsNullOrWhiteSpace(item.HostBadge);
+    }
+
+    internal static IReadOnlyList<ArcMenuItem> BuildSessionContextMenuItems(
+        AwSidebarState state,
+        AwSessionRowItem item,
+        bool canArrange,
+        bool? isLocalProject = null)
+    {
+        var isLocal = ResolveIsLocalProject(state, item, isLocalProject);
         var canRestart = item.Kind is ProjectItemKind.Agent or ProjectItemKind.Terminal;
         var items = new List<ArcMenuItem>
         {
@@ -498,33 +546,44 @@ public sealed class AwItemRowView : Component
                 Icon: ArcIcons.ExternalLink,
                 OnClick: () => state.RequestPopout(item)),
             ArcMenuItem.Separator("session-ctx-sep-dir"),
-            new(
+        };
+
+        if (isLocal)
+        {
+            items.Add(new ArcMenuItem(
                 Id: "session-reveal-dir",
                 Label: AppLangResources.Get(AppLangResourceKind.RevealInFileManager),
                 Icon: ArcIcons.FolderOpen,
-                OnClick: () => state.RequestRevealSessionDirectory(item)),
-            new(
+                OnClick: () => state.RequestRevealSessionDirectory(item)));
+        }
+
+        items.AddRange(
+        [
+            new ArcMenuItem(
                 Id: "session-copy-dir",
                 Label: AppLangResources.Get(AppLangResourceKind.ExplorerCopyPath),
                 Icon: ArcIcons.Copy,
                 OnClick: () => state.RequestCopySessionDirectory(item)),
             ArcMenuItem.Separator("session-ctx-sep-order"),
-            new(
+            new ArcMenuItem(
                 Id: "session-pin",
                 Label: AppLangResources.Get(item.IsPinned ? AppLangResourceKind.UnpinItem : AppLangResourceKind.PinItem),
                 Icon: item.IsPinned ? AwSidebarStyles.PinOffIcon : ArcIcons.Pin,
+                IsEnabled: canArrange,
                 OnClick: () => state.RequestSetSessionPinned(item.Id, !item.IsPinned)),
-            new(
+            new ArcMenuItem(
                 Id: "session-move-top",
                 Label: AppLangResources.Get(AppLangResourceKind.MoveItemToTop),
                 Icon: ArcIcons.ArrowUp,
+                IsEnabled: canArrange,
                 OnClick: () => state.RequestMoveSessionToEdge(item.Id, toTop: true)),
-            new(
+            new ArcMenuItem(
                 Id: "session-move-bottom",
                 Label: AppLangResources.Get(AppLangResourceKind.MoveItemToBottom),
                 Icon: ArcIcons.ArrowDown,
+                IsEnabled: canArrange,
                 OnClick: () => state.RequestMoveSessionToEdge(item.Id, toTop: false)),
-        };
+        ]);
 
         if (state.ResolvePluginItemMenuItems?.Invoke(item) is { Count: > 0 } pluginItems)
         {
@@ -537,8 +596,11 @@ public sealed class AwItemRowView : Component
 
     protected override bool PropsEqual(Component other) =>
         other is AwItemRowView o
+        // Which nested row is active or expanded is read from the state while building, not passed in as a prop.
+        && Item?.SpawnedChildren is not { Count: > 0 }
         && Equals(o.Item, Item)
         && ReferenceEquals(o.State, State)
+        && o.IsLocalProject == IsLocalProject
         && o.IsActive == IsActive
         && o.IsSubagentsExpanded == IsSubagentsExpanded
         && o.IsFinishedSubagentsExpanded == IsFinishedSubagentsExpanded
@@ -552,6 +614,7 @@ public sealed class AwItemRowView : Component
         var o = (AwItemRowView)other;
         Item = o.Item;
         State = o.State;
+        IsLocalProject = o.IsLocalProject;
         IsActive = o.IsActive;
         IsSubagentsExpanded = o.IsSubagentsExpanded;
         IsFinishedSubagentsExpanded = o.IsFinishedSubagentsExpanded;

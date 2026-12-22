@@ -2,7 +2,6 @@ using AwA.Arc;
 using AwAUI.UI;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
-using Octopus.App.Platform;
 using Octopus.App.Remote;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
@@ -25,11 +24,12 @@ public sealed class AwCloudDesktopPaneView : Component
     private string _boundHostId = string.Empty;
     private bool _isConnecting;
     private bool _isWaking;
-    private bool _isEntitled = true;
     private string? _errorMessage;
     private int _remoteWidth;
     private int _remoteHeight;
     private bool _unmounted;
+    private AwCloudAutoStartService? _subscribedCloudService;
+    private RemoteClientRuntime? _subscribedClientRuntime;
 
     public CloudBotTarget Target { get; set; } = CloudBotTarget.NotCloud;
     public RemoteHostClient? Client { get; set; }
@@ -42,7 +42,15 @@ public sealed class AwCloudDesktopPaneView : Component
     {
         _unmounted = false;
         AppLangResources.LanguageChanged += OnLanguageChanged;
-        _isEntitled = Target.DesktopEnabled;
+        if (AwAppHost.IsInitialized)
+        {
+            _subscribedCloudService = AwAppHost.TryGetExisting<AwCloudAutoStartService>();
+            _subscribedCloudService?.Changed += OnCloudServiceChanged;
+
+            _subscribedClientRuntime = AwAppHost.TryGetExisting<RemoteClientRuntime>();
+            _subscribedClientRuntime?.StateChanged += OnClientRuntimeStateChanged;
+        }
+
         SyncTarget();
     }
 
@@ -50,6 +58,12 @@ public sealed class AwCloudDesktopPaneView : Component
     {
         _unmounted = true;
         AppLangResources.LanguageChanged -= OnLanguageChanged;
+        _subscribedCloudService?.Changed -= OnCloudServiceChanged;
+        _subscribedCloudService = null;
+
+        _subscribedClientRuntime?.StateChanged -= OnClientRuntimeStateChanged;
+        _subscribedClientRuntime = null;
+
         try { _lifecycleCts.Cancel(); } catch (ObjectDisposedException) { }
         _lifecycleCts.Dispose();
         _ = DisconnectAsync();
@@ -69,11 +83,10 @@ public sealed class AwCloudDesktopPaneView : Component
         OnClose = o.OnClose;
         if (hostChanged)
         {
-            _isEntitled = Target.DesktopEnabled;
             _errorMessage = null;
             SyncTarget();
         }
-        else if (_session is null && !_isConnecting && !_isWaking && Target.DesktopEnabled)
+        else if (_session is null && !_isConnecting && !_isWaking && Target.IsCloud)
         {
             var resolved = ResolveEffectiveClient();
             if (resolved is not null)
@@ -94,7 +107,7 @@ public sealed class AwCloudDesktopPaneView : Component
             {
                 ["data-slot"] = "cloud-desktop-pane",
                 ["data-connected"] = isConnected ? "true" : "false",
-                ["data-entitled"] = _isEntitled ? "true" : "false",
+                ["data-entitled"] = "true",
             },
             Style = "display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; "
                 + "height: 100%; background-color: var(--arc-background); border-left: 1px solid var(--arc-border-subtle);",
@@ -102,6 +115,7 @@ public sealed class AwCloudDesktopPaneView : Component
             {
                 BuildTopBar(isConnected, statusLabel),
                 BuildBody(isConnected),
+                BuildTrafficNoticeBar(),
             },
         };
 
@@ -182,7 +196,7 @@ public sealed class AwCloudDesktopPaneView : Component
                 Children = new NodeList { new Icon { Document = ArcIcons.Square, Size = "13px" } },
             });
         }
-        else if (_isEntitled && !_isConnecting && !_isWaking)
+        else if (!_isConnecting && !_isWaking)
         {
             right.Children.Add(new ArcButton
             {
@@ -236,43 +250,6 @@ public sealed class AwCloudDesktopPaneView : Component
 
     private Node BuildBody(bool isConnected)
     {
-        if (!_isEntitled)
-        {
-            return new Div
-            {
-                Class = "octo-bots-workspace-empty",
-                Attributes = { ["data-slot"] = "cloud-desktop-upgrade-gate" },
-                Children =
-                {
-                    new Div
-                    {
-                        Class = "octo-bots-empty-icon-box",
-                        Children = { new Icon { Document = ArcIcons.Monitor, Size = "20px" } },
-                    },
-                    new Text(AppLangResources.Get(AppLangResourceKind.CloudDesktopUpgradeTitle))
-                    {
-                        Style = "font-size: 14px; font-weight: 600; text-align: center;",
-                    },
-                    new Text(AppLangResources.Get(AppLangResourceKind.CloudDesktopUpgradeDescription))
-                    {
-                        Style = "font-size: 12px; color: var(--arc-text-secondary); max-width: 320px; text-align: center; line-height: 1.5;",
-                    },
-                    new ArcButton
-                    {
-                        Variant = ButtonVariant.Primary,
-                        Size = ControlSize.Small,
-                        OnClick = _ => OpenUpgradePage(),
-                        Rest = new AttributeDictionary { ["data-slot"] = "cloud-desktop-upgrade-btn" },
-                        Children = new NodeList
-                        {
-                            new Icon { Document = ArcIcons.Sparkles, Size = "13px" },
-                            new Span { Style = "margin-left: 5px;", Children = new NodeList { new Text(AppLangResources.Get(AppLangResourceKind.CloudDesktopUpgradeAction)) } },
-                        },
-                    },
-                },
-            };
-        }
-
         if (isConnected && _session is { } session)
         {
             var surface = new RemoteDesktopSurface
@@ -357,9 +334,25 @@ public sealed class AwCloudDesktopPaneView : Component
         };
     }
 
+    private static Node BuildTrafficNoticeBar() =>
+        new Div
+        {
+            Attributes = { ["data-slot"] = "cloud-desktop-traffic-notice" },
+            Style = "display: flex; flex-direction: row; align-items: center; gap: 6px; padding: 5px 12px; "
+                + "border-top: 1px solid var(--arc-border-subtle); background-color: var(--arc-surface-subtle, var(--arc-surface)); "
+                + "color: var(--arc-text-muted); font-size: 11px; flex-shrink: 0;",
+            Children =
+            {
+                new Icon { Document = ArcIcons.Info, Size = "12px" },
+                new Text(AppLangResources.Get(AppLangResourceKind.CloudDesktopTrafficNotice))
+                {
+                    Style = "font-size: 11px; color: var(--arc-text-muted); line-height: 1.35; flex: 1; min-width: 0;",
+                },
+            },
+        };
+
     private string ResolveStatusText(bool isConnected)
     {
-        if (!_isEntitled) return "Pro / Go";
         if (isConnected) return AppLangResources.Get(AppLangResourceKind.CloudDesktopConnected);
         if (_isWaking) return AppLangResources.Get(AppLangResourceKind.CloudDesktopWaking);
         if (_isConnecting) return AppLangResources.Get(AppLangResourceKind.CloudDesktopConnecting);
@@ -374,9 +367,8 @@ public sealed class AwCloudDesktopPaneView : Component
             _boundHostId = Target.HostDeviceId;
         }
 
-        if (!Target.IsCloud || !Target.DesktopEnabled)
+        if (!Target.IsCloud)
         {
-            _isEntitled = Target.DesktopEnabled;
             PostInvalidate();
             return;
         }
@@ -404,29 +396,82 @@ public sealed class AwCloudDesktopPaneView : Component
             return;
         }
 
-        if (!string.IsNullOrWhiteSpace(Target.MachineId)
-            && string.IsNullOrWhiteSpace(Target.TeamId)
-            && AwAppHost.IsInitialized
-            && AwAppHost.TryGetExisting<AwCloudAutoStartService>() is { } cloud)
+        if (!AwAppHost.IsInitialized)
         {
-            _ = WakeThenConnectAsync(cloud, Target.MachineId!);
+            return;
+        }
+
+        var cloud = AwAppHost.TryGetExisting<AwCloudAutoStartService>();
+        var clientRuntime = AwAppHost.TryGetExisting<RemoteClientRuntime>();
+
+        // Personal cloud machine: connect directly if already running, otherwise wake first.
+        if (string.IsNullOrWhiteSpace(Target.TeamId) && cloud is not null)
+        {
+            var isAlreadyRunning = string.Equals(cloud.Machine?.State, "running", StringComparison.OrdinalIgnoreCase)
+                || (!Target.IsHibernated && string.Equals(Target.CloudState, "running", StringComparison.OrdinalIgnoreCase));
+            var hostId = !string.IsNullOrWhiteSpace(Target.HostDeviceId)
+                ? Target.HostDeviceId
+                : cloud.Machine?.DeviceId;
+
+            if (isAlreadyRunning && clientRuntime is not null && !string.IsNullOrWhiteSpace(hostId))
+            {
+                _ = ConnectCloudThenAttachAsync(clientRuntime, hostId, isWaking: false);
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(Target.MachineId))
+            {
+                _ = WakeThenConnectAsync(cloud, clientRuntime, Target.MachineId);
+                return;
+            }
+
+            if (clientRuntime is not null && !string.IsNullOrWhiteSpace(hostId))
+            {
+                _ = ConnectCloudThenAttachAsync(clientRuntime, hostId, isWaking: Target.IsHibernated);
+                return;
+            }
+        }
+
+        // Team cloud machine (or fallback when personal cloud service is absent): wake/connect via RemoteClientRuntime.
+        if (clientRuntime is not null && !string.IsNullOrWhiteSpace(Target.HostDeviceId))
+        {
+            _ = ConnectCloudThenAttachAsync(clientRuntime, Target.HostDeviceId, isWaking: Target.IsHibernated);
         }
     }
 
-    private async Task WakeThenConnectAsync(AwCloudAutoStartService cloud, string machineId)
+    private async Task WakeThenConnectAsync(AwCloudAutoStartService cloud, RemoteClientRuntime? clientRuntime, string machineId)
     {
-        if (_isWaking) return;
+        if (_isWaking || _isConnecting) return;
         _isWaking = true;
         _errorMessage = null;
         PostInvalidate();
 
+        var keepWakingStatus = false;
         try
         {
-            await cloud.WakeAndConnectAsync(machineId, _lifecycleCts.Token).ConfigureAwait(false);
+            var machine = await cloud.WakeAndConnectAsync(machineId, _lifecycleCts.Token).ConfigureAwait(false);
             var client = ResolveEffectiveClient();
+            if (client is null
+                && string.Equals(machine?.State, "running", StringComparison.OrdinalIgnoreCase)
+                && clientRuntime is not null)
+            {
+                var targetHostId = machine is { DeviceId: { Length: > 0 } machineDeviceId }
+                    ? machineDeviceId
+                    : Target.HostDeviceId;
+                if (!string.IsNullOrWhiteSpace(targetHostId))
+                {
+                    client = await clientRuntime.ConnectCloudAsync(targetHostId, _lifecycleCts.Token).ConfigureAwait(false);
+                }
+            }
+
             if (client is not null)
             {
                 await ConnectAsync(client).ConfigureAwait(false);
+            }
+            else if (IsTransitioningCloudState(machine?.State))
+            {
+                keepWakingStatus = true;
+                _errorMessage = null;
             }
             else
             {
@@ -439,8 +484,88 @@ public sealed class AwCloudDesktopPaneView : Component
         }
         finally
         {
-            _isWaking = false;
+            if (!keepWakingStatus)
+            {
+                _isWaking = false;
+            }
+
             PostInvalidate();
+        }
+    }
+
+    private async Task ConnectCloudThenAttachAsync(RemoteClientRuntime clientRuntime, string hostId, bool isWaking)
+    {
+        if (_isWaking || _isConnecting || _unmounted) return;
+        if (isWaking)
+        {
+            _isWaking = true;
+        }
+        else
+        {
+            _isConnecting = true;
+        }
+
+        _errorMessage = null;
+        PostInvalidate();
+
+        try
+        {
+            var client = await clientRuntime.ConnectCloudAsync(hostId, _lifecycleCts.Token).ConfigureAwait(false);
+            _isWaking = false;
+            _isConnecting = false;
+            await ConnectAsync(client).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            _errorMessage = ex.Message;
+            _isWaking = false;
+            _isConnecting = false;
+            PostInvalidate();
+        }
+    }
+
+    private static bool IsTransitioningCloudState(string? state) =>
+        string.Equals(state, "starting", StringComparison.OrdinalIgnoreCase)
+        || string.Equals(state, "provisioning", StringComparison.OrdinalIgnoreCase);
+
+    private void OnCloudServiceChanged(object? sender, EventArgs e)
+    {
+        if (_unmounted || !Target.IsCloud) return;
+        var client = ResolveEffectiveClient();
+        if (client is not null && _session is null && !_isConnecting)
+        {
+            _isWaking = false;
+            _ = ConnectAsync(client);
+            return;
+        }
+
+        if (_isWaking && _subscribedCloudService?.Machine is { } machine && !IsTransitioningCloudState(machine.State))
+        {
+            if (string.Equals(machine.State, "running", StringComparison.OrdinalIgnoreCase)
+                && _subscribedClientRuntime is { } rt
+                && !string.IsNullOrWhiteSpace(Target.HostDeviceId))
+            {
+                _isWaking = false;
+                _ = ConnectCloudThenAttachAsync(rt, Target.HostDeviceId, isWaking: false);
+            }
+            else
+            {
+                _isWaking = false;
+                _errorMessage = AppLangResources.Get(AppLangResourceKind.CloudDesktopOfflineHint);
+                PostInvalidate();
+            }
+        }
+    }
+
+    private void OnClientRuntimeStateChanged(string hostId)
+    {
+        if (_unmounted || !Target.IsCloud || string.IsNullOrWhiteSpace(Target.HostDeviceId)) return;
+        if (!string.Equals(hostId, Target.HostDeviceId, StringComparison.Ordinal)) return;
+        var client = ResolveEffectiveClient();
+        if (client is not null && _session is null && !_isConnecting)
+        {
+            _isWaking = false;
+            _ = ConnectAsync(client);
         }
     }
 
@@ -473,12 +598,6 @@ public sealed class AwCloudDesktopPaneView : Component
             _session = session;
             _remoteWidth = session.Framebuffer.Width;
             _remoteHeight = session.Framebuffer.Height;
-            _isEntitled = true;
-        }
-        catch (RemoteException rex) when (rex.Message.Contains("desktop_not_entitled", StringComparison.OrdinalIgnoreCase))
-        {
-            _isEntitled = false;
-            _errorMessage = null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {
@@ -575,14 +694,6 @@ public sealed class AwCloudDesktopPaneView : Component
         }
 
         PostInvalidate();
-    }
-
-    private void OpenUpgradePage()
-    {
-        if (AwAppHost.IsInitialized && AwAppHost.TryGetExisting<AwPlatformServices>() is { } platform)
-        {
-            _ = platform.Launcher.LaunchUriAsync(new Uri("https://octoterm.si/pricing"));
-        }
     }
 
     private void OnLanguageChanged(object? sender, string _) => PostInvalidate();

@@ -28,6 +28,7 @@ public sealed partial class AwWorkbenchRuntime
         var project = _projects.Current;
         if (sessionService is null
             || project is null
+            || !ProjectLocation.IsOnThisComputer(project)
             || row.SourceInfo is not { } info
             || _agentCatalog.Find(info.AgentId) is not { } source)
         {

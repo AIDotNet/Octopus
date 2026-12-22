@@ -1167,6 +1167,10 @@ public sealed class PerformanceGuardrailTests
                 switchSw.ElapsedMilliseconds < 4_000,
                 $"12 warm cross-project switches with 8 agents took {switchSw.ElapsedMilliseconds}ms (budget: < 4000ms).");
 
+            // Guardrail 4: active and hidden workspaces share one data-slot. Component CSS matches data-slot on ancestors,
+            // so a slot that follows the active state restyles every warm workspace on each switch.
+            Assert.Equal(4, FindAllBySlot(mounted.Root.RootElement, "octopus-warm-workspace").Count);
+
             runtime.Dispose();
         }
         finally

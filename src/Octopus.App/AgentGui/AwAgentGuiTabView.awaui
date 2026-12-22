@@ -247,79 +247,13 @@
     </div>
 
     <div class="aw-agent-dock" data-slot="agent-gui-dock">
-        @if (State.SelectedSubagent is { } selectedSubagent)
-        {
-            <AwCollapsibleSection IsExpanded="true"
-                                  LazyMount="false"
-                                  DataSlot="subagent-inspector-collapse">
-                <div class="aw-subagent-inspector"
-                     data-slot="subagent-inspector-drawer"
-                     data-subagent-id="@selectedSubagent.Id"
-                     data-running="@(selectedSubagent.IsRunning ? "true" : "false")">
-                    <div class="aw-subagent-inspector-header" data-slot="subagent-inspector-header">
-                        <div class="aw-subagent-inspector-title-group">
-                            <AgentIcon AgentId="@selectedSubagent.AgentId" AgentName="@selectedSubagent.Name" Size="14" />
-                            <text class="aw-subagent-inspector-name" data-slot="subagent-inspector-name">@selectedSubagent.Name</text>
-                            @if (!string.IsNullOrWhiteSpace(selectedSubagent.AgentId))
-                            {
-                                <span class="aw-acp-pill" data-slot="subagent-inspector-agent">
-                                    <text>@selectedSubagent.AgentId</text>
-                                </span>
-                            }
-                            <span class="@(selectedSubagent.IsRunning ? "aw-subagent-status-pill running" : "aw-subagent-status-pill")"
-                                  data-slot="subagent-inspector-status">
-                                @if (State.IsHostVisible && selectedSubagent.IsRunning)
-                                {
-                                    <ProgressRing Indeterminate="true" Size="10f" />
-                                }
-                                <text>@selectedSubagent.StatusText</text>
-                            </span>
-                            @if (!string.IsNullOrWhiteSpace(selectedSubagent.EffectiveDurationText))
-                            {
-                                <text class="aw-subagent-inspector-duration" data-slot="subagent-inspector-duration">@selectedSubagent.EffectiveDurationText</text>
-                            }
-                        </div>
-                        <div class="aw-subagent-inspector-actions">
-                            @if (selectedSubagent.HasTraceLines)
-                            {
-                                <CopyButton Text="@string.Join("\n", selectedSubagent.EffectiveTraceLines)"
-                                            Variant="ButtonVariant.Ghost"
-                                            Size="ControlSize.Small"
-                                            OnCopy="@(text => OnCopyMessageText?.Invoke(text))" />
-                            }
-                            <span class="aw-agent-banner-dismiss"
-                                  data-slot="subagent-inspector-close"
-                                  title="@AppLangResources.Get(AppLangResourceKind.CloseItem)"
-                                  @onclick="HandleCloseSubagentInspector">
-                                <Icon Document="@ArcIcons.X" Size="12px" />
-                            </span>
-                        </div>
-                    </div>
-                    <div class="aw-subagent-inspector-body" data-slot="subagent-inspector-trace">
-                        @if (selectedSubagent.HasTraceLines)
-                        {
-                            @for (var ti = 0; ti < selectedSubagent.EffectiveTraceLines.Count; ti++)
-                            {
-                                var line = selectedSubagent.EffectiveTraceLines[ti];
-                                <text @key="@($"st-{selectedSubagent.Id}-{ti}")" class="aw-subagent-trace-line">@line</text>
-                            }
-                        }
-                        else
-                        {
-                            <text class="aw-subagent-trace-empty">@SubagentTraceEmptyText</text>
-                        }
-                    </div>
-                </div>
-            </AwCollapsibleSection>
-        }
-
         <AwActivityTrayView State="@State.ActivityTray"
                             IsHostVisible="@State.IsHostVisible"
                             OnDismissBackgroundActivity="@OnDismissBackgroundActivity"
                             OnClearBackgroundActivities="@OnClearBackgroundActivities"
                             OnCopyDetail="@OnCopyMessageText"
                             OnFocusTaskOwner="@OnFocusTaskOwner"
-                            OnSelectSubagent="HandleSelectSubagent"
+                            OnSelectSubagent="@OnSelectSubagent"
                             OnStopSubagent="@OnStopSubagent"
                             OnDismissShell="@OnDismissShell"
                             OnFocusCollab="@OnFocusCollab" />
@@ -616,15 +550,9 @@
     public Action<bool>? OnVoiceRecordingChanged { get; set; }
 
     private AwAgentGuiTabState? _subscribedState;
-    private ObservableCollection<string>? _subscribedSubagentTrace;
     private AwAttachmentChip? _previewImageChip;
     private bool _lastRenderedEmpty = true;
     private bool _dirtyWhileHidden;
-
-    private static string SubagentTraceEmptyText =>
-        AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
-            ? "等待子代理执行日志…"
-            : "Waiting for subagent trace output…";
 
     private string EffectiveLoadingStatusText
     {
@@ -777,7 +705,6 @@
     {
         if (ReferenceEquals(_subscribedState, State))
         {
-            SyncSubagentTraceSubscription();
             return;
         }
 
@@ -788,14 +715,10 @@
         _subscribedState.Messages.CollectionChanged += HandleMessagesChanged;
         _subscribedState.MessagesBatchCommitted += HandleMessagesBatchCommitted;
         _subscribedState.BubbledApprovals.CollectionChanged += HandleDockCollectionChanged;
-        _subscribedState.ActivityTray.PropertyChanged += HandleActivityTrayChanged;
-        _subscribedState.ActivityTray.Subagents.CollectionChanged += HandleDockCollectionChanged;
-        SyncSubagentTraceSubscription();
     }
 
     private void UnsubscribeState()
     {
-        UnsubscribeSubagentTrace();
         if (_subscribedState is null)
         {
             return;
@@ -806,36 +729,7 @@
         _subscribedState.Messages.CollectionChanged -= HandleMessagesChanged;
         _subscribedState.MessagesBatchCommitted -= HandleMessagesBatchCommitted;
         _subscribedState.BubbledApprovals.CollectionChanged -= HandleDockCollectionChanged;
-        _subscribedState.ActivityTray.PropertyChanged -= HandleActivityTrayChanged;
-        _subscribedState.ActivityTray.Subagents.CollectionChanged -= HandleDockCollectionChanged;
         _subscribedState = null;
-    }
-
-    private void SyncSubagentTraceSubscription()
-    {
-        var trace = State.SelectedSubagent?.TraceLines;
-        if (ReferenceEquals(_subscribedSubagentTrace, trace))
-        {
-            return;
-        }
-
-        UnsubscribeSubagentTrace();
-        _subscribedSubagentTrace = trace;
-        if (_subscribedSubagentTrace is not null)
-        {
-            _subscribedSubagentTrace.CollectionChanged += HandleSubagentTraceChanged;
-        }
-    }
-
-    private void UnsubscribeSubagentTrace()
-    {
-        if (_subscribedSubagentTrace is null)
-        {
-            return;
-        }
-
-        _subscribedSubagentTrace.CollectionChanged -= HandleSubagentTraceChanged;
-        _subscribedSubagentTrace = null;
     }
 
     private void InvalidateIfVisible()
@@ -858,7 +752,7 @@
 
         if (!visible)
         {
-            if (State.ShowLoadingPlaceholder || State.SelectedSubagent is { IsRunning: true })
+            if (State.ShowLoadingPlaceholder)
             {
                 Invalidate();
             }
@@ -872,49 +766,16 @@
             _lastRenderedEmpty = State.IsEmpty;
         }
 
-        if (_dirtyWhileHidden || emptyChanged || State.ShowLoadingPlaceholder || State.SelectedSubagent is { IsRunning: true })
+        if (_dirtyWhileHidden || emptyChanged || State.ShowLoadingPlaceholder)
         {
             _dirtyWhileHidden = false;
             Invalidate();
         }
     }
 
-    private void HandleActivityTrayChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (e.PropertyName is nameof(AwActivityTrayState.SelectedSubagentId)
-            or nameof(AwActivityTrayState.SelectedSubagent)
-            or null
-            or "")
-        {
-            SyncSubagentTraceSubscription();
-            InvalidateIfVisible();
-        }
-    }
-
     private void HandleDockCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
-        SyncSubagentTraceSubscription();
         InvalidateIfVisible();
-    }
-
-    private void HandleSubagentTraceChanged(object? sender, NotifyCollectionChangedEventArgs e)
-    {
-        InvalidateIfVisible();
-    }
-
-    private void HandleSelectSubagent(AwSubagentActivityItem subagent)
-    {
-        SyncSubagentTraceSubscription();
-        OnSelectSubagent?.Invoke(subagent);
-        Invalidate();
-    }
-
-    private void HandleCloseSubagentInspector(PointerEvent e)
-    {
-        e.StopPropagation();
-        State.SelectedSubagentId = null;
-        UnsubscribeSubagentTrace();
-        Invalidate();
     }
 
     private void HandleResolveBubbledApproval(AwBubbledApprovalItem item, bool approve)
@@ -940,8 +801,6 @@
             or nameof(AwAgentGuiTabState.HasForkBanner)
             or nameof(AwAgentGuiTabState.AgentId)
             or nameof(AwAgentGuiTabState.AgentName)
-            or nameof(AwAgentGuiTabState.SelectedSubagentId)
-            or nameof(AwAgentGuiTabState.SelectedSubagent)
             or nameof(AwAgentGuiTabState.HasBubbledApprovals)
             or nameof(AwAgentGuiTabState.IsEditingTurn)
             or nameof(AwAgentGuiTabState.EditingTurnId)
@@ -949,12 +808,6 @@
             or null
             or "")
         {
-            if (e.PropertyName is nameof(AwAgentGuiTabState.SelectedSubagentId)
-                or nameof(AwAgentGuiTabState.SelectedSubagent))
-            {
-                SyncSubagentTraceSubscription();
-            }
-
             InvalidateIfVisible();
         }
     }

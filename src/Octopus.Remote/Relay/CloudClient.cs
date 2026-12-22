@@ -22,7 +22,7 @@ public sealed record CloudPlanInfo(
     int MaxMachines,
     bool Available,
     long MonthlyCredits = 0,
-    bool DesktopEnabled = false);
+    bool DesktopEnabled = true);
 
 public sealed record CloudUsageInfo(
     string Period,
@@ -67,7 +67,7 @@ public sealed record CloudMachineInfo(
     string? UpdateState = null,
     string? UpdateTargetVersion = null,
     string? UpdateError = null,
-    bool DesktopEnabled = false,
+    bool DesktopEnabled = true,
     int DesktopPort = 6080);
 
 public sealed record CloudDefaultBotConfigInfo(

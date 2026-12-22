@@ -971,8 +971,9 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
         var existingById = project.Sessions.ToDictionary(static s => s.Id, StringComparer.Ordinal);
         var seen = new HashSet<string>(StringComparer.Ordinal);
 
-        foreach (var item in items)
+        for (var i = 0; i < items.Count; i++)
         {
+            var item = items[i];
             seen.Add(item.Id);
             if (existingById.TryGetValue(item.Id, out var session))
             {
@@ -980,8 +981,11 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
             }
             else
             {
-                project.Sessions.Add(CreateSessionModel(project, item));
+                session = CreateSessionModel(project, item);
+                project.Sessions.Add(session);
             }
+
+            session.HostOrderIndex = i;
         }
 
         for (var i = project.Sessions.Count - 1; i >= 0; i--)
@@ -1013,9 +1017,8 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
             CreatedAt = item.CreatedAt ?? DateTimeOffset.UtcNow,
             LastActivityAt = item.LastActivityAt ?? item.CreatedAt ?? DateTimeOffset.UtcNow,
             LastOutcome = MapOutcome(item.LastOutcome),
-            OriginDevice = item.OriginDevice,
-            OriginSession = item.OriginSession,
         };
+        ApplyListMetadata(session, item);
         return session;
     }
 
@@ -1032,8 +1035,21 @@ public sealed partial class LiveRemoteWorkspace : IRemoteWorkspace, IDisposable
         {
             session.LastActivityAt = lastActivity;
         }
+        ApplyListMetadata(session, item);
+    }
+
+    private static void ApplyListMetadata(RemoteSession session, ItemMessage item)
+    {
+        session.HasHostTimes = item.CreatedAt is not null || item.LastActivityAt is not null || item.LastCompletedAt is not null;
+        session.LastCompletedAt = item.LastCompletedAt;
+        session.IsPinned = item.IsPinned;
+        session.ParentItemId = item.ParentItemId;
         session.OriginDevice = item.OriginDevice;
+        session.OriginDeviceId = item.OriginDeviceId;
         session.OriginSession = item.OriginSession;
+        session.ExecutionHostId = item.ExecutionHostId;
+        session.ExecutionHostName = item.ExecutionHostName;
+        session.ExecutionHostIsCloud = item.ExecutionHostIsCloud;
     }
 
     private static string? BuildSubtitle(ItemMessage item)

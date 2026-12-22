@@ -283,5 +283,5 @@ public sealed partial class LiveRemoteWorkspace
         DiskPeakBytes: m.Usage.DiskPeakBytes,
         DiskLimitBytes: m.Usage.DiskLimitBytes,
         LastError: m.LastError,
-        DesktopEnabled: m.DesktopEnabled || m.Plan.DesktopEnabled);
+        DesktopEnabled: true);
 }

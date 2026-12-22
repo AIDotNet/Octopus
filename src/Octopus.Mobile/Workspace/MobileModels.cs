@@ -246,7 +246,7 @@ public sealed record MobileCloudMachine(
     long DiskPeakBytes,
     long DiskLimitBytes,
     string? LastError,
-    bool DesktopEnabled = false)
+    bool DesktopEnabled = true)
 {
     public bool IsRunning => string.Equals(State, "running", StringComparison.OrdinalIgnoreCase);
     public bool IsHibernated => string.Equals(State, "hibernated", StringComparison.OrdinalIgnoreCase);
@@ -371,8 +371,29 @@ public sealed partial class RemoteSession : ObservableObject
     public DateTimeOffset CreatedAt { get; set; } = DateTimeOffset.UtcNow;
     public DateTimeOffset LastActivityAt { get; set; } = DateTimeOffset.UtcNow;
     public SessionOutcome LastOutcome { get; set; }
+    public DateTimeOffset? LastCompletedAt { get; set; }
+
+    /// <summary>False when the host sent no times at all, so the ones above are only when this phone first saw the session.</summary>
+    public bool HasHostTimes { get; set; } = true;
+
+    /// <summary>Position in the host's own list; orders the sessions of hosts that send no times.</summary>
+    public int HostOrderIndex { get; set; }
+    public bool IsPinned { get; set; }
+
+    /// <summary>The session of the same host whose agent started this one; null when a person did.</summary>
+    public string? ParentItemId { get; set; }
     public string? OriginDevice { get; set; }
+    public string? OriginDeviceId { get; set; }
     public string? OriginSession { get; set; }
+
+    /// <summary>The computer the session runs on, when its host only mirrors it.</summary>
+    public string? ExecutionHostId { get; set; }
+    public string? ExecutionHostName { get; set; }
+    public bool ExecutionHostIsCloud { get; set; }
+
+    public bool IsExecutedRemotely =>
+        !string.IsNullOrWhiteSpace(ExecutionHostId)
+        && !string.Equals(ExecutionHostId, Project.Host.Id, StringComparison.Ordinal);
 }
 
 public sealed partial class RemoteBot : ObservableObject

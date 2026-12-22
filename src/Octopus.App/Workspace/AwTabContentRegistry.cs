@@ -28,6 +28,8 @@ public interface IAwTabContent
 
     void FocusContent();
 
+    void DetachView() { }
+
     Task<bool> HasUnsavedChangesAsync();
 
     Task<bool> HasRunningChildAsync();
@@ -39,9 +41,12 @@ public interface IAwTabContent
 public sealed class AwTabContentHandle : IAwTabContent
 {
     private readonly Func<Node>? _viewFactory;
+    private readonly Node? _staticView;
     private readonly Func<Task>? _onRelease;
     private readonly Action<bool>? _onHostVisibleChanged;
     private readonly Action? _onFocus;
+    private readonly Action? _onDetachView;
+    private Node? _view;
 
     public AwTabContentHandle(
         string itemId,
@@ -52,14 +57,17 @@ public sealed class AwTabContentHandle : IAwTabContent
         Func<Task>? onRelease = null,
         Func<Node>? viewFactory = null,
         Action<bool>? onHostVisibleChanged = null,
-        Action? onFocus = null)
+        Action? onFocus = null,
+        Action? onDetachView = null)
     {
         ItemId = itemId;
         Kind = kind;
-        View = view;
+        _view = view;
+        _staticView = viewFactory is null ? view : null;
         _viewFactory = viewFactory;
         _onHostVisibleChanged = onHostVisibleChanged;
         _onFocus = onFocus;
+        _onDetachView = onDetachView;
         HasUnsavedChangesCallback = hasUnsavedChanges;
         HasRunningChildCallback = hasRunningChild;
         _onRelease = onRelease;
@@ -69,7 +77,7 @@ public sealed class AwTabContentHandle : IAwTabContent
 
     public ProjectItemKind Kind { get; }
 
-    public Node View { get; }
+    public Node View => _view ??= _viewFactory is not null ? _viewFactory() : _staticView!;
 
     public Node CreateView() => _viewFactory is not null ? _viewFactory() : View;
 
@@ -100,6 +108,16 @@ public sealed class AwTabContentHandle : IAwTabContent
         _onFocus?.Invoke();
     }
 
+    public void DetachView()
+    {
+        if (_viewFactory is not null)
+        {
+            _view = null;
+        }
+
+        _onDetachView?.Invoke();
+    }
+
     public Task<bool> HasUnsavedChangesAsync() =>
         HasUnsavedChangesCallback?.Invoke() ?? Task.FromResult(false);
 
@@ -114,6 +132,11 @@ public sealed class AwTabContentHandle : IAwTabContent
         }
 
         IsReleased = true;
+        if (_viewFactory is not null)
+        {
+            _view = null;
+        }
+
         if (_onRelease is not null)
         {
             await _onRelease().ConfigureAwait(false);
@@ -234,13 +257,14 @@ public sealed class AwTabContentRegistry : IAwTabContentRegistry
                 return;
             }
 
-            if (entry.Kind == ProjectItemKind.Agent)
+            if (entry.Kind is ProjectItemKind.Agent or ProjectItemKind.Terminal)
             {
                 _detached[itemId] = entry;
             }
         }
 
         entry.SetHostVisible(false);
+        entry.DetachView();
         ViewReleased?.Invoke(this, itemId);
     }
 

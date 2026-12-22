@@ -222,36 +222,45 @@ public sealed class AwProjectPanelView : Component
         // Empty project state
         if (currentProject is null)
         {
+            var isLocalDevice = state is null
+                || string.Equals(state.ActiveDeviceId, "local", StringComparison.OrdinalIgnoreCase);
+            var emptyChildren = new NodeList
+            {
+                new Svg(ArcIcons.FolderOpen) { Style = "width:20px;height:20px;color:var(--arc-text-muted);opacity:0.75;" },
+                new Text(AppLangResources.Get(AppLangResourceKind.ExplorerNoProject))
+                {
+                    Style = "font-size:12px;color:var(--arc-text-muted);",
+                },
+                new ArcButton
+                {
+                    Variant = ButtonVariant.Secondary,
+                    Size = ControlSize.Small,
+                    OnClick = _ => state?.RequestNewProject(),
+                    Children = [new Text(AppLangResources.Get(AppLangResourceKind.NewProject))],
+                },
+            };
+
+            if (isLocalDevice)
+            {
+                emptyChildren.Add(new ArcButton
+                {
+                    Variant = ButtonVariant.Ghost,
+                    Size = ControlSize.Small,
+                    OnClick = _ => state?.RequestImportExternal(),
+                    Rest = new AttributeDictionary { ["data-action"] = "panel-import-external" },
+                    Children = [new Text(AppLangResources.Get(AppLangResourceKind.ExternalImportTooltip))],
+                });
+            }
+
             contentChildren.Add(new Div
             {
                 Style = "display:flex;flex-direction:column;align-items:center;justify-content:center;flex:1;padding:24px 16px;gap:10px;text-align:center;",
-                Children =
-                [
-                    new Svg(ArcIcons.FolderOpen) { Style = "width:20px;height:20px;color:var(--arc-text-muted);opacity:0.75;" },
-                    new Text(AppLangResources.Get(AppLangResourceKind.ExplorerNoProject))
-                    {
-                        Style = "font-size:12px;color:var(--arc-text-muted);",
-                    },
-                    new ArcButton
-                    {
-                        Variant = ButtonVariant.Secondary,
-                        Size = ControlSize.Small,
-                        OnClick = _ => state?.RequestNewProject(),
-                        Children = [new Text(AppLangResources.Get(AppLangResourceKind.NewProject))],
-                    },
-                    new ArcButton
-                    {
-                        Variant = ButtonVariant.Ghost,
-                        Size = ControlSize.Small,
-                        OnClick = _ => state?.RequestImportExternal(),
-                        Rest = new AttributeDictionary { ["data-action"] = "panel-import-external" },
-                        Children = [new Text(AppLangResources.Get(AppLangResourceKind.ExternalImportTooltip))],
-                    },
-                ],
+                Children = emptyChildren,
             });
         }
         else
         {
+            var isLocalProject = string.Equals(currentProject.DeviceId, "local", StringComparison.OrdinalIgnoreCase);
             // Row 1: Group Name (only when project belongs to a group)
             if (state!.GetProjectGroup(currentProject.GroupId) is { } group)
             {
@@ -312,18 +321,16 @@ public sealed class AwProjectPanelView : Component
             var allSessions = state.GetAllSessions(currentProject.Id);
             if (allSessions.Count > 0)
             {
-                var workingCount = allSessions.Count(static s => s.Activity is AwSessionActivity.Working or AwSessionActivity.Waiting);
-                var hasWaiting = allSessions.Any(static s => s.Activity == AwSessionActivity.Waiting);
-                var completedCount = allSessions.Count(static s => s.Activity is AwSessionActivity.Done or AwSessionActivity.Error);
+                var counts = state.CountSessions(currentProject.Id);
                 contentChildren.Add(new Div
                 {
                     Class = "octopus-status-filter-bar octopus-panel-status-filter",
                     Attributes = { ["data-slot"] = "panel-status-filter" },
                     Children =
                     [
-                        BuildFilterPill(state, SessionStatusFilter.All, AppLangResources.Get(AppLangResourceKind.SidebarFilterAll), allSessions.Count, showWarningDot: false),
-                        BuildFilterPill(state, SessionStatusFilter.Working, AppLangResources.Get(AppLangResourceKind.SidebarFilterWorking), workingCount, showWarningDot: hasWaiting),
-                        BuildFilterPill(state, SessionStatusFilter.Completed, AppLangResources.Get(AppLangResourceKind.SidebarFilterCompleted), completedCount, showWarningDot: false),
+                        BuildFilterPill(state, SessionStatusFilter.All, AppLangResources.Get(AppLangResourceKind.SidebarFilterAll), counts.All, showWarningDot: false),
+                        BuildFilterPill(state, SessionStatusFilter.Working, AppLangResources.Get(AppLangResourceKind.SidebarFilterWorking), counts.Working, showWarningDot: counts.HasWaiting),
+                        BuildFilterPill(state, SessionStatusFilter.Completed, AppLangResources.Get(AppLangResourceKind.SidebarFilterCompleted), counts.Completed, showWarningDot: false),
                     ],
                 });
             }
@@ -332,24 +339,34 @@ public sealed class AwProjectPanelView : Component
             var workspaces = state.GetWorkspaces(currentProject.Id);
             var listNodes = new NodeList
             {
-                BuildSectionHeader(state, workspaces.Count > 0),
+                BuildSectionHeader(state, workspaces.Count > 0, isLocalProject),
             };
 
             var filtered = state.GetFilteredSessions(currentProject.Id);
             if (workspaces.Count > 0)
             {
+                var worktreeIds = workspaces.Where(static w => !w.IsDefault).Select(static w => w.Id).ToHashSet(StringComparer.Ordinal);
+                var nestedWorktreeIds = AwSessionTree.CollectNestedWorkspaceIds(state.GetSessionTree(currentProject.Id));
                 foreach (var ws in workspaces)
                 {
+                    // The default group also takes sessions of a worktree this project does not have, so none goes missing.
                     var wsSessions = filtered.Where(s =>
                         ws.IsDefault
-                            ? string.IsNullOrEmpty(s.WorkspaceId) || string.Equals(s.WorkspaceId, ws.Id, StringComparison.Ordinal)
+                            ? string.IsNullOrEmpty(s.WorkspaceId) || !worktreeIds.Contains(s.WorkspaceId)
                             : string.Equals(s.WorkspaceId, ws.Id, StringComparison.Ordinal)).ToList();
+                    if (ws.IsDelegated && wsSessions.Count == 0 && nestedWorktreeIds.Contains(ws.Id))
+                    {
+                        // Its sessions are listed under the one that delegated to them.
+                        continue;
+                    }
+
                     listNodes.Add(new AwWorkspaceGroupView
                     {
                         Key = $"ws-group-{ws.Id}",
                         Workspace = ws,
                         Sessions = wsSessions,
                         State = state,
+                        IsLocalProject = isLocalProject,
                         IsExpanded = state.IsWorkspaceExpanded(ws.Id),
                         DraggingSessionId = _isDraggingSession ? _draggingSessionId : null,
                         ShouldSuppressClick = _suppressClickCallback,
@@ -383,6 +400,7 @@ public sealed class AwProjectPanelView : Component
                         Key = $"session-{session.Id}",
                         Item = session,
                         State = state,
+                        IsLocalProject = isLocalProject,
                         IsActive = string.Equals(state.ActiveSessionId, session.Id, StringComparison.Ordinal),
                         IsSubagentsExpanded = state.AreSubagentsExpanded(session.Id),
                         IsFinishedSubagentsExpanded = state.AreFinishedSubagentsExpanded(session.Id),
@@ -591,126 +609,141 @@ public sealed class AwProjectPanelView : Component
 
     private static Div BuildProjectPathAndPills(AwSidebarState state, AwProjectChipItem project)
     {
-        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
-        var runLabel = project.RunConfigCount > 0
-            ? (isZh
-                ? string.Create(CultureInfo.InvariantCulture, $"运行 · {project.RunConfigCount}")
-                : string.Create(CultureInfo.InvariantCulture, $"Run · {project.RunConfigCount}"))
-            : (isZh ? "运行 / 测试" : "Run / Test");
-        var runTip = isZh
-            ? "查看、编辑或按当前 worktree 启动命令"
-            : "Configure and launch Run/Test commands in the active worktree";
-
-        var runBtn = new Div
+        var isLocal = string.Equals(project.DeviceId, "local", StringComparison.OrdinalIgnoreCase);
+        var pills = new NodeList();
+        if (isLocal)
         {
-            Class = "octopus-panel-run-btn",
-            OnClick = _ => state.RequestRunConfigs(),
-            Children =
-            [
-                new Svg(ArcIcons.Play)
-                {
-                    Style = "width:11px;height:11px;color:var(--arc-accent-strong);flex-shrink:0;",
-                },
-                new Text(runLabel)
-                {
-                    Style = "font-size:12px;font-weight:500;color:var(--arc-foreground);white-space:nowrap;",
-                },
-            ],
-        };
-        runBtn.Attributes["data-slot"] = "panel-run-configs-btn";
-        runBtn.Attributes["title"] = runTip;
-        runBtn.Attributes["aria-label"] = runLabel;
+            var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+            var runLabel = project.RunConfigCount > 0
+                ? (isZh
+                    ? string.Create(CultureInfo.InvariantCulture, $"运行 · {project.RunConfigCount}")
+                    : string.Create(CultureInfo.InvariantCulture, $"Run · {project.RunConfigCount}"))
+                : (isZh ? "运行 / 测试" : "Run / Test");
+            var runTip = isZh
+                ? "查看、编辑或按当前 worktree 启动命令"
+                : "Configure and launch Run/Test commands in the active worktree";
 
-        var pills = new NodeList { runBtn };
-        if (!string.IsNullOrWhiteSpace(project.SandboxBadge))
-        {
-            var sandboxTip = AppLangResources.Get(AppLangResourceKind.SettingsNavSandboxes);
-            var sandboxBtn = new Div
+            var runBtn = new Div
             {
                 Class = "octopus-panel-run-btn",
-                Style = "cursor:pointer;",
-                OnClick = _ => state.RequestProjectSandbox(project),
+                OnClick = _ => state.RequestRunConfigs(),
                 Children =
                 [
-                    new Svg(ArcIcons.Box)
+                    new Svg(ArcIcons.Play)
                     {
                         Style = "width:11px;height:11px;color:var(--arc-accent-strong);flex-shrink:0;",
                     },
-                    new Text(project.SandboxBadge)
+                    new Text(runLabel)
                     {
-                        Style = "font-size:var(--arc-type-xs, 11px);font-weight:500;color:var(--arc-accent-strong);white-space:nowrap;",
+                        Style = "font-size:12px;font-weight:500;color:var(--arc-foreground);white-space:nowrap;",
                     },
                 ],
             };
-            sandboxBtn.Attributes["data-slot"] = "panel-sandbox-btn";
-            sandboxBtn.Attributes["title"] = sandboxTip;
-            sandboxBtn.Attributes["aria-label"] = sandboxTip;
-            pills.Add(sandboxBtn);
+            runBtn.Attributes["data-slot"] = "panel-run-configs-btn";
+            runBtn.Attributes["title"] = runTip;
+            runBtn.Attributes["aria-label"] = runLabel;
+            pills.Add(runBtn);
+
+            if (!string.IsNullOrWhiteSpace(project.SandboxBadge))
+            {
+                var sandboxTip = AppLangResources.Get(AppLangResourceKind.SettingsNavSandboxes);
+                var sandboxBtn = new Div
+                {
+                    Class = "octopus-panel-run-btn",
+                    Style = "cursor:pointer;",
+                    OnClick = _ => state.RequestProjectSandbox(project),
+                    Children =
+                    [
+                        new Svg(ArcIcons.Box)
+                        {
+                            Style = "width:11px;height:11px;color:var(--arc-accent-strong);flex-shrink:0;",
+                        },
+                        new Text(project.SandboxBadge)
+                        {
+                            Style = "font-size:var(--arc-type-xs, 11px);font-weight:500;color:var(--arc-accent-strong);white-space:nowrap;",
+                        },
+                    ],
+                };
+                sandboxBtn.Attributes["data-slot"] = "panel-sandbox-btn";
+                sandboxBtn.Attributes["title"] = sandboxTip;
+                sandboxBtn.Attributes["aria-label"] = sandboxTip;
+                pills.Add(sandboxBtn);
+            }
+        }
+
+        var pathBlockChildren = new NodeList
+        {
+            new Text(project.Path)
+            {
+                Class = "octopus-panel-project-path",
+                Attributes = { ["title"] = project.Path },
+            },
+        };
+        if (pills.Count > 0)
+        {
+            pathBlockChildren.Add(new Div
+            {
+                Class = "octopus-panel-pills-row",
+                Children = pills,
+            });
         }
 
         return new Div
         {
             Class = "octopus-panel-path-block",
-            Children =
-            [
-                new Text(project.Path)
-                {
-                    Class = "octopus-panel-project-path",
-                    Attributes = { ["title"] = project.Path },
-                },
-                new Div
-                {
-                    Class = "octopus-panel-pills-row",
-                    Children = pills,
-                },
-            ],
+            Children = pathBlockChildren,
         };
     }
 
-    private static Div BuildSectionHeader(AwSidebarState state, bool hasWorkspaces)
+    private static Div BuildSectionHeader(AwSidebarState state, bool hasWorkspaces, bool isLocalProject)
     {
         var sectionTitle = AppLangResources.Get(
             hasWorkspaces ? AppLangResourceKind.WorkspaceSectionHeader : AppLangResourceKind.ItemList);
 
-        var newBranchLabel = AppLangResources.Get(AppLangResourceKind.WorkspaceNewBranch);
-        var newBranchTip = AppLangResources.Get(AppLangResourceKind.WorkspaceNewBranchTip);
-        var newBranchBtn = new Div
+        var actions = new NodeList();
+        if (isLocalProject)
         {
-            Class = "octopus-panel-branch-btn",
-            OnClick = _ => state.RequestNewWorkspace(),
-            Children =
-            [
-                new Svg(ArcIcons.GitBranch) { Style = "width:12px;height:12px;color:var(--arc-accent-strong);" },
-                new Text(newBranchLabel),
-            ],
-        };
-        newBranchBtn.Attributes["data-slot"] = "panel-new-branch-btn";
-        newBranchBtn.Attributes["title"] = newBranchTip;
-        newBranchBtn.Attributes["aria-label"] = newBranchLabel;
+            var newBranchLabel = AppLangResources.Get(AppLangResourceKind.WorkspaceNewBranch);
+            var newBranchTip = AppLangResources.Get(AppLangResourceKind.WorkspaceNewBranchTip);
+            var newBranchBtn = new Div
+            {
+                Class = "octopus-panel-branch-btn",
+                OnClick = _ => state.RequestNewWorkspace(),
+                Children =
+                [
+                    new Svg(ArcIcons.GitBranch) { Style = "width:12px;height:12px;color:var(--arc-accent-strong);" },
+                    new Text(newBranchLabel),
+                ],
+            };
+            newBranchBtn.Attributes["data-slot"] = "panel-new-branch-btn";
+            newBranchBtn.Attributes["title"] = newBranchTip;
+            newBranchBtn.Attributes["aria-label"] = newBranchLabel;
 
-        var fanOutTip = AppLangResources.Get(AppLangResourceKind.CollabFanOutTip);
-        var fanOutBtn = new Div
-        {
-            Class = "octopus-panel-icon-btn",
-            OnClick = _ => state.RequestFanOutDispatch(),
-            Children = [new Svg(AwSidebarStyles.GitForkIcon) { Style = "width:13px;height:13px;" }],
-        };
-        fanOutBtn.Attributes["data-slot"] = "panel-fanout-btn";
-        fanOutBtn.Attributes["title"] = fanOutTip;
-        fanOutBtn.Attributes["aria-label"] = fanOutTip;
-
-        var actions = new NodeList { newBranchBtn, fanOutBtn };
-
-        if (hasWorkspaces)
-        {
-            var mergeBtn = new Div
+            var fanOutTip = AppLangResources.Get(AppLangResourceKind.CollabFanOutTip);
+            var fanOutBtn = new Div
             {
                 Class = "octopus-panel-icon-btn",
-                OnClick = _ => state.RequestWorktreeConvergence(),
-                Children = [new Svg(AwSidebarStyles.GitMergeIcon) { Style = "width:13px;height:13px;" }],
+                OnClick = _ => state.RequestFanOutDispatch(),
+                Children = [new Svg(AwSidebarStyles.GitForkIcon) { Style = "width:13px;height:13px;" }],
             };
-            mergeBtn.Attributes["data-slot"] = "panel-convergence-btn";
-            actions.Add(mergeBtn);
+            fanOutBtn.Attributes["data-slot"] = "panel-fanout-btn";
+            fanOutBtn.Attributes["title"] = fanOutTip;
+            fanOutBtn.Attributes["aria-label"] = fanOutTip;
+
+            actions.Add(newBranchBtn);
+            actions.Add(fanOutBtn);
+
+            if (hasWorkspaces)
+            {
+                var mergeBtn = new Div
+                {
+                    Class = "octopus-panel-icon-btn",
+                    OnClick = _ => state.RequestWorktreeConvergence(),
+                    Children = [new Svg(AwSidebarStyles.GitMergeIcon) { Style = "width:13px;height:13px;" }],
+                };
+                mergeBtn.Attributes["data-slot"] = "panel-convergence-btn";
+                actions.Add(mergeBtn);
+            }
         }
 
         actions.Add(BuildNewSessionHeaderButton(state));
@@ -1650,7 +1683,6 @@ public sealed class AwProjectPanelView : Component
             var slot = cur.GetAttribute("data-slot");
             if (string.Equals(slot, "session-row-close", StringComparison.Ordinal)
                 || string.Equals(slot, "session-row-popout", StringComparison.Ordinal)
-                || string.Equals(slot, "session-spawned-toggle", StringComparison.Ordinal)
                 || string.Equals(slot, "session-subagents-toggle", StringComparison.Ordinal))
             {
                 return true;

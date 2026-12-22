@@ -106,6 +106,29 @@ public sealed class HeadlessAcpTests
     }
 
     [Fact]
+    public async Task Session_delegated_from_another_device_keeps_its_origin_on_the_host()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+
+        var delegated = await fixture.Workspace.CreateItemAsync(new CreateItemMessage
+        {
+            ProjectId = fixture.Project.Id,
+            Kind = ItemKinds.Agent,
+            AgentId = "fake-acp",
+            Surface = ItemSurfaces.Gui,
+            OriginDevice = " MacBook ",
+            OriginDeviceId = "dev-mac",
+            OriginSession = "Lead",
+            OriginSessionId = "lead-1",
+        });
+
+        var listed = (await fixture.Workspace.ListItemsAsync(fixture.Project.Id)).Single(i => i.Id == delegated.Id);
+        Assert.Equal(
+            ("MacBook", "dev-mac", "Lead", "lead-1"),
+            (listed.OriginDevice, listed.OriginDeviceId, listed.OriginSession, listed.OriginSessionId));
+    }
+
+    [Fact]
     public async Task Headless_acp_conversation_streams_turns_handles_permissions_questions_options_queue_history_and_uploads()
     {
         await using var fixture = await TestFixture.CreateAsync();

@@ -82,6 +82,42 @@ public sealed class MobileLiveRemoteTests : IDisposable
     }
 
     [Fact]
+    public async Task Synced_sessions_keep_their_parent_origin_and_execution_device()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = new LoopbackRemoteHost("Studio Mac");
+        host.AddItem(new ItemMessage
+        {
+            Id = "item-child",
+            ProjectId = "proj-1",
+            Kind = ItemKinds.Agent,
+            Title = "Delegated",
+            AgentId = "codex",
+            ParentItemId = "item-gui-1",
+            OriginDevice = "MacBook",
+            OriginDeviceId = "dev-mac",
+            OriginSession = "Lead",
+            ExecutionHostId = "cloud-1",
+            ExecutionHostName = "HK Cloud",
+            ExecutionHostIsCloud = true,
+            IsPinned = true,
+            LastCompletedAt = DateTimeOffset.UnixEpoch,
+        });
+        host.OpenPairing();
+        using var bridge = CreateBridge("test-nesting", host);
+        await bridge.LiveWorkspace.PairWithCodeAsync(LoopbackRemoteHost.DirectAddress, static _ => { }, ct);
+
+        var sessions = Assert.Single(Assert.Single(bridge.LiveWorkspace.Hosts).Projects).Sessions;
+        var child = sessions.Single(static s => s.Id == "item-child");
+        Assert.Equal(("item-gui-1", "MacBook", "dev-mac", "Lead"), (child.ParentItemId, child.OriginDevice, child.OriginDeviceId, child.OriginSession));
+        Assert.True(child.IsExecutedRemotely && child.ExecutionHostIsCloud && child.IsPinned && child.HasHostTimes);
+        Assert.Equal("HK Cloud", child.ExecutionHostName);
+        Assert.Equal(DateTimeOffset.UnixEpoch, child.LastCompletedAt);
+        Assert.Equal(2, child.HostOrderIndex);
+        Assert.False(sessions.Single(static s => s.Id == "item-term-1").HasHostTimes);
+    }
+
+    [Fact]
     public async Task BeginPairingByTarget_WithQrPairingLink_PairsWithoutInteractiveCodeApproval()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -739,6 +775,8 @@ public sealed class MobileLiveRemoteTests : IDisposable
         private RemoteConnection? _activeConnection;
         private long _acpSequence = 1;
         private int _nextId = 10;
+
+        public void AddItem(ItemMessage item) => _items.Add(item);
 
         public LoopbackRemoteHost(string hostName)
         {

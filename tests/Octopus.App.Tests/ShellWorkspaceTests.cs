@@ -224,23 +224,44 @@ public sealed class ShellWorkspaceTests
         session.PumpFrames(2);
         Assert.Equal(2, dock.GroupCount);
 
-        // Close confirmation protects tabs with unsaved changes
+        // Closing an agent top tab only hides the tab (keeps the project item and detaches view without confirmation)
         var handle2 = Assert.IsType<AwTabContentHandle>(registry.Find(agent2.Id));
-        handle2.HasUnsavedChangesCallback = () => Task.FromResult(true);
+        handle2.HasRunningChildCallback = () => Task.FromResult(true);
+        Assert.True(await dock.CloseTabAsync(agent2.Id).WaitAsync(TimeSpan.FromSeconds(5), ct));
+        Assert.False(dialogs.IsOpen);
+        Assert.Equal(2, dock.PaneCount);
+        Assert.False(warmDocking.Contains(agent2.Id));
+        Assert.True(agent2.TabClosed);
+        Assert.Contains(project.Items, i => string.Equals(i.Id, agent2.Id, StringComparison.Ordinal));
+        Assert.False(handle2.IsReleased);
+        Assert.Equal(1, registry.DetachedCount);
 
-        var closeTask = dock.CloseTabAsync(agent2.Id);
+        // Close confirmation still protects non-session file tabs with unsaved changes
+        var file1 = new ProjectItem
+        {
+            Id = "file-1",
+            Kind = ProjectItemKind.File,
+            Title = "Program.cs",
+            FilePath = "/workspace/Octopus/Program.cs",
+        };
+        dock.OpenItem(file1, activate: true);
+        var fileHandle = Assert.IsType<AwTabContentHandle>(registry.Find(file1.Id));
+        fileHandle.HasUnsavedChangesCallback = () => Task.FromResult(true);
+
+        var closeTask = dock.CloseTabAsync(file1.Id);
         Assert.True(dialogs.IsOpen);
         Assert.Equal(AwDialogKind.Confirm, dialogs.ActiveKind);
         dialogs.Cancel();
         Assert.False(await closeTask.WaitAsync(TimeSpan.FromSeconds(5), ct));
         Assert.Equal(3, dock.PaneCount);
 
-        // Confirm close removes the pane cleanly
-        var confirmTask = dock.CloseTabAsync(agent2.Id);
+        // Confirm close removes the file pane and releases its handle cleanly
+        var confirmTask = dock.CloseTabAsync(file1.Id);
         dialogs.Complete(true);
         Assert.True(await confirmTask.WaitAsync(TimeSpan.FromSeconds(5), ct));
         Assert.Equal(2, dock.PaneCount);
-        Assert.False(warmDocking.Contains(agent2.Id));
+        Assert.True(fileHandle.IsReleased);
+        Assert.DoesNotContain(project.Items, i => string.Equals(i.Id, file1.Id, StringComparison.Ordinal));
 
         // Verify LRU eviction when warm hidden views exceed MaxWarmHiddenViews (2)
         var warmTest = new AwWarmAgentDocking(maxWarmHiddenViews: 2);
@@ -257,6 +278,21 @@ public sealed class ShellWorkspaceTests
         Assert.False(warmTest.Contains("a1"));
         Assert.True(warmTest.Contains("a2"));
         Assert.True(warmTest.Contains("a3"));
+    }
+
+    [Fact]
+    public void QuickJumpPalette_lists_branch_picker_rows_with_empty_query()
+    {
+        var state = new QuickJumpPaletteState();
+        state.SetItems(
+        [
+            new QuickJumpItem("git-branch:/r:main", "main", "local", "Switch Branch", QuickJumpItemKind.Branch, Badge: "Current"),
+            new QuickJumpItem("git-branch:/r:dev", "dev", "local", "Switch Branch", QuickJumpItemKind.Branch),
+        ]);
+
+        state.Open(commandMode: false);
+
+        Assert.Equal(["main", "dev"], state.Results.Select(static r => r.Title).Order(StringComparer.Ordinal).Reverse());
     }
 
     [Fact]

@@ -4,6 +4,10 @@
 @using Octopus.App.Localization
 @using StreamMark.AwAUI.Extensions
 
+@{
+    SyncTeamReadOnlyState();
+}
+
 <div class="aw-agent-tab" data-slot="remote-agent-gui-tab-view" data-cloud="@(State.IsCloudHost ? "true" : "false")">
     <div class="aw-agent-header" data-slot="remote-agent-header">
         <div class="aw-agent-header-left">
@@ -206,8 +210,8 @@
 
         <AwAgentComposerView @key="@("agent-composer")"
                              State="@State.Session.Composer"
-                             OnSend="@OnSend"
-                             OnEnqueue="@OnEnqueue"
+                             OnSend="HandleComposerSend"
+                             OnEnqueue="HandleComposerEnqueue"
                              OnStop="@OnStop"
                              OnPickAttachment="@OnPickAttachment"
                              OnRefreshModels="@OnRefreshModels"
@@ -282,6 +286,7 @@
         AwAgentGuiStyles.EnsureRegistered();
         // Enforce PR #379 safety: remote sessions must never probe or open local file paths.
         State.Session.LocalPathActionsEnabled = false;
+        SyncTeamReadOnlyState();
         State.PropertyChanged += HandleStateChanged;
         State.Session.PropertyChanged += HandleStateChanged;
         State.Session.Messages.CollectionChanged += HandleMessagesChanged;
@@ -294,8 +299,17 @@
         State.Session.Messages.CollectionChanged -= HandleMessagesChanged;
     }
 
+    private void SyncTeamReadOnlyState()
+    {
+        if (State.IsTeamReadOnlyViewer && State.Session.Composer.IsInputEnabled)
+        {
+            State.Session.Composer.IsInputEnabled = false;
+        }
+    }
+
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
     {
+        SyncTeamReadOnlyState();
         Invalidate();
     }
 
@@ -309,8 +323,33 @@
         IsHostPopoverOpen = open;
     }
 
+    private void HandleComposerSend(AwComposerSendPayload payload)
+    {
+        if (State.IsTeamReadOnlyViewer)
+        {
+            return;
+        }
+
+        OnSend?.Invoke(payload);
+    }
+
+    private void HandleComposerEnqueue(AwComposerSendPayload payload)
+    {
+        if (State.IsTeamReadOnlyViewer)
+        {
+            return;
+        }
+
+        OnEnqueue?.Invoke(payload);
+    }
+
     private void HandleQuickPromptSelected(string prompt)
     {
+        if (State.IsTeamReadOnlyViewer)
+        {
+            return;
+        }
+
         State.Session.Composer.InputText = prompt;
         OnQuickPromptSelected?.Invoke(prompt);
         Invalidate();

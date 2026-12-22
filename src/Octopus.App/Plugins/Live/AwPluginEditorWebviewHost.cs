@@ -67,6 +67,8 @@ public sealed class AwPluginTextEditorHost : IPluginTextEditorBufferProvider, ID
 
     public int OpenEditorCount => _editors.Count;
 
+    public IRemoteGitServiceResolver? RemoteGitResolver { get; set; }
+
     /// <summary>Registers a live <see cref="CodeEditor"/> with both this host and <see cref="AwPluginTextEditorBridge"/>.</summary>
     public void RegisterEditor(
         string editorId,
@@ -75,7 +77,10 @@ public sealed class AwPluginTextEditorHost : IPluginTextEditorBufferProvider, ID
         string? languageId = null,
         string? projectId = null,
         bool isReadOnly = false,
-        bool setActive = true)
+        bool setActive = true,
+        bool isRemote = false,
+        string? remoteHostId = null,
+        string? remotePath = null)
     {
         ArgumentException.ThrowIfNullOrWhiteSpace(editorId);
         ArgumentException.ThrowIfNullOrWhiteSpace(filePath);
@@ -83,14 +88,21 @@ public sealed class AwPluginTextEditorHost : IPluginTextEditorBufferProvider, ID
 
         UnregisterEditor(editorId);
 
-        var fullPath = Path.GetFullPath(filePath);
+        var resolvedPath = isRemote ? filePath.Replace('\\', '/') : Path.GetFullPath(filePath);
+        var normalizedHostId = isRemote && !string.IsNullOrWhiteSpace(remoteHostId) ? remoteHostId.Trim() : null;
+        var resolvedRemotePath = isRemote
+            ? (!string.IsNullOrWhiteSpace(remotePath) ? remotePath.Replace('\\', '/') : resolvedPath)
+            : null;
         var entry = new LiveEditorEntry(
             editorId,
-            fullPath,
+            resolvedPath,
             editor,
             languageId ?? editor.LanguageId ?? "plaintext",
             projectId,
-            isReadOnly);
+            isReadOnly,
+            isRemote,
+            normalizedHostId,
+            resolvedRemotePath);
 
         void OnTextChanged(object? sender, EventArgs args)
         {
@@ -262,7 +274,9 @@ public sealed class AwPluginTextEditorHost : IPluginTextEditorBufferProvider, ID
             entry.Version,
             text,
             entry.IsDirty,
-            IsRemote: false);
+            IsRemote: entry.IsRemote,
+            RemoteHostId: entry.RemoteHostId,
+            RemotePath: entry.RemotePath);
     }
 
     // ---------------------------------------------------------------- Plugin API
@@ -799,7 +813,7 @@ public sealed class AwPluginTextEditorHost : IPluginTextEditorBufferProvider, ID
             or "textEditor.contentChanged" or "textEditor.saved" or "textEditor.selectionChanged"
             or "textEditor.gutterClicked";
 
-    private static JsonObject BuildMetadataJson(LiveEditorEntry entry)
+    private JsonObject BuildMetadataJson(LiveEditorEntry entry)
     {
         var selections = new JsonArray();
         selections.Add((JsonNode)new JsonObject
@@ -810,7 +824,11 @@ public sealed class AwPluginTextEditorHost : IPluginTextEditorBufferProvider, ID
             ["endColumn"] = entry.CursorColumn,
         });
 
-        return new JsonObject
+        var hasRemoteGit = entry.IsRemote
+            && !string.IsNullOrWhiteSpace(entry.RemoteHostId)
+            && RemoteGitResolver?.Resolve(entry.RemoteHostId) is not null;
+
+        var metadata = new JsonObject
         {
             ["id"] = entry.Id,
             ["projectId"] = entry.ProjectId,
@@ -820,9 +838,21 @@ public sealed class AwPluginTextEditorHost : IPluginTextEditorBufferProvider, ID
             ["lineCount"] = entry.LineCount,
             ["isDirty"] = entry.IsDirty,
             ["isReadOnly"] = entry.IsReadOnly,
-            ["isRemote"] = false,
+            ["isRemote"] = entry.IsRemote,
+            ["hasRemoteGit"] = hasRemoteGit,
             ["selections"] = selections,
         };
+        if (!string.IsNullOrWhiteSpace(entry.RemoteHostId))
+        {
+            metadata["remoteHostId"] = entry.RemoteHostId;
+        }
+
+        if (!string.IsNullOrWhiteSpace(entry.RemotePath))
+        {
+            metadata["remotePath"] = entry.RemotePath;
+        }
+
+        return metadata;
     }
 
     private static string ApplyRangeEdits(string text, JsonArray edits)
@@ -906,7 +936,10 @@ public sealed class AwPluginTextEditorHost : IPluginTextEditorBufferProvider, ID
             CodeEditor editor,
             string languageId,
             string? projectId,
-            bool isReadOnly)
+            bool isReadOnly,
+            bool isRemote = false,
+            string? remoteHostId = null,
+            string? remotePath = null)
         {
             Id = id;
             Path = path;
@@ -914,6 +947,9 @@ public sealed class AwPluginTextEditorHost : IPluginTextEditorBufferProvider, ID
             LanguageId = languageId;
             ProjectId = projectId;
             IsReadOnly = isReadOnly;
+            IsRemote = isRemote;
+            RemoteHostId = remoteHostId;
+            RemotePath = remotePath;
             _cachedText = editor.GetText() ?? editor.Text ?? string.Empty;
             Version = 1;
             LineCount = CountLines(_cachedText);
@@ -930,6 +966,12 @@ public sealed class AwPluginTextEditorHost : IPluginTextEditorBufferProvider, ID
         public string? ProjectId { get; }
 
         public bool IsReadOnly { get; }
+
+        public bool IsRemote { get; }
+
+        public string? RemoteHostId { get; }
+
+        public string? RemotePath { get; }
 
         public int Version { get; private set; }
 
@@ -1283,8 +1325,14 @@ public sealed class AwPluginCustomEditorHost : IDisposable
         string editorId,
         string filePath,
         WebViewBackend? webviewBackend = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool isRemote = false)
     {
+        if (isRemote)
+        {
+            throw PluginApiException.Invalid("Custom plugin editors are not supported for remote files.");
+        }
+
         var descriptor = Find(editorId)
             ?? throw new PluginApiException("NotFound", $"Custom editor \"{editorId}\" is not contributed by an enabled plugin.");
         var plugin = await _manager.EnsureActiveAsync(descriptor.PluginId, waitForActivation: true, cancellationToken).ConfigureAwait(false)
@@ -1355,6 +1403,11 @@ public sealed class AwPluginCustomEditorHost : IDisposable
     public async Task<string> ReadTextAsync(PluginHost plugin, string instanceId, CancellationToken cancellationToken)
     {
         var doc = RequireDocument(plugin, instanceId);
+        if (doc.IsRemote)
+        {
+            throw PluginApiException.Invalid("Custom plugin editors are not supported for remote files.");
+        }
+
         return File.Exists(doc.Path)
             ? await File.ReadAllTextAsync(doc.Path, Encoding.UTF8, cancellationToken).ConfigureAwait(false)
             : string.Empty;
@@ -1368,6 +1421,11 @@ public sealed class AwPluginCustomEditorHost : IDisposable
         CancellationToken cancellationToken)
     {
         var doc = RequireDocument(plugin, instanceId);
+        if (doc.IsRemote)
+        {
+            throw PluginApiException.Invalid("Custom plugin editors are not supported for remote files.");
+        }
+
         if (!File.Exists(doc.Path))
         {
             return string.Empty;
@@ -1382,6 +1440,11 @@ public sealed class AwPluginCustomEditorHost : IDisposable
     public async Task WriteTextAsync(PluginHost plugin, string instanceId, string text, CancellationToken cancellationToken)
     {
         var doc = RequireDocument(plugin, instanceId);
+        if (doc.IsRemote)
+        {
+            throw PluginApiException.Invalid("Custom plugin editors are not supported for remote files.");
+        }
+
         if (doc.Access != FileAccessKind.ReadWrite)
         {
             throw PluginApiException.Denied("editor.write", canRequest: false, doc.Path);
@@ -1393,6 +1456,11 @@ public sealed class AwPluginCustomEditorHost : IDisposable
     public async Task WriteBytesBase64Async(PluginHost plugin, string instanceId, string base64, CancellationToken cancellationToken)
     {
         var doc = RequireDocument(plugin, instanceId);
+        if (doc.IsRemote)
+        {
+            throw PluginApiException.Invalid("Custom plugin editors are not supported for remote files.");
+        }
+
         if (doc.Access != FileAccessKind.ReadWrite)
         {
             throw PluginApiException.Denied("editor.write", canRequest: false, doc.Path);
@@ -1449,7 +1517,7 @@ public sealed class AwPluginCustomEditorHost : IDisposable
             ? doc
             : throw new PluginApiException("NotFound", $"No open custom editor document for instance \"{instanceId}\".");
 
-    private sealed record ScopedDocument(string Path, FileAccessKind Access, long MaxSize);
+    private sealed record ScopedDocument(string Path, FileAccessKind Access, long MaxSize, bool IsRemote = false);
 }
 
 /// <summary>Live custom editor instance bridging a plugin editor to <see cref="AwPluginCustomEditorView"/>.</summary>

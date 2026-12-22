@@ -68,6 +68,10 @@ public sealed class MainTabsPage : Component
     public const string TabAccountId = "account";
     public const string OutboxFileName = "quick-dispatch-outbox.json";
 
+    private static readonly string[] TabOrder = [TabActivityId, TabBotsId, TabHostsId, TabAccountId];
+
+    // Created on the first visit of a tab; a tab with an activation stays mounted.
+    private readonly MobileTabActivation?[] _tabActivations = new MobileTabActivation?[TabOrder.Length];
     private string _activeTabId = TabActivityId;
     private bool _searchOpen;
     private string _searchQuery = string.Empty;
@@ -535,31 +539,7 @@ public sealed class MainTabsPage : Component
             ],
         };
 
-        Node tabBody = _activeTabId switch
-        {
-            TabBotsId => new BotsTabView
-            {
-                Key = TabBotsId,
-                Workspace = workspace,
-                Navigator = Navigator,
-                OnOpenNewBot = () =>
-                {
-                    _newBotOpen = true;
-                    if (IsMounted) Invalidate();
-                },
-            },
-            TabHostsId => new DevicesTabView { Key = TabHostsId, Workspace = workspace, Navigator = Navigator },
-            TabAccountId => new AccountTabView
-            {
-                Key = TabAccountId,
-                Account = account,
-                Workspace = workspace,
-                Updater = updater,
-                Navigator = Navigator,
-                OnOpenQuickSearch = OpenQuickSearch,
-            },
-            _ => new ActivityTabView { Key = TabActivityId, Workspace = workspace, Navigator = Navigator, OnOpenQuickDispatch = () => OpenQuickDispatch() },
-        };
+        var tabBodies = BuildTabBodies(workspace, account, updater);
 
         var tabbar = BuildFloatingTabbar(activityBadge, botsCount, meBadge);
 
@@ -625,11 +605,68 @@ public sealed class MainTabsPage : Component
                 {
                     IsRefreshing = _isRefreshing,
                     OnRefreshAsync = () => RefreshWorkspaceAsync(workspace),
-                    Children = [tabBody],
+                    Children = [.. tabBodies],
                 },
             ],
         };
     }
+
+    /// <summary>
+    /// Every visited tab stays mounted and only the active one is displayed. <c>display: contents</c> keeps the wrapper out
+    /// of layout, so the visible tab is laid out exactly as if it were the direct child.
+    /// </summary>
+    private List<Node> BuildTabBodies(IRemoteWorkspace workspace, IAccountSession account, MobileUpdater updater)
+    {
+        var activeIndex = Math.Max(0, Array.IndexOf(TabOrder, _activeTabId));
+        _tabActivations[activeIndex] ??= new MobileTabActivation();
+
+        var bodies = new List<Node>(TabOrder.Length);
+        for (var i = 0; i < TabOrder.Length; i++)
+        {
+            if (_tabActivations[i] is not { } activation) continue;
+            var active = i == activeIndex;
+            activation.SetActive(active);
+            bodies.Add(new Div
+            {
+                Key = TabOrder[i],
+                Style = active ? "display: contents;" : "display: none;",
+                Children = [BuildTabBody(TabOrder[i], activation, workspace, account, updater)],
+            });
+        }
+        return bodies;
+    }
+
+    private Node BuildTabBody(string tabId, MobileTabActivation activation, IRemoteWorkspace workspace, IAccountSession account, MobileUpdater updater) => tabId switch
+    {
+        TabBotsId => new BotsTabView
+        {
+            Activation = activation,
+            Workspace = workspace,
+            Navigator = Navigator,
+            OnOpenNewBot = () =>
+            {
+                _newBotOpen = true;
+                if (IsMounted) Invalidate();
+            },
+        },
+        TabHostsId => new DevicesTabView { Activation = activation, Workspace = workspace, Navigator = Navigator },
+        TabAccountId => new AccountTabView
+        {
+            Activation = activation,
+            Account = account,
+            Workspace = workspace,
+            Updater = updater,
+            Navigator = Navigator,
+            OnOpenQuickSearch = OpenQuickSearch,
+        },
+        _ => new ActivityTabView
+        {
+            Activation = activation,
+            Workspace = workspace,
+            Navigator = Navigator,
+            OnOpenQuickDispatch = () => OpenQuickDispatch(),
+        },
+    };
 
     private static Node BuildGlassHeaderButton(
         AwAUI.Svg.SvgDocument icon,

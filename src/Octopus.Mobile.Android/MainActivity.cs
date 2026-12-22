@@ -273,6 +273,8 @@ public sealed class MainActivity : AwAUIAndroidActivity
             MaxGlyphCacheBytes = 4 * mib,
         });
         _renderer = renderer;
+        // Software fallback keeps the UI correct but costs 15+ ms per frame on a phone; without a log entry it just looks slow.
+        renderer.Degraded += static message => Log.Warn("OctopusApp", "AwAUI renderer degraded: " + message);
         _window = window;
         Log.Info("OctopusApp", $"Android GL_RENDERER='{glRenderer ?? "(unknown)"}' -> selected AwAUI renderer='{renderer.Name}'");
 

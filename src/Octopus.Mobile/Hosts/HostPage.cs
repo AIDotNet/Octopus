@@ -20,6 +20,7 @@ public sealed class HostPage : Component
 {
     private string _searchQuery = string.Empty;
     private string _statusFilter = "all";
+    private readonly Dictionary<string, bool> _delegatesExpanded = new(StringComparer.Ordinal);
     private bool _newSessionOpen;
     private string _sessionKind = "agent";
     private string? _selectedProjectId;
@@ -63,6 +64,7 @@ public sealed class HostPage : Component
         if (IsMounted) Invalidate();
     }
 
+    /// <summary>The sessions the page lists, each followed by the ones it delegated to.</summary>
     public IReadOnlyList<RemoteSession> GetFilteredSessions()
     {
         var q = _searchQuery.Trim();
@@ -75,9 +77,13 @@ public sealed class HostPage : Component
                 || (s.Summary?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false)
                 || (s.AgentId?.Contains(q, StringComparison.OrdinalIgnoreCase) ?? false));
 
-        return MobilePreferences.Current.SessionSortOrder == MobileSessionSortOrder.OldestFirst
-            ? [.. sessions.OrderBy(static s => s.LastActivityAt)]
-            : [.. sessions.OrderByDescending(static s => s.LastActivityAt)];
+        return MobileSessionOrder.OrderSessions([.. sessions], MobilePreferences.Current.SessionSortOrder);
+    }
+
+    private void ToggleDelegates(RemoteSession parent, bool expand)
+    {
+        _delegatesExpanded[parent.Id] = expand;
+        if (IsMounted) Invalidate();
     }
 
     protected override void OnMount()
@@ -210,23 +216,13 @@ public sealed class HostPage : Component
 
             if (filteredSessions.Count > 0)
             {
-                var sessionRows = new List<Node>();
-                foreach (var session in filteredSessions)
-                {
-                    var captured = session;
-                    var item = new ListItem
-                    {
-                        Title = captured.Title,
-                        Description = $"{captured.Project.Name} · {captured.Summary ?? captured.Subtitle}",
-                        Leading = MobileAssets.BuildAgentBadge(captured.AgentId, captured.Title, captured.Project.Color, 28),
-                        Trailing = ActivityTabView.BuildActivityPill(captured.Activity),
-                        ShowChevron = true,
-                        OnClick = _ => Navigator?.ShowSession(captured),
-                    };
-                    var itemWrap = new Div { Style = "width:100%;", Children = [item] };
-                    itemWrap.Attributes["data-testid"] = $"host-session-{captured.Id}";
-                    sessionRows.Add(itemWrap);
-                }
+                var sessionRows = MobileSessionRows.Build(
+                    filteredSessions,
+                    "host-session",
+                    static s => $"{s.Project.Name} · {s.Summary ?? s.Subtitle}",
+                    s => Navigator?.ShowSession(s),
+                    _delegatesExpanded,
+                    ToggleDelegates);
 
                 children.Add(new ListGroup
                 {

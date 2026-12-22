@@ -34,16 +34,14 @@ public static class CloudBotTargetResolver
             if (!string.IsNullOrWhiteSpace(rawKey))
             {
                 var fromBotKey = ResolveByHostKey(rawKey);
-                if (fromBotKey.IsCloud)
-                {
-                    return fromBotKey;
-                }
+                return fromBotKey.IsCloud ? fromBotKey : CloudBotTarget.NotCloud;
             }
         }
 
-        // 2. Check the currently selected host in the shell (e.g. top-left switcher set to "Octopus Cloud").
+        // 2. Check the active host device when explicitly supplied, or fall back to shell sidebar device only when bot is null.
+        // Avoid reaching into ambient sidebar Cloud state when resolving a specific local bot with activeDevice == null.
         var effectiveDevice = activeDevice;
-        if (effectiveDevice is null && AwAppHost.IsInitialized)
+        if (effectiveDevice is null && bot is null && AwAppHost.IsInitialized)
         {
             effectiveDevice = AwAppHost.TryGetExisting<AwSidebarState>()?.CurrentDevice;
         }
@@ -61,13 +59,12 @@ public static class CloudBotTargetResolver
                 && cloud.Machine is { } personalMachine)
             {
                 var hibernated = string.Equals(personalMachine.State, "hibernated", StringComparison.OrdinalIgnoreCase);
-                var entitled = personalMachine.DesktopEnabled || personalMachine.Plan.DesktopEnabled;
                 return new CloudBotTarget(
                     IsCloud: true,
                     HostDeviceId: personalMachine.DeviceId ?? NormalizeHostId(effectiveDevice.Id),
                     MachineId: personalMachine.Id,
                     TeamId: null,
-                    DesktopEnabled: entitled,
+                    DesktopEnabled: true,
                     IsHibernated: hibernated,
                     CloudState: personalMachine.State);
             }
@@ -82,7 +79,7 @@ public static class CloudBotTargetResolver
                     ? effectiveDevice.Id["cloud:".Length..]
                     : null,
                 TeamId: null,
-                DesktopEnabled: false,
+                DesktopEnabled: true,
                 IsHibernated: isHibernated,
                 CloudState: state);
         }
@@ -102,13 +99,12 @@ public static class CloudBotTargetResolver
                     || string.Equals(rawKey, $"cloud:{personalMachine.Id}", StringComparison.OrdinalIgnoreCase)))
             {
                 var hibernated = string.Equals(personalMachine.State, "hibernated", StringComparison.OrdinalIgnoreCase);
-                var entitled = personalMachine.DesktopEnabled || personalMachine.Plan.DesktopEnabled;
                 return new CloudBotTarget(
                     IsCloud: true,
                     HostDeviceId: personalMachine.DeviceId ?? hostId,
                     MachineId: personalMachine.Id,
                     TeamId: null,
-                    DesktopEnabled: entitled,
+                    DesktopEnabled: true,
                     IsHibernated: hibernated,
                     CloudState: personalMachine.State);
             }
@@ -126,7 +122,7 @@ public static class CloudBotTargetResolver
                             HostDeviceId: tm.DeviceId ?? hostId,
                             MachineId: tm.Id,
                             TeamId: tm.TeamId,
-                            DesktopEnabled: tm.DesktopEnabled,
+                            DesktopEnabled: true,
                             IsHibernated: hibernated,
                             CloudState: tm.State);
                     }
@@ -141,7 +137,7 @@ public static class CloudBotTargetResolver
                 HostDeviceId: hostId,
                 MachineId: rawKey["cloud:".Length..],
                 TeamId: null,
-                DesktopEnabled: false,
+                DesktopEnabled: true,
                 IsHibernated: true,
                 CloudState: "hibernated");
         }
@@ -187,6 +183,11 @@ public static class CloudBotTargetResolver
         if (trimmed.StartsWith("host:", StringComparison.OrdinalIgnoreCase))
         {
             return trimmed["host:".Length..];
+        }
+
+        if (trimmed.StartsWith("cloud:", StringComparison.OrdinalIgnoreCase))
+        {
+            return trimmed["cloud:".Length..];
         }
 
         return trimmed;

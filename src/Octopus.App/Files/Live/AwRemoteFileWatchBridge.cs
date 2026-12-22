@@ -34,7 +34,7 @@ public sealed class AwRemoteFileWatchBridge : IDisposable
     private readonly int _maxCoalescedPaths;
     private readonly Lock _gate = new();
     private readonly List<WatchedTabEntry> _watchedTabs = [];
-    private readonly Dictionary<string, RootDebounceBucket> _buckets = new(StringComparer.Ordinal);
+    private readonly Dictionary<WatchBucketKey, RootDebounceBucket> _buckets = [];
     private readonly List<(RemoteHostClient Client, Action<string, IReadOnlyList<string>?> Handler)> _clientSubscriptions = [];
     private bool _disposed;
 
@@ -87,12 +87,13 @@ public sealed class AwRemoteFileWatchBridge : IDisposable
     /// Subscribes to <see cref="RemoteHostClient.FolderPathsChanged"/> so host FS-watch pushes automatically
     /// feed this bridge's 500ms coalescing debouncer.
     /// </summary>
-    public IDisposable AttachClient(RemoteHostClient client, string? rootFilter = null)
+    public IDisposable AttachClient(RemoteHostClient client, string? rootFilter = null, string? hostId = null)
     {
         ArgumentNullException.ThrowIfNull(client);
         ThrowIfDisposed();
 
         var normalizedFilter = string.IsNullOrWhiteSpace(rootFilter) ? null : NormalizePath(rootFilter);
+        var normalizedHostId = NormalizeHostId(hostId);
         Action<string, IReadOnlyList<string>?> handler = (watchedRoot, changedPaths) =>
         {
             if (normalizedFilter is not null && !IsPathUnder(normalizedFilter, NormalizePath(watchedRoot)))
@@ -100,7 +101,7 @@ public sealed class AwRemoteFileWatchBridge : IDisposable
                 return;
             }
 
-            NotifyHostPathsChanged(watchedRoot, changedPaths);
+            NotifyHostPathsChanged(watchedRoot, changedPaths, normalizedHostId);
         };
 
         client.FolderPathsChanged += handler;
@@ -127,7 +128,8 @@ public sealed class AwRemoteFileWatchBridge : IDisposable
         AwFileTabState tabState,
         string? remotePath = null,
         Func<CancellationToken, Task<string>>? fetchRemoteContent = null,
-        string? watchedRoot = null)
+        string? watchedRoot = null,
+        string? hostId = null)
     {
         ArgumentNullException.ThrowIfNull(tabState);
         ThrowIfDisposed();
@@ -141,8 +143,9 @@ public sealed class AwRemoteFileWatchBridge : IDisposable
         var normalizedRoot = !string.IsNullOrWhiteSpace(watchedRoot)
             ? NormalizePath(watchedRoot)
             : ParentDirectoryOf(normalizedPath);
+        var normalizedHostId = NormalizeHostId(hostId);
 
-        var entry = new WatchedTabEntry(tabState, normalizedPath, normalizedRoot, fetchRemoteContent);
+        var entry = new WatchedTabEntry(tabState, normalizedHostId, normalizedPath, normalizedRoot, fetchRemoteContent);
         lock (_gate)
         {
             _watchedTabs.Add(entry);
@@ -162,14 +165,16 @@ public sealed class AwRemoteFileWatchBridge : IDisposable
     /// Feeds raw remote FS-watch path notifications into the 500ms coalescing debounce window (#390).
     /// Passing <see langword="null"/> for <paramref name="changedPaths"/> signals a wildcard root change.
     /// </summary>
-    public void NotifyHostPathsChanged(string watchedRoot, IReadOnlyList<string>? changedPaths)
+    public void NotifyHostPathsChanged(string watchedRoot, IReadOnlyList<string>? changedPaths, string? hostId = null)
     {
         if (string.IsNullOrWhiteSpace(watchedRoot))
         {
             return;
         }
 
+        var normalizedHostId = NormalizeHostId(hostId);
         var normalizedRoot = NormalizePath(watchedRoot);
+        var key = new WatchBucketKey(normalizedHostId, normalizedRoot);
         lock (_gate)
         {
             if (_disposed)
@@ -177,10 +182,10 @@ public sealed class AwRemoteFileWatchBridge : IDisposable
                 return;
             }
 
-            if (!_buckets.TryGetValue(normalizedRoot, out var bucket))
+            if (!_buckets.TryGetValue(key, out var bucket))
             {
-                bucket = new RootDebounceBucket(normalizedRoot, _debounceWindow, _maxCoalescedPaths, FlushBucket);
-                _buckets[normalizedRoot] = bucket;
+                bucket = new RootDebounceBucket(normalizedHostId, normalizedRoot, _debounceWindow, _maxCoalescedPaths, FlushBucket);
+                _buckets[key] = bucket;
             }
 
             bucket.Enqueue(changedPaths);
@@ -191,21 +196,21 @@ public sealed class AwRemoteFileWatchBridge : IDisposable
     public async Task FlushNowAsync(CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
-        List<(string Root, IReadOnlyList<string>? Paths)> pending = [];
+        List<(string HostId, string Root, IReadOnlyList<string>? Paths)> pending = [];
         lock (_gate)
         {
             foreach (var bucket in _buckets.Values)
             {
                 if (bucket.TryTakePending(out var paths))
                 {
-                    pending.Add((bucket.Root, paths));
+                    pending.Add((bucket.HostId, bucket.Root, paths));
                 }
             }
         }
 
-        foreach (var (root, paths) in pending)
+        foreach (var (hostId, root, paths) in pending)
         {
-            await DispatchCoalescedBatchAsync(root, paths, cancellationToken).ConfigureAwait(false);
+            await DispatchCoalescedBatchAsync(hostId, root, paths, cancellationToken).ConfigureAwait(false);
         }
     }
 
@@ -246,10 +251,11 @@ public sealed class AwRemoteFileWatchBridge : IDisposable
         }
     }
 
-    private void FlushBucket(string normalizedRoot, IReadOnlyList<string>? coalescedPaths) =>
-        _ = DispatchCoalescedBatchAsync(normalizedRoot, coalescedPaths, CancellationToken.None);
+    private void FlushBucket(string normalizedHostId, string normalizedRoot, IReadOnlyList<string>? coalescedPaths) =>
+        _ = DispatchCoalescedBatchAsync(normalizedHostId, normalizedRoot, coalescedPaths, CancellationToken.None);
 
     private async Task DispatchCoalescedBatchAsync(
+        string normalizedHostId,
         string normalizedRoot,
         IReadOnlyList<string>? coalescedPaths,
         CancellationToken cancellationToken)
@@ -263,7 +269,7 @@ public sealed class AwRemoteFileWatchBridge : IDisposable
             }
 
             matching = _watchedTabs
-                .Where(entry => !entry.IsDisposed && MatchesBatch(entry, normalizedRoot, coalescedPaths))
+                .Where(entry => !entry.IsDisposed && MatchesBatch(entry, normalizedHostId, normalizedRoot, coalescedPaths))
                 .ToList();
         }
 
@@ -400,8 +406,17 @@ public sealed class AwRemoteFileWatchBridge : IDisposable
         ConflictDetected?.Invoke(this, args);
     }
 
-    private static bool MatchesBatch(WatchedTabEntry entry, string normalizedRoot, IReadOnlyList<string>? coalescedPaths)
+    private static bool MatchesBatch(
+        WatchedTabEntry entry,
+        string normalizedHostId,
+        string normalizedRoot,
+        IReadOnlyList<string>? coalescedPaths)
     {
+        if (!string.Equals(entry.HostId, normalizedHostId, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
         if (!IsPathUnder(normalizedRoot, entry.RemotePath) && !IsPathUnder(entry.WatchedRoot, normalizedRoot))
         {
             return false;
@@ -424,6 +439,9 @@ public sealed class AwRemoteFileWatchBridge : IDisposable
 
         return false;
     }
+
+    private static string NormalizeHostId(string? hostId) =>
+        string.IsNullOrWhiteSpace(hostId) ? string.Empty : hostId.Trim();
 
     private static string NormalizePath(string path)
     {
@@ -462,6 +480,8 @@ public sealed class AwRemoteFileWatchBridge : IDisposable
         }
     }
 
+    private readonly record struct WatchBucketKey(string HostId, string Root);
+
     private sealed class WatchedTabEntry
     {
         private readonly Lock _gate = new();
@@ -471,17 +491,21 @@ public sealed class AwRemoteFileWatchBridge : IDisposable
 
         public WatchedTabEntry(
             AwFileTabState tabState,
+            string hostId,
             string remotePath,
             string watchedRoot,
             Func<CancellationToken, Task<string>>? fetchOverride)
         {
             TabState = tabState;
+            HostId = hostId;
             RemotePath = remotePath;
             WatchedRoot = watchedRoot;
             FetchOverride = fetchOverride;
         }
 
         public AwFileTabState TabState { get; }
+
+        public string HostId { get; }
 
         public string RemotePath { get; }
 
@@ -541,7 +565,7 @@ public sealed class AwRemoteFileWatchBridge : IDisposable
     {
         private readonly TimeSpan _window;
         private readonly int _maxPaths;
-        private readonly Action<string, IReadOnlyList<string>?> _onFlush;
+        private readonly Action<string, string, IReadOnlyList<string>?> _onFlush;
         private readonly Lock _gate = new();
         private readonly Timer _timer;
         private HashSet<string>? _paths;
@@ -550,17 +574,21 @@ public sealed class AwRemoteFileWatchBridge : IDisposable
         private bool _disposed;
 
         public RootDebounceBucket(
+            string hostId,
             string root,
             TimeSpan window,
             int maxPaths,
-            Action<string, IReadOnlyList<string>?> onFlush)
+            Action<string, string, IReadOnlyList<string>?> onFlush)
         {
+            HostId = hostId;
             Root = root;
             _window = window;
             _maxPaths = maxPaths;
             _onFlush = onFlush;
             _timer = new Timer(static state => ((RootDebounceBucket)state!).OnTimer(), this, Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
         }
+
+        public string HostId { get; }
 
         public string Root { get; }
 
@@ -646,7 +674,7 @@ public sealed class AwRemoteFileWatchBridge : IDisposable
         {
             if (TryTakePending(out var paths))
             {
-                _onFlush(Root, paths);
+                _onFlush(HostId, Root, paths);
             }
         }
 

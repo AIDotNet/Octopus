@@ -24,7 +24,8 @@ public sealed class AwBotDockController : IDisposable
         Func<ProjectItem?>? newChatFactory = null,
         AwWarmAgentDocking? warmDocking = null,
         string? initialDockLayout = null,
-        Action<string?>? onLayoutSaved = null)
+        Action<string?>? onLayoutSaved = null,
+        string? remoteHost = null)
     {
         BotId = botId;
         _backingProject = new Project
@@ -33,6 +34,7 @@ public sealed class AwBotDockController : IDisposable
             Name = botName,
             Path = botHomePath,
             DockLayout = initialDockLayout,
+            RemoteHost = string.IsNullOrWhiteSpace(remoteHost) ? null : remoteHost.Trim(),
         };
         _inner = new AwProjectDockController(
             _backingProject,
@@ -40,7 +42,8 @@ public sealed class AwBotDockController : IDisposable
             confirmation,
             newChatFactory,
             warmDocking,
-            onLayoutSaved: onLayoutSaved);
+            onLayoutSaved: onLayoutSaved,
+            hideSessionTabsOnClose: false);
     }
 
     public string BotId { get; }
@@ -132,9 +135,33 @@ public sealed class AwBotDockController : IDisposable
                 Id = fileId,
                 Kind = ProjectItemKind.File,
                 Title = fileName,
-                FilePath = !string.IsNullOrWhiteSpace(filePath) ? filePath : Path.Combine(_backingProject.Path, fileName),
+                FilePath = !string.IsNullOrWhiteSpace(filePath)
+                    ? filePath
+                    : JoinHomePath(_backingProject.Path, fileName, _backingProject.RemoteHost is not null),
             },
             activate);
+
+    private static string JoinHomePath(string homePath, string fileName, bool isRemote)
+    {
+        if (!isRemote)
+        {
+            return Path.Combine(homePath, fileName);
+        }
+
+        var normalizedFile = fileName.Replace('\\', '/').TrimStart('/');
+        if (string.IsNullOrWhiteSpace(homePath))
+        {
+            return normalizedFile;
+        }
+
+        var normalizedHome = homePath.Replace('\\', '/');
+        if (normalizedHome == "/")
+        {
+            return "/" + normalizedFile;
+        }
+
+        return $"{normalizedHome.TrimEnd('/')}/{normalizedFile}";
+    }
 
     public bool ActivateTab(string itemId) => _inner.ActivateTab(itemId);
 

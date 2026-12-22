@@ -3,9 +3,12 @@ using System.Text.Json.Nodes;
 using Octopus.Agents;
 using Octopus.App.Collab;
 using Octopus.App.Services;
+using Octopus.App.Services.Workspaces;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
 using Octopus.Core.Usage;
+using Octopus.Git;
+using Octopus.Platform;
 using Octopus.Storage;
 
 namespace Octopus.Runtime.Headless;
@@ -15,7 +18,7 @@ namespace Octopus.Runtime.Headless;
 /// (<c>Octopus.Host</c> and CLI daemon) as well as desktop runtime collaboration. Supports multi-agent peer discovery,
 /// session inspection, messaging, task delegation, cancellation, thread replies, and event polling/waiting.
 /// </summary>
-public sealed class HeadlessCollabHandler : ICollabToolHandler
+public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposable
 {
     private const double MaxAwaitTimeoutSeconds = 300d;
     private const int MaxRetainedEvents = 1000;
@@ -32,9 +35,11 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
     private readonly Dictionary<string, TrackedThread> _threads = new(StringComparer.Ordinal);
     private readonly List<CollabEvent> _events = [];
     private readonly List<EventWaiter> _waiters = [];
+    private readonly HashSet<string> _changedParticipants = new(StringComparer.Ordinal);
     private long _nextSeq;
 
-    private sealed record TrackedTask(string TaskId, string ThreadId, string TargetItemId, string CallerItemId);
+    private sealed record TrackedTask(
+        string TaskId, string ThreadId, string TargetItemId, string CallerItemId, string? WorkspaceId = null, string? DeviceId = null);
 
     private sealed class TrackedThread
     {
@@ -73,8 +78,16 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
         ISettingsStore settings,
         Func<IRuntimeSessionHost?> sessions,
         TimeProvider? timeProvider = null,
-        IUsageBudgetGuard? budgetGuard = null)
+        IUsageBudgetGuard? budgetGuard = null,
+        IGitService? git = null,
+        IAppPaths? paths = null,
+        ICollabDevices? devices = null,
+        IDeviceWorkspaces? deviceWorkspaces = null)
     {
+        _git = git;
+        _paths = paths;
+        _devices = devices;
+        _deviceWorkspaces = deviceWorkspaces;
         _projects = projects;
         _budgetGuard = budgetGuard;
         _catalog = catalog;
@@ -105,18 +118,56 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
             return Error("Multi-agent collaboration is disabled in settings.");
         }
 
-        return toolName switch
+        var result = toolName switch
         {
             "list_peers" => HandleListPeers(callerItemId),
-            "read_session" => HandleReadSession(arguments),
+            "read_session" => await HandleReadSessionAsync(arguments, cancellationToken).ConfigureAwait(false),
             "send_message" => await HandleSendMessageAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
             "delegate_task" => await HandleDelegateTaskAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
             "cancel_task" => await HandleCancelTaskAsync(callerItemId, arguments).ConfigureAwait(false),
             "reply_thread" => HandleReplyThread(callerItemId, arguments),
             "await_events" => await HandleAwaitEventsAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
+            "workspace_status" => await HandleWorkspaceStatusAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
+            "fetch_workspace" => await HandleFetchWorkspaceAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
+            "remove_workspace" => await HandleRemoveWorkspaceAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
             "orchestrator_capabilities" => HandleCapabilities(),
             _ => Error($"Unknown collaboration tool '{toolName}'."),
         };
+        NotifyThreadParticipants();
+        return result;
+    }
+
+    /// <summary>
+    /// Sessions that joined a conversation, once per tool call and outside the lock. Raised on the calling thread.
+    /// </summary>
+    internal event Action<IReadOnlyCollection<string>>? ThreadParticipantsChanged;
+
+    /// <summary>The participants of each conversation the session is in, leaving out those that carry a delegated task.</summary>
+    internal IReadOnlyList<IReadOnlyCollection<string>> GetPeerThreads(string itemId)
+    {
+        lock (_gate)
+        {
+            return [.. _threads.Values
+                .Where(t => string.IsNullOrWhiteSpace(t.TaskId) && t.Participants.Contains(itemId))
+                .Select(static t => (IReadOnlyCollection<string>)[.. t.Participants])];
+        }
+    }
+
+    private void NotifyThreadParticipants()
+    {
+        string[] changed;
+        lock (_gate)
+        {
+            if (_changedParticipants.Count == 0)
+            {
+                return;
+            }
+
+            changed = [.. _changedParticipants];
+            _changedParticipants.Clear();
+        }
+
+        ThreadParticipantsChanged?.Invoke(changed);
     }
 
     private JsonObject HandleListPeers(string callerItemId)
@@ -129,14 +180,16 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
             {
                 if (item.Kind != ProjectItemKind.Agent || item.Id == callerItemId || item.TabClosed) continue;
                 var target = _sessions()?.FindCollabBridge(item.Id);
-                sessions.Add((JsonNode)new JsonObject
+                var session = new JsonObject
                 {
                     ["item_id"] = item.Id,
                     ["agent_id"] = item.AgentId,
                     ["title"] = item.DisplayTitle,
-                    ["busy"] = target?.IsBusy ?? false,
+                    ["busy"] = target?.IsBusy ?? IsFollowed(item.Id),
                     ["connected"] = target?.IsConnected ?? false,
-                });
+                };
+                DescribePlace(session, project, item);
+                sessions.Add((JsonNode)session);
             }
         }
 
@@ -157,14 +210,16 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
         {
             ["sessions"] = sessions,
             ["available_agents"] = agents,
+            ["devices"] = DescribeDevices(),
         });
     }
 
-    private JsonObject HandleReadSession(JsonObject? args)
+    private async Task<JsonObject> HandleReadSessionAsync(JsonObject? args, CancellationToken ct)
     {
         var itemId = Str(args, "item_id") ?? Str(args, "target_item_id");
         if (string.IsNullOrWhiteSpace(itemId)) return Error("item_id is required.");
         var maxTurns = args?["max_turns"]?.GetValue<int>() ?? 5;
+        if (DeviceOf(itemId) is { } deviceId) return await ReadDeviceSessionAsync(deviceId, itemId, maxTurns, ct).ConfigureAwait(false);
         var target = _sessions()?.FindCollabBridge(itemId);
         if (target is null) return Error($"No live session found for '{itemId}'.");
         return Ok(new JsonObject
@@ -189,10 +244,15 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
         var item = _projects.FindItem(targetId);
         if (project is null || item is null) return Error($"Target session '{targetId}' was not found.");
 
+        var threadId = Str(args, "thread_id") ?? NewId("thr");
+        if (DeviceOf(targetId) is { } deviceId)
+        {
+            return await SendDeviceMessageAsync(callerItemId, deviceId, targetId, threadId, message, ct).ConfigureAwait(false);
+        }
+
         var bridge = _sessions()?.GetOrCreateCollabBridge(project, item);
         if (bridge is null) return Error($"Target session '{targetId}' cannot receive collaboration messages.");
 
-        var threadId = Str(args, "thread_id") ?? $"thr_{Guid.NewGuid():N}"[..16];
         var envelope = $"[Message from peer session {callerItemId} | thread={threadId}]\n{message}";
         var delivered = await bridge.DeliverCollabPromptAsync(envelope, threadId: threadId, cancellationToken: ct).ConfigureAwait(false);
         if (!delivered)
@@ -226,8 +286,24 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
 
         var project = _projects.FindProjectOf(callerItemId) ?? _projects.Current;
         if (project is null) return Error("No active project for delegation.");
+        if (!TryParseIsolation(Str(args, "isolation"), out var requestedIsolation))
+        {
+            return Error("Unknown isolation. Use shared, worktree or read_only.");
+        }
 
-        var agentId = Str(args, "agent_id") ?? _settings.Current.Agents.DefaultAgentId ?? "claude";
+        // Prompts written for @-mentions name the agent "target".
+        var requestedAgent = Str(args, "agent_id") ?? Str(args, "target");
+        if ((Str(args, "device") ?? Str(args, "device_id")) is { } device)
+        {
+            return await DelegateToDeviceAsync(callerItemId, project, device, requestedAgent, requestedIsolation, prompt, args, ct).ConfigureAwait(false);
+        }
+
+        if (requestedAgent is not null && _projects.FindItem(requestedAgent) is not null)
+        {
+            return Error($"'{requestedAgent}' is a session, not an agent. Use send_message to give it work.");
+        }
+
+        var agentId = requestedAgent ?? _settings.Current.Agents.DefaultAgentId ?? "claude";
         var def = _catalog.Find(agentId);
         if (def is null || !def.SupportsAcp) return Error($"Agent '{agentId}' is not available for ACP delegation.");
 
@@ -237,9 +313,25 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
             return Error($"Usage budget limit reached: {blocked.BlockedReason}");
         }
 
+        var caller = _projects.FindItem(callerItemId);
+        var isolation = requestedIsolation ?? _settings.Current.Agents.Collab.DefaultIsolation;
+        ProjectWorkspace? worktree = null;
+        string? note = null;
+        if (isolation == CollabIsolationMode.Worktree)
+        {
+            (worktree, var worktreeError) = await CreateLocalWorktreeAsync(project, caller, def.Id, ct).ConfigureAwait(false);
+            if (worktree is null)
+            {
+                // Asked for by name, a worktree is a promise; as the user's default it only applies where git allows it.
+                if (requestedIsolation is not null) return Error($"Could not create a git worktree: {worktreeError}");
+                isolation = CollabIsolationMode.Shared;
+                note = $"No git worktree could be made ({worktreeError}); the delegate shares your working directory.";
+            }
+        }
+
         var title = Str(args, "title") ?? $"[Collab] {def.Name}";
-        var taskId = $"task_{Guid.NewGuid():N}"[..16];
-        var threadId = Str(args, "thread_id") ?? $"thr_{Guid.NewGuid():N}"[..16];
+        var taskId = NewId("task");
+        var threadId = Str(args, "thread_id") ?? NewId("thr");
 
         var item = new ProjectItem
         {
@@ -248,25 +340,37 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
             Title = title,
             Surface = AgentSurface.Gui,
             ParentItemId = callerItemId,
+            CollabIsolation = IsolationKey(isolation),
+            WorkspaceId = worktree?.Id ?? caller?.WorkspaceId,
+            WorkingDirectory = worktree?.Path ?? caller?.WorkingDirectory,
             Launch = new AgentLaunchOptions
             {
                 Model = Str(args, "model"),
                 Effort = Str(args, "effort"),
+                Permission = isolation == CollabIsolationMode.ReadOnly ? PermissionModes.Plan : null,
             },
         };
-        _projects.AddItem(project, item);
+        // The user stays in the session that delegated; the new one shows up nested under it.
+        await HostDispatcher.InvokeAsync(() => _projects.AddItem(project, item, activate: false), CancellationToken.None).ConfigureAwait(false);
 
         var bridge = _sessions()?.GetOrCreateCollabBridge(project, item);
-        if (bridge is null) return Error($"Could not start agent session for '{def.Id}'.");
+        var accepted = false;
+        if (bridge is not null)
+        {
+            var envelope = $"[Delegated task {taskId} from session {callerItemId} | thread={threadId}]\n{prompt}{DescribeIsolation(isolation, worktree)}";
+            accepted = await bridge.DeliverCollabPromptAsync(envelope, threadId: threadId, taskId: taskId, cancellationToken: ct).ConfigureAwait(false);
+        }
 
-        var envelope = $"[Delegated task {taskId} from session {callerItemId} | thread={threadId}]\n{prompt}";
-        var accepted = await bridge.DeliverCollabPromptAsync(envelope, threadId: threadId, taskId: taskId, cancellationToken: ct).ConfigureAwait(false);
-        if (!accepted) return Error("Delegated agent session did not accept the task.");
+        if (!accepted)
+        {
+            if (worktree is not null) await DiscardUnusedWorktreeAsync(project, item, worktree).ConfigureAwait(false);
+            return Error(bridge is null ? $"Could not start agent session for '{def.Id}'." : "Delegated agent session did not accept the task.");
+        }
 
         long seq;
         lock (_gate)
         {
-            _tasks[taskId] = new TrackedTask(taskId, threadId, item.Id, callerItemId);
+            _tasks[taskId] = new TrackedTask(taskId, threadId, item.Id, callerItemId, worktree?.Id);
             seq = RecordEventLocked(
                 kind: "delegate_task",
                 threadId: threadId,
@@ -278,15 +382,29 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
                 includeSenderAsRecipient: false);
         }
 
-        return Ok(new JsonObject
+        var response = new JsonObject
         {
             ["task_id"] = taskId,
             ["thread_id"] = threadId,
             ["item_id"] = item.Id,
             ["agent_id"] = def.Id,
             ["status"] = "queued",
+            ["isolation"] = IsolationKey(isolation),
+            // Worktrees and plan mode steer the agent; they do not confine its process.
+            ["isolation_enforced"] = false,
             ["seq"] = seq,
-        });
+        };
+        if (worktree is not null)
+        {
+            response["workspace_id"] = worktree.Id;
+            response["worktree_branch"] = worktree.Branch;
+            response["working_directory"] = worktree.Path;
+            response["base_commit"] = worktree.InitialHead;
+            note = "The worktree starts from your last commit; uncommitted changes are not in it. Nothing is merged automatically.";
+        }
+
+        if (note is not null) response["note"] = note;
+        return Ok(response);
     }
 
     private async Task<JsonObject> HandleCancelTaskAsync(string callerItemId, JsonObject? args)
@@ -308,8 +426,15 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
             return Error($"Unknown task_id '{taskId}'.");
         }
 
-        var target = _sessions()?.FindCollabBridge(tracked.TargetItemId);
-        if (target is not null)
+        if (tracked.DeviceId is { } deviceId)
+        {
+            if (await CancelDeviceTurnAsync(deviceId, tracked.TargetItemId).ConfigureAwait(false) is { } cancelError)
+            {
+                lock (_gate) _tasks[taskId] = tracked;
+                return Error(cancelError);
+            }
+        }
+        else if (_sessions()?.FindCollabBridge(tracked.TargetItemId) is { } target)
         {
             var turnRef = new CollabTurnRef(tracked.ThreadId, tracked.TaskId);
             target.CancelQueuedCollabPrompts(turnRef);
@@ -538,6 +663,7 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
             thread.TaskId = taskId;
         }
 
+        var knownParticipants = thread.Participants.Count;
         thread.Participants.Add(fromItemId);
         if (!string.IsNullOrWhiteSpace(targetItemId))
         {
@@ -547,6 +673,11 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
         if (!string.IsNullOrWhiteSpace(additionalVisibleItemId))
         {
             thread.Participants.Add(additionalVisibleItemId);
+        }
+
+        if (thread.Participants.Count != knownParticipants)
+        {
+            _changedParticipants.UnionWith(thread.Participants);
         }
 
         if (string.Equals(kind, "reply_thread", StringComparison.Ordinal))
@@ -700,13 +831,15 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
         };
     }
 
-    private static JsonObject HandleCapabilities() => Ok(new JsonObject
+    private JsonObject HandleCapabilities() => Ok(new JsonObject
     {
         ["mode"] = "headless",
         ["supports_delegation"] = true,
         ["supports_cancel"] = true,
         ["supports_await_events"] = true,
-        ["supports_remote_hosts"] = true,
+        ["supports_remote_hosts"] = _devices is not null,
+        ["isolation_modes"] = new JsonArray("shared", "worktree", "read_only"),
+        ["strict_isolation"] = false,
     });
 
     private static string? Str(JsonObject? obj, string key) =>
@@ -810,6 +943,7 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
         }
 
         static JsonObject StrProp(string desc) => new() { ["type"] = "string", ["description"] = desc };
+        static JsonObject BoolProp(string desc) => new() { ["type"] = "boolean", ["description"] = desc };
         static JsonObject NumProp(string desc) => new() { ["type"] = "number", ["description"] = desc };
         static JsonObject IntProp(string desc) => new() { ["type"] = "integer", ["description"] = desc };
         static JsonObject StrArrayProp(string desc) => new()
@@ -819,10 +953,21 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
             ["description"] = desc,
         };
 
+        static JsonObject WorkspaceProps(params (string Name, JsonObject Schema)[] more)
+        {
+            var props = new JsonObject
+            {
+                ["task_id"] = StrProp("Task id returned by delegate_task."),
+                ["workspace_id"] = StrProp("Workspace id returned by delegate_task; alternative to task_id."),
+            };
+            foreach (var (name, schema) in more) props[name] = schema;
+            return props;
+        }
+
         var array = new JsonArray();
         array.Add((JsonNode)Tool(
             "list_peers",
-            "List peer agent sessions in this project and installed agents available for delegation.",
+            "List peer agent sessions in this project, installed agents available for delegation, and other computers you may delegate to.",
             new JsonObject()));
         array.Add((JsonNode)Tool(
             "read_session",
@@ -842,15 +987,34 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
             "message"));
         array.Add((JsonNode)Tool(
             "delegate_task",
-            "Spawn a new ACP agent session in the project and delegate a task to it.",
+            "Spawn a new ACP agent session and delegate a task to it, here or on another computer listed by list_peers.",
             new JsonObject
             {
                 ["prompt"] = StrProp("Task instructions."),
                 ["agent_id"] = StrProp("Target agent id."),
                 ["title"] = StrProp("Optional session title."),
-                ["model"] = StrProp("Optional model override."),
+                ["model"] = StrProp("Optional model override; omit unless the user asked for one."),
+                ["effort"] = StrProp("Optional reasoning effort override; omit unless the user asked for one."),
+                ["isolation"] = StrProp("shared (your working directory) | worktree (new git branch and folder from your last commit) | read_only (plan mode). Default: the user's setting."),
+                ["device"] = StrProp("Id or name of another computer from list_peers. The task runs there in a new git worktree of this project, from your last commit."),
+                ["permission"] = StrProp("With device only: permission mode there (default | acceptEdits | plan | auto | dontAsk | full). Default: the user's setting."),
+                ["auto_fetch"] = BoolProp("With device only: fetch the finished work into a local octopus/device/... branch. Default: the user's setting."),
             },
             "prompt"));
+        array.Add((JsonNode)Tool(
+            "workspace_status",
+            "Inspect the git worktree of a task you delegated: head commit, uncommitted files, running sessions, whether its commits are on this computer.",
+            WorkspaceProps()));
+        array.Add((JsonNode)Tool(
+            "fetch_workspace",
+            "Bring the commits of a worktree on another computer into a local octopus/device/... branch. Nothing is merged.",
+            WorkspaceProps(("commit_dirty", BoolProp("Commit uncommitted files there first so they are included. Default false.")))));
+        array.Add((JsonNode)Tool(
+            "remove_workspace",
+            "Remove the git worktree of a task you delegated. It is kept when sessions still run or work would be lost, unless force is true.",
+            WorkspaceProps(
+                ("force", BoolProp("Discard uncommitted and unfetched work. Default false.")),
+                ("delete_branch", BoolProp("Also delete the worktree's branch. Default false.")))));
         array.Add((JsonNode)Tool(
             "cancel_task",
             "Cancel a delegated collaboration task.",

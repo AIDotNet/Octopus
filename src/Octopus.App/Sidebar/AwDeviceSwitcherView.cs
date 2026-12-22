@@ -480,9 +480,33 @@ public sealed class AwDeviceSwitcherView : Component
             target.Add(new Div
             {
                 Class = "octopus-device-row-wrap",
-                Children = [mainRow, customizeBtn],
+                Children = captured.IsCollabAllowed is { } isAllowed
+                    ? [mainRow, BuildCollabToggle(state, captured, isAllowed), customizeBtn]
+                    : [mainRow, customizeBtn],
             });
         }
+    }
+
+    private static Div BuildCollabToggle(AwSidebarState state, AwDeviceEntry device, bool isAllowed)
+    {
+        var tip = AppLangResources.Get(isAllowed
+            ? AppLangResourceKind.DeviceCollabMentionAllowedTip
+            : AppLangResourceKind.DeviceCollabMentionAllowTip);
+        var button = new Div
+        {
+            Class = isAllowed ? "octopus-device-customize-btn octopus-device-collab-btn-on" : "octopus-device-customize-btn",
+            OnClick = e =>
+            {
+                e.StopPropagation();
+                state.RequestToggleDeviceCollab(device);
+            },
+            Children = [new Svg(ArcIcons.AtSign) { Style = isAllowed ? "width:12px;height:12px;" : "width:12px;height:12px;opacity:0.55;" }],
+        };
+        button.Attributes["data-device-collab"] = device.Id;
+        button.Attributes["title"] = tip;
+        button.Attributes["aria-label"] = tip;
+        button.Attributes["aria-pressed"] = isAllowed ? "true" : "false";
+        return button;
     }
 
     private static Node BuildDeviceAvatarNode(AwDeviceEntry device, ImageSource? image)

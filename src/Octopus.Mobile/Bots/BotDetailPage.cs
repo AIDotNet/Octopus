@@ -523,9 +523,7 @@ public sealed class BotDetailPage : Component
                                 Children =
                                 [
                                     new Text(MobileLangResources.Get(MobileLangResourceKind.CloudDesktopTitle)) { Class = "mob-card-title" },
-                                    new Text(Bot.Host.DesktopEnabled
-                                        ? MobileLangResources.Get(MobileLangResourceKind.CloudDesktopSubtitle)
-                                        : MobileLangResources.Get(MobileLangResourceKind.CloudDesktopUpgradeTitle))
+                                    new Text(MobileLangResources.Get(MobileLangResourceKind.CloudDesktopSubtitle))
                                     {
                                         Class = "mob-card-muted",
                                     },
@@ -534,7 +532,7 @@ public sealed class BotDetailPage : Component
                             new MobileButton
                             {
                                 Label = MobileLangResources.Get(MobileLangResourceKind.CloudDesktopOpenAction),
-                                Variant = Bot.Host.DesktopEnabled ? MobileButtonVariant.Filled : MobileButtonVariant.Tinted,
+                                Variant = MobileButtonVariant.Filled,
                                 OnClick = _ => Navigator?.ShowCloudDesktop(Bot.Host),
                             },
                         ],

@@ -853,49 +853,60 @@
         return _localGroupThreads.TryGetValue(groupId, out var list) ? list : [];
     }
 
-    private IReadOnlyList<ArcMenuItem> BuildBotContextMenu(BotDefinition bot) =>
-    [
-        new ArcMenuItem(
-            Id: $"bot-ctx-new-chat-{bot.Id}",
-            Label: AwBotUiHelpers.L(AppLangResourceKind.BotMenuNewChat),
-            Icon: ArcIcons.Plus,
-            OnClick: () => HandleNewChat(bot.Id)),
-        new ArcMenuItem(
-            Id: $"bot-ctx-rename-{bot.Id}",
-            Label: AwBotUiHelpers.L(AppLangResourceKind.BotMenuRename),
-            Icon: ArcIcons.Pencil,
-            OnClick: () => BeginRename("bot", bot.Id, string.Empty, bot.Name)),
-        new ArcMenuItem(
-            Id: $"bot-ctx-pause-{bot.Id}",
-            Label: bot.IsPaused
-                ? AwBotUiHelpers.L(AppLangResourceKind.BotMenuResumeBot)
-                : AwBotUiHelpers.L(AppLangResourceKind.BotMenuPauseBot),
-            Icon: bot.IsPaused ? ArcIcons.Play : ArcIcons.Pause,
-            OnClick: () => HandleTogglePauseBot(bot)),
-        ArcMenuItem.Separator($"bot-ctx-sep-share-{bot.Id}"),
-        new ArcMenuItem(
-            Id: $"bot-ctx-share-{bot.Id}",
-            Label: AwBotUiHelpers.L(AppLangResourceKind.BotSettingsShare),
-            Icon: ArcIcons.Share2,
-            OnClick: () => HandleShareBot(bot.Id)),
-        new ArcMenuItem(
-            Id: $"bot-ctx-soul-{bot.Id}",
-            Label: AwBotUiHelpers.L(AppLangResourceKind.BotMenuEditSoul),
-            Icon: ArcIcons.FileText,
-            OnClick: () => HandleEditBotSoul(bot)),
-        new ArcMenuItem(
-            Id: $"bot-ctx-reveal-{bot.Id}",
-            Label: AwBotUiHelpers.L(AppLangResourceKind.BotMenuRevealFolder),
-            Icon: ArcIcons.FolderOpen,
-            OnClick: () => HandleRevealBotHome(bot)),
-        ArcMenuItem.Separator($"bot-ctx-sep-del-{bot.Id}"),
-        new ArcMenuItem(
+    private IReadOnlyList<ArcMenuItem> BuildBotContextMenu(BotDefinition bot)
+    {
+        var isRemote = AwBotUiHelpers.IsRemote(bot);
+        var items = new List<ArcMenuItem>
+        {
+            new(
+                Id: $"bot-ctx-new-chat-{bot.Id}",
+                Label: AwBotUiHelpers.L(AppLangResourceKind.BotMenuNewChat),
+                Icon: ArcIcons.Plus,
+                OnClick: () => HandleNewChat(bot.Id)),
+            new(
+                Id: $"bot-ctx-rename-{bot.Id}",
+                Label: AwBotUiHelpers.L(AppLangResourceKind.BotMenuRename),
+                Icon: ArcIcons.Pencil,
+                OnClick: () => BeginRename("bot", bot.Id, string.Empty, bot.Name)),
+            new(
+                Id: $"bot-ctx-pause-{bot.Id}",
+                Label: bot.IsPaused
+                    ? AwBotUiHelpers.L(AppLangResourceKind.BotMenuResumeBot)
+                    : AwBotUiHelpers.L(AppLangResourceKind.BotMenuPauseBot),
+                Icon: bot.IsPaused ? ArcIcons.Play : ArcIcons.Pause,
+                OnClick: () => HandleTogglePauseBot(bot)),
+            ArcMenuItem.Separator($"bot-ctx-sep-share-{bot.Id}"),
+            new(
+                Id: $"bot-ctx-share-{bot.Id}",
+                Label: AwBotUiHelpers.L(AppLangResourceKind.BotSettingsShare),
+                Icon: ArcIcons.Share2,
+                OnClick: () => HandleShareBot(bot.Id)),
+        };
+
+        if (!isRemote)
+        {
+            items.Add(new ArcMenuItem(
+                Id: $"bot-ctx-soul-{bot.Id}",
+                Label: AwBotUiHelpers.L(AppLangResourceKind.BotMenuEditSoul),
+                Icon: ArcIcons.FileText,
+                OnClick: () => HandleEditBotSoul(bot)));
+            items.Add(new ArcMenuItem(
+                Id: $"bot-ctx-reveal-{bot.Id}",
+                Label: AwBotUiHelpers.L(AppLangResourceKind.BotMenuRevealFolder),
+                Icon: ArcIcons.FolderOpen,
+                OnClick: () => HandleRevealBotHome(bot)));
+        }
+
+        items.Add(ArcMenuItem.Separator($"bot-ctx-sep-del-{bot.Id}"));
+        items.Add(new ArcMenuItem(
             Id: $"bot-ctx-delete-{bot.Id}",
             Label: AwBotUiHelpers.L(AppLangResourceKind.BotMenuDeleteBot),
             Icon: ArcIcons.Trash2,
             Danger: true,
-            OnClick: () => HandleDeleteBot(bot.Id)),
-    ];
+            OnClick: () => HandleDeleteBot(bot.Id)));
+
+        return items;
+    }
 
     private IReadOnlyList<ArcMenuItem> BuildChatContextMenu(BotDefinition bot, BotChat chat)
     {
@@ -1064,6 +1075,11 @@
 
     private void HandleEditBotSoul(BotDefinition bot)
     {
+        if (AwBotUiHelpers.IsRemote(bot))
+        {
+            return;
+        }
+
         if (OnEditBotSoul is not null)
         {
             OnEditBotSoul.Invoke(bot.Id);
@@ -1079,6 +1095,11 @@
 
     private void HandleRevealBotHome(BotDefinition bot)
     {
+        if (AwBotUiHelpers.IsRemote(bot))
+        {
+            return;
+        }
+
         var homePath = Bridge?.Home.GetHomePath(bot) ?? bot.WorkingDirectory;
         if (string.IsNullOrWhiteSpace(homePath))
         {

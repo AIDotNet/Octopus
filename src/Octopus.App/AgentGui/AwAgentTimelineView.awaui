@@ -64,7 +64,7 @@
                        Overscan="3"
                        RowGap="4"
                        ScrollController="@_scrollController"
-                       Style="@("flex: 1; width: 100%; height: 100%; box-sizing: border-box; padding: 12px 18px 24px 18px;")" />
+                       Style="@($"flex: 1; width: 100%; height: 100%; box-sizing: border-box; padding: {StreamPadding};")" />
     </div>
 
     @if (!string.IsNullOrWhiteSpace(EffectivePendingSelectionQuote))
@@ -159,6 +159,12 @@
     public Action<FilePathReference>? OnOpenFilePath { get; set; }
 
     public bool ShowJumpToBottom { get; set; }
+
+    /// <summary>CSS padding around the messages; the narrow right-panel inspector uses less.</summary>
+    public string StreamPadding { get; set; } = "12px 18px 24px 18px";
+
+    /// <summary>Off where no composer can take a quote.</summary>
+    public bool ShowQuoteActions { get; set; } = true;
 
     private const int RequiredStableLayoutFrames = 3;
     private const int InitialBottomJumpTailWindow = 16;
@@ -536,6 +542,8 @@
         && ReferenceEquals(MarkdownServices, next.MarkdownServices)
         && ReferenceEquals(PluginHost, next.PluginHost)
         && ShowJumpToBottom == next.ShowJumpToBottom
+        && ShowQuoteActions == next.ShowQuoteActions
+        && string.Equals(StreamPadding, next.StreamPadding, StringComparison.Ordinal)
         && string.Equals(PendingSelectionQuote, next.PendingSelectionQuote, StringComparison.Ordinal)
         && ReferenceEquals(PathExistsCheck, next.PathExistsCheck);
 
@@ -569,6 +577,8 @@
         OnRevealFilePath = next.OnRevealFilePath;
         OnOpenFilePath = next.OnOpenFilePath;
         ShowJumpToBottom = next.ShowJumpToBottom;
+        StreamPadding = next.StreamPadding;
+        ShowQuoteActions = next.ShowQuoteActions;
         if (IsMounted)
         {
             SubscribeRootLayout();
@@ -986,7 +996,7 @@
 
     private void HandleTimelinePointerUp(global::AwAUI.UI.PointerEvent e)
     {
-        var sel = Root?.Selection;
+        var sel = ShowQuoteActions ? Root?.Selection : null;
         if (sel is { HasSelection: true } && !string.IsNullOrWhiteSpace(sel.SelectedText))
         {
             State.SetPendingSelectionQuote(sel.SelectedText, "selection");
@@ -1140,7 +1150,7 @@
             OnReusePrompt = OnReusePrompt,
             OnRetryTurn = OnRetryTurn,
             OnForkTurn = OnForkTurn,
-            OnQuoteMessage = HandleRowQuoteMessage,
+            OnQuoteMessage = ShowQuoteActions ? HandleRowQuoteMessage : null,
             OnOpenDiff = OnOpenDiff,
             OnOpenScriptPreview = OnOpenScriptPreview,
             OnPreviewImage = OnPreviewImage,

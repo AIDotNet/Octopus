@@ -393,27 +393,51 @@
     {
         if (EffectiveClientRuntime is { } client)
         {
-            _ = ConnectViaClientAsync(client, hostId);
+            var isCloud = client.IsCloudHost(hostId)
+                || _hosts.Any(h => string.Equals(h.Id, hostId, StringComparison.Ordinal) && h.IsCloud);
+            _ = ConnectViaClientAsync(client, hostId, isCloud);
         }
     }
 
-    private async Task ConnectViaClientAsync(RemoteClientRuntime client, string hostId)
+    private async Task ConnectViaClientAsync(RemoteClientRuntime client, string hostId, bool isCloud)
     {
         try
         {
-            await client.ConnectAsync(hostId).ConfigureAwait(false);
-            if (_mounted)
+            if (isCloud)
             {
-                ReloadHosts();
+                var cloudService = AwSettingsServices.Resolve<AwCloudAutoStartService>(null);
+                if (cloudService is not null && cloudService.IsCloudHost(hostId))
+                {
+                    await cloudService.ConnectCloudHostAsync(hostId).ConfigureAwait(false);
+                }
+                else
+                {
+                    await client.ConnectCloudAsync(hostId).ConfigureAwait(false);
+                }
             }
+            else
+            {
+                await client.ConnectAsync(hostId).ConfigureAwait(false);
+            }
+
+            AwSettingsUiThread.Post(() =>
+            {
+                if (_mounted)
+                {
+                    ReloadHosts();
+                }
+            });
         }
         catch (Exception ex) when (ex is IOException or HandshakeException or RemoteException or OperationCanceledException or ObjectDisposedException)
         {
-            if (_mounted)
+            AwSettingsUiThread.Post(() =>
             {
-                ErrorBanner = ex.Message;
-                ReloadHosts();
-            }
+                if (_mounted)
+                {
+                    ErrorBanner = ex.Message;
+                    ReloadHosts();
+                }
+            });
         }
     }
 
@@ -430,17 +454,23 @@
         try
         {
             await client.DisconnectAsync(hostId).ConfigureAwait(false);
-            if (_mounted)
+            AwSettingsUiThread.Post(() =>
             {
-                ReloadHosts();
-            }
+                if (_mounted)
+                {
+                    ReloadHosts();
+                }
+            });
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or RemoteException)
         {
-            if (_mounted)
+            AwSettingsUiThread.Post(() =>
             {
-                ErrorBanner = ex.Message;
-            }
+                if (_mounted)
+                {
+                    ErrorBanner = ex.Message;
+                }
+            });
         }
     }
 
@@ -467,17 +497,23 @@
         try
         {
             await client.RemoveHostAsync(hostId).ConfigureAwait(false);
-            if (_mounted)
+            AwSettingsUiThread.Post(() =>
             {
-                ReloadHosts();
-            }
+                if (_mounted)
+                {
+                    ReloadHosts();
+                }
+            });
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or RemoteException)
         {
-            if (_mounted)
+            AwSettingsUiThread.Post(() =>
             {
-                ErrorBanner = ex.Message;
-            }
+                if (_mounted)
+                {
+                    ErrorBanner = ex.Message;
+                }
+            });
         }
     }
 
@@ -486,17 +522,23 @@
         try
         {
             await bridge.RevokePeerAsync(hostId).ConfigureAwait(false);
-            if (_mounted)
+            AwSettingsUiThread.Post(() =>
             {
-                ReloadHosts();
-            }
+                if (_mounted)
+                {
+                    ReloadHosts();
+                }
+            });
         }
         catch (Exception ex) when (ex is IOException or ObjectDisposedException or RemoteException)
         {
-            if (_mounted)
+            AwSettingsUiThread.Post(() =>
             {
-                ErrorBanner = ex.Message;
-            }
+                if (_mounted)
+                {
+                    ErrorBanner = ex.Message;
+                }
+            });
         }
     }
 }

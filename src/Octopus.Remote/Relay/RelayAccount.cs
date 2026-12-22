@@ -83,7 +83,7 @@ public sealed record RelayDevice(
 public sealed record RelayCloudMachinePreview(string Slug, string OriginTemplate);
 
 /// <summary>A cloud machine of the account, as the relay describes it at <c>GET /v1/cloud/machines/{id}</c>.</summary>
-public sealed record RelayCloudMachine(string Id, string State, string Stage, RelayCloudMachinePreview? Preview, bool DesktopEnabled = false);
+public sealed record RelayCloudMachine(string Id, string State, string Stage, RelayCloudMachinePreview? Preview, bool DesktopEnabled = true);
 
 public enum RelayLoginStatus
 {

@@ -28,7 +28,7 @@ public sealed class RestoredEntryPointsTests
 
         factory.Last.Emit(new AcpSubagentUpdatedEvent(new AcpSubagentUpdate { ChildSessionId = "child-1", Title = "Explore", State = "running" }));
         var row = WaitForRow(host, pane.Id, static r => r.Subagents is [{ Status: AwSubagentStatus.Running }]);
-        Assert.Equal("Explore", row.Subagents?[0].Type);
+        Assert.Equal("Explore", row.Subagents?[0].Title);
 
         host.Runtime.SidebarState.ToggleSubagentsExpanded(pane.Id);
         using var session = AwTestApp.Fresh();

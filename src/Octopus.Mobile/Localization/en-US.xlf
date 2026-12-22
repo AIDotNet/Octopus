@@ -1604,6 +1604,7 @@
     <unit id="CloudDesktopInputPlaceholder"><segment><source>Type text to send (supports Chinese IME)…</source></segment></unit>
     <unit id="CloudDesktopSendText"><segment><source>Send</source></segment></unit>
     <unit id="CloudDesktopRightClick"><segment><source>Right Click</source></segment></unit>
+    <unit id="CloudDesktopTrafficNotice"><segment><source>Remote desktop traffic counts toward your plan's cloud and relay traffic usage.</source></segment></unit>
     <unit id="TeamsTitle"><segment><source>Teams</source></segment></unit>
     <unit id="TeamsSpacesHeader"><segment><source>Team Spaces</source></segment></unit>
     <unit id="TeamsCountFormat"><segment><source>{0} teams</source></segment></unit>

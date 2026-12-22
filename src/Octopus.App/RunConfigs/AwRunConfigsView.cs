@@ -43,7 +43,7 @@ public sealed class AwRunConfigsView : Component
             Attributes =
             {
                 ["data-slot"] = "run-configs-view",
-                ["data-mode"] = State.IsEditing ? "edit" : "list",
+                ["data-mode"] = State.CanManage && State.IsEditing ? "edit" : "list",
                 ["data-can-manage"] = State.CanManage ? "true" : "false",
             },
             Style = "display: flex; flex-direction: column; width: 100%; height: 100%; padding: 8px; gap: 8px;",
@@ -66,6 +66,7 @@ public sealed class AwRunConfigsView : Component
                     },
                 },
             });
+            return root;
         }
 
         if (State.CanManage && State.ShowUntrustedTeamNotice)

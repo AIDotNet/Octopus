@@ -1658,6 +1658,7 @@ public enum MobileLangResourceKind
     CloudDesktopInputPlaceholder,
     CloudDesktopSendText,
     CloudDesktopRightClick,
+    CloudDesktopTrafficNotice,
     // Teams menu & spaces (TeamsPage, AccountTabView, DevicesTabView).
     TeamsTitle,
     TeamsSpacesHeader,

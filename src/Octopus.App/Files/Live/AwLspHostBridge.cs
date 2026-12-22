@@ -252,11 +252,11 @@ public sealed class AwLspHostBridge : IAsyncDisposable, IDisposable
     /// <summary>Raised whenever a managed <see cref="LanguageClient"/> publishes updated diagnostics for a document.</summary>
     public event EventHandler<AwLspDiagnosticsSnapshot>? DiagnosticsChanged;
 
-    /// <summary>Returns the currently cached diagnostics for <paramref name="documentUri"/>.</summary>
-    public IReadOnlyList<LanguageClientDiagnostic> GetDiagnostics(Uri documentUri)
+    /// <summary>Returns the currently cached diagnostics for <paramref name="documentUri"/> scoped by <paramref name="hostKey"/>.</summary>
+    public IReadOnlyList<LanguageClientDiagnostic> GetDiagnostics(Uri documentUri, string hostKey = "local")
     {
         ArgumentNullException.ThrowIfNull(documentUri);
-        return _diagnosticsByUri.TryGetValue(documentUri.AbsoluteUri, out var snapshot)
+        return _diagnosticsByUri.TryGetValue(BuildDiagnosticsKey(hostKey, documentUri), out var snapshot)
             ? snapshot.Diagnostics
             : [];
     }
@@ -439,23 +439,51 @@ public sealed class AwLspHostBridge : IAsyncDisposable, IDisposable
     }
 
     /// <summary>Stops and disposes all language servers scoped to <paramref name="workspaceRoot"/>.</summary>
-    public async Task StopWorkspaceAsync(string workspaceRoot, CancellationToken cancellationToken = default)
+    public async Task StopWorkspaceAsync(string workspaceRoot, CancellationToken cancellationToken = default, string? hostKey = null)
     {
         if (string.IsNullOrWhiteSpace(workspaceRoot))
         {
             return;
         }
 
-        var normalized = NormalizeWorkspaceRoot(workspaceRoot, isRemote: false);
+        var normalizedHostKey = string.IsNullOrWhiteSpace(hostKey) ? null : hostKey.Trim();
+        var isRemote = normalizedHostKey is not null
+            && !string.Equals(normalizedHostKey, "local", StringComparison.OrdinalIgnoreCase);
+
+        string? normalizedLocal = null;
+        if (!isRemote)
+        {
+            try
+            {
+                normalizedLocal = NormalizeWorkspaceRoot(workspaceRoot, isRemote: false);
+            }
+            catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+            {
+            }
+        }
+
+        var normalizedRemote = NormalizeWorkspaceRoot(workspaceRoot, isRemote: true);
         var keys = _servers.Keys
-            .Where(k => string.Equals(k.WorkspaceRoot, normalized, StringComparison.Ordinal)
-                || string.Equals(k.WorkspaceRoot, workspaceRoot, StringComparison.Ordinal))
+            .Where(k =>
+            {
+                if (normalizedHostKey is not null
+                    && !string.Equals(NormalizeHostKey(k.HostKey), normalizedHostKey, StringComparison.Ordinal))
+                {
+                    return false;
+                }
+
+                return string.Equals(k.WorkspaceRoot, workspaceRoot, StringComparison.Ordinal)
+                    || string.Equals(k.WorkspaceRoot, normalizedRemote, StringComparison.Ordinal)
+                    || (normalizedLocal is not null && string.Equals(k.WorkspaceRoot, normalizedLocal, StringComparison.Ordinal));
+            })
             .ToList();
 
         foreach (var key in keys)
         {
             await StopServerAsync(key, cancellationToken).ConfigureAwait(false);
         }
+
+        ClearWorkspaceDiagnostics(workspaceRoot, normalizedHostKey, isRemote);
     }
 
     /// <summary>Stops and disposes one specific managed language server.</summary>
@@ -589,7 +617,8 @@ public sealed class AwLspHostBridge : IAsyncDisposable, IDisposable
             return null;
         }
 
-        var isRemote = !string.Equals(hostKey, "local", StringComparison.OrdinalIgnoreCase);
+        var normalizedHostKey = NormalizeHostKey(hostKey);
+        var isRemote = !string.Equals(normalizedHostKey, "local", StringComparison.OrdinalIgnoreCase);
         var resolvedSpec = await ResolveSpecAsync(specs, isRemote, cancellationToken).ConfigureAwait(false);
         if (resolvedSpec is null || Volatile.Read(ref _disposed) != 0)
         {
@@ -600,7 +629,7 @@ public sealed class AwLspHostBridge : IAsyncDisposable, IDisposable
         var root = string.IsNullOrWhiteSpace(workspaceRoot)
             ? GetParentDirectory(filePath, isRemote)
             : NormalizeWorkspaceRoot(workspaceRoot, isRemote);
-        var key = new AwLspServerKey(hostKey, spec.Id, root);
+        var key = new AwLspServerKey(normalizedHostKey, spec.Id, root);
         var docUri = BuildDocumentUri(filePath, isRemote);
         var rootUri = BuildDocumentUri(root, isRemote);
 
@@ -966,7 +995,7 @@ public sealed class AwLspHostBridge : IAsyncDisposable, IDisposable
         }
 
         var snapshot = new AwLspDiagnosticsSnapshot(args.DocumentUri, args.Diagnostics, errors, warnings);
-        _diagnosticsByUri[args.DocumentUri.AbsoluteUri] = snapshot;
+        _diagnosticsByUri[BuildDiagnosticsKey(server.Key.HostKey, args.DocumentUri)] = snapshot;
 
         if (_dispatcher is not null && !_dispatcher.CheckAccess())
         {
@@ -1050,6 +1079,96 @@ public sealed class AwLspHostBridge : IAsyncDisposable, IDisposable
         if (!exp.CodeEditor || !exp.LanguageServer)
         {
             _ = StopAllAsync();
+        }
+    }
+
+    private static string NormalizeHostKey(string? hostKey) =>
+        string.IsNullOrWhiteSpace(hostKey) ? "local" : hostKey.Trim();
+
+    private static string BuildDiagnosticsKey(string? hostKey, Uri documentUri) =>
+        $"{NormalizeHostKey(hostKey)}\0{documentUri.AbsoluteUri}";
+
+    private static string NormalizeRootUriPrefix(Uri rootUri)
+    {
+        var absolute = rootUri.AbsoluteUri;
+        return absolute.EndsWith(":///", StringComparison.Ordinal) ? absolute : absolute.TrimEnd('/');
+    }
+
+    private void ClearWorkspaceDiagnostics(string workspaceRoot, string? hostKey, bool isRemote)
+    {
+        var rootPrefixes = new List<string>(2);
+        if (!isRemote)
+        {
+            try
+            {
+                var localRootUri = NormalizeRootUriPrefix(BuildDocumentUri(NormalizeWorkspaceRoot(workspaceRoot, isRemote: false), isRemote: false));
+                rootPrefixes.Add(localRootUri);
+            }
+            catch (Exception e) when (e is ArgumentException or UriFormatException or NotSupportedException or PathTooLongException)
+            {
+            }
+        }
+
+        try
+        {
+            var remoteRootUri = NormalizeRootUriPrefix(BuildDocumentUri(NormalizeWorkspaceRoot(workspaceRoot, isRemote: true), isRemote: true));
+            if (!rootPrefixes.Contains(remoteRootUri, StringComparer.Ordinal))
+            {
+                rootPrefixes.Add(remoteRootUri);
+            }
+        }
+        catch (Exception e) when (e is ArgumentException or UriFormatException or NotSupportedException)
+        {
+        }
+
+        if (rootPrefixes.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var diagKey in _diagnosticsByUri.Keys.ToList())
+        {
+            var sep = diagKey.IndexOf('\0');
+            if (sep < 0)
+            {
+                continue;
+            }
+
+            if (hostKey is not null)
+            {
+                var entryHost = diagKey[..sep];
+                if (!string.Equals(entryHost, hostKey, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+            }
+
+            var uriText = diagKey[(sep + 1)..];
+            var matches = false;
+            foreach (var prefix in rootPrefixes)
+            {
+                if (prefix.EndsWith(":///", StringComparison.Ordinal))
+                {
+                    if (uriText.StartsWith(prefix, StringComparison.Ordinal))
+                    {
+                        matches = true;
+                        break;
+                    }
+                }
+                else if (string.Equals(uriText, prefix, StringComparison.Ordinal)
+                    || (uriText.Length > prefix.Length
+                        && uriText.StartsWith(prefix, StringComparison.Ordinal)
+                        && uriText[prefix.Length] == '/'))
+                {
+                    matches = true;
+                    break;
+                }
+            }
+
+            if (matches)
+            {
+                _diagnosticsByUri.TryRemove(diagKey, out _);
+            }
         }
     }
 

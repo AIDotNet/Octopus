@@ -1047,6 +1047,10 @@
     <unit id="WorkspaceRemoveConfirm"><segment><source>Remove workspace</source><target state="translated">清理工作区</target></segment></unit>
     <unit id="WorkspaceRemoveForceConfirm"><segment><source>Force remove</source><target state="translated">强制清理</target></segment></unit>
     <unit id="WorkspaceRemoveFailedTitle"><segment><source>Could not remove workspace</source><target state="translated">清理工作区失败</target></segment></unit>
+    <unit id="WorkspaceOnOtherDeviceNoSession"><segment><source>This workspace is on {0}, so a session cannot be started in it from here.</source><target state="translated">此工作区在 {0} 上，无法从本机在其中新建会话。</target></segment></unit>
+    <unit id="WorkspaceRemoveDeviceOffline"><segment><source>{0} cannot be reached. The workspace is only removed from this list; its worktree stays on that device.</source><target state="translated">当前无法连接 {0}。只会从此列表移除该工作区，那台设备上的工作树会保留。</target></segment></unit>
+    <unit id="WorkspaceRemoveUnfetchedWarning"><segment><source>Its latest commits have not been fetched to this computer. They stay in branch {0} on {1}.</source><target state="translated">最新的提交尚未取回本机，仍保留在 {1} 的分支 {0} 中。</target></segment></unit>
+    <unit id="WorkspaceRemoveDeviceKept"><segment><source>{0} kept the worktree because it is in use or has changes.</source><target state="translated">{0} 保留了该工作树，因为它正在使用或有更改。</target></segment></unit>
     <unit id="WorkspaceDialogTitle"><segment><source>New branch workspace</source><target state="translated">新建分支工作区</target></segment></unit>
     <unit id="WorkspaceDialogDescription"><segment><source>Create an isolated git worktree under {0}</source><target state="translated">将在 {0} 下创建独立 Git worktree</target></segment></unit>
     <unit id="WorkspaceDialogCreate"><segment><source>Create workspace</source><target state="translated">创建工作区</target></segment></unit>
@@ -3259,6 +3263,7 @@
     <unit id="CloudDesktopHide"><segment><source>Hide Desktop</source><target state="translated">收起桌面</target></segment></unit>
     <unit id="CloudDesktopShow"><segment><source>Show Desktop</source><target state="translated">远程桌面</target></segment></unit>
     <unit id="CloudDesktopSyncClipboard"><segment><source>Send Clipboard</source><target state="translated">同步剪贴板</target></segment></unit>
+    <unit id="CloudDesktopTrafficNotice"><segment><source>Remote desktop traffic counts toward your plan's cloud and relay traffic usage.</source><target state="translated">远程桌面流量将正常计入当前套餐的云端与中继流量用量。</target></segment></unit>
     <unit id="SettingsAutoDisconnectIdleAgents"><segment><source>Auto-disconnect idle ACP sessions</source><target state="translated">空闲自动断开 ACP 会话</target></segment></unit>
     <unit id="SettingsAutoDisconnectIdleAgentsHint"><segment><source>Disconnects inactive background ACP agent processes to free memory and handles without deleting session history. Reopening a tab or sending a message resumes automatically.</source><target state="translated">仅断开后台长期无活动的 ACP 智能体子进程以释放内存和句柄，不删除会话记录；重新点开标签或发消息时自动恢复会话。</target></segment></unit>
     <unit id="SettingsIdleDisconnectDuration"><segment><source>Idle disconnect timeout</source><target state="translated">空闲断开时长</target></segment></unit>

@@ -177,6 +177,88 @@ public static class MobileThemeStyles
             padding-right: 0 !important;
         }
 
+        /* ==================== Session rows: delegated sessions and where a session comes from ==================== */
+        .mob-session-row {
+            width: 100%;
+            min-width: 0;
+        }
+
+        .mob-session-row.child {
+            box-sizing: border-box;
+            padding-left: 24px;
+        }
+
+        .mob-session-row.child > * {
+            border-left: 2px solid var(--arc-border-strong);
+        }
+
+        /* Same type as ListItem's own title and description. */
+        .mob-session-body {
+            display: flex;
+            flex-direction: column;
+            gap: 2px;
+            min-width: 0;
+        }
+
+        .mob-session-title,
+        .mob-session-description {
+            line-height: 1.375;
+            min-width: 0;
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+        }
+
+        .mob-session-title {
+            font-size: 15px;
+            font-weight: 500;
+            color: var(--arc-foreground);
+        }
+
+        .mob-session-description {
+            font-size: 13px;
+            color: var(--arc-text-secondary);
+        }
+
+        .mob-session-origin {
+            font-size: 12px;
+            line-height: 1.35;
+            color: var(--arc-accent);
+            white-space: nowrap;
+            overflow: hidden;
+            text-overflow: ellipsis;
+            min-width: 0;
+        }
+
+        .mob-session-device {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            align-self: flex-start;
+            gap: 3px;
+            max-width: 140px;
+            padding: 1px 5px;
+            border-radius: 5px;
+            background-color: var(--arc-accent-subtle);
+            color: var(--arc-accent);
+            font-size: 10.5px;
+            font-weight: 600;
+        }
+
+        .mob-session-children {
+            display: inline-flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 3px;
+            height: 28px;
+            padding: 0 8px;
+            border-radius: 9999px;
+            background-color: var(--arc-surface-muted);
+            color: var(--arc-text-secondary);
+            font-size: 12px;
+            font-weight: 600;
+        }
+
         .mob-card {
             display: flex;
             flex-direction: column;

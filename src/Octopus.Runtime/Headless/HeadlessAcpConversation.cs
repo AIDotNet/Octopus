@@ -104,6 +104,11 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
     {
         return _conversations.GetOrAdd(item.Id, _ =>
         {
+            if (ExecutionTargets.FindWorkspace(project, item.WorkspaceId)?.IsOnOtherDevice() == true)
+            {
+                throw new RemoteException(RemoteMethods.NotAllowed, "This session runs on another computer.");
+            }
+
             var agentId = item.AgentId ?? "";
             var definition = _catalog.Find(agentId)
                 ?? throw new RemoteException(RemoteMethods.NotFound, $"Unknown agent: {agentId}");

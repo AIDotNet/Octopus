@@ -1312,7 +1312,7 @@
 .octopus-session-row-compact.twoline {
     height: auto;
     min-height: 38px;
-    padding: 4px 6px;
+    padding: 4px 8px;
 }
 
 .octopus-session-row-title {
@@ -1323,6 +1323,50 @@
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
+}
+
+/* Rows nested under a session: delegated sessions and subagents share one gutter and one row shape */
+.octopus-nested-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    margin: 1px 0 3px 15px;
+    padding-left: 7px;
+    border-left: 1px solid var(--arc-border-subtle);
+}
+
+.octopus-nested-row {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 2px;
+    min-width: 0;
+}
+
+.octopus-nested-row-guide {
+    width: 11px;
+    height: 11px;
+    margin-top: 8px;
+    color: var(--arc-text-muted);
+    flex-shrink: 0;
+}
+
+.octopus-nested-row-content {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+}
+
+/* One- and two-line rows keep the same left edge */
+.octopus-nested-list .octopus-session-row-compact,
+.octopus-nested-list .octopus-session-row-compact.twoline {
+    padding-left: 8px;
+    padding-right: 8px;
+}
+
+.octopus-subagent-row.finished {
+    opacity: 0.62;
 }
 
 /* Overlay hover actions: zero permanent horizontal space reserved at rest */
@@ -1342,6 +1386,15 @@
     pointer-events: none;
     transition: opacity 120ms ease;
     z-index: 3;
+}
+
+.octopus-row-hover-actions.beside-status {
+    right: 100%;
+    top: 0;
+    bottom: 0;
+    transform: none;
+    padding-right: 4px;
+    border-radius: 0;
 }
 
 .octopus-session-row.selected .octopus-row-hover-actions {
@@ -1664,6 +1717,11 @@
     color: var(--arc-foreground);
 }
 
+.octopus-device-collab-btn-on,
+.octopus-device-collab-btn-on:hover {
+    color: var(--arc-accent-strong, var(--arc-accent));
+}
+
 .octopus-device-popover-footer {
     display: flex;
     flex-direction: row;
@@ -1703,4 +1761,107 @@
 .octopus-device-popover-footer-btn.danger:hover {
     background-color: var(--arc-danger-subtle);
     color: var(--arc-danger);
+}
+
+/* Second line of a session row or worktree header: device, branch, origin, sync state. */
+.octopus-meta-line {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    min-width: 0;
+    overflow: hidden;
+}
+.octopus-meta-line.session {
+    margin-top: 2px;
+    padding-left: 21px;
+}
+.octopus-meta-line.workspace {
+    padding-left: 18px;
+}
+.octopus-meta-entry {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 2px;
+    min-width: 0;
+    flex-shrink: 0;
+    font-size: 10px;
+    font-weight: 500;
+    color: var(--arc-text-muted);
+}
+.octopus-meta-icon {
+    width: 10px;
+    height: 10px;
+    flex-shrink: 0;
+}
+.octopus-meta-text {
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.octopus-meta-entry.device {
+    gap: 3px;
+    font-weight: 600;
+    color: var(--arc-accent-strong);
+}
+.octopus-meta-entry.device.cloud {
+    color: var(--octopus-cloud-foreground);
+}
+.octopus-meta-icon.missing,
+.octopus-meta-icon.tunnel {
+    color: var(--arc-warning);
+}
+.octopus-meta-entry.branch {
+    font-weight: 400;
+}
+.octopus-meta-entry.branch .octopus-meta-text {
+    font-family: var(--arc-font-mono);
+    color: var(--arc-text-secondary);
+}
+.octopus-meta-entry.origin,
+.octopus-meta-entry.sync.warning {
+    color: var(--arc-warning);
+}
+.octopus-meta-entry.sync.success {
+    color: var(--arc-success);
+}
+.octopus-meta-entry.sync.danger {
+    color: var(--arc-danger);
+}
+.octopus-meta-entry.sync.header {
+    color: var(--arc-text-secondary);
+}
+.octopus-peer-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 4px;
+    border-radius: 999px;
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+    flex-shrink: 0;
+}
+.octopus-isolation-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 0 3px;
+    border-radius: 4px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface-muted);
+    font-family: var(--arc-font-mono);
+    font-size: 10px;
+    color: var(--arc-text-muted);
+    flex-shrink: 0;
+}
+.octopus-session-model {
+    display: inline-flex;
+    align-items: center;
+    gap: 2px;
+    font-size: 11px;
+    color: var(--arc-text-muted);
+    flex-shrink: 0;
+}
+.octopus-session-model .octopus-meta-text {
+    max-width: 72px;
 }

@@ -231,6 +231,17 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
         RaiseFileDecorationsChanged();
     }
 
+    public void ClearFileDecorations()
+    {
+        if (_fileDecorations.IsEmpty)
+        {
+            return;
+        }
+
+        _fileDecorations.Clear();
+        RaiseFileDecorationsChanged();
+    }
+
     /// <summary>Queries all registered plugin file decoration providers for <paramref name="directory"/> and updates the in-memory store.</summary>
     public async Task<IReadOnlyDictionary<string, AwPluginFileDecoration>> RefreshFileDecorationsAsync(
         string directory,
@@ -633,13 +644,19 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
             var arr = new JsonArray();
             foreach (var project in _projects.All)
             {
-                arr.Add((JsonNode)new JsonObject
+                var item = new JsonObject
                 {
                     ["id"] = project.Id,
                     ["name"] = project.Name,
                     ["path"] = project.Path,
                     ["current"] = string.Equals(project.Id, currentId, StringComparison.Ordinal),
-                });
+                };
+                if (!string.IsNullOrWhiteSpace(project.RemoteHost))
+                {
+                    item["remoteHost"] = project.RemoteHost;
+                }
+
+                arr.Add((JsonNode)item);
             }
 
             return Task.FromResult(PluginReply.Of(arr));

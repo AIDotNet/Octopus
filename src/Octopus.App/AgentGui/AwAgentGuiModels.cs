@@ -217,56 +217,6 @@ public sealed record AwBackgroundActivityItem(
     }
 }
 
-public sealed record AwSubagentActivityItem(
-    string Id,
-    string Name,
-    string AgentId,
-    string StatusText,
-    bool IsRunning,
-    string? DurationText = null,
-    ObservableCollection<string>? TraceLines = null,
-    DateTimeOffset? StartedAt = null,
-    DateTimeOffset? CompletedAt = null,
-    bool IsFailed = false,
-    bool IsInterrupted = false)
-{
-    private static readonly ObservableCollection<string> EmptyTraceLines = [];
-
-    public ObservableCollection<string> EffectiveTraceLines => TraceLines ?? EmptyTraceLines;
-
-    public bool HasTraceLines => TraceLines is { Count: > 0 };
-
-    public string EffectiveDurationText
-    {
-        get
-        {
-            if (!string.IsNullOrWhiteSpace(DurationText))
-            {
-                return DurationText;
-            }
-
-            if (StartedAt is { } start)
-            {
-                var end = CompletedAt ?? DateTimeOffset.UtcNow;
-                var elapsed = end - start;
-                if (elapsed < TimeSpan.Zero)
-                {
-                    elapsed = TimeSpan.Zero;
-                }
-
-                if (elapsed.TotalMinutes >= 1.0)
-                {
-                    return string.Create(CultureInfo.InvariantCulture, $"{(int)elapsed.TotalMinutes}m {elapsed.Seconds}s");
-                }
-
-                return string.Create(CultureInfo.InvariantCulture, $"{elapsed.TotalSeconds:0.0}s");
-            }
-
-            return string.Empty;
-        }
-    }
-}
-
 /// <summary>
 /// Permission or approval request bubbled up from a child collab session into the parent AgentGui tab.
 /// </summary>
@@ -397,6 +347,11 @@ public sealed partial class AwActivityTrayState : ObservableObject
 
     public event EventHandler<bool>? HostVisibilityChanged;
 
+    /// <summary>Raised about once a second while a subagent runs, so elapsed times on visible rows can move.</summary>
+    public event EventHandler? ElapsedChanged;
+
+    internal void NotifyElapsedChanged() => ElapsedChanged?.Invoke(this, EventArgs.Empty);
+
     internal void SetHostVisible(bool visible)
     {
         if (_isHostVisible == visible)
@@ -506,7 +461,8 @@ public sealed partial class AwActivityTrayState : ObservableObject
     public bool HasFailed =>
         BackgroundShells.Any(static s => s.IsFailed)
         || BackgroundActivities.Any(static a => a.IsFailed)
-        || WorkflowTasks.Any(static t => t.IsFailed);
+        || WorkflowTasks.Any(static t => t.IsFailed)
+        || (!HasRunning && Subagents.Any(static s => s.IsFailed));
 
     public bool HasPaused => WorkflowTasks.Any(static t => t.IsPaused);
 
@@ -576,8 +532,10 @@ public sealed partial class AwActivityTrayState : ObservableObject
 
             if (HasSubagents)
             {
-                var runningSubagents = Subagents.Count(static s => s.IsRunning);
-                parts.Add(AppLangResources.Format(AppLangResourceKind.AgentGuiActivityTraySubagentsSummary, runningSubagents, Subagents.Count));
+                parts.Add(AppLangResources.Format(
+                    AppLangResourceKind.AgentGuiActivityTraySubagentsSummary,
+                    Subagents.Count(static s => s.IsDone),
+                    Subagents.Count));
             }
 
             if (HasBackgroundShells)

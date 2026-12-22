@@ -20,6 +20,8 @@ public sealed class AwWorkspaceGroupView : Component
 
     public AwSidebarState? State { get; set; }
 
+    public bool? IsLocalProject { get; set; }
+
     public bool IsExpanded { get; set; } = true;
 
     public string? DraggingSessionId { get; set; }
@@ -112,22 +114,32 @@ public sealed class AwWorkspaceGroupView : Component
             var meta = new NodeList();
             if (!string.IsNullOrWhiteSpace(workspace.DeviceName))
             {
-                meta.Add(new Text(workspace.DeviceName)
+                var device = AwSidebarStyles.BuildMetaEntry(
+                    "workspace-device",
+                    workspace.IsDeviceCloud ? "device cloud" : "device",
+                    workspace.IsDeviceCloud ? ArcIcons.Cloud : ArcIcons.Monitor,
+                    workspace.DeviceName,
+                    AppLangResources.Format(
+                        workspace.IsDeviceMissing ? AppLangResourceKind.WorkspaceDeviceMissingTip : AppLangResourceKind.WorkspaceRunsOnDeviceTip,
+                        workspace.DeviceName),
+                    maxTextWidth: 110);
+                if (workspace.IsDeviceMissing)
                 {
-                    Style = workspace.IsDeviceCloud
-                        ? "font-size:10px;font-weight:600;color:var(--octopus-cloud-foreground);white-space:nowrap;"
-                        : "font-size:10px;font-weight:600;color:var(--arc-accent-strong);white-space:nowrap;",
-                });
+                    device.Children.Add(new Svg(ArcIcons.TriangleAlert) { Class = "octopus-meta-icon missing" });
+                }
+
+                meta.Add(device);
             }
 
             if (!string.IsNullOrWhiteSpace(workspace.OriginBadge))
             {
-                meta.Add(new Text(workspace.OriginBadge) { Style = "font-size:10px;color:var(--arc-warning);white-space:nowrap;" });
+                meta.Add(AwSidebarStyles.BuildMetaEntry(
+                    "workspace-origin", "origin", AwSidebarStyles.ArrowDownLeftIcon, workspace.OriginBadge, maxTextWidth: 120));
             }
 
             if (!string.IsNullOrWhiteSpace(workspace.SyncBadge))
             {
-                meta.Add(new Text(workspace.SyncBadge) { Style = "font-size:10px;color:var(--arc-text-secondary);white-space:nowrap;" });
+                meta.Add(AwSidebarStyles.BuildMetaEntry("workspace-sync", "sync header", icon: null, workspace.SyncBadge));
             }
 
             if (!string.IsNullOrWhiteSpace(workspace.SandboxBadge))
@@ -137,7 +149,7 @@ public sealed class AwWorkspaceGroupView : Component
 
             headerRows.Add(new Div
             {
-                Style = "display:flex;flex-direction:row;align-items:center;gap:5px;padding-left:18px;overflow:hidden;",
+                Class = "octopus-meta-line workspace",
                 Children = meta,
             });
         }
@@ -184,12 +196,18 @@ public sealed class AwWorkspaceGroupView : Component
             ],
         };
 
-        Node headerNode = State is null
+        var isLocalProject = IsLocalProject
+            ?? (State?.CurrentProject is not { } currentProj
+                || string.Equals(currentProj.DeviceId, "local", StringComparison.OrdinalIgnoreCase));
+        var menuItems = State is null
+            ? Array.Empty<ArcMenuItem>()
+            : BuildWorkspaceContextMenuItems(State, workspace, isLocalProject);
+        Node headerNode = menuItems.Count == 0
             ? headerBar
             : new ContextMenu
             {
                 Key = $"ws-ctx-{workspace.Id}",
-                Items = BuildWorkspaceContextMenuItems(State, workspace),
+                Items = menuItems,
                 Children = [headerBar],
             };
 
@@ -229,10 +247,13 @@ public sealed class AwWorkspaceGroupView : Component
                         Key = $"session-{session.Id}",
                         Item = session,
                         State = State,
+                        IsLocalProject = isLocalProject,
                         IsActive = string.Equals(State?.ActiveSessionId, session.Id, StringComparison.Ordinal),
                         IsSubagentsExpanded = State?.AreSubagentsExpanded(session.Id) == true,
                         IsFinishedSubagentsExpanded = State?.AreFinishedSubagentsExpanded(session.Id) == true,
                         IsTopLevel = true,
+                        IsInsideWorktreeGroup = !workspace.IsDefault,
+                        GroupShowsOrigin = !string.IsNullOrWhiteSpace(workspace.OriginBadge),
                         CanReorder = canReorder,
                         IsDragging = string.Equals(DraggingSessionId, session.Id, StringComparison.Ordinal),
                         ShouldSuppressClick = ShouldSuppressClick,
@@ -256,31 +277,39 @@ public sealed class AwWorkspaceGroupView : Component
         return root;
     }
 
-    private static IReadOnlyList<ArcMenuItem> BuildWorkspaceContextMenuItems(AwSidebarState state, AwWorkspaceGroupItem workspace)
+    internal static IReadOnlyList<ArcMenuItem> BuildWorkspaceContextMenuItems(
+        AwSidebarState state,
+        AwWorkspaceGroupItem workspace,
+        bool isLocalProject = true)
     {
         var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
-        var items = new List<ArcMenuItem>
+        var items = new List<ArcMenuItem>();
+        if (isLocalProject)
         {
-            new(
+            items.Add(new ArcMenuItem(
                 Id: "ws-reveal",
                 Label: AppLangResources.Get(AppLangResourceKind.WorkspaceRevealFolder),
                 Icon: ArcIcons.FolderOpen,
-                OnClick: () => state.RequestRevealWorkspace(workspace)),
-            new(
+                OnClick: () => state.RequestRevealWorkspace(workspace)));
+            items.Add(new ArcMenuItem(
                 Id: "ws-run-configs",
                 Label: isZh ? "运行 / 测试配置" : "Run Configurations",
                 Icon: ArcIcons.Play,
-                OnClick: () => state.RequestWorkspaceRunConfigs(workspace)),
-            new(
+                OnClick: () => state.RequestWorkspaceRunConfigs(workspace)));
+            items.Add(new ArcMenuItem(
                 Id: "ws-convergence",
                 Label: AppLangResources.Get(AppLangResourceKind.WorktreeConvergenceTip),
                 Icon: AwSidebarStyles.GitMergeIcon,
-                OnClick: () => state.RequestWorkspaceConvergence(workspace)),
-        };
+                OnClick: () => state.RequestWorkspaceConvergence(workspace)));
+        }
 
         if (!workspace.IsDefault)
         {
-            items.Add(ArcMenuItem.Separator("ws-ctx-sep-pin"));
+            if (items.Count > 0)
+            {
+                items.Add(ArcMenuItem.Separator("ws-ctx-sep-pin"));
+            }
+
             items.Add(new ArcMenuItem(
                 Id: "ws-pin",
                 Label: AppLangResources.Get(workspace.IsPinned ? AppLangResourceKind.WorkspaceUnpin : AppLangResourceKind.WorkspacePin),
@@ -303,6 +332,7 @@ public sealed class AwWorkspaceGroupView : Component
         && Equals(o.Workspace, Workspace)
         && ReferenceEquals(o.Sessions, Sessions)
         && ReferenceEquals(o.State, State)
+        && o.IsLocalProject == IsLocalProject
         && o.IsExpanded == IsExpanded
         && string.Equals(o.DraggingSessionId, DraggingSessionId, StringComparison.Ordinal)
         && ReferenceEquals(o.ShouldSuppressClick, ShouldSuppressClick);
@@ -313,6 +343,7 @@ public sealed class AwWorkspaceGroupView : Component
         Workspace = o.Workspace;
         Sessions = o.Sessions;
         State = o.State;
+        IsLocalProject = o.IsLocalProject;
         IsExpanded = o.IsExpanded;
         DraggingSessionId = o.DraggingSessionId;
         ShouldSuppressClick = o.ShouldSuppressClick;

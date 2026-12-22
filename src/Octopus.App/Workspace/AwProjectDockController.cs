@@ -31,8 +31,10 @@ public sealed class AwProjectDockController : IDisposable
     private readonly Dictionary<string, Node> _detachedPlaceholders = new(StringComparer.Ordinal);
     private readonly HashSet<string> _deferredPaneIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _approvedClose = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _forcedRemoveClose = new(StringComparer.Ordinal);
     private readonly HashSet<string> _awaitingCloseReleases = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Task> _pendingCloseReleases = new(StringComparer.Ordinal);
+    private readonly bool _hideSessionTabsOnClose;
     private bool _isProjectVisible = true;
     private int _batchDepth;
     private bool _pendingChanged;
@@ -54,7 +56,8 @@ public sealed class AwProjectDockController : IDisposable
         Action<string?>? onLayoutSaved = null,
         IItemActivityService? activityService = null,
         bool initialVisible = true,
-        Action<DockGroup, DockDropZone>? onSplitEmptyGroup = null)
+        Action<DockGroup, DockDropZone>? onSplitEmptyGroup = null,
+        bool hideSessionTabsOnClose = true)
     {
         _project = project ?? throw new ArgumentNullException(nameof(project));
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
@@ -65,6 +68,7 @@ public sealed class AwProjectDockController : IDisposable
         _onLayoutSaved = onLayoutSaved;
         _activityService = activityService;
         _isProjectVisible = initialVisible;
+        _hideSessionTabsOnClose = hideSessionTabsOnClose;
         WarmDocking = warmDocking ?? new AwWarmAgentDocking();
 
         Workspace = new DockWorkspace
@@ -210,11 +214,14 @@ public sealed class AwProjectDockController : IDisposable
         ArgumentNullException.ThrowIfNull(item);
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        if (_project.Items.All(i => !string.Equals(i.Id, item.Id, StringComparison.Ordinal)))
+        var tracked = _project.Items.FirstOrDefault(i => string.Equals(i.Id, item.Id, StringComparison.Ordinal));
+        if (tracked is null)
         {
             _project.Items.Add(item);
+            tracked = item;
         }
 
+        tracked.TabClosed = false;
         item.TabClosed = false;
 
         if (_panes.TryGetValue(item.Id, out var existing))
@@ -553,13 +560,23 @@ public sealed class AwProjectDockController : IDisposable
             return false;
         }
 
-        if (!force && !await _confirmation.ConfirmCloseTabAsync(itemId).ConfigureAwait(false))
+        var hideOnly = !force && HidesOnClose(itemId);
+        if (!force && !hideOnly && !await _confirmation.ConfirmCloseTabAsync(itemId).ConfigureAwait(false))
         {
             return false;
         }
 
         _approvedClose.Add(itemId);
-        _awaitingCloseReleases.Add(itemId);
+        if (force)
+        {
+            _forcedRemoveClose.Add(itemId);
+        }
+
+        if (!hideOnly)
+        {
+            _awaitingCloseReleases.Add(itemId);
+        }
+
         Task? releaseTask = null;
         try
         {
@@ -572,6 +589,7 @@ public sealed class AwProjectDockController : IDisposable
             if (!closed)
             {
                 _approvedClose.Remove(itemId);
+                _forcedRemoveClose.Remove(itemId);
                 return false;
             }
 
@@ -579,6 +597,7 @@ public sealed class AwProjectDockController : IDisposable
         }
         finally
         {
+            _forcedRemoveClose.Remove(itemId);
             _awaitingCloseReleases.Remove(itemId);
             if (releaseTask is null)
             {
@@ -966,6 +985,16 @@ public sealed class AwProjectDockController : IDisposable
         RequestChanged();
     }
 
+    /// <summary>
+    /// An agent or terminal tab only hides on top-tab close: its session stays in the project sidebar
+    /// and keeps running in the background while its UI view is detached to reduce memory usage.
+    /// Permanently ending the session is triggered from the sidebar close action (or a forced remove).
+    /// </summary>
+    private bool HidesOnClose(string itemId) =>
+        _hideSessionTabsOnClose
+        && _project.Items.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.Ordinal))
+            is { Kind: ProjectItemKind.Agent or ProjectItemKind.Terminal };
+
     private void OnWorkspacePaneClosing(object? sender, DockPaneClosingEventArgs e)
     {
         if (_disposed || e.Pane is null)
@@ -974,6 +1003,11 @@ public sealed class AwProjectDockController : IDisposable
         }
 
         if (_approvedClose.Remove(e.Pane.Id))
+        {
+            return;
+        }
+
+        if (HidesOnClose(e.Pane.Id))
         {
             return;
         }
@@ -1001,11 +1035,45 @@ public sealed class AwProjectDockController : IDisposable
         }
 
         var id = e.Pane.Id;
+        var forceRemove = _forcedRemoveClose.Remove(id);
         e.Pane.Content = null;
         _panes.Remove(id);
         _deferredPaneIds.Remove(id);
-        _detachedPlaceholders.Remove(id);
+        var wasDetachedWindow = _detachedPlaceholders.Remove(id);
         WarmDocking.Release(id);
+
+        if (!forceRemove && HidesOnClose(id))
+        {
+            if (!wasDetachedWindow)
+            {
+                _registry.Detach(id);
+            }
+
+            if (_projects is not null && _projects.FindItem(id) is not null)
+            {
+                _projects.CloseItemTab(id);
+                if (Workspace.ActivePane is { } front
+                    && !string.Equals(front.Id, id, StringComparison.Ordinal)
+                    && !string.Equals(front.Id, _project.ActiveItemId, StringComparison.Ordinal))
+                {
+                    _projects.ActivateItem(front.Id);
+                }
+            }
+            else
+            {
+                var hiddenItem = _project.Items.FirstOrDefault(i => string.Equals(i.Id, id, StringComparison.Ordinal));
+                hiddenItem?.TabClosed = true;
+
+                _project.ActiveItemId = Workspace.ActivePane?.Id;
+            }
+
+            HydrateVisiblePanes();
+            SyncAllGroupsWarmVisibility();
+            RequestPersistLayout();
+            RequestChanged();
+            return;
+        }
+
         var releaseTask = _registry.ReleaseAsync(id);
         if (!releaseTask.IsCompleted && _awaitingCloseReleases.Contains(id))
         {
@@ -1247,7 +1315,13 @@ public sealed class AwProjectDockController : IDisposable
         Workspace.PaneClosed -= OnWorkspacePaneClosed;
         Workspace.Changed -= OnWorkspaceChanged;
 
-        foreach (var id in _panes.Keys.ToList())
+        var idsToRelease = new HashSet<string>(_panes.Keys, StringComparer.Ordinal);
+        foreach (var item in _project.Items)
+        {
+            idsToRelease.Add(item.Id);
+        }
+
+        foreach (var id in idsToRelease)
         {
             _ = _registry.ReleaseAsync(id);
         }
@@ -1255,6 +1329,7 @@ public sealed class AwProjectDockController : IDisposable
         _panes.Clear();
         _deferredPaneIds.Clear();
         _detachedPlaceholders.Clear();
+        _forcedRemoveClose.Clear();
         _awaitingCloseReleases.Clear();
         _pendingCloseReleases.Clear();
         WarmDocking.Clear();

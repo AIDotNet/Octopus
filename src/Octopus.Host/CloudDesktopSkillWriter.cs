@@ -1,63 +1,15 @@
-using Octopus.App.Remote;
-using Octopus.Remote.Relay;
-
 namespace Octopus.Host;
 
 /// <summary>
-/// Renders the <c>octopus-desktop</c> system skill into agent skill directories when this cloud machine is entitled
-/// to the built-in lightweight desktop environment and visible Chromium browser. Removes stale copies on Free plans.
+/// Renders the <c>octopus-desktop</c> system skill into agent skill directories on Octopus Cloud machines
+/// so agents can drive the built-in lightweight desktop environment and visible Chromium browser.
 /// </summary>
 internal static class CloudDesktopSkillWriter
 {
     private const string SkillName = "octopus-desktop";
     private static readonly string[] TargetRoots = [".agents", ".claude", ".codex", ".cursor"];
 
-    public static async Task WriteWithRetryAsync(
-        RelayAccess relay,
-        CloudHostOptions options,
-        CancellationToken cancellationToken)
-    {
-        if (options.TeamMode)
-        {
-            Write(entitled: true);
-            return;
-        }
-
-        if (string.IsNullOrWhiteSpace(options.MachineId))
-        {
-            Write(entitled: false);
-            return;
-        }
-
-        var delay = TimeSpan.FromSeconds(2);
-        for (var attempt = 1; attempt <= 6 && !cancellationToken.IsCancellationRequested; attempt++)
-        {
-            try
-            {
-                var endpoint = await relay.GetAsync(cancellationToken: cancellationToken).ConfigureAwait(false);
-                if (endpoint is null) return;
-                var machine = await RelayAccountClient.GetCloudMachineAsync(endpoint, options.MachineId, cancellationToken).ConfigureAwait(false);
-                Write(machine?.DesktopEnabled == true);
-                return;
-            }
-            catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-            {
-                return;
-            }
-            catch (Exception ex) when (ex is RelayException or IOException or UnauthorizedAccessException)
-            {
-                Console.WriteLine($"[octopus-host] desktop skill write attempt {attempt} failed: {ex.Message}");
-                if (attempt < 6)
-                {
-                    try { await Task.Delay(delay, cancellationToken).ConfigureAwait(false); }
-                    catch (OperationCanceledException) { return; }
-                    delay = TimeSpan.FromSeconds(Math.Min(delay.TotalSeconds * 2, 30));
-                }
-            }
-        }
-    }
-
-    private static void Write(bool entitled)
+    public static void Write()
     {
         var home = Environment.GetFolderPath(Environment.SpecialFolder.UserProfile);
         if (string.IsNullOrWhiteSpace(home)) home = "/home/octo";
@@ -67,12 +19,6 @@ internal static class CloudDesktopSkillWriter
             var dir = Path.Combine(home, root, "skills", SkillName);
             try
             {
-                if (!entitled)
-                {
-                    RemoveStale(dir);
-                    continue;
-                }
-
                 Directory.CreateDirectory(dir);
                 WriteAtomic(Path.Combine(dir, "SKILL.md"), RenderSkill());
             }
@@ -80,16 +26,6 @@ internal static class CloudDesktopSkillWriter
             {
                 Console.WriteLine($"[octopus-host] desktop skill write to {dir} failed: {ex.Message}");
             }
-        }
-    }
-
-    private static void RemoveStale(string dir)
-    {
-        var skillFile = Path.Combine(dir, "SKILL.md");
-        if (File.Exists(skillFile)) File.Delete(skillFile);
-        if (Directory.Exists(dir) && !Directory.EnumerateFileSystemEntries(dir).Any())
-        {
-            Directory.Delete(dir);
         }
     }
 

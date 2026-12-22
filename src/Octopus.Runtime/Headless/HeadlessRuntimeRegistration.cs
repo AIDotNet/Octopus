@@ -285,13 +285,19 @@ public static class HeadlessRuntimeRegistration
         services.AddSingleton<CollabMcpServer>();
         services.AddSingleton<CollabCliMcpInjector>();
         services.AddSingleton<ICollabCliAttachmentPlanner>(sp => sp.GetRequiredService<CollabCliMcpInjector>());
+        services.AddSingleton<IDeviceWorkspaces, DeviceWorkspaces>();
+        services.AddSingleton<ICollabDevices, RuntimeCollabDevices>();
         services.AddSingleton(sp => new HeadlessCollabHandler(
             sp.GetRequiredService<IProjectService>(),
             sp.GetRequiredService<IAgentCatalog>(),
             sp.GetRequiredService<IAgentScanner>(),
             sp.GetRequiredService<ISettingsStore>(),
             () => sp.GetService<IRuntimeSessionHost>(),
-            budgetGuard: sp.GetService<IUsageBudgetGuard>()));
+            budgetGuard: sp.GetService<IUsageBudgetGuard>(),
+            git: sp.GetService<IGitService>(),
+            paths: sp.GetService<IAppPaths>(),
+            devices: sp.GetService<ICollabDevices>(),
+            deviceWorkspaces: sp.GetService<IDeviceWorkspaces>()));
 
         // Bots, Bot Groups (local + cross-host), Bot Scheduler, IM Channels, and Bot Schedule MCP server
         services.AddSingleton<BotHomeManager>();

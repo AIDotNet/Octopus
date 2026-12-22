@@ -1,5 +1,4 @@
 using System.Collections.Concurrent;
-using System.Collections.ObjectModel;
 using System.Diagnostics.CodeAnalysis;
 using System.Globalization;
 using System.Runtime.CompilerServices;
@@ -156,7 +155,6 @@ public sealed class AwAgentTurnBridge : IDisposable
     public const int MaxThinkingChars = 64 * 1024;
     public const int MaxRetainedCompletedStreams = 2;
     public const int MaxEditedContextChars = 24_000;
-    public const int MaxSubagentTraceLines = 200;
     private const int MaxWarmDeltaPushChars = 4_096;
     private static readonly TimeSpan ThinkingFlushInterval = TimeSpan.FromMilliseconds(120);
     private static readonly TimeSpan HiddenDrainInterval = TimeSpan.FromMilliseconds(200);
@@ -194,8 +192,7 @@ public sealed class AwAgentTurnBridge : IDisposable
     private readonly HashSet<string> _spilledToolOutputIds = new(StringComparer.Ordinal);
     private readonly AwToolOutputSpillStore _outputSpillStore = new();
     private readonly HashSet<string> _autonomousTurnTaskIds = new(StringComparer.Ordinal);
-    private readonly HashSet<string> _trackedSubagentToolIds = new(StringComparer.Ordinal);
-    private readonly ConcurrentDictionary<string, string> _subagentChildSessions = new(StringComparer.Ordinal);
+    private readonly AwSubagentTracker _subagents;
     private readonly ConcurrentDictionary<string, PendingApprovalEntry> _pendingApprovals = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Action> _pendingUrlServerCompletions = new(StringComparer.Ordinal);
 
@@ -253,6 +250,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         _dispatcher = dispatcher;
         _markdownServices = markdownServices ?? AwMarkdownServicesFactory.Shared;
         _timeProvider = timeProvider ?? TimeProvider.System;
+        _subagents = new AwSubagentTracker(_state, _dispatcher, _timeProvider);
         _state.HostVisibilityChanged += OnHostVisibilityChanged;
     }
 
@@ -348,6 +346,12 @@ public sealed class AwAgentTurnBridge : IDisposable
     /// <summary>Attaches catalog metadata so ACP permission/mode folding matches the agent definition.</summary>
     public void SetAgentDefinition(AgentDefinition? definition) => _agentDefinition = definition;
 
+    /// <summary>The subagents of this session.</summary>
+    internal AwSubagentTracker Subagents => _subagents;
+
+    /// <summary>Settles a subagent the user stopped from the activity tray or the inspector.</summary>
+    public void StopSubagent(string subagentId) => RunOnUiSync(() => _subagents.Stop(subagentId));
+
     /// <summary>Starts a new transport session generation and resets per-session tracking state.</summary>
     public long BeginSession(int protocolVersion, bool markReady = true)
     {
@@ -371,8 +375,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _v2AutonomousTurnActive = false;
             _hasSettledTurn = false;
             _autonomousTurnTaskIds.Clear();
-            _trackedSubagentToolIds.Clear();
-            _subagentChildSessions.Clear();
+            _subagents.Reset();
             _spilledToolOutputIds.Clear();
             _activeAssistantItem = null;
             _activeMarkdownBuffer = null;
@@ -987,6 +990,11 @@ public sealed class AwAgentTurnBridge : IDisposable
 
         RunOnUiSync(() =>
         {
+            _subagents.ReadsAntigravityTranscripts =
+                string.Equals(_agentDefinition?.Acp?.Dialect, "antigravity", StringComparison.OrdinalIgnoreCase)
+                || string.Equals(_state.AgentId, "agy", StringComparison.OrdinalIgnoreCase);
+            _subagents.Attach(start.SessionId);
+
             if (!string.IsNullOrWhiteSpace(sourceLabel))
             {
                 _state.SourceLabel = sourceLabel;
@@ -1225,6 +1233,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             // Settle any autonomous lingering turn before opening the explicit user turn.
             _v2AutonomousTurnActive = false;
             CloseLingeringAssistantOnUi();
+            _subagents.PruneFinished();
 
             var timestamp = FormatTimestamp();
             var userMsg = new AwTimelineMessageItem
@@ -1323,6 +1332,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             var activeAssistant = _activeAssistantItem;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
             _state.ActivityTray.SettleInProgressWorkflowTasks();
+            _subagents.OnTurnEnded();
 
             if (result?.Usage is { } usage)
             {
@@ -1427,7 +1437,8 @@ public sealed class AwAgentTurnBridge : IDisposable
             _turnProducedVisibleOutput = false;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
             _state.ActivityTray.SettleInProgressWorkflowTasks();
-            InterruptRunningSubagentsOnUi();
+            // A cancelled or failed turn sends no end event for the subagents it was still running.
+            _subagents.InterruptRunning();
 
             var interruptedText = string.IsNullOrWhiteSpace(reason)
                 ? AppLangResources.Get(AppLangResourceKind.AgentGuiInterruptedTurnMessage)
@@ -1478,7 +1489,8 @@ public sealed class AwAgentTurnBridge : IDisposable
             _turnProducedVisibleOutput = false;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
             _state.ActivityTray.SettleInProgressWorkflowTasks();
-            InterruptRunningSubagentsOnUi();
+            // A cancelled or failed turn sends no end event for the subagents it was still running.
+            _subagents.InterruptRunning();
 
             var summary = FormatErrorBannerSummary(errorMessage);
             _state.Messages.Add(new AwTimelineMessageItem
@@ -2106,6 +2118,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         hiddenDrainTimer?.Dispose();
+        _subagents.Dispose();
         _state.HostVisibilityChanged -= OnHostVisibilityChanged;
 
         // Never block a background disposal continuation on InvokeAsync().GetAwaiter().GetResult():
@@ -2638,36 +2651,35 @@ public sealed class AwAgentTurnBridge : IDisposable
                     BarrierActionPayload => null,
                     null => null,
                 };
-                string? ownerSubagentId = null;
-                var isChildSessionItem = !string.IsNullOrEmpty(itemSessionId)
-                    && _subagentChildSessions.TryGetValue(itemSessionId, out ownerSubagentId);
+                var isChildSessionItem = item.IsReplay
+                    ? _subagents.IsKnownChildSession(itemSessionId)
+                    : _subagents.IsChildSession(itemSessionId);
 
-                if (isChildSessionItem && item.Payload is ToolStdoutDeltaPayload childStdout)
-                {
-                    var stdoutSnippet = childStdout.ExtractText();
-                    if (!string.IsNullOrWhiteSpace(stdoutSnippet))
-                    {
-                        AppendSubagentTraceOnUi(ownerSubagentId!, stdoutSnippet.Trim());
-                    }
-                }
-
+                // What a subagent's own session reports never touches the parent conversation, title or composer.
                 if (isChildSessionItem && item.Payload is TextDeltaPayload or RuntimeEventPayload)
                 {
-                    if (item.Payload is TextDeltaPayload childText)
+                    switch (item.Payload)
                     {
-                        var textSnippet = childText.ExtractText();
-                        if (!string.IsNullOrWhiteSpace(textSnippet))
-                        {
-                            var snippet = textSnippet.Trim();
-                            var isThought = string.Equals(childText.Channel, "reasoning", StringComparison.Ordinal);
-                            AppendSubagentTraceOnUi(ownerSubagentId!, isThought ? $"[thought] {snippet}" : snippet);
-                        }
-                    }
+                        case TextDeltaPayload childText when !item.IsReplay:
+                            if (childText.ExtractText() is { Length: > 0 } text)
+                            {
+                                _subagents.HandleText(itemSessionId!, childText.Channel, text, childText.MessageId);
+                            }
 
-                    // Child subagent session text/metadata never mutates parent conversation timeline.
-                    if (item.Payload is not RuntimeEventPayload { RuntimeEvent: AcpToolCallEvent or AcpSubagentUpdatedEvent })
-                    {
-                        continue;
+                            continue;
+                        case RuntimeEventPayload { RuntimeEvent: AcpConfigOptionsUpdatedEvent childConfig }:
+                            _subagents.HandleConfigOptions(itemSessionId!, childConfig.Options);
+                            continue;
+                        case RuntimeEventPayload { RuntimeEvent: AcpTitleUpdatedEvent childTitle }:
+                            _subagents.HandleTitle(itemSessionId!, childTitle.Title);
+                            continue;
+                        case RuntimeEventPayload { RuntimeEvent: AcpSessionInfoUpdatedEvent childInfo }:
+                            _subagents.HandleTitle(itemSessionId!, childInfo.Info.Title);
+                            continue;
+                        case RuntimeEventPayload { RuntimeEvent: AcpToolCallEvent or AcpSubagentUpdatedEvent or AcpSessionMessageEvent }:
+                            break;
+                        default:
+                            continue;
                     }
                 }
 
@@ -2883,7 +2895,7 @@ public sealed class AwAgentTurnBridge : IDisposable
 
             case AcpSubagentUpdatedEvent subEvt:
                 _turnProducedVisibleOutput = true;
-                HandleSubagentUpdateOnUi(subEvt.Update);
+                _subagents.HandleUpdate(subEvt.Update);
                 break;
 
             case AcpToolCallEvent toolEvt:
@@ -3122,12 +3134,19 @@ public sealed class AwAgentTurnBridge : IDisposable
                 || toolEvt.IsTerminalOutput
                 || update.Status is "completed" or "failed");
 
-        var isTrackedSubagent = !string.IsNullOrWhiteSpace(update.ToolCallId)
-            && _trackedSubagentToolIds.Contains(update.ToolCallId);
-
-        if (suppressOrphanTurn && !update.IsSubagentLaunch && !isTrackedSubagent)
+        if (suppressOrphanTurn && !_subagents.IsChildSession(toolEvt.SessionId) && !_subagents.Concerns(update))
         {
             Interlocked.Increment(ref _droppedTrailingEventCount);
+            return;
+        }
+
+        if (!toolEvt.IsReplay && _subagents.TryHandleToolCall(update, toolEvt.SessionId, out var isSubagentWork))
+        {
+            if (isSubagentWork && update.Diffs.Count > 0)
+            {
+                RecordImpactedDiffsOnUi(string.IsNullOrWhiteSpace(update.ToolCallId) ? NextId("tool") : update.ToolCallId, update.Diffs);
+            }
+
             return;
         }
 
@@ -3136,40 +3155,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             SyncWorkflowTasksOnUi(update.WorkflowTasks);
         }
 
-        if (!toolEvt.IsReplay && (update.IsSubagentLaunch || isTrackedSubagent))
-        {
-            var id = string.IsNullOrWhiteSpace(update.ToolCallId) ? NextId("subagent") : update.ToolCallId;
-            _trackedSubagentToolIds.Add(id);
-            if (!string.IsNullOrWhiteSpace(update.SubagentChildSessionId))
-            {
-                _subagentChildSessions[update.SubagentChildSessionId] = id;
-            }
-
-            var isRunning = update.Status is null or "pending" or "in_progress"
-                || (update.SubagentRunsAsynchronously && update.Status == "completed");
-            UpsertSubagentOnUi(
-                new AwSubagentActivityItem(
-                    Id: id,
-                    Name: update.SubagentType ?? update.Title ?? update.Name ?? "Subagent",
-                    AgentId: _state.AgentId,
-                    StatusText: update.Description ?? update.Status ?? "running",
-                    IsRunning: isRunning,
-                    IsFailed: update.Status is "failed",
-                    IsInterrupted: update.Status is "cancelled"),
-                BuildSubagentToolTraceLine(update));
-        }
-        else if (!toolEvt.IsReplay
-            && !string.IsNullOrEmpty(toolEvt.SessionId)
-            && _subagentChildSessions.TryGetValue(toolEvt.SessionId, out var childOwnerSubagentId))
-        {
-            var childTrace = BuildChildToolTraceLine(update);
-            if (!string.IsNullOrWhiteSpace(childTrace))
-            {
-                AppendSubagentTraceOnUi(childOwnerSubagentId, childTrace);
-            }
-        }
-
-        if (!toolEvt.IsReplay && update.IsBackground)
+        if (!toolEvt.IsReplay && update.IsBackground && (update.Kind == "execute" || !string.IsNullOrWhiteSpace(update.Command)))
         {
             var shellId = !string.IsNullOrWhiteSpace(update.BackgroundTaskId)
                 ? update.BackgroundTaskId
@@ -3517,213 +3503,6 @@ public sealed class AwAgentTurnBridge : IDisposable
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
             OnActivityChanged?.Invoke(update.State is "failed" ? ItemActivity.Error : ItemActivity.Done);
         }
-    }
-
-    private void HandleSubagentUpdateOnUi(AcpSubagentUpdate update)
-    {
-        if (string.IsNullOrWhiteSpace(update.ChildSessionId))
-        {
-            return;
-        }
-
-        _subagentChildSessions[update.ChildSessionId] = update.ChildSessionId;
-        var isRunning = update.State is null or "running" or "requires_action";
-        var statusText = update.ErrorMessage ?? update.Description ?? update.State ?? "running";
-        var traceLine = !string.IsNullOrWhiteSpace(update.ErrorMessage)
-            ? $"[error] {update.ErrorMessage}"
-            : (!string.IsNullOrWhiteSpace(update.Description)
-                ? update.Description
-                : (!string.IsNullOrWhiteSpace(update.State) ? $"state: {update.State}" : null));
-
-        UpsertSubagentOnUi(
-            new AwSubagentActivityItem(
-                Id: update.ChildSessionId,
-                Name: update.Title ?? update.ChildSessionId,
-                AgentId: _state.AgentId,
-                StatusText: statusText,
-                IsRunning: isRunning,
-                IsFailed: update.State is "failed" or "error" || !string.IsNullOrWhiteSpace(update.ErrorMessage),
-                IsInterrupted: update.State is "stopped" or "cancelled"),
-            traceLine);
-    }
-
-    /// <summary>A cancelled or failed turn sends no end event for the subagents it was still running.</summary>
-    private void InterruptRunningSubagentsOnUi()
-    {
-        var subagents = _state.ActivityTray.Subagents;
-        var changed = false;
-        for (var i = 0; i < subagents.Count; i++)
-        {
-            if (subagents[i].IsRunning)
-            {
-                subagents[i] = subagents[i] with { IsRunning = false, IsInterrupted = true, CompletedAt = _timeProvider.GetUtcNow() };
-                changed = true;
-            }
-        }
-
-        if (changed)
-        {
-            _state.ActivityTray.NotifyDerivedChanged();
-        }
-    }
-
-    private void UpsertSubagentOnUi(AwSubagentActivityItem item, string? traceLine = null)
-    {
-        var now = _timeProvider.GetUtcNow();
-        var existing = _state.ActivityTray.Subagents.FirstOrDefault(s => string.Equals(s.Id, item.Id, StringComparison.Ordinal));
-        if (existing is not null)
-        {
-            var traceLines = existing.TraceLines ?? [];
-            AppendTraceLineBounded(traceLines, traceLine);
-            var startedAt = existing.StartedAt ?? item.StartedAt ?? now;
-            var completedAt = item.IsRunning
-                ? (DateTimeOffset?)null
-                : (existing.CompletedAt ?? item.CompletedAt ?? now);
-            var updated = item with
-            {
-                DurationText = item.DurationText ?? existing.DurationText,
-                TraceLines = traceLines,
-                StartedAt = startedAt,
-                CompletedAt = completedAt,
-            };
-
-            var idx = _state.ActivityTray.Subagents.IndexOf(existing);
-            _state.ActivityTray.Subagents[idx] = updated;
-        }
-        else
-        {
-            var traceLines = item.TraceLines ?? [];
-            AppendTraceLineBounded(traceLines, traceLine);
-            var created = item with
-            {
-                TraceLines = traceLines,
-                StartedAt = item.StartedAt ?? now,
-                CompletedAt = item.IsRunning ? null : (item.CompletedAt ?? now),
-            };
-            _state.ActivityTray.Subagents.Insert(0, created);
-        }
-
-        _state.ActivityTray.NotifyDerivedChanged();
-    }
-
-    private void AppendSubagentTraceOnUi(string subagentId, string? line)
-    {
-        if (string.IsNullOrWhiteSpace(subagentId) || string.IsNullOrWhiteSpace(line))
-        {
-            return;
-        }
-
-        var existing = _state.ActivityTray.Subagents.FirstOrDefault(s => string.Equals(s.Id, subagentId, StringComparison.Ordinal));
-        if (existing is null)
-        {
-            return;
-        }
-
-        var traceLines = existing.TraceLines ?? [];
-        if (!AppendTraceLineBounded(traceLines, line))
-        {
-            return;
-        }
-
-        if (existing.TraceLines is null)
-        {
-            var idx = _state.ActivityTray.Subagents.IndexOf(existing);
-            _state.ActivityTray.Subagents[idx] = existing with { TraceLines = traceLines };
-        }
-
-        _state.ActivityTray.NotifyDerivedChanged();
-    }
-
-    private static bool AppendTraceLineBounded(ObservableCollection<string> traceLines, string? rawLine)
-    {
-        if (string.IsNullOrWhiteSpace(rawLine))
-        {
-            return false;
-        }
-
-        var normalized = rawLine.Replace("\r\n", "\n", StringComparison.Ordinal).Trim();
-        if (normalized.Length == 0)
-        {
-            return false;
-        }
-
-        if (normalized.Length > 500)
-        {
-            normalized = normalized[..499] + "…";
-        }
-
-        if (traceLines.Count > 0 && string.Equals(traceLines[^1], normalized, StringComparison.Ordinal))
-        {
-            return false;
-        }
-
-        traceLines.Add(normalized);
-        while (traceLines.Count > MaxSubagentTraceLines)
-        {
-            traceLines.RemoveAt(0);
-        }
-
-        return true;
-    }
-
-    private static string? BuildSubagentToolTraceLine(AcpToolCallUpdate update)
-    {
-        if (!string.IsNullOrWhiteSpace(update.StdoutDelta))
-        {
-            return update.StdoutDelta.Trim();
-        }
-
-        if (!string.IsNullOrWhiteSpace(update.Stdout))
-        {
-            return update.Stdout.Trim();
-        }
-
-        if (update.TextOutputs.Count > 0)
-        {
-            return string.Join(" ", update.TextOutputs).Trim();
-        }
-
-        if (!string.IsNullOrWhiteSpace(update.Description))
-        {
-            return update.Description.Trim();
-        }
-
-        if (!string.IsNullOrWhiteSpace(update.SubagentPrompt))
-        {
-            return $"Prompt: {update.SubagentPrompt.Trim()}";
-        }
-
-        if (!string.IsNullOrWhiteSpace(update.Status))
-        {
-            return $"status: {update.Status}";
-        }
-
-        return null;
-    }
-
-    private static string? BuildChildToolTraceLine(AcpToolCallUpdate update)
-    {
-        var toolLabel = update.Title ?? update.Name ?? update.Kind;
-        var target = ResolveToolTarget(update);
-        if (!string.IsNullOrWhiteSpace(toolLabel))
-        {
-            var status = string.IsNullOrWhiteSpace(update.Status) ? string.Empty : $" [{update.Status}]";
-            return string.IsNullOrWhiteSpace(target)
-                ? $"• {toolLabel}{status}"
-                : $"• {toolLabel} {target}{status}";
-        }
-
-        if (!string.IsNullOrWhiteSpace(update.StdoutDelta))
-        {
-            return update.StdoutDelta.Trim();
-        }
-
-        if (!string.IsNullOrWhiteSpace(update.Description))
-        {
-            return update.Description.Trim();
-        }
-
-        return null;
     }
 
     private static string BuildToolSpillKey(string stepId) => $"tool-{stepId}.log";
@@ -4122,7 +3901,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         for (var i = 0; i < events.Count; i++)
         {
             var evt = events[i];
-            if (!string.IsNullOrWhiteSpace(evt.SessionId) && _subagentChildSessions.ContainsKey(evt.SessionId))
+            if (!string.IsNullOrWhiteSpace(evt.SessionId) && _subagents.IsKnownChildSession(evt.SessionId))
             {
                 continue;
             }
@@ -5902,7 +5681,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             : string.Empty;
     }
 
-    private static string MapToolStatus(string? status) =>
+    internal static string MapToolStatus(string? status) =>
         status?.ToLowerInvariant() switch
         {
             "completed" or "done" => "done",
@@ -5966,7 +5745,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         return (added, removed);
     }
 
-    private static void ApplyDiffToToolStep(AwToolCallStep step, AcpToolDiff diff)
+    internal static void ApplyDiffToToolStep(AwToolCallStep step, AcpToolDiff diff)
     {
         step.DiffFilePath = diff.Path;
         step.DiffOriginal = diff.OldText is { Length: > MaxToolDiffTextChars }
@@ -6466,21 +6245,8 @@ public sealed class AwAgentTurnBridge : IDisposable
             return;
         }
 
-        string? subagentId = null;
-        if (!string.IsNullOrWhiteSpace(msg.RecipientSessionId)
-            && _subagentChildSessions.TryGetValue(msg.RecipientSessionId, out var matchedRecipient))
+        if (_subagents.TryHandleMessage(msg, envelopeSessionId))
         {
-            subagentId = matchedRecipient;
-        }
-        else if (!string.IsNullOrWhiteSpace(envelopeSessionId)
-            && _subagentChildSessions.TryGetValue(envelopeSessionId, out var matchedEnvelope))
-        {
-            subagentId = matchedEnvelope;
-        }
-
-        if (subagentId is not null)
-        {
-            AppendSubagentTraceOnUi(subagentId, msg.Text);
             return;
         }
 

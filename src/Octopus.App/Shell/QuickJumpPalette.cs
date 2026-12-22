@@ -16,6 +16,8 @@ public enum QuickJumpItemKind
     Bot,
     Device,
     Command,
+    // Picker rows (git branches): listed even with an empty query, unlike Command rows which need the ">" prefix.
+    Branch,
 }
 
 public sealed record QuickJumpItem(
@@ -512,6 +514,7 @@ public sealed class QuickJumpPalette : Component
         QuickJumpItemKind.File => ArcIcons.FileText,
         QuickJumpItemKind.Bot => ArcIcons.Sparkles,
         QuickJumpItemKind.Device => ArcIcons.Monitor,
+        QuickJumpItemKind.Branch => ArcIcons.GitBranch,
         _ => ArcIcons.Terminal,
     };
 

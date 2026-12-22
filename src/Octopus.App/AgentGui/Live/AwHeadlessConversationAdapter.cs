@@ -706,14 +706,68 @@ public sealed class AwHeadlessConversationAdapter : IDisposable
         _syncingComposer = true;
         try
         {
+            var picker = State.Composer.EnginePicker;
             if (composer.Models is { Count: > 0 })
             {
-                var selectedId = composer.Model ?? State.Composer.SelectedModelId;
-                var selectedLabel = composer.Models.FirstOrDefault(m =>
-                    string.Equals(m.Id, selectedId, StringComparison.OrdinalIgnoreCase))?.Label ?? selectedId;
-                if (!string.IsNullOrWhiteSpace(selectedId))
+                var pinnedIds = new HashSet<string>(StringComparer.Ordinal);
+                for (var i = picker.Models.Count - 1; i >= 0; i--)
                 {
-                    State.Composer.SetSelectedModel(selectedId, selectedLabel, State.AgentId, suppressTransportSync: true);
+                    var existing = picker.Models[i];
+                    if (string.Equals(existing.EngineId, State.AgentId, StringComparison.OrdinalIgnoreCase))
+                    {
+                        if (existing.IsPinned)
+                        {
+                            pinnedIds.Add(existing.Id);
+                        }
+
+                        picker.Models.RemoveAt(i);
+                    }
+                }
+
+                var selectedId = composer.Model ?? State.Composer.SelectedModelId;
+                AwEngineModelItem? matched = null;
+                var insertIndex = 0;
+                foreach (var model in composer.Models)
+                {
+                    if (string.IsNullOrWhiteSpace(model.Id))
+                    {
+                        continue;
+                    }
+
+                    var label = string.IsNullOrWhiteSpace(model.Label) ? model.Id : model.Label;
+                    var isSelected = !string.IsNullOrWhiteSpace(selectedId)
+                        && string.Equals(model.Id, selectedId, StringComparison.OrdinalIgnoreCase);
+                    var iconKey = Common.Icons.ModelIcons.KeyFor(model.Id) ?? Common.Icons.ModelIcons.KeyFor(label) ?? State.AgentId;
+                    var item = new AwEngineModelItem(
+                        Id: model.Id,
+                        EngineId: State.AgentId,
+                        Label: label,
+                        Description: model.Detail,
+                        Meta: model.Meta,
+                        ModelIconKey: iconKey,
+                        IsPinned: pinnedIds.Contains(model.Id),
+                        IsSelected: isSelected);
+                    picker.Models.Insert(insertIndex++, item);
+                    if (isSelected)
+                    {
+                        matched = item;
+                    }
+                }
+
+                if (matched is null && insertIndex > 0)
+                {
+                    matched = picker.Models[0];
+                    picker.Models[0] = matched with { IsSelected = true };
+                }
+
+                if (matched is not null)
+                {
+                    State.Composer.SetSelectedModel(matched.Id, matched.Label, matched.ModelIconKey ?? State.AgentId, suppressTransportSync: true);
+                    picker.SelectedEngineId = State.AgentId;
+                    picker.SelectModel(matched.Id, State.AgentId);
+                    picker.PreviewEffortModelLabel = matched.Label;
+                    picker.PreviewEffortModelIconKey = matched.ModelIconKey ?? State.AgentId;
+                    State.Composer.ShowModelSelector = true;
                 }
             }
             else if (!string.IsNullOrWhiteSpace(composer.Model))
@@ -723,7 +777,7 @@ public sealed class AwHeadlessConversationAdapter : IDisposable
 
             if (!string.IsNullOrWhiteSpace(composer.Permission))
             {
-                State.Composer.SelectedPermissionId = MapFromCorePermission(composer.Permission);
+                State.Composer.SelectPermission(MapFromCorePermission(composer.Permission));
             }
 
             if (composer.Modes is { Count: > 1 })
@@ -749,29 +803,43 @@ public sealed class AwHeadlessConversationAdapter : IDisposable
                 }
             }
 
+            _effortOptionIds.Clear();
+            State.Composer.EffortLabels.Clear();
+            picker.EffortLabels.Clear();
             if (composer.Efforts is { Count: > 0 })
             {
-                _effortOptionIds.Clear();
-                State.Composer.EffortLabels.Clear();
+                var selectedIdx = 0;
                 for (var i = 0; i < composer.Efforts.Count; i++)
                 {
                     var eff = composer.Efforts[i];
+                    var label = string.IsNullOrWhiteSpace(eff.Label) ? eff.Id : eff.Label;
                     _effortOptionIds.Add(eff.Id);
-                    State.Composer.EffortLabels.Add(string.IsNullOrWhiteSpace(eff.Label) ? eff.Id : eff.Label);
+                    State.Composer.EffortLabels.Add(label);
+                    picker.EffortLabels.Add(label);
                     if (!string.IsNullOrWhiteSpace(composer.Effort)
                         && string.Equals(eff.Id, composer.Effort, StringComparison.OrdinalIgnoreCase))
                     {
-                        State.Composer.SelectedEffortIndex = i;
+                        selectedIdx = i;
                     }
                 }
 
+                State.Composer.SelectedEffortIndex = selectedIdx;
+                picker.EffortIndex = selectedIdx;
                 State.Composer.ShowEffortSelector = true;
+            }
+            else
+            {
+                State.Composer.ShowEffortSelector = false;
             }
 
             State.Composer.ShowFastToggle = composer.ShowFastToggle == true;
+            picker.SupportsFastMode = composer.ShowFastToggle == true;
             State.Composer.FastMode = composer.FastMode == true;
+            picker.FastMode = composer.FastMode == true;
             State.Composer.ShowThinkingToggle = composer.ShowThinkingToggle == true;
+            picker.SupportsThinkingToggle = composer.ShowThinkingToggle == true;
             State.Composer.ThinkingEnabled = composer.ThinkingEnabled ?? true;
+            picker.ThinkingEnabled = composer.ThinkingEnabled ?? true;
         }
         finally
         {

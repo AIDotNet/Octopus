@@ -89,7 +89,7 @@
                                     CustomizationService="@settingsRuntime.CustomizationService"
                                     RelayAccess="@settingsRuntime.RelayAccess"
                                     CloudAutoStartService="@settingsRuntime.CloudAutoStartService"
-                                    ProjectRoot="@(settingsRuntime.CurrentProject?.Path)"
+                                    ProjectRoot="@(settingsRuntime.CurrentProject is { } cp && ProjectLocation.IsOnThisComputer(cp) ? cp.Path : null)"
                                     InitialSection="@settingsRuntime.SettingsSection"
                                     PendingProviderImportUri="@settingsRuntime.PendingProviderImportUri"
                                     PendingProviderImportVersion="@settingsRuntime.ProviderImportRequestVersion"
@@ -102,7 +102,7 @@
                 {
                     <AwSettingsView AgentUpdates="@AgentUpdates"
                                     ThemeService="@EffectiveThemeService"
-                                    ProjectRoot="@(Runtime?.CurrentProject?.Path)"
+                                    ProjectRoot="@(Runtime?.CurrentProject is { } cp && ProjectLocation.IsOnThisComputer(cp) ? cp.Path : null)"
                                     InitialSection="@LocalSettingsSection"
                                     OnSignInRequested="OpenAccountSignIn"
                                     OnOpenQrPairingRequested="OpenAccountQrPairing"
@@ -343,6 +343,7 @@
                                                              BotName="@remoteBot.Name"
                                                              HostName="@ResolveRemoteBotHostName(remoteBot)"
                                                              MarkdownServices="@AwMarkdownServicesFactory.Shared"
+                                                             OnReconnectAsync="@(ct => HandleReconnectRemoteBotAsync(remoteBot, ct))"
                                                              OnLinkClicked="@(target => HandleRemoteBotLinkClicked(remoteBot, target))"
                                                              OnCopyMessageText="HandleCopyRemoteBotText"
                                                              OnConfigureRemoteChannel="HandleOpenChannelModal" />
@@ -377,8 +378,9 @@
                         @foreach (var warmDock in warmDocks)
                         {
                             var isActiveWarm = ReferenceEquals(warmDock, EffectiveProjectDock);
+                            // data-slot stays constant: component CSS matches it on ancestors, so changing it restyles every warm workspace.
                             <div @key="@($"project-ws-{warmDock.Project.Id}")"
-                                 data-slot="@(isActiveWarm ? "octopus-warm-workspace-active" : "octopus-warm-workspace-hidden")"
+                                 data-slot="octopus-warm-workspace"
                                  data-project-id="@warmDock.Project.Id"
                                  style="@(isActiveWarm ? "display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0;" : "display: none;")">
                                 <AwWorkspaceView ProjectDock="@warmDock"
@@ -748,15 +750,17 @@
                                         SettingsStore="@Runtime?.Settings"
                                         ProjectService="@Runtime?.ProjectService"
                                         IsSandboxActive="@IsCurrentProjectSandboxActive"
-                                        IsScanning="@(Runtime?.AgentScanner?.IsScanning == true)"
+                                        IsScanning="@(Runtime?.CurrentProject is { RemoteHost: { Length: > 0 } rhId } ? Runtime.RemoteHost?.ClientRuntime?.IsRefreshingAgents(rhId) == true : Runtime?.AgentScanner?.IsScanning == true)"
                                         ShowRemoteNote="@IsLauncherRemoteSshProject"
                                         IsRemoteHostProject="@(Runtime?.CurrentProject?.RemoteHost is not null)"
                                         CanOpenOnboarding="@(Runtime is not null)"
                                         PanelOnLeft="@IsLauncherPanelOnLeft"
+                                        OpensUpward="@IsLauncherAnchoredBottom"
+                                        SubPanelMaxHeight="@LauncherSubPanelMaxHeight"
                                         OnOpenOnboarding="HandleLauncherOpenOnboarding"
                                         WorkspaceScopeText="@ResolveLauncherWorkspaceScope()"
                                         IsTargetWorktree="@IsLauncherTargetWorktree"
-                                        CanCreateBranchWorkspace="@(HasCurrentProject && !IsBotMode)"
+                                        CanCreateBranchWorkspace="@(HasCurrentProject && !IsBotMode && (Runtime?.CurrentProject is null || ProjectLocation.IsOnThisComputer(Runtime.CurrentProject)))"
                                         OnNewTerminal="HandleLauncherNewTerminal"
                                         OnOpenFile="HandleLauncherOpenFile"
                                         OnNewWebPreview="HandleLauncherNewWebPreview"
@@ -770,8 +774,7 @@
                                         OnRescanAgents="HandleLauncherRescanAgents"
                                         OnOpenProviderSettings="HandleLauncherOpenProviderSettings"
                                         OnOpenMcpSettings="HandleLauncherOpenMcpSettings"
-                                        OnOpenAgentSettings="HandleLauncherOpenAgentSettings"
-                                        OnExpandedChanged="HandleLauncherExpandedChanged" />
+                                        OnOpenAgentSettings="HandleLauncherOpenAgentSettings" />
                 }
             </AwArcPopupSurface>
 
@@ -1306,7 +1309,6 @@
 
     private double _launcherAnchorX = 360.0;
     private double? _launcherAnchorY;
-    private bool _isLauncherSubPanelExpanded;
     private DockGroup? _launcherTargetGroup;
     private string? _launcherTargetWorkspaceId;
 
@@ -1753,6 +1755,33 @@
             (false, false) => "top left",
         };
 
+    private double LauncherSubPanelMaxHeight
+    {
+        get
+        {
+            var viewportHeight = Root?.ViewportSize.Height ?? 800.0;
+            if (_launcherAnchorY is { } anchorY)
+            {
+                if (IsLauncherAnchoredBottom)
+                {
+                    var bottom = Math.Clamp(viewportHeight - anchorY, 12.0, Math.Max(12.0, viewportHeight - 80.0));
+                    var availableAbove = viewportHeight - bottom - 40.0;
+                    return Math.Clamp(availableAbove, 160.0, 540.0);
+                }
+
+                const double estimatedHeight = 540.0;
+                var maxTop = Math.Max(40.0, viewportHeight - estimatedHeight - 12.0);
+                var top = Math.Clamp(anchorY, 40.0, maxTop);
+                var availableBelow = viewportHeight - top - 12.0;
+                return Math.Clamp(availableBelow, 160.0, 540.0);
+            }
+
+            var topBarHeight = EffectiveThemeService?.Metrics.TopRowHeight ?? 34.0;
+            var availableFromTopBar = viewportHeight - (topBarHeight + 2.0) - 12.0;
+            return Math.Clamp(availableFromTopBar, 160.0, 540.0);
+        }
+    }
+
     private string LauncherPopoverStyle
     {
         get
@@ -1760,17 +1789,20 @@
             var viewportWidth = Root?.ViewportSize.Width ?? 1280.0;
             var viewportHeight = Root?.ViewportSize.Height ?? 800.0;
             const double firstWidth = 256.0;
-            var popoverWidth = _isLauncherSubPanelExpanded ? 604.0 : firstWidth;
+            // Reserve the expanded width up front so hovering an agent never shifts the first-level column horizontally.
+            const double expandedWidth = 604.0;
             string horizontal;
             if (IsLauncherPanelOnLeft)
             {
-                var firstRight = Math.Clamp((_launcherAnchorX - 12.0) + firstWidth, popoverWidth + 8.0, viewportWidth - 8.0);
+                var maxFirstRight = Math.Max(8.0, viewportWidth - 8.0);
+                var minFirstRight = Math.Min(maxFirstRight, expandedWidth + 8.0);
+                var firstRight = Math.Clamp((_launcherAnchorX - 12.0) + firstWidth, minFirstRight, maxFirstRight);
                 var right = Math.Max(8.0, viewportWidth - firstRight);
                 horizontal = FormattableString.Invariant($"right: {right:0.##}px;");
             }
             else
             {
-                var maxLeft = Math.Max(8.0, viewportWidth - popoverWidth - 8.0);
+                var maxLeft = Math.Max(8.0, viewportWidth - expandedWidth - 8.0);
                 var left = Math.Clamp(_launcherAnchorX - 12.0, 8.0, maxLeft);
                 horizontal = FormattableString.Invariant($"left: {left:0.##}px;");
             }
@@ -2564,8 +2596,8 @@
             });
         }
 
-        // RunConfigs Play button (when a project is active)
-        if (!IsBotMode && !IsPluginMarketplaceMode && HasCurrentProject)
+        // RunConfigs Play button (when a local project is active)
+        if (!IsBotMode && !IsPluginMarketplaceMode && HasCurrentProject && Runtime?.CurrentProject?.RemoteHost is not { Length: > 0 })
         {
             items.Add(new Div
             {
@@ -3638,7 +3670,15 @@
     {
         if (ProjectDock is not null)
         {
-            _ = ProjectDock.CloseTabAsync(session.Id, force: true);
+            if (ProjectDock.Panes.ContainsKey(session.Id))
+            {
+                _ = ProjectDock.CloseTabAsync(session.Id, force: true);
+            }
+            else
+            {
+                _ = TabRegistry.ReleaseAsync(session.Id);
+                ProjectDock.Project.Items.RemoveAll(i => string.Equals(i.Id, session.Id, StringComparison.Ordinal));
+            }
         }
 
         BumpRender();
@@ -3664,7 +3704,6 @@
         _launcherTargetWorkspaceId = workspaceId;
         _launcherAnchorX = (IsSidebarHidden ? 16.0 : OpenLeftWidth + 16.0);
         _launcherAnchorY = 148.0;
-        _isLauncherSubPanelExpanded = false;
         if (Runtime is not null)
         {
             Runtime.OpenLauncher();
@@ -4767,7 +4806,6 @@
         _launcherTargetWorkspaceId = null;
         _launcherAnchorX = anchorX;
         _launcherAnchorY = anchorY;
-        _isLauncherSubPanelExpanded = false;
         if (Runtime is not null)
         {
             if (Runtime.IsLauncherOpen)
@@ -4942,6 +4980,25 @@
         }
 
         return activeOpen ?? homeOpen ?? firstOpen ?? homeAny ?? firstAny;
+    }
+
+    private async Task HandleReconnectRemoteBotAsync(BotDefinition bot, CancellationToken cancellationToken)
+    {
+        if (Runtime is null)
+        {
+            return;
+        }
+
+        var hostId = ResolveRemoteBotHostId(bot);
+        if (string.IsNullOrWhiteSpace(hostId))
+        {
+            return;
+        }
+
+        var isCloud = CloudBotTargetResolver.Resolve(bot, EffectiveSidebarState.CurrentDevice).IsCloud
+            || Runtime.RemoteHost?.ClientRuntime?.IsCloudHost(hostId) == true;
+        await Runtime.ConnectAndSyncRemoteDeviceAsync(hostId, isCloud: isCloud, cancellationToken: cancellationToken)
+            .ConfigureAwait(false);
     }
 
     private RemoteHostClient? ResolveRemoteBotClient(BotDefinition bot) =>
@@ -5342,7 +5399,7 @@
         }
 
         var bot = EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
-        if (bot is null)
+        if (bot is null || AwBotUiHelpers.IsRemote(bot))
         {
             return;
         }
@@ -5364,7 +5421,7 @@
         }
 
         var bot = EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
-        if (bot is not null && Runtime?.BotBridge is { } bridge)
+        if (bot is not null && !AwBotUiHelpers.IsRemote(bot) && Runtime?.BotBridge is { } bridge)
         {
             var homePath = bridge.Home.EnsureHome(bot);
             Runtime.RevealPathInFileManager(homePath);
@@ -6176,6 +6233,11 @@
     {
         if (Runtime is not null)
         {
+            if (Runtime.CurrentProject is { } currentProject && !ProjectLocation.IsOnThisComputer(currentProject))
+            {
+                return;
+            }
+
             var projectPath = Runtime.CurrentProject?.Path;
             if (!string.IsNullOrWhiteSpace(projectPath))
             {
@@ -6210,8 +6272,15 @@
         }
     }
 
-    private void HandleExplorerPreviewHtml(AwFileTreeNode node) =>
+    private void HandleExplorerPreviewHtml(AwFileTreeNode node)
+    {
+        if (Runtime?.CurrentProject is { } currentProject && !ProjectLocation.IsOnThisComputer(currentProject))
+        {
+            return;
+        }
+
         Runtime?.OpenWebPreviewTab(localFilePath: node.FullPath);
+    }
 
     private void HandleExplorerCopyPath(AwFileTreeNode node)
     {
@@ -6300,7 +6369,6 @@
         _launcherTargetGroup = targetGroup;
         _launcherTargetWorkspaceId = null;
         _launcherAnchorY = null;
-        _isLauncherSubPanelExpanded = false;
         if (anchorX > 0)
         {
             _launcherAnchorX = anchorX;
@@ -6323,21 +6391,11 @@
         LocalLauncherOpen = !LocalLauncherOpen;
     }
 
-    private void HandleLauncherExpandedChanged(bool expanded)
-    {
-        if (_isLauncherSubPanelExpanded != expanded)
-        {
-            _isLauncherSubPanelExpanded = expanded;
-            BumpRender();
-        }
-    }
-
     private void CloseLauncherPopover()
     {
         _launcherTargetGroup = null;
         _launcherTargetWorkspaceId = null;
         _launcherAnchorY = null;
-        _isLauncherSubPanelExpanded = false;
         Runtime?.CloseLauncher();
         LocalLauncherOpen = false;
     }
@@ -6404,6 +6462,11 @@
 
     private void HandleOpenPaneExternal(DockPane pane)
     {
+        if (Runtime?.CurrentProject is { } proj && !ProjectLocation.IsOnThisComputer(proj))
+        {
+            return;
+        }
+
         if (Runtime?.CurrentProject?.Items.FirstOrDefault(i => string.Equals(i.Id, pane.Id, StringComparison.Ordinal))
             is { FilePath: { Length: > 0 } path }
             && Octopus.App.Composition.AwAppHost.IsInitialized
@@ -6415,6 +6478,11 @@
 
     private void HandleRevealPaneFile(DockPane pane)
     {
+        if (Runtime?.CurrentProject is { } proj && !ProjectLocation.IsOnThisComputer(proj))
+        {
+            return;
+        }
+
         if (Runtime?.CurrentProject?.Items.FirstOrDefault(i => string.Equals(i.Id, pane.Id, StringComparison.Ordinal))
             is { FilePath: { Length: > 0 } path })
         {
@@ -6433,6 +6501,11 @@
 
     private IReadOnlyList<AwLauncherPinnedPresetItem> BuildLauncherPinnedPresets()
     {
+        if (Runtime?.CurrentProject?.RemoteHost is { Length: > 0 })
+        {
+            return [];
+        }
+
         var store = ResolveProviderStore();
         var presets = store?.Current.PinnedPresets;
         if (presets is null || presets.Count == 0)
@@ -6580,6 +6653,58 @@
 
         var agentSettings = Runtime.Settings.Current.Agents;
         var defaultAgentId = agentSettings.DefaultAgentId;
+
+        if (project is { RemoteHost: { Length: > 0 } remoteHostId })
+        {
+            var remoteAgents = Runtime.RemoteHost?.ClientRuntime?.AgentsOf(remoteHostId);
+            if (remoteAgents is { Count: > 0 })
+            {
+                var remoteList = new List<AwLauncherAgentItem>(remoteAgents.Count);
+                foreach (var remoteAgent in remoteAgents)
+                {
+                    if (string.IsNullOrWhiteSpace(remoteAgent.Id))
+                    {
+                        continue;
+                    }
+
+                    var catalogDef = Runtime.AgentCatalog.Find(remoteAgent.Id);
+                    var displayName = !string.IsNullOrWhiteSpace(remoteAgent.Name)
+                        ? remoteAgent.Name
+                        : (catalogDef?.Name ?? remoteAgent.Id);
+                    var supportsAcp = remoteAgent.SupportsAcp || catalogDef?.SupportsAcp == true;
+                    string? sourceBadge = null;
+                    if (!string.IsNullOrWhiteSpace(remoteAgent.DefaultBackend)
+                        && Octopus.Core.Agents.AgentBackendRefs.TryParseProvider(remoteAgent.DefaultBackend, out var remoteProviderId))
+                    {
+                        sourceBadge = remoteAgent.Providers.FirstOrDefault(p =>
+                            string.Equals(p.Id, remoteProviderId, StringComparison.OrdinalIgnoreCase))?.Name;
+                    }
+
+                    remoteList.Add(new AwLauncherAgentItem(
+                        remoteAgent.Id,
+                        displayName,
+                        supportsAcp,
+                        IsDefault: remoteAgent.IsDefault,
+                        SourceBadge: sourceBadge));
+                }
+
+                return OrderLauncherAgents(remoteList);
+            }
+
+            // Fallback to catalog definitions if remote host agents have not been fetched yet.
+            var fallbackList = new List<AwLauncherAgentItem>(Runtime.AgentCatalog.Definitions.Count);
+            foreach (var def in Runtime.AgentCatalog.Definitions)
+            {
+                fallbackList.Add(new AwLauncherAgentItem(
+                    def.Id,
+                    def.Name,
+                    def.SupportsAcp,
+                    IsDefault: string.Equals(def.Id, defaultAgentId, StringComparison.OrdinalIgnoreCase)));
+            }
+
+            return OrderLauncherAgents(fallbackList);
+        }
+
         var scanner = Runtime.AgentScanner;
         var backendResolver = Octopus.App.Composition.AwAppHost.IsInitialized
             ? Octopus.App.Composition.AwAppHost.TryGetExisting<Octopus.Agents.Providers.IAgentBackendResolver>()
@@ -6631,30 +6756,35 @@
                 SourceBadge: ResolveBadge(def)));
         }
 
+        return OrderLauncherAgents(list);
+    }
+
+    private static IReadOnlyList<AwLauncherAgentItem> OrderLauncherAgents(List<AwLauncherAgentItem> list)
+    {
         // Default agent first; remaining agents preserve catalog order (matches Avalonia LauncherViewModel).
-        if (list.Count > 1)
+        if (list.Count <= 1)
         {
-            var ordered = new List<AwLauncherAgentItem>(list.Count);
-            foreach (var item in list)
-            {
-                if (item.IsDefault)
-                {
-                    ordered.Add(item);
-                }
-            }
-
-            foreach (var item in list)
-            {
-                if (!item.IsDefault)
-                {
-                    ordered.Add(item);
-                }
-            }
-
-            return ordered;
+            return list;
         }
 
-        return list;
+        var ordered = new List<AwLauncherAgentItem>(list.Count);
+        foreach (var item in list)
+        {
+            if (item.IsDefault)
+            {
+                ordered.Add(item);
+            }
+        }
+
+        foreach (var item in list)
+        {
+            if (!item.IsDefault)
+            {
+                ordered.Add(item);
+            }
+        }
+
+        return ordered;
     }
 
     private IReadOnlyList<AwLauncherPluginViewItem> BuildLauncherPluginViews()
@@ -6691,6 +6821,11 @@
     private void HandleLauncherOpenFile()
     {
         CloseLauncherPopover();
+        if (Runtime?.CurrentProject is { } proj && !ProjectLocation.IsOnThisComputer(proj))
+        {
+            return;
+        }
+
         if (Runtime is not null && Runtime.PlatformServices.StoragePicker.IsSupported)
         {
             _ = Runtime.PromptAndOpenFileAsync();
@@ -6729,10 +6864,19 @@
     private void HandleLauncherRescanAgents()
     {
         CloseLauncherPopover();
-        if (Runtime is not null)
+        if (Runtime is null)
         {
-            _ = Runtime.RescanAgentsAsync();
+            return;
         }
+
+        if (Runtime.CurrentProject is { RemoteHost: { Length: > 0 } remoteHostId }
+            && Runtime.RemoteHost?.ClientRuntime is { } clientRuntime)
+        {
+            _ = clientRuntime.RefreshAgentsAsync(remoteHostId, rescan: true);
+            return;
+        }
+
+        _ = Runtime.RescanAgentsAsync();
     }
 
     private void HandleLauncherOpenProviderSettings()

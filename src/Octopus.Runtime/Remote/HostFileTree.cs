@@ -280,7 +280,7 @@ public sealed class HostFileTree : IRemoteFileTree, IDisposable
         if (Interlocked.Increment(ref _running) == 1) BusyChanged?.Invoke(this, true);
         try
         {
-            var client = await ConnectAsync().WaitAsync(CallLimit, cancellationToken).ConfigureAwait(false);
+            var client = await ConnectAsync(cancellationToken).WaitAsync(CallLimit, cancellationToken).ConfigureAwait(false);
             Listen(client);
             await action(client).ConfigureAwait(false);
             Status = null;
@@ -321,10 +321,10 @@ public sealed class HostFileTree : IRemoteFileTree, IDisposable
         catch (Exception e) when (e is IOException or RemoteException or ObjectDisposedException) { /* asked again when the host is back */ }
     }
 
-    private Task<RemoteHostClient> ConnectAsync() =>
-        _runtime.Hosts.Find(_hostId) is not null
-            ? _runtime.ConnectAsync(_hostId)
-            : _runtime.ConnectCloudAsync(_hostId);
+    private Task<RemoteHostClient> ConnectAsync(CancellationToken cancellationToken = default) =>
+        _runtime.IsCloudHost(_hostId) || _runtime.Hosts.Find(_hostId) is null
+            ? _runtime.ConnectCloudAsync(_hostId, cancellationToken)
+            : _runtime.ConnectAsync(_hostId);
 
     private async Task RewatchAsync()
     {

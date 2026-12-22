@@ -233,10 +233,27 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         }
     }
 
-    public BotDefinition? SelectedBot =>
-        Bots.FirstOrDefault(b => string.Equals(b.Id, SelectedBotId, StringComparison.Ordinal))
-        ?? _bots.CurrentBot
-        ?? Bots.FirstOrDefault();
+    public BotDefinition? SelectedBot
+    {
+        get
+        {
+            if (IsActiveDeviceRemote)
+            {
+                if (string.IsNullOrWhiteSpace(SelectedBotId))
+                {
+                    return null;
+                }
+
+                return Bots.FirstOrDefault(b =>
+                    string.Equals(b.Id, SelectedBotId, StringComparison.Ordinal)
+                    && MatchesActiveRemoteHost(b));
+            }
+
+            return Bots.FirstOrDefault(b => string.Equals(b.Id, SelectedBotId, StringComparison.Ordinal))
+                ?? _bots.CurrentBot
+                ?? Bots.FirstOrDefault();
+        }
+    }
 
     public AwBotGroupEntry? SelectedGroup =>
         Groups.FirstOrDefault(g => string.Equals(g.Id, SelectedGroupId, StringComparison.Ordinal))
@@ -2204,11 +2221,21 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
                     : (_remoteHostSyncStates.TryGetValue(hostId, out var existing) ? existing.HostName : null);
                 _activeRemoteHostIsCloud = isCloud
                     || (_remoteHostSyncStates.TryGetValue(hostId, out var existingCloud) && existingCloud.IsCloud);
+
+                var hostBots = _remoteBotsByHost.TryGetValue(hostId, out var list) ? list : null;
+                var currentRemoteMatch = !string.IsNullOrWhiteSpace(_selectedRemoteBotId) && hostBots is not null
+                    ? hostBots.FirstOrDefault(b => string.Equals(b.Id, _selectedRemoteBotId, StringComparison.Ordinal))
+                    : null;
+                var nextRemoteBot = currentRemoteMatch ?? hostBots?.FirstOrDefault();
+                _selectedRemoteBotId = nextRemoteBot?.Id;
+                _selectedRemoteChatId = nextRemoteBot is not null ? ResolvePreferredChatId(nextRemoteBot) : null;
             }
             else
             {
                 _activeRemoteHostName = null;
                 _activeRemoteHostIsCloud = false;
+                _selectedRemoteBotId = null;
+                _selectedRemoteChatId = null;
             }
         }
 
@@ -3069,13 +3096,49 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
                 }
             }
 
-            var selectedRemoteBot = !string.IsNullOrWhiteSpace(_selectedRemoteBotId)
-                ? liveBots.FirstOrDefault(b => string.Equals(b.Id, _selectedRemoteBotId, StringComparison.Ordinal))
-                : null;
-            if (selectedRemoteBot is null)
+            var isActiveRemote = IsRemoteDeviceKey(_currentDeviceKey)
+                || _sidebarState?.CurrentDevice is { Kind: AwDeviceKind.Remote or AwDeviceKind.Cloud };
+            var activeHostId = IsRemoteDeviceKey(_currentDeviceKey)
+                ? NormalizeRemoteHostId(_currentDeviceKey)
+                : (_sidebarState?.CurrentDevice is { Kind: AwDeviceKind.Remote or AwDeviceKind.Cloud } dev && !string.IsNullOrWhiteSpace(dev.Id)
+                    ? NormalizeRemoteHostId(dev.Id)
+                    : null);
+
+            BotDefinition? resolvedBot;
+            string? resolvedChatId;
+            if (isActiveRemote && !string.IsNullOrWhiteSpace(activeHostId))
             {
-                _selectedRemoteBotId = null;
-                _selectedRemoteChatId = null;
+                var hostBots = _remoteBotsByHost.TryGetValue(activeHostId, out var list) ? list : null;
+                var matchedRemote = !string.IsNullOrWhiteSpace(_selectedRemoteBotId) && hostBots is not null
+                    ? hostBots.FirstOrDefault(b => string.Equals(b.Id, _selectedRemoteBotId, StringComparison.Ordinal))
+                    : null;
+                if (matchedRemote is null)
+                {
+                    matchedRemote = hostBots?.FirstOrDefault();
+                    _selectedRemoteBotId = matchedRemote?.Id;
+                    _selectedRemoteChatId = matchedRemote is not null ? ResolvePreferredChatId(matchedRemote) : null;
+                }
+
+                resolvedBot = matchedRemote;
+                resolvedChatId = matchedRemote is not null
+                    ? (_selectedRemoteChatId ?? ResolvePreferredChatId(matchedRemote))
+                    : null;
+            }
+            else
+            {
+                var selectedRemoteBot = !string.IsNullOrWhiteSpace(_selectedRemoteBotId)
+                    ? liveBots.FirstOrDefault(b => string.Equals(b.Id, _selectedRemoteBotId, StringComparison.Ordinal))
+                    : null;
+                if (selectedRemoteBot is null)
+                {
+                    _selectedRemoteBotId = null;
+                    _selectedRemoteChatId = null;
+                }
+
+                resolvedBot = selectedRemoteBot ?? _bots.CurrentBot ?? liveBots.FirstOrDefault();
+                resolvedChatId = selectedRemoteBot is not null
+                    ? (_selectedRemoteChatId ?? ResolvePreferredChatId(selectedRemoteBot))
+                    : (_bots.CurrentChat?.Id ?? (resolvedBot is not null ? ResolvePreferredChatId(resolvedBot) : null));
             }
 
             var liveGroups = ProjectGroups();
@@ -3089,10 +3152,8 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             RemoteHostSyncStates = liveSyncStates;
             ActiveDeviceKey = _currentDeviceKey;
             IsBotMode = _bots.IsBotMode;
-            SelectedBotId = selectedRemoteBot?.Id ?? _bots.CurrentBot?.Id ?? liveBots.FirstOrDefault()?.Id;
-            SelectedChatId = selectedRemoteBot is not null
-                ? (_selectedRemoteChatId ?? ResolvePreferredChatId(selectedRemoteBot))
-                : (_bots.CurrentChat?.Id ?? (liveBots.FirstOrDefault() is { } firstBot ? ResolvePreferredChatId(firstBot) : null));
+            SelectedBotId = resolvedBot?.Id;
+            SelectedChatId = resolvedChatId;
             SelectedGroupId = _bots.ActiveGroupId ?? _groups?.CurrentGroup?.Id ?? liveGroups.FirstOrDefault()?.Id;
             ActiveMode = _bots.IsCalendarActive
                 ? "calendar"

@@ -3,7 +3,6 @@ using AwA.Arc.Mobile;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
-using Octopus.Mobile.Platform;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
 using MobileButton = AwA.Arc.Mobile.Button;
@@ -15,27 +14,9 @@ namespace Octopus.Mobile.Hosts;
 /// Tab 0 (Activity): pending approvals with one-tap Approve/Deny, active/waiting sessions,
 /// all-clear quick action card (with #410 narrow-measure non-truncation protection), and no-devices state.
 /// </summary>
-public sealed class ActivityTabView : Component
+public sealed class ActivityTabView : MobileTabView
 {
-    public IRemoteWorkspace? Workspace { get; set; }
-    public INavigator? Navigator { get; set; }
     public Action? OnOpenQuickDispatch { get; set; }
-
-    protected override void OnMount()
-    {
-        Workspace?.Changed += OnWorkspaceChanged;
-        MobileLangResources.LanguageChanged += OnLanguageChanged;
-    }
-
-    protected override void OnUnmount()
-    {
-        Workspace?.Changed -= OnWorkspaceChanged;
-        MobileLangResources.LanguageChanged -= OnLanguageChanged;
-    }
-
-    private void OnWorkspaceChanged() => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
-
-    private void OnLanguageChanged(object? sender, string language) => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
 
     protected override Node Build()
     {
@@ -64,13 +45,12 @@ public sealed class ActivityTabView : Component
         }
 
         // 2. Active working / waiting / errored sessions across all paired hosts.
-        var activeSessions = workspace.Hosts
+        var activeSessions = MobileSessionOrder.OrderSessions([.. workspace.Hosts
             .Where(static h => h.IsPaired)
             .SelectMany(static h => h.Projects)
             .SelectMany(static p => p.Sessions)
-            .Where(static s => s.Activity is SessionActivity.Waiting or SessionActivity.Working or SessionActivity.Error)
-            .OrderByDescending(static s => s.LastActivityAt)
-            .ToList();
+            .Where(static s => s.Activity is SessionActivity.Waiting or SessionActivity.Working or SessionActivity.Error)],
+            MobileSessionSortOrder.NewestFirst);
 
         if (activeSessions.Count > 0)
         {
@@ -86,7 +66,8 @@ public sealed class ActivityTabView : Component
                 groupChildren.Add(new ListItem
                 {
                     Title = captured.Title,
-                    Description = $"{captured.Project.Host.Name} · {captured.Project.Name} · {captured.Summary ?? captured.Subtitle}",
+                    Description = $"{captured.Project.Host.Name} · {captured.Project.Name} · {captured.Summary ?? captured.Subtitle}"
+                        + (MobileSessionRows.OriginOf(captured) is { } origin ? $" · {origin}" : ""),
                     Leading = MobileAssets.BuildAgentBadge(captured.AgentId, captured.Title, captured.Project.Color, 30),
                     Trailing = BuildActivityPill(captured.Activity),
                     ShowChevron = true,

@@ -19,9 +19,12 @@ public sealed partial class AwWorkbenchRuntime
         ArgumentNullException.ThrowIfNull(node);
 
         var paths = Paths;
+        var isRemote = !string.IsNullOrWhiteSpace(_projects.Current?.RemoteHost);
         // The innermost repository owns the file when one repository sits inside another.
         var owner = ExplorerState.GitRepositories
-            .Where(repo => paths.IsUnderOrEqual(repo.RootPath, node.FullPath))
+            .Where(repo => isRemote
+                ? IsUnderOrEqualRemotePath(repo.RootPath, node.FullPath)
+                : paths.IsUnderOrEqual(repo.RootPath, node.FullPath))
             .OrderByDescending(static repo => repo.RootPath.Length)
             .FirstOrDefault();
         if (owner is null)
@@ -29,9 +32,12 @@ public sealed partial class AwWorkbenchRuntime
             return null;
         }
 
-        var status = await _git.GetStatusAsync(owner.RootPath, cancellationToken).ConfigureAwait(false);
+        var git = ResolveGitService();
+        var status = await git.GetStatusAsync(owner.RootPath, cancellationToken).ConfigureAwait(false);
         var change = status?.Changes
-            .Where(c => paths.Equals(c.FullPath, node.FullPath))
+            .Where(c => isRemote
+                ? string.Equals(NormalizeRemotePathForGit(c.FullPath), NormalizeRemotePathForGit(node.FullPath), StringComparison.Ordinal)
+                : paths.Equals(c.FullPath, node.FullPath))
             // A file can be staged and edited again: the newer edit is what the tree's badge is about.
             .OrderBy(static c => c.IsStaged)
             .FirstOrDefault();
@@ -72,7 +78,7 @@ public sealed partial class AwWorkbenchRuntime
 
         try
         {
-            var commits = await _git.GetBranchGraphAsync(repo.RootPath, BranchGraphCommitCount, cancellationToken).ConfigureAwait(false);
+            var commits = await ResolveGitService().GetBranchGraphAsync(repo.RootPath, BranchGraphCommitCount, cancellationToken).ConfigureAwait(false);
             if (_disposed)
             {
                 return;
@@ -153,7 +159,7 @@ public sealed partial class AwWorkbenchRuntime
 
         try
         {
-            var message = await _git.GetLastCommitMessageAsync(repo.RootPath, cancellationToken).ConfigureAwait(false);
+            var message = await ResolveGitService().GetLastCommitMessageAsync(repo.RootPath, cancellationToken).ConfigureAwait(false);
             if (_disposed || string.IsNullOrWhiteSpace(message))
             {
                 return;

@@ -38,6 +38,9 @@ public sealed class GitCallReply
     public List<GitCommitFile>? Files { get; set; }
     public List<GitWorktree>? Worktrees { get; set; }
     public GitObjectReadResult? ObjectRead { get; set; }
+    public GitFileDiffPair? DiffPair { get; set; }
+    public GitOperationState? OperationState { get; set; }
+    public GitConflictVersions? ConflictVersions { get; set; }
 }
 
 [JsonSourceGenerationOptions(
@@ -46,6 +49,9 @@ public sealed class GitCallReply
     DefaultIgnoreCondition = JsonIgnoreCondition.WhenWritingNull)]
 [JsonSerializable(typeof(GitCallArguments))]
 [JsonSerializable(typeof(GitCallReply))]
+[JsonSerializable(typeof(GitFileDiffPair))]
+[JsonSerializable(typeof(GitOperationState))]
+[JsonSerializable(typeof(GitConflictVersions))]
 internal sealed partial class RemoteGitJsonContext : JsonSerializerContext;
 
 /// <summary>
@@ -56,9 +62,9 @@ public sealed class RemoteGitService(RemoteClientRuntime runtime, string hostId)
 {
     private async Task<GitCallReply> CallAsync(string method, GitCallArguments arguments, CancellationToken cancellationToken)
     {
-        var client = await (runtime.Hosts.Find(hostId) is not null
-            ? runtime.ConnectAsync(hostId)
-            : runtime.ConnectCloudAsync(hostId)).ConfigureAwait(false);
+        var client = await (runtime.IsCloudHost(hostId) || runtime.Hosts.Find(hostId) is null
+            ? runtime.ConnectCloudAsync(hostId, cancellationToken)
+            : runtime.ConnectAsync(hostId)).ConfigureAwait(false);
         var json = await client.GitAsync(method, JsonSerializer.Serialize(arguments, RemoteGitJsonContext.Default.GitCallArguments), cancellationToken).ConfigureAwait(false);
         return JsonSerializer.Deserialize(json, RemoteGitJsonContext.Default.GitCallReply) ?? new GitCallReply();
     }
@@ -158,6 +164,18 @@ public sealed class RemoteGitService(RemoteClientRuntime runtime, string hostId)
     public async Task<GitFileDiff?> GetCommitFileDiffAsync(string repositoryRoot, string commit, string path, string? originalPath = null, CancellationToken cancellationToken = default) =>
         (await ReadAsync(nameof(GetCommitFileDiffAsync), new GitCallArguments { Root = repositoryRoot, Commit = commit, Path = path, OriginalPath = originalPath }, cancellationToken).ConfigureAwait(false))?.Diff;
 
+    public async Task<GitFileDiffPair?> GetFileDiffPairAsync(
+        string repositoryRoot,
+        string path,
+        bool staged,
+        string? originalPath = null,
+        string? commit = null,
+        CancellationToken cancellationToken = default) =>
+        (await ReadAsync(
+            nameof(GetFileDiffPairAsync),
+            new GitCallArguments { Root = repositoryRoot, Path = path, Flag = staged, OriginalPath = originalPath, Commit = commit },
+            cancellationToken).ConfigureAwait(false))?.DiffPair;
+
     public async Task<IReadOnlyList<GitWorktree>> GetWorktreesAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
         (await ReadAsync(nameof(GetWorktreesAsync), new GitCallArguments { Root = repositoryRoot }, cancellationToken).ConfigureAwait(false))?.Worktrees ?? [];
 
@@ -185,8 +203,75 @@ public sealed class RemoteGitService(RemoteClientRuntime runtime, string hostId)
     public Task<GitCommandResult> StagePatchAsync(string repositoryRoot, string unifiedPatch, CancellationToken cancellationToken = default) =>
         RunAsync(nameof(StagePatchAsync), new GitCallArguments { Root = repositoryRoot, Message = unifiedPatch }, cancellationToken);
 
-    public Task<string?> GetHeadHashAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
-        Task.FromResult<string?>(null);
+    public async Task<string?> GetHeadHashAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        (await ReadAsync(nameof(GetHeadHashAsync), new GitCallArguments { Root = repositoryRoot }, cancellationToken).ConfigureAwait(false))?.Text;
+
+    public Task<GitOperationState> GetOperationStateAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        GetOperationStateAsync(repositoryRoot, knownConflictedPaths: null, cancellationToken);
+
+    public async Task<GitOperationState> GetOperationStateAsync(
+        string repositoryRoot,
+        IReadOnlyList<string>? knownConflictedPaths,
+        CancellationToken cancellationToken = default) =>
+        (await ReadAsync(
+            nameof(GetOperationStateAsync),
+            new GitCallArguments { Root = repositoryRoot, Paths = knownConflictedPaths is null ? null : [.. knownConflictedPaths] },
+            cancellationToken).ConfigureAwait(false))?.OperationState
+        ?? GitOperationState.Idle;
+
+    public Task<GitCommandResult> MergeAsync(string repositoryRoot, string branchName, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(MergeAsync), new GitCallArguments { Root = repositoryRoot, Name = branchName }, cancellationToken);
+
+    public Task<GitCommandResult> MergeContinueAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(MergeContinueAsync), new GitCallArguments { Root = repositoryRoot }, cancellationToken);
+
+    public Task<GitCommandResult> MergeAbortAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(MergeAbortAsync), new GitCallArguments { Root = repositoryRoot }, cancellationToken);
+
+    public Task<GitCommandResult> RebaseAsync(string repositoryRoot, string ontoRef, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(RebaseAsync), new GitCallArguments { Root = repositoryRoot, Name = ontoRef }, cancellationToken);
+
+    public Task<GitCommandResult> RebaseContinueAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(RebaseContinueAsync), new GitCallArguments { Root = repositoryRoot }, cancellationToken);
+
+    public Task<GitCommandResult> RebaseAbortAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(RebaseAbortAsync), new GitCallArguments { Root = repositoryRoot }, cancellationToken);
+
+    public Task<GitCommandResult> RebaseSkipAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(RebaseSkipAsync), new GitCallArguments { Root = repositoryRoot }, cancellationToken);
+
+    public Task<GitCommandResult> SquashMergeAsync(string repositoryRoot, string branchName, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(SquashMergeAsync), new GitCallArguments { Root = repositoryRoot, Name = branchName }, cancellationToken);
+
+    public Task<GitCommandResult> SquashMergeAbortAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(SquashMergeAbortAsync), new GitCallArguments { Root = repositoryRoot }, cancellationToken);
+
+    public Task<GitCommandResult> CherryPickAsync(string repositoryRoot, string commitHash, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(CherryPickAsync), new GitCallArguments { Root = repositoryRoot, Commit = commitHash }, cancellationToken);
+
+    public Task<GitCommandResult> CherryPickContinueAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(CherryPickContinueAsync), new GitCallArguments { Root = repositoryRoot }, cancellationToken);
+
+    public Task<GitCommandResult> CherryPickAbortAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(CherryPickAbortAsync), new GitCallArguments { Root = repositoryRoot }, cancellationToken);
+
+    public Task<GitCommandResult> RevertContinueAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(RevertContinueAsync), new GitCallArguments { Root = repositoryRoot }, cancellationToken);
+
+    public Task<GitCommandResult> RevertAbortAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(RevertAbortAsync), new GitCallArguments { Root = repositoryRoot }, cancellationToken);
+
+    public Task<GitCommandResult> BisectResetAsync(string repositoryRoot, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(BisectResetAsync), new GitCallArguments { Root = repositoryRoot }, cancellationToken);
+
+    public async Task<GitConflictVersions?> GetConflictVersionsAsync(string repositoryRoot, string path, CancellationToken cancellationToken = default) =>
+        (await ReadAsync(nameof(GetConflictVersionsAsync), new GitCallArguments { Root = repositoryRoot, Path = path }, cancellationToken).ConfigureAwait(false))?.ConflictVersions;
+
+    public Task<GitCommandResult> ResolveConflictUseOursAsync(string repositoryRoot, string path, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(ResolveConflictUseOursAsync), new GitCallArguments { Root = repositoryRoot, Path = path }, cancellationToken);
+
+    public Task<GitCommandResult> ResolveConflictUseTheirsAsync(string repositoryRoot, string path, CancellationToken cancellationToken = default) =>
+        RunAsync(nameof(ResolveConflictUseTheirsAsync), new GitCallArguments { Root = repositoryRoot, Path = path }, cancellationToken);
 
     public Task<GitWorkspaceCleanupProbe> ProbeWorkspaceCleanupAsync(
         string repositoryRoot,
@@ -236,6 +321,7 @@ internal static class RemoteGitDispatcher
             nameof(IGitService.GetStashCountAsync) => new GitCallReply { Number = await git.GetStashCountAsync(a.Root) },
             nameof(IGitService.GetCommitFilesAsync) => new GitCallReply { Files = [.. await git.GetCommitFilesAsync(a.Root, Need(a.Commit))] },
             nameof(IGitService.GetCommitFileDiffAsync) => new GitCallReply { Diff = await git.GetCommitFileDiffAsync(a.Root, Need(a.Commit), Need(a.Path), a.OriginalPath) },
+            nameof(IGitService.GetFileDiffPairAsync) => new GitCallReply { DiffPair = await git.GetFileDiffPairAsync(a.Root, Need(a.Path), a.Flag, a.OriginalPath, a.Commit) },
             nameof(IGitService.GetWorktreesAsync) => new GitCallReply { Worktrees = [.. await git.GetWorktreesAsync(a.Root)] },
             nameof(IGitService.AddWorktreeAsync) => new GitCallReply { Result = await git.AddWorktreeAsync(a.Root, Need(a.Path), Need(a.Name), a.BaseRef, a.Flag, a.Flag2) },
             nameof(IGitService.RemoveWorktreeAsync) => new GitCallReply { Result = await git.RemoveWorktreeAsync(a.Root, Need(a.Path), a.Flag) },
@@ -249,6 +335,31 @@ internal static class RemoteGitDispatcher
                     a.Count is > 0 and <= 4 * 1024 * 1024 ? a.Count : 2 * 1024 * 1024),
             },
             nameof(IGitService.StagePatchAsync) => new GitCallReply { Result = await git.StagePatchAsync(a.Root, Need(a.Message)) },
+            nameof(IGitService.GetHeadHashAsync) => new GitCallReply { Text = await git.GetHeadHashAsync(a.Root) },
+            nameof(IGitService.GetOperationStateAsync) => new GitCallReply
+            {
+                OperationState = a.Paths is not null
+                    ? await git.GetOperationStateAsync(a.Root, a.Paths)
+                    : await git.GetOperationStateAsync(a.Root),
+            },
+            nameof(IGitService.MergeAsync) => new GitCallReply { Result = await git.MergeAsync(a.Root, Need(a.Name)) },
+            nameof(IGitService.MergeContinueAsync) => new GitCallReply { Result = await git.MergeContinueAsync(a.Root) },
+            nameof(IGitService.MergeAbortAsync) => new GitCallReply { Result = await git.MergeAbortAsync(a.Root) },
+            nameof(IGitService.RebaseAsync) => new GitCallReply { Result = await git.RebaseAsync(a.Root, Need(a.Name)) },
+            nameof(IGitService.RebaseContinueAsync) => new GitCallReply { Result = await git.RebaseContinueAsync(a.Root) },
+            nameof(IGitService.RebaseAbortAsync) => new GitCallReply { Result = await git.RebaseAbortAsync(a.Root) },
+            nameof(IGitService.RebaseSkipAsync) => new GitCallReply { Result = await git.RebaseSkipAsync(a.Root) },
+            nameof(IGitService.SquashMergeAsync) => new GitCallReply { Result = await git.SquashMergeAsync(a.Root, Need(a.Name)) },
+            nameof(IGitService.SquashMergeAbortAsync) => new GitCallReply { Result = await git.SquashMergeAbortAsync(a.Root) },
+            nameof(IGitService.CherryPickAsync) => new GitCallReply { Result = await git.CherryPickAsync(a.Root, Need(a.Commit)) },
+            nameof(IGitService.CherryPickContinueAsync) => new GitCallReply { Result = await git.CherryPickContinueAsync(a.Root) },
+            nameof(IGitService.CherryPickAbortAsync) => new GitCallReply { Result = await git.CherryPickAbortAsync(a.Root) },
+            nameof(IGitService.RevertContinueAsync) => new GitCallReply { Result = await git.RevertContinueAsync(a.Root) },
+            nameof(IGitService.RevertAbortAsync) => new GitCallReply { Result = await git.RevertAbortAsync(a.Root) },
+            nameof(IGitService.BisectResetAsync) => new GitCallReply { Result = await git.BisectResetAsync(a.Root) },
+            nameof(IGitService.GetConflictVersionsAsync) => new GitCallReply { ConflictVersions = await git.GetConflictVersionsAsync(a.Root, Need(a.Path)) },
+            nameof(IGitService.ResolveConflictUseOursAsync) => new GitCallReply { Result = await git.ResolveConflictUseOursAsync(a.Root, Need(a.Path)) },
+            nameof(IGitService.ResolveConflictUseTheirsAsync) => new GitCallReply { Result = await git.ResolveConflictUseTheirsAsync(a.Root, Need(a.Path)) },
             _ => throw new RemoteException(RemoteProtocol.MethodNotFound, $"Unknown git call '{method}'."),
         };
         return JsonSerializer.Serialize(reply, RemoteGitJsonContext.Default.GitCallReply);

@@ -46,6 +46,40 @@ public sealed class HeadlessCollabAwaitEventsTests
     }
 
     [Fact]
+    public async Task Messages_between_sessions_are_peer_threads_and_delegated_tasks_are_not()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = TestHarness.Create();
+        var changes = new List<string[]>();
+        harness.Handler.ThreadParticipantsChanged += ids => changes.Add([.. ids.Order(StringComparer.Ordinal)]);
+
+        var sent = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "send_message",
+            new JsonObject { ["item_id"] = harness.PeerA.Id, ["message"] = "Hello" },
+            ct));
+        await harness.Handler.CallToolAsync(
+            harness.PeerA.Id,
+            "reply_thread",
+            new JsonObject { ["thread_id"] = sent["thread_id"]!.GetValue<string>(), ["outcome"] = "agreed", ["summary"] = "Hi" },
+            ct);
+
+        string[] both = [.. new[] { harness.Lead.Id, harness.PeerA.Id }.Order(StringComparer.Ordinal)];
+        Assert.Equal(both, Assert.Single(changes));
+        Assert.Equal(both, Assert.Single(harness.Handler.GetPeerThreads(harness.PeerA.Id)).Order(StringComparer.Ordinal));
+
+        var delegated = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "delegate_task",
+            new JsonObject { ["agent"] = "claude", ["agent_id"] = "claude", ["prompt"] = "Audit", ["goal"] = "Audit" },
+            ct));
+        var childId = delegated["item_id"]?.GetValue<string>();
+        Assert.NotNull(childId);
+        Assert.Empty(harness.Handler.GetPeerThreads(childId));
+        Assert.Single(harness.Handler.GetPeerThreads(harness.Lead.Id));
+    }
+
+    [Fact]
     public async Task SendMessage_then_ReplyThread_is_returned_by_AwaitEvents_poll()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -419,6 +453,24 @@ public sealed class HeadlessCollabAwaitEventsTests
     }
 
     [Fact]
+    public async Task DelegateTask_nests_the_new_session_without_taking_the_user_away_from_the_current_one()
+    {
+        using var harness = TestHarness.Create();
+        var project = harness.Projects.FindProjectOf(harness.Lead.Id)!;
+        project.ActiveItemId = harness.Lead.Id;
+
+        var delegated = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "delegate_task",
+            new JsonObject { ["agent_id"] = "claude", ["prompt"] = "1+1=?" },
+            TestContext.Current.CancellationToken));
+
+        var child = harness.Projects.FindItem(delegated["item_id"]!.GetValue<string>());
+        Assert.Equal(harness.Lead.Id, child?.ParentItemId);
+        Assert.Equal(harness.Lead.Id, project.ActiveItemId);
+    }
+
+    [Fact]
     public async Task DelegateTask_reply_and_CancelTask_include_task_id_for_initiator()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -515,6 +567,7 @@ public sealed class HeadlessCollabAwaitEventsTests
 
         private TestHarness(
             TempAppPaths paths,
+            ProjectService projects,
             HeadlessCollabHandler handler,
             ProjectItem lead,
             ProjectItem peerA,
@@ -522,6 +575,7 @@ public sealed class HeadlessCollabAwaitEventsTests
             ProjectItem outsider)
         {
             _paths = paths;
+            Projects = projects;
             Handler = handler;
             Lead = lead;
             PeerA = peerA;
@@ -529,6 +583,7 @@ public sealed class HeadlessCollabAwaitEventsTests
             Outsider = outsider;
         }
 
+        public ProjectService Projects { get; }
         public HeadlessCollabHandler Handler { get; }
         public ProjectItem Lead { get; }
         public ProjectItem PeerA { get; }
@@ -563,7 +618,7 @@ public sealed class HeadlessCollabAwaitEventsTests
             var sessionHost = new FakeSessionHost(projectDir);
             var handler = new HeadlessCollabHandler(projects, catalog, scanner, settings, () => sessionHost);
 
-            return new TestHarness(paths, handler, lead, peerA, peerB, outsider);
+            return new TestHarness(paths, projects, handler, lead, peerA, peerB, outsider);
         }
 
         public void Dispose() => _paths.Dispose();

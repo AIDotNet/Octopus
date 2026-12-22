@@ -31,8 +31,11 @@ public sealed class AwEmptyProjectView : Component
         {
             BuildTile(ArcIcons.Terminal, AppLangResources.Get(AppLangResourceKind.NewTerminal), OnNewTerminal, "empty-new-terminal"),
             BuildAgentTile(),
-            BuildTile(ArcIcons.FileText, AppLangResources.Get(AppLangResourceKind.OpenFile), OnOpenFile, "empty-open-file"),
         };
+        if (OnOpenFile is not null)
+        {
+            tiles.Add(BuildTile(ArcIcons.FileText, AppLangResources.Get(AppLangResourceKind.OpenFile), OnOpenFile, "empty-open-file"));
+        }
 
         var root = new Div
         {
@@ -149,7 +152,9 @@ public sealed class AwEmptyProjectView : Component
         };
 
     protected override bool PropsEqual(Component other) =>
-        other is AwEmptyProjectView;
+        other is AwEmptyProjectView o
+        && (OnOpenFile is not null) == (o.OnOpenFile is not null)
+        && (OnStarOnGitHub is not null) == (o.OnStarOnGitHub is not null);
 
     protected override void AdoptProps(Component other)
     {

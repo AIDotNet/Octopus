@@ -796,6 +796,7 @@ public sealed class AwProjectRailView : Component
             canMoveUp = false;
         }
 
+        var isLocal = string.Equals(project.DeviceId, "local", StringComparison.OrdinalIgnoreCase);
         var items = new List<ArcMenuItem>
         {
             new(
@@ -812,6 +813,7 @@ public sealed class AwProjectRailView : Component
                 Id: "project-relocate",
                 Label: AppLangResources.Get(AppLangResourceKind.RelocateProject),
                 Icon: ArcIcons.FolderOpen,
+                IsEnabled: isLocal,
                 OnClick: () => state.RequestRelocateProject(project)),
             ArcMenuItem.Separator("project-ctx-sep-order"),
             new(
@@ -831,18 +833,19 @@ public sealed class AwProjectRailView : Component
                 Id: "project-sandbox",
                 Label: isZh ? "配置沙盒" : "Configure Sandbox",
                 Icon: ArcIcons.Box,
+                IsEnabled: isLocal,
                 OnClick: () => state.RequestProjectSandbox(project)),
             new(
                 Id: "project-export-team-config",
                 Label: AppLangResources.Get(AppLangResourceKind.TeamConfigExportAction),
                 Icon: ArcIcons.Share2,
-                IsEnabled: string.Equals(project.DeviceId, "local", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(project.Path),
+                IsEnabled: isLocal && !string.IsNullOrWhiteSpace(project.Path),
                 OnClick: () => state.RequestExportTeamConfig(project)),
             new(
                 Id: "project-reveal",
                 Label: AppLangResources.Get(AppLangResourceKind.RevealInFileManager),
                 Icon: ArcIcons.FolderOpen,
-                IsEnabled: !string.IsNullOrWhiteSpace(project.Path),
+                IsEnabled: isLocal && !string.IsNullOrWhiteSpace(project.Path),
                 OnClick: () => state.RequestRevealProject(project)),
             new(
                 Id: "project-toggle-hidden",

@@ -1604,6 +1604,7 @@
     <unit id="CloudDesktopInputPlaceholder"><segment><source>Type text to send (supports Chinese IME)…</source><target state="translated">输入文字发送到远程桌面（支持中文）…</target></segment></unit>
     <unit id="CloudDesktopSendText"><segment><source>Send</source><target state="translated">发送</target></segment></unit>
     <unit id="CloudDesktopRightClick"><segment><source>Right Click</source><target state="translated">右键</target></segment></unit>
+    <unit id="CloudDesktopTrafficNotice"><segment><source>Remote desktop traffic counts toward your plan's cloud and relay traffic usage.</source><target state="translated">远程桌面流量将正常计入当前套餐的云端与中继流量用量。</target></segment></unit>
     <unit id="TeamsTitle"><segment><source>Teams</source><target state="translated">团队</target></segment></unit>
     <unit id="TeamsSpacesHeader"><segment><source>Team Spaces</source><target state="translated">团队空间</target></segment></unit>
     <unit id="TeamsCountFormat"><segment><source>{0} teams</source><target state="translated">{0} 个团队</target></segment></unit>

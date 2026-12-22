@@ -55,6 +55,13 @@ public static class AgentLaunchPaths
 
         var workspace = project.Workspaces.FirstOrDefault(w => w.Id == item.WorkspaceId);
         var label = workspace?.DisplayName ?? item.WorkspaceId;
+        if (workspace?.IsOnOtherDevice() == true)
+        {
+            // The same path may exist here by chance; the work belongs on the other computer.
+            error = $"Branch workspace '{label}' is on {workspace.Device!.HostName}, so nothing can be started in it from this computer.";
+            return false;
+        }
+
         var workspacePath = !string.IsNullOrWhiteSpace(workspace?.Path) ? workspace.Path : cwd;
 
         if (string.IsNullOrWhiteSpace(cwd) || !Directory.Exists(cwd))

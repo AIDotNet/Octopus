@@ -1196,7 +1196,7 @@ public sealed class AwFileTabView : Component
                         {
                             Text = State.Text,
                             Services = AwMarkdownServicesFactory.Shared,
-                            ImageBaseUri = AwMarkdownDocumentHelpers.ComputeBaseUri(State.Location.FilePath),
+                            ImageBaseUri = State.IsRemoteFile ? null : AwMarkdownDocumentHelpers.ComputeBaseUri(State.Location.FilePath),
                             Class = "w-full",
                         },
                     },
@@ -1419,7 +1419,8 @@ public sealed class AwFileTabView : Component
             else if (State.Kind is AwFileKind.Video or AwFileKind.Audio)
             {
                 var path = State.Location.FilePath;
-                if (!string.IsNullOrWhiteSpace(path)
+                if (!State.IsRemoteFile
+                    && !string.IsNullOrWhiteSpace(path)
                     && !string.Equals(_probedMediaFilePath, path, StringComparison.Ordinal)
                     && File.Exists(path))
                 {
@@ -1471,7 +1472,7 @@ public sealed class AwFileTabView : Component
 
             State.UpdateMediaFileSize(bytes.Length);
         }
-        else if (!string.IsNullOrWhiteSpace(path) && File.Exists(path))
+        else if (!State.IsRemoteFile && !string.IsNullOrWhiteSpace(path) && File.Exists(path))
         {
             source = ImageSource.FromFile(path);
             var info = AwImageProbe.TryReadFile(path, out var fileSize);
@@ -1512,6 +1513,7 @@ public sealed class AwFileTabView : Component
 
         var svgText = text;
         if (string.IsNullOrWhiteSpace(svgText)
+            && !State.IsRemoteFile
             && !string.IsNullOrWhiteSpace(path)
             && File.Exists(path))
         {
@@ -1640,7 +1642,7 @@ public sealed class AwFileTabView : Component
             return State.MediaSource;
         }
 
-        return !string.IsNullOrWhiteSpace(State.Location.FilePath)
+        return !State.IsRemoteFile && !string.IsNullOrWhiteSpace(State.Location.FilePath)
             ? MediaSource.FromFile(State.Location.FilePath)
             : null;
     }

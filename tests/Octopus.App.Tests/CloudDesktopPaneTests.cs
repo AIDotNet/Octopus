@@ -54,7 +54,7 @@ public sealed class CloudDesktopPaneTests
     }
 
     [Fact]
-    public void SharedBotWorkspace_ShowsCloudDesktopRightPane_OnlyForCloudBots_AndGatesFreeTier()
+    public void SharedBotWorkspace_ShowsCloudDesktopRightPane_ForAllCloudBots_WithTrafficNotice()
     {
         var previousLang = AppLangResources.CurrentLanguage;
         try
@@ -85,7 +85,7 @@ public sealed class CloudDesktopPaneTests
                 HostDeviceKey = "cloud:cm_1234",
             };
 
-            // Free tier cloud bot: right pane renders upgrade gate, no live connect.
+            // Free tier cloud bot: no upgrade gate; renders connect view and traffic metering notice.
             var freeTarget = new CloudBotTarget(
                 IsCloud: true,
                 HostDeviceId: "dev-cloud-free",
@@ -100,12 +100,14 @@ public sealed class CloudDesktopPaneTests
             {
                 var pane = FindBySlot(freeHandle.Root.RootElement, "cloud-desktop-pane");
                 Assert.NotNull(pane);
-                Assert.Equal("false", pane.GetAttribute("data-entitled"));
-                Assert.NotNull(FindBySlot(freeHandle.Root.RootElement, "cloud-desktop-upgrade-gate"));
+                Assert.Equal("true", pane.GetAttribute("data-entitled"));
+                Assert.Null(FindBySlot(freeHandle.Root.RootElement, "cloud-desktop-upgrade-gate"));
+                Assert.NotNull(FindBySlot(freeHandle.Root.RootElement, "cloud-desktop-disconnected"));
+                Assert.NotNull(FindBySlot(freeHandle.Root.RootElement, "cloud-desktop-traffic-notice"));
                 Assert.NotNull(FindBySlot(freeHandle.Root.RootElement, "cloud-desktop-splitter"));
             }
 
-            // Paid tier cloud bot (offline/hibernated): renders wake/connect card with toggle button.
+            // Hibernated cloud bot: renders wake/connect card with toggle button and traffic notice.
             var paidTarget = new CloudBotTarget(
                 IsCloud: true,
                 HostDeviceId: "dev-cloud-pro",
@@ -122,6 +124,7 @@ public sealed class CloudDesktopPaneTests
                 Assert.NotNull(pane);
                 Assert.Equal("true", pane.GetAttribute("data-entitled"));
                 Assert.NotNull(FindBySlot(paidHandle.Root.RootElement, "cloud-desktop-disconnected"));
+                Assert.NotNull(FindBySlot(paidHandle.Root.RootElement, "cloud-desktop-traffic-notice"));
                 Assert.NotNull(FindBySlot(paidHandle.Root.RootElement, "remote-bot-cloud-desktop-toggle"));
             }
         }

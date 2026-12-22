@@ -37,7 +37,8 @@ public sealed class HeadlessSessionHost(
 
     public IAgentConversationTarget? GetOrCreateConversationTarget(Project project, ProjectItem item)
     {
-        if (item.Kind != ProjectItemKind.Agent || string.IsNullOrWhiteSpace(item.AgentId))
+        if (item.Kind != ProjectItemKind.Agent || string.IsNullOrWhiteSpace(item.AgentId)
+            || ExecutionTargets.FindWorkspace(project, item.WorkspaceId)?.IsOnOtherDevice() == true)
         {
             return null;
         }

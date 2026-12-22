@@ -91,10 +91,18 @@ public sealed partial class AwWorkbenchRuntime
 
     private string? SaveProjectScheduleForm(string? editingId, AwScheduleFormResult form)
     {
-        var projectId = _projects.Current?.Id;
-        if (EffectiveProjectScheduleStore is not { } store || string.IsNullOrWhiteSpace(projectId))
+        var project = _projects.Current;
+        var projectId = project?.Id;
+        if (EffectiveProjectScheduleStore is not { } store || project is null || string.IsNullOrWhiteSpace(projectId))
         {
             return AppLangResources.Get(AppLangResourceKind.SchedulesErrNoProject);
+        }
+
+        if (!ProjectLocation.IsOnThisComputer(project))
+        {
+            return AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                ? "暂不支持为远程/云端项目创建本机定时任务。"
+                : "Project schedules are currently supported on local projects only.";
         }
 
         var now = DateTimeOffset.UtcNow;

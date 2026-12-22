@@ -2,10 +2,12 @@ using System.Collections.Concurrent;
 using System.Text;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
+using Octopus.App.AgentGui;
 using Octopus.App.Composition;
 using Octopus.App.Remote;
 using Octopus.App.Runtime;
 using Octopus.App.Services;
+using Octopus.App.Sidebar;
 using Octopus.App.Terminals;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
@@ -17,6 +19,7 @@ using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Security;
 using Octopus.Remote.Transport;
+using Octopus.Storage;
 using Octopus.Terminal;
 using Xunit;
 
@@ -103,6 +106,165 @@ public sealed class RemoteProjectItemLifecycleTests
 
         Assert.DoesNotContain(project.Items, static i => i.Id.StartsWith("agent-", StringComparison.Ordinal));
         Assert.DoesNotContain(project.Items, static i => i.Id.StartsWith("term-", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void Session_in_a_local_projects_device_worktree_is_listed_once_and_closed_on_the_device()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = RemoteHarness.Create(ct);
+        var host = harness.HostWorkspace;
+        host.Workspaces =
+        [
+            new WorkspaceMessage { Id = "ws-delegated", Name = "collab/a", Branch = "collab/a", Path = "/wt/a", IsDelegated = true },
+            new WorkspaceMessage { Id = "ws-own", Name = "own", Branch = "own", Path = "/wt/own" },
+        ];
+        var folder = Directory.CreateTempSubdirectory("octopus-device-ws-");
+        try
+        {
+            var local = harness.Projects.AddProject(folder.FullName, "local");
+            var workspace = harness.Projects.AddWorkspace(local, new ProjectWorkspace
+            {
+                Name = "collab/a",
+                Branch = "collab/a",
+                Path = "/wt/a",
+                IsDelegated = true,
+                Device = new WorkspaceDeviceBinding
+                {
+                    HostId = harness.HostId,
+                    HostName = "Cloud-Host",
+                    RemoteProjectId = host.ProjectId,
+                    RemoteWorkspaceId = "ws-delegated",
+                },
+            });
+            host.PutItem(new ItemMessage
+            {
+                Id = "delegated-1",
+                ProjectId = host.ProjectId,
+                Kind = ItemKinds.Agent,
+                AgentId = "claude",
+                Surface = ItemSurfaces.Gui,
+                Title = "Renamed there",
+                WorkspaceId = "ws-delegated",
+            });
+            var item = new ProjectItem
+            {
+                Id = "delegated-1",
+                Kind = ProjectItemKind.Agent,
+                AgentId = "claude",
+                Surface = AgentSurface.Gui,
+                Title = "[Collab] Claude",
+                WorkspaceId = workspace.Id,
+            };
+            harness.Projects.AddItem(local, item, activate: false);
+
+            var mirror = harness.ConnectAndSyncProject(ct);
+
+            Assert.DoesNotContain(mirror.Items, static i => i.Id == "delegated-1");
+            Assert.Equal(["ws-own"], mirror.Workspaces.Select(static w => w.Id));
+            Assert.Contains(item, local.Items);
+            Assert.Equal("Renamed there", item.Title);
+            Assert.Equal(workspace.Id, item.WorkspaceId);
+
+            harness.Projects.SetCurrent(local.Id);
+            var row = harness.Runtime.SidebarState.GetAllSessions(local.Id).Single(r => r.Id == item.Id);
+            harness.Runtime.SidebarState.ActivateSession(row);
+            WaitUntil(() => harness.Runtime.ActiveProjectDock?.Panes.ContainsKey(item.Id) == true, TimeSpan.FromSeconds(5), ct);
+            Assert.IsType<AwRemoteAgentGuiTabView>(harness.Runtime.ActiveProjectDock!.Panes[item.Id].Content);
+            Assert.Null(harness.Runtime.OpenAgentTab("claude", workspaceId: workspace.Id));
+            Assert.Null(harness.Runtime.OpenTerminalTab(workspaceId: workspace.Id));
+            Assert.Equal([item], local.Items);
+
+            harness.Projects.RemoveItem(item.Id);
+            WaitUntil(() => host.RemovedItemIds.Contains("delegated-1"), TimeSpan.FromSeconds(5), ct);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+    }
+
+    [Fact]
+    public void Device_switcher_toggle_allows_and_stops_delegation_to_the_device()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = RemoteHarness.Create(ct);
+        _ = harness.ConnectAndSyncProject(ct);
+        var sidebar = harness.Runtime.SidebarState;
+        var settings = AwAppHost.Get<ISettingsStore>();
+
+        Assert.Null(sidebar.Devices.Single(static d => d.Kind == AwDeviceKind.Local).IsCollabAllowed);
+        Assert.False(Device().IsCollabAllowed);
+
+        sidebar.RequestToggleDeviceCollab(Device());
+        Assert.True(Device().IsCollabAllowed);
+        Assert.True(settings.Current.Agents.Collab.IsDeviceMentionable(harness.HostId));
+
+        sidebar.RequestToggleDeviceCollab(Device());
+        Assert.False(Device().IsCollabAllowed);
+        Assert.False(settings.Current.Agents.Collab.IsDeviceMentionable(harness.HostId));
+
+        AwDeviceEntry Device() => sidebar.Devices.Single(d => d.Id == harness.HostId);
+    }
+
+    [Fact]
+    public void Remote_sessions_and_worktrees_keep_their_origin_model_and_sync_state()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = RemoteHarness.Create(ct);
+        var host = harness.HostWorkspace;
+        host.Workspaces =
+        [
+            new WorkspaceMessage
+            {
+                Id = "w1",
+                Name = "collab/audit",
+                Branch = "collab/audit",
+                Path = "/wt/audit",
+                IsDelegated = true,
+                OriginDevice = "Studio",
+                OriginDeviceId = "dev-studio",
+                SyncState = "fetched",
+                TaskKind = "issue",
+                TaskKey = "#12",
+                TaskTitle = "Audit",
+            },
+            new WorkspaceMessage { Id = "w2", Name = "elsewhere", Branch = "elsewhere", Path = "/x", DeviceHostId = "dev-third" },
+        ];
+        var message = new ItemMessage
+        {
+            Id = "far",
+            ProjectId = host.ProjectId,
+            Kind = ItemKinds.Agent,
+            AgentId = "codex",
+            Surface = ItemSurfaces.Gui,
+            Title = "Audit",
+            Model = "custom-model",
+            OriginDevice = "Studio",
+            OriginDeviceId = "dev-studio",
+            OriginSession = "Lead",
+            OriginSessionId = "lead-1",
+        };
+        host.PutItem(message);
+
+        var project = harness.ConnectAndSyncProject(ct);
+
+        var workspace = Assert.Single(project.Workspaces);
+        Assert.Equal(("Studio", "dev-studio", WorkspaceSyncState.Fetched), (workspace.OriginDeviceName, workspace.OriginDeviceId, workspace.SyncState));
+        Assert.Equal((WorkspaceTaskKind.GitHubIssue, "#12"), (workspace.Task!.Kind, workspace.Task.Key));
+        var item = project.Items.Single(static i => i.Id == "far");
+        Assert.Equal(("Studio", "dev-studio", "Lead", "lead-1"), (item.CollabOriginDevice, item.CollabOriginDeviceId, item.CollabOriginSession, item.CollabOriginSessionId));
+
+        AwSessionRowItem Row() => harness.Runtime.SidebarState.GetAllSessions(project.Id).Single(static r => r.Id == "far");
+        WaitUntil(() => Row().ModelName == "custom-model" && Row().OriginText is not null, TimeSpan.FromSeconds(5), ct);
+
+        // An older host leaves both out of its updates; that must not erase them.
+        message.Model = null;
+        message.OriginDevice = null;
+        message.Title = "Audit again";
+        host.PutItem(message);
+        WaitUntil(() => item.Title == "Audit again", TimeSpan.FromSeconds(5), ct);
+        Assert.Equal(("custom-model", "Studio"), (item.Launch!.Model, item.CollabOriginDevice));
     }
 
     [Fact]
@@ -211,6 +373,124 @@ public sealed class RemoteProjectItemLifecycleTests
         var onlineOutput = ReadFirstChunk(onlineConn, TimeSpan.FromSeconds(5), ct);
         Assert.Contains($"ATTACHED:{created!.Id}", onlineOutput, StringComparison.Ordinal);
         WaitFor(onlineConn.DisposeAsync().AsTask(), TimeSpan.FromSeconds(5), ct);
+    }
+
+    [Fact]
+    public void Remote_cloud_gui_populates_models_efforts_and_forwards_model_selection_to_host()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = RemoteHarness.Create(ct);
+
+        var project = harness.ConnectAndSyncProject(ct);
+        harness.Projects.SetCurrent(project.Id);
+
+        var opened = WaitFor(
+            harness.Runtime.OpenRemoteItemAsync(project, agentId: "antigravity", title: "Antigravity CLI", cancellationToken: ct),
+            TimeSpan.FromSeconds(5),
+            ct);
+        Assert.NotNull(opened);
+
+        var remoteView = Assert.IsType<Octopus.App.AgentGui.AwRemoteAgentGuiTabView>(opened!.Content);
+        var composer = remoteView.State.Session.Composer;
+        var picker = composer.EnginePicker;
+
+        // Snapshot composer populates live models, active model label, permissions, and hides empty effort slider.
+        WaitUntil(
+            () => picker.Models.Any(m => string.Equals(m.Id, "gemini-neon-high", StringComparison.Ordinal)),
+            TimeSpan.FromSeconds(5),
+            ct);
+        Assert.Contains(picker.Engines, e => string.Equals(e.Id, "antigravity", StringComparison.OrdinalIgnoreCase));
+        Assert.Contains(picker.Models, m => string.Equals(m.Id, "gemini-neon-medium", StringComparison.Ordinal));
+        Assert.Equal("gemini-neon-high", composer.SelectedModelId);
+        Assert.Equal("Gemini Neon (High)", composer.SelectedModelLabel);
+        Assert.Equal("acceptEdits", composer.SelectedPermissionId);
+        Assert.False(composer.ShowEffortSelector);
+        Assert.False(picker.IsLoadingModels);
+
+        // Live AcpUpdateMessage.Composer refreshes available models and effort levels.
+        harness.HostWorkspace.PushAcpUpdate(new AcpUpdateMessage
+        {
+            ItemId = opened.Id,
+            Composer = new AcpComposerMessage
+            {
+                Models =
+                [
+                    new AcpOptionMessage { Id = "gemini-neon-high", Label = "Gemini Neon (High)" },
+                    new AcpOptionMessage { Id = "gemini-carbon-high", Label = "Gemini Carbon (High)" },
+                ],
+                Model = "gemini-neon-high",
+                Efforts =
+                [
+                    new AcpOptionMessage { Id = "medium", Label = "Medium" },
+                    new AcpOptionMessage { Id = "high", Label = "High" },
+                ],
+                Effort = "high",
+                Permission = Octopus.Core.Agents.PermissionModes.Default,
+            },
+        });
+
+        WaitUntil(
+            () => picker.Models.Any(m => string.Equals(m.Id, "gemini-carbon-high", StringComparison.Ordinal)),
+            TimeSpan.FromSeconds(5),
+            ct);
+        Assert.True(composer.ShowEffortSelector);
+        Assert.Equal(["Medium", "High"], composer.EffortLabels);
+        Assert.Equal(1, composer.SelectedEffortIndex);
+
+        // Selecting a model in the remote composer forwards acp/setOption(kind="model") to the host.
+        composer.SetSelectedModel("gemini-carbon-high", "Gemini Carbon (High)", "antigravity");
+        WaitUntil(
+            () => harness.HostWorkspace.SetOptions.Any(o =>
+                string.Equals(o.ItemId, opened.Id, StringComparison.Ordinal)
+                && string.Equals(o.Kind, AcpOptionKinds.Model, StringComparison.Ordinal)
+                && string.Equals(o.Value, "gemini-carbon-high", StringComparison.Ordinal)),
+            TimeSpan.FromSeconds(5),
+            ct);
+    }
+
+    [Fact]
+    public void Remote_history_snapshot_is_committed_as_one_message_batch()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = RemoteHarness.Create(ct);
+
+        var project = harness.ConnectAndSyncProject(ct);
+        var opened = WaitFor(
+            harness.Runtime.OpenRemoteItemAsync(project, agentId: "antigravity", title: "Antigravity CLI", cancellationToken: ct),
+            TimeSpan.FromSeconds(5),
+            ct);
+        var remoteView = Assert.IsType<Octopus.App.AgentGui.AwRemoteAgentGuiTabView>(opened!.Content);
+        var session = remoteView.State.Session;
+        WaitUntil(() => session.Composer.EnginePicker.Models.Count > 0, TimeSpan.FromSeconds(5), ct);
+
+        harness.HostWorkspace.SnapshotEntries =
+        [
+            .. Enumerable.Range(0, AcpLimits.SnapshotEntries).Select(static i => new AcpEntryMessage
+            {
+                Id = $"entry-{i}",
+                Kind = i % 2 == 0 ? AcpEntryKinds.User : AcpEntryKinds.Assistant,
+                Text = $"Message {i}",
+            }),
+        ];
+
+        var commits = 0;
+        var changesOutsideBatch = 0;
+        session.MessagesBatchCommitted += (_, _) => Interlocked.Increment(ref commits);
+        session.Messages.CollectionChanged += (_, _) =>
+        {
+            if (!session.IsBatchUpdatingMessages)
+            {
+                Interlocked.Increment(ref changesOutsideBatch);
+            }
+        };
+
+        remoteView.OnReconnect!();
+        WaitUntil(() => session.Messages.Count == AcpLimits.SnapshotEntries, TimeSpan.FromSeconds(5), ct);
+        WaitUntil(() => Volatile.Read(ref commits) == 1, TimeSpan.FromSeconds(5), ct);
+
+        Assert.Equal(0, Volatile.Read(ref changesOutsideBatch));
+        Assert.Equal("entry-0", session.Messages[0].Id);
+        Assert.Equal($"entry-{AcpLimits.SnapshotEntries - 1}", session.Messages[^1].Id);
     }
 
     private static string ReadFirstChunk(ITerminalConnection connection, TimeSpan timeout, CancellationToken ct)
@@ -414,9 +694,18 @@ public sealed class RemoteProjectItemLifecycleTests
     private sealed class FakeCloudHostWorkspace(string projectId = "cloud-proj-1") : IHostWorkspace
     {
         private readonly ConcurrentDictionary<string, ItemMessage> _items = new(StringComparer.Ordinal);
+        private readonly ConcurrentDictionary<string, Action<AcpUpdateMessage>> _acpListeners = new(StringComparer.Ordinal);
         private int _nextId;
 
         public string ProjectId { get; } = projectId;
+
+        public List<WorkspaceMessage>? Workspaces { get; set; }
+
+        public void PutItem(ItemMessage item)
+        {
+            _items[item.Id] = item;
+            ItemChanged?.Invoke(item);
+        }
 
         public List<CreateItemMessage> CreatedRequests { get; } = [];
 
@@ -425,6 +714,18 @@ public sealed class RemoteProjectItemLifecycleTests
         public List<string> RemovedItemIds { get; } = [];
 
         public List<(string ItemId, string? Title)> RenamedItems { get; } = [];
+
+        public List<AcpSetOptionMessage> SetOptions { get; } = [];
+
+        public List<AcpEntryMessage> SnapshotEntries { get; set; } = [];
+
+        public void PushAcpUpdate(AcpUpdateMessage update)
+        {
+            if (_acpListeners.TryGetValue(update.ItemId, out var listener))
+            {
+                listener(update);
+            }
+        }
 
         public string? LastCreatedId { get; private set; }
 
@@ -448,6 +749,7 @@ public sealed class RemoteProjectItemLifecycleTests
                     Id = ProjectId,
                     Name = "workspace",
                     Path = "/home/octo/workspace",
+                    Workspaces = Workspaces ?? [],
                 },
             ]);
 
@@ -502,7 +804,40 @@ public sealed class RemoteProjectItemLifecycleTests
             [
                 new AgentMessage { Id = "claude", Name = "Claude Code", SupportsAcp = true, DefaultSurface = ItemSurfaces.Gui },
                 new AgentMessage { Id = "codex", Name = "Codex", SupportsAcp = true, DefaultSurface = ItemSurfaces.Terminal },
+                new AgentMessage { Id = "antigravity", Name = "Antigravity CLI", SupportsAcp = true, DefaultSurface = ItemSurfaces.Gui },
             ]);
+
+        public Task<IAcpAttachment> AttachConversationAsync(string itemId, Action<AcpUpdateMessage> updated)
+        {
+            _acpListeners[itemId] = updated;
+            var item = _items.TryGetValue(itemId, out var existing) ? existing : null;
+            var snapshot = new AcpSnapshotMessage
+            {
+                ItemId = itemId,
+                AgentId = item?.AgentId ?? "antigravity",
+                AgentName = item?.Title ?? "Antigravity CLI",
+                State = AcpStates.Ready,
+                Entries = SnapshotEntries,
+                Composer = new AcpComposerMessage
+                {
+                    Models =
+                    [
+                        new AcpOptionMessage { Id = "gemini-neon-high", Label = "Gemini Neon (High)" },
+                        new AcpOptionMessage { Id = "gemini-neon-medium", Label = "Gemini Neon (Medium)" },
+                    ],
+                    Model = "gemini-neon-high",
+                    Permission = Octopus.Core.Agents.PermissionModes.AcceptEdits,
+                },
+            };
+
+            return Task.FromResult<IAcpAttachment>(new FakeAcpAttachment(snapshot, () => _acpListeners.TryRemove(itemId, out _)));
+        }
+
+        public Task SetConversationOptionAsync(AcpSetOptionMessage option)
+        {
+            SetOptions.Add(option);
+            return Task.CompletedTask;
+        }
 
         public Task<ISessionAttachment> AttachAsync(
             string itemId,
@@ -597,6 +932,13 @@ public sealed class RemoteProjectItemLifecycleTests
             public void Dispose()
             {
             }
+        }
+
+        private sealed class FakeAcpAttachment(AcpSnapshotMessage snapshot, Action onDispose) : IAcpAttachment
+        {
+            public AcpSnapshotMessage Snapshot { get; } = snapshot;
+
+            public void Dispose() => onDispose();
         }
 
         private sealed class NoopDisposable : IDisposable

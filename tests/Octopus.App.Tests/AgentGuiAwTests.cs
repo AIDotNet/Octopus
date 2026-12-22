@@ -727,7 +727,7 @@ public sealed class AgentGuiAwTests
 
         var stopped = false;
         var tray = new AwActivityTrayState { IsExpanded = true };
-        tray.Subagents.Add(new AwSubagentActivityItem("sub-1", "Explorer", "claude", "Running", IsRunning: true));
+        tray.Subagents.Add(new AwSubagentActivityItem("sub-1", "Explorer", "claude", DateTimeOffset.UtcNow));
         tray.BackgroundShells.Add(new AwBackgroundShellItem(
             "sh-1",
             "npm run dev",

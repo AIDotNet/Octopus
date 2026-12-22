@@ -1046,6 +1046,10 @@
     <unit id="WorkspaceRemoveConfirm"><segment><source>Remove workspace</source></segment></unit>
     <unit id="WorkspaceRemoveForceConfirm"><segment><source>Force remove</source></segment></unit>
     <unit id="WorkspaceRemoveFailedTitle"><segment><source>Could not remove workspace</source></segment></unit>
+    <unit id="WorkspaceOnOtherDeviceNoSession"><segment><source>This workspace is on {0}, so a session cannot be started in it from here.</source></segment></unit>
+    <unit id="WorkspaceRemoveDeviceOffline"><segment><source>{0} cannot be reached. The workspace is only removed from this list; its worktree stays on that device.</source></segment></unit>
+    <unit id="WorkspaceRemoveUnfetchedWarning"><segment><source>Its latest commits have not been fetched to this computer. They stay in branch {0} on {1}.</source></segment></unit>
+    <unit id="WorkspaceRemoveDeviceKept"><segment><source>{0} kept the worktree because it is in use or has changes.</source></segment></unit>
     <unit id="WorkspaceDialogTitle"><segment><source>New branch workspace</source></segment></unit>
     <unit id="WorkspaceDialogDescription"><segment><source>Create an isolated git worktree under {0}</source></segment></unit>
     <unit id="WorkspaceDialogCreate"><segment><source>Create workspace</source></segment></unit>
@@ -3258,6 +3262,7 @@
     <unit id="CloudDesktopHide"><segment><source>Hide Desktop</source></segment></unit>
     <unit id="CloudDesktopShow"><segment><source>Show Desktop</source></segment></unit>
     <unit id="CloudDesktopSyncClipboard"><segment><source>Send Clipboard</source></segment></unit>
+    <unit id="CloudDesktopTrafficNotice"><segment><source>Remote desktop traffic counts toward your plan's cloud and relay traffic usage.</source></segment></unit>
     <unit id="SettingsAutoDisconnectIdleAgents"><segment><source>Auto-disconnect idle ACP sessions</source></segment></unit>
     <unit id="SettingsAutoDisconnectIdleAgentsHint"><segment><source>Disconnects inactive background ACP agent processes to free memory and handles without deleting session history. Reopening a tab or sending a message resumes automatically.</source></segment></unit>
     <unit id="SettingsIdleDisconnectDuration"><segment><source>Idle disconnect timeout</source></segment></unit>

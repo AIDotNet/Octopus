@@ -27,7 +27,6 @@ public sealed class CloudDesktopPage : AwAUI.UI.Component, IClosablePage
     private RemoteDesktopInputMode _inputMode = RemoteDesktopInputMode.Trackpad;
     private float _zoom = 1f;
     private bool _connecting;
-    private bool _entitled = true;
     private bool _keyboardOpen;
     private string _textInputDraft = string.Empty;
     private string? _errorText;
@@ -42,13 +41,9 @@ public sealed class CloudDesktopPage : AwAUI.UI.Component, IClosablePage
     protected override void OnMount()
     {
         _unmounted = false;
-        _entitled = Host.DesktopEnabled;
         SafeArea?.SafeAreaChanged += OnSafeAreaChanged;
         MobileLangResources.LanguageChanged += OnLanguageChanged;
-        if (_entitled)
-        {
-            _ = ConnectAsync();
-        }
+        _ = ConnectAsync();
     }
 
     protected override void OnUnmount()
@@ -80,13 +75,11 @@ public sealed class CloudDesktopPage : AwAUI.UI.Component, IClosablePage
     protected override Node Build()
     {
         var isConnected = _session is not null;
-        var subtitle = !_entitled
-            ? "Go / Pro / Max"
-            : isConnected
-                ? MobileLangResources.Get(MobileLangResourceKind.CloudDesktopConnected)
-                : _connecting
-                    ? MobileLangResources.Get(MobileLangResourceKind.CloudDesktopConnecting)
-                    : MobileLangResources.Get(MobileLangResourceKind.CloudDesktopDisconnected);
+        var subtitle = isConnected
+            ? MobileLangResources.Get(MobileLangResourceKind.CloudDesktopConnected)
+            : _connecting
+                ? MobileLangResources.Get(MobileLangResourceKind.CloudDesktopConnecting)
+                : MobileLangResources.Get(MobileLangResourceKind.CloudDesktopDisconnected);
 
         var trailing = new List<Node>();
         if (isConnected)
@@ -114,7 +107,7 @@ public sealed class CloudDesktopPage : AwAUI.UI.Component, IClosablePage
                 },
             });
         }
-        else if (_entitled && !_connecting)
+        else if (!_connecting)
         {
             trailing.Add(new IconButton
             {
@@ -148,26 +141,6 @@ public sealed class CloudDesktopPage : AwAUI.UI.Component, IClosablePage
 
     private Node BuildStage(bool isConnected)
     {
-        if (!_entitled)
-        {
-            return new Div
-            {
-                Class = "mob-body",
-                Children =
-                [
-                    new Div
-                    {
-                        Class = "mob-card",
-                        Children =
-                        [
-                            new Text(MobileLangResources.Get(MobileLangResourceKind.CloudDesktopUpgradeTitle)) { Class = "mob-card-title" },
-                            new Text(MobileLangResources.Get(MobileLangResourceKind.CloudDesktopUpgradeHint)) { Class = "mob-card-muted" },
-                        ],
-                    },
-                ],
-            };
-        }
-
         if (isConnected && _session is { } session)
         {
             var surface = new RemoteDesktopSurface
@@ -195,6 +168,11 @@ public sealed class CloudDesktopPage : AwAUI.UI.Component, IClosablePage
                 : (_errorText ?? MobileLangResources.Get(MobileLangResourceKind.CloudDesktopDisconnected)))
             {
                 Class = "mob-card-muted",
+            },
+            new Text(MobileLangResources.Get(MobileLangResourceKind.CloudDesktopTrafficNotice))
+            {
+                Class = "mob-card-muted",
+                Attributes = { ["data-testid"] = "mobile-cloud-desktop-traffic-notice" },
             },
         };
 
@@ -321,12 +299,6 @@ public sealed class CloudDesktopPage : AwAUI.UI.Component, IClosablePage
 
             session.Rfb.Disconnected += OnDisconnected;
             _session = session;
-            _entitled = true;
-        }
-        catch (RemoteException rex) when (rex.Message.Contains("desktop_not_entitled", StringComparison.OrdinalIgnoreCase))
-        {
-            _entitled = false;
-            _errorText = null;
         }
         catch (Exception ex) when (ex is not OperationCanceledException)
         {

@@ -3966,123 +3966,118 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     cursor: default;
 }
 
-/* Phase 6A: Clickable Subagent Rows & Subagent Inspector Drawer */
+/* Subagent rows of the activity tray; a click opens the right-panel inspector */
 .aw-activity-row.clickable {
     cursor: pointer;
-    border-radius: 6px;
-    transition: background-color 120ms ease, border-color 120ms ease;
 }
 
-.aw-activity-row.clickable:hover {
-    background-color: var(--arc-surface-muted);
+.aw-activity-row.aw-subagent-row {
+    align-items: center;
+    justify-content: flex-start;
+    gap: 7px;
+    padding: 6px 8px;
 }
 
-.aw-activity-row.selected {
+.aw-subagent-state {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 12px;
+    flex-shrink: 0;
+    color: var(--arc-accent-strong);
+}
+
+.aw-subagent-state.done { color: var(--arc-success); }
+.aw-subagent-state.failed { color: var(--arc-danger); }
+.aw-subagent-state.interrupted { color: var(--arc-text-muted); }
+
+.aw-subagent-type {
+    padding: 1px 5px;
+    border-radius: 4px;
     background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+    font-family: var(--arc-font-mono);
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
 }
 
-.aw-subagent-inspector {
+.aw-subagent-texts {
     display: flex;
     flex-direction: column;
-    border-radius: 10px;
-    background-color: var(--arc-surface);
-    border: 1px solid var(--arc-border);
-    overflow: hidden;
-    margin-bottom: 6px;
-}
-
-.aw-subagent-inspector-header {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    justify-content: space-between;
-    gap: 8px;
-    padding: 7px 10px;
-    background-color: var(--arc-surface-muted);
-    border-bottom: 1px solid var(--arc-border-subtle);
-}
-
-.aw-subagent-inspector-title-group {
-    display: flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 6px;
+    gap: 1px;
     flex: 1;
     min-width: 0;
-    overflow: hidden;
 }
 
-.aw-subagent-inspector-name {
-    font-size: var(--arc-type-xs, 12px);
-    font-weight: 600;
+.aw-subagent-title {
+    font-size: 12px;
+    font-weight: 500;
     color: var(--arc-foreground);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-.aw-subagent-status-pill {
-    display: inline-flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 4px;
-    padding: 1px 6px;
-    border-radius: 999px;
-    background-color: var(--arc-surface);
-    border: 1px solid var(--arc-border-subtle);
-    color: var(--arc-text-secondary);
+.aw-subagent-subtitle {
+    font-family: var(--arc-font-mono);
     font-size: 10.5px;
-    font-weight: 500;
+    color: var(--arc-text-muted);
     white-space: nowrap;
-    max-width: 180px;
     overflow: hidden;
     text-overflow: ellipsis;
 }
 
-.aw-subagent-status-pill.running {
-    border-color: var(--arc-accent-strong);
-    color: var(--arc-accent-strong);
-}
-
-.aw-subagent-inspector-duration {
+.aw-subagent-meta {
     font-family: var(--arc-font-mono);
-    font-size: 10.5px;
+    font-size: var(--arc-type-xs, 11px);
     color: var(--arc-text-muted);
     white-space: nowrap;
     flex-shrink: 0;
 }
 
-.aw-subagent-inspector-actions {
+.aw-activity-chip {
     display: inline-flex;
-    flex-direction: row;
     align-items: center;
-    gap: 4px;
-    flex-shrink: 0;
-}
-
-.aw-subagent-inspector-body {
-    display: flex;
-    flex-direction: column;
-    gap: 3px;
-    padding: 8px 10px;
-    max-height: 180px;
-    overflow-y: auto;
-    background-color: var(--arc-background);
-}
-
-.aw-subagent-trace-line {
-    font-family: var(--arc-font-mono);
-    font-size: 11px;
-    line-height: 1.45;
+    height: 21px;
+    padding: 0 7px;
+    box-sizing: border-box;
+    border-radius: 5px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: transparent;
     color: var(--arc-text-secondary);
-    white-space: pre-wrap;
-    word-break: break-word;
+    font-size: 11px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+    cursor: pointer;
 }
 
-.aw-subagent-trace-empty {
-    font-size: 11.5px;
-    color: var(--arc-text-muted);
-    font-style: italic;
+.aw-activity-chip:hover {
+    background-color: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    color: var(--arc-foreground);
+}
+
+.aw-activity-chip.accent {
+    background-color: var(--arc-accent-subtle);
+    border-color: transparent;
+    color: var(--arc-accent-strong);
+}
+
+.aw-activity-chip.accent:hover { border-color: var(--arc-accent-strong); }
+
+.aw-activity-chip.danger {
+    background-color: transparent;
+    border-color: transparent;
+    color: var(--octopus-console-danger);
+}
+
+.aw-activity-chip.danger:hover {
+    background-color: var(--octopus-danger-tint-background);
+    border-color: var(--octopus-danger-tint-border);
 }
 
 /* Phase 6A: Composer Top Resize Grip & Ghost Prompt Suggestion */

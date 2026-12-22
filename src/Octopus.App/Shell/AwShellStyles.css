@@ -1353,6 +1353,10 @@
     flex-direction: row-reverse;
 }
 
+.octopus-launcher-popover.opens-upward .octopus-launcher-first {
+    justify-content: flex-end;
+}
+
 .octopus-launcher-first {
     display: flex;
     flex-direction: column;
@@ -1374,6 +1378,11 @@
     padding: 10px;
     flex-shrink: 0;
     box-sizing: border-box;
+}
+
+.octopus-launcher-popover.panel-left .octopus-launcher-sub {
+    border-left: none;
+    border-right: 1px solid var(--arc-border-subtle);
 }
 
 .octopus-agent-launch-embedded {

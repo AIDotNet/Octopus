@@ -473,6 +473,30 @@
                 }
             </AwSettingsGroup>
         }
+        else if (SectionKey == "skills")
+        {
+            <AwSettingsGroup Header="@AwSettingsText.Bi("远端技能与记忆", "Remote Skills & Memory")" Card="true">
+                <div class="octo-settings-empty" data-slot="remote-device-skills-notice">
+                    <text class="octo-settings-row-desc">
+                        @AwSettingsText.Bi(
+                            $"技能与记忆文件直接存放在远端主机「{EffectiveDeviceTitle}」的目录中，暂不支持通过远程设置页直接编辑，请在远端项目或终端中管理。",
+                            $"Skills and memory files live directly on remote host '{EffectiveDeviceTitle}' and cannot be edited from remote settings yet. Manage them inside a remote project or terminal.")
+                    </text>
+                </div>
+            </AwSettingsGroup>
+        }
+        else if (SectionKey == "sandboxes")
+        {
+            <AwSettingsGroup Header="@AwSettingsText.Bi("远端沙盒配置", "Remote Sandboxes")" Card="true">
+                <div class="octo-settings-empty" data-slot="remote-device-sandboxes-notice">
+                    <text class="octo-settings-row-desc">
+                        @AwSettingsText.Bi(
+                            $"容器沙盒仅在本机桌面项目中使用；远端主机「{EffectiveDeviceTitle}」使用其自身的隔离运行环境。",
+                            $"Container sandboxes are configured for local desktop projects only; remote host '{EffectiveDeviceTitle}' uses its own isolated runtime environment.")
+                    </text>
+                </div>
+            </AwSettingsGroup>
+        }
         else
         {
             <!-- General / Remote / About / Overview -->

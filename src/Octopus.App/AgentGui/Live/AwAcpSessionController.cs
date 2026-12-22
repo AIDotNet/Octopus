@@ -656,6 +656,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         RecordActivity();
 
         Task<AcpSessionStartResult> task;
+        TaskCompletionSource<AcpSessionStartResult>? start = null;
+        string? effectiveResume = null;
         lock (_connectGate)
         {
             if (_transport is { IsConnected: true } && _lastStartResult is { } cached)
@@ -669,12 +671,17 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             }
             else
             {
-                var effectiveResume = !string.IsNullOrWhiteSpace(resumeSessionId)
+                effectiveResume = !string.IsNullOrWhiteSpace(resumeSessionId)
                     ? resumeSessionId
                     : ConfiguredResumeSessionId;
-                task = StartAndTrackAsync(effectiveResume, _lifetimeCts.Token, preserveExistingTimeline);
-                _connectTask = task;
+                start = ReserveConnectLocked();
+                task = start.Task;
             }
+        }
+
+        if (start is not null)
+        {
+            _ = CompleteStartAsync(start, effectiveResume, _lifetimeCts.Token, preserveExistingTimeline);
         }
 
         return await task.WaitAsync(cancellationToken).ConfigureAwait(false);
@@ -690,14 +697,43 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
 
-        Task<AcpSessionStartResult> task;
+        TaskCompletionSource<AcpSessionStartResult> start;
         lock (_connectGate)
         {
-            task = StartAndTrackAsync(resumeSessionId, cancellationToken);
-            _connectTask = task;
+            start = ReserveConnectLocked();
         }
 
-        return await task.ConfigureAwait(false);
+        _ = CompleteStartAsync(start, resumeSessionId, cancellationToken, preserveExistingTimeline: false);
+        return await start.Task.ConfigureAwait(false);
+    }
+
+    private TaskCompletionSource<AcpSessionStartResult> ReserveConnectLocked()
+    {
+        var start = new TaskCompletionSource<AcpSessionStartResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        _connectTask = start.Task;
+        return start;
+    }
+
+    // Startup runs synchronously up to its first real await and blocks on the UI thread (RunOnUi), so it must never
+    // run under _connectGate: a UI caller waiting for the gate would deadlock with a background caller holding it.
+    private async Task CompleteStartAsync(
+        TaskCompletionSource<AcpSessionStartResult> start,
+        string? resumeSessionId,
+        CancellationToken cancellationToken,
+        bool preserveExistingTimeline)
+    {
+        try
+        {
+            start.TrySetResult(await StartAndTrackAsync(resumeSessionId, cancellationToken, preserveExistingTimeline).ConfigureAwait(false));
+        }
+        catch (OperationCanceledException e)
+        {
+            start.TrySetCanceled(e.CancellationToken);
+        }
+        catch (Exception e)
+        {
+            start.TrySetException(e);
+        }
     }
 
     /// <summary>Reconnects the current ACP session (preserving the session id) to refresh live models and config options.</summary>
@@ -3690,14 +3726,14 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         string? resumeSessionId,
         CancellationToken cancellationToken)
     {
-        Task<AcpSessionStartResult> task;
+        TaskCompletionSource<AcpSessionStartResult> start;
         lock (_connectGate)
         {
-            task = StartAndTrackAsync(resumeSessionId, cancellationToken, preserveExistingTimeline: true);
-            _connectTask = task;
+            start = ReserveConnectLocked();
         }
 
-        return task;
+        _ = CompleteStartAsync(start, resumeSessionId, cancellationToken, preserveExistingTimeline: true);
+        return start.Task;
     }
 
     private IReadOnlyList<AcpMcpServerConfig> ResolveSessionMcpServers()

@@ -4,7 +4,6 @@ using AwAUI.Svg;
 using AwAUI.UI;
 using Octopus.Mobile.Hosts;
 using Octopus.Mobile.Localization;
-using Octopus.Mobile.Platform;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Updates;
 using Octopus.Mobile.Workspace;
@@ -18,21 +17,28 @@ namespace Octopus.Mobile.Account;
 /// 2x2 Desktop Feature Modules grid (Usage, Tunnels, Desktop Settings, Quick Search),
 /// Account &amp; Workspace group, Preferences &amp; About group, paired mobile devices, and bottom Sign Out.
 /// </summary>
-public sealed class AccountTabView : Component
+public sealed class AccountTabView : MobileTabView
 {
     public IAccountSession? Account { get; set; }
-    public IRemoteWorkspace? Workspace { get; set; }
     public MobileUpdater? Updater { get; set; }
-    public INavigator? Navigator { get; set; }
     public Action? OnOpenQuickSearch { get; set; }
 
     protected override void OnMount()
     {
-        Account?.Changed += OnChanged;
-        Workspace?.Changed += OnChanged;
-        MobileHost.Notifications.Changed += OnChanged;
-        MobileLangResources.LanguageChanged += OnLanguageChanged;
+        base.OnMount();
+        Account?.Changed += OnSourceChanged;
+        MobileHost.Notifications.Changed += OnSourceChanged;
+        PrefetchWalletStatus();
+    }
 
+    protected override void OnTabActivated()
+    {
+        base.OnTabActivated();
+        PrefetchWalletStatus();
+    }
+
+    private void PrefetchWalletStatus()
+    {
         var account = Account ?? MobileHost.Account;
         if (account.IsSignedIn && account.CachedCoWorkStatus is null)
         {
@@ -53,14 +59,10 @@ public sealed class AccountTabView : Component
 
     protected override void OnUnmount()
     {
-        Account?.Changed -= OnChanged;
-        Workspace?.Changed -= OnChanged;
-        MobileHost.Notifications.Changed -= OnChanged;
-        MobileLangResources.LanguageChanged -= OnLanguageChanged;
+        base.OnUnmount();
+        Account?.Changed -= OnSourceChanged;
+        MobileHost.Notifications.Changed -= OnSourceChanged;
     }
-
-    private void OnChanged() => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
-    private void OnLanguageChanged(object? sender, string language) => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
 
     protected override Node Build()
     {

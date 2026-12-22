@@ -23,7 +23,7 @@ public sealed record AwFileLocation(
         {
             if (IsRemote && !string.IsNullOrWhiteSpace(RemotePath))
             {
-                return RemotePath;
+                return TryComputeRemoteRelativePath(RemotePath, ProjectRoot) ?? RemotePath.Replace('\\', '/');
             }
 
             if (!string.IsNullOrWhiteSpace(ProjectRoot) && !string.IsNullOrWhiteSpace(FilePath))
@@ -61,9 +61,41 @@ public sealed record AwFileLocation(
     public static AwFileLocation Remote(string localCopyPath, string remotePath, string? projectRoot = null)
     {
         var normalized = remotePath.Replace('\\', '/');
-        var cut = normalized.LastIndexOf('/');
-        var folder = cut >= 0 ? normalized[..(cut + 1)] : string.Empty;
-        var label = cut >= 0 ? normalized[(cut + 1)..] : normalized;
+        var shown = TryComputeRemoteRelativePath(normalized, projectRoot) ?? normalized;
+        var cut = shown.LastIndexOf('/');
+        var folder = cut >= 0 ? shown[..(cut + 1)] : string.Empty;
+        var label = cut >= 0 ? shown[(cut + 1)..] : shown;
         return new AwFileLocation(localCopyPath, folder, label, IsRemote: true, RemotePath: remotePath, ProjectRoot: projectRoot);
+    }
+
+    private static string? TryComputeRemoteRelativePath(string remotePath, string? projectRoot)
+    {
+        if (string.IsNullOrWhiteSpace(remotePath) || string.IsNullOrWhiteSpace(projectRoot))
+        {
+            return null;
+        }
+
+        var normalizedPath = remotePath.Replace('\\', '/');
+        var normalizedRoot = projectRoot.Replace('\\', '/');
+        if (normalizedRoot.Length > 1)
+        {
+            normalizedRoot = normalizedRoot.TrimEnd('/');
+        }
+
+        if (normalizedRoot == "/")
+        {
+            return normalizedPath.Length > 1 && normalizedPath[0] == '/'
+                ? normalizedPath[1..]
+                : null;
+        }
+
+        if (normalizedPath.Length > normalizedRoot.Length + 1
+            && normalizedPath.StartsWith(normalizedRoot, StringComparison.Ordinal)
+            && normalizedPath[normalizedRoot.Length] == '/')
+        {
+            return normalizedPath[(normalizedRoot.Length + 1)..];
+        }
+
+        return null;
     }
 }

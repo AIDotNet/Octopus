@@ -162,6 +162,7 @@ public sealed class SessionDetailPage : Component
                                             [
                                                 new Text(Session.Title) { Class = "mob-card-title" },
                                                 new Text(Session.Subtitle ?? Session.Kind.ToString()) { Class = "mob-card-muted" },
+                                                MobileSessionRows.BuildOriginLine(Session),
                                             ],
                                         },
                                         ActivityTabView.BuildActivityPill(Session.Activity),

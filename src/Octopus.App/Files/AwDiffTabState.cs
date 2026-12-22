@@ -201,6 +201,12 @@ public sealed partial class AwDiffTabState : ObservableObject, IDisposable
             return false;
         }
 
+        if (Location.IsRemote && SaveHandler is null)
+        {
+            SaveError = "Remote save handler is not available.";
+            return false;
+        }
+
         try
         {
             if (SaveHandler is not null)
@@ -402,6 +408,12 @@ public sealed partial class AwDiffTabState : ObservableObject, IDisposable
         if (HasMergeConflicts)
         {
             SaveError = "Conflict markers still remain in the file. Resolve all conflicts before marking resolved.";
+            return false;
+        }
+
+        if (Location.IsRemote && SaveAndMarkResolvedHandler is null && SaveHandler is null)
+        {
+            SaveError = "Remote save handler is not available.";
             return false;
         }
 

@@ -2,7 +2,6 @@ using AwA.Arc;
 using AwA.Arc.Mobile;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
-using Octopus.Mobile.Hosts;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Platform;
 using Octopus.Mobile.Shell;
@@ -182,20 +181,11 @@ public sealed class ProjectHubPage : Component
 
     private Node BuildSessionsOverview()
     {
-        var rows = new List<Node>();
-        foreach (var session in Project.Sessions)
-        {
-            var captured = session;
-            rows.Add(new ListItem
-            {
-                Title = captured.Title,
-                Description = captured.Summary ?? captured.Subtitle,
-                Leading = MobileAssets.BuildAgentBadge(captured.AgentId, captured.Title, Project.Color, 28),
-                Trailing = ActivityTabView.BuildActivityPill(captured.Activity),
-                ShowChevron = true,
-                OnClick = _ => Navigator?.ShowSession(captured),
-            });
-        }
+        var rows = MobileSessionRows.Build(
+            [.. Project.Sessions],
+            "hub-session",
+            static s => s.Summary ?? s.Subtitle,
+            s => Navigator?.ShowSession(s));
         return new ListGroup { Inset = true, Children = [.. rows] };
     }
 

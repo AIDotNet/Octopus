@@ -996,14 +996,10 @@ public sealed partial class HeadlessHostWorkspace
         OriginDevice = workspace.OriginDeviceName,
         OriginDeviceId = workspace.OriginDeviceId,
         OriginSession = workspace.OriginSessionTitle,
-        SyncState = workspace.SyncState switch
-        {
-            WorkspaceSyncState.Active => "active",
-            WorkspaceSyncState.Unfetched => "unfetched",
-            WorkspaceSyncState.Fetched => "fetched",
-            WorkspaceSyncState.Merged => "merged",
-            _ => null,
-        },
+        DeviceHostId = workspace.Device?.HostId,
+        DeviceHostName = workspace.Device?.HostName,
+        DeviceIsCloud = workspace.Device?.IsCloud ?? false,
+        SyncState = WorkspaceSyncStates.ToKey(workspace.SyncState),
         CreatedAt = workspace.CreatedAt,
     };
 }

@@ -439,10 +439,27 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     internal IFolderBrowser? CreateFolderBrowserForLocation(string location)
     {
         if (string.IsNullOrWhiteSpace(location)
-            || string.Equals(location, "local", StringComparison.OrdinalIgnoreCase)
-            || location.StartsWith("octopus:", StringComparison.OrdinalIgnoreCase))
+            || string.Equals(location, "local", StringComparison.OrdinalIgnoreCase))
         {
             return null;
+        }
+
+        if (location.StartsWith("octopus:", StringComparison.OrdinalIgnoreCase))
+        {
+            var hostId = location["octopus:".Length..].Trim();
+            var clientRuntime = _remoteHost?.ClientRuntime
+                ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<RemoteClientRuntime>() : null);
+            if (string.IsNullOrWhiteSpace(hostId) || clientRuntime is null)
+            {
+                return null;
+            }
+
+            var displayName = ResolveRemoteHostDisplayName(hostId);
+            var isCloud = clientRuntime.IsCloudHost(hostId) || _cloudAutoStartService?.IsCloudHost(hostId) == true;
+            var unsupported = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                ? "远程主机版本过旧，不支持目录浏览。"
+                : "The remote host does not support folder browsing.";
+            return new HostFolderBrowser(clientRuntime, hostId, displayName, unsupported, isCloud: isCloud);
         }
 
         var alias = location.StartsWith(DeviceKeys.SshPrefix, StringComparison.OrdinalIgnoreCase)
@@ -902,7 +919,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (removedProject is not null && !string.IsNullOrWhiteSpace(removedProject.Path) && _lspHost is not null)
         {
-            await _lspHost.StopWorkspaceAsync(removedProject.Path, cancellationToken).ConfigureAwait(false);
+            var hostKey = string.IsNullOrWhiteSpace(removedProject.RemoteHost) ? "local" : removedProject.RemoteHost;
+            await _lspHost.StopWorkspaceAsync(removedProject.Path, cancellationToken, hostKey: hostKey).ConfigureAwait(false);
         }
 
         _projects.RemoveProject(projectId);
@@ -1348,6 +1366,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return null;
         }
 
+        if (RefuseSessionOnOtherDevice(project, workspaceId))
+        {
+            return null;
+        }
+
         var effectiveCwd = ResolveWorkingDirectory(project, workspaceId, workingDirectory);
         var item = new ProjectItem
         {
@@ -1395,6 +1418,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     Prompt = launch.Prompt,
                 };
             _ = OpenRemoteItemAsync(project, agentId: resolvedId, launch: remoteLaunch, workspaceId: workspaceId, title: title, targetGroup: targetGroup);
+            return null;
+        }
+
+        if (RefuseSessionOnOtherDevice(project, workspaceId))
+        {
             return null;
         }
 
@@ -1457,6 +1485,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     Prompt = launch.Prompt,
                 };
             _ = OpenRemoteItemAsync(project, agentId: resolvedId, launch: remoteLaunch, workspaceId: workspaceId, title: title, targetGroup: targetGroup);
+            return null;
+        }
+
+        if (RefuseSessionOnOtherDevice(project, workspaceId))
+        {
             return null;
         }
 
@@ -1608,7 +1641,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
     }
 
-    /// <summary>Opens a real local file tab (CodeEditor, Markdown, Image, SVG, or Media) reading content from disk.</summary>
+    /// <summary>Opens a file tab (CodeEditor, Markdown, Image, SVG, or Media) reading content from local disk or the active remote host.</summary>
     public DockPane? OpenFileTab(string filePath, int? line = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -1619,12 +1652,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return null;
         }
 
-        var fullPath = Path.GetFullPath(filePath);
+        var isRemote = !string.IsNullOrWhiteSpace(project.RemoteHost);
+        var normalizedPath = isRemote ? filePath.Trim().Replace('\\', '/') : Path.GetFullPath(filePath);
         var existing = project.Items.FirstOrDefault(i =>
             i.Kind == ProjectItemKind.File
             && !string.Equals(i.ViewId, "diff", StringComparison.Ordinal)
             && !string.IsNullOrWhiteSpace(i.FilePath)
-            && string.Equals(Path.GetFullPath(i.FilePath), fullPath, StringComparison.OrdinalIgnoreCase));
+            && (isRemote
+                ? string.Equals(i.FilePath.Replace('\\', '/'), normalizedPath, StringComparison.Ordinal)
+                : string.Equals(Path.GetFullPath(i.FilePath), normalizedPath, StringComparison.OrdinalIgnoreCase)));
 
         DockPane? pane;
         if (existing is not null)
@@ -1637,9 +1673,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             {
                 Id = "file-" + Guid.NewGuid().ToString("N")[..8],
                 Kind = ProjectItemKind.File,
-                Title = Path.GetFileName(fullPath),
-                FilePath = fullPath,
+                Title = isRemote ? GetRemoteFileName(normalizedPath) : Path.GetFileName(normalizedPath),
+                FilePath = normalizedPath,
                 WorkingDirectory = project.Path,
+                RemoteHostId = project.RemoteHost,
             };
             pane = OpenProjectItem(project, item);
         }
@@ -1652,7 +1689,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         return pane;
     }
 
-    /// <summary>Opens a real Git diff tab backed by <see cref="IGitService.GetFileDiffPairAsync"/>.</summary>
+    /// <summary>Opens a real Git diff tab backed by <see cref="IGitService.GetFileDiffPairAsync"/> (local or remote).</summary>
     public async Task<DockPane?> OpenGitDiffTabAsync(
         string repositoryRoot,
         GitChange change,
@@ -1661,12 +1698,21 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(change);
 
-        var pair = await _git.GetFileDiffPairAsync(
+        var project = _projects.Current;
+        var remoteHostId = project?.RemoteHost;
+        var isRemote = !string.IsNullOrWhiteSpace(remoteHostId);
+        var git = ResolveGitService(project);
+
+        var pair = await git.GetFileDiffPairAsync(
             repositoryRoot,
             change.Path,
             change.IsStaged,
             change.OriginalPath,
             cancellationToken: cancellationToken).ConfigureAwait(false);
+
+        var fullPath = isRemote
+            ? (!string.IsNullOrWhiteSpace(change.FullPath) ? change.FullPath.Replace('\\', '/') : JoinRemotePath(repositoryRoot, change.Path))
+            : change.FullPath;
 
         string original;
         string modified;
@@ -1679,14 +1725,21 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
         else
         {
-            var baseObj = await _git.ReadObjectTextAsync(repositoryRoot, "HEAD", change.OriginalPath ?? change.Path, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var baseObj = await git.ReadObjectTextAsync(repositoryRoot, "HEAD", change.OriginalPath ?? change.Path, cancellationToken: cancellationToken).ConfigureAwait(false);
             original = baseObj.Status == GitObjectReadStatus.Found ? baseObj.Text ?? string.Empty : string.Empty;
-            modified = File.Exists(change.FullPath)
-                ? SafeReadText(change.FullPath)
-                : string.Empty;
+            if (isRemote && EnsureRemoteProjectsBridge() is { } remoteBridge)
+            {
+                modified = await remoteBridge.ReadFileTextAsync(remoteHostId!, fullPath, cancellationToken: cancellationToken).ConfigureAwait(false) ?? string.Empty;
+            }
+            else
+            {
+                modified = File.Exists(fullPath)
+                    ? SafeReadText(fullPath)
+                    : string.Empty;
+            }
         }
 
-        return OpenDiffTab(change.FullPath, original, modified, canEdit);
+        return OpenDiffTab(fullPath, original, modified, canEdit);
     }
 
     /// <summary>Opens an interactive <see cref="AwDiffTabView"/> for explicit original/modified texts.</summary>
@@ -1699,7 +1752,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return null;
         }
 
-        var fullPath = Path.GetFullPath(filePath);
+        var isRemote = !string.IsNullOrWhiteSpace(project.RemoteHost);
+        var normalizedPath = isRemote ? filePath.Trim().Replace('\\', '/') : Path.GetFullPath(filePath);
         var id = "diff-" + Guid.NewGuid().ToString("N")[..8];
         _pendingDiffPayloads[id] = (originalText ?? string.Empty, modifiedText ?? string.Empty, canEditModified);
 
@@ -1707,10 +1761,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         {
             Id = id,
             Kind = ProjectItemKind.File,
-            Title = $"{Path.GetFileName(fullPath)} (Diff)",
-            FilePath = fullPath,
+            Title = $"{(isRemote ? GetRemoteFileName(normalizedPath) : Path.GetFileName(normalizedPath))} (Diff)",
+            FilePath = normalizedPath,
             ViewId = "diff",
             WorkingDirectory = project.Path,
+            RemoteHostId = project.RemoteHost,
         };
 
         return OpenProjectItem(project, item);
@@ -1962,20 +2017,117 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         return loaded;
     }
 
+    private IGitService ResolveGitService(Project? project = null)
+    {
+        var effectiveProject = project ?? _projects.Current;
+        if (effectiveProject is { RemoteHost: { Length: > 0 } hostId }
+            && EnsureRemoteProjectsBridge() is { } remoteBridge)
+        {
+            return remoteBridge.GetGitService(hostId);
+        }
+
+        return _git;
+    }
+
+    internal static string NormalizeRemotePathForGit(string path) =>
+        (path ?? string.Empty).Replace('\\', '/').TrimEnd('/');
+
+    internal static bool IsUnderOrEqualRemotePath(string rootPath, string candidatePath)
+    {
+        var root = NormalizeRemotePathForGit(rootPath);
+        var candidate = NormalizeRemotePathForGit(candidatePath);
+        if (string.IsNullOrEmpty(root) || string.IsNullOrEmpty(candidate))
+        {
+            return false;
+        }
+
+        return string.Equals(candidate, root, StringComparison.Ordinal)
+            || candidate.StartsWith(root + "/", StringComparison.Ordinal);
+    }
+
+    internal static string JoinRemotePath(string basePath, string relativeOrName)
+    {
+        var normalizedBase = (basePath ?? string.Empty).Replace('\\', '/').TrimEnd('/');
+        var normalizedRel = (relativeOrName ?? string.Empty).Replace('\\', '/').TrimStart('/');
+        if (string.IsNullOrEmpty(normalizedBase))
+        {
+            return normalizedRel;
+        }
+
+        if (string.IsNullOrEmpty(normalizedRel))
+        {
+            return normalizedBase;
+        }
+
+        return $"{normalizedBase}/{normalizedRel}";
+    }
+
+    internal static string GetRemoteParentPath(string remotePath)
+    {
+        var normalized = (remotePath ?? string.Empty).Replace('\\', '/').TrimEnd('/');
+        var idx = normalized.LastIndexOf('/');
+        if (idx < 0)
+        {
+            return string.Empty;
+        }
+
+        return idx == 0 ? "/" : normalized[..idx];
+    }
+
+    internal static string GetRemoteFileName(string remotePath)
+    {
+        var normalized = (remotePath ?? string.Empty).Replace('\\', '/').TrimEnd('/');
+        var idx = normalized.LastIndexOf('/');
+        return idx >= 0 && idx + 1 < normalized.Length ? normalized[(idx + 1)..] : normalized;
+    }
+
     /// <summary>
     /// Refreshes <see cref="ExplorerState"/> from the real local file system (<see cref="IFileTreeService"/>)
-    /// and discovers all Git repositories (<see cref="IGitService"/>) under <paramref name="rootPath"/>.
+    /// and discovers all Git repositories (<see cref="IGitService"/>) under <paramref name="rootPath"/>,
+    /// or delegates to <see cref="AwRemoteProjectsBridge"/> when the active project lives on a remote/cloud host.
     /// </summary>
     public async Task RefreshExplorerAsync(string? rootPath = null, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
-        if (string.IsNullOrWhiteSpace(rootPath)
-            && _projects.Current is { RemoteHost.Length: > 0 } remoteProject
-            && EnsureRemoteProjectsBridge() is { } remoteBridge)
+        if (_projects.Current is { RemoteHost.Length: > 0 } remoteProject
+            && (string.IsNullOrWhiteSpace(rootPath)
+                || string.Equals(
+                    NormalizeRemotePathForGit(rootPath),
+                    NormalizeRemotePathForGit(remoteProject.Path),
+                    StringComparison.Ordinal)))
         {
-            await remoteBridge.RefreshRemoteExplorerAsync(remoteProject.RemoteHost, remoteProject.Path, cancellationToken).ConfigureAwait(false);
-            RefreshQuickJumpSources();
-            NotifyStateChanged();
+            // Cancel any in-flight local scan and detach any local FileSystemWatcher before touching remote state.
+            Interlocked.Increment(ref _explorerRefreshGeneration);
+            lock (_projectWatcherGate)
+            {
+                _deferredExplorerRefreshPath = null;
+            }
+
+            ScheduleAsyncDisposeProjectFileWatcher();
+            if (EnsureRemoteProjectsBridge() is { } remoteBridge)
+            {
+                await remoteBridge.RefreshRemoteExplorerAsync(remoteProject.RemoteHost, remoteProject.Path, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                ApplyOnUiOrInline(ClearExplorer);
+            }
+
+            ApplyOnUiOrInline(() =>
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                SyncRunConfigsForCurrentProject();
+                SyncTunnelsForCurrentProject();
+                RefreshTeamConfigBanner();
+                RefreshExplorerCollab();
+                RefreshExplorerSchedules();
+                RefreshQuickJumpSources();
+                NotifyStateChanged();
+            });
             return;
         }
 
@@ -2261,6 +2413,36 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     public async Task<string?> CreateExplorerFileAsync(string? parentDir, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_projects.Current is { RemoteHost: { Length: > 0 } remoteHostId } remoteProject
+            && EnsureRemoteProjectsBridge() is { } remoteBridge)
+        {
+            var remoteTargetDir = !string.IsNullOrWhiteSpace(parentDir)
+                ? parentDir.Trim().Replace('\\', '/')
+                : (!string.IsNullOrWhiteSpace(ExplorerState.ProjectPath) ? ExplorerState.ProjectPath : remoteProject.Path);
+            if (string.IsNullOrWhiteSpace(remoteTargetDir))
+            {
+                return null;
+            }
+
+            var isZhRemote = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+            var remoteName = await Dialogs.PromptNameAsync(
+                new AwNameInputDialogRequest(
+                    Title: AppLangResources.Get(AppLangResourceKind.ExplorerNewFileTitle),
+                    Placeholder: isZhRemote ? "输入文件名（例如 notes.md）" : "File name (e.g. notes.md)",
+                    ConfirmLabel: AppLangResources.Get(AppLangResourceKind.FolderBrowserCreate)),
+                cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(remoteName) || _disposed)
+            {
+                return null;
+            }
+
+            var remoteFullPath = JoinRemotePath(remoteTargetDir, remoteName.Trim());
+            await remoteBridge.CreateFileAsync(remoteHostId, remoteFullPath, cancellationToken).ConfigureAwait(false);
+            await RefreshExplorerAsync(remoteProject.Path, cancellationToken).ConfigureAwait(false);
+            RunOnUi(() => OpenFileTab(remoteFullPath));
+            return remoteFullPath;
+        }
+
         var targetDir = ResolveExplorerTargetDirectory(parentDir);
         if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir))
         {
@@ -2306,6 +2488,35 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     public async Task<string?> CreateExplorerFolderAsync(string? parentDir, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        if (_projects.Current is { RemoteHost: { Length: > 0 } remoteHostId } remoteProject
+            && EnsureRemoteProjectsBridge() is { } remoteBridge)
+        {
+            var remoteTargetDir = !string.IsNullOrWhiteSpace(parentDir)
+                ? parentDir.Trim().Replace('\\', '/')
+                : (!string.IsNullOrWhiteSpace(ExplorerState.ProjectPath) ? ExplorerState.ProjectPath : remoteProject.Path);
+            if (string.IsNullOrWhiteSpace(remoteTargetDir))
+            {
+                return null;
+            }
+
+            var isZhRemote = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+            var remoteName = await Dialogs.PromptNameAsync(
+                new AwNameInputDialogRequest(
+                    Title: AppLangResources.Get(AppLangResourceKind.ExplorerNewFolderTitle),
+                    Placeholder: isZhRemote ? "输入文件夹名称" : "Folder name",
+                    ConfirmLabel: AppLangResources.Get(AppLangResourceKind.FolderBrowserCreate)),
+                cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(remoteName) || _disposed)
+            {
+                return null;
+            }
+
+            var remoteFullPath = JoinRemotePath(remoteTargetDir, remoteName.Trim());
+            await remoteBridge.CreateDirectoryAsync(remoteHostId, remoteFullPath, cancellationToken).ConfigureAwait(false);
+            await RefreshExplorerAsync(remoteProject.Path, cancellationToken).ConfigureAwait(false);
+            return remoteFullPath;
+        }
+
         var targetDir = ResolveExplorerTargetDirectory(parentDir);
         if (string.IsNullOrWhiteSpace(targetDir) || !Directory.Exists(targetDir))
         {
@@ -2339,7 +2550,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         return fullPath;
     }
 
-    /// <summary>Prompts for a new name and renames <paramref name="node"/> on disk, refreshing the Explorer tree.</summary>
+    /// <summary>Prompts for a new name and renames <paramref name="node"/> on disk or the remote host, refreshing the Explorer tree.</summary>
     public async Task<string?> RenameExplorerNodeAsync(AwFileTreeNode node, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
@@ -2348,6 +2559,39 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         if (string.IsNullOrWhiteSpace(node.FullPath))
         {
             return null;
+        }
+
+        if (_projects.Current is { RemoteHost: { Length: > 0 } remoteHostId } remoteProject
+            && EnsureRemoteProjectsBridge() is { } remoteBridge)
+        {
+            var remoteParent = GetRemoteParentPath(node.FullPath);
+            if (string.IsNullOrWhiteSpace(remoteParent))
+            {
+                return null;
+            }
+
+            var remoteNewName = await Dialogs.PromptNameAsync(
+                new AwNameInputDialogRequest(
+                    Title: AppLangResources.Get(AppLangResourceKind.ExplorerRenameTitle),
+                    Placeholder: node.Name,
+                    InitialValue: node.Name,
+                    ConfirmLabel: AppLangResources.Get(AppLangResourceKind.ExplorerRenameConfirm)),
+                cancellationToken).ConfigureAwait(false);
+            if (string.IsNullOrWhiteSpace(remoteNewName) || _disposed)
+            {
+                return null;
+            }
+
+            var trimmedRemoteNew = remoteNewName.Trim();
+            if (string.Equals(trimmedRemoteNew, node.Name, StringComparison.Ordinal))
+            {
+                return node.FullPath;
+            }
+
+            var remoteTarget = JoinRemotePath(remoteParent, trimmedRemoteNew);
+            await remoteBridge.RenamePathAsync(remoteHostId, node.FullPath, remoteTarget, cancellationToken).ConfigureAwait(false);
+            await RefreshExplorerAsync(remoteProject.Path, cancellationToken).ConfigureAwait(false);
+            return remoteTarget;
         }
 
         var parentDir = Path.GetDirectoryName(Path.TrimEndingDirectorySeparator(node.FullPath));
@@ -2437,6 +2681,14 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return false;
         }
 
+        if (_projects.Current is { RemoteHost: { Length: > 0 } remoteHostId } remoteProject
+            && EnsureRemoteProjectsBridge() is { } remoteBridge)
+        {
+            await remoteBridge.DeletePathAsync(remoteHostId, node.FullPath, node.IsDirectory, cancellationToken).ConfigureAwait(false);
+            await RefreshExplorerAsync(remoteProject.Path, cancellationToken).ConfigureAwait(false);
+            return true;
+        }
+
         try
         {
             await _fileTree.DeleteAsync(node.FullPath, node.IsDirectory, cancellationToken).ConfigureAwait(false);
@@ -2506,11 +2758,18 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return false;
         }
 
-        var fullPath = Path.GetFullPath(filePath.Trim());
+        var isRemoteProject = !string.IsNullOrWhiteSpace(_projects.Current?.RemoteHost);
+        var fullPath = isRemoteProject ? filePath.Trim().Replace('\\', '/') : Path.GetFullPath(filePath.Trim());
         var activePane = ActiveProjectDock?.ActivePane;
         if (activePane?.Content is AwAgentGuiTabView agentView)
         {
             AddFileAttachmentToComposer(agentView.State, fullPath);
+            return true;
+        }
+
+        if (activePane?.Content is AwRemoteAgentGuiTabView remoteAgentView)
+        {
+            AddFileAttachmentToComposer(remoteAgentView.State.Session, fullPath);
             return true;
         }
 
@@ -3161,7 +3420,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
 
         var project = _projects.Current;
-        if (project is null || string.IsNullOrWhiteSpace(project.Path))
+        if (project is null || string.IsNullOrWhiteSpace(project.Path) || !ProjectLocation.IsOnThisComputer(project))
         {
             await _platformServices.Dispatcher.InvokeAsync(() =>
             {
@@ -3467,6 +3726,21 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             var seenIds = new HashSet<string>(StringComparer.Ordinal);
             var runningCount = 0;
             var wakeupCount = 0;
+            var isCurrentProjectRemote = !string.IsNullOrWhiteSpace(_projects.Current?.RemoteHost);
+
+            if (isCurrentProjectRemote)
+            {
+                ExplorerState.Collab.PendingApprovals.Clear();
+                ExplorerState.Collab.Batches.Clear();
+                ExplorerState.Collab.StandaloneTasks.Clear();
+                ExplorerState.Collab.ActiveTaskCount = 0;
+                ExplorerState.Collab.PendingExpectationCount = 0;
+                ExplorerState.Collab.ActiveWakeupCount = 0;
+                ExplorerState.Collab.CanOpenFanOut = false;
+                ExplorerState.Collab.CanOpenConvergence = false;
+                NotifyStateChanged();
+                return;
+            }
 
             foreach (var controller in _agentSessions.Values)
             {
@@ -3909,9 +4183,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var rows = new List<AwScheduleRow>();
         var tzLabel = TimeZoneInfo.Local.Id;
         var now = DateTimeOffset.UtcNow;
-        var currentProjectId = _projects.Current?.Id;
+        var currentProject = _projects.Current;
+        var currentProjectId = currentProject?.Id;
+        var isCurrentProjectLocal = currentProject is null || ProjectLocation.IsOnThisComputer(currentProject);
 
-        if (EffectiveProjectScheduleStore is { } scheduleStore && !string.IsNullOrWhiteSpace(currentProjectId))
+        if (isCurrentProjectLocal && EffectiveProjectScheduleStore is { } scheduleStore && !string.IsNullOrWhiteSpace(currentProjectId))
         {
             foreach (var schedule in scheduleStore.Current.Schedules)
             {
@@ -3962,8 +4238,22 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
         }
 
+        var activeRemoteHostId = currentProject?.RemoteHost;
         foreach (var bot in Bots)
         {
+            if (!isCurrentProjectLocal)
+            {
+                if (!AwBotUiHelpers.IsRemote(bot)
+                    || !string.Equals(NormalizeRemoteHostId(bot.HostDeviceKey), activeRemoteHostId, StringComparison.Ordinal))
+                {
+                    continue;
+                }
+            }
+            else if (AwBotUiHelpers.IsRemote(bot))
+            {
+                continue;
+            }
+
             // Look-around and memory upkeep are switches in the bot's settings, not tasks the user scheduled.
             foreach (var schedule in bot.Schedules.Where(static s => !s.IsBuiltIn))
             {
@@ -4255,7 +4545,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "stage",
             async ct =>
             {
-                var result = await _git.StageAsync(repo.RootPath, [change.Path], ct).ConfigureAwait(false);
+                var result = await ResolveGitService().StageAsync(repo.RootPath, [change.Path], ct).ConfigureAwait(false);
                 var errorMessage = result.Succeeded
                     ? null
                     : FormatGitFailure(result.Error, AppLangResourceKind.ExplorerStage);
@@ -4279,7 +4569,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "stage",
             async ct =>
             {
-                var result = await _git.UnstageAsync(repo.RootPath, [change.Path], ct).ConfigureAwait(false);
+                var result = await ResolveGitService().UnstageAsync(repo.RootPath, [change.Path], ct).ConfigureAwait(false);
                 var errorMessage = result.Succeeded
                     ? null
                     : FormatGitFailure(result.Error, AppLangResourceKind.ExplorerUnstage);
@@ -4312,7 +4602,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     return;
                 }
 
-                var result = await _git.StageAsync(repo.RootPath, paths, ct).ConfigureAwait(false);
+                var result = await ResolveGitService().StageAsync(repo.RootPath, paths, ct).ConfigureAwait(false);
                 var errorMessage = result.Succeeded
                     ? null
                     : FormatGitFailure(result.Error, AppLangResourceKind.ExplorerStageAll);
@@ -4345,7 +4635,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     return;
                 }
 
-                var result = await _git.UnstageAsync(repo.RootPath, paths, ct).ConfigureAwait(false);
+                var result = await ResolveGitService().UnstageAsync(repo.RootPath, paths, ct).ConfigureAwait(false);
                 var errorMessage = result.Succeeded
                     ? null
                     : FormatGitFailure(result.Error, AppLangResourceKind.ExplorerUnstageAll);
@@ -4369,9 +4659,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "stage",
             async ct =>
             {
+                var git = ResolveGitService();
                 var result = change.Kind == GitChangeKind.Untracked
-                    ? await _git.DeleteUntrackedAsync(repo.RootPath, [change.Path], ct).ConfigureAwait(false)
-                    : await _git.DiscardAsync(repo.RootPath, [change.Path], ct).ConfigureAwait(false);
+                    ? await git.DeleteUntrackedAsync(repo.RootPath, [change.Path], ct).ConfigureAwait(false)
+                    : await git.DiscardAsync(repo.RootPath, [change.Path], ct).ConfigureAwait(false);
                 var errorMessage = result.Succeeded
                     ? null
                     : FormatGitFailure(result.Error, AppLangResourceKind.ExplorerDiscard);
@@ -4400,9 +4691,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "commit",
             async ct =>
             {
+                var git = ResolveGitService();
                 var result = repo.IsAmendCommit
-                    ? await _git.AmendAsync(repo.RootPath, trimmed.Length == 0 ? null : trimmed, ct).ConfigureAwait(false)
-                    : await _git.CommitAsync(repo.RootPath, trimmed, ct).ConfigureAwait(false);
+                    ? await git.AmendAsync(repo.RootPath, trimmed.Length == 0 ? null : trimmed, ct).ConfigureAwait(false)
+                    : await git.CommitAsync(repo.RootPath, trimmed, ct).ConfigureAwait(false);
                 if (result.Succeeded)
                 {
                     await RefreshGitRepositoryCoreAsync(repo, statusMessage: null, statusIsError: false, ct).ConfigureAwait(false);
@@ -4469,7 +4761,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "pull",
             async ct =>
             {
-                var result = await _git.PullAsync(repo.RootPath, ct).ConfigureAwait(false);
+                var result = await ResolveGitService().PullAsync(repo.RootPath, ct).ConfigureAwait(false);
                 var pullLabel = AppLangResources.Get(AppLangResourceKind.ExplorerPull);
                 var statusMessage = result.Succeeded
                     ? (string.IsNullOrWhiteSpace(repo.Branch) ? pullLabel : $"{pullLabel} · {repo.Branch}")
@@ -4492,7 +4784,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "push",
             async ct =>
             {
-                var result = await _git.PushAsync(repo.RootPath, ct).ConfigureAwait(false);
+                var result = await ResolveGitService().PushAsync(repo.RootPath, ct).ConfigureAwait(false);
                 var pushLabel = AppLangResources.Get(AppLangResourceKind.ExplorerPush);
                 var statusMessage = result.Succeeded
                     ? (string.IsNullOrWhiteSpace(repo.Branch) ? pushLabel : $"{pushLabel} · {repo.Branch}")
@@ -4528,7 +4820,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "fetch",
             async ct =>
             {
-                var result = await _git.FetchAsync(repo.RootPath, ct).ConfigureAwait(false);
+                var result = await ResolveGitService().FetchAsync(repo.RootPath, ct).ConfigureAwait(false);
                 var label = AppLangResources.Get(AppLangResourceKind.ExplorerFetch);
                 var msg = result.Succeeded ? label : FormatGitFailure(result.Error, AppLangResourceKind.ExplorerFetch);
                 await RefreshGitRepositoryCoreAsync(repo, msg, statusIsError: !result.Succeeded, ct).ConfigureAwait(false);
@@ -4568,14 +4860,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "branch",
             async ct =>
             {
-                var valid = await _git.IsValidBranchNameAsync(repo.RootPath, trimmed, ct).ConfigureAwait(false);
+                var git = ResolveGitService();
+                var valid = await git.IsValidBranchNameAsync(repo.RootPath, trimmed, ct).ConfigureAwait(false);
                 if (!valid)
                 {
                     await RefreshGitRepositoryCoreAsync(repo, $"Invalid branch name '{trimmed}'.", statusIsError: true, ct).ConfigureAwait(false);
                     return;
                 }
 
-                var result = await _git.CreateBranchAsync(repo.RootPath, trimmed, ct).ConfigureAwait(false);
+                var result = await git.CreateBranchAsync(repo.RootPath, trimmed, ct).ConfigureAwait(false);
                 succeeded = result.Succeeded;
                 var msg = result.Succeeded
                     ? $"Switched to new branch '{trimmed}'"
@@ -4595,13 +4888,14 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(repo);
 
-        var branches = await _git.GetBranchesAsync(repo.RootPath, cancellationToken).ConfigureAwait(false);
+        var branches = await ResolveGitService().GetBranchesAsync(repo.RootPath, cancellationToken).ConfigureAwait(false);
         var choices = branches
             .Where(static b => !b.IsRemote && !b.IsCurrent)
             .Select(static b => new AwChoiceOption(b.Name, b.Name, b.ShortHash, IsDanger: true))
             .ToList();
         if (choices.Count == 0)
         {
+            RaiseNoOtherBranchNotice();
             return false;
         }
 
@@ -4651,7 +4945,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "branch",
             async ct =>
             {
-                var result = await _git.DeleteBranchAsync(repo.RootPath, trimmed, force, ct).ConfigureAwait(false);
+                var git = ResolveGitService();
+                var result = await git.DeleteBranchAsync(repo.RootPath, trimmed, force, ct).ConfigureAwait(false);
                 if (!result.Succeeded && !force)
                 {
                     var forceConfirmed = await Dialogs.ConfirmAsync(
@@ -4662,7 +4957,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                         ct: ct).ConfigureAwait(false);
                     if (forceConfirmed)
                     {
-                        result = await _git.DeleteBranchAsync(repo.RootPath, trimmed, force: true, ct).ConfigureAwait(false);
+                        result = await git.DeleteBranchAsync(repo.RootPath, trimmed, force: true, ct).ConfigureAwait(false);
                     }
                 }
 
@@ -4698,7 +4993,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "merge",
             async ct =>
             {
-                var result = await _git.MergeAsync(repo.RootPath, target, ct).ConfigureAwait(false);
+                var result = await ResolveGitService().MergeAsync(repo.RootPath, target, ct).ConfigureAwait(false);
                 succeeded = result.Succeeded;
                 var msg = result.Succeeded
                     ? $"Merged '{target}' into '{repo.Branch}'"
@@ -4732,7 +5027,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "rebase",
             async ct =>
             {
-                var result = await _git.RebaseAsync(repo.RootPath, target, ct).ConfigureAwait(false);
+                var result = await ResolveGitService().RebaseAsync(repo.RootPath, target, ct).ConfigureAwait(false);
                 succeeded = result.Succeeded;
                 var msg = result.Succeeded
                     ? $"Rebased '{repo.Branch}' onto '{target}'"
@@ -4760,7 +5055,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "stash",
             async ct =>
             {
-                var result = await _git.StashAsync(repo.RootPath, message, ct).ConfigureAwait(false);
+                var result = await ResolveGitService().StashAsync(repo.RootPath, message, ct).ConfigureAwait(false);
                 succeeded = result.Succeeded;
                 var msg = result.Succeeded
                     ? AppLangResources.Get(AppLangResourceKind.ExplorerStash)
@@ -4785,7 +5080,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "stash",
             async ct =>
             {
-                var result = await _git.StashPopAsync(repo.RootPath, ct).ConfigureAwait(false);
+                var result = await ResolveGitService().StashPopAsync(repo.RootPath, ct).ConfigureAwait(false);
                 succeeded = result.Succeeded;
                 var msg = result.Succeeded
                     ? AppLangResources.Get(AppLangResourceKind.ExplorerStashPop)
@@ -4810,13 +5105,14 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "continue",
             async ct =>
             {
-                var opState = await _git.GetOperationStateAsync(repo.RootPath, ct).ConfigureAwait(false);
+                var git = ResolveGitService();
+                var opState = await git.GetOperationStateAsync(repo.RootPath, ct).ConfigureAwait(false);
                 var result = opState.Kind switch
                 {
-                    GitOperationKind.Merge => await _git.MergeContinueAsync(repo.RootPath, ct).ConfigureAwait(false),
-                    GitOperationKind.Rebase => await _git.RebaseContinueAsync(repo.RootPath, ct).ConfigureAwait(false),
-                    GitOperationKind.CherryPick => await _git.CherryPickContinueAsync(repo.RootPath, ct).ConfigureAwait(false),
-                    GitOperationKind.Revert => await _git.RevertContinueAsync(repo.RootPath, ct).ConfigureAwait(false),
+                    GitOperationKind.Merge => await git.MergeContinueAsync(repo.RootPath, ct).ConfigureAwait(false),
+                    GitOperationKind.Rebase => await git.RebaseContinueAsync(repo.RootPath, ct).ConfigureAwait(false),
+                    GitOperationKind.CherryPick => await git.CherryPickContinueAsync(repo.RootPath, ct).ConfigureAwait(false),
+                    GitOperationKind.Revert => await git.RevertContinueAsync(repo.RootPath, ct).ConfigureAwait(false),
                     _ => new GitCommandResult(false, "No resumable Git operation in progress."),
                 };
                 succeeded = result.Succeeded;
@@ -4841,15 +5137,16 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "abort",
             async ct =>
             {
-                var opState = await _git.GetOperationStateAsync(repo.RootPath, ct).ConfigureAwait(false);
+                var git = ResolveGitService();
+                var opState = await git.GetOperationStateAsync(repo.RootPath, ct).ConfigureAwait(false);
                 var result = opState.Kind switch
                 {
-                    GitOperationKind.Merge => await _git.MergeAbortAsync(repo.RootPath, ct).ConfigureAwait(false),
-                    GitOperationKind.Rebase => await _git.RebaseAbortAsync(repo.RootPath, ct).ConfigureAwait(false),
-                    GitOperationKind.CherryPick => await _git.CherryPickAbortAsync(repo.RootPath, ct).ConfigureAwait(false),
-                    GitOperationKind.Revert => await _git.RevertAbortAsync(repo.RootPath, ct).ConfigureAwait(false),
-                    GitOperationKind.SquashMerge => await _git.SquashMergeAbortAsync(repo.RootPath, ct).ConfigureAwait(false),
-                    GitOperationKind.Bisect => await _git.BisectResetAsync(repo.RootPath, ct).ConfigureAwait(false),
+                    GitOperationKind.Merge => await git.MergeAbortAsync(repo.RootPath, ct).ConfigureAwait(false),
+                    GitOperationKind.Rebase => await git.RebaseAbortAsync(repo.RootPath, ct).ConfigureAwait(false),
+                    GitOperationKind.CherryPick => await git.CherryPickAbortAsync(repo.RootPath, ct).ConfigureAwait(false),
+                    GitOperationKind.Revert => await git.RevertAbortAsync(repo.RootPath, ct).ConfigureAwait(false),
+                    GitOperationKind.SquashMerge => await git.SquashMergeAbortAsync(repo.RootPath, ct).ConfigureAwait(false),
+                    GitOperationKind.Bisect => await git.BisectResetAsync(repo.RootPath, ct).ConfigureAwait(false),
                     _ => new GitCommandResult(false, "No Git operation in progress to abort."),
                 };
                 succeeded = result.Succeeded;
@@ -4874,7 +5171,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "rebase",
             async ct =>
             {
-                var result = await _git.RebaseSkipAsync(repo.RootPath, ct).ConfigureAwait(false);
+                var result = await ResolveGitService().RebaseSkipAsync(repo.RootPath, ct).ConfigureAwait(false);
                 succeeded = result.Succeeded;
                 var msg = result.Succeeded ? "Skipped rebase commit" : (result.Error ?? "Failed to skip rebase commit.");
                 await RefreshGitRepositoryCoreAsync(repo, msg, statusIsError: !result.Succeeded, ct).ConfigureAwait(false);
@@ -4904,7 +5201,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "conflict",
             async ct =>
             {
-                var result = await _git.ResolveConflictUseOursAsync(repo.RootPath, path, ct).ConfigureAwait(false);
+                var result = await ResolveGitService().ResolveConflictUseOursAsync(repo.RootPath, path, ct).ConfigureAwait(false);
                 succeeded = result.Succeeded;
                 var msg = result.Succeeded ? $"Resolved '{path}' (Ours)" : (result.Error ?? "Failed to resolve conflict.");
                 await RefreshGitRepositoryCoreAsync(repo, msg, statusIsError: !result.Succeeded, ct).ConfigureAwait(false);
@@ -4934,7 +5231,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "conflict",
             async ct =>
             {
-                var result = await _git.ResolveConflictUseTheirsAsync(repo.RootPath, path, ct).ConfigureAwait(false);
+                var result = await ResolveGitService().ResolveConflictUseTheirsAsync(repo.RootPath, path, ct).ConfigureAwait(false);
                 succeeded = result.Succeeded;
                 var msg = result.Succeeded ? $"Resolved '{path}' (Theirs)" : (result.Error ?? "Failed to resolve conflict.");
                 await RefreshGitRepositoryCoreAsync(repo, msg, statusIsError: !result.Succeeded, ct).ConfigureAwait(false);
@@ -4958,8 +5255,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return null;
         }
 
-        var fullPath = Path.GetFullPath(Path.Combine(repo.RootPath, path.Replace('/', Path.DirectorySeparatorChar)));
-        var versions = await _git.GetConflictVersionsAsync(repo.RootPath, path, cancellationToken).ConfigureAwait(false);
+        var isRemote = !string.IsNullOrWhiteSpace(_projects.Current?.RemoteHost);
+        var fullPath = isRemote
+            ? JoinRemotePath(repo.RootPath, path)
+            : Path.GetFullPath(Path.Combine(repo.RootPath, path.Replace('/', Path.DirectorySeparatorChar)));
+        var versions = await ResolveGitService().GetConflictVersionsAsync(repo.RootPath, path, cancellationToken).ConfigureAwait(false);
         if (versions is null)
         {
             return OpenFileTab(fullPath);
@@ -5021,10 +5321,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     .Distinct(StringComparer.Ordinal)
                     .ToList();
 
+                var git = ResolveGitService();
                 string? error = null;
                 if (tracked.Count > 0)
                 {
-                    var r1 = await _git.DiscardAsync(repo.RootPath, tracked, ct).ConfigureAwait(false);
+                    var r1 = await git.DiscardAsync(repo.RootPath, tracked, ct).ConfigureAwait(false);
                     if (!r1.Succeeded)
                     {
                         error = FormatGitFailure(r1.Error, AppLangResourceKind.ExplorerDiscard);
@@ -5033,7 +5334,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
                 if (untracked.Count > 0)
                 {
-                    var r2 = await _git.DeleteUntrackedAsync(repo.RootPath, untracked, ct).ConfigureAwait(false);
+                    var r2 = await git.DeleteUntrackedAsync(repo.RootPath, untracked, ct).ConfigureAwait(false);
                     if (!r2.Succeeded && error is null)
                     {
                         error = FormatGitFailure(r2.Error, AppLangResourceKind.ExplorerDeleteUntracked);
@@ -5070,7 +5371,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         try
         {
-            var files = await _git.GetCommitFilesAsync(repo.RootPath, commitHash, cancellationToken).ConfigureAwait(false);
+            var files = await ResolveGitService().GetCommitFilesAsync(repo.RootPath, commitHash, cancellationToken).ConfigureAwait(false);
             if (entry is not null)
             {
                 await _platformServices.Dispatcher.InvokeAsync(() =>
@@ -5113,7 +5414,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         ArgumentNullException.ThrowIfNull(repo);
         ArgumentNullException.ThrowIfNull(file);
 
-        var pair = await _git.GetFileDiffPairAsync(
+        var isRemote = !string.IsNullOrWhiteSpace(_projects.Current?.RemoteHost);
+        var git = ResolveGitService();
+        var pair = await git.GetFileDiffPairAsync(
             repo.RootPath,
             file.Path,
             staged: false,
@@ -5130,13 +5433,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
         else
         {
-            var before = await _git.ReadObjectTextAsync(repo.RootPath, $"{commitHash}~1", file.OriginalPath ?? file.Path, cancellationToken: cancellationToken).ConfigureAwait(false);
-            var after = await _git.ReadObjectTextAsync(repo.RootPath, commitHash, file.Path, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var before = await git.ReadObjectTextAsync(repo.RootPath, $"{commitHash}~1", file.OriginalPath ?? file.Path, cancellationToken: cancellationToken).ConfigureAwait(false);
+            var after = await git.ReadObjectTextAsync(repo.RootPath, commitHash, file.Path, cancellationToken: cancellationToken).ConfigureAwait(false);
             original = before.Status == GitObjectReadStatus.Found ? before.Text ?? string.Empty : string.Empty;
             modified = after.Status == GitObjectReadStatus.Found ? after.Text ?? string.Empty : string.Empty;
         }
 
-        var fullPath = Path.GetFullPath(Path.Combine(repo.RootPath, file.Path.Replace('/', Path.DirectorySeparatorChar)));
+        var fullPath = isRemote
+            ? JoinRemotePath(repo.RootPath, file.Path)
+            : Path.GetFullPath(Path.Combine(repo.RootPath, file.Path.Replace('/', Path.DirectorySeparatorChar)));
         return OpenDiffTab(fullPath, original, modified, canEditModified: false);
     }
 
@@ -5169,7 +5474,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         RunOnUi(() => repo.IsLoadingMoreCommits = true);
         try
         {
-            var page = await _git.GetLogPageAsync(repo.RootPath, Math.Max(1, pageSize), skip, cancellationToken).ConfigureAwait(false);
+            var page = await ResolveGitService().GetLogPageAsync(repo.RootPath, Math.Max(1, pageSize), skip, cancellationToken).ConfigureAwait(false);
             var added = 0;
             await _platformServices.Dispatcher.InvokeAsync(() =>
             {
@@ -5213,7 +5518,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         ExplorerState.IsSearchTruncated = false;
 
         var root = ExplorerState.ProjectPath;
-        if (string.IsNullOrWhiteSpace(query) || string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+        if (string.IsNullOrWhiteSpace(query)
+            || string.IsNullOrWhiteSpace(root)
+            || (_projects.Current is { } searchProject && !ProjectLocation.IsOnThisComputer(searchProject))
+            || !Directory.Exists(root))
         {
             ExplorerState.IsSearching = false;
             NotifyStateChanged();
@@ -5322,7 +5630,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         var root = ExplorerState.ProjectPath;
         var trimmed = query?.Trim() ?? string.Empty;
-        if (trimmed.Length == 0 || string.IsNullOrWhiteSpace(root) || !Directory.Exists(root))
+        if (trimmed.Length == 0
+            || string.IsNullOrWhiteSpace(root)
+            || (_projects.Current is { } nameSearchProject && !ProjectLocation.IsOnThisComputer(nameSearchProject))
+            || !Directory.Exists(root))
         {
             RunOnUi(() =>
             {
@@ -5490,7 +5801,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        var branches = await _git.GetBranchesAsync(repo.RootPath, cancellationToken).ConfigureAwait(false);
+        var branches = await ResolveGitService().GetBranchesAsync(repo.RootPath, cancellationToken).ConfigureAwait(false);
         var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
         var category = isZh ? $"切换分支 · {repo.DisplayName}" : $"Switch Branch · {repo.DisplayName}";
         var items = new List<QuickJumpItem>(branches.Count);
@@ -5505,7 +5816,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     ? (branch.IsRemote ? "remote" : "local")
                     : $"{(branch.IsRemote ? "remote" : "local")} · {branch.ShortHash}",
                 Category: category,
-                Kind: QuickJumpItemKind.Command,
+                Kind: QuickJumpItemKind.Branch,
                 Badge: branch.IsCurrent ? (isZh ? "当前" : "Current") : null,
                 Keywords: $"{branch.Name} {branch.ShortHash} {branch.Upstream}",
                 Execute: () =>
@@ -5522,7 +5833,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 Title: isZh ? "未检测到可切换分支" : "No branches found",
                 Subtitle: repo.RootPath,
                 Category: category,
-                Kind: QuickJumpItemKind.Command,
+                Kind: QuickJumpItemKind.Branch,
                 Execute: RefreshQuickJumpSources));
         }
 
@@ -5549,7 +5860,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             busyAction: "switch",
             async ct =>
             {
-                var result = await _git.SwitchBranchAsync(repo.RootPath, branch.Name, branch.IsRemote, ct).ConfigureAwait(false);
+                var result = await ResolveGitService().SwitchBranchAsync(repo.RootPath, branch.Name, branch.IsRemote, ct).ConfigureAwait(false);
                 var message = result.Succeeded
                     ? (isZh ? $"已切换到 {branch.Name}" : $"Switched to {branch.Name}")
                     : (string.IsNullOrWhiteSpace(result.Error) ? "Failed to switch branch." : result.Error);
@@ -6189,13 +6500,25 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var locations = BuildNewProjectLocations();
         var sandboxProfiles = BuildNewProjectSandboxProfiles();
         var useRichRequest = locations.Count > 1 || sandboxProfiles.Count > 0;
+        var initialLocation = "local";
+        if (!string.IsNullOrWhiteSpace(SidebarState.ActiveDeviceId)
+            && !string.Equals(SidebarState.ActiveDeviceId, "local", StringComparison.OrdinalIgnoreCase))
+        {
+            var candidate = SidebarState.ActiveDeviceId.StartsWith(DeviceKeys.SshPrefix, StringComparison.OrdinalIgnoreCase)
+                ? SidebarState.ActiveDeviceId
+                : "octopus:" + SidebarState.ActiveDeviceId;
+            if (locations.Any(l => string.Equals(l.Value, candidate, StringComparison.OrdinalIgnoreCase)))
+            {
+                initialLocation = candidate;
+            }
+        }
 
         var result = useRichRequest
             ? await Dialogs.ShowNewProjectAsync(
                 new AwNewProjectDialogRequest(
                     InitialPath: initialPath ?? string.Empty,
                     Locations: locations,
-                    InitialLocation: "local",
+                    InitialLocation: initialLocation,
                     SandboxProfiles: sandboxProfiles,
                     BrowserFactory: CreateFolderBrowserForLocation),
                 cancellationToken).ConfigureAwait(false)
@@ -6234,10 +6557,25 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         Project project;
         if (remoteHost is not null)
         {
-            var remoteProjectId = "remote-" + Guid.NewGuid().ToString("N")[..8];
-            project = _projects.AddRemoteProject(remoteHost, remoteProjectId, result.Path, result.Name);
+            if (EnsureRemoteProjectsBridge() is { } remoteBridge)
+            {
+                var created = await remoteBridge.CreateRemoteProjectAsync(remoteHost, result.Path, result.Name, cancellationToken).ConfigureAwait(false);
+                if (created is null)
+                {
+                    return null;
+                }
+
+                project = created;
+            }
+            else
+            {
+                var remoteProjectId = "remote-" + Guid.NewGuid().ToString("N")[..8];
+                project = _projects.AddRemoteProject(remoteHost, remoteProjectId, result.Path, result.Name);
+            }
+
             SyncFromProjectService();
             await _projects.FlushAsync().ConfigureAwait(false);
+            await RefreshExplorerAsync(project.Path, cancellationToken).ConfigureAwait(false);
             RefreshQuickJumpSources();
             NotifyStateChanged();
             return project;
@@ -6911,6 +7249,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     RefreshMentionPickerIfStale(activeController);
                 }
             }
+            else if (ReferenceEquals(ActiveProjectDock, dock))
+            {
+                SidebarState.ActiveSessionId = null;
+            }
 
             NotifyStateChanged();
         };
@@ -6944,13 +7286,17 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return existing;
         }
 
+        var botRemoteHost = bot is not null && AwBotUiHelpers.IsRemote(bot)
+            ? NormalizeRemoteHostId(bot.HostDeviceKey)
+            : null;
         var created = new AwBotDockController(
             resolvedId,
             botName,
             botHomePath,
             TabRegistry,
             CloseConfirmation,
-            warmDocking: WarmDocking);
+            warmDocking: WarmDocking,
+            remoteHost: botRemoteHost);
         _botDocksByBotId[resolvedId] = created;
         created.SetProjectVisible(isThisBotActive);
         if (isThisBotActive)
@@ -7076,6 +7422,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             SessionRegistry = TerminalSessionRegistry,
             SessionKey = item.Id,
             ActivityService = ActivityService,
+            PathLinksEnabled = !isRemote && !isSsh,
         };
         state.ApplySettings(_settings);
 
@@ -7210,7 +7557,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         _terminalStates.Add(state);
 
-        AwTerminalTabView? latestView = null;
+        WeakReference<AwTerminalTabView>? latestViewRef = null;
         AwTerminalTabView CreateTerminalView()
         {
             var created = new AwTerminalTabView
@@ -7220,7 +7567,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 SessionKey = item.Id,
                 ActivityService = ActivityService,
                 ReadClipboardTextAsync = () => _platformServices.Clipboard.GetTextAsync(),
-                OnRevealWorkspace = () => RevealPathInFileManager(workingDir),
+                OnRevealWorkspace = isRemote || isSsh ? null : () => RevealPathInFileManager(workingDir),
                 OnSplitRightRequested = () => ActiveProjectDock?.SplitRight(item.Id),
                 OnOpenSandboxPort = url => OpenWebPreviewTab(url: url),
                 OnOpenUrl = (url, preferInternal) =>
@@ -7234,7 +7581,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                         _ = _platformServices.Launcher.LaunchUriAsync(uri);
                     }
                 },
-                OnOpenFilePath = (path, line, _) => OpenFileTab(path, line),
+                OnOpenFilePath = isRemote || isSsh ? null : (path, line, _) => OpenFileTab(path, line),
                 OnOpenTaskUrl = url =>
                 {
                     if (Uri.TryCreate(url, UriKind.Absolute, out var uri))
@@ -7243,7 +7590,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     }
                 },
             };
-            latestView = created;
+            latestViewRef = new WeakReference<AwTerminalTabView>(created);
             return created;
         }
 
@@ -7253,7 +7600,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             item.Id,
             item.Kind,
             view,
-            hasRunningChild: () => (latestView ?? view).Terminal.HasRunningChildAsync(),
+            hasRunningChild: () =>
+            {
+                if (latestViewRef is not null && latestViewRef.TryGetTarget(out var current))
+                {
+                    return current.Terminal.HasRunningChildAsync();
+                }
+
+                return TerminalSessionRegistry?.Find(item.Id)?.HasRunningChildAsync() ?? Task.FromResult(false);
+            },
             onRelease: async () =>
             {
                 _terminalStates.Remove(state);
@@ -7275,21 +7630,42 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                         await registry.CloseAsync(item.Id).ConfigureAwait(false);
                     }
 
-                    await (latestView ?? view).Terminal.CloseAsync().ConfigureAwait(false);
+                    if (latestViewRef is not null && latestViewRef.TryGetTarget(out var current))
+                    {
+                        await current.Terminal.CloseAsync().ConfigureAwait(false);
+                    }
                 }
                 finally
                 {
+                    latestViewRef = null;
                     plannedLaunch?.Dispose();
                 }
             },
             viewFactory: CreateTerminalView,
-            onHostVisibleChanged: visible => (latestView ?? view).SetHostVisible(visible),
-            onFocus: () => (latestView ?? view).FocusContent());
+            onHostVisibleChanged: visible =>
+            {
+                if (latestViewRef is not null && latestViewRef.TryGetTarget(out var current))
+                {
+                    current.SetHostVisible(visible);
+                }
+                else
+                {
+                    TerminalSessionRegistry?.Find(item.Id)?.SetVisible(visible);
+                }
+            },
+            onFocus: () =>
+            {
+                if (latestViewRef is not null && latestViewRef.TryGetTarget(out var current))
+                {
+                    current.FocusContent();
+                }
+            },
+            onDetachView: () => latestViewRef = null);
     }
 
     private IAwTabContent CreateAgentTabContent(Project project, ProjectItem item)
     {
-        if (!string.IsNullOrWhiteSpace(project.RemoteHost)
+        if (ExecutionTargets.For(project, item).IsRemote
             && EnsureRemoteProjectsBridge() is { } remoteBridge)
         {
             return remoteBridge.CreateRemoteAgentTabContent(
@@ -7297,7 +7673,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 item,
                 onSwitchToHostDevice: () => OpenSettings("remote"),
                 onCopyMessageText: text => { _ = _platformServices.Clipboard.SetTextAsync(text); },
-                onLinkClicked: target => HandleAgentLinkClicked(target, project.Path));
+                onLinkClicked: target => HandleAgentLinkClicked(target, project.Path, allowLocalPaths: false));
         }
 
         var isBotProject = TryResolveBotForProject(project, out var botId, out var botDefinition);
@@ -7315,7 +7691,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 BotName = botDefinition.Name,
                 HostName = remoteHostName,
                 MarkdownServices = AwMarkdownServicesFactory.Shared,
-                OnLinkClicked = target => HandleAgentLinkClicked(target, remoteBotWorkingDir),
+                OnLinkClicked = target => HandleAgentLinkClicked(target, remoteBotWorkingDir, allowLocalPaths: false),
                 OnCopyMessageText = text =>
                 {
                     if (!string.IsNullOrEmpty(text))
@@ -7684,6 +8060,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 OnRemoveQueuedItem = queuedId => state.QueuedPrompts.Remove(queuedId),
                 OnOpenFanOutDispatch = () => _ = PromptFanOutDispatchAsync(),
                 OnSelectSubagent = subagent => OpenSubagentInspector(item.Id, subagent.Id),
+                OnStopSubagent = subagent => controller.Bridge.StopSubagent(subagent.Id),
                 OnEditCustomAgent = agentName => OpenOrConfigureCustomAgent(agentName, workingDir),
                 OnCreateCustomAgent = () => OpenSettings("skills-locations"),
                 OnConfigureCustomAgents = () => OpenSettings("skills-locations"),
@@ -7983,30 +8360,47 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private IAwTabContent CreateFileOrDiffTabContent(Project project, ProjectItem item)
     {
+        var remoteHostId = !string.IsNullOrWhiteSpace(project.RemoteHost) ? project.RemoteHost.Trim() : null;
+        var isRemote = remoteHostId is not null;
         var filePath = !string.IsNullOrWhiteSpace(item.FilePath)
-            ? item.FilePath
-            : Path.Combine(project.Path, item.Title);
+            ? (isRemote ? item.FilePath.Replace('\\', '/') : item.FilePath)
+            : (isRemote ? JoinRemotePath(project.Path, item.Title) : Path.Combine(project.Path, item.Title));
 
         if (string.Equals(item.ViewId, "diff", StringComparison.Ordinal))
         {
             var payload = _pendingDiffPayloads.Remove(item.Id, out var pending)
                 ? pending
-                : (OriginalText: string.Empty, ModifiedText: File.Exists(filePath) ? SafeReadText(filePath) : string.Empty, CanEdit: false);
-            var diffState = new AwDiffTabState(AwFileLocation.Of(filePath, project.Path), payload.OriginalText, payload.ModifiedText)
+                : (OriginalText: string.Empty, ModifiedText: !isRemote && File.Exists(filePath) ? SafeReadText(filePath) : string.Empty, CanEdit: false);
+            var diffLocation = isRemote
+                ? AwFileLocation.Remote(filePath, filePath, project.Path)
+                : AwFileLocation.Of(filePath, project.Path);
+            var diffState = new AwDiffTabState(diffLocation, payload.OriginalText, payload.ModifiedText)
             {
                 IsReadOnly = !payload.CanEdit,
             };
             if (payload.CanEdit)
             {
-                diffState.SaveHandler = (content, ct) =>
+                if (isRemote)
                 {
-                    ct.ThrowIfCancellationRequested();
-                    _fileAccess.WriteText(filePath, content, WriteOptions.Default);
-                    return Task.CompletedTask;
-                };
+                    diffState.SaveHandler = async (content, ct) =>
+                    {
+                        var bridge = EnsureRemoteProjectsBridge()
+                            ?? throw new IOException($"Remote host '{remoteHostId}' is unavailable.");
+                        await bridge.WriteFileTextAsync(remoteHostId!, filePath, content, ct).ConfigureAwait(false);
+                    };
+                }
+                else
+                {
+                    diffState.SaveHandler = (content, ct) =>
+                    {
+                        ct.ThrowIfCancellationRequested();
+                        _fileAccess.WriteText(filePath, content, WriteOptions.Default);
+                        return Task.CompletedTask;
+                    };
+                }
             }
 
-            if (!string.IsNullOrWhiteSpace(project.Path) && Directory.Exists(project.Path))
+            if (!isRemote && !string.IsNullOrWhiteSpace(project.Path) && Directory.Exists(project.Path))
             {
                 diffState.SubmitPrReviewHandler = (verdict, summary, comments, ct) =>
                 {
@@ -8036,19 +8430,53 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 viewFactory: CreateDiffView);
         }
 
-        if (_pluginHost?.CustomEditors.MatchFile(filePath) is { Count: > 0 } matchedCustomEditors)
+        if (!isRemote && _pluginHost?.CustomEditors.MatchFile(filePath) is { Count: > 0 } matchedCustomEditors)
         {
             return CreatePluginCustomEditorTabContent(project, item, filePath, matchedCustomEditors[0]);
         }
 
-        var location = AwFileLocation.Of(filePath, project.Path);
+        var location = isRemote
+            ? AwFileLocation.Remote(filePath, filePath, project.Path)
+            : AwFileLocation.Of(filePath, project.Path);
         var inlineAiSettings = _settings.Current.InlineAi;
         var fileState = new AwFileTabState(location)
         {
             AutoCompleteEnabled = inlineAiSettings.AutoCompleteEnabled,
             AutoCompleteAllowRemote = inlineAiSettings.AutoCompleteAllowRemote,
             AutoCompleteDebounceMs = InlineAiSettings.NormalizeDebounceMs(inlineAiSettings.AutoCompleteDebounceMs),
-            SaveHandler = (content, ct) =>
+            InlineAiHandler = (request, ct) => RunInlineAiForFileAsync(project.Path, request, ct),
+            InlineCompletionHandler = (request, ct) => RunInlineCompletionForFileAsync(project.Path, request, ct),
+            EditorChatHandler = (request, ct) => RunEditorChatForFileAsync(project.Path, request, ct),
+        };
+        if (isRemote)
+        {
+            fileState.SaveHandler = async (content, ct) =>
+            {
+                ct.ThrowIfCancellationRequested();
+                var bridge = EnsureRemoteProjectsBridge()
+                    ?? throw new IOException($"Remote host '{remoteHostId}' is unavailable.");
+                await bridge.WriteFileTextAsync(remoteHostId!, filePath, content, ct).ConfigureAwait(false);
+                if (_lspAttachments.TryGetValue(item.Id, out var lspHandle))
+                {
+                    lspHandle.NotifyDidSave(content);
+                }
+            };
+            fileState.RemoteRefreshHandler = async ct =>
+            {
+                ct.ThrowIfCancellationRequested();
+                var bridge = EnsureRemoteProjectsBridge();
+                if (bridge is null)
+                {
+                    return fileState.Text;
+                }
+
+                return await bridge.ReadFileTextAsync(remoteHostId!, filePath, cancellationToken: ct).ConfigureAwait(false)
+                    ?? fileState.Text;
+            };
+        }
+        else
+        {
+            fileState.SaveHandler = (content, ct) =>
             {
                 ct.ThrowIfCancellationRequested();
                 _fileAccess.WriteText(filePath, content, WriteOptions.Default);
@@ -8059,30 +8487,35 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
                 _pluginHost?.NotifyGitChanged(project.Path, [filePath], "workingTree");
                 return Task.CompletedTask;
-            },
-            RemoteRefreshHandler = ct =>
+            };
+            fileState.RemoteRefreshHandler = ct =>
             {
                 ct.ThrowIfCancellationRequested();
                 return Task.FromResult(SafeReadText(filePath));
-            },
-            InlineAiHandler = (request, ct) => RunInlineAiForFileAsync(project.Path, request, ct),
-            InlineCompletionHandler = (request, ct) => RunInlineCompletionForFileAsync(project.Path, request, ct),
-            EditorChatHandler = (request, ct) => RunEditorChatForFileAsync(project.Path, request, ct),
-        };
+            };
+        }
         _fileTabStates[item.Id] = fileState;
 
-        LoadLocalFileIntoState(filePath, fileState);
+        if (isRemote)
+        {
+            _ = LoadRemoteFileIntoStateAsync(remoteHostId!, project, filePath, fileState);
+        }
+        else
+        {
+            LoadLocalFileIntoState(filePath, fileState);
+        }
 
         if (_fileWatchBridge is not null && fileState.Kind is AwFileKind.Code or AwFileKind.Markdown)
         {
             var watchHandle = _fileWatchBridge.WatchFile(
                 fileState,
                 remotePath: filePath,
-                watchedRoot: project.Path);
+                watchedRoot: project.Path,
+                hostId: remoteHostId);
             _fileWatchHandles[item.Id] = watchHandle;
         }
 
-        var hostKey = string.IsNullOrWhiteSpace(project.RemoteHost) ? "local" : project.RemoteHost;
+        var hostKey = remoteHostId ?? "local";
         _fileTabLspContext[item.Id] = (project.Path, hostKey);
         AwFileTabView CreateFileView() => new()
         {
@@ -8097,19 +8530,30 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     _ = _platformServices.Clipboard.SetTextAsync(text);
                 }
             },
-            OnNavigateLocation = location => HandleLspNavigateLocationAsync(filePath, location),
-            OnPreviewHtml = () => OpenWebPreviewTab(localFilePath: filePath),
-            OnOpenExternal = () =>
-            {
-                if (Uri.TryCreate(Path.GetFullPath(filePath), UriKind.Absolute, out var uri))
+            OnNavigateLocation = isRemote ? null : location => HandleLspNavigateLocationAsync(filePath, location),
+            OnPreviewHtml = isRemote ? null : () => OpenWebPreviewTab(localFilePath: filePath),
+            OnOpenExternal = isRemote
+                ? null
+                : () =>
                 {
-                    _ = _platformServices.Launcher.LaunchUriAsync(uri);
-                }
-            },
+                    if (Uri.TryCreate(Path.GetFullPath(filePath), UriKind.Absolute, out var uri))
+                    {
+                        _ = _platformServices.Launcher.LaunchUriAsync(uri);
+                    }
+                },
             OnCodeEditorReady = editor =>
             {
-                _pluginHost?.RegisterEditor(item.Id, filePath, editor, fileState.LanguageId, project.Id, fileState.IsReadOnly);
-                if (_lspHost is not null)
+                _pluginHost?.RegisterEditor(
+                    item.Id,
+                    filePath,
+                    editor,
+                    fileState.LanguageId,
+                    project.Id,
+                    fileState.IsReadOnly,
+                    isRemote: isRemote,
+                    remoteHostId: remoteHostId,
+                    remotePath: isRemote ? filePath : null);
+                if (!isRemote && _lspHost is not null)
                 {
                     _ = AttachLspToFileTabAsync(item.Id, fileState, editor, project.Path, hostKey);
                 }
@@ -8120,9 +8564,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var fileView = CreateFileView();
 
         // Populate Git gutter markers and attach LSP asynchronously when applicable.
-        if (fileState.Kind is AwFileKind.Code or AwFileKind.Markdown && File.Exists(filePath))
+        if (!isRemote && fileState.Kind is AwFileKind.Code or AwFileKind.Markdown && File.Exists(filePath))
         {
-            _ = PopulateFileGitGutterAsync(project.Path, filePath, fileState);
+            _ = PopulateFileGitGutterAsync(project, project.Path, filePath, fileState);
             if (_lspHost is not null)
             {
                 _ = AttachLspToFileTabAsync(item.Id, fileState, editor: null, project.Path, hostKey);
@@ -10611,23 +11055,150 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
     }
 
-    private async Task PopulateFileGitGutterAsync(string projectPath, string filePath, AwFileTabState fileState)
+    private async Task LoadRemoteFileIntoStateAsync(
+        string hostId,
+        Project project,
+        string remotePath,
+        AwFileTabState fileState)
     {
         try
         {
-            var repoRoot = await _git.FindRepositoryRootAsync(projectPath).ConfigureAwait(false);
+            var bridge = EnsureRemoteProjectsBridge();
+            if (bridge is null)
+            {
+                RunOnUi(() =>
+                {
+                    fileState.IsReadOnly = true;
+                    fileState.Notice = $"Remote host '{hostId}' is unavailable.";
+                });
+                return;
+            }
+
+            if (fileState.Kind == AwFileKind.Image)
+            {
+                var bytes = await bridge.ReadFileBytesAsync(hostId, remotePath).ConfigureAwait(false);
+                RunOnUi(() =>
+                {
+                    if (!_disposed)
+                    {
+                        if (bytes is not null)
+                        {
+                            fileState.ImageBytes = bytes;
+                        }
+                        else
+                        {
+                            fileState.IsReadOnly = true;
+                            fileState.Notice = "Failed to load remote image.";
+                        }
+                    }
+                });
+                return;
+            }
+
+            if (fileState.Kind is AwFileKind.Video or AwFileKind.Audio)
+            {
+                RunOnUi(() =>
+                {
+                    fileState.IsReadOnly = true;
+                    fileState.Notice = "Remote media preview is not supported in-tab.";
+                });
+                return;
+            }
+
+            var rawBytes = await bridge.ReadFileBytesAsync(hostId, remotePath, maxBytes: 4 * 1024 * 1024).ConfigureAwait(false);
+            if (rawBytes is null)
+            {
+                RunOnUi(() =>
+                {
+                    fileState.IsReadOnly = true;
+                    fileState.Notice = $"Remote host '{hostId}' is unavailable.";
+                });
+                return;
+            }
+
+            var sampleLen = Math.Min(rawBytes.Length, 8192);
+            var isBinary = false;
+            for (var i = 0; i < sampleLen; i++)
+            {
+                if (rawBytes[i] == 0)
+                {
+                    isBinary = true;
+                    break;
+                }
+            }
+
+            if (isBinary)
+            {
+                RunOnUi(() =>
+                {
+                    fileState.IsReadOnly = true;
+                    fileState.Notice = "Binary file cannot be displayed as text.";
+                });
+                return;
+            }
+
+            var text = Encoding.UTF8.GetString(rawBytes);
+            RunOnUi(() =>
+            {
+                if (!_disposed)
+                {
+                    fileState.LoadCleanText(text);
+                    NotifyStateChanged();
+                }
+            });
+
+            if (fileState.Kind is AwFileKind.Code or AwFileKind.Markdown)
+            {
+                await PopulateFileGitGutterAsync(project, project.Path, remotePath, fileState).ConfigureAwait(false);
+            }
+        }
+        catch (Exception e) when (e is IOException or Octopus.Remote.Protocol.RemoteException or InvalidOperationException)
+        {
+            RunOnUi(() =>
+            {
+                if (!_disposed)
+                {
+                    fileState.IsReadOnly = true;
+                    fileState.Notice = e.Message;
+                }
+            });
+        }
+    }
+
+    private async Task PopulateFileGitGutterAsync(Project project, string projectPath, string filePath, AwFileTabState fileState)
+    {
+        try
+        {
+            var isRemote = !string.IsNullOrWhiteSpace(project.RemoteHost);
+            var git = ResolveGitService(project);
+            var repoRoot = await git.FindRepositoryRootAsync(projectPath).ConfigureAwait(false);
             if (string.IsNullOrWhiteSpace(repoRoot))
             {
                 return;
             }
 
-            var rel = Path.GetRelativePath(repoRoot, filePath).Replace('\\', '/');
-            if (rel.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(rel))
+            string rel;
+            if (isRemote)
             {
-                return;
+                var normalizedRoot = NormalizeRemotePathForGit(repoRoot);
+                var normalizedFile = NormalizeRemotePathForGit(filePath);
+                if (!normalizedFile.StartsWith(normalizedRoot + "/", StringComparison.Ordinal))
+                {
+                    return;
+                }
+
+                rel = normalizedFile[(normalizedRoot.Length + 1)..];
+            }
+            else
+            {
+                rel = Path.GetRelativePath(repoRoot, filePath).Replace('\\', '/');
+                if (rel.StartsWith("..", StringComparison.Ordinal) || Path.IsPathRooted(rel))
+                {
+                    return;
+                }
             }
 
-            var baseObj = await _git.ReadObjectTextAsync(repoRoot, "HEAD", rel).ConfigureAwait(false);
+            var baseObj = await git.ReadObjectTextAsync(repoRoot, "HEAD", rel).ConfigureAwait(false);
             var baseText = baseObj.Status == GitObjectReadStatus.Found ? baseObj.Text : null;
             var hunks = GitLineDiff.ComputeHunks(baseText, fileState.Text);
             var changes = new List<CodeEditorGitLineChange>(hunks.Count);
@@ -10744,13 +11315,21 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void ClearExplorer()
     {
+        Interlocked.Increment(ref _explorerRefreshGeneration);
+        lock (_projectWatcherGate)
+        {
+            _deferredExplorerRefreshPath = null;
+        }
+
         DisposeProjectFileWatcher();
+        _pluginHost?.WorkbenchModule.ClearFileDecorations();
         using (ExplorerState.BeginBatchUpdate())
         {
             ExplorerState.ProjectPath = string.Empty;
             ExplorerState.WorkspaceBranchBanner = null;
             ExplorerState.IsRemoteWorkspace = false;
             ExplorerState.RemoteHostLabel = null;
+            ExplorerState.SshHost = null;
             ExplorerState.ShowTunnelsTab = false;
             ExplorerState.RootFiles.Clear();
             ExplorerState.NameSearchResults.Clear();
@@ -10759,14 +11338,19 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             ExplorerState.SearchError = null;
             ExplorerState.IsSearchTruncated = false;
             ExplorerState.Tunnels.Clear();
-            ExplorerState.RunConfigs.Configurations.Clear();
-            ExplorerState.RunConfigs.Workspaces.Clear();
-            ExplorerState.RunConfigs.TargetWorkspacePath = string.Empty;
-            ExplorerState.RunConfigs.SelectedWorkspaceId = null;
+            ExplorerState.RunConfigs.Reset();
             ExplorerState.Sessions.Agents.Clear();
             ExplorerState.Sessions.QuietAgents.Clear();
+            ExplorerState.Sessions.InstalledCount = 0;
+            ExplorerState.Sessions.NotInstalledCount = 0;
             ExplorerState.Sessions.SelectedAgentId = null;
             ExplorerState.Sessions.IsLoading = false;
+            if (ExplorerState.Subagent.HasTarget)
+            {
+                ExplorerState.Subagent.Clear();
+                ExplorerState.RestoreTabAfterSubagentClose();
+            }
+
             ExplorerState.IsLoadingFiles = false;
             ExplorerState.IsLoadingGit = false;
             ExplorerState.IsSearching = false;
@@ -10943,6 +11527,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     LucideIconName = lucideIconName,
                     ProjectCount = projectCount,
                     HasCustomAppearance = appearance is not null,
+                    IsCollabAllowed = raw.Kind is AwDeviceKind.Remote or AwDeviceKind.Cloud
+                        ? _settings.Current.Agents.Collab.IsDeviceMentionable(raw.Id)
+                        : null,
                 });
             }
 
@@ -10987,18 +11574,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     var workspaces = new List<AwWorkspaceGroupItem>();
                     if (project.Workspaces.Count > 0)
                     {
+                        var rowContext = CreateSessionRowContext();
                         workspaces.Add(new AwWorkspaceGroupItem("default:" + project.Id, "Default", IsDefault: true));
                         foreach (var ws in project.Workspaces)
                         {
-                            workspaces.Add(new AwWorkspaceGroupItem(
-                                Id: ws.Id,
-                                DisplayName: ws.DisplayName,
-                                IsDefault: false,
-                                IsPinned: ws.IsPinned,
-                                TaskKey: ws.Task?.Key,
-                                DeviceName: ws.Device?.HostName,
-                                IsDeviceCloud: ws.Device?.IsCloud ?? false,
-                                IsExpanded: !ws.IsCollapsed));
+                            workspaces.Add(AwSessionRowMeta.DescribeWorkspace(project, ws, rowContext));
                         }
                     }
 
@@ -11033,6 +11613,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 {
                     ExplorerState.ProjectName = string.Empty;
                     nextDock = null;
+                    if (!string.IsNullOrWhiteSpace(ExplorerState.ProjectPath)
+                        || ExplorerState.GitRepositories.Count > 0
+                        || ExplorerState.RootFiles.Count > 0)
+                    {
+                        ClearExplorer();
+                    }
                 }
 
                 ActiveProjectDock = nextDock;
@@ -11076,6 +11662,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         SidebarState.PluginMarketplacePinnedChanged += OnSidebarPluginMarketplacePinnedChanged;
         SidebarState.AccountRequested += OnSidebarAccountRequested;
         SidebarState.DeviceCustomizeRequested += OnSidebarDeviceCustomizeRequested;
+        SidebarState.DeviceCollabToggleRequested += OnSidebarDeviceCollabToggleRequested;
         SidebarState.RunConfigsRequested += OnSidebarRunConfigsRequested;
         SidebarState.ProjectRenamed += OnSidebarProjectRenamed;
         SidebarState.ProjectReordered += OnSidebarProjectReordered;
@@ -11117,6 +11704,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             _subscribedHeadlessAcpManager.TitleChanged += OnHeadlessAcpTitleChanged;
         }
         SubscribeSubagents();
+        SubscribeCollabThreads();
 
         ExplorerState.PropertyChanged += OnExplorerStatePropertyChanged;
         LayoutState.PropertyChanged += OnLayoutStatePropertyChanged;
@@ -11180,6 +11768,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         SidebarState.PluginMarketplacePinnedChanged -= OnSidebarPluginMarketplacePinnedChanged;
         SidebarState.AccountRequested -= OnSidebarAccountRequested;
         SidebarState.DeviceCustomizeRequested -= OnSidebarDeviceCustomizeRequested;
+        SidebarState.DeviceCollabToggleRequested -= OnSidebarDeviceCollabToggleRequested;
         SidebarState.RunConfigsRequested -= OnSidebarRunConfigsRequested;
         SidebarState.ProjectRenamed -= OnSidebarProjectRenamed;
         SidebarState.ProjectReordered -= OnSidebarProjectReordered;
@@ -11221,6 +11810,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             _subscribedHeadlessAcpManager = null;
         }
         UnsubscribeSubagents();
+        UnsubscribeCollabThreads();
 
         ExplorerState.PropertyChanged -= OnExplorerStatePropertyChanged;
         LayoutState.PropertyChanged -= OnLayoutStatePropertyChanged;
@@ -11294,6 +11884,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                             SyncSingleProjectSessions(titleProject);
                         }
                     }
+
+                    SyncProjectsDelegatedFrom(titleProject, titleItem);
                 }
             }
 
@@ -11330,9 +11922,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 {
                     _ = changedDock.CloseTabAsync(changedItem.Id, force: true);
                 }
-                else if (EffectiveHeadlessAcpManager?.Find(changedItem.Id) is not null)
+                else
                 {
-                    _ = EffectiveHeadlessAcpManager.CloseAsync(changedItem.Id);
+                    _ = TabRegistry.ReleaseAsync(changedItem.Id);
+                    if (EffectiveHeadlessAcpManager?.Find(changedItem.Id) is not null)
+                    {
+                        _ = EffectiveHeadlessAcpManager.CloseAsync(changedItem.Id);
+                    }
                 }
             }
 
@@ -11382,6 +11978,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var orderedItems = BuildOrderedSidebarItems(project, isRemote);
         var sessions = new List<AwSessionRowItem>(orderedItems.Count);
         var projectActivity = AwSessionActivity.Idle;
+        var rowContext = CreateSessionRowContext();
         foreach (var item in orderedItems)
         {
             var ws = _projects.FindWorkspace(project, item.WorkspaceId);
@@ -11389,7 +11986,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             projectActivity = MergeProjectActivity(projectActivity, itemActivity);
             var itemDecoration = ResolvePluginItemDecoration(item.Id);
             var canReorder = !isRemote && ProjectItemOrder.IsTopLevelSession(project, item);
-            sessions.Add(new AwSessionRowItem(
+            var row = new AwSessionRowItem(
                 Id: item.Id,
                 ProjectId: project.Id,
                 Title: item.DisplayTitle,
@@ -11399,12 +11996,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 Activity: itemActivity,
                 IsPinned: ProjectItemOrder.IsPinned(project, item.Id),
                 IsDetached: IsSessionDetachedCheck?.Invoke(item.Id) == true,
-                BranchLabel: ws?.ShortBranchName,
                 Subagents: BuildSubagentItems(item.Id),
                 DecorationBadge: itemDecoration?.Badge,
                 DecorationColor: itemDecoration?.Color,
                 DecorationTooltip: itemDecoration?.Tooltip,
-                CanReorder: canReorder));
+                CanReorder: canReorder,
+                ParentId: item.ParentItemId,
+                CompletedAt: item.LastCompletedAt,
+                PeerThreadCount: CountPeerThreads(item));
+            sessions.Add(AwSessionRowMeta.Describe(row, project, item, ws, rowContext));
         }
 
         return (sessions, projectActivity);
@@ -11737,9 +12337,21 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         };
         _projects.SetActiveDevice(deviceKey);
         _botBridge?.SetActiveDevice(deviceKey, device.Name, isCloud: device.Kind == AwDeviceKind.Cloud);
+
+        // Always clear previous device's Explorer state and stop any local FileSystemWatcher immediately
+        // so stale local Git changes, files, search results, or sessions never bleed into the target device.
+        ClearExplorer();
         SyncFromProjectService();
+        RefreshExplorerCollab();
+        RefreshExplorerSchedules();
+
         if (device.Kind is AwDeviceKind.Remote or AwDeviceKind.Cloud)
         {
+            if (_projects.Current is { RemoteHost.Length: > 0 } currentRemote)
+            {
+                _ = RefreshExplorerAsync(currentRemote.Path);
+            }
+
             _ = ConnectAndSyncRemoteDeviceAsync(device.Id, isCloud: device.Kind == AwDeviceKind.Cloud);
         }
         else if (_projects.Current is { } current && string.IsNullOrWhiteSpace(current.SshHost) && string.IsNullOrWhiteSpace(current.RemoteHost))
@@ -11785,9 +12397,17 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        if (ActiveProjectDock is not null)
+        var ownerDock = !string.IsNullOrWhiteSpace(session.ProjectId)
+            && _projectDocks.TryGetValue(session.ProjectId, out var projectDock)
+            ? projectDock
+            : ActiveProjectDock;
+        if (ownerDock is not null && ownerDock.Panes.ContainsKey(session.Id))
         {
-            _ = ActiveProjectDock.CloseTabAsync(session.Id, force: true);
+            _ = ownerDock.CloseTabAsync(session.Id, force: true);
+        }
+        else
+        {
+            _ = TabRegistry.ReleaseAsync(session.Id);
         }
 
         if (EffectiveHeadlessAcpManager?.Find(session.Id) is not null && !_headlessAgentSessions.ContainsKey(session.Id))
@@ -11904,6 +12524,17 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 }
             }
 
+            if (!string.IsNullOrWhiteSpace(project.RemoteHost))
+            {
+                var remoteLaunch = new AgentLaunchOptions
+                {
+                    Surface = AgentSurface.Gui,
+                    Prompt = string.IsNullOrWhiteSpace(result.Prompt) ? null : result.Prompt,
+                };
+                OpenAgentTab(agentId, targetWorkdir, workspaceId, title: $"{firstSlug.Trim()} ({agentId})", launch: remoteLaunch);
+                continue;
+            }
+
             var pane = OpenAgentTab(agentId, targetWorkdir, workspaceId, title: $"{firstSlug.Trim()} ({agentId})");
             if (pane is not null && !string.IsNullOrWhiteSpace(result.Prompt))
             {
@@ -11943,7 +12574,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return null;
         }
 
+        // The branch of a worktree on another computer is not in this repository until its work is fetched.
         var orderedWorkspaces = project.Workspaces
+            .Where(static w => !w.IsOnOtherDevice())
             .OrderByDescending(w => !string.IsNullOrWhiteSpace(preferredWorkspaceId)
                 && string.Equals(w.Id, preferredWorkspaceId, StringComparison.Ordinal))
             .ToList();
@@ -12664,6 +13297,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             var foundItem = false;
             var itemActivity = AwSessionActivity.Idle;
             var projectActivity = AwSessionActivity.Idle;
+            DateTimeOffset? completedAt = null;
 
             for (var i = 0; i < project.Items.Count; i++)
             {
@@ -12674,12 +13308,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 {
                     foundItem = true;
                     itemActivity = mapped;
+                    completedAt = item.LastCompletedAt;
                 }
             }
 
             if (foundItem)
             {
-                var updated = SidebarState.TryUpdateSessionActivity(project.Id, itemId, itemActivity, projectActivity);
+                var updated = SidebarState.TryUpdateSessionActivity(project.Id, itemId, itemActivity, projectActivity, completedAt);
                 if (updated)
                 {
                     UpdateHasWorkingProjectActivity();
@@ -13042,10 +13677,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        var targetPath = workspace.IsDefault
-            ? project.Path
-            : (_projects.FindWorkspace(project, workspace.Id)?.Path ?? project.Path);
-        RevealPathInFileManager(targetPath);
+        var target = workspace.IsDefault ? null : _projects.FindWorkspace(project, workspace.Id);
+        if (target?.IsOnOtherDevice() != true)
+        {
+            RevealPathInFileManager(target?.Path ?? project.Path);
+        }
     }
 
     private void OnSidebarWorkspaceRunConfigsRequested(object? sender, AwWorkspaceGroupItem workspace)
@@ -13101,6 +13737,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var ws = _projects.FindWorkspace(project, workspace.Id);
         if (ws is null)
         {
+            return;
+        }
+
+        if (ws.IsOnOtherDevice())
+        {
+            await ConfirmAndRemoveDeviceWorkspaceAsync(project, ws).ConfigureAwait(false);
             return;
         }
 
@@ -14023,6 +14665,30 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return false;
         }
 
+        var targetDeviceId = teamBridge.CloudMachines
+            .FirstOrDefault(m => string.Equals(m.Id, machine.Id, StringComparison.Ordinal))?.DeviceId;
+        var effectiveHostId = !string.IsNullOrWhiteSpace(targetDeviceId) ? targetDeviceId.Trim() : machine.Id;
+
+        RunOnUi(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(effectiveHostId))
+            {
+                _projects.SetActiveDevice(DeviceKeys.Remote(effectiveHostId));
+                _botBridge?.SetActiveDevice(DeviceKeys.Remote(effectiveHostId), machine.Name, isCloud: true);
+            }
+
+            ClearExplorer();
+            SyncFromProjectService();
+            RefreshExplorerCollab();
+            RefreshExplorerSchedules();
+            NotifyStateChanged();
+        });
+
         var activated = await teamBridge.ActivateMachineAsync(machine, cancellationToken).ConfigureAwait(false);
         if (activated && !_disposed)
         {
@@ -14037,6 +14703,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
 
             SyncFromProjectService();
+            RefreshExplorerCollab();
+            RefreshExplorerSchedules();
             RefreshQuickJumpSources();
             NotifyStateChanged();
         });
@@ -14607,19 +15275,21 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         bool statusIsError,
         CancellationToken cancellationToken)
     {
-        var status = await _git.GetStatusAsync(repo.RootPath, cancellationToken).ConfigureAwait(false);
+        var isRemote = !string.IsNullOrWhiteSpace(_projects.Current?.RemoteHost);
+        var git = ResolveGitService();
+        var status = await git.GetStatusAsync(repo.RootPath, cancellationToken).ConfigureAwait(false);
         var commitCount = Math.Max(10, repo.RecentCommits.Count);
-        var commits = await _git.GetLogAsync(repo.RootPath, count: commitCount, cancellationToken).ConfigureAwait(false);
-        var stashCount = await _git.GetStashCountAsync(repo.RootPath, cancellationToken).ConfigureAwait(false);
+        var commits = await git.GetLogAsync(repo.RootPath, count: commitCount, cancellationToken).ConfigureAwait(false);
+        var stashCount = await git.GetStashCountAsync(repo.RootPath, cancellationToken).ConfigureAwait(false);
         var conflictedPaths = status?.Changes
             .Where(static c => c.Kind == GitChangeKind.Conflicted)
             .Select(static c => c.Path)
             .Distinct(StringComparer.Ordinal)
             .ToList();
-        var opState = await _git.GetOperationStateAsync(repo.RootPath, conflictedPaths, cancellationToken).ConfigureAwait(false);
+        var opState = await git.GetOperationStateAsync(repo.RootPath, conflictedPaths, cancellationToken).ConfigureAwait(false);
 
         var statusByFullPath = new Dictionary<string, string>(
-            OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+            isRemote || OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
         var staged = new List<GitChange>();
         var unstaged = new List<GitChange>();
         if (status is not null)
@@ -14635,7 +15305,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     unstaged.Add(change);
                 }
 
-                statusByFullPath[Path.GetFullPath(change.FullPath)] = GitChangeLetter(change.Kind);
+                var key = isRemote
+                    ? (!string.IsNullOrWhiteSpace(change.FullPath)
+                        ? NormalizeRemotePathForGit(change.FullPath)
+                        : JoinRemotePath(repo.RootPath, change.Path))
+                    : Path.GetFullPath(change.FullPath);
+                statusByFullPath[key] = GitChangeLetter(change.Kind);
             }
         }
 
@@ -14680,7 +15355,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 ExplorerState.WorkspaceBranchBanner = repo.Branch;
             }
 
-            UpdateFileTreeGitStatus(ExplorerState.RootFiles, Path.GetFullPath(repo.RootPath), statusByFullPath);
+            UpdateFileTreeGitStatus(
+                ExplorerState.RootFiles,
+                isRemote ? NormalizeRemotePathForGit(repo.RootPath) : Path.GetFullPath(repo.RootPath),
+                statusByFullPath,
+                isRemote);
             NotifyStateChanged();
         }, cancellationToken).ConfigureAwait(false);
     }
@@ -14688,13 +15367,17 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     private static void UpdateFileTreeGitStatus(
         IEnumerable<AwFileTreeNode> nodes,
         string repoRootFullPath,
-        Dictionary<string, string> statusByFullPath)
+        Dictionary<string, string> statusByFullPath,
+        bool isRemote = false)
     {
-        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
-        var rootPrefix = repoRootFullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var comparison = isRemote || OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        var sep = isRemote ? '/' : Path.DirectorySeparatorChar;
+        var rootPrefix = (isRemote
+            ? NormalizeRemotePathForGit(repoRootFullPath)
+            : repoRootFullPath.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar)) + sep;
         foreach (var node in nodes)
         {
-            var nodeFull = Path.GetFullPath(node.FullPath);
+            var nodeFull = isRemote ? NormalizeRemotePathForGit(node.FullPath) : Path.GetFullPath(node.FullPath);
             if (nodeFull.StartsWith(rootPrefix, comparison) || string.Equals(nodeFull, repoRootFullPath, comparison))
             {
                 node.GitStatusLetter = statusByFullPath.TryGetValue(nodeFull, out var letter) ? letter : null;
@@ -14702,7 +15385,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
             if (node.Children.Count > 0)
             {
-                UpdateFileTreeGitStatus(node.Children, repoRootFullPath, statusByFullPath);
+                UpdateFileTreeGitStatus(node.Children, repoRootFullPath, statusByFullPath, isRemote);
             }
         }
     }
@@ -14786,7 +15469,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
     }
 
-    internal void HandleAgentLinkClicked(string? target, string workingDir)
+    internal void HandleAgentLinkClicked(string? target, string workingDir, bool allowLocalPaths = true)
     {
         if (_disposed || string.IsNullOrWhiteSpace(target))
         {
@@ -14807,11 +15490,16 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 return;
             }
 
-            if (uri.IsFile && File.Exists(uri.LocalPath))
+            if (allowLocalPaths && uri.IsFile && File.Exists(uri.LocalPath))
             {
                 OpenFileTab(uri.LocalPath, ParseLineNumberFromFragment(uri.Fragment));
                 return;
             }
+        }
+
+        if (!allowLocalPaths)
+        {
+            return;
         }
 
         try
@@ -15093,7 +15781,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             Title = forkedTitle,
             WorkingDirectory = workingDir,
             WorkspaceId = sourceItem.WorkspaceId,
-            ParentItemId = sourceItem.Id,
+            // A fork continues on its own; only a side quest started from a quote belongs under its source session.
+            ParentItemId = initialQuote is null ? null : sourceItem.Id,
             Launch = new AgentLaunchOptions
             {
                 Surface = AgentSurface.Gui,
@@ -15589,6 +16278,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
 
             runConfigs.CanManage = ProjectLocation.IsOnThisComputer(project);
+            if (!runConfigs.CanManage)
+            {
+                runConfigs.Reset();
+                _pendingRunConfigTrustHash = null;
+                return;
+            }
 
             var previousWorkspaceId = runConfigs.SelectedWorkspaceId;
             runConfigs.Workspaces.Clear();
@@ -15834,7 +16529,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         ExplorerState.RemoteHostLabel = !string.IsNullOrWhiteSpace(project.SshHost)
             ? $"SSH · {project.SshHost}"
             : !string.IsNullOrWhiteSpace(project.RemoteHost)
-                ? $"Remote · {project.RemoteHost}"
+                ? $"Remote · {ResolveRemoteHostDisplayName(project.RemoteHost)}"
                 : null;
         ExplorerState.SshHost = string.IsNullOrWhiteSpace(project.SshHost) ? null : project.SshHost;
         ExplorerState.ShowTunnelsTab = !string.IsNullOrWhiteSpace(project.SshHost);
@@ -16757,6 +17452,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         var isOpen = project.Items.Contains(item);
+        if (isOpen && item.TabClosed)
+        {
+            return;
+        }
+
         var payload = new System.Text.Json.Nodes.JsonObject
         {
             ["id"] = item.Id,
@@ -18008,6 +18708,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         return true;
     }
 
+    // Without a notice, merge/rebase/delete on a repo that has no other branch looks like a click that did nothing.
+    private void RaiseNoOtherBranchNotice()
+    {
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        NoticeRaised?.Invoke(this, isZh ? "没有其他可选择的分支。" : "No other branches to choose from.");
+    }
+
     private async Task<string?> ResolveGitTargetBranchAsync(
         AwGitRepositoryGroup repo,
         string? explicitBranch,
@@ -18019,7 +18726,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return explicitBranch.Trim();
         }
 
-        var branches = await _git.GetBranchesAsync(repo.RootPath, cancellationToken).ConfigureAwait(false);
+        var branches = await ResolveGitService().GetBranchesAsync(repo.RootPath, cancellationToken).ConfigureAwait(false);
         var choices = new List<AwChoiceOption>();
         foreach (var b in branches)
         {
@@ -18036,6 +18743,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (choices.Count == 0)
         {
+            RaiseNoOtherBranchNotice();
             return null;
         }
 

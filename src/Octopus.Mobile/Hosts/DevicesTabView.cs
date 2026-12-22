@@ -16,27 +16,8 @@ namespace Octopus.Mobile.Hosts;
 /// Tab 2 (Devices): Octopus Cloud Machine status/actions card, paired online/offline computers,
 /// unpaired account hosts (pairing / access password), swipeable row quick actions, and Add Host entry.
 /// </summary>
-public sealed class DevicesTabView : Component
+public sealed class DevicesTabView : MobileTabView
 {
-    public IRemoteWorkspace? Workspace { get; set; }
-    public INavigator? Navigator { get; set; }
-
-    protected override void OnMount()
-    {
-        Workspace?.Changed += OnWorkspaceChanged;
-        MobileLangResources.LanguageChanged += OnLanguageChanged;
-    }
-
-    protected override void OnUnmount()
-    {
-        Workspace?.Changed -= OnWorkspaceChanged;
-        MobileLangResources.LanguageChanged -= OnLanguageChanged;
-    }
-
-    private void OnWorkspaceChanged() => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
-
-    private void OnLanguageChanged(object? sender, string language) { if (IsMounted) Invalidate(); }
-
     protected override Node Build()
     {
         var workspace = Workspace ?? MobileHost.Workspace;

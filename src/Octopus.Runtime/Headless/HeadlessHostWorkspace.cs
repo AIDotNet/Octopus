@@ -445,6 +445,13 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
             itemProject = project;
             EnsureProjectTeamId(project, teamProxy?.TeamId);
 
+            var workspaceId = string.IsNullOrWhiteSpace(request.WorkspaceId) ? null : request.WorkspaceId.Trim();
+            var workspace = workspaceId is null
+                ? null
+                : (_projectService?.FindWorkspace(project, workspaceId)
+                    ?? project.Workspaces.FirstOrDefault(w => string.Equals(w.Id, workspaceId, StringComparison.Ordinal)));
+            var workingDirectory = !string.IsNullOrWhiteSpace(workspace?.Path) ? workspace.Path : null;
+
             if (isAgent)
             {
                 var agent = _catalog.Find(request.AgentId!);
@@ -461,18 +468,30 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
                 var requestedBackendRef = teamProxy is null
                     ? HostProviderSettingsHelper.NormalizeHostBackendRef(request.BackendRef)
                     : null;
+                var originDevice = BlankString(request.OriginDevice);
                 item = new ProjectItem
                 {
                     Id = Guid.NewGuid().ToString("N")[..12],
                     Kind = ProjectItemKind.Agent,
                     Title = string.IsNullOrWhiteSpace(request.Title) ? (agent?.Name ?? request.AgentId!) : request.Title.Trim(),
                     AgentId = request.AgentId,
+                    CollabOriginDevice = originDevice,
+                    CollabOriginDeviceId = originDevice is null ? null : BlankString(request.OriginDeviceId),
+                    CollabOriginSession = originDevice is null ? null : BlankString(request.OriginSession),
+                    CollabOriginSessionId = originDevice is null ? null : BlankString(request.OriginSessionId),
+                    WorkspaceId = workspaceId,
+                    WorkingDirectory = workingDirectory,
                     Surface = requestedSurface,
                     Launch = new AgentLaunchOptions
                     {
                         Model = string.IsNullOrWhiteSpace(request.Model) ? null : request.Model.Trim(),
                         Effort = string.IsNullOrWhiteSpace(request.Effort) ? null : request.Effort.Trim(),
-                        Permission = request.Permission,
+                        // Only work delegated by an agent is held back; the user's own remote sessions choose freely.
+                        Permission = originDevice is not null
+                            && string.Equals(request.Permission, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
+                            && !_settings.Current.Agents.Collab.AllowRemoteFullAccess
+                                ? null
+                                : request.Permission,
                         Prompt = string.IsNullOrWhiteSpace(request.Prompt) ? null : request.Prompt.Trim(),
                         Surface = requestedSurface,
                         BackendRef = requestedBackendRef,
@@ -489,6 +508,8 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
                     Id = Guid.NewGuid().ToString("N")[..12],
                     Kind = ProjectItemKind.Terminal,
                     Title = string.IsNullOrWhiteSpace(request.Title) ? "Terminal" : request.Title.Trim(),
+                    WorkspaceId = workspaceId,
+                    WorkingDirectory = workingDirectory,
                 };
             }
 
@@ -1138,7 +1159,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         lock (_projectsGate)
         {
             var (project, item) = FindItemLocked(itemId);
-            workingDirectory = item.WorkingDirectory ?? project.Path;
+            workingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
             ApplyTunnelProvider(item, tunnelProvider);
             ApplyEnforcedAgentLaunchPolicy(project, item);
         }
@@ -1163,7 +1184,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         {
             if (TryFindItemLocked(request.ItemId, out var project, out var item))
             {
-                workingDirectory = item.WorkingDirectory ?? project.Path;
+                workingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
             }
         }
         var conversation = GetOrCreateConversation(request.ItemId);
@@ -2177,6 +2198,9 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
             OriginDeviceId = item.CollabOriginDeviceId,
             OriginSession = item.CollabOriginSession,
             OriginSessionId = item.CollabOriginSessionId,
+            ExecutionHostId = workspace?.Device?.HostId,
+            ExecutionHostName = workspace?.Device?.HostName,
+            ExecutionHostIsCloud = workspace?.Device?.IsCloud ?? false,
             IsPinned = ProjectItemOrder.IsPinned(project, item.Id),
             CreatedAt = item.CreatedAt,
             LastActivityAt = item.LastActivityAt,

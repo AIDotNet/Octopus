@@ -375,7 +375,7 @@ internal static class Program
 
             // Install the octopus-preview & octopus-desktop agent skills (~/.agents/skills & friends) in the background; never blocks startup.
             _ = CloudPreviewSkillWriter.WriteWithRetryAsync(relay, options.MachineId, cancellationToken);
-            _ = CloudDesktopSkillWriter.WriteWithRetryAsync(relay, options, cancellationToken);
+            CloudDesktopSkillWriter.Write();
 
             // Keep the 30-day refresh token rotating, keep team policy synced, and report activity heartbeats while up.
             using var activityReporter = new CloudActivityReporter(hostRuntime, service, updater);

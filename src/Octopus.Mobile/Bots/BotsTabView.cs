@@ -3,7 +3,6 @@ using AwA.Arc.Mobile;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Localization;
-using Octopus.Mobile.Platform;
 using Octopus.Mobile.Shell;
 using Octopus.Mobile.Workspace;
 using MobileButton = AwA.Arc.Mobile.Button;
@@ -14,7 +13,7 @@ namespace Octopus.Mobile.Bots;
 /// <summary>
 /// Tab 1 (Bots): searchable list of Bots and Bot Groups, quick calendar entry, and New Bot bottom sheet.
 /// </summary>
-public sealed class BotsTabView : Component
+public sealed class BotsTabView : MobileTabView
 {
     private string _query = string.Empty;
     private string _filter = "all";
@@ -22,8 +21,6 @@ public sealed class BotsTabView : Component
     private string _newBotName = string.Empty;
     private string _newBotSoul = string.Empty;
 
-    public IRemoteWorkspace? Workspace { get; set; }
-    public INavigator? Navigator { get; set; }
     public Action? OnOpenNewBot { get; set; }
 
     public void OpenNewBotSheet()
@@ -36,19 +33,6 @@ public sealed class BotsTabView : Component
         _newBotOpen = true;
         if (IsMounted) Invalidate();
     }
-
-    protected override void OnMount()
-    {
-        Workspace?.Changed += OnChanged; MobileLangResources.LanguageChanged += OnLanguageChanged;
-    }
-
-    protected override void OnUnmount()
-    {
-        Workspace?.Changed -= OnChanged; MobileLangResources.LanguageChanged -= OnLanguageChanged;
-    }
-
-    private void OnChanged() => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
-    private void OnLanguageChanged(object? sender, string language) => MobileUiDispatcher.Post(() => { if (IsMounted) Invalidate(); });
 
     protected override Node Build()
     {

@@ -2,7 +2,9 @@ using System.Collections.Specialized;
 using System.ComponentModel;
 using AwA.Arc;
 using AwAUI.UI;
+using Octopus.Agents.Subagents;
 using Octopus.App.AgentGui;
+using Octopus.App.Common;
 using Octopus.App.Localization;
 using Component = AwAUI.UI.Component;
 
@@ -10,8 +12,8 @@ namespace Octopus.App.Explorer;
 
 /// <summary>
 /// 1:1 Avalonia <c>SubagentPanelView</c>: compact single-line header with status icon, sibling switcher dropdown,
-/// elapsed time and close button; shared <see cref="AwAgentTimelineMessageRow"/> message stream; minimal footer
-/// with metadata and copy-conclusion action.
+/// elapsed time and close button; the same <see cref="AwAgentTimelineView"/> as the main conversation; minimal footer
+/// with metadata, stop and copy-conclusion actions.
 /// </summary>
 public sealed class AwSubagentPanelView : Component
 {
@@ -19,79 +21,41 @@ public sealed class AwSubagentPanelView : Component
 
     public AwSubagentPanelState State { get; set; } = new();
 
-    public Action<string>? OnLinkClicked { get; set; }
-
     protected override void OnMount()
     {
         AwExplorerStyles.EnsureRegistered();
         AwAgentGuiStyles.EnsureRegistered();
-        Subscribe(State);
+        Subscribe();
     }
 
     protected override void OnUnmount() => Unsubscribe();
 
     protected override Node Build()
     {
-        AwExplorerStyles.EnsureRegistered();
-        AwAgentGuiStyles.EnsureRegistered();
-        Subscribe(State);
-
-        var bodyChildren = new NodeList();
+        var body = new NodeList();
         if (State.Messages.Count == 0)
         {
-            var emptyChildren = new NodeList();
-            if (State.IsRunning)
-            {
-                emptyChildren.Add(new ProgressRing { Indeterminate = true, Size = 14f });
-            }
-
-            emptyChildren.Add(new Span
-            {
-                Class = "octopus-explorer-hint",
-                Children = { new Text(AppLangResources.Get(AppLangResourceKind.SubagentPanelNoMessages)) },
-            });
-            bodyChildren.Add(new Div
-            {
-                Class = "octopus-subagent-empty",
-                Attributes = { ["data-slot"] = "subagent-empty-hint" },
-                Children = emptyChildren,
-            });
+            body.Add(BuildEmptyHint());
         }
         else
         {
-            var rows = new NodeList();
-            foreach (var msg in State.Messages)
+            body.Add(new AwAgentTimelineView
             {
-                rows.Add(new AwAgentTimelineMessageRow
-                {
-                    Key = msg.Id,
-                    Item = msg,
-                    Services = AwMarkdownServicesFactory.Shared,
-                    WorkingDirectory = State.WorkingDirectory,
-                    OnLinkClicked = OnLinkClicked,
-                });
-            }
-
-            bodyChildren.Add(new ScrollArea
-            {
-                Orientation = ScrollOrientation.Vertical,
-                ShowFadeMask = false,
-                Class = "flex-1 min-h-0",
-                Children = new NodeList
-                {
-                    new Div
-                    {
-                        Class = "octopus-subagent-stream",
-                        Attributes = { ["data-slot"] = "subagent-timeline-stream" },
-                        Children = rows,
-                    },
-                },
+                Key = "subagent-timeline",
+                State = State.Conversation,
+                MarkdownServices = AwMarkdownServicesFactory.Shared,
+                StreamPadding = "10px 12px 14px 12px",
+                ShowQuoteActions = State.CanQuote,
+                OnQuoteMessage = quote => State.OnQuote?.Invoke(State.ParentItemId!, quote),
+                OnLinkClicked = target => State.OnLinkClicked?.Invoke(target, State.Conversation.WorkingDirectory),
+                OnOpenDiff = step => State.OnOpenDiff?.Invoke(step),
+                OnCopyMessageText = text => State.OnCopyText?.Invoke(text),
             });
         }
 
-        if (State.IsSwitcherOpen && State.Siblings.Count > 0)
+        if (State.IsSwitcherOpen && State.HasMultipleSiblings)
         {
-            bodyChildren.Add(BuildSwitcherOverlay());
+            body.Add(BuildSwitcherOverlay());
         }
 
         return new Div
@@ -100,19 +64,40 @@ public sealed class AwSubagentPanelView : Component
             {
                 ["data-slot"] = "subagent-panel-view",
                 ["data-subagent-id"] = State.SubagentId ?? string.Empty,
-                ["data-status"] = State.Status,
+                ["data-state"] = StateName(State.State),
             },
-            Style = "display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0;",
+            Style = "display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0; background-color: var(--arc-background);",
             Children =
             {
                 BuildHeader(),
                 new Div
                 {
                     Style = "position: relative; display: flex; flex-direction: column; flex: 1; min-height: 0; overflow: hidden;",
-                    Children = bodyChildren,
+                    Children = body,
                 },
                 BuildFooter(),
             },
+        };
+    }
+
+    private Div BuildEmptyHint()
+    {
+        var children = new NodeList();
+        if (State.IsRunning)
+        {
+            children.Add(new AwArcSpinner { Size = 14f });
+        }
+
+        children.Add(new Span
+        {
+            Class = "octopus-explorer-hint",
+            Children = { new Text(AppLangResources.Get(AppLangResourceKind.SubagentPanelNoMessages)) },
+        });
+        return new Div
+        {
+            Class = "octopus-subagent-empty",
+            Attributes = { ["data-slot"] = "subagent-empty-hint" },
+            Children = children,
         };
     }
 
@@ -121,46 +106,46 @@ public sealed class AwSubagentPanelView : Component
         var closeTip = AppLangResources.Get(AppLangResourceKind.SubagentPanelCloseTooltip);
         var switcherChildren = new NodeList
         {
-            BuildStatusIcon(State.Status, size: 12),
+            BuildStateIcon(State.State, size: 12),
             new Span
             {
-                Class = "octopus-explorer-project-title",
-                Style = "flex: 1; min-width: 0;",
-                Attributes = { ["title"] = State.DisplayTitle },
+                Class = "octopus-subagent-title",
+                Attributes = { ["data-slot"] = "subagent-title" },
                 Children = { new Text(State.DisplayTitle) },
             },
         };
         if (State.HasMultipleSiblings)
         {
-            switcherChildren.Add(new Icon { Document = ArcIcons.ChevronDown, Size = "12px" });
+            switcherChildren.Add(new Span
+            {
+                Style = "display: inline-flex; color: var(--arc-text-muted); flex-shrink: 0;",
+                Children = [new Icon { Document = ArcIcons.ChevronDown, Size = "12px" }],
+            });
         }
-
-        var switcher = new Div
-        {
-            Class = State.HasMultipleSiblings ? "octopus-subagent-switcher clickable" : "octopus-subagent-switcher",
-            Attributes =
-            {
-                ["data-action"] = "subagent-switcher-toggle",
-                ["title"] = State.DisplayTitle,
-            },
-            OnClick = _ =>
-            {
-                if (State.HasMultipleSiblings)
-                {
-                    State.IsSwitcherOpen = !State.IsSwitcherOpen;
-                    Invalidate();
-                }
-            },
-            Children = switcherChildren,
-        };
 
         return new Div
         {
-            Class = "octopus-explorer-header",
+            Class = "octopus-explorer-header octopus-subagent-header",
             Attributes = { ["data-slot"] = "subagent-panel-header" },
             Children =
             {
-                switcher,
+                new Div
+                {
+                    Class = State.HasMultipleSiblings ? "octopus-subagent-switcher clickable" : "octopus-subagent-switcher",
+                    Attributes =
+                    {
+                        ["data-action"] = "subagent-switcher-toggle",
+                        ["title"] = State.DisplayTitle,
+                    },
+                    OnClick = _ =>
+                    {
+                        if (State.HasMultipleSiblings)
+                        {
+                            State.IsSwitcherOpen = !State.IsSwitcherOpen;
+                        }
+                    },
+                    Children = switcherChildren,
+                },
                 new Div
                 {
                     Style = "display: flex; flex-direction: row; align-items: center; gap: 4px; flex-shrink: 0;",
@@ -168,8 +153,7 @@ public sealed class AwSubagentPanelView : Component
                     {
                         new Span
                         {
-                            Class = "octopus-explorer-hint",
-                            Style = "font-family: var(--arc-font-mono); font-size: 11px;",
+                            Class = "octopus-subagent-meta",
                             Attributes = { ["data-slot"] = "subagent-elapsed" },
                             Children = { new Text(State.ElapsedText) },
                         },
@@ -209,23 +193,22 @@ public sealed class AwSubagentPanelView : Component
                 OnClick = _ => State.SelectSibling(captured.Id),
                 Children =
                 {
-                    BuildStatusIcon(captured.Status, size: 11),
+                    BuildStateIcon(captured.State, size: 11),
                     new Span
                     {
-                        Class = "octopus-ex-chip",
-                        Style = "flex-shrink: 0;",
+                        Class = "octopus-subagent-sibling-type",
                         Children = { new Text(captured.AgentType) },
                     },
                     new Span
                     {
                         Class = "octopus-tree-name",
-                        Style = "flex: 1; min-width: 0; font-size: 11.5px;",
+                        Style = "flex: 1; min-width: 0; font-size: var(--arc-type-xs, 11px);",
                         Children = { new Text(captured.Title) },
                     },
                     new Span
                     {
-                        Class = "octopus-explorer-hint",
-                        Style = "font-family: var(--arc-font-mono); font-size: 10.5px; flex-shrink: 0;",
+                        Class = "octopus-subagent-meta",
+                        Style = "font-size: 10px; flex-shrink: 0;",
                         Children = { new Text(captured.MetaText) },
                     },
                 },
@@ -234,6 +217,7 @@ public sealed class AwSubagentPanelView : Component
 
         return new Div
         {
+            Key = "subagent-switcher",
             Class = "octopus-subagent-switcher-overlay",
             Attributes = { ["data-slot"] = "subagent-switcher-menu" },
             Children = items,
@@ -242,56 +226,62 @@ public sealed class AwSubagentPanelView : Component
 
     private Div BuildFooter()
     {
-        var left = new NodeList
-        {
-            new Span
-            {
-                Style = "font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-accent-strong);",
-                Children = { new Text(State.AgentType) },
-            },
-        };
+        var left = new NodeList();
+        AddPart(State.AgentType, "octopus-subagent-meta accent", "flex-shrink: 0;");
+        AddPart(State.Model, "octopus-subagent-meta", "max-width: 110px;");
+        AddPart(State.ToolsText, "octopus-subagent-meta", "flex-shrink: 0;");
+        AddPart(State.WorktreeIsolation, "octopus-subagent-meta accent", "max-width: 96px;");
 
-        void AppendPart(string text)
+        var right = new NodeList();
+        if (State.CanStop)
         {
-            left.Add(new Span { Class = "octopus-explorer-hint", Children = { new Text("·") } });
-            left.Add(new Span
+            right.Add(new Div
             {
-                Class = "octopus-explorer-hint",
-                Style = "font-family: var(--arc-font-mono); font-size: 11px;",
-                Children = { new Text(text) },
+                Attributes = { ["data-action"] = "subagent-stop" },
+                Children =
+                {
+                    new AwA.Arc.Button
+                    {
+                        Variant = ButtonVariant.Secondary,
+                        Size = ControlSize.Small,
+                        OnClick = _ => State.Stop(),
+                        Children = new NodeList
+                        {
+                            new Span
+                            {
+                                Style = "display: inline-flex; margin-right: 4px; color: var(--arc-danger);",
+                                Children = [new Icon { Document = ArcIcons.Square, Size = "10px" }],
+                            },
+                            new Span
+                            {
+                                Style = "font-size: 11px;",
+                                Children = { new Text(AppLangResources.Get(AppLangResourceKind.AgentGuiSubagentStop)) },
+                            },
+                        },
+                    },
+                },
             });
         }
 
-        if (State.HasModel)
-        {
-            AppendPart(State.Model!);
-        }
-
-        if (State.HasToolsText)
-        {
-            AppendPart(State.ToolsText);
-        }
-
-        if (State.HasWorktree)
-        {
-            AppendPart(State.WorktreeIsolation!);
-        }
-
-        var right = new NodeList();
         if (State.HasCopyableConclusion)
         {
-            var copyTip = AppLangResources.Get(AppLangResourceKind.SubagentPanelCopyConclusion);
             right.Add(new Div
             {
-                Class = "octopus-explorer-icon-btn",
                 Attributes =
                 {
                     ["data-action"] = "subagent-copy-conclusion",
-                    ["title"] = copyTip,
-                    ["aria-label"] = copyTip,
+                    ["title"] = AppLangResources.Get(AppLangResourceKind.SubagentPanelCopyConclusion),
                 },
-                OnClick = _ => State.CopyConclusion(),
-                Children = [new Icon { Document = ArcIcons.Copy, Size = "12px" }],
+                Children =
+                {
+                    new CopyButton
+                    {
+                        Text = State.CopyableConclusion!,
+                        Variant = ButtonVariant.Ghost,
+                        Size = ControlSize.Small,
+                        OnCopy = _ => State.CopyConclusion(),
+                    },
+                },
             });
         }
 
@@ -313,66 +303,89 @@ public sealed class AwSubagentPanelView : Component
                 },
             },
         };
+
+        void AddPart(string? text, string cssClass, string style)
+        {
+            if (string.IsNullOrWhiteSpace(text))
+            {
+                return;
+            }
+
+            if (left.Count > 0)
+            {
+                left.Add(new Span { Class = "octopus-explorer-hint", Children = { new Text("·") } });
+            }
+
+            left.Add(new Span { Class = cssClass, Style = style, Children = { new Text(text) } });
+        }
     }
 
-    private static Node BuildStatusIcon(string status, int size) => status switch
+    private static Span BuildStateIcon(SubagentState state, int size) => new()
     {
-        "done" => new Span
-        {
-            Style = "display: inline-flex; color: var(--arc-success); flex-shrink: 0;",
-            Children = [new Icon { Document = ArcIcons.Check, Size = $"{size}px" }],
-        },
-        "failed" => new Span
-        {
-            Style = "display: inline-flex; color: var(--arc-danger); flex-shrink: 0;",
-            Children = [new Icon { Document = ArcIcons.X, Size = $"{size}px" }],
-        },
-        "interrupted" => new Span
-        {
-            Style = "display: inline-flex; color: var(--arc-text-muted); flex-shrink: 0;",
-            Children = [new Icon { Document = ArcIcons.Minus, Size = $"{size}px" }],
-        },
-        _ => new ProgressRing { Indeterminate = true, Size = Math.Max(10f, size - 1f) },
+        Class = state == SubagentState.Running ? "octopus-subagent-state" : $"octopus-subagent-state {StateName(state)}",
+        Children =
+        [
+            state switch
+            {
+                SubagentState.Done => new Icon { Document = ArcIcons.Check, Size = $"{size}px" },
+                SubagentState.Failed => new Icon { Document = ArcIcons.X, Size = $"{size}px" },
+                SubagentState.Interrupted => new Icon { Document = ArcIcons.Minus, Size = $"{size}px" },
+                _ => new AwArcSpinner { Size = 10f },
+            },
+        ],
     };
 
-    private void Subscribe(AwSubagentPanelState target)
+    private static string StateName(SubagentState state) => state switch
     {
-        if (ReferenceEquals(_subscribed, target))
+        SubagentState.Done => "done",
+        SubagentState.Failed => "failed",
+        SubagentState.Interrupted => "interrupted",
+        _ => "running",
+    };
+
+    private void Subscribe()
+    {
+        if (ReferenceEquals(_subscribed, State))
         {
             return;
         }
 
         Unsubscribe();
-        _subscribed = target;
+        _subscribed = State;
         _subscribed.PropertyChanged += OnStatePropertyChanged;
-        _subscribed.Messages.CollectionChanged += OnCollectionChanged;
-        _subscribed.Siblings.CollectionChanged += OnCollectionChanged;
+        _subscribed.Updated += OnStateUpdated;
+        _subscribed.Messages.CollectionChanged += OnMessagesChanged;
+        _subscribed.Activate(this);
     }
 
     private void Unsubscribe()
     {
-        if (_subscribed is null)
+        if (_subscribed is not { } state)
         {
             return;
         }
 
-        _subscribed.PropertyChanged -= OnStatePropertyChanged;
-        _subscribed.Messages.CollectionChanged -= OnCollectionChanged;
-        _subscribed.Siblings.CollectionChanged -= OnCollectionChanged;
         _subscribed = null;
+        state.PropertyChanged -= OnStatePropertyChanged;
+        state.Updated -= OnStateUpdated;
+        state.Messages.CollectionChanged -= OnMessagesChanged;
+        state.Deactivate(this);
     }
 
     private void OnStatePropertyChanged(object? sender, PropertyChangedEventArgs e) => Invalidate();
 
-    private void OnCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e) => Invalidate();
+    private void OnStateUpdated(object? sender, EventArgs e) => Invalidate();
 
-    protected override bool PropsEqual(Component other) => false;
+    private void OnMessagesChanged(object? sender, NotifyCollectionChangedEventArgs e) => Invalidate();
+
+    protected override bool PropsEqual(Component other) => other is AwSubagentPanelView next && ReferenceEquals(State, next.State);
 
     protected override void AdoptProps(Component other)
     {
-        var o = (AwSubagentPanelView)other;
-        State = o.State;
-        OnLinkClicked = o.OnLinkClicked;
-        Subscribe(State);
+        State = ((AwSubagentPanelView)other).State;
+        if (IsMounted)
+        {
+            Subscribe();
+        }
     }
 }

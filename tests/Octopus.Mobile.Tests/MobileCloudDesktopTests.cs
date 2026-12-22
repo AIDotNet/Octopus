@@ -31,12 +31,13 @@ public sealed class MobileCloudDesktopTests
         Assert.IsType<BotDetailPage>(phone.Shell.TopPage);
         Assert.NotNull(MobileAwTestSession.FindByTestId(phone.Root.RootElement, "bot-cloud-desktop-card"));
 
-        // Navigating to CloudDesktopPage renders Free upgrade gate when DesktopEnabled == false.
+        // Navigating to CloudDesktopPage opens directly without a paid-plan gate and shows the traffic notice.
         phone.Shell.ShowCloudDesktop(cloudHost);
         session.PumpFrames(3);
         phone.Host.RunFrame();
 
         Assert.IsType<CloudDesktopPage>(phone.Shell.TopPage);
+        Assert.NotNull(MobileAwTestSession.FindByTestId(phone.Root.RootElement, "mobile-cloud-desktop-traffic-notice"));
 
         // HostPage shows Cloud Desktop shortcut for Cloud Host.
         phone.Shell.ShowHost(cloudHost);
