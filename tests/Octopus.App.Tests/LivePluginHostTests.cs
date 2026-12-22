@@ -1423,20 +1423,22 @@ public sealed class LivePluginHostTests
         return null;
     }
 
-    private static async Task WaitUntilAsync(Func<bool> predicate, int timeoutMs, CancellationToken cancellationToken)
+    private static Task WaitUntilAsync(Func<bool> predicate, int timeoutMs, CancellationToken cancellationToken)
     {
         var sw = Stopwatch.StartNew();
         while (sw.ElapsedMilliseconds < timeoutMs)
         {
             if (predicate())
             {
-                return;
+                return Task.CompletedTask;
             }
 
-            await Task.Delay(25, cancellationToken);
+            cancellationToken.ThrowIfCancellationRequested();
+            Thread.Sleep(25);
         }
 
         Assert.True(predicate(), $"Condition was not satisfied within {timeoutMs} ms.");
+        return Task.CompletedTask;
     }
 
     private static Element? FindByAttribute(Element root, string name, string expectedValue)

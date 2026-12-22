@@ -264,9 +264,8 @@ public sealed class SidebarDragAndParityTests
     }
 
     [Fact]
-    public async Task ProjectRail_hovering_project_chip_shows_project_name_tooltip_on_right()
+    public void ProjectRail_hovering_project_chip_shows_project_name_tooltip_on_right()
     {
-        var ct = TestContext.Current.CancellationToken;
         using var session = AwTestApp.Fresh();
 
         var state = new AwSidebarState();
@@ -299,7 +298,7 @@ public sealed class SidebarDragAndParityTests
         mounted.Window.SendPointer(in enterMove);
         session.PumpFrames(2);
 
-        await Task.Delay(350, ct);
+        Thread.Sleep(350);
         session.PumpFrames(4);
 
         var tooltipContent = FindByAttr(root, "data-slot", "arc-tooltip-content");

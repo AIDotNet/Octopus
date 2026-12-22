@@ -1622,7 +1622,7 @@ public sealed class ShellWorkspaceTests
 
         var sidebar = new AwSidebarState();
         sidebar.SetProjects([new AwProjectChipItem(project.Id, project.Name, project.Path)]);
-        sidebar.SetSessions(project.Id,
+        sidebar.SetProjectSessions(project.Id,
         [
             new AwSessionRowItem("sess-a", project.Id, "Session A", ProjectItemKind.Agent, AgentId: "claude"),
             new AwSessionRowItem("sess-b", project.Id, "Session B", ProjectItemKind.Agent, AgentId: "codex"),
@@ -1634,13 +1634,12 @@ public sealed class ShellWorkspaceTests
         var application = new OctopusAwApplication(
             settings: session.Settings,
             platform: session.Platform,
-            shellFactory: detachedWindows =>
+            shellFactory: _ =>
             {
                 shellRef = new OctopusAwShell
                 {
                     SidebarState = sidebar,
                     ProjectDock = dock,
-                    DetachedWindows = detachedWindows,
                 };
                 return shellRef;
             },
@@ -1713,7 +1712,11 @@ public sealed class ShellWorkspaceTests
                         Assert.False(detachedModel.IsMiniCapsule);
                         Assert.Equal("sess-a", dock.Workspace.ActivePane?.Id);
                         Assert.Equal("sess-a", sidebar.ActiveSessionId);
-                        Assert.Null(FindByAttr(mainWindow.Host!.Root.RootElement, "data-slot", "detached-placeholder"));
+                        var placeholderEl = FindByAttr(mainWindow.Host!.Root.RootElement, "data-slot", "detached-placeholder");
+                        Assert.True(placeholderEl is null || placeholderEl.GetBoundingRect().Height == 0f, "Main window must keep detached placeholder hidden instead of switching back to it");
+                        var activePaneHost = FindPaneHost(mainWindow.Host.Root.RootElement, "sess-a");
+                        Assert.NotNull(activePaneHost);
+                        Assert.True(activePaneHost!.GetBoundingRect().Height > 0f, "Main window must stay on Session A");
 
                         var detachedInput = FindFirstInputElement(detachedWin!.Host!.Root.RootElement);
                         Assert.NotNull(detachedInput);
