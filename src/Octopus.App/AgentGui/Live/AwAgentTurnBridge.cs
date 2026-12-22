@@ -146,7 +146,7 @@ public sealed class AwAgentTurnBridge : IDisposable
     {
         public required AwApprovalCardState Card { get; init; }
 
-        public required Action<string> CancelAction { get; init; }
+        public required Action<string, bool> CancelAction { get; init; }
     }
 
     public const int MaxToolOutputChars = 64 * 1024;
@@ -159,6 +159,7 @@ public sealed class AwAgentTurnBridge : IDisposable
     public const int MaxSubagentTraceLines = 200;
     private const int MaxWarmDeltaPushChars = 4_096;
     private static readonly TimeSpan ThinkingFlushInterval = TimeSpan.FromMilliseconds(120);
+    private static readonly TimeSpan HiddenDrainInterval = TimeSpan.FromMilliseconds(200);
 
     private sealed class ImpactedFileDetail
     {
@@ -188,6 +189,8 @@ public sealed class AwAgentTurnBridge : IDisposable
     private readonly Queue<(AwTimelineMessageItem Item, AwMarkdownSegment Segment, MarkdownStream Stream)> _completedStreams = new();
     private readonly Dictionary<string, long> _toolStartTimestamps = new(StringComparer.Ordinal);
     private readonly Dictionary<string, StringBuilder> _activeToolOutputBuffers = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, AwToolCallStep> _pendingHiddenToolOutputs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (AwToolCallStep Step, AcpToolDiff Diff)> _pendingHiddenToolDiffs = new(StringComparer.Ordinal);
     private readonly HashSet<string> _spilledToolOutputIds = new(StringComparer.Ordinal);
     private readonly AwToolOutputSpillStore _outputSpillStore = new();
     private readonly HashSet<string> _autonomousTurnTaskIds = new(StringComparer.Ordinal);
@@ -200,6 +203,9 @@ public sealed class AwAgentTurnBridge : IDisposable
     private List<QueuedUiEvent> _drainBuffer = [with(capacity: 16)];
     private readonly Stack<StringBuilder> _coalescePool = new(4);
     private bool _flushPosted;
+    private bool _hiddenDrainScheduled;
+    private ITimer? _hiddenDrainTimer;
+    private bool _impactedStatsDirtyWhileHidden;
 
     private long _sessionGeneration;
     private long _replayGeneration;
@@ -235,7 +241,7 @@ public sealed class AwAgentTurnBridge : IDisposable
     private string? _replayUserMessageId;
     private AwTimelineMessageItem? _replayAssistantItem;
     private string? _latestSessionCursorId;
-    private bool _disposed;
+    private volatile bool _disposed;
 
     public AwAgentTurnBridge(
         AwAgentGuiTabState state,
@@ -297,6 +303,8 @@ public sealed class AwAgentTurnBridge : IDisposable
     /// <summary>Currently unresolved approval cards awaiting user decision, timeout, or cancellation.</summary>
     public IReadOnlyList<AwApprovalCardState> PendingApprovals =>
         _pendingApprovals.Values.Select(static e => e.Card).ToList();
+
+    internal bool HasPendingApprovals => !_pendingApprovals.IsEmpty;
 
     /// <summary>True while live ACP session state is being synchronized into <see cref="AwComposerState"/>.</summary>
     public bool IsSyncingComposer => _syncingComposer;
@@ -380,6 +388,9 @@ public sealed class AwAgentTurnBridge : IDisposable
             {
                 _impactedDiffStats.Clear();
                 _impactedFileDetails.Clear();
+                _pendingHiddenToolDiffs.Clear();
+                _pendingHiddenToolOutputs.Clear();
+                _impactedStatsDirtyWhileHidden = false;
                 RefreshImpactedStatsOnUi();
             }
 
@@ -469,6 +480,9 @@ public sealed class AwAgentTurnBridge : IDisposable
             _state.Messages.Clear();
             _impactedDiffStats.Clear();
             _impactedFileDetails.Clear();
+            _pendingHiddenToolDiffs.Clear();
+            _pendingHiddenToolOutputs.Clear();
+            _impactedStatsDirtyWhileHidden = false;
             RefreshImpactedStatsOnUi();
             HydrationSource = AwTimelineHydrationSource.None;
         });
@@ -692,6 +706,9 @@ public sealed class AwAgentTurnBridge : IDisposable
                     _state.Messages.Clear();
                     _impactedDiffStats.Clear();
                     _impactedFileDetails.Clear();
+                    _pendingHiddenToolDiffs.Clear();
+                    _pendingHiddenToolOutputs.Clear();
+                    _impactedStatsDirtyWhileHidden = false;
                 }
 
                 foreach (var msg in built)
@@ -917,6 +934,9 @@ public sealed class AwAgentTurnBridge : IDisposable
                     _state.Messages.Clear();
                     _impactedDiffStats.Clear();
                     _impactedFileDetails.Clear();
+                    _pendingHiddenToolDiffs.Clear();
+                    _pendingHiddenToolOutputs.Clear();
+                    _impactedStatsDirtyWhileHidden = false;
                 }
 
                 foreach (var msg in built)
@@ -1189,7 +1209,10 @@ public sealed class AwAgentTurnBridge : IDisposable
     /// Opens a new user turn on the UI timeline, appends the visible user message and a fresh streaming
     /// assistant message backed by a live <see cref="MarkdownStream"/>, and returns the new turn epoch.
     /// </summary>
-    public long BeginUserTurn(string visibleUserText, IReadOnlyList<AwAttachmentChip>? attachments = null)
+    public long BeginUserTurn(
+        string visibleUserText,
+        IReadOnlyList<AwAttachmentChip>? attachments = null,
+        IReadOnlyList<AwQuoteChip>? quotes = null)
     {
         var epoch = Interlocked.Increment(ref _turnEpochCounter);
         Volatile.Write(ref _currentTurnEpoch, epoch);
@@ -1216,6 +1239,14 @@ public sealed class AwAgentTurnBridge : IDisposable
                 foreach (var chip in attachments)
                 {
                     userMsg.Attachments.Add(chip with { CanRemove = false });
+                }
+            }
+
+            if (quotes is { Count: > 0 })
+            {
+                foreach (var quote in quotes)
+                {
+                    userMsg.SentQuotes.Add(quote);
                 }
             }
 
@@ -1538,7 +1569,14 @@ public sealed class AwAgentTurnBridge : IDisposable
     /// <summary>Flushes all queued events synchronously on the UI thread.</summary>
     public void FlushPendingEvents()
     {
-        RunOnUiSync(DrainEventQueueOnUi);
+        RunOnUiSync(() =>
+        {
+            DrainEventQueueOnUi();
+            if (_state.IsHostVisible || _dispatcher is null)
+            {
+                FlushDeferredHiddenUiUpdatesOnUi();
+            }
+        });
     }
 
     /// <summary>Dismisses a single background async activity row from <see cref="AwActivityTrayState"/>.</summary>
@@ -2028,7 +2066,10 @@ public sealed class AwAgentTurnBridge : IDisposable
     }
 
     /// <summary>Cancels all currently pending approval cards with the supplied resolution label.</summary>
-    public void CancelAllPendingApprovals(string? resolutionText = null)
+    public void CancelAllPendingApprovals(string? resolutionText = null) =>
+        CancelAllPendingApprovalsInternal(resolutionText, nonBlockingUi: false);
+
+    private void CancelAllPendingApprovalsInternal(string? resolutionText, bool nonBlockingUi)
     {
         var label = string.IsNullOrWhiteSpace(resolutionText)
             ? AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionCancel)
@@ -2038,33 +2079,35 @@ public sealed class AwAgentTurnBridge : IDisposable
         {
             if (_pendingApprovals.TryRemove(key, out var entry))
             {
-                entry.CancelAction(label);
+                entry.CancelAction(label, nonBlockingUi);
             }
         }
     }
 
     public void Dispose()
     {
-        if (_disposed)
+        ITimer? hiddenDrainTimer;
+        lock (_queueGate)
         {
-            return;
+            if (_disposed)
+            {
+                return;
+            }
+
+            _disposed = true;
+            _hiddenDrainScheduled = false;
+            hiddenDrainTimer = _hiddenDrainTimer;
+            _hiddenDrainTimer = null;
         }
 
-        _disposed = true;
+        hiddenDrainTimer?.Dispose();
         _state.HostVisibilityChanged -= OnHostVisibilityChanged;
-        CancelAllPendingApprovals();
 
         // Never block a background disposal continuation on InvokeAsync().GetAwaiter().GetResult():
         // during app exit the UI thread is waiting for session disposal (or has exited its run loop),
         // which deadlocks if Dispose() synchronously marshals back to the UI thread.
-        if (_dispatcher is null || _dispatcher.CheckAccess() || _dispatcher.IsShutDown)
-        {
-            CleanupOwnedStreamsOnUi();
-        }
-        else
-        {
-            _dispatcher.Post(CleanupOwnedStreamsOnUi);
-        }
+        CancelAllPendingApprovalsInternal(resolutionText: null, nonBlockingUi: true);
+        PostOnUi(CleanupOwnedStreamsOnUi);
 
         _outputSpillStore.Dispose();
     }
@@ -2074,6 +2117,9 @@ public sealed class AwAgentTurnBridge : IDisposable
         CompleteActiveAssistantOnUi(removeIfEmpty: false);
         _completedStreams.Clear();
         _activeToolOutputBuffers.Clear();
+        _pendingHiddenToolOutputs.Clear();
+        _pendingHiddenToolDiffs.Clear();
+        _impactedStatsDirtyWhileHidden = false;
         _spilledToolOutputIds.Clear();
         foreach (var stream in _ownedStreams)
         {
@@ -2092,10 +2138,17 @@ public sealed class AwAgentTurnBridge : IDisposable
         _pendingApprovals[card.Id] = new PendingApprovalEntry
         {
             Card = card,
-            CancelAction = label =>
+            CancelAction = (label, nonBlockingUi) =>
             {
-                RunOnUiSync(() => CompleteApprovalCard(card, label));
                 tcs.TrySetResult(fallbackOnCancelOrTimeout);
+                if (nonBlockingUi)
+                {
+                    PostOnUi(() => CompleteApprovalCard(card, label));
+                }
+                else
+                {
+                    RunOnUiSync(() => CompleteApprovalCard(card, label));
+                }
             },
         };
 
@@ -2134,7 +2187,7 @@ public sealed class AwAgentTurnBridge : IDisposable
 
             if (_pendingApprovals.TryRemove(card.Id, out var entry))
             {
-                entry.CancelAction(label);
+                entry.CancelAction(label, true);
             }
             else
             {
@@ -2238,25 +2291,17 @@ public sealed class AwAgentTurnBridge : IDisposable
         return sb;
     }
 
-    private void ReturnCoalesceBuffer(StringBuilder? sb)
+    private void ReturnCoalesceBufferLocked(StringBuilder sb)
     {
-        if (sb is null)
-        {
-            return;
-        }
-
         sb.Clear();
         if (sb.Capacity > 16 * 1024)
         {
             sb.Capacity = 4096;
         }
 
-        lock (_queueGate)
+        if (_coalescePool.Count < 8)
         {
-            if (_coalescePool.Count < 8)
-            {
-                _coalescePool.Push(sb);
-            }
+            _coalescePool.Push(sb);
         }
     }
 
@@ -2314,11 +2359,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 });
             }
 
-            if (!_flushPosted)
-            {
-                _flushPosted = true;
-                shouldPost = true;
-            }
+            shouldPost = ScheduleDrainLocked(allowHiddenThrottle: !isReplay);
         }
 
         if (shouldPost)
@@ -2382,11 +2423,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 });
             }
 
-            if (!_flushPosted)
-            {
-                _flushPosted = true;
-                shouldPost = true;
-            }
+            shouldPost = ScheduleDrainLocked(allowHiddenThrottle: !isReplay);
         }
 
         if (shouldPost)
@@ -2397,6 +2434,7 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     private void EnqueueRuntimeEvent(AcpRuntimeEvent evt, long turnEpoch, long sessionGeneration, bool isTurnScoped, bool isReplay)
     {
+        var allowHiddenThrottle = !isReplay && CanThrottleWhenHidden(evt);
         var shouldPost = false;
         lock (_queueGate)
         {
@@ -2409,11 +2447,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 Payload = new RuntimeEventPayload(evt),
             });
 
-            if (!_flushPosted)
-            {
-                _flushPosted = true;
-                shouldPost = true;
-            }
+            shouldPost = ScheduleDrainLocked(allowHiddenThrottle);
         }
 
         if (shouldPost)
@@ -2437,7 +2471,79 @@ public sealed class AwAgentTurnBridge : IDisposable
                 Payload = new BarrierActionPayload(action),
             });
 
-            if (!_flushPosted)
+            shouldPost = ScheduleDrainLocked(allowHiddenThrottle: false);
+        }
+
+        if (shouldPost)
+        {
+            DispatchDrain();
+        }
+    }
+
+    private static bool CanThrottleWhenHidden(AcpRuntimeEvent evt) =>
+        evt is AcpToolCallEvent { IsReplay: false } toolEvt
+        && !toolEvt.Update.IsSubagentLaunch
+        && !toolEvt.Update.IsBackground
+        && toolEvt.Update.WorkflowTasks.Count == 0
+        && toolEvt.Update.Status is null or "pending" or "in_progress";
+
+    private bool ScheduleDrainLocked(bool allowHiddenThrottle)
+    {
+        if (_disposed || _flushPosted)
+        {
+            return false;
+        }
+
+        if (allowHiddenThrottle && _dispatcher is not null && !_state.IsHostVisible)
+        {
+            if (!_hiddenDrainScheduled)
+            {
+                _hiddenDrainScheduled = true;
+                if (_hiddenDrainTimer is null)
+                {
+                    _hiddenDrainTimer = _timeProvider.CreateTimer(
+                        static state =>
+                        {
+                            if (state is AwAgentTurnBridge bridge)
+                            {
+                                bridge.OnHiddenDrainTimerTick();
+                            }
+                        },
+                        this,
+                        HiddenDrainInterval,
+                        Timeout.InfiniteTimeSpan);
+                }
+                else
+                {
+                    _hiddenDrainTimer.Change(HiddenDrainInterval, Timeout.InfiniteTimeSpan);
+                }
+            }
+
+            return false;
+        }
+
+        _flushPosted = true;
+        if (_hiddenDrainScheduled)
+        {
+            _hiddenDrainScheduled = false;
+            _hiddenDrainTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+        }
+
+        return true;
+    }
+
+    private void OnHiddenDrainTimerTick()
+    {
+        var shouldPost = false;
+        lock (_queueGate)
+        {
+            if (_disposed || !_hiddenDrainScheduled)
+            {
+                return;
+            }
+
+            _hiddenDrainScheduled = false;
+            if (!_flushPosted && _eventQueue.Count > 0)
             {
                 _flushPosted = true;
                 shouldPost = true;
@@ -2468,6 +2574,12 @@ public sealed class AwAgentTurnBridge : IDisposable
         lock (_queueGate)
         {
             _flushPosted = false;
+            if (_hiddenDrainScheduled)
+            {
+                _hiddenDrainScheduled = false;
+                _hiddenDrainTimer?.Change(Timeout.InfiniteTimeSpan, Timeout.InfiniteTimeSpan);
+            }
+
             if (_eventQueue.Count == 0)
             {
                 return;
@@ -2705,16 +2817,33 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
         finally
         {
+            var hasCoalesced = false;
             for (var i = 0; i < batch.Count; i++)
             {
-                switch (batch[i].Payload)
+                if (batch[i].Payload is TextDeltaPayload { CoalescedBuffer: not null }
+                    or ToolStdoutDeltaPayload { CoalescedBuffer: not null })
                 {
-                    case TextDeltaPayload { CoalescedBuffer: { } sb }:
-                        ReturnCoalesceBuffer(sb);
-                        break;
-                    case ToolStdoutDeltaPayload { CoalescedBuffer: { } sb }:
-                        ReturnCoalesceBuffer(sb);
-                        break;
+                    hasCoalesced = true;
+                    break;
+                }
+            }
+
+            if (hasCoalesced)
+            {
+                lock (_queueGate)
+                {
+                    for (var i = 0; i < batch.Count; i++)
+                    {
+                        switch (batch[i].Payload)
+                        {
+                            case TextDeltaPayload { CoalescedBuffer: { } sb }:
+                                ReturnCoalesceBufferLocked(sb);
+                                break;
+                            case ToolStdoutDeltaPayload { CoalescedBuffer: { } sb }:
+                                ReturnCoalesceBufferLocked(sb);
+                                break;
+                        }
+                    }
                 }
             }
 
@@ -2784,6 +2913,9 @@ public sealed class AwAgentTurnBridge : IDisposable
                     _state.Messages.Clear();
                     _impactedDiffStats.Clear();
                     _impactedFileDetails.Clear();
+                    _pendingHiddenToolDiffs.Clear();
+                    _pendingHiddenToolOutputs.Clear();
+                    _impactedStatsDirtyWhileHidden = false;
                     RefreshImpactedStatsOnUi();
                     HydrationSource = AwTimelineHydrationSource.LiveAcp;
                 }
@@ -3154,9 +3286,28 @@ public sealed class AwAgentTurnBridge : IDisposable
                     var toolName = !string.IsNullOrWhiteSpace(update.Name)
                         ? update.Name
                         : (!string.IsNullOrWhiteSpace(update.Title) ? update.Title : step.Title);
-                    var outputSummary = !string.IsNullOrWhiteSpace(update.Stderr)
-                        ? update.Stderr
-                        : (!string.IsNullOrWhiteSpace(update.Stdout) ? update.Stdout : step.TerminalOutput);
+                    string? outputSummary;
+                    if (!string.IsNullOrWhiteSpace(update.Stderr))
+                    {
+                        outputSummary = update.Stderr;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(update.Stdout))
+                    {
+                        outputSummary = update.Stdout;
+                    }
+                    else if (!string.IsNullOrWhiteSpace(step.TerminalOutput))
+                    {
+                        outputSummary = step.TerminalOutput;
+                    }
+                    else if (_activeToolOutputBuffers.TryGetValue(step.Id, out var pendingBuf) && pendingBuf.Length > 0)
+                    {
+                        outputSummary = pendingBuf.ToString(0, Math.Min(240, pendingBuf.Length));
+                    }
+                    else
+                    {
+                        outputSummary = null;
+                    }
+
                     if (outputSummary is { Length: > 240 })
                     {
                         outputSummary = outputSummary[..240];
@@ -3209,7 +3360,15 @@ public sealed class AwAgentTurnBridge : IDisposable
             }
 
             AppendBounded(outBuf, update.StdoutDelta, MaxToolOutputChars, "… (output truncated)\n");
-            step.TerminalOutput = outBuf.ToString();
+            if (_state.IsHostVisible)
+            {
+                _pendingHiddenToolOutputs.Remove(step.Id);
+                step.TerminalOutput = outBuf.ToString();
+            }
+            else
+            {
+                _pendingHiddenToolOutputs[step.Id] = step;
+            }
         }
         else if (!string.IsNullOrEmpty(update.Stdout))
         {
@@ -3226,6 +3385,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             var bounded = TruncateHeadTail(update.Stdout, MaxToolOutputChars, "… (output truncated)\n");
             step.TerminalOutput = bounded;
             _activeToolOutputBuffers.Remove(step.Id);
+            _pendingHiddenToolOutputs.Remove(step.Id);
         }
         else if (update.TextOutputs.Count > 0)
         {
@@ -3242,6 +3402,7 @@ public sealed class AwAgentTurnBridge : IDisposable
 
             step.TerminalOutput = TruncateHeadTail(joined, MaxToolOutputChars, "… (output truncated)\n");
             _activeToolOutputBuffers.Remove(step.Id);
+            _pendingHiddenToolOutputs.Remove(step.Id);
         }
 
         if (!string.IsNullOrEmpty(update.Stderr))
@@ -3251,7 +3412,16 @@ public sealed class AwAgentTurnBridge : IDisposable
 
         if (update.Diffs.Count > 0)
         {
-            ApplyDiffToToolStep(step, update.Diffs[0]);
+            if (_state.IsHostVisible)
+            {
+                _pendingHiddenToolDiffs.Remove(step.Id);
+                ApplyDiffToToolStep(step, update.Diffs[0]);
+            }
+            else
+            {
+                _pendingHiddenToolDiffs[step.Id] = (step, BoundDiffForRetention(update.Diffs[0]));
+            }
+
             RecordImpactedDiffsOnUi(step.Id, update.Diffs);
         }
     }
@@ -3896,16 +4066,16 @@ public sealed class AwAgentTurnBridge : IDisposable
 
                     var normalizedPath = diff.Path.Trim();
                     var pathKey = OperatingSystem.IsLinux() ? normalizedPath : normalizedPath.ToLowerInvariant();
-                    var (added, removed) = CountDiffLines(diff);
-                    var status = string.IsNullOrEmpty(diff.OldText) && !string.IsNullOrEmpty(diff.NewText)
-                        ? "A"
-                        : (!string.IsNullOrEmpty(diff.OldText) && string.IsNullOrEmpty(diff.NewText) ? "D" : "M");
                     var boundedOriginal = diff.OldText is { Length: > MaxToolDiffTextChars }
                         ? diff.OldText[..MaxToolDiffTextChars]
                         : diff.OldText;
                     var boundedModified = diff.NewText is { Length: > MaxToolDiffTextChars }
                         ? diff.NewText[..MaxToolDiffTextChars]
                         : diff.NewText;
+                    var (added, removed) = CountDiffLines(diff.GitPatch, boundedOriginal, boundedModified);
+                    var status = string.IsNullOrEmpty(diff.OldText) && !string.IsNullOrEmpty(diff.NewText)
+                        ? "A"
+                        : (!string.IsNullOrEmpty(diff.OldText) && string.IsNullOrEmpty(diff.NewText) ? "D" : "M");
                     impactedDiffs.Add(new HydratedImpactedDiff(
                         StepId: step.Id,
                         PathKey: pathKey,
@@ -4146,6 +4316,9 @@ public sealed class AwAgentTurnBridge : IDisposable
                 _state.Messages.Clear();
                 _impactedDiffStats.Clear();
                 _impactedFileDetails.Clear();
+                _pendingHiddenToolDiffs.Clear();
+                _pendingHiddenToolOutputs.Clear();
+                _impactedStatsDirtyWhileHidden = false;
             }
 
             foreach (var msg in materialization.Messages)
@@ -4670,6 +4843,8 @@ public sealed class AwAgentTurnBridge : IDisposable
             _state.Composer.SelectedModelIconKey = matched.ModelIconKey ?? _state.AgentId;
             _state.Composer.EnginePicker.SelectedEngineId = _state.AgentId;
             _state.Composer.EnginePicker.SelectModel(matched.Id);
+            _state.Composer.EnginePicker.PreviewEffortModelLabel = matched.Label;
+            _state.Composer.EnginePicker.PreviewEffortModelIconKey = matched.ModelIconKey ?? _state.AgentId;
             _state.Composer.ShowModelSelector = true;
         }
     }
@@ -4770,23 +4945,93 @@ public sealed class AwAgentTurnBridge : IDisposable
 
             var normalizedPath = diff.Path.Trim();
             var pathKey = OperatingSystem.IsLinux() ? normalizedPath : normalizedPath.ToLowerInvariant();
-            var (added, removed) = CountDiffLines(diff);
-            var key = (stepId, pathKey);
-            _impactedDiffStats[key] = (added, removed);
-
-            var status = string.IsNullOrEmpty(diff.OldText) && !string.IsNullOrEmpty(diff.NewText)
-                ? "A"
-                : (!string.IsNullOrEmpty(diff.OldText) && string.IsNullOrEmpty(diff.NewText) ? "D" : "M");
             var boundedOriginal = diff.OldText is { Length: > MaxToolDiffTextChars }
                 ? diff.OldText[..MaxToolDiffTextChars]
                 : diff.OldText;
             var boundedModified = diff.NewText is { Length: > MaxToolDiffTextChars }
                 ? diff.NewText[..MaxToolDiffTextChars]
                 : diff.NewText;
+            var (added, removed) = CountDiffLines(diff.GitPatch, boundedOriginal, boundedModified);
+            var key = (stepId, pathKey);
+            _impactedDiffStats[key] = (added, removed);
+
+            var status = string.IsNullOrEmpty(diff.OldText) && !string.IsNullOrEmpty(diff.NewText)
+                ? "A"
+                : (!string.IsNullOrEmpty(diff.OldText) && string.IsNullOrEmpty(diff.NewText) ? "D" : "M");
             RecordImpactedFileDetailOnUi(pathKey, normalizedPath, status, boundedOriginal, boundedModified);
         }
 
-        RefreshImpactedStatsOnUi(pathComparer);
+        if (_state.IsHostVisible)
+        {
+            _impactedStatsDirtyWhileHidden = false;
+            RefreshImpactedStatsOnUi(pathComparer);
+        }
+        else
+        {
+            _impactedStatsDirtyWhileHidden = true;
+        }
+    }
+
+    private static AcpToolDiff BoundDiffForRetention(AcpToolDiff diff)
+    {
+        var boundedOld = diff.OldText is { Length: > MaxToolDiffTextChars } oldText
+            ? oldText[..MaxToolDiffTextChars]
+            : diff.OldText;
+        var boundedNew = diff.NewText is { Length: > MaxToolDiffTextChars } newText
+            ? newText[..MaxToolDiffTextChars]
+            : diff.NewText;
+        if (ReferenceEquals(boundedOld, diff.OldText) && ReferenceEquals(boundedNew, diff.NewText))
+        {
+            return diff;
+        }
+
+        return new AcpToolDiff
+        {
+            Path = diff.Path,
+            OldText = boundedOld,
+            NewText = boundedNew,
+            GitPatch = diff.GitPatch,
+            Operation = diff.Operation,
+        };
+    }
+
+    private void FlushDeferredHiddenToolOutputsOnUi()
+    {
+        if (_pendingHiddenToolOutputs.Count == 0)
+        {
+            return;
+        }
+
+        foreach (var (stepId, step) in _pendingHiddenToolOutputs)
+        {
+            if (_activeToolOutputBuffers.TryGetValue(stepId, out var outBuf))
+            {
+                step.TerminalOutput = outBuf.ToString();
+            }
+        }
+
+        _pendingHiddenToolOutputs.Clear();
+    }
+
+    private void FlushDeferredHiddenUiUpdatesOnUi()
+    {
+        FlushDeferredHiddenToolOutputsOnUi();
+
+        if (_pendingHiddenToolDiffs.Count > 0)
+        {
+            foreach (var (_, entry) in _pendingHiddenToolDiffs)
+            {
+                ApplyDiffToToolStep(entry.Step, entry.Diff);
+            }
+
+            _pendingHiddenToolDiffs.Clear();
+        }
+
+        if (_impactedStatsDirtyWhileHidden)
+        {
+            _impactedStatsDirtyWhileHidden = false;
+            RefreshImpactedStatsOnUi();
+        }
     }
 
     private void RecordImpactedFileDetailOnUi(
@@ -4973,24 +5218,24 @@ public sealed class AwAgentTurnBridge : IDisposable
         return $"{tokens.ToString(CultureInfo.InvariantCulture)} tok";
     }
 
-    private static (int Added, int Removed) CountDiffLines(AcpToolDiff diff)
+    private static (int Added, int Removed) CountDiffLines(string? gitPatch, string? boundedOldText, string? boundedNewText)
     {
         var added = 0;
         var removed = 0;
-        if (!string.IsNullOrWhiteSpace(diff.GitPatch))
+        if (!string.IsNullOrWhiteSpace(gitPatch))
         {
-            foreach (var raw in diff.GitPatch.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+            foreach (var raw in gitPatch.AsSpan().EnumerateLines())
             {
                 if (raw.StartsWith("+++", StringComparison.Ordinal) || raw.StartsWith("---", StringComparison.Ordinal))
                 {
                     continue;
                 }
 
-                if (raw.StartsWith('+'))
+                if (raw.Length > 0 && raw[0] == '+')
                 {
                     added++;
                 }
-                else if (raw.StartsWith('-'))
+                else if (raw.Length > 0 && raw[0] == '-')
                 {
                     removed++;
                 }
@@ -4999,9 +5244,9 @@ public sealed class AwAgentTurnBridge : IDisposable
             return (added, removed);
         }
 
-        if (!string.IsNullOrEmpty(diff.OldText) && !string.IsNullOrEmpty(diff.NewText))
+        if (!string.IsNullOrEmpty(boundedOldText) && !string.IsNullOrEmpty(boundedNewText))
         {
-            var hunks = GitLineDiff.ComputeHunks(diff.OldText, diff.NewText);
+            var hunks = GitLineDiff.ComputeHunks(boundedOldText, boundedNewText);
             foreach (var hunk in hunks)
             {
                 switch (hunk.Kind)
@@ -5022,17 +5267,31 @@ public sealed class AwAgentTurnBridge : IDisposable
             return (added, removed);
         }
 
-        if (!string.IsNullOrEmpty(diff.OldText))
+        if (!string.IsNullOrEmpty(boundedOldText))
         {
-            removed = diff.OldText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Length;
+            removed = CountNewlineDelimitedLines(boundedOldText);
         }
 
-        if (!string.IsNullOrEmpty(diff.NewText))
+        if (!string.IsNullOrEmpty(boundedNewText))
         {
-            added = diff.NewText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n').Length;
+            added = CountNewlineDelimitedLines(boundedNewText);
         }
 
         return (added, removed);
+    }
+
+    private static int CountNewlineDelimitedLines(string text)
+    {
+        var lines = 1;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\n')
+            {
+                lines++;
+            }
+        }
+
+        return lines;
     }
 
     private void ApplyCommandsOnUi(IReadOnlyList<AcpAvailableCommand> commands)
@@ -5117,60 +5376,68 @@ public sealed class AwAgentTurnBridge : IDisposable
 
         RunOnUiSync(() =>
         {
-            if (_disposed || _activeAssistantItem is not { IsStreaming: true } active)
+            if (_disposed)
             {
                 return;
             }
 
-            if (_hasUnflushedThinking && _activeThinkingBuffer is { Length: > 0 } thinking)
-            {
-                _lastThinkingFlushTimestamp = _timeProvider.GetTimestamp();
-                _hasUnflushedThinking = false;
-                active.ThinkingText = thinking.ToString();
-            }
-
             var pushedBacklog = false;
-            if (active.ActiveMarkdownStream is { } existingStream)
+            if (_activeAssistantItem is { IsStreaming: true } active)
             {
-                if (_pendingHiddenMarkdownDelta is { Length: > 0 } delta)
+                if (_hasUnflushedThinking && _activeThinkingBuffer is { Length: > 0 } thinking)
                 {
-                    if (delta.Length <= MaxWarmDeltaPushChars)
+                    _lastThinkingFlushTimestamp = _timeProvider.GetTimestamp();
+                    _hasUnflushedThinking = false;
+                    active.ThinkingText = thinking.ToString();
+                }
+
+                if (active.ActiveMarkdownStream is { } existingStream)
+                {
+                    if (_pendingHiddenMarkdownDelta is { Length: > 0 } delta)
                     {
-                        try
+                        if (delta.Length <= MaxWarmDeltaPushChars)
                         {
-                            existingStream.Push(delta.ToString());
-                            delta.Clear();
-                            pushedBacklog = true;
+                            try
+                            {
+                                existingStream.Push(delta.ToString());
+                                delta.Clear();
+                                pushedBacklog = true;
+                            }
+                            catch (ArgumentOutOfRangeException)
+                            {
+                                ReplaceActiveStreamWithCatchupOnUi(active, existingStream);
+                                pushedBacklog = true;
+                            }
                         }
-                        catch (ArgumentOutOfRangeException)
+                        else
                         {
+                            // Large hidden delta: replace with an instant catch-up stream seeded from the full buffer
+                            // rather than dumping thousands of chars into a smooth StreamPacer.
                             ReplaceActiveStreamWithCatchupOnUi(active, existingStream);
                             pushedBacklog = true;
                         }
                     }
-                    else
+                }
+                else if (active.ActiveMarkdownSegment is not null)
+                {
+                    var backlog = ActiveSegmentBacklog();
+                    var resumedStream = AwMarkdownServicesFactory.CreateStream(_markdownServices, smooth: backlog is null);
+                    _ownedStreams.Add(resumedStream);
+                    if (backlog is not null)
                     {
-                        // Large hidden delta: replace with an instant catch-up stream seeded from the full buffer
-                        // rather than dumping thousands of chars into a smooth StreamPacer.
-                        ReplaceActiveStreamWithCatchupOnUi(active, existingStream);
+                        resumedStream.Push(backlog);
                         pushedBacklog = true;
                     }
-                }
-            }
-            else if (active.ActiveMarkdownSegment is not null)
-            {
-                var backlog = ActiveSegmentBacklog();
-                var resumedStream = AwMarkdownServicesFactory.CreateStream(_markdownServices, smooth: backlog is null);
-                _ownedStreams.Add(resumedStream);
-                if (backlog is not null)
-                {
-                    resumedStream.Push(backlog);
-                    pushedBacklog = true;
-                }
 
-                _pendingHiddenMarkdownDelta?.Clear();
-                active.SetActiveMarkdownStream(resumedStream);
+                    _pendingHiddenMarkdownDelta?.Clear();
+                    active.SetActiveMarkdownStream(resumedStream);
+                }
             }
+
+            // Drain any hidden-throttled queue items now that the stream backlog is caught up (preserving FIFO order),
+            // then flush deferred tool stdout/diffs and impacted file stats in one batch.
+            DrainEventQueueOnUi();
+            FlushDeferredHiddenUiUpdatesOnUi();
 
             if (pushedBacklog)
             {
@@ -5315,6 +5582,12 @@ public sealed class AwAgentTurnBridge : IDisposable
                 _completedStreams.Enqueue((item, activeSegment, completedStream));
                 PruneCompletedStreamsOnUi();
             }
+        }
+
+        FlushDeferredHiddenToolOutputsOnUi();
+        if (_state.IsHostVisible || _dispatcher is null)
+        {
+            FlushDeferredHiddenUiUpdatesOnUi();
         }
 
         _activeAssistantItem = null;
@@ -5516,6 +5789,17 @@ public sealed class AwAgentTurnBridge : IDisposable
         _dispatcher.InvokeAsync(action).GetAwaiter().GetResult();
     }
 
+    private void PostOnUi(Action action)
+    {
+        if (_dispatcher is null || _dispatcher.CheckAccess() || _dispatcher.IsShutDown)
+        {
+            action();
+            return;
+        }
+
+        _dispatcher.Post(action);
+    }
+
     private string NextId(string prefix) =>
         $"{prefix}-{Interlocked.Increment(ref _sequenceCounter).ToString(CultureInfo.InvariantCulture)}";
 
@@ -5664,9 +5948,9 @@ public sealed class AwAgentTurnBridge : IDisposable
         if (!string.IsNullOrWhiteSpace(diff.GitPatch))
         {
             var truncated = false;
-            foreach (var raw in diff.GitPatch.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+            foreach (var rawSpan in diff.GitPatch.AsSpan().EnumerateLines())
             {
-                if (raw.StartsWith("+++", StringComparison.Ordinal) || raw.StartsWith("---", StringComparison.Ordinal))
+                if (rawSpan.StartsWith("+++", StringComparison.Ordinal) || rawSpan.StartsWith("---", StringComparison.Ordinal))
                 {
                     continue;
                 }
@@ -5677,11 +5961,12 @@ public sealed class AwAgentTurnBridge : IDisposable
                     break;
                 }
 
-                if (raw.StartsWith('+'))
+                var raw = rawSpan.ToString();
+                if (rawSpan.Length > 0 && rawSpan[0] == '+')
                 {
                     step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Add, raw));
                 }
-                else if (raw.StartsWith('-'))
+                else if (rawSpan.Length > 0 && rawSpan[0] == '-')
                 {
                     step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Remove, raw));
                 }
@@ -5700,9 +5985,9 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         var truncatedInline = false;
-        if (!string.IsNullOrEmpty(diff.OldText))
+        if (!string.IsNullOrEmpty(step.DiffOriginal))
         {
-            foreach (var oldLine in diff.OldText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+            foreach (var oldLine in step.DiffOriginal.AsSpan().EnumerateLines())
             {
                 if (step.DiffLines.Count >= MaxToolDiffLines)
                 {
@@ -5710,13 +5995,13 @@ public sealed class AwAgentTurnBridge : IDisposable
                     break;
                 }
 
-                step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Remove, "- " + oldLine));
+                step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Remove, string.Concat("- ".AsSpan(), oldLine)));
             }
         }
 
-        if (!truncatedInline && !string.IsNullOrEmpty(diff.NewText))
+        if (!truncatedInline && !string.IsNullOrEmpty(step.DiffModified))
         {
-            foreach (var newLine in diff.NewText.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n'))
+            foreach (var newLine in step.DiffModified.AsSpan().EnumerateLines())
             {
                 if (step.DiffLines.Count >= MaxToolDiffLines)
                 {
@@ -5724,7 +6009,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                     break;
                 }
 
-                step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Add, "+ " + newLine));
+                step.DiffLines.Add(new AwDiffLine(AwDiffLineKind.Add, string.Concat("+ ".AsSpan(), newLine)));
             }
         }
 
@@ -6031,24 +6316,64 @@ public sealed class AwAgentTurnBridge : IDisposable
             : null;
         if (fullPath is null && !string.IsNullOrWhiteSpace(image.Base64Data))
         {
-            try
+            if (_dispatcher is not null && !_dispatcher.IsShutDown)
             {
-                var ext = (image.MimeType ?? string.Empty).ToLowerInvariant() switch
+                var chipId = NextId("img");
+                var placeholderLabel = !string.IsNullOrWhiteSpace(image.AltText) ? image.AltText : "Image";
+                assistant.Attachments.Add(new AwAttachmentChip(
+                    Id: chipId,
+                    Label: placeholderLabel,
+                    FullPath: null,
+                    IsImage: true,
+                    ThumbnailTooltip: image.Uri ?? placeholderLabel,
+                    CanRemove: false));
+                _turnProducedVisibleOutput = true;
+
+                var base64Data = image.Base64Data;
+                var mimeType = image.MimeType;
+                var altText = image.AltText;
+                var uri = image.Uri;
+                _ = Task.Run(() =>
                 {
-                    "image/jpeg" or "image/jpg" => ".jpg",
-                    "image/webp" => ".webp",
-                    "image/gif" => ".gif",
-                    _ => ".png",
-                };
-                var dir = Path.Combine(Path.GetTempPath(), "octopus-agent-images");
-                Directory.CreateDirectory(dir);
-                var file = Path.Combine(dir, $"img-{Guid.NewGuid():N}{ext}");
-                File.WriteAllBytes(file, Convert.FromBase64String(image.Base64Data));
-                fullPath = file;
+                    var writtenPath = TryWriteGeneratedImageFile(base64Data, mimeType);
+                    if (string.IsNullOrWhiteSpace(writtenPath) || _disposed)
+                    {
+                        return;
+                    }
+
+                    PostOnUi(() =>
+                    {
+                        if (_disposed)
+                        {
+                            return;
+                        }
+
+                        var finalLabel = !string.IsNullOrWhiteSpace(altText)
+                            ? altText
+                            : Path.GetFileName(writtenPath);
+                        var updatedChip = new AwAttachmentChip(
+                            Id: chipId,
+                            Label: finalLabel,
+                            FullPath: writtenPath,
+                            IsImage: true,
+                            ThumbnailTooltip: uri ?? writtenPath,
+                            CanRemove: false);
+                        for (var i = 0; i < assistant.Attachments.Count; i++)
+                        {
+                            if (string.Equals(assistant.Attachments[i].Id, chipId, StringComparison.Ordinal))
+                            {
+                                assistant.Attachments[i] = updatedChip;
+                                return;
+                            }
+                        }
+
+                        assistant.Attachments.Add(updatedChip);
+                    });
+                });
+                return;
             }
-            catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
-            {
-            }
+
+            fullPath = TryWriteGeneratedImageFile(image.Base64Data, image.MimeType);
         }
 
         var label = !string.IsNullOrWhiteSpace(image.AltText)
@@ -6062,6 +6387,29 @@ public sealed class AwAgentTurnBridge : IDisposable
             ThumbnailTooltip: image.Uri ?? fullPath ?? label,
             CanRemove: false));
         _turnProducedVisibleOutput = true;
+    }
+
+    private static string? TryWriteGeneratedImageFile(string base64Data, string? mimeType)
+    {
+        try
+        {
+            var ext = (mimeType ?? string.Empty).ToLowerInvariant() switch
+            {
+                "image/jpeg" or "image/jpg" => ".jpg",
+                "image/webp" => ".webp",
+                "image/gif" => ".gif",
+                _ => ".png",
+            };
+            var dir = Path.Combine(Path.GetTempPath(), "octopus-agent-images");
+            Directory.CreateDirectory(dir);
+            var file = Path.Combine(dir, $"img-{Guid.NewGuid():N}{ext}");
+            File.WriteAllBytes(file, Convert.FromBase64String(base64Data));
+            return file;
+        }
+        catch (Exception ex) when (ex is FormatException or IOException or UnauthorizedAccessException)
+        {
+            return null;
+        }
     }
 
     private void HandleGeneratedAudioOnUi(AcpAudioContent audio)

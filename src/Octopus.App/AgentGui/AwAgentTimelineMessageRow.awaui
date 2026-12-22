@@ -37,12 +37,9 @@
                     @if (Item.HasSentQuotes)
                     {
                         <div class="aw-sent-quotes-list" data-slot="timeline-user-sent-quotes">
-                            @foreach (var sq in Item.SentQuotes)
+                            @foreach (var sq in Item.EffectiveSentQuotes)
                             {
-                                <div @key="@sq.Id" class="aw-sent-quote-card">
-                                    <span class="@(sq.IsUserSource ? "aw-composer-quote-accent user" : "aw-composer-quote-accent")"></span>
-                                    <text class="aw-sent-quote-text">@sq.PreviewText</text>
-                                </div>
+                                <AwSentQuoteCard @key="@sq.Id" Quote="@sq" />
                             }
                         </div>
                     }
@@ -74,31 +71,35 @@
                     }
 
                     @{
-                        var segments = AwMentionHighlighter.Parse(DisplayUserText);
+                        var userBodyText = DisplayUserText;
+                    }
+                    @if (!string.IsNullOrEmpty(userBodyText))
+                    {
+                        var segments = AwMentionHighlighter.Parse(userBodyText);
                         var hasMentionSegment = segments.Any(static s => s.IsMention);
-                    }
-                    @if (!hasMentionSegment)
-                    {
-                        <div class="aw-user-body-plain" data-slot="timeline-user-body">
-                            <text class="aw-user-body-text">@DisplayUserText</text>
-                        </div>
-                    }
-                    else
-                    {
-                        <div style="display: flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px;" data-slot="timeline-user-body">
-                            @for (var i = 0; i < segments.Count; i++)
-                            {
-                                var seg = segments[i];
-                                @if (seg.IsMention)
+                        @if (!hasMentionSegment)
+                        {
+                            <div class="aw-user-body-plain" data-slot="timeline-user-body">
+                                <text class="aw-user-body-text">@userBodyText</text>
+                            </div>
+                        }
+                        else
+                        {
+                            <div style="display: flex; flex-direction: row; flex-wrap: wrap; align-items: baseline; gap: 2px;" data-slot="timeline-user-body">
+                                @for (var i = 0; i < segments.Count; i++)
                                 {
-                                    <span @key="@($"m-{i}")" class="aw-mention-inline" data-slot="timeline-mention-highlight">@seg.Text</span>
+                                    var seg = segments[i];
+                                    @if (seg.IsMention)
+                                    {
+                                        <span @key="@($"m-{i}")" class="aw-mention-inline" data-slot="timeline-mention-highlight">@seg.Text</span>
+                                    }
+                                    else
+                                    {
+                                        <text @key="@($"t-{i}")" class="aw-user-body-text">@seg.Text</text>
+                                    }
                                 }
-                                else
-                                {
-                                    <text @key="@($"t-{i}")" class="aw-user-body-text">@seg.Text</text>
-                                }
-                            }
-                        </div>
+                            </div>
+                        }
                     }
 
                     @if (Item.CanCollapseUserTurn)
@@ -486,7 +487,10 @@
                     {
                         var liveMarkdown = Item.IsStreaming && !markdown.IsSealed;
                         var capturedMarkdownId = markdown.Id;
-                        <div @key="@markdown.Id" data-slot="timeline-markdown-body" data-segment-id="@markdown.Id">
+                        <div @key="@markdown.Id"
+                             data-slot="timeline-markdown-body"
+                             data-segment-id="@markdown.Id"
+                             style="@GetMarkdownHostStyle(markdown)">
                             <Markdown Stream="@markdown.Stream"
                                       Text="@(markdown.Stream is null ? markdown.Text : null)"
                                       Services="@EffectiveServices"
@@ -791,10 +795,13 @@
 
                         @if (approval.Kind == AwApprovalKind.Plan && approval.HasPlanMarkdown)
                         {
-                            <div class="aw-approval-plan-md" data-slot="approval-plan-markdown">
+                            <div class="aw-approval-plan-md"
+                                 data-slot="approval-plan-markdown"
+                                 style="@GetPlanMarkdownHostStyle(approval)">
                                 <Markdown Text="@approval.PlanMarkdown"
                                           Services="@EffectiveServices"
                                           OpensLinks="false"
+                                          OnReady="RegisterPlanMarkdown"
                                           OnLinkClicked="HandleMarkdownLinkClicked" />
                             </div>
                         }
@@ -1111,6 +1118,11 @@
     private readonly List<AwApprovalQuestionState> _subscribedApprovalQuestions = [];
     private readonly List<AwPluginLiveSurface> _mountedTimelineCards = [];
     private readonly Dictionary<string, global::AwA.Arc.Markdown> _mountedMarkdowns = new(StringComparer.Ordinal);
+    private readonly HashSet<string> _renderedMarkdownIds = new(StringComparer.Ordinal);
+    private global::AwA.Arc.Markdown? _mountedPlanMarkdown;
+    private bool _planMarkdownRendered;
+    private global::AwAUI.UI.UIRoot? _subscribedRoot;
+    private int _layoutPassesSinceMount;
     private AwPluginLiveSurface? _activeTimelinePopover;
     private string? _activeTimelinePopoverKey;
     private string? _lastTimelineCardFingerprint;
@@ -1139,6 +1151,197 @@
         if (!string.IsNullOrEmpty(segmentId))
         {
             _mountedMarkdowns[segmentId] = markdown;
+        }
+    }
+
+    private void RegisterPlanMarkdown(global::AwA.Arc.Markdown markdown)
+    {
+        _mountedPlanMarkdown = markdown;
+    }
+
+    private string? GetMarkdownHostStyle(AwMarkdownSegment markdown)
+    {
+        if (_renderedMarkdownIds.Contains(markdown.Id))
+        {
+            return null;
+        }
+
+        if (markdown.LastMeasuredHeight > 0.5)
+        {
+            return FormattableString.Invariant($"min-height: {markdown.LastMeasuredHeight:0.##}px;");
+        }
+
+        // Hold an initial floor matching ItemsRepeater's EstimatedItemHeight (96px - ~42px row chrome)
+        // on frame 1 while MarkdownView mounts so unmeasured rows never dip downward before expanding.
+        if (!Item.IsStreaming && !string.IsNullOrWhiteSpace(markdown.Text))
+        {
+            return "min-height: 54px;";
+        }
+
+        return null;
+    }
+
+    private string? GetPlanMarkdownHostStyle(AwApprovalCardState approval)
+    {
+        if (_planMarkdownRendered)
+        {
+            return null;
+        }
+
+        if (approval.LastMeasuredPlanHeight > 0.5)
+        {
+            return FormattableString.Invariant($"min-height: {approval.LastMeasuredPlanHeight:0.##}px;");
+        }
+
+        return "min-height: 54px;";
+    }
+
+    private void SubscribeRootLayout()
+    {
+        var root = Root;
+        if (ReferenceEquals(_subscribedRoot, root))
+        {
+            return;
+        }
+
+        UnsubscribeRootLayout();
+        if (root is not null)
+        {
+            _subscribedRoot = root;
+            _subscribedRoot.LayoutCompleted += HandleRootLayoutCompleted;
+        }
+    }
+
+    private void UnsubscribeRootLayout()
+    {
+        if (_subscribedRoot is null)
+        {
+            return;
+        }
+
+        _subscribedRoot.LayoutCompleted -= HandleRootLayoutCompleted;
+        _subscribedRoot = null;
+    }
+
+    private static bool TryReadMarkdownElementMetrics(global::AwA.Arc.Markdown markdown, out double height, out bool hasBlocks)
+    {
+        height = 0.0;
+        hasBlocks = false;
+        var view = markdown.View;
+        if (view is null)
+        {
+            return false;
+        }
+
+        var roots = view.GetRootElements();
+        if (roots.Count == 0)
+        {
+            return false;
+        }
+
+        var el = roots[0];
+        if (!el.IsRendered)
+        {
+            return false;
+        }
+
+        hasBlocks = el.Children.Count > 0;
+        var h = el.BoundingRect.Height;
+        if (double.IsFinite(h) && h > 0.5)
+        {
+            height = h;
+            return true;
+        }
+
+        return false;
+    }
+
+    private void SnapshotMarkdownHeights()
+    {
+        if (_mountedMarkdowns.Count > 0 && Item.Kind == AwTimelineItemKind.Assistant)
+        {
+            foreach (var seg in Item.GetRenderSegments())
+            {
+                if (seg is AwMarkdownSegment mdSeg
+                    && _mountedMarkdowns.TryGetValue(mdSeg.Id, out var md)
+                    && TryReadMarkdownElementMetrics(md, out var height, out var hasBlocks)
+                    && hasBlocks)
+                {
+                    mdSeg.LastMeasuredHeight = height;
+                }
+            }
+        }
+
+        if (_mountedPlanMarkdown is { } planMd
+            && Item.Approval is { Kind: AwApprovalKind.Plan, HasPlanMarkdown: true } approval
+            && TryReadMarkdownElementMetrics(planMd, out var planHeight, out var planHasBlocks)
+            && planHasBlocks)
+        {
+            approval.LastMeasuredPlanHeight = planHeight;
+        }
+    }
+
+    private void HandleRootLayoutCompleted(global::AwAUI.UI.UIRoot root)
+    {
+        if (!IsMounted || !IsHostCurrentlyVisible || (_mountedMarkdowns.Count == 0 && _mountedPlanMarkdown is null))
+        {
+            return;
+        }
+
+        _layoutPassesSinceMount++;
+        var needsInvalidate = false;
+
+        if (_mountedMarkdowns.Count > 0 && Item.Kind == AwTimelineItemKind.Assistant)
+        {
+            foreach (var seg in Item.GetRenderSegments())
+            {
+                if (seg is not AwMarkdownSegment mdSeg || !mdSeg.HasContent)
+                {
+                    continue;
+                }
+
+                if (!_mountedMarkdowns.TryGetValue(mdSeg.Id, out var md))
+                {
+                    continue;
+                }
+
+                if (TryReadMarkdownElementMetrics(md, out var height, out var hasBlocks) && hasBlocks)
+                {
+                    mdSeg.LastMeasuredHeight = height;
+                    if (_renderedMarkdownIds.Add(mdSeg.Id))
+                    {
+                        needsInvalidate = true;
+                    }
+                }
+                else if (!_renderedMarkdownIds.Contains(mdSeg.Id) && _layoutPassesSinceMount >= 2)
+                {
+                    _renderedMarkdownIds.Add(mdSeg.Id);
+                    needsInvalidate = true;
+                }
+            }
+        }
+
+        if (_mountedPlanMarkdown is { } planMd && Item.Approval is { Kind: AwApprovalKind.Plan, HasPlanMarkdown: true } approval)
+        {
+            if (TryReadMarkdownElementMetrics(planMd, out var planHeight, out var planHasBlocks) && planHasBlocks)
+            {
+                approval.LastMeasuredPlanHeight = planHeight;
+                if (!_planMarkdownRendered)
+                {
+                    _planMarkdownRendered = true;
+                    needsInvalidate = true;
+                }
+            }
+            else if (!_planMarkdownRendered && _layoutPassesSinceMount >= 2)
+            {
+                _planMarkdownRendered = true;
+                needsInvalidate = true;
+            }
+        }
+
+        if (needsInvalidate)
+        {
+            Invalidate();
         }
     }
 
@@ -1230,7 +1433,7 @@
         else
         {
             var rawText = Item.Kind == AwTimelineItemKind.User
-                ? Item.VisibleUserText
+                ? (Item.HasUserBodyText ? Item.UserBodyText : Item.VisibleUserText)
                 : (!string.IsNullOrWhiteSpace(Item.MarkdownText) ? Item.MarkdownText : Item.Text);
             excerpt = AwQuoteChip.TruncateExcerpt(rawText, AwQuoteChip.MaxExcerptChars);
         }
@@ -1251,7 +1454,7 @@
     {
         get
         {
-            var visible = Item.VisibleUserText;
+            var visible = Item.UserBodyText;
             return Item.IsCollapsedUserTurn && Item.CanCollapseUserTurn
                 ? AwTimelineMessageItem.BuildCollapsedUserPreview(visible)
                 : visible;
@@ -1333,6 +1536,8 @@
     protected override void OnMount()
     {
         AwAgentGuiStyles.EnsureRegistered();
+        _layoutPassesSinceMount = 0;
+        SubscribeRootLayout();
         SyncItemSubscription();
         SyncHostStateSubscription();
         SyncPluginHostSubscription();
@@ -1342,6 +1547,8 @@
 
     protected override void OnUnmount()
     {
+        SnapshotMarkdownHeights();
+        UnsubscribeRootLayout();
         _contextMenuOpened = false;
         _cachedContextMenuItems = null;
         StopElapsedTicker();
@@ -1349,6 +1556,10 @@
         CloseActiveTimelinePopover();
         DisposeMountedTimelineCards();
         _mountedMarkdowns.Clear();
+        _renderedMarkdownIds.Clear();
+        _mountedPlanMarkdown = null;
+        _planMarkdownRendered = false;
+        _layoutPassesSinceMount = 0;
         UnsubscribeHostState();
         UnsubscribeItem();
     }
@@ -1358,6 +1569,11 @@
         var next = (AwAgentTimelineMessageRow)other;
         if (!ReferenceEquals(Item, next.Item))
         {
+            SnapshotMarkdownHeights();
+            _renderedMarkdownIds.Clear();
+            _mountedPlanMarkdown = null;
+            _planMarkdownRendered = false;
+            _layoutPassesSinceMount = 0;
             _contextMenuOpened = false;
             _cachedContextMenuItems = null;
             if (_mountedMarkdowns.Count > 0)
@@ -1415,6 +1631,7 @@
         OnOpenFilePath = next.OnOpenFilePath;
         if (IsMounted)
         {
+            SubscribeRootLayout();
             SyncItemSubscription();
             SyncHostStateSubscription();
             SyncPluginHostSubscription();
@@ -1667,9 +1884,29 @@
 
     private void PostTimelineInvalidate()
     {
+        if (!IsHostCurrentlyVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+
         if (Root?.Host?.Dispatcher is { } dispatcher)
         {
-            dispatcher.Post(Invalidate);
+            dispatcher.Post(() =>
+            {
+                if (!IsMounted)
+                {
+                    return;
+                }
+
+                if (!IsHostCurrentlyVisible)
+                {
+                    _dirtyWhileHidden = true;
+                    return;
+                }
+
+                Invalidate();
+            });
             return;
         }
 
@@ -1706,9 +1943,30 @@
 
     private void HandleHostVisibilityChanged(object? sender, bool visible)
     {
-        if (visible && _dirtyWhileHidden && IsMounted)
+        if (!IsMounted)
         {
-            _dirtyWhileHidden = false;
+            return;
+        }
+
+        if (!visible)
+        {
+            StopElapsedTicker();
+            return;
+        }
+
+        var wasDirty = _dirtyWhileHidden;
+        _dirtyWhileHidden = false;
+        if (Item.IsStreaming && Item.Kind == AwTimelineItemKind.Assistant)
+        {
+            Item.TickElapsed();
+            SyncElapsedTicker();
+            Invalidate();
+            return;
+        }
+
+        SyncElapsedTicker();
+        if (wasDirty)
+        {
             Invalidate();
         }
     }
@@ -1725,6 +1983,7 @@
         _subscribedItem.PropertyChanged += HandleItemChanged;
         _subscribedItem.ToolCalls.CollectionChanged += HandleCollectionChanged;
         _subscribedItem.Attachments.CollectionChanged += HandleCollectionChanged;
+        _subscribedItem.SentQuotes.CollectionChanged += HandleCollectionChanged;
         SyncToolStepSubscriptions();
         _subscribedApproval = Item.Approval;
         if (_subscribedApproval is not null)
@@ -1862,6 +2121,7 @@
         _subscribedItem.PropertyChanged -= HandleItemChanged;
         _subscribedItem.ToolCalls.CollectionChanged -= HandleCollectionChanged;
         _subscribedItem.Attachments.CollectionChanged -= HandleCollectionChanged;
+        _subscribedItem.SentQuotes.CollectionChanged -= HandleCollectionChanged;
         _subscribedItem = null;
     }
 
@@ -1927,7 +2187,7 @@
 
     private void SyncElapsedTicker()
     {
-        if (!IsMounted || !Item.IsStreaming || Item.Kind != AwTimelineItemKind.Assistant)
+        if (!IsMounted || !IsHostCurrentlyVisible || !Item.IsStreaming || Item.Kind != AwTimelineItemKind.Assistant)
         {
             StopElapsedTicker();
             return;
@@ -1950,7 +2210,7 @@
     private void HandleElapsedTick()
     {
         _elapsedTimer = null;
-        if (!IsMounted || !Item.IsStreaming)
+        if (!IsMounted || !IsHostCurrentlyVisible || !Item.IsStreaming)
         {
             return;
         }

@@ -1498,6 +1498,74 @@ public sealed class AgentGuiAwTests
         Assert.Equal("agent:codex", match.Source?.Id);
     }
 
+    [Fact]
+    public void Mention_agents_only_include_enabled_and_available_installations()
+    {
+        using var session = AwTestApp.Fresh();
+        var catalog = new AgentCatalog();
+        var projects = new Octopus.App.Services.ProjectService(session.Settings, catalog);
+
+        // Configure: claude installed & enabled, codex installed & disabled, gemini not installed but custom command & enabled.
+        session.Settings.Update(s =>
+        {
+            s.Agents.ProfileOf("claude").Enabled = true;
+            s.Agents.ProfileOf("codex").Enabled = false;
+            s.Agents.ProfileOf("gemini").Enabled = true;
+            s.Agents.ProfileOf("gemini").Command = "/custom/bin/gemini";
+        });
+
+        var scanner = new StubAgentScanner(
+        [
+            new AgentInstallation { AgentId = "claude", Path = "/usr/local/bin/claude" },
+            new AgentInstallation { AgentId = "codex", Path = "/usr/local/bin/codex" },
+        ]);
+
+        var collab = new AwCollabBridge(
+            projects,
+            catalog,
+            session.Settings,
+            agentScanner: scanner,
+            resolveDeviceAgents: hostId => hostId == "dev-1"
+                ? [new Octopus.App.Collab.CollabAvailableAgentInfo("claude", "Claude Code", true, "gui", ["claude"])]
+                : []);
+
+        var available = collab.SearchMentionAgents();
+        Assert.Contains(available, static a => a.AgentId == "claude");
+        Assert.Contains(available, static a => a.AgentId == "gemini");
+        Assert.DoesNotContain(available, static a => a.AgentId == "codex");
+        Assert.DoesNotContain(available, static a => a.AgentId == "aider");
+
+        // Remote device mentions only include agents reported by resolveDeviceAgents for that host.
+        session.Settings.Update(s => s.Agents.Collab.Devices["dev-1"] = new Octopus.Core.Settings.CollabDeviceOptions { Mentionable = true });
+        var rows = collab.BuildMentionSuggestions(callerItemId: string.Empty);
+        var deviceRow = Assert.Single(rows, static r => r.Category == AwMentionCategory.Devices);
+        Assert.Equal("claude", deviceRow.AgentId);
+    }
+
+    private sealed class StubAgentScanner(IReadOnlyList<AgentInstallation> installations) : IAgentScanner
+    {
+        public AgentScanResult Current { get; } = new()
+        {
+            ScannedAt = DateTimeOffset.UtcNow,
+            Installations = [.. installations],
+        };
+
+        public bool IsScanning => false;
+
+        public event EventHandler? Changed
+        {
+            add { }
+            remove { }
+        }
+
+        public Task LoadCacheAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task<AgentScanResult> ScanAsync(CancellationToken cancellationToken = default) => Task.FromResult(Current);
+
+        public AgentInstallation? Find(string agentId) =>
+            Current.Installations.FirstOrDefault(i => string.Equals(i.AgentId, agentId, StringComparison.OrdinalIgnoreCase));
+    }
+
     private sealed class StubActivityService : IItemActivityService
     {
         private readonly Dictionary<string, ItemActivity> _states = new(StringComparer.Ordinal);

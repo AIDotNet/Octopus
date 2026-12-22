@@ -1,4 +1,5 @@
 using System.Globalization;
+using Octopus.Acp.Process;
 using Octopus.Agents;
 using Octopus.App.Bots;
 using Octopus.App.Collab;
@@ -22,7 +23,9 @@ public sealed class AwCollabBridge
     private readonly IProjectService _projects;
     private readonly IAgentCatalog _catalog;
     private readonly ISettingsStore? _settings;
+    private readonly IAgentScanner? _agentScanner;
     private readonly Func<string, string?>? _resolveDeviceName;
+    private readonly Func<string, IReadOnlyList<CollabAvailableAgentInfo>>? _resolveDeviceAgents;
     private readonly TimeProvider _timeProvider;
     private readonly object _gate = new();
     private readonly Dictionary<string, ICollabSessionBridge> _sessions = new(StringComparer.Ordinal);
@@ -36,12 +39,16 @@ public sealed class AwCollabBridge
         AwCollabPolicy? policy = null,
         AwCollabDeliveryTracker? deliveryTracker = null,
         AwCollabLedger? ledger = null,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        IAgentScanner? agentScanner = null,
+        Func<string, IReadOnlyList<CollabAvailableAgentInfo>>? resolveDeviceAgents = null)
     {
         _projects = projects ?? throw new ArgumentNullException(nameof(projects));
         _catalog = catalog ?? throw new ArgumentNullException(nameof(catalog));
         _settings = settings;
+        _agentScanner = agentScanner;
         _resolveDeviceName = resolveDeviceName;
+        _resolveDeviceAgents = resolveDeviceAgents;
         _timeProvider = timeProvider ?? TimeProvider.System;
         Policy = policy ?? new AwCollabPolicy(settings);
         DeliveryTracker = deliveryTracker ?? new AwCollabDeliveryTracker(timeProvider: _timeProvider);
@@ -190,26 +197,47 @@ public sealed class AwCollabBridge
         return matched;
     }
 
-    /// <summary>Searches catalog agents eligible for <c>@</c> delegation, honoring <see cref="CollabAgentAliases"/>.</summary>
+    /// <summary>
+    /// Searches enabled and available catalog agents eligible for <c>@</c> delegation, honoring
+    /// <see cref="AgentProfile.Enabled"/>, installed/configured availability, and <see cref="CollabAgentAliases"/>.
+    /// </summary>
     public IReadOnlyList<CollabAvailableAgentInfo> SearchMentionAgents(string? query = null)
     {
         var q = query?.Trim().TrimStart('@') ?? string.Empty;
+        var agentSettings = _settings?.Current.Agents;
         var results = new List<CollabAvailableAgentInfo>();
 
         foreach (var def in _catalog.Definitions)
         {
+            var profile = agentSettings?.ProfileOf(def.Id);
+            if (profile is not null && !profile.Enabled)
+            {
+                continue;
+            }
+
+            if (_agentScanner is not null
+                && _agentScanner.Find(def.Id) is null
+                && string.IsNullOrWhiteSpace(profile?.Command)
+                && !AcpLaunchResolver.IsRemoteTransport(def.Acp?.Transport))
+            {
+                continue;
+            }
+
             var aliases = CollabAgentAliases.For(def.Id);
             if (q.Length > 0 && !MatchesAgentQuery(def, aliases, q))
             {
                 continue;
             }
 
-            var supportsAcp = def.Acp is not null;
+            var supportsAcp = def.SupportsAcp;
+            var defaultSurface = agentSettings is not null
+                ? (AgentSurfaceResolver.Resolve(def, agentSettings, acpAvailable: supportsAcp) == AgentSurface.Gui ? "gui" : "terminal")
+                : (supportsAcp ? "gui" : "terminal");
             results.Add(new CollabAvailableAgentInfo(
                 AgentId: def.Id,
                 Name: def.Name,
                 SupportsAcp: supportsAcp,
-                DefaultSurface: supportsAcp ? "gui" : "terminal",
+                DefaultSurface: defaultSurface,
                 Aliases: aliases.Count > 0 ? aliases.ToArray() : [def.Id]));
         }
 
@@ -280,14 +308,18 @@ public sealed class AwCollabBridge
                 }
 
                 var deviceName = _resolveDeviceName?.Invoke(hostId) ?? hostId;
-                foreach (var def in _catalog.Definitions)
+                var deviceAgents = _resolveDeviceAgents is not null
+                    ? _resolveDeviceAgents(hostId)
+                    : SearchMentionAgents();
+                foreach (var agent in deviceAgents)
                 {
-                    var target = CollabMentionKinds.DeviceAgentTarget(hostId, def.Id);
-                    var display = $"{deviceName}/{def.Name}";
+                    var target = CollabMentionKinds.DeviceAgentTarget(hostId, agent.AgentId);
+                    var display = $"{deviceName}/{agent.Name}";
                     if (q.Length > 0
                         && !display.Contains(q, StringComparison.OrdinalIgnoreCase)
                         && !hostId.Contains(q, StringComparison.OrdinalIgnoreCase)
-                        && !def.Id.Contains(q, StringComparison.OrdinalIgnoreCase))
+                        && !agent.AgentId.Contains(q, StringComparison.OrdinalIgnoreCase)
+                        && !agent.Aliases.Any(a => a.Contains(q, StringComparison.OrdinalIgnoreCase)))
                     {
                         continue;
                     }
@@ -299,7 +331,7 @@ public sealed class AwCollabBridge
                         Category: AwMentionCategory.Devices,
                         Subtitle: deviceName,
                         BadgeText: "device",
-                        AgentId: def.Id));
+                        AgentId: agent.AgentId));
                 }
             }
         }

@@ -20,7 +20,9 @@ public sealed record AwAgentTransportStartRequest(
     IReadOnlyDictionary<string, string>? AccountEnvironment = null,
     IReadOnlyList<string>? UnsetEnvironment = null,
     IReadOnlyDictionary<string, string>? LaunchEnvironment = null,
-    IReadOnlyList<AcpMcpServerConfig>? McpServers = null);
+    IReadOnlyList<AcpMcpServerConfig>? McpServers = null,
+    IReadOnlyList<string>? ExtraArgs = null,
+    IReadOnlyList<string>? ForceUnsetEnvironment = null);
 
 /// <summary>
 /// Injectable agent conversation transport consumed by <see cref="AwAcpSessionController"/>.
@@ -264,7 +266,9 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
                 cancellationToken: cancellationToken,
                 launchEnv: request.LaunchEnvironment,
                 initialModelId: request.InitialModelId,
-                initialEffortId: request.InitialEffortId).ConfigureAwait(false);
+                initialEffortId: request.InitialEffortId,
+                extraArgs: request.ExtraArgs,
+                forceUnsetEnvironment: request.ForceUnsetEnvironment).ConfigureAwait(false);
 
             _launchEnvironment = plan.Environment;
             session = sessionFactory.Create(plan, effectiveCallbacks);

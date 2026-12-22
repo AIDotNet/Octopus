@@ -145,6 +145,8 @@
 
     public bool CanResume { get; set; } = true;
 
+    public bool IsHostVisible { get; set; } = true;
+
     public Action? OnResume { get; set; }
 
     public Action? OnClear { get; set; }
@@ -156,6 +158,9 @@
     public Action<string>? OnRemoveItem { get; set; }
 
     private AwQueuedPromptsState? _subscribedState;
+    private bool _dirtyWhileHidden;
+
+    private bool EffectiveHostVisible => IsHostVisible && State.IsHostVisible;
 
     private string TrayClass => State.IsQueuePaused ? "aw-queue-tray paused" : "aw-queue-tray";
 
@@ -170,10 +175,24 @@
         UnsubscribeState();
     }
 
+    protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
+        other is AwAgentQueuedPromptsTrayView next
+        && ReferenceEquals(State, next.State)
+        && CanResume == next.CanResume
+        && IsHostVisible == next.IsHostVisible
+        && (OnResume is not null) == (next.OnResume is not null)
+        && (OnClear is not null) == (next.OnClear is not null)
+        && (OnSendNow is not null) == (next.OnSendNow is not null)
+        && (OnEditItem is not null) == (next.OnEditItem is not null)
+        && (OnRemoveItem is not null) == (next.OnRemoveItem is not null);
+
     protected override void AdoptProps(global::AwAUI.UI.Component other)
     {
         var next = (AwAgentQueuedPromptsTrayView)other;
+        var wasEffectiveVisible = EffectiveHostVisible;
         State = next.State;
+        CanResume = next.CanResume;
+        IsHostVisible = next.IsHostVisible;
         OnResume = next.OnResume;
         OnClear = next.OnClear;
         OnSendNow = next.OnSendNow;
@@ -182,6 +201,11 @@
         if (IsMounted)
         {
             SyncStateSubscription();
+            if (!wasEffectiveVisible && EffectiveHostVisible && _dirtyWhileHidden)
+            {
+                _dirtyWhileHidden = false;
+                Invalidate();
+            }
         }
     }
 
@@ -195,6 +219,7 @@
         UnsubscribeState();
         _subscribedState = State;
         _subscribedState.PropertyChanged += HandleStateChanged;
+        _subscribedState.HostVisibilityChanged += HandleHostVisibilityChanged;
         _subscribedState.QueuedPrompts.CollectionChanged += HandleCollectionChanged;
     }
 
@@ -206,17 +231,49 @@
         }
 
         _subscribedState.PropertyChanged -= HandleStateChanged;
+        _subscribedState.HostVisibilityChanged -= HandleHostVisibilityChanged;
         _subscribedState.QueuedPrompts.CollectionChanged -= HandleCollectionChanged;
         _subscribedState = null;
     }
 
+    private void HandleHostVisibilityChanged(object? sender, bool visible)
+    {
+        if (!IsMounted || !EffectiveHostVisible)
+        {
+            return;
+        }
+
+        if (_dirtyWhileHidden)
+        {
+            _dirtyWhileHidden = false;
+            Invalidate();
+        }
+    }
+
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
     {
+        if (string.Equals(e.PropertyName, nameof(AwQueuedPromptsState.IsHostVisible), StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        if (!EffectiveHostVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+
         Invalidate();
     }
 
     private void HandleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        if (!EffectiveHostVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+
         Invalidate();
     }
 

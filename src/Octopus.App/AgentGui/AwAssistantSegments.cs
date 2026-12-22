@@ -451,6 +451,10 @@ public sealed class AwMarkdownSegment : AwAssistantSegment
     public bool IsSealed { get; set; }
 
     public bool HasContent => Stream is not null || !string.IsNullOrEmpty(Text);
+
+    // Cached rendered height of the MarkdownView so ItemsRepeater recycling does not measure 0px on frame 1
+    // before MarkdownView.OnMount populates its block views (which would cause large negative scroll jumps).
+    internal double LastMeasuredHeight { get; set; }
 }
 
 /// <summary>Header title / counts / failure text of a work cluster (Avalonia <c>FormatWorkSummary</c>).</summary>

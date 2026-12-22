@@ -367,13 +367,64 @@ public sealed partial class AwActivityTrayState : ObservableObject
     [ObservableProperty]
     private string? _selectedSubagentId;
 
+    private bool _isHostVisible = true;
+    private bool _lastHasAny;
+    private bool _lastHasRunning;
+    private bool _lastHasFailed;
+    private bool _lastHasPaused;
+    private bool _lastIsMuted;
+    private bool _lastHasBackgroundActivities;
+    private bool _lastHasSubagents;
+    private bool _lastHasBackgroundShells;
+    private bool _lastHasCollabSessions;
+    private AwSubagentActivityItem? _lastSelectedSubagent;
+    private bool _lastHasWorkflowTasks;
+    private bool _lastIsOnlyWorkflowTasks;
+    private bool _lastIsAllWorkflowTasksCompleted;
+    private string _lastActiveWorkflowTaskTitle = string.Empty;
+    private bool _lastShowCollapsedActiveTaskPreview;
+    private bool _lastShowHeaderSummary;
+    private int _lastWorkflowCompletedCount;
+    private int _lastWorkflowTotalCount;
+    private double _lastWorkflowProgressFraction;
+    private string _lastWorkflowProgressBadgeText = string.Empty;
+    private string _lastTitle = string.Empty;
+    private string _lastSummaryText = string.Empty;
+
+    public bool IsHostVisible => _isHostVisible;
+
+    public event EventHandler<bool>? HostVisibilityChanged;
+
+    internal void SetHostVisible(bool visible)
+    {
+        if (_isHostVisible == visible)
+        {
+            return;
+        }
+
+        _isHostVisible = visible;
+        OnPropertyChanged(nameof(IsHostVisible));
+        HostVisibilityChanged?.Invoke(this, visible);
+    }
+
     public AwSubagentActivityItem? SelectedSubagent =>
         string.IsNullOrWhiteSpace(SelectedSubagentId)
             ? null
             : Subagents.FirstOrDefault(s => string.Equals(s.Id, SelectedSubagentId, StringComparison.Ordinal));
 
+    partial void OnIsExpandedChanged(bool value)
+    {
+        var showCollapsed = ShowCollapsedActiveTaskPreview;
+        if (_lastShowCollapsedActiveTaskPreview != showCollapsed)
+        {
+            _lastShowCollapsedActiveTaskPreview = showCollapsed;
+            OnPropertyChanged(nameof(ShowCollapsedActiveTaskPreview));
+        }
+    }
+
     partial void OnSelectedSubagentIdChanged(string? value)
     {
+        _lastSelectedSubagent = SelectedSubagent;
         OnPropertyChanged(nameof(SelectedSubagent));
     }
 
@@ -626,26 +677,164 @@ public sealed partial class AwActivityTrayState : ObservableObject
 
     public void NotifyDerivedChanged()
     {
-        OnPropertyChanged(nameof(HasAny));
-        OnPropertyChanged(nameof(HasRunning));
-        OnPropertyChanged(nameof(HasFailed));
-        OnPropertyChanged(nameof(HasPaused));
-        OnPropertyChanged(nameof(IsMuted));
-        OnPropertyChanged(nameof(HasBackgroundActivities));
-        OnPropertyChanged(nameof(HasSubagents));
-        OnPropertyChanged(nameof(SelectedSubagent));
-        OnPropertyChanged(nameof(HasWorkflowTasks));
-        OnPropertyChanged(nameof(IsOnlyWorkflowTasks));
-        OnPropertyChanged(nameof(IsAllWorkflowTasksCompleted));
-        OnPropertyChanged(nameof(ActiveWorkflowTaskTitle));
-        OnPropertyChanged(nameof(ShowCollapsedActiveTaskPreview));
-        OnPropertyChanged(nameof(ShowHeaderSummary));
-        OnPropertyChanged(nameof(WorkflowCompletedCount));
-        OnPropertyChanged(nameof(WorkflowTotalCount));
-        OnPropertyChanged(nameof(WorkflowProgressFraction));
-        OnPropertyChanged(nameof(WorkflowProgressBadgeText));
-        OnPropertyChanged(nameof(Title));
-        OnPropertyChanged(nameof(SummaryText));
+        var hasSubagents = HasSubagents;
+        var hasBackgroundShells = HasBackgroundShells;
+        var hasBackgroundActivities = HasBackgroundActivities;
+        var hasCollabSessions = HasCollabSessions;
+        var hasWorkflowTasks = HasWorkflowTasks;
+        var hasAny = hasSubagents || hasBackgroundShells || hasBackgroundActivities || hasCollabSessions || hasWorkflowTasks;
+        var hasRunning = hasAny && HasRunning;
+        var hasFailed = hasAny && HasFailed;
+        var hasPaused = hasWorkflowTasks && HasPaused;
+        var isMuted = hasAny && !hasRunning && !hasFailed;
+        var selectedSubagent = SelectedSubagent;
+        var isOnlyWorkflowTasks = hasWorkflowTasks && !hasSubagents && !hasBackgroundShells && !hasBackgroundActivities && !hasCollabSessions;
+        var workflowTotalCount = WorkflowTasks.Count;
+        var workflowCompletedCount = workflowTotalCount > 0 ? WorkflowCompletedCount : 0;
+        var isAllWorkflowTasksCompleted = hasWorkflowTasks && workflowCompletedCount == workflowTotalCount && !hasFailed;
+        var activeWorkflowTaskTitle = hasWorkflowTasks ? ActiveWorkflowTaskTitle : string.Empty;
+        var showCollapsedActiveTaskPreview = isOnlyWorkflowTasks && !IsExpanded && !string.IsNullOrWhiteSpace(activeWorkflowTaskTitle);
+        var title = hasAny ? Title : string.Empty;
+        var summaryText = hasAny ? SummaryText : string.Empty;
+        var showHeaderSummary = !isOnlyWorkflowTasks && !string.IsNullOrEmpty(summaryText);
+        var workflowProgressFraction = workflowTotalCount > 0
+            ? Math.Clamp((double)workflowCompletedCount / workflowTotalCount, 0.0, 1.0)
+            : 0.0;
+        var workflowProgressBadgeText = workflowTotalCount > 0
+            ? $"{workflowCompletedCount.ToString(CultureInfo.InvariantCulture)}/{workflowTotalCount.ToString(CultureInfo.InvariantCulture)}"
+            : string.Empty;
+
+        if (_lastHasAny != hasAny)
+        {
+            _lastHasAny = hasAny;
+            OnPropertyChanged(nameof(HasAny));
+        }
+
+        if (_lastHasRunning != hasRunning)
+        {
+            _lastHasRunning = hasRunning;
+            OnPropertyChanged(nameof(HasRunning));
+        }
+
+        if (_lastHasFailed != hasFailed)
+        {
+            _lastHasFailed = hasFailed;
+            OnPropertyChanged(nameof(HasFailed));
+        }
+
+        if (_lastHasPaused != hasPaused)
+        {
+            _lastHasPaused = hasPaused;
+            OnPropertyChanged(nameof(HasPaused));
+        }
+
+        if (_lastIsMuted != isMuted)
+        {
+            _lastIsMuted = isMuted;
+            OnPropertyChanged(nameof(IsMuted));
+        }
+
+        if (_lastHasBackgroundActivities != hasBackgroundActivities)
+        {
+            _lastHasBackgroundActivities = hasBackgroundActivities;
+            OnPropertyChanged(nameof(HasBackgroundActivities));
+        }
+
+        if (_lastHasSubagents != hasSubagents)
+        {
+            _lastHasSubagents = hasSubagents;
+            OnPropertyChanged(nameof(HasSubagents));
+        }
+
+        if (_lastHasBackgroundShells != hasBackgroundShells)
+        {
+            _lastHasBackgroundShells = hasBackgroundShells;
+            OnPropertyChanged(nameof(HasBackgroundShells));
+        }
+
+        if (_lastHasCollabSessions != hasCollabSessions)
+        {
+            _lastHasCollabSessions = hasCollabSessions;
+            OnPropertyChanged(nameof(HasCollabSessions));
+        }
+
+        if (!Equals(_lastSelectedSubagent, selectedSubagent))
+        {
+            _lastSelectedSubagent = selectedSubagent;
+            OnPropertyChanged(nameof(SelectedSubagent));
+        }
+
+        if (_lastHasWorkflowTasks != hasWorkflowTasks)
+        {
+            _lastHasWorkflowTasks = hasWorkflowTasks;
+            OnPropertyChanged(nameof(HasWorkflowTasks));
+        }
+
+        if (_lastIsOnlyWorkflowTasks != isOnlyWorkflowTasks)
+        {
+            _lastIsOnlyWorkflowTasks = isOnlyWorkflowTasks;
+            OnPropertyChanged(nameof(IsOnlyWorkflowTasks));
+        }
+
+        if (_lastIsAllWorkflowTasksCompleted != isAllWorkflowTasksCompleted)
+        {
+            _lastIsAllWorkflowTasksCompleted = isAllWorkflowTasksCompleted;
+            OnPropertyChanged(nameof(IsAllWorkflowTasksCompleted));
+        }
+
+        if (!string.Equals(_lastActiveWorkflowTaskTitle, activeWorkflowTaskTitle, StringComparison.Ordinal))
+        {
+            _lastActiveWorkflowTaskTitle = activeWorkflowTaskTitle;
+            OnPropertyChanged(nameof(ActiveWorkflowTaskTitle));
+        }
+
+        if (_lastShowCollapsedActiveTaskPreview != showCollapsedActiveTaskPreview)
+        {
+            _lastShowCollapsedActiveTaskPreview = showCollapsedActiveTaskPreview;
+            OnPropertyChanged(nameof(ShowCollapsedActiveTaskPreview));
+        }
+
+        if (_lastShowHeaderSummary != showHeaderSummary)
+        {
+            _lastShowHeaderSummary = showHeaderSummary;
+            OnPropertyChanged(nameof(ShowHeaderSummary));
+        }
+
+        if (_lastWorkflowCompletedCount != workflowCompletedCount)
+        {
+            _lastWorkflowCompletedCount = workflowCompletedCount;
+            OnPropertyChanged(nameof(WorkflowCompletedCount));
+        }
+
+        if (_lastWorkflowTotalCount != workflowTotalCount)
+        {
+            _lastWorkflowTotalCount = workflowTotalCount;
+            OnPropertyChanged(nameof(WorkflowTotalCount));
+        }
+
+        if (!_lastWorkflowProgressFraction.Equals(workflowProgressFraction))
+        {
+            _lastWorkflowProgressFraction = workflowProgressFraction;
+            OnPropertyChanged(nameof(WorkflowProgressFraction));
+        }
+
+        if (!string.Equals(_lastWorkflowProgressBadgeText, workflowProgressBadgeText, StringComparison.Ordinal))
+        {
+            _lastWorkflowProgressBadgeText = workflowProgressBadgeText;
+            OnPropertyChanged(nameof(WorkflowProgressBadgeText));
+        }
+
+        if (!string.Equals(_lastTitle, title, StringComparison.Ordinal))
+        {
+            _lastTitle = title;
+            OnPropertyChanged(nameof(Title));
+        }
+
+        if (!string.Equals(_lastSummaryText, summaryText, StringComparison.Ordinal))
+        {
+            _lastSummaryText = summaryText;
+            OnPropertyChanged(nameof(SummaryText));
+        }
     }
 }
 
@@ -1059,6 +1248,9 @@ public sealed partial class AwApprovalCardState : ObservableObject
 
     public bool HasPlanMarkdown => !string.IsNullOrWhiteSpace(PlanMarkdown);
 
+    // Cached rendered height of the plan MarkdownView across ItemsRepeater mount/unmount cycles.
+    internal double LastMeasuredPlanHeight { get; set; }
+
     public bool HasWarningMessage => !string.IsNullOrWhiteSpace(WarningMessage);
 
     public bool HasForwardedChannelNotice => !string.IsNullOrWhiteSpace(ForwardedChannelNotice);
@@ -1301,7 +1493,40 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
 
     public ObservableCollection<AwToolCallStep> ToolCalls { get; } = [];
 
-    public bool HasSentQuotes => SentQuotes.Count > 0;
+    public bool HasSentQuotes => SentQuotes.Count > 0 || GetParsedQuotedPrompt().HasQuotes;
+
+    public IReadOnlyList<AwQuoteChip> EffectiveSentQuotes =>
+        SentQuotes.Count > 0 ? SentQuotes : GetParsedQuotedPrompt().Quotes;
+
+    private string? _cachedParsedSource;
+    private AwTimelineItemKind _cachedParsedKind;
+    private bool _cachedParsedIsCollab;
+    private AwParsedQuotePrompt? _cachedParsedPrompt;
+
+    private AwParsedQuotePrompt GetParsedQuotedPrompt()
+    {
+        var isCollab = IsCollabTaskMessage || IsCollabSignal;
+        if (Kind != AwTimelineItemKind.User || isCollab)
+        {
+            return AwParsedQuotePrompt.Empty;
+        }
+
+        var source = VisibleUserText;
+        if (_cachedParsedPrompt is not null
+            && string.Equals(_cachedParsedSource, source, StringComparison.Ordinal)
+            && _cachedParsedKind == Kind
+            && _cachedParsedIsCollab == isCollab)
+        {
+            return _cachedParsedPrompt;
+        }
+
+        var parsed = AwComposerState.SplitQuotedPrompt(source);
+        _cachedParsedSource = source;
+        _cachedParsedKind = Kind;
+        _cachedParsedIsCollab = isCollab;
+        _cachedParsedPrompt = parsed;
+        return parsed;
+    }
 
     public bool HasLiveNotice => !string.IsNullOrWhiteSpace(LiveNoticeText);
 
@@ -2025,7 +2250,7 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
                 return false;
             }
 
-            var visible = VisibleUserText;
+            var visible = UserBodyText;
             if (visible.Length > 420)
             {
                 return true;
@@ -2049,6 +2274,26 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
     /// and <c>&lt;octopus-mentions&gt;</c>) stripped, matching Avalonia <c>UserMessageItem.VisibleText</c>.
     /// </summary>
     public string VisibleUserText => StripInternalPromptWrappers(Text);
+
+    /// <summary>
+    /// User-authored body text with leading quoted blocks extracted into <see cref="EffectiveSentQuotes"/>,
+    /// so sent quote blocks render in their own quote component rather than raw blockquote text.
+    /// </summary>
+    public string UserBodyText
+    {
+        get
+        {
+            if (Kind != AwTimelineItemKind.User || IsCollabTaskMessage || IsCollabSignal)
+            {
+                return VisibleUserText;
+            }
+
+            var parsed = GetParsedQuotedPrompt();
+            return parsed.HasQuotes ? parsed.Body : VisibleUserText;
+        }
+    }
+
+    public bool HasUserBodyText => !string.IsNullOrEmpty(UserBodyText);
 
     public string EffectiveSearchableText =>
         !string.IsNullOrEmpty(Text) ? VisibleUserText : MarkdownText;
@@ -3481,11 +3726,29 @@ public sealed record AwQueuedPromptItem(
 
 public sealed partial class AwQueuedPromptsState : ObservableObject
 {
+    private bool _isHostVisible = true;
+
     [ObservableProperty]
     private bool _isQueuePaused;
 
     [ObservableProperty]
     private bool _isQueueExpanded = true;
+
+    public bool IsHostVisible => _isHostVisible;
+
+    public event EventHandler<bool>? HostVisibilityChanged;
+
+    internal void SetHostVisible(bool visible)
+    {
+        if (_isHostVisible == visible)
+        {
+            return;
+        }
+
+        _isHostVisible = visible;
+        OnPropertyChanged(nameof(IsHostVisible));
+        HostVisibilityChanged?.Invoke(this, visible);
+    }
 
     public ObservableCollection<AwQueuedPromptItem> QueuedPrompts { get; } = [];
 
@@ -3501,7 +3764,11 @@ public sealed partial class AwQueuedPromptsState : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(payload);
         var raw = payload.Text ?? string.Empty;
-        var preview = AwAgentGuiTabState.BuildSingleLinePreview(raw, 120);
+        var parsed = AwComposerState.SplitQuotedPrompt(raw);
+        var summarySource = !string.IsNullOrWhiteSpace(payload.RawText)
+            ? payload.RawText
+            : (parsed.HasBody ? parsed.Body : (parsed.HasQuotes ? parsed.Quotes[0].Text : raw));
+        var preview = AwAgentGuiTabState.BuildSingleLinePreview(summarySource, 120);
         if (string.IsNullOrWhiteSpace(preview) && payload.Attachments.Count > 0)
         {
             preview = string.Join(", ", payload.Attachments.Select(static a => a.Label));
@@ -3511,7 +3778,7 @@ public sealed partial class AwQueuedPromptsState : ObservableObject
             Id: "queued-" + Guid.NewGuid().ToString("N")[..8],
             PreviewText: preview,
             FullTooltip: raw,
-            QuoteCount: payload.Quotes?.Count ?? 0,
+            QuoteCount: payload.Quotes?.Count ?? parsed.Quotes.Count,
             AttachmentCount: payload.Attachments.Count,
             Payload: payload);
 
@@ -3671,6 +3938,8 @@ public sealed partial class AwScriptPreviewState : ObservableObject
 
 public sealed partial class AwComposerState : ObservableObject
 {
+    private bool _isHostVisible = true;
+
     public AwComposerState()
     {
         ModeChoices.CollectionChanged += (_, _) =>
@@ -3685,14 +3954,55 @@ public sealed partial class AwComposerState : ObservableObject
         };
     }
 
+    public bool IsHostVisible => _isHostVisible;
+
+    public event EventHandler<bool>? HostVisibilityChanged;
+
+    internal void SetHostVisible(bool visible)
+    {
+        if (_isHostVisible == visible)
+        {
+            return;
+        }
+
+        _isHostVisible = visible;
+        OnPropertyChanged(nameof(IsHostVisible));
+        HostVisibilityChanged?.Invoke(this, visible);
+    }
+
     [ObservableProperty]
     private string _agentId = "claude";
 
     [ObservableProperty]
     private string _agentName = "Claude";
 
+    /// <summary>
+    /// True while <see cref="SetSelectedModel"/> is updating the composer display for a cross-agent or cross-backend
+    /// switch so <see cref="Live.AwAcpSessionController"/> does not forward the new model to the outgoing transport.
+    /// </summary>
+    public bool IsSuppressingModelTransportSync { get; private set; }
+
+    public void SetSelectedModel(string modelId, string label, string iconKey, bool suppressTransportSync = false)
+    {
+        var previous = IsSuppressingModelTransportSync;
+        IsSuppressingModelTransportSync = suppressTransportSync;
+        try
+        {
+            SelectedModelId = modelId;
+            SelectedModelLabel = label;
+            SelectedModelIconKey = iconKey;
+        }
+        finally
+        {
+            IsSuppressingModelTransportSync = previous;
+        }
+    }
+
     [ObservableProperty]
     private string _runningBackendLabel = string.Empty;
+
+    [ObservableProperty]
+    private string _runningBackendRef = string.Empty;
 
     [ObservableProperty]
     private string _accountBadgeLabel = string.Empty;
@@ -4498,6 +4808,133 @@ public sealed partial class AwComposerState : ObservableObject
         !string.IsNullOrEmpty(text)
         && text.AsSpan().TrimStart().StartsWith("> [Quoted ", StringComparison.Ordinal);
 
+    /// <summary>
+    /// Splits leading Markdown quote blocks (both AwAUI <c>&gt; [Quoted role]</c> blocks and plain <c>&gt; </c>
+    /// blocks from Avalonia/Mobile history) out of a composed prompt into structured quotes and the remaining body.
+    /// Non-leading quote lines stay untouched in <see cref="AwParsedQuotePrompt.Body"/>.
+    /// </summary>
+    public static AwParsedQuotePrompt SplitQuotedPrompt(string? prompt)
+    {
+        if (string.IsNullOrEmpty(prompt))
+        {
+            return new AwParsedQuotePrompt([], prompt ?? string.Empty);
+        }
+
+        var normalized = prompt.Replace("\r\n", "\n").Replace('\r', '\n');
+        var lines = normalized.Split('\n');
+        var i = 0;
+
+        while (i < lines.Length && string.IsNullOrWhiteSpace(lines[i]))
+        {
+            i++;
+        }
+
+        if (i >= lines.Length || !IsQuoteLine(lines[i]))
+        {
+            return new AwParsedQuotePrompt([], prompt);
+        }
+
+        var quotes = new List<AwQuoteChip>();
+        var current = new List<string>();
+        var bodyStart = lines.Length;
+
+        while (i < lines.Length)
+        {
+            if (IsQuoteLine(lines[i]))
+            {
+                current.Add(StripQuotePrefix(lines[i]));
+                i++;
+                continue;
+            }
+
+            if (current.Count > 0)
+            {
+                TryAddParsedQuote(quotes, current);
+                current.Clear();
+            }
+
+            while (i < lines.Length && string.IsNullOrWhiteSpace(lines[i]))
+            {
+                i++;
+            }
+
+            if (i < lines.Length && IsQuoteLine(lines[i]))
+            {
+                continue;
+            }
+
+            bodyStart = i < lines.Length ? i : lines.Length;
+            break;
+        }
+
+        if (current.Count > 0)
+        {
+            TryAddParsedQuote(quotes, current);
+        }
+
+        if (quotes.Count == 0)
+        {
+            return new AwParsedQuotePrompt([], prompt);
+        }
+
+        var body = bodyStart >= lines.Length
+            ? string.Empty
+            : string.Join('\n', lines, bodyStart, lines.Length - bodyStart);
+        return new AwParsedQuotePrompt(quotes, body);
+    }
+
+    private static bool IsQuoteLine(string line) => line.Length > 0 && line[0] == '>';
+
+    private static string StripQuotePrefix(string line)
+    {
+        if (line.Length <= 1)
+        {
+            return string.Empty;
+        }
+
+        return line[1] == ' ' ? line[2..] : line[1..];
+    }
+
+    private static void TryAddParsedQuote(List<AwQuoteChip> quotes, List<string> blockLines)
+    {
+        const string headerPrefix = "[Quoted ";
+        var sourceRole = "selection";
+        var startIndex = 0;
+
+        if (blockLines.Count >= 2)
+        {
+            var firstLine = blockLines[0].Trim();
+            if (firstLine.StartsWith(headerPrefix, StringComparison.Ordinal)
+                && firstLine.EndsWith(']')
+                && firstLine.Length > headerPrefix.Length + 1)
+            {
+                var candidateRole = firstLine[headerPrefix.Length..^1].Trim();
+                if (!string.IsNullOrEmpty(candidateRole))
+                {
+                    var candidateBody = AwQuoteChip.NormalizeText(string.Join('\n', blockLines.Skip(1)));
+                    if (candidateBody.Length > 0)
+                    {
+                        sourceRole = candidateRole;
+                        startIndex = 1;
+                    }
+                }
+            }
+        }
+
+        var quoteText = startIndex == 0
+            ? AwQuoteChip.NormalizeText(string.Join('\n', blockLines))
+            : AwQuoteChip.NormalizeText(string.Join('\n', blockLines.Skip(startIndex)));
+        if (quoteText.Length == 0)
+        {
+            return;
+        }
+
+        quotes.Add(new AwQuoteChip(
+            Id: $"sent-quote-{quotes.Count}",
+            SourceRole: sourceRole,
+            Text: quoteText));
+    }
+
     private void NotifyQuotesChanged()
     {
         OnPropertyChanged(nameof(HasQuotes));
@@ -4521,6 +4958,16 @@ public sealed partial class AwComposerState : ObservableObject
     }
 }
 
+/// <summary>Structured result of splitting a composed prompt into leading sent quotes and follow-up body.</summary>
+public sealed record AwParsedQuotePrompt(IReadOnlyList<AwQuoteChip> Quotes, string Body)
+{
+    public static AwParsedQuotePrompt Empty { get; } = new([], string.Empty);
+
+    public bool HasQuotes => Quotes.Count > 0;
+
+    public bool HasBody => !string.IsNullOrWhiteSpace(Body);
+}
+
 /// <summary>One quoted message excerpt staged above the composer to include as structured context on submit.</summary>
 public sealed record AwQuoteChip(
     string Id,
@@ -4539,6 +4986,18 @@ public sealed record AwQuoteChip(
 
     public bool CanExpand => Text.Contains('\n', StringComparison.Ordinal) || Text.Length > 120;
 
+    public int LineCount => CountLines(Text);
+
+    public bool HasMultipleLines => LineCount > 1;
+
+    public bool CanExpandSent => LineCount > 3 || Text.Length > 200;
+
+    public string CollapsedSentText => BuildExcerpt(Text, maxLines: 3, maxChars: 240);
+
+    public string LineCountLabel => LineCount > 1
+        ? AppLangResources.Format(AppLangResourceKind.AgentGuiQuoteLineCount, LineCount)
+        : string.Empty;
+
     public string MetaText => string.IsNullOrWhiteSpace(MessageId) ? string.Empty : $"#{MessageId[..Math.Min(6, MessageId.Length)]}";
 
     public string PreviewText => AwAgentGuiTabState.BuildSingleLinePreview(Text, 120);
@@ -4551,6 +5010,90 @@ public sealed record AwQuoteChip(
         { Length: > 0 } other => other,
         _ => AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteLabel),
     };
+
+    public static int CountLines(string? text)
+    {
+        if (string.IsNullOrEmpty(text))
+        {
+            return 0;
+        }
+
+        var count = 1;
+        for (var i = 0; i < text.Length; i++)
+        {
+            if (text[i] == '\n')
+            {
+                count++;
+            }
+        }
+
+        return count;
+    }
+
+    public static string BuildExcerpt(string? text, int maxLines = 3, int maxChars = 240)
+    {
+        var normalized = NormalizeText(text);
+        if (normalized.Length == 0)
+        {
+            return string.Empty;
+        }
+
+        var lines = normalized.Split('\n');
+        var sb = new StringBuilder(Math.Min(normalized.Length, maxChars + 1));
+        var emittedLines = 0;
+        var cut = false;
+
+        for (var i = 0; i < lines.Length; i++)
+        {
+            var line = lines[i].Trim();
+            if (line.Length == 0)
+            {
+                continue;
+            }
+
+            if (emittedLines >= maxLines)
+            {
+                cut = true;
+                break;
+            }
+
+            if (emittedLines > 0)
+            {
+                if (sb.Length + 1 >= maxChars)
+                {
+                    cut = true;
+                    break;
+                }
+
+                sb.Append('\n');
+            }
+
+            var remaining = maxChars - sb.Length;
+            if (line.Length > remaining)
+            {
+                var sliceLen = remaining;
+                if (sliceLen > 0 && char.IsHighSurrogate(line[sliceLen - 1]))
+                {
+                    sliceLen--;
+                }
+
+                sb.Append(line, 0, Math.Max(0, sliceLen));
+                cut = true;
+                break;
+            }
+
+            sb.Append(line);
+            emittedLines++;
+        }
+
+        if (cut)
+        {
+            var result = sb.ToString().TrimEnd();
+            return result.EndsWith('…') ? result : result + "…";
+        }
+
+        return sb.ToString();
+    }
 
     public static string NormalizeText(string? text, int maxChars = MaxQuoteChars)
     {
@@ -4667,7 +5210,10 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
         };
         ActivityTray.Subagents.CollectionChanged += (_, _) =>
         {
-            OnPropertyChanged(nameof(SelectedSubagent));
+            if (!string.IsNullOrWhiteSpace(ActivityTray.SelectedSubagentId))
+            {
+                OnPropertyChanged(nameof(SelectedSubagent));
+            }
         };
         BubbledApprovals.CollectionChanged += (_, _) =>
         {
@@ -4724,6 +5270,9 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
         _isHostVisible = visible;
         if (changed)
         {
+            ActivityTray.SetHostVisible(visible);
+            QueuedPrompts.SetHostVisible(visible);
+            Composer.SetHostVisible(visible);
             OnPropertyChanged(nameof(IsHostVisible));
             HostVisibilityChanged?.Invoke(this, visible);
         }
@@ -5123,9 +5672,15 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
             : (targetItem is { Attachments.Count: > 0 } ? targetItem.Attachments.ToList() : null);
         var resolvedQuotes = quotes is not null
             ? quotes.ToList()
-            : (targetItem is { SentQuotes.Count: > 0 } ? targetItem.SentQuotes.ToList() : null);
+            : (targetItem is { HasSentQuotes: true } ? targetItem.EffectiveSentQuotes.ToList() : null);
 
         var text = originalText ?? string.Empty;
+        if (quotes is null
+            && targetItem is { HasSentQuotes: true }
+            && string.Equals(text, targetItem.VisibleUserText, StringComparison.Ordinal))
+        {
+            text = targetItem.UserBodyText;
+        }
         var hasAttachments = resolvedAttachments is { Count: > 0 };
         var hasQuotes = resolvedQuotes is { Count: > 0 };
         if (string.IsNullOrWhiteSpace(text) && !hasAttachments && !hasQuotes)

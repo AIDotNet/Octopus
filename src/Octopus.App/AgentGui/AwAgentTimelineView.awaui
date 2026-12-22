@@ -16,7 +16,7 @@
     @if (State.IsSearchBarOpen)
     {
         var matches = ComputeSearchMatches();
-        <div class="aw-timeline-search-bar" data-slot="agent-timeline-search-bar">
+        <div @key="@("timeline-search-bar")" class="aw-timeline-search-bar" data-slot="agent-timeline-search-bar">
             <Icon Document="@ArcIcons.Search" Size="12.5px" />
             <div style="flex: 1; min-width: 120px;">
                 <ArcInput Value="@State.SearchQuery"
@@ -41,7 +41,7 @@
 
     @if (HasHiddenEarlierMessages)
     {
-        <div class="aw-timeline-load-earlier" data-slot="agent-timeline-load-earlier">
+        <div @key="@("timeline-load-earlier")" class="aw-timeline-load-earlier" data-slot="agent-timeline-load-earlier">
             <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="HandleLoadEarlier">
                 <Icon Document="@ArcIcons.ChevronUp" Size="11.5px" />
                 <text style="margin-left: 4px; font-size: 11px;">
@@ -51,27 +51,25 @@
         </div>
     }
 
-    <div class="aw-timeline-scroll"
+    <div @key="@("timeline-scroll")"
+         class="aw-timeline-scroll"
          data-slot="agent-timeline-repeater-host"
          @onwheel="HandleTimelineUserScrollInput"
          @onpointerdown="HandleTimelineUserScrollPointerDown">
-        @if (State.IsHostVisible)
-        {
-            <ItemsRepeater ItemsSource="@VisibleMessages"
-                           ItemKey="@ResolveItemKey"
-                           ItemTemplate="@RenderMessageRow"
-                           ItemHeight="@((double?)null)"
-                           EstimatedItemHeight="96"
-                           Overscan="3"
-                           RowGap="4"
-                           ScrollController="@_scrollController"
-                           Style="@("flex: 1; width: 100%; height: 100%; box-sizing: border-box; padding: 12px 18px 24px 18px;")" />
-        }
+        <ItemsRepeater ItemsSource="@VisibleMessages"
+                       ItemKey="@ResolveItemKey"
+                       ItemTemplate="@RenderMessageRow"
+                       ItemHeight="@((double?)null)"
+                       EstimatedItemHeight="96"
+                       Overscan="3"
+                       RowGap="4"
+                       ScrollController="@_scrollController"
+                       Style="@("flex: 1; width: 100%; height: 100%; box-sizing: border-box; padding: 12px 18px 24px 18px;")" />
     </div>
 
     @if (!string.IsNullOrWhiteSpace(EffectivePendingSelectionQuote))
     {
-        <div class="aw-selection-quote-bar" data-slot="agent-timeline-selection-quote-bar">
+        <div @key="@("timeline-selection-quote")" class="aw-selection-quote-bar" data-slot="agent-timeline-selection-quote-bar">
             <div class="aw-selection-quote-pill">
                 <span class="aw-selection-quote-icon">
                     <Icon Document="@ArcIcons.Quote" Size="12px" />
@@ -106,7 +104,7 @@
 
     @if (ShowJumpToBottom || _isScrolledUp)
     {
-        <div class="aw-jump-bottom" data-slot="agent-timeline-jump-bottom-host">
+        <div @key="@("timeline-jump-bottom")" class="aw-jump-bottom" data-slot="agent-timeline-jump-bottom-host">
             <div class="aw-jump-bottom-btn" data-slot="agent-timeline-jump-bottom">
                 <ArcButton Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="HandleJumpToBottom">
                     <Icon Document="@ArcIcons.ArrowDown" Size="12px" />
@@ -184,6 +182,8 @@
     private double _savedScrollOffsetY;
     private bool _hasSavedScrollOffset;
     private bool _dirtyWhileHidden;
+    private int _lastMessageCountWhenHidden = -1;
+    private int _lastVisibleTailCountWhenHidden = -1;
     private string? _cachedRevealEffect;
     private string? _cachedRevealUnit;
     private StreamRevealOptions? _cachedStreamReveal;
@@ -262,14 +262,17 @@
         {
             _awaitingRemountSnap = false;
             _deferNonTailRowsUntilBottomJump = false;
-            _inProgrammaticJump = true;
-            try
+            if (Math.Abs(_scrollController.OffsetY - maxY) > 0.5)
             {
-                _scrollController.JumpTo(0.0, maxY);
-            }
-            finally
-            {
-                _inProgrammaticJump = false;
+                _inProgrammaticJump = true;
+                try
+                {
+                    _scrollController.JumpTo(0.0, maxY);
+                }
+                finally
+                {
+                    _inProgrammaticJump = false;
+                }
             }
 
             _lastObservedOffsetY = _scrollController.OffsetY;
@@ -648,7 +651,13 @@
                 or nameof(AwAgentGuiTabState.StreamRevealEffect)
                 or nameof(AwAgentGuiTabState.StreamRevealUnit)
                 or nameof(AwAgentGuiTabState.WorkingDirectory)
-                or nameof(AwAgentGuiTabState.LocalPathActionsEnabled))
+                or nameof(AwAgentGuiTabState.LocalPathActionsEnabled)
+                or nameof(AwAgentGuiTabState.PendingSelectionQuote)
+                or nameof(AwAgentGuiTabState.HasPendingSelectionQuote)
+                or nameof(AwAgentGuiTabState.IsSearchBarOpen)
+                or nameof(AwAgentGuiTabState.SearchQuery)
+                or nameof(AwAgentGuiTabState.ActiveSearchMatchIndex)
+                or nameof(AwAgentGuiTabState.VisibleTailCount))
             {
                 _dirtyWhileHidden = true;
             }
@@ -671,7 +680,11 @@
             or nameof(AwAgentGuiTabState.WorkingDirectory)
             or nameof(AwAgentGuiTabState.LocalPathActionsEnabled)
             or nameof(AwAgentGuiTabState.PendingSelectionQuote)
-            or nameof(AwAgentGuiTabState.HasPendingSelectionQuote))
+            or nameof(AwAgentGuiTabState.HasPendingSelectionQuote)
+            or nameof(AwAgentGuiTabState.IsSearchBarOpen)
+            or nameof(AwAgentGuiTabState.SearchQuery)
+            or nameof(AwAgentGuiTabState.ActiveSearchMatchIndex)
+            or nameof(AwAgentGuiTabState.VisibleTailCount))
         {
             Invalidate();
         }
@@ -723,20 +736,28 @@
 
         if (!visible)
         {
+            // Keep the mounted ItemsRepeater frozen in place under the host's display:none container
+            // without calling Invalidate(), avoiding teardown and re-parsing of realized Markdown rows.
             PersistScrollStateTo(State);
             _savedScrollOffsetY = _scrollController.OffsetY;
             _hasSavedScrollOffset = !_pinnedToBottom && _savedScrollOffsetY > 0.5;
-            _lastObservedOffsetY = 0.0;
-            _lastObservedMaxY = 0.0;
+            _lastMessageCountWhenHidden = State.Messages.Count;
+            _lastVisibleTailCountWhenHidden = State.VisibleTailCount;
             _deferNonTailRowsUntilBottomJump = false;
-            Invalidate();
             return;
         }
 
+        var visibleChanged = _dirtyWhileHidden
+            || (_lastMessageCountWhenHidden >= 0 && _lastMessageCountWhenHidden != State.Messages.Count)
+            || (_lastVisibleTailCountWhenHidden >= 0 && _lastVisibleTailCountWhenHidden != State.VisibleTailCount);
         _dirtyWhileHidden = false;
-        _lastObservedOffsetY = 0.0;
-        _lastObservedMaxY = 0.0;
-        Invalidate();
+        _lastMessageCountWhenHidden = -1;
+        _lastVisibleTailCountWhenHidden = -1;
+        if (visibleChanged)
+        {
+            Invalidate();
+        }
+
         if ((_hasSavedScrollOffset || (State.HasSavedScrollPosition && !State.SavedPinnedToBottom)) && !_pinnedToBottom)
         {
             var restoreY = _hasSavedScrollOffset ? _savedScrollOffsetY : Math.Max(0.0, State.SavedScrollOffsetY);
@@ -748,23 +769,26 @@
                     return;
                 }
 
-                _inProgrammaticJump = true;
-                try
+                if (Math.Abs(_scrollController.OffsetY - restoreY) > 1.0)
                 {
-                    _scrollController.JumpTo(0.0, restoreY);
-                }
-                finally
-                {
-                    _inProgrammaticJump = false;
+                    _inProgrammaticJump = true;
+                    try
+                    {
+                        _scrollController.JumpTo(0.0, restoreY);
+                    }
+                    finally
+                    {
+                        _inProgrammaticJump = false;
+                    }
                 }
 
                 _lastObservedOffsetY = _scrollController.OffsetY;
                 _lastObservedMaxY = _scrollController.MaxOffset.Y;
             });
         }
-        else if (_pinnedToBottom && State.Messages.Count > 0)
+        else if ((_pinnedToBottom || State.SavedPinnedToBottom) && State.Messages.Count > 0)
         {
-            JumpToBottomInstant(deferUntilAfterLayout: true);
+            JumpToBottomInstant(deferUntilAfterLayout: false);
         }
     }
 
@@ -783,7 +807,7 @@
 
         if (State.Messages.Count > 0 && (!_hasScrolledInitialHistory || _pinnedToBottom))
         {
-            JumpToBottomInstant(deferUntilAfterLayout: true);
+            JumpToBottomInstant(deferUntilAfterLayout: false);
         }
     }
 

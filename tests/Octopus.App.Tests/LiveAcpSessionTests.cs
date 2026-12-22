@@ -626,6 +626,73 @@ public sealed class LiveAcpSessionTests
     }
 
     [Fact]
+    public async Task HydrateSavedTimeline_ending_with_agent_switch_restages_pending_handoff()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var sentPrompts = new List<string>();
+        var fake = new InMemoryFakeAgentTransport();
+        var failNext = true;
+        fake.OnPrompt = (text, _, onWritten, _) =>
+        {
+            if (failNext)
+            {
+                failNext = false;
+                throw new IOException("Simulated pre-write transport failure");
+            }
+
+            sentPrompts.Add(text);
+            onWritten?.Invoke();
+            fake.Emit(new AcpTextDeltaEvent("message", "ok", null));
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "agy",
+            AgentName = "Antigravity CLI",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(
+            state,
+            fake,
+            catalog: new AgentCatalog(session.Paths));
+
+        var doc = new AwSavedTimelineDocument
+        {
+            Version = 1,
+            ItemId = controller.ItemId,
+            Entries =
+            [
+                new AwSavedTimelineEntry { Kind = "user", Text = "Implement handoff persistence" },
+                new AwSavedTimelineEntry { Kind = "assistant", AgentId = "claude", AgentName = "Claude Code", Text = "Updated AwAcpSessionController." },
+                new AwSavedTimelineEntry { Kind = "agent_switch", FromAgentName = "Claude Code", ToAgentId = "agy", ToAgentName = "Antigravity CLI" },
+            ],
+        };
+
+        Assert.Equal(3, controller.HydrateSavedTimeline(doc));
+        Assert.NotNull(controller.PendingHandoffContext);
+        Assert.Contains("from Claude Code to Antigravity CLI", controller.PendingHandoffContext, StringComparison.Ordinal);
+        Assert.Contains("Implement handoff persistence", controller.PendingHandoffContext, StringComparison.Ordinal);
+
+        await controller.StartAsync(cancellationToken: ct);
+        await Assert.ThrowsAsync<IOException>(() => controller.SendPromptAsync("继续", cancellationToken: ct));
+
+        // Pre-write failure must preserve PendingHandoffContext for the retry.
+        Assert.NotNull(controller.PendingHandoffContext);
+
+        await controller.SendPromptAsync("继续", cancellationToken: ct);
+
+        Assert.Single(sentPrompts);
+        Assert.Contains("<session_handoff>", sentPrompts[0], StringComparison.Ordinal);
+        Assert.Contains("Implement handoff persistence", sentPrompts[0], StringComparison.Ordinal);
+        Assert.EndsWith("继续", sentPrompts[0], StringComparison.Ordinal);
+        Assert.Null(controller.PendingHandoffContext);
+    }
+
+    [Fact]
     public async Task CollabBridge_searches_cross_project_sessions_builds_octopus_mentions_and_links_peers_370_372()
     {
         var ct = TestContext.Current.CancellationToken;

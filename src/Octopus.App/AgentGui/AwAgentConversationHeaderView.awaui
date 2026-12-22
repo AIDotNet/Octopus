@@ -3,6 +3,7 @@
 @using System.Globalization
 @using ArcButton = global::AwA.Arc.Button
 @using ArcInput = global::AwA.Arc.Input
+@using Octopus.App.Common
 @using Octopus.App.Localization
 @using Octopus.App.Sidebar
 
@@ -47,7 +48,7 @@
         {
             <text class="aw-agent-header-dot">·</text>
             <div style="display: inline-flex; flex-direction: row; align-items: center; gap: 5px; min-width: 0; flex-shrink: 1;">
-                @if (State.IsBusy || State.IsConnecting)
+                @if (State.IsHostVisible && (State.IsBusy || State.IsConnecting))
                 {
                     <ProgressRing Indeterminate="true" Size="10f" />
                 }
@@ -351,12 +352,16 @@
              @onclick="@(_ => ClosePopover())"></div>
     }
 
-    @if (_openPopover == "impacted")
-    {
-        <div class="aw-header-popover impacted"
-             style="@ComputePopoverAnchorStyle("impacted")"
-             data-slot="agent-impacted-files-popover"
-             @onclick="@(e => e.StopPropagation())">
+    <AwArcPopupSurface @key="@("agent-hdr-impacted")"
+                       Present="@(_openPopover == "impacted")"
+                       Class="aw-header-popover impacted"
+                       Side="bottom"
+                       Origin="top right"
+                       Style="@(_openPopover == "impacted" ? ComputePopoverAnchorStyle("impacted") : null)"
+                       Slot="agent-impacted-files-popover"
+                       StopClick="true">
+        @if (_openPopover == "impacted")
+        {
             <div class="aw-header-popover-head">
                 <span class="aw-header-popover-title">
                     <Icon Document="@ArcIcons.FileText" Size="12.5px" />
@@ -427,14 +432,19 @@
                     }
                 }
             </div>
-        </div>
-    }
-    else if (_openPopover == "usage")
-    {
-        <div class="aw-header-popover usage"
-             style="@ComputePopoverAnchorStyle("usage")"
-             data-slot="agent-usage-details-popover"
-             @onclick="@(e => e.StopPropagation())">
+        }
+    </AwArcPopupSurface>
+
+    <AwArcPopupSurface @key="@("agent-hdr-usage")"
+                       Present="@(_openPopover == "usage")"
+                       Class="aw-header-popover usage"
+                       Side="bottom"
+                       Origin="top right"
+                       Style="@(_openPopover == "usage" ? ComputePopoverAnchorStyle("usage") : null)"
+                       Slot="agent-usage-details-popover"
+                       StopClick="true">
+        @if (_openPopover == "usage")
+        {
             <div class="aw-header-popover-head">
                 <span class="aw-header-popover-title">
                     <Icon Document="@ArcIcons.Gauge" Size="12.5px" />
@@ -501,14 +511,19 @@
                     }
                 </div>
             }
-        </div>
-    }
-    else if (_openPopover == "history")
-    {
-        <div class="aw-header-popover history"
-             style="@ComputePopoverAnchorStyle("history")"
-             data-slot="agent-session-history-popover"
-             @onclick="@(e => e.StopPropagation())">
+        }
+    </AwArcPopupSurface>
+
+    <AwArcPopupSurface @key="@("agent-hdr-history")"
+                       Present="@(_openPopover == "history")"
+                       Class="aw-header-popover history"
+                       Side="bottom"
+                       Origin="top right"
+                       Style="@(_openPopover == "history" ? ComputePopoverAnchorStyle("history") : null)"
+                       Slot="agent-session-history-popover"
+                       StopClick="true">
+        @if (_openPopover == "history")
+        {
             <div class="aw-header-popover-head">
                 <span class="aw-header-popover-title">
                     <Icon Document="@ArcIcons.Clock" Size="12.5px" />
@@ -585,7 +600,10 @@
             @if (State.IsSessionHistoryLoading)
             {
                 <div style="display: flex; flex-direction: row; align-items: center; justify-content: center; gap: 8px; padding: 14px 0;">
-                    <ProgressRing Indeterminate="true" Size="14f" />
+                    @if (State.IsHostVisible)
+                    {
+                        <ProgressRing Indeterminate="true" Size="14f" />
+                    }
                     <text style="font-size: 11.5px; color: var(--arc-text-muted);">@AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistoryRefreshing)</text>
                 </div>
             }
@@ -645,7 +663,10 @@
                                   @onclick="HandleLoadMoreHistory">
                                 @if (State.IsLoadingMoreHistory)
                                 {
-                                    <ProgressRing Indeterminate="true" Size="11f" />
+                                    @if (State.IsHostVisible)
+                                    {
+                                        <ProgressRing Indeterminate="true" Size="11f" />
+                                    }
                                     <text>@LoadingMoreHistoryText</text>
                                 }
                                 else
@@ -657,14 +678,19 @@
                     }
                 </div>
             }
-        </div>
-    }
-    else if (_openPopover == "mcp")
-    {
-        <div class="aw-header-popover mcp"
-             style="@ComputePopoverAnchorStyle("mcp")"
-             data-slot="agent-session-mcp-popover"
-             @onclick="@(e => e.StopPropagation())">
+        }
+    </AwArcPopupSurface>
+
+    <AwArcPopupSurface @key="@("agent-hdr-mcp")"
+                       Present="@(_openPopover == "mcp")"
+                       Class="aw-header-popover mcp"
+                       Side="bottom"
+                       Origin="top right"
+                       Style="@(_openPopover == "mcp" ? ComputePopoverAnchorStyle("mcp") : null)"
+                       Slot="agent-session-mcp-popover"
+                       StopClick="true">
+        @if (_openPopover == "mcp")
+        {
             <div class="aw-header-popover-head">
                 <span class="aw-header-popover-title">
                     <Icon Document="@ArcIcons.Cpu" Size="12.5px" />
@@ -714,14 +740,19 @@
                     }
                 }
             </div>
-        </div>
-    }
-    @if (_openPopover == "export")
-    {
-        <div class="aw-header-popover"
-             style="@ComputePopoverAnchorStyle("export")"
-             data-slot="agent-header-export-popover"
-             @onclick="@(e => e.StopPropagation())">
+        }
+    </AwArcPopupSurface>
+
+    <AwArcPopupSurface @key="@("agent-hdr-export")"
+                       Present="@(_openPopover == "export")"
+                       Class="aw-header-popover"
+                       Side="bottom"
+                       Origin="top right"
+                       Style="@(_openPopover == "export" ? ComputePopoverAnchorStyle("export") : null)"
+                       Slot="agent-header-export-popover"
+                       StopClick="true">
+        @if (_openPopover == "export")
+        {
             <div class="aw-header-popover-header">
                 <text style="font-size: 12px; font-weight: 600;">@(IsZh ? "导出对话" : "Export conversation")</text>
             </div>
@@ -757,8 +788,8 @@
                     <text style="margin-left: 4px;">@(IsZh ? "立即导出" : "Export")</text>
                 </ArcButton>
             </div>
-        </div>
-    }
+        }
+    </AwArcPopupSurface>
 </div>
 
 @code {
@@ -812,6 +843,7 @@
     private string? _openPopover;
     private string _historySearch = string.Empty;
     private bool _justCopiedConversation;
+    private bool _dirtyWhileHidden;
     private IDisposable? _copyResetTimer;
 
     private static bool IsZh => AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
@@ -949,6 +981,8 @@
         && (OnLoadMoreHistory is not null) == (next.OnLoadMoreHistory is not null)
         && (OnHistoryScopeChanged is not null) == (next.OnHistoryScopeChanged is not null)
         && (OnExportConversation is not null) == (next.OnExportConversation is not null)
+        && (OnClearTimeline is not null) == (next.OnClearTimeline is not null)
+        && (OnLogout is not null) == (next.OnLogout is not null)
         && (OnCopyConversation is not null) == (next.OnCopyConversation is not null)
         && (OnOpenMcp is not null) == (next.OnOpenMcp is not null)
         && (OnOpenMcpSettings is not null) == (next.OnOpenMcpSettings is not null)
@@ -957,6 +991,7 @@
         && (OnOpenPlan is not null) == (next.OnOpenPlan is not null)
         && (OnNewSession is not null) == (next.OnNewSession is not null)
         && (OnDetachSession is not null) == (next.OnDetachSession is not null)
+        && (OnOpenImpactedFilePath is not null) == (next.OnOpenImpactedFilePath is not null)
         && (OnContinueInTerminal is not null) == (next.OnContinueInTerminal is not null);
 
     protected override void OnMount()
@@ -1012,10 +1047,11 @@
         UnsubscribeState();
         _subscribedState = State;
         _subscribedState.PropertyChanged += HandleStateChanged;
-        _subscribedState.Composer.PropertyChanged += HandleStateChanged;
-        _subscribedState.ImpactedFiles.CollectionChanged += HandleCollectionChanged;
-        _subscribedState.SessionMcpServers.CollectionChanged += HandleCollectionChanged;
-        _subscribedState.SessionHistoryEntries.CollectionChanged += HandleCollectionChanged;
+        _subscribedState.HostVisibilityChanged += HandleHostVisibilityChanged;
+        _subscribedState.Composer.PropertyChanged += HandleComposerPropertyChanged;
+        _subscribedState.ImpactedFiles.CollectionChanged += HandleImpactedFilesChanged;
+        _subscribedState.SessionMcpServers.CollectionChanged += HandleMcpServersChanged;
+        _subscribedState.SessionHistoryEntries.CollectionChanged += HandleHistoryEntriesChanged;
     }
 
     private void UnsubscribeState()
@@ -1026,21 +1062,175 @@
         }
 
         _subscribedState.PropertyChanged -= HandleStateChanged;
-        _subscribedState.Composer.PropertyChanged -= HandleStateChanged;
-        _subscribedState.ImpactedFiles.CollectionChanged -= HandleCollectionChanged;
-        _subscribedState.SessionMcpServers.CollectionChanged -= HandleCollectionChanged;
-        _subscribedState.SessionHistoryEntries.CollectionChanged -= HandleCollectionChanged;
+        _subscribedState.HostVisibilityChanged -= HandleHostVisibilityChanged;
+        _subscribedState.Composer.PropertyChanged -= HandleComposerPropertyChanged;
+        _subscribedState.ImpactedFiles.CollectionChanged -= HandleImpactedFilesChanged;
+        _subscribedState.SessionMcpServers.CollectionChanged -= HandleMcpServersChanged;
+        _subscribedState.SessionHistoryEntries.CollectionChanged -= HandleHistoryEntriesChanged;
         _subscribedState = null;
+    }
+
+    private void InvalidateIfVisible()
+    {
+        if (!State.IsHostVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+
+        Invalidate();
+    }
+
+    private bool HasActiveIndeterminateSpinner =>
+        State.IsBusy
+        || State.IsConnecting
+        || (_openPopover == "history" && (State.IsSessionHistoryLoading || State.IsLoadingMoreHistory));
+
+    private void HandleHostVisibilityChanged(object? sender, bool visible)
+    {
+        if (!IsMounted)
+        {
+            return;
+        }
+
+        if (!visible)
+        {
+            if (HasActiveIndeterminateSpinner)
+            {
+                Invalidate();
+            }
+
+            return;
+        }
+
+        if (_dirtyWhileHidden || HasActiveIndeterminateSpinner)
+        {
+            _dirtyWhileHidden = false;
+            Invalidate();
+        }
     }
 
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
     {
-        Invalidate();
+        var isHeaderProp = e.PropertyName is nameof(AwAgentGuiTabState.HasCollabParent)
+            or nameof(AwAgentGuiTabState.CollabParentLabel)
+            or nameof(AwAgentGuiTabState.AgentId)
+            or nameof(AwAgentGuiTabState.AgentName)
+            or nameof(AwAgentGuiTabState.AcpProtocolBadgeText)
+            or nameof(AwAgentGuiTabState.SourceLabel)
+            or nameof(AwAgentGuiTabState.WorkingDirectory)
+            or nameof(AwAgentGuiTabState.WorkingDirectoryName)
+            or nameof(AwAgentGuiTabState.IsBusy)
+            or nameof(AwAgentGuiTabState.IsConnecting)
+            or nameof(AwAgentGuiTabState.StatusText)
+            or nameof(AwAgentGuiTabState.HasHeaderTelemetry)
+            or nameof(AwAgentGuiTabState.HasImpactedFiles)
+            or nameof(AwAgentGuiTabState.ImpactedFilesCount)
+            or nameof(AwAgentGuiTabState.ImpactedFilesCountText)
+            or nameof(AwAgentGuiTabState.ImpactedFilesSummaryText)
+            or nameof(AwAgentGuiTabState.ImpactedAdded)
+            or nameof(AwAgentGuiTabState.ImpactedAddedText)
+            or nameof(AwAgentGuiTabState.ImpactedRemoved)
+            or nameof(AwAgentGuiTabState.ImpactedRemovedText)
+            or nameof(AwAgentGuiTabState.EditedFileCount)
+            or nameof(AwAgentGuiTabState.AddedLines)
+            or nameof(AwAgentGuiTabState.RemovedLines)
+            or nameof(AwAgentGuiTabState.ContextUsageLabel)
+            or nameof(AwAgentGuiTabState.ContextUsagePercent)
+            or nameof(AwAgentGuiTabState.ShowMcpCountBadge)
+            or nameof(AwAgentGuiTabState.McpServerCount)
+            or nameof(AwAgentGuiTabState.HasMcpIssues)
+            or nameof(AwAgentGuiTabState.HasDiagnostics)
+            or nameof(AwAgentGuiTabState.DiagnosticsText)
+            or nameof(AwAgentGuiTabState.ShowDiagnostics)
+            or nameof(AwAgentGuiTabState.CanLogout)
+            or nameof(AwAgentGuiTabState.IsSearchBarOpen)
+            or nameof(AwAgentGuiTabState.IsDetached)
+            or null
+            or "";
+
+        if (!isHeaderProp)
+        {
+            if (_openPopover == "usage"
+                && e.PropertyName is nameof(AwAgentGuiTabState.ContextUsedTokens)
+                    or nameof(AwAgentGuiTabState.ContextWindowTokens)
+                    or nameof(AwAgentGuiTabState.HasContextWindowLimit)
+                    or nameof(AwAgentGuiTabState.ContextUsageDetailText)
+                    or nameof(AwAgentGuiTabState.HasSessionStats)
+                    or nameof(AwAgentGuiTabState.HasSessionTokenUsage)
+                    or nameof(AwAgentGuiTabState.SessionInputTokens)
+                    or nameof(AwAgentGuiTabState.SessionOutputTokens)
+                    or nameof(AwAgentGuiTabState.SessionCacheReadTokens)
+                    or nameof(AwAgentGuiTabState.SessionCacheWriteTokens)
+                    or nameof(AwAgentGuiTabState.SessionTotalTokens)
+                    or nameof(AwAgentGuiTabState.SessionTotalTokensText)
+                    or nameof(AwAgentGuiTabState.SessionTokenBreakdownText)
+                    or nameof(AwAgentGuiTabState.SessionCostAmount)
+                    or nameof(AwAgentGuiTabState.SessionCostCurrency)
+                    or nameof(AwAgentGuiTabState.SessionCostText)
+                    or nameof(AwAgentGuiTabState.SessionToolCallCount)
+                    or nameof(AwAgentGuiTabState.SessionTurnCount))
+            {
+                isHeaderProp = true;
+            }
+            else if (_openPopover == "history"
+                && e.PropertyName is nameof(AwAgentGuiTabState.IsSessionHistoryLoading)
+                    or nameof(AwAgentGuiTabState.SessionHistoryError)
+                    or nameof(AwAgentGuiTabState.HistoryScope)
+                    or nameof(AwAgentGuiTabState.HistorySort)
+                    or nameof(AwAgentGuiTabState.HasMoreHistory)
+                    or nameof(AwAgentGuiTabState.IsLoadingMoreHistory)
+                    or nameof(AwAgentGuiTabState.ProjectDirectory))
+            {
+                isHeaderProp = true;
+            }
+            else if (_openPopover == "export"
+                && e.PropertyName is nameof(AwAgentGuiTabState.ExportFormat)
+                    or nameof(AwAgentGuiTabState.ExportRedactSecrets)
+                    or nameof(AwAgentGuiTabState.ExportIncludeFullToolOutput)
+                    or nameof(AwAgentGuiTabState.ExportIncludeDiffs))
+            {
+                isHeaderProp = true;
+            }
+        }
+
+        if (isHeaderProp)
+        {
+            InvalidateIfVisible();
+        }
     }
 
-    private void HandleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    private void HandleComposerPropertyChanged(object? sender, PropertyChangedEventArgs e)
     {
-        Invalidate();
+        if (e.PropertyName is nameof(AwComposerState.ContextUsageText)
+            or nameof(AwComposerState.ContextUsagePercent)
+            or nameof(AwComposerState.HasContextUsagePercent)
+            or null
+            or "")
+        {
+            InvalidateIfVisible();
+        }
+    }
+
+    private void HandleImpactedFilesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_openPopover == "impacted")
+        {
+            InvalidateIfVisible();
+        }
+    }
+
+    private void HandleMcpServersChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        InvalidateIfVisible();
+    }
+
+    private void HandleHistoryEntriesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_openPopover == "history")
+        {
+            InvalidateIfVisible();
+        }
     }
 
     private void HandleActivateParent(global::AwAUI.UI.PointerEvent e)
