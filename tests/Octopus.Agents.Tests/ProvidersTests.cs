@@ -872,6 +872,73 @@ public sealed class ProvidersTests : IDisposable
     }
 
     [Fact]
+    public void Materialize_rpi_uses_rpi_coding_agent_dir_preserves_extensions_and_writes_thinking_levels()
+    {
+        var fakeHome = Path.Combine(_tempDir, "home");
+        Directory.CreateDirectory(fakeHome);
+        var materializer = new ProviderMaterializer(_paths, fakeHome);
+        var rpi = _catalog.Find("rpi")!;
+        var provider = new ModelProviderRecord
+        {
+            Id = "rpi-gw",
+            Name = "rpi gateway",
+            Protocol = ProviderProtocol.OpenAIChat,
+            BaseUrl = "https://gw.example/v1",
+            Models =
+            [
+                new ManagedModelSpec
+                {
+                    Id = "deepseek-v4.1-flash",
+                    DisplayName = "DeepSeek V4.1 Flash",
+                    Enabled = true,
+                    ContextWindow = 1_000_000,
+                    SupportedEfforts = ["low", "medium", "high"],
+                },
+                new ManagedModelSpec
+                {
+                    Id = "qwen4-35b-a3b",
+                    DisplayName = "Qwen4 35B A3B",
+                    Enabled = true,
+                    SupportedEfforts = ["none", "medium", "high", "xhigh", "max"],
+                },
+            ],
+        };
+
+        var result = materializer.Materialize(rpi, provider, "sk-rpi-secret");
+
+        Assert.False(result.Environment.ContainsKey("PI_CODING_AGENT_DIR"));
+        Assert.True(result.Environment.TryGetValue("RPI_CODING_AGENT_DIR", out var agentDir));
+        Assert.Equal(agentDir, result.IsolatedConfigDir);
+        Assert.StartsWith(_tempDir, agentDir);
+        Assert.Equal(Path.Combine(fakeHome, ".rpi", "agent", "extensions"), result.Environment[ProviderMaterializer.RpiExtensionsDirEnv]);
+        Assert.Equal("sk-rpi-secret", result.Environment[ProviderMaterializer.ProviderKeyEnvName]);
+        Assert.Equal("octopus/", result.ModelPrefix);
+        Assert.Contains("OPENAI_API_KEY", result.UnsetEnvironment);
+
+        var modelsPath = Path.Combine(agentDir!, "models.json");
+        var text = File.ReadAllText(modelsPath);
+        Assert.DoesNotContain("sk-rpi-secret", text);
+        using var doc = JsonDocument.Parse(text);
+        var oct = doc.RootElement.GetProperty("providers").GetProperty("octopus");
+        Assert.Equal("openai-completions", oct.GetProperty("api").GetString());
+        Assert.Equal("$OCTOPUS_PROVIDER_KEY", oct.GetProperty("apiKey").GetString());
+        Assert.Equal("https://gw.example/v1", oct.GetProperty("baseUrl").GetString());
+
+        var models = oct.GetProperty("models").EnumerateArray().ToDictionary(m => m.GetProperty("id").GetString()!, StringComparer.Ordinal);
+        var deepseek = models["deepseek-v4.1-flash"];
+        Assert.True(deepseek.GetProperty("reasoning").GetBoolean());
+        Assert.Equal(1_000_000, deepseek.GetProperty("contextWindow").GetInt32());
+        Assert.Equal(
+            ["off", "low", "medium", "high"],
+            deepseek.GetProperty("supportedThinkingLevels").EnumerateArray().Select(v => v.GetString()!).ToArray());
+        var qwen = models["qwen4-35b-a3b"];
+        Assert.True(qwen.GetProperty("reasoning").GetBoolean());
+        Assert.Equal(
+            ["off", "none", "medium", "high", "xhigh", "max"],
+            qwen.GetProperty("supportedThinkingLevels").EnumerateArray().Select(v => v.GetString()!).ToArray());
+    }
+
+    [Fact]
     public void Materialize_codex_honors_selected_model_and_prefers_openai_model_for_cowork_default()
     {
         var codex = _catalog.Find("codex")!;

@@ -17,6 +17,7 @@ public sealed class ProviderMaterializer
     public const string ProviderKeyEnvName = "OCTOPUS_PROVIDER_KEY";
     public const string OpenCodeConfigContentEnv = "OPENCODE_CONFIG_CONTENT";
     public const string OpenCodeProviderId = "octopus";
+    public const string RpiExtensionsDirEnv = "RPI_EXTENSIONS_DIR";
     public const string ClaudeAutoModeServerEnvName = "CLAUDE_CODE_AUTO_MODE_SERVER";
     private static readonly Encoding Utf8NoBom = new UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
 
@@ -435,7 +436,8 @@ public sealed class ProviderMaterializer
         string effectiveBaseUrl,
         string dirKey)
     {
-        // PI_CODING_AGENT_DIR points directly to the leaf agent directory (contains models.json directly).
+        var isRpi = string.Equals(definition.Id, "rpi", StringComparison.OrdinalIgnoreCase);
+        // The config-directory env var points directly to the leaf agent directory (contains models.json directly).
         var isolatedDir = Path.Combine(_paths.DataDirectory, "provider-homes", definition.Id, dirKey);
         EnsurePrivateDirectory(isolatedDir);
 
@@ -458,6 +460,10 @@ public sealed class ProviderMaterializer
             if (model.ContextWindow is > 0)
             {
                 mObj["contextWindow"] = model.ContextWindow.Value;
+            }
+            if (isRpi)
+            {
+                AddRpiThinkingMetadata(mObj, model, provider.Protocol);
             }
             modelsArr.Add((JsonNode)mObj);
         }
@@ -491,10 +497,20 @@ public sealed class ProviderMaterializer
             root.ToJsonString(new JsonSerializerOptions { WriteIndented = true }),
             Utf8NoBom);
 
+        var configDirEnv = "PI_CODING_AGENT_DIR";
+        if (!string.IsNullOrWhiteSpace(cap.IsolateConfigDirEnv))
+        {
+            configDirEnv = cap.IsolateConfigDirEnv;
+        }
         var env = new Dictionary<string, string>(StringComparer.Ordinal)
         {
-            ["PI_CODING_AGENT_DIR"] = isolatedDir,
+            [configDirEnv] = isolatedDir,
         };
+        if (isRpi)
+        {
+            // Overriding the agent home would otherwise hide the user's global rpi-acp and other installed extensions.
+            env[RpiExtensionsDirEnv] = Path.Combine(_home, ".rpi", "agent", "extensions");
+        }
         if (!string.IsNullOrEmpty(apiKey))
         {
             env[ProviderKeyEnvName] = apiKey;
@@ -503,6 +519,24 @@ public sealed class ProviderMaterializer
         var unsets = cap.UnsetEnv.Where(k => !env.ContainsKey(k)).ToList();
         var prefix = string.IsNullOrWhiteSpace(cap.ModelPrefix) ? $"{OpenCodeProviderId}/" : cap.ModelPrefix;
         return new ProviderMaterialization(env, unsets, prefix, isolatedDir);
+    }
+
+    private static void AddRpiThinkingMetadata(JsonObject modelObj, ManagedModelSpec model, ProviderProtocol protocol)
+    {
+        var efforts = ModelEffortInference.ResolveEffectiveEfforts(model.Id, model.SupportedEfforts, protocol);
+        if (efforts.Count == 0) return;
+
+        modelObj["reasoning"] = true;
+        var levels = new JsonArray();
+        if (!efforts.Contains("off", StringComparer.OrdinalIgnoreCase))
+        {
+            levels.Add((JsonNode)"off");
+        }
+        foreach (var effort in efforts)
+        {
+            levels.Add((JsonNode)effort);
+        }
+        modelObj["supportedThinkingLevels"] = levels;
     }
 
     private ProviderMaterialization MaterializeVibeHome(

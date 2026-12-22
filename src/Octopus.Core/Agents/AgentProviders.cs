@@ -53,7 +53,7 @@ public sealed class AgentProviderCapability
     /// <summary>Optional map from tier id (<c>flagship</c>, <c>balanced</c>, <c>fast</c>) to agent env var (e.g. <c>ANTHROPIC_DEFAULT_OPUS_MODEL</c>).</summary>
     public Dictionary<string, string>? TierModelEnvs { get; set; }
 
-    /// <summary>Optional config-directory env var isolated per provider so OAuth subscription state does not collide (e.g. <c>CLAUDE_CONFIG_DIR</c>).</summary>
+    /// <summary>Optional config-directory env var isolated per provider so OAuth subscription state does not collide (e.g. <c>CLAUDE_CONFIG_DIR</c> or <c>RPI_CODING_AGENT_DIR</c> for the Pi agent-dir overlay).</summary>
     public string? IsolateConfigDirEnv { get; set; }
 
     /// <summary>Optional prefix prepended to model ids passed on the CLI (e.g. <c>octopus/</c> for OpenCode or <c>openai/</c> for Aider).</summary>

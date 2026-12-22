@@ -84,6 +84,7 @@ The view box is trimmed to the artwork plus about 6% margin. Custom agents witho
 | qoder.json | Qoder CLI | `@lobehub/icons-static-svg` 1.106.0, `icons/qoder-color.svg` | MIT (package) |
 | qoder-cn.json | Qoder CLI CN | `@lobehub/icons-static-svg` 1.106.0, `icons/qoder-color.svg` | MIT (package) |
 | qwen.json | Qwen Code | `@lobehub/icons-static-svg`, `icons/qwen-color.svg` (fill #082DFF replaced by #615CED for dark contrast) | MIT (package) |
+| rpi.json | rpi | `pi-rust/rpi-extension` `registry/rpi-acp/icon.svg` (mono) | MIT (rpi-extension) |
 | sigit.json | siGit Code | ACP Registry `sigit.svg` (mono, transform baked) | Apache-2.0 (ACP Registry) |
 | stakpak.json | Stakpak | ACP Registry `stakpak.svg` (mono) | Apache-2.0 (ACP Registry) |
 | trae.json | Trae Agent | `@lobehub/icons-static-svg` 1.106.0, `icons/trae-color.svg` | MIT (package) |
