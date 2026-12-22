@@ -261,7 +261,12 @@ public sealed class AwWorkbenchRuntime : IDisposable
         ExplorerState = explorerState ?? new AwExplorerPanelState();
         ExplorerState.SetSavedPluginOrder(_settings.Current.RightPanel.PluginPanelOrder);
         ExplorerState.PluginOrderChanged += HandleExplorerPluginOrderChanged;
-        _botBridge?.RemoteHostClientResolver = ResolveRemoteHostClient;
+        if (_botBridge is not null)
+        {
+            _botBridge.RemoteHostClientResolver = ResolveRemoteHostClient;
+            _botBridge.RemoteHostDisplayNameResolver = ResolveRemoteHostDisplayName;
+            _botBridge.RemoteHostReconnectHandler = (hostId, isCloud, ct) => ConnectAndSyncRemoteDeviceAsync(hostId, isCloud, ct);
+        }
 
         WarmDocking = warmDocking ?? new AwWarmAgentDocking(maxWarmHiddenViews: 3);
         TabRegistry = new AwTabContentRegistry(CreateTabContent);
@@ -2801,6 +2806,39 @@ public sealed class AwWorkbenchRuntime : IDisposable
             }
         }
 
+        if (_cloudAutoStartService?.Machine is { DeviceId: { Length: > 0 } cloudDeviceId } cloudMachine
+            && (string.Equals(cloudDeviceId, trimmed, StringComparison.Ordinal)
+                || string.Equals(cloudDeviceId, normalizedId, StringComparison.Ordinal))
+            && !string.IsNullOrWhiteSpace(cloudMachine.Name))
+        {
+            return cloudMachine.Name;
+        }
+
+        var sidebarDevice = SidebarState.Devices.FirstOrDefault(d =>
+            string.Equals(d.Id, trimmed, StringComparison.Ordinal)
+            || string.Equals(NormalizeRemoteHostId(d.Id), normalizedId, StringComparison.Ordinal));
+        if (sidebarDevice is not null && !string.IsNullOrWhiteSpace(sidebarDevice.Name))
+        {
+            return sidebarDevice.Name;
+        }
+
+        if (_botBridge is not null)
+        {
+            if (string.Equals(_botBridge.ActiveRemoteHostId, normalizedId, StringComparison.Ordinal)
+                && !string.IsNullOrWhiteSpace(_botBridge.ActiveRemoteHostName)
+                && !string.Equals(_botBridge.ActiveRemoteHostName, normalizedId, StringComparison.Ordinal))
+            {
+                return _botBridge.ActiveRemoteHostName;
+            }
+
+            if (_botBridge.RemoteHostSyncStates.FirstOrDefault(s =>
+                    string.Equals(s.HostId, normalizedId, StringComparison.Ordinal))
+                is { HostName: { Length: > 0 } syncedHostName })
+            {
+                return syncedHostName;
+            }
+        }
+
         return AwBotUiHelpers.FormatHostLabel(trimmed);
     }
 
@@ -3289,9 +3327,9 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 wakeupCount++;
             }
 
-            foreach (var msg in controller.State.Messages)
+            foreach (var approval in controller.Bridge.PendingApprovals)
             {
-                if (msg.Approval is { IsResolved: false } approval)
+                if (!approval.IsResolved)
                 {
                     approvals.Add(new AwCollabApprovalRow(
                         Id: approval.Id,
@@ -6688,6 +6726,11 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
     private string ResolveBotHomePath(BotDefinition? bot, string resolvedId)
     {
+        if (bot is not null && AwBotUiHelpers.IsRemote(bot) && !string.IsNullOrWhiteSpace(bot.WorkingDirectory))
+        {
+            return bot.WorkingDirectory.Trim();
+        }
+
         if (bot is not null && _botBridge is not null)
         {
             return _botBridge.Home.GetHomePath(bot);
@@ -7120,12 +7163,20 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 : null,
         };
 
-        // Immediately restore any persisted multi-agent or forked timeline snapshot on open so restored tabs
-        // never flash empty while ACP is connecting (or when an adapter doesn't replay prior turns).
-        var savedTimeline = AwMultiAgentTimelineLoader.TryLoad(_paths.DataDirectory, item.Id);
-        if (savedTimeline is { Entries.Count: > 0 })
+        // Restore any persisted multi-agent or forked timeline snapshot on open without blocking the UI thread
+        // on live desktop (headless tests hydrate synchronously for deterministic assertions).
+        Task? savedTimelineTask = null;
+        if (IsLiveDesktopPlatform)
         {
-            controller.HydrateSavedTimeline(savedTimeline);
+            savedTimelineTask = HydrateSavedTimelineInBackgroundAsync(controller, item.Id, resumeSessionId);
+        }
+        else
+        {
+            var savedTimeline = AwMultiAgentTimelineLoader.TryLoad(_paths.DataDirectory, item.Id);
+            if (savedTimeline is { Entries.Count: > 0 })
+            {
+                controller.HydrateSavedTimeline(savedTimeline);
+            }
         }
 
         void OnSessionStarted(object? sender, AcpSessionStartResult started)
@@ -7238,6 +7289,23 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 OnOpenImpactedFilePath = rawPath => OpenFileTab(ResolveAgentFilePath(rawPath, workingDir)),
                 OnRetryTurn = msg => RetryAgentTurn(controller, state, msg),
                 OnForkTurn = msg => ForkAgentSession(project, item, state, upToMessage: msg),
+                OnSideQuest = selected =>
+                {
+                    if (string.IsNullOrWhiteSpace(selected))
+                    {
+                        return;
+                    }
+
+                    var role = !string.IsNullOrWhiteSpace(state.PendingSelectionSourceRole)
+                        ? state.PendingSelectionSourceRole
+                        : "selection";
+                    var quote = new AwQuoteChip(
+                        Id: "quote-" + Guid.NewGuid().ToString("N")[..8],
+                        SourceRole: role,
+                        Text: AwQuoteChip.NormalizeText(selected),
+                        MessageId: state.PendingSelectionMessageId);
+                    ForkAgentSession(project, item, state, initialQuote: quote);
+                },
                 OnOpenSettings = () => OpenSettings("agents"),
                 OnRefreshModels = () => _ = RefreshAgentModelsOrPreviewAsync(item.Id),
                 OnEngineTabSelected = engineId => PreviewEngineInPicker(item.Id, engineId),
@@ -7293,7 +7361,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         // If timeline.json did not hydrate messages and a resume session id exists, immediately start hydrating
         // from local CLI transcripts in the background without waiting for EnsureStartedAsync to finish or fail.
-        if (state.Messages.Count == 0 && !string.IsNullOrWhiteSpace(resumeSessionId))
+        if (savedTimelineTask is null && state.Messages.Count == 0 && !string.IsNullOrWhiteSpace(resumeSessionId))
         {
             _ = HydrateLocalTranscriptInBackgroundAsync(controller, resumeSessionId);
         }
@@ -7303,7 +7371,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
             state.IsConnecting = true;
             state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting);
             ActivityService?.ReportStatus(item.Id, ItemActivity.Working);
-            _ = AutoConnectAgentSessionAsync(controller, item, resumeSessionId);
+            _ = AutoConnectAgentSessionAsync(controller, item, resumeSessionId, savedTimelineTask);
         }
 
         return new AwTabContentHandle(
@@ -8706,6 +8774,36 @@ public sealed class AwWorkbenchRuntime : IDisposable
         return (badge, env, unset);
     }
 
+    private async Task HydrateSavedTimelineInBackgroundAsync(
+        AwAcpSessionController controller,
+        string itemId,
+        string? resumeSessionId)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var hydratedSaved = false;
+        try
+        {
+            var dataDir = _paths.DataDirectory;
+            var savedTimeline = await Task.Run(() => AwMultiAgentTimelineLoader.TryLoad(dataDir, itemId)).ConfigureAwait(false);
+            if (!_disposed && savedTimeline is { Entries.Count: > 0 })
+            {
+                hydratedSaved = controller.HydrateSavedTimeline(savedTimeline) > 0;
+            }
+        }
+        catch (Exception)
+        {
+        }
+
+        if (!hydratedSaved && !_disposed && !string.IsNullOrWhiteSpace(resumeSessionId) && controller.State.Messages.Count == 0)
+        {
+            await HydrateLocalTranscriptInBackgroundAsync(controller, resumeSessionId).ConfigureAwait(false);
+        }
+    }
+
     private async Task HydrateLocalTranscriptInBackgroundAsync(
         AwAcpSessionController controller,
         string resumeSessionId)
@@ -8782,11 +8880,28 @@ public sealed class AwWorkbenchRuntime : IDisposable
     private async Task AutoConnectAgentSessionAsync(
         AwAcpSessionController controller,
         ProjectItem item,
-        string? resumeSessionId)
+        string? resumeSessionId,
+        Task? savedTimelineTask = null)
     {
         if (_disposed)
         {
             return;
+        }
+
+        if (savedTimelineTask is not null)
+        {
+            try
+            {
+                await savedTimelineTask.ConfigureAwait(false);
+            }
+            catch (Exception)
+            {
+            }
+
+            if (_disposed)
+            {
+                return;
+            }
         }
 
         try
@@ -9287,6 +9402,13 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
     private const int MaxMentionFiles = 300;
     private const int MaxMentionFileDepth = 6;
+    private const long MentionDiscoveryCacheTtlMs = 15_000;
+
+    private readonly ConcurrentDictionary<string, (IReadOnlyList<AwMentionRow> Rows, long TickMs)> _mentionFilesCache =
+        new(StringComparer.Ordinal);
+
+    private readonly ConcurrentDictionary<string, (IReadOnlyList<AwMentionRow> Rows, long TickMs)> _mentionSkillsCache =
+        new(StringComparer.Ordinal);
 
     private void PopulateMentionSources(AwAgentGuiTabState state, Project project, string itemId)
     {
@@ -9353,13 +9475,110 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         // 2. Recursively scan the workspace directory up to MaxMentionFiles (skipping build/vendor folders).
-        if (added < MaxMentionFiles
-            && !string.IsNullOrWhiteSpace(normalizedRoot)
-            && Directory.Exists(normalizedRoot)
-            && string.IsNullOrWhiteSpace(project.SshHost)
-            && string.IsNullOrWhiteSpace(project.RemoteHost))
+        if (added >= MaxMentionFiles
+            || string.IsNullOrWhiteSpace(normalizedRoot)
+            || !string.IsNullOrWhiteSpace(project.SshHost)
+            || !string.IsNullOrWhiteSpace(project.RemoteHost))
         {
-            ScanMentionFilesFromDisk(normalizedRoot, normalizedRoot, depth: 0, picker, seen, ref added);
+            return;
+        }
+
+        var now = Environment.TickCount64;
+        if (_mentionFilesCache.TryGetValue(normalizedRoot, out var cached)
+            && (now - cached.TickMs) < MentionDiscoveryCacheTtlMs)
+        {
+            AppendMentionRowsBounded(picker, cached.Rows, seen, ref added, MaxMentionFiles);
+            return;
+        }
+
+        if (IsLiveDesktopPlatform)
+        {
+            var capturedRoot = normalizedRoot;
+            _ = Task.Run(() =>
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                var scanned = ScanAndCacheMentionFiles(capturedRoot);
+                if (scanned.Count == 0 || _disposed)
+                {
+                    return;
+                }
+
+                RunOnUi(() =>
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                    var currentFiles = 0;
+                    for (var i = 0; i < picker.AllItems.Count; i++)
+                    {
+                        var row = picker.AllItems[i];
+                        if (row.Category == AwMentionCategory.Files)
+                        {
+                            existing.Add(row.Id);
+                            currentFiles++;
+                        }
+                    }
+
+                    for (var i = 0; i < scanned.Count && currentFiles < MaxMentionFiles; i++)
+                    {
+                        var row = scanned[i];
+                        if (existing.Add(row.Id))
+                        {
+                            picker.AllItems.Add(row);
+                            currentFiles++;
+                        }
+                    }
+                });
+            });
+            return;
+        }
+
+        var syncScanned = ScanAndCacheMentionFiles(normalizedRoot);
+        AppendMentionRowsBounded(picker, syncScanned, seen, ref added, MaxMentionFiles);
+    }
+
+    private IReadOnlyList<AwMentionRow> ScanAndCacheMentionFiles(string normalizedRoot)
+    {
+        var results = new List<AwMentionRow>();
+        if (Directory.Exists(normalizedRoot))
+        {
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            var added = 0;
+            ScanMentionFilesFromDisk(normalizedRoot, normalizedRoot, depth: 0, results, seen, ref added);
+        }
+
+        if (_mentionFilesCache.Count > 64)
+        {
+            _mentionFilesCache.Clear();
+        }
+
+        _mentionFilesCache[normalizedRoot] = (results, Environment.TickCount64);
+        return results;
+    }
+
+    private static void AppendMentionRowsBounded(
+        AwMentionPickerState picker,
+        IReadOnlyList<AwMentionRow> rows,
+        HashSet<string> seenRelPaths,
+        ref int added,
+        int maxFiles)
+    {
+        for (var i = 0; i < rows.Count && added < maxFiles; i++)
+        {
+            var row = rows[i];
+            var rel = row.Id.StartsWith("file:", StringComparison.Ordinal) ? row.Id[5..] : row.Id;
+            if (seenRelPaths.Add(rel))
+            {
+                picker.AllItems.Add(row);
+                added++;
+            }
         }
     }
 
@@ -9414,7 +9633,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         string rootPath,
         string currentDirectory,
         int depth,
-        AwMentionPickerState picker,
+        List<AwMentionRow> results,
         HashSet<string> seen,
         ref int added)
     {
@@ -9471,7 +9690,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 continue;
             }
 
-            picker.AllItems.Add(new AwMentionRow(
+            results.Add(new AwMentionRow(
                 Id: "file:" + rel,
                 Title: name,
                 InsertText: "@" + rel,
@@ -9488,7 +9707,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 return;
             }
 
-            ScanMentionFilesFromDisk(rootPath, subdir, depth + 1, picker, seen, ref added);
+            ScanMentionFilesFromDisk(rootPath, subdir, depth + 1, results, seen, ref added);
         }
     }
 
@@ -9538,14 +9757,90 @@ public sealed class AwWorkbenchRuntime : IDisposable
             AddLocation("~/.claude/skills");
             AddLocation("~/.agents/skills");
 
-            var discovered = _customizations.Discover(CustomizationKind.Skill, locations, workingDir);
-            foreach (var skill in discovered)
+            var cacheKey = $"{workingDir}|{string.Join(';', locations)}";
+            var now = Environment.TickCount64;
+            if (_mentionSkillsCache.TryGetValue(cacheKey, out var cached)
+                && (now - cached.TickMs) < MentionDiscoveryCacheTtlMs)
             {
+                for (var i = 0; i < cached.Rows.Count; i++)
+                {
+                    picker.AllItems.Add(cached.Rows[i]);
+                }
+
+                return;
+            }
+
+            if (IsLiveDesktopPlatform)
+            {
+                _ = Task.Run(() =>
+                {
+                    if (_disposed)
+                    {
+                        return;
+                    }
+
+                    var rows = DiscoverAndCacheMentionSkills(cacheKey, locations, workingDir);
+                    if (rows.Count == 0 || _disposed)
+                    {
+                        return;
+                    }
+
+                    RunOnUi(() =>
+                    {
+                        if (_disposed)
+                        {
+                            return;
+                        }
+
+                        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+                        for (var i = 0; i < picker.AllItems.Count; i++)
+                        {
+                            if (picker.AllItems[i].Category == AwMentionCategory.Plugins)
+                            {
+                                existing.Add(picker.AllItems[i].Id);
+                            }
+                        }
+
+                        for (var i = 0; i < rows.Count; i++)
+                        {
+                            if (existing.Add(rows[i].Id))
+                            {
+                                picker.AllItems.Add(rows[i]);
+                            }
+                        }
+                    });
+                });
+                return;
+            }
+
+            var syncRows = DiscoverAndCacheMentionSkills(cacheKey, locations, workingDir);
+            for (var i = 0; i < syncRows.Count; i++)
+            {
+                picker.AllItems.Add(syncRows[i]);
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
+        {
+        }
+    }
+
+    private IReadOnlyList<AwMentionRow> DiscoverAndCacheMentionSkills(
+        string cacheKey,
+        IReadOnlyList<string> locations,
+        string? workingDir)
+    {
+        var list = new List<AwMentionRow>();
+        try
+        {
+            var discovered = _customizations.Discover(CustomizationKind.Skill, locations, workingDir);
+            for (var i = 0; i < discovered.Count; i++)
+            {
+                var skill = discovered[i];
                 var title = string.IsNullOrWhiteSpace(skill.DisplayName) ? skill.Name : skill.DisplayName;
                 var subtitle = !string.IsNullOrWhiteSpace(skill.Description)
                     ? skill.Description
                     : (skill.Scope == Octopus.Plugins.Skills.SkillInstallScope.ProjectLocal ? "Project Skill" : "User Skill");
-                picker.AllItems.Add(new AwMentionRow(
+                list.Add(new AwMentionRow(
                     Id: "skill:" + skill.Name,
                     Title: title,
                     InsertText: "@" + skill.Name,
@@ -9557,6 +9852,14 @@ public sealed class AwWorkbenchRuntime : IDisposable
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ArgumentException or NotSupportedException or PathTooLongException)
         {
         }
+
+        if (_mentionSkillsCache.Count > 64)
+        {
+            _mentionSkillsCache.Clear();
+        }
+
+        _mentionSkillsCache[cacheKey] = (list, Environment.TickCount64);
+        return list;
     }
 
     private void LoadLocalFileIntoState(string filePath, AwFileTabState fileState)
@@ -10383,6 +10686,11 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 _botBridge?.EnsureBotScheduleMcpStarted();
             }
 
+            if (SidebarState.IsBotMode)
+            {
+                _ = SyncRemoteBotsForConnectedHostsAsync(forceRefresh: true);
+            }
+
             NotifyStateChanged();
         }
     }
@@ -10421,6 +10729,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 : DeviceKeys.Remote(device.Id),
         };
         _projects.SetActiveDevice(deviceKey);
+        _botBridge?.SetActiveDevice(deviceKey, device.Name, isCloud: device.Kind == AwDeviceKind.Cloud);
         SyncFromProjectService();
         if (device.Kind is AwDeviceKind.Remote or AwDeviceKind.Cloud)
         {
@@ -12546,7 +12855,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         RunOnUi(NotifyStateChanged);
     }
 
-    /// <summary>Connects to a paired remote or cloud host and syncs its projects and active Explorer tree.</summary>
+    /// <summary>Connects to a paired remote or cloud host and syncs its projects, remote bots, and active Explorer tree.</summary>
     public async Task<bool> ConnectAndSyncRemoteDeviceAsync(
         string hostId,
         bool isCloud = false,
@@ -12557,12 +12866,47 @@ public sealed class AwWorkbenchRuntime : IDisposable
             return false;
         }
 
+        var normalizedHostId = NormalizeRemoteHostId(hostId);
+        var hostName = ResolveRemoteHostDisplayName(normalizedHostId);
         if (EnsureRemoteProjectsBridge() is not { } bridge)
         {
+            if (_botBridge?.RemoteBotsFetcher is not null)
+            {
+                return await _botBridge.SyncRemoteHostBotsAsync(normalizedHostId, hostName, isCloud, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+
+            if (_botBridge is not null && !_disposed)
+            {
+                _botBridge.ReportRemoteHostSyncError(
+                    normalizedHostId,
+                    hostName,
+                    isCloud,
+                    AppLangResources.Get(AppLangResourceKind.BotChannelsRemoteOfflineHint));
+            }
+
             return false;
         }
 
         var connected = await bridge.ConnectAndSyncDeviceAsync(hostId, isCloud, cancellationToken).ConfigureAwait(false);
+        var botsSynced = false;
+        if (_botBridge is not null && !_disposed)
+        {
+            if (connected || ResolveRemoteHostClient(normalizedHostId) is not null || _botBridge.RemoteBotsFetcher is not null)
+            {
+                botsSynced = await _botBridge.SyncRemoteHostBotsAsync(normalizedHostId, hostName, isCloud, cancellationToken)
+                    .ConfigureAwait(false);
+            }
+            else
+            {
+                _botBridge.ReportRemoteHostSyncError(
+                    normalizedHostId,
+                    hostName,
+                    isCloud,
+                    AppLangResources.Get(AppLangResourceKind.BotChannelsRemoteOfflineHint));
+            }
+        }
+
         RunOnUi(() =>
         {
             if (_disposed)
@@ -12574,7 +12918,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
             RefreshQuickJumpSources();
             NotifyStateChanged();
         });
-        return connected;
+        return connected || botsSynced;
     }
 
     /// <summary>Activates a shared team cloud machine selected in <see cref="AwTeamSpaceBarView"/>.</summary>
@@ -12589,6 +12933,11 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         var activated = await teamBridge.ActivateMachineAsync(machine, cancellationToken).ConfigureAwait(false);
+        if (activated && !_disposed)
+        {
+            await SyncRemoteBotsForConnectedHostsAsync(forceRefresh: true, cancellationToken).ConfigureAwait(false);
+        }
+
         RunOnUi(() =>
         {
             if (_disposed)
@@ -12601,6 +12950,95 @@ public sealed class AwWorkbenchRuntime : IDisposable
             NotifyStateChanged();
         });
         return activated;
+    }
+
+    private async Task SyncRemoteBotsForConnectedHostsAsync(
+        bool forceRefresh,
+        CancellationToken cancellationToken = default)
+    {
+        if (_disposed || _botBridge is null)
+        {
+            return;
+        }
+
+        if (SidebarState.CurrentDevice is { } activeDevice)
+        {
+            var activeKey = activeDevice.Kind switch
+            {
+                AwDeviceKind.Local => DeviceKeys.Local,
+                AwDeviceKind.Ssh => activeDevice.Id.StartsWith(DeviceKeys.SshPrefix, StringComparison.Ordinal)
+                    ? activeDevice.Id
+                    : DeviceKeys.Ssh(activeDevice.Name),
+                _ => activeDevice.Id.StartsWith(DeviceKeys.RemotePrefix, StringComparison.Ordinal)
+                    ? activeDevice.Id
+                    : DeviceKeys.Remote(activeDevice.Id),
+            };
+            if (!string.Equals(_botBridge.ActiveDeviceKey, activeKey, StringComparison.Ordinal))
+            {
+                _botBridge.SetActiveDevice(activeKey, activeDevice.Name, isCloud: activeDevice.Kind == AwDeviceKind.Cloud);
+            }
+        }
+
+        var targets = new List<(string HostId, string HostName, bool IsCloud)>();
+        var seenHostIds = new HashSet<string>(StringComparer.Ordinal);
+        var clientRuntime = _remoteHost?.ClientRuntime
+            ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<RemoteClientRuntime>() : null);
+
+        if (SidebarState.CurrentDevice is { Kind: AwDeviceKind.Remote or AwDeviceKind.Cloud } currentRemote
+            && !string.IsNullOrWhiteSpace(currentRemote.Id))
+        {
+            var hostId = NormalizeRemoteHostId(currentRemote.Id);
+            var isCloud = currentRemote.Kind == AwDeviceKind.Cloud;
+            var isConnected = clientRuntime?.StateOf(hostId) == RemoteHostState.Connected
+                || ResolveRemoteHostClient(hostId) is not null
+                || _botBridge.RemoteBotsFetcher is not null;
+            if (!string.IsNullOrWhiteSpace(hostId)
+                && (forceRefresh || (isConnected && !_botBridge.HasSyncedOrSyncingRemoteHost(hostId)))
+                && seenHostIds.Add(hostId))
+            {
+                targets.Add((hostId, ResolveRemoteHostDisplayName(hostId), isCloud));
+            }
+        }
+
+        if (clientRuntime is not null)
+        {
+            foreach (var peer in clientRuntime.Hosts.Peers)
+            {
+                if (string.IsNullOrWhiteSpace(peer.Id)
+                    || clientRuntime.StateOf(peer.Id) != RemoteHostState.Connected)
+                {
+                    continue;
+                }
+
+                var isCloud = clientRuntime.IsCloudHost(peer.Id)
+                    || _cloudAutoStartService?.IsCloudHost(peer.Id) == true;
+                if ((forceRefresh || !_botBridge.HasSyncedOrSyncingRemoteHost(peer.Id))
+                    && seenHostIds.Add(peer.Id))
+                {
+                    targets.Add((peer.Id, ResolveRemoteHostDisplayName(peer.Id), isCloud));
+                }
+            }
+        }
+
+        if (_cloudAutoStartService?.Machine is { DeviceId: { Length: > 0 } cloudDeviceId }
+            && (clientRuntime?.StateOf(cloudDeviceId) == RemoteHostState.Connected
+                || ResolveRemoteHostClient(cloudDeviceId) is not null
+                || _botBridge.RemoteBotsFetcher is not null)
+            && (forceRefresh || !_botBridge.HasSyncedOrSyncingRemoteHost(cloudDeviceId))
+            && seenHostIds.Add(cloudDeviceId))
+        {
+            targets.Add((cloudDeviceId, ResolveRemoteHostDisplayName(cloudDeviceId), true));
+        }
+
+        foreach (var (hostId, hostName, isCloud) in targets)
+        {
+            if (_disposed)
+            {
+                break;
+            }
+
+            await _botBridge.SyncRemoteHostBotsAsync(hostId, hostName, isCloud, cancellationToken).ConfigureAwait(false);
+        }
     }
 
     private AwRemoteProjectsBridge? EnsureRemoteProjectsBridge()
@@ -12714,6 +13152,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
             {
                 SyncFromProjectService();
                 NotifyStateChanged();
+                _ = SyncRemoteBotsForConnectedHostsAsync(forceRefresh: false);
             }
         });
     }
@@ -13514,7 +13953,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
         Project project,
         ProjectItem sourceItem,
         AwAgentGuiTabState sourceState,
-        AwTimelineMessageItem? upToMessage = null)
+        AwTimelineMessageItem? upToMessage = null,
+        AwQuoteChip? initialQuote = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var workingDir = !string.IsNullOrWhiteSpace(sourceState.WorkingDirectory)
@@ -13567,6 +14007,14 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     }
 
                     newController.State.ForkBannerText = AppLangResources.Get(AppLangResourceKind.AgentGuiForkPendingBanner);
+                    if (initialQuote is not null && !string.IsNullOrWhiteSpace(initialQuote.Text))
+                    {
+                        newController.State.Composer.AddQuote(
+                            initialQuote.SourceRole,
+                            initialQuote.Text,
+                            initialQuote.MessageId);
+                        newController.State.Composer.RequestFocus();
+                    }
                 }
                 finally
                 {
@@ -13938,6 +14386,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         SyncAccountState();
         RefreshQuickJumpSources();
         NotifyStateChanged();
+        _ = SyncRemoteBotsForConnectedHostsAsync(forceRefresh: false);
     }
 
     private void OnDevicePairingChanged(object? sender, EventArgs e)

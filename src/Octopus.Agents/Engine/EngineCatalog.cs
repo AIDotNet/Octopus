@@ -260,7 +260,7 @@ public sealed class EngineCatalog : IEngineCatalog
             {
                 foreach (var model in ListModels(definition, backendRef, context))
                 {
-                    var haystack = $"{agent.Name} {agent.Id} {backendLabel} {model.ProviderName} {model.Label} {model.Id}";
+                    var haystack = $"{agent.Name} {agent.Id} {backendLabel} {model.ProviderName} {model.Label} {model.Id} {model.Note}";
                     if (words.All(w => haystack.Contains(w, StringComparison.OrdinalIgnoreCase)))
                     {
                         hits.Add(new EngineSearchHit(agent.Id, agent.Name, agent.IsCurrent, backendRef, backendLabel, model));

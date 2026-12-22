@@ -192,7 +192,7 @@ public sealed class AwAgentTurnBridge : IDisposable
     private readonly AwToolOutputSpillStore _outputSpillStore = new();
     private readonly HashSet<string> _autonomousTurnTaskIds = new(StringComparer.Ordinal);
     private readonly HashSet<string> _trackedSubagentToolIds = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, string> _subagentChildSessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, string> _subagentChildSessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, PendingApprovalEntry> _pendingApprovals = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, Action> _pendingUrlServerCompletions = new(StringComparer.Ordinal);
 
@@ -445,7 +445,15 @@ public sealed class AwAgentTurnBridge : IDisposable
             return;
         }
 
-        RunOnUiSync(() => MaterializeReplayEventsOnUi(events, replaceExisting));
+        // Materialize all replay messages, diffs, and tool steps off the UI thread so large session/load
+        // histories never freeze the dispatcher; only the minimal batched collection swap touches UI state.
+        var materialization = BuildReplayMaterialization(
+            events,
+            _state.AgentId,
+            _state.AgentName,
+            _latestSessionCursorId);
+
+        RunOnUiSync(() => CommitReplayMaterializationOnUi(materialization, replaceExisting));
     }
 
     /// <summary>Clears the conversation timeline and header diff telemetry (used when loading a different history session).</summary>
@@ -479,6 +487,191 @@ public sealed class AwAgentTurnBridge : IDisposable
             return 0;
         }
 
+        if (!replaceExisting && _state.Messages.Count > 0)
+        {
+            return 0;
+        }
+
+        // Build timeline items and parse diffs off the UI thread before committing in one UI batch.
+        var agentIdFallback = _state.AgentId;
+        var agentNameFallback = _state.AgentName;
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var built = new List<AwTimelineMessageItem>(document.Entries.Count);
+        var impactedDiffs = new List<HydratedImpactedDiff>();
+        var formattedSavedAt = FormatTimestamp(document.SavedAt);
+
+        foreach (var entry in document.Entries)
+        {
+            switch (entry.Kind)
+            {
+                case "user":
+                {
+                    var userItem = new AwTimelineMessageItem
+                    {
+                        Id = NextId("msg-user"),
+                        Kind = AwTimelineItemKind.User,
+                        AuthorName = "You",
+                        Text = entry.Text ?? string.Empty,
+                        TimestampText = formattedSavedAt,
+                    };
+
+                    if (entry.Attachments is { Count: > 0 })
+                    {
+                        foreach (var att in entry.Attachments)
+                        {
+                            var label = !string.IsNullOrWhiteSpace(att.Label)
+                                ? att.Label
+                                : (!string.IsNullOrWhiteSpace(att.Path) ? Path.GetFileName(att.Path) : "file");
+                            userItem.Attachments.Add(new AwAttachmentChip(
+                                Id: NextId("att"),
+                                Label: label,
+                                FullPath: string.IsNullOrWhiteSpace(att.Path) ? null : att.Path,
+                                IsImage: string.Equals(att.Kind, "image", StringComparison.OrdinalIgnoreCase),
+                                CanRemove: false));
+                        }
+                    }
+
+                    built.Add(userItem);
+                    break;
+                }
+
+                case "assistant":
+                {
+                    var agentId = !string.IsNullOrWhiteSpace(entry.AgentId) ? entry.AgentId : agentIdFallback;
+                    var authorName = !string.IsNullOrWhiteSpace(entry.AgentName)
+                        ? entry.AgentName
+                        : (!string.IsNullOrWhiteSpace(entry.AgentId) ? entry.AgentId : agentNameFallback);
+
+                    var assistantItem = new AwTimelineMessageItem
+                    {
+                        Id = NextId("msg-assistant"),
+                        Kind = AwTimelineItemKind.Assistant,
+                        AgentId = agentId,
+                        AuthorName = authorName,
+                        ThinkingText = entry.Thought ?? string.Empty,
+                        MarkdownText = entry.Text ?? string.Empty,
+                        TimestampText = formattedSavedAt,
+                        IsStreaming = false,
+                    };
+
+                    if (entry.Tools is { Count: > 0 })
+                    {
+                        foreach (var savedTool in entry.Tools)
+                        {
+                            var stepId = string.IsNullOrWhiteSpace(savedTool.ToolCallId)
+                                ? NextId("saved-tool")
+                                : savedTool.ToolCallId;
+                            var step = new AwToolCallStep
+                            {
+                                Id = stepId,
+                                Title = !string.IsNullOrWhiteSpace(savedTool.Title)
+                                    ? savedTool.Title
+                                    : (!string.IsNullOrWhiteSpace(savedTool.Kind) ? savedTool.Kind : "Tool"),
+                                Target = !string.IsNullOrWhiteSpace(savedTool.PrimaryPath)
+                                    ? savedTool.PrimaryPath
+                                    : (savedTool.InputSummary ?? string.Empty),
+                                Status = MapToolStatus(string.IsNullOrWhiteSpace(savedTool.Status) ? "completed" : savedTool.Status),
+                                CommandPreview = savedTool.CommandText ?? string.Empty,
+                                TerminalOutput = savedTool.OutputText ?? string.Empty,
+                                Kind = string.IsNullOrWhiteSpace(savedTool.Kind) ? "other" : savedTool.Kind,
+                                PrimaryPath = savedTool.PrimaryPath ?? string.Empty,
+                            };
+
+                            if (!string.IsNullOrWhiteSpace(savedTool.DiffText))
+                            {
+                                var (added, removed) = ApplySavedDiffTextToToolStep(step, savedTool.PrimaryPath, savedTool.DiffText);
+                                if (!string.IsNullOrWhiteSpace(savedTool.PrimaryPath) && (added > 0 || removed > 0))
+                                {
+                                    var normalized = savedTool.PrimaryPath.Trim();
+                                    var pathKey = OperatingSystem.IsLinux() ? normalized : normalized.ToLowerInvariant();
+                                    impactedDiffs.Add(new HydratedImpactedDiff(
+                                        StepId: stepId,
+                                        PathKey: pathKey,
+                                        DisplayPath: normalized,
+                                        Added: added,
+                                        Removed: removed,
+                                        Status: added > 0 && removed == 0 ? "A" : "M",
+                                        DiffOriginal: step.DiffOriginal,
+                                        DiffModified: step.DiffModified,
+                                        RecordDetail: true));
+                                }
+                            }
+
+                            assistantItem.ToolCalls.Add(step);
+                        }
+                    }
+
+                    var hasBody = !string.IsNullOrWhiteSpace(assistantItem.MarkdownText)
+                        || !string.IsNullOrWhiteSpace(assistantItem.ThinkingText)
+                        || assistantItem.ToolCalls.Count > 0;
+                    if (hasBody)
+                    {
+                        built.Add(assistantItem);
+                    }
+
+                    if (!string.IsNullOrWhiteSpace(entry.ErrorText))
+                    {
+                        built.Add(new AwTimelineMessageItem
+                        {
+                            Id = NextId("msg-error"),
+                            Kind = AwTimelineItemKind.Error,
+                            Text = entry.ErrorText,
+                            TimestampText = formattedSavedAt,
+                        });
+                    }
+
+                    break;
+                }
+
+                case "agent_switch":
+                {
+                    var fromName = !string.IsNullOrWhiteSpace(entry.FromAgentName)
+                        ? entry.FromAgentName
+                        : (entry.FromAgentId ?? "Agent");
+                    var toName = !string.IsNullOrWhiteSpace(entry.ToAgentName)
+                        ? entry.ToAgentName
+                        : (entry.ToAgentId ?? "Agent");
+
+                    var detail = string.Empty;
+                    if (entry.TurnCount > 0 || entry.ChangedFileCount > 0)
+                    {
+                        var parts = new List<string>(2);
+                        if (entry.TurnCount > 0)
+                        {
+                            parts.Add(isZh
+                                ? $"{entry.TurnCount.ToString(CultureInfo.InvariantCulture)} 轮"
+                                : $"{entry.TurnCount.ToString(CultureInfo.InvariantCulture)} turns");
+                        }
+
+                        if (entry.ChangedFileCount > 0)
+                        {
+                            parts.Add(isZh
+                                ? $"{entry.ChangedFileCount.ToString(CultureInfo.InvariantCulture)} 个文件"
+                                : $"{entry.ChangedFileCount.ToString(CultureInfo.InvariantCulture)} files");
+                        }
+
+                        detail = " · " + string.Join(" · ", parts);
+                    }
+
+                    built.Add(new AwTimelineMessageItem
+                    {
+                        Id = NextId("msg-switch"),
+                        Kind = AwTimelineItemKind.System,
+                        AgentId = entry.ToAgentId ?? string.Empty,
+                        AuthorName = toName,
+                        Text = $"{fromName} → {toName}{detail}",
+                        TimestampText = formattedSavedAt,
+                    });
+                    break;
+                }
+            }
+        }
+
+        if (built.Count == 0)
+        {
+            return 0;
+        }
+
         var addedCount = 0;
         RunOnUiSync(() =>
         {
@@ -501,173 +694,23 @@ public sealed class AwAgentTurnBridge : IDisposable
                     _impactedFileDetails.Clear();
                 }
 
-                var pathComparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
-                var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
-
-                foreach (var entry in document.Entries)
+                foreach (var msg in built)
                 {
-                    switch (entry.Kind)
+                    _state.Messages.Add(msg);
+                    addedCount++;
+                }
+
+                for (var i = 0; i < impactedDiffs.Count; i++)
+                {
+                    var d = impactedDiffs[i];
+                    _impactedDiffStats[(d.StepId, d.PathKey)] = (d.Added, d.Removed);
+                    if (d.RecordDetail)
                     {
-                        case "user":
-                        {
-                            var userItem = new AwTimelineMessageItem
-                            {
-                                Id = NextId("msg-user"),
-                                Kind = AwTimelineItemKind.User,
-                                AuthorName = "You",
-                                Text = entry.Text ?? string.Empty,
-                                TimestampText = FormatTimestamp(document.SavedAt),
-                            };
-
-                            if (entry.Attachments is { Count: > 0 })
-                            {
-                                foreach (var att in entry.Attachments)
-                                {
-                                    var label = !string.IsNullOrWhiteSpace(att.Label)
-                                        ? att.Label
-                                        : (!string.IsNullOrWhiteSpace(att.Path) ? Path.GetFileName(att.Path) : "file");
-                                    userItem.Attachments.Add(new AwAttachmentChip(
-                                        Id: NextId("att"),
-                                        Label: label,
-                                        FullPath: string.IsNullOrWhiteSpace(att.Path) ? null : att.Path,
-                                        IsImage: string.Equals(att.Kind, "image", StringComparison.OrdinalIgnoreCase),
-                                        CanRemove: false));
-                                }
-                            }
-
-                            _state.Messages.Add(userItem);
-                            addedCount++;
-                            break;
-                        }
-
-                        case "assistant":
-                        {
-                            var agentId = !string.IsNullOrWhiteSpace(entry.AgentId) ? entry.AgentId : _state.AgentId;
-                            var authorName = !string.IsNullOrWhiteSpace(entry.AgentName)
-                                ? entry.AgentName
-                                : (!string.IsNullOrWhiteSpace(entry.AgentId) ? entry.AgentId : _state.AgentName);
-
-                            var assistantItem = new AwTimelineMessageItem
-                            {
-                                Id = NextId("msg-assistant"),
-                                Kind = AwTimelineItemKind.Assistant,
-                                AgentId = agentId,
-                                AuthorName = authorName,
-                                ThinkingText = entry.Thought ?? string.Empty,
-                                MarkdownText = entry.Text ?? string.Empty,
-                                TimestampText = FormatTimestamp(document.SavedAt),
-                                IsStreaming = false,
-                            };
-
-                            if (entry.Tools is { Count: > 0 })
-                            {
-                                foreach (var savedTool in entry.Tools)
-                                {
-                                    var stepId = string.IsNullOrWhiteSpace(savedTool.ToolCallId)
-                                        ? NextId("saved-tool")
-                                        : savedTool.ToolCallId;
-                                    var step = new AwToolCallStep
-                                    {
-                                        Id = stepId,
-                                        Title = !string.IsNullOrWhiteSpace(savedTool.Title)
-                                            ? savedTool.Title
-                                            : (!string.IsNullOrWhiteSpace(savedTool.Kind) ? savedTool.Kind : "Tool"),
-                                        Target = !string.IsNullOrWhiteSpace(savedTool.PrimaryPath)
-                                            ? savedTool.PrimaryPath
-                                            : (savedTool.InputSummary ?? string.Empty),
-                                        Status = MapToolStatus(string.IsNullOrWhiteSpace(savedTool.Status) ? "completed" : savedTool.Status),
-                                        CommandPreview = savedTool.CommandText ?? string.Empty,
-                                        TerminalOutput = savedTool.OutputText ?? string.Empty,
-                                        Kind = string.IsNullOrWhiteSpace(savedTool.Kind) ? "other" : savedTool.Kind,
-                                        PrimaryPath = savedTool.PrimaryPath ?? string.Empty,
-                                    };
-
-                                    if (!string.IsNullOrWhiteSpace(savedTool.DiffText))
-                                    {
-                                        var (added, removed) = ApplySavedDiffTextToToolStep(step, savedTool.PrimaryPath, savedTool.DiffText);
-                                        if (!string.IsNullOrWhiteSpace(savedTool.PrimaryPath) && (added > 0 || removed > 0))
-                                        {
-                                            var normalized = savedTool.PrimaryPath.Trim();
-                                            var pathKey = OperatingSystem.IsLinux() ? normalized : normalized.ToLowerInvariant();
-                                            var key = (stepId, pathKey);
-                                            _impactedDiffStats[key] = (added, removed);
-                                            RecordImpactedFileDetailOnUi(pathKey, normalized, status: added > 0 && removed == 0 ? "A" : "M", diffOriginal: step.DiffOriginal, diffModified: step.DiffModified);
-                                        }
-                                    }
-
-                                    assistantItem.ToolCalls.Add(step);
-                                }
-                            }
-
-                            var hasBody = !string.IsNullOrWhiteSpace(assistantItem.MarkdownText)
-                                || !string.IsNullOrWhiteSpace(assistantItem.ThinkingText)
-                                || assistantItem.ToolCalls.Count > 0;
-                            if (hasBody)
-                            {
-                                _state.Messages.Add(assistantItem);
-                                addedCount++;
-                            }
-
-                            if (!string.IsNullOrWhiteSpace(entry.ErrorText))
-                            {
-                                _state.Messages.Add(new AwTimelineMessageItem
-                                {
-                                    Id = NextId("msg-error"),
-                                    Kind = AwTimelineItemKind.Error,
-                                    Text = entry.ErrorText,
-                                    TimestampText = FormatTimestamp(document.SavedAt),
-                                });
-                                addedCount++;
-                            }
-
-                            break;
-                        }
-
-                        case "agent_switch":
-                        {
-                            var fromName = !string.IsNullOrWhiteSpace(entry.FromAgentName)
-                                ? entry.FromAgentName
-                                : (entry.FromAgentId ?? "Agent");
-                            var toName = !string.IsNullOrWhiteSpace(entry.ToAgentName)
-                                ? entry.ToAgentName
-                                : (entry.ToAgentId ?? "Agent");
-
-                            var detail = string.Empty;
-                            if (entry.TurnCount > 0 || entry.ChangedFileCount > 0)
-                            {
-                                var parts = new List<string>(2);
-                                if (entry.TurnCount > 0)
-                                {
-                                    parts.Add(isZh
-                                        ? $"{entry.TurnCount.ToString(CultureInfo.InvariantCulture)} 轮"
-                                        : $"{entry.TurnCount.ToString(CultureInfo.InvariantCulture)} turns");
-                                }
-
-                                if (entry.ChangedFileCount > 0)
-                                {
-                                    parts.Add(isZh
-                                        ? $"{entry.ChangedFileCount.ToString(CultureInfo.InvariantCulture)} 个文件"
-                                        : $"{entry.ChangedFileCount.ToString(CultureInfo.InvariantCulture)} files");
-                                }
-
-                                detail = " · " + string.Join(" · ", parts);
-                            }
-
-                            _state.Messages.Add(new AwTimelineMessageItem
-                            {
-                                Id = NextId("msg-switch"),
-                                Kind = AwTimelineItemKind.System,
-                                AgentId = entry.ToAgentId ?? string.Empty,
-                                AuthorName = toName,
-                                Text = $"{fromName} → {toName}{detail}",
-                                TimestampText = FormatTimestamp(document.SavedAt),
-                            });
-                            addedCount++;
-                            break;
-                        }
+                        RecordImpactedFileDetailOnUi(d.PathKey, d.DisplayPath, d.Status, d.DiffOriginal, d.DiffModified);
                     }
                 }
 
+                var pathComparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
                 RefreshImpactedStatsOnUi(pathComparer);
                 if (addedCount > 0)
                 {
@@ -695,6 +738,165 @@ public sealed class AwAgentTurnBridge : IDisposable
             return 0;
         }
 
+        if (!replaceExisting && _state.Messages.Count > 0)
+        {
+            return 0;
+        }
+
+        // Build all timeline items and coalesce consecutive assistant prose blocks off the UI thread.
+        var agentId = _state.AgentId;
+        var agentName = _state.AgentName;
+        var built = new List<AwTimelineMessageItem>(Math.Min(turns.Count, 256));
+        var impactedKeys = new List<(string StepId, string PathKey)>();
+
+        AwTimelineMessageItem? currentAssistant = null;
+        StringBuilder? currentMarkdownBuf = null;
+        StringBuilder? currentSegmentBuf = null;
+        var toolSeq = 0;
+
+        void FlushAssistantSegment()
+        {
+            if (currentAssistant is null || currentSegmentBuf is null || currentSegmentBuf.Length == 0)
+            {
+                return;
+            }
+
+            currentAssistant.AppendStaticMarkdown(currentSegmentBuf.ToString());
+            currentSegmentBuf.Clear();
+        }
+
+        void CommitCurrentAssistant()
+        {
+            if (currentAssistant is null)
+            {
+                return;
+            }
+
+            FlushAssistantSegment();
+            if (currentMarkdownBuf is { Length: > 0 })
+            {
+                currentAssistant.MarkdownText = currentMarkdownBuf.ToString();
+            }
+
+            currentAssistant = null;
+            currentMarkdownBuf = null;
+            currentSegmentBuf = null;
+        }
+
+        AwTimelineMessageItem EnsureAssistant(DateTimeOffset? timestamp)
+        {
+            if (currentAssistant is not null)
+            {
+                return currentAssistant;
+            }
+
+            currentAssistant = new AwTimelineMessageItem
+            {
+                Id = NextId("msg-assistant"),
+                Kind = AwTimelineItemKind.Assistant,
+                AgentId = agentId,
+                AuthorName = agentName,
+                TimestampText = FormatTimestamp(timestamp),
+                IsStreaming = false,
+            };
+            currentAssistant.EnableSegments(startPreparing: false);
+            built.Add(currentAssistant);
+            currentMarkdownBuf = new StringBuilder();
+            currentSegmentBuf = new StringBuilder();
+            return currentAssistant;
+        }
+
+        foreach (var turn in turns)
+        {
+            switch (turn.Role)
+            {
+                case SessionTurnRole.User:
+                    CommitCurrentAssistant();
+                    if (!string.IsNullOrWhiteSpace(turn.Text))
+                    {
+                        built.Add(new AwTimelineMessageItem
+                        {
+                            Id = NextId("msg-user"),
+                            Kind = AwTimelineItemKind.User,
+                            AuthorName = "You",
+                            Text = turn.Text,
+                            TimestampText = FormatTimestamp(turn.Timestamp),
+                        });
+                    }
+
+                    break;
+
+                case SessionTurnRole.Assistant:
+                    if (!string.IsNullOrWhiteSpace(turn.Text))
+                    {
+                        EnsureAssistant(turn.Timestamp);
+                        if (currentSegmentBuf!.Length > 0)
+                        {
+                            currentSegmentBuf.Append("\n\n");
+                        }
+
+                        currentSegmentBuf.Append(turn.Text);
+                        if (currentMarkdownBuf!.Length > 0)
+                        {
+                            currentMarkdownBuf.Append("\n\n");
+                        }
+
+                        currentMarkdownBuf.Append(turn.Text);
+                    }
+
+                    break;
+
+                case SessionTurnRole.Tool:
+                {
+                    var assistant = EnsureAssistant(turn.Timestamp);
+                    FlushAssistantSegment();
+                    var hasToolName = !string.IsNullOrWhiteSpace(turn.ToolName);
+                    var title = hasToolName
+                        ? turn.ToolName!
+                        : (!string.IsNullOrWhiteSpace(turn.Text) ? turn.Text : "Tool");
+                    var target = hasToolName && !string.IsNullOrWhiteSpace(turn.Text)
+                        ? turn.Text
+                        : (turn.Files?.FirstOrDefault() ?? string.Empty);
+                    var stepId = $"local-tool-{++toolSeq}";
+                    var localTool = new AwToolCallStep
+                    {
+                        Id = stepId,
+                        Title = title,
+                        Target = target,
+                        Status = "done",
+                        TerminalOutput = turn.Output ?? string.Empty,
+                        Kind = AwToolCallStep.InferKind(turn.ToolName),
+                        PrimaryPath = turn.Files?.FirstOrDefault() ?? string.Empty,
+                    };
+                    assistant.ToolCalls.Add(localTool);
+                    assistant.AddToolStep(localTool);
+
+                    if (turn.Files is { Count: > 0 })
+                    {
+                        foreach (var file in turn.Files)
+                        {
+                            if (string.IsNullOrWhiteSpace(file))
+                            {
+                                continue;
+                            }
+
+                            var normalized = file.Trim();
+                            var pathKey = OperatingSystem.IsLinux() ? normalized : normalized.ToLowerInvariant();
+                            impactedKeys.Add((stepId, pathKey));
+                        }
+                    }
+
+                    break;
+                }
+            }
+        }
+
+        CommitCurrentAssistant();
+        if (built.Count == 0)
+        {
+            return 0;
+        }
+
         var addedCount = 0;
         RunOnUiSync(() =>
         {
@@ -715,113 +917,20 @@ public sealed class AwAgentTurnBridge : IDisposable
                     _state.Messages.Clear();
                     _impactedDiffStats.Clear();
                     _impactedFileDetails.Clear();
-                    RefreshImpactedStatsOnUi();
                 }
 
-                AwTimelineMessageItem? currentAssistant = null;
-                var toolSeq = 0;
-
-                AwTimelineMessageItem EnsureAssistant(DateTimeOffset? timestamp)
+                foreach (var msg in built)
                 {
-                    if (currentAssistant is not null)
-                    {
-                        return currentAssistant;
-                    }
-
-                    currentAssistant = new AwTimelineMessageItem
-                    {
-                        Id = NextId("msg-assistant"),
-                        Kind = AwTimelineItemKind.Assistant,
-                        AgentId = _state.AgentId,
-                        AuthorName = _state.AgentName,
-                        TimestampText = FormatTimestamp(timestamp),
-                        IsStreaming = false,
-                    };
-                    currentAssistant.EnableSegments(startPreparing: false);
-                    _state.Messages.Add(currentAssistant);
+                    _state.Messages.Add(msg);
                     addedCount++;
-                    return currentAssistant;
                 }
 
-                foreach (var turn in turns)
+                for (var i = 0; i < impactedKeys.Count; i++)
                 {
-                    switch (turn.Role)
-                    {
-                        case SessionTurnRole.User:
-                            currentAssistant = null;
-                            if (!string.IsNullOrWhiteSpace(turn.Text))
-                            {
-                                _state.Messages.Add(new AwTimelineMessageItem
-                                {
-                                    Id = NextId("msg-user"),
-                                    Kind = AwTimelineItemKind.User,
-                                    AuthorName = "You",
-                                    Text = turn.Text,
-                                    TimestampText = FormatTimestamp(turn.Timestamp),
-                                });
-                                addedCount++;
-                            }
-
-                            break;
-
-                        case SessionTurnRole.Assistant:
-                            if (!string.IsNullOrWhiteSpace(turn.Text))
-                            {
-                                var assistant = EnsureAssistant(turn.Timestamp);
-                                var joined = assistant.ActiveMarkdownSegment is { Text.Length: > 0 } ? "\n\n" + turn.Text : turn.Text;
-                                assistant.AppendStaticMarkdown(joined);
-                                assistant.MarkdownText = string.IsNullOrEmpty(assistant.MarkdownText)
-                                    ? turn.Text
-                                    : assistant.MarkdownText + "\n\n" + turn.Text;
-                            }
-
-                            break;
-
-                        case SessionTurnRole.Tool:
-                        {
-                            var assistant = EnsureAssistant(turn.Timestamp);
-                            var hasToolName = !string.IsNullOrWhiteSpace(turn.ToolName);
-                            var title = hasToolName
-                                ? turn.ToolName!
-                                : (!string.IsNullOrWhiteSpace(turn.Text) ? turn.Text : "Tool");
-                            var target = hasToolName && !string.IsNullOrWhiteSpace(turn.Text)
-                                ? turn.Text
-                                : (turn.Files?.FirstOrDefault() ?? string.Empty);
-                            var stepId = $"local-tool-{++toolSeq}";
-                            var localTool = new AwToolCallStep
-                            {
-                                Id = stepId,
-                                Title = title,
-                                Target = target,
-                                Status = "done",
-                                TerminalOutput = turn.Output ?? string.Empty,
-                                Kind = AwToolCallStep.InferKind(turn.ToolName),
-                                PrimaryPath = turn.Files?.FirstOrDefault() ?? string.Empty,
-                            };
-                            assistant.ToolCalls.Add(localTool);
-                            assistant.AddToolStep(localTool);
-
-                            if (turn.Files is { Count: > 0 })
-                            {
-                                foreach (var file in turn.Files)
-                                {
-                                    if (string.IsNullOrWhiteSpace(file))
-                                    {
-                                        continue;
-                                    }
-
-                                    var normalized = file.Trim();
-                                    var key = (stepId, OperatingSystem.IsLinux() ? normalized : normalized.ToLowerInvariant());
-                                    _impactedDiffStats.TryAdd(key, (0, 0));
-                                }
-                            }
-
-                            break;
-                        }
-                    }
+                    _impactedDiffStats.TryAdd(impactedKeys[i], (0, 0));
                 }
 
-                if (_impactedDiffStats.Count > 0)
+                if (_impactedDiffStats.Count > 0 || replaceExisting)
                 {
                     RefreshImpactedStatsOnUi();
                 }
@@ -3461,20 +3570,49 @@ public sealed class AwAgentTurnBridge : IDisposable
         _state.ActivityTray.NotifyDerivedChanged();
     }
 
-    private void MaterializeReplayEventsOnUi(List<AcpRuntimeEvent> events, bool replaceExisting = false)
-    {
-        var shouldReplace = _state.Messages.Count > 0
-            && (replaceExisting
-                || HydrationSource is AwTimelineHydrationSource.LocalTranscript or AwTimelineHydrationSource.SavedMultiAgentTimeline);
-        var previousDiffs = shouldReplace
-            ? new Dictionary<(string StepId, string Path), (int Added, int Removed)>(_impactedDiffStats)
-            : null;
-        if (shouldReplace)
-        {
-            _impactedDiffStats.Clear();
-        }
+    private readonly record struct HydratedImpactedDiff(
+        string StepId,
+        string PathKey,
+        string DisplayPath,
+        int Added,
+        int Removed,
+        string Status,
+        string? DiffOriginal,
+        string? DiffModified,
+        bool RecordDetail);
 
+    private sealed class ReplayMaterialization
+    {
+        public required List<AwTimelineMessageItem> Messages { get; init; }
+
+        public required List<HydratedImpactedDiff> ImpactedDiffs { get; init; }
+
+        public List<string>? SpilledToolOutputIds { get; init; }
+
+        public IReadOnlyList<AcpPlanEntry>? FinalWorkflowTasks { get; init; }
+
+        public bool ClearWorkflowTasks { get; init; }
+
+        public string? LatestCursorId { get; init; }
+    }
+
+    private ReplayMaterialization BuildReplayMaterialization(
+        List<AcpRuntimeEvent> events,
+        string agentId,
+        string agentName,
+        string? initialCursorId)
+    {
         var built = new List<AwTimelineMessageItem>();
+        var impactedDiffs = new List<HydratedImpactedDiff>();
+        List<string>? spilledToolIds = null;
+        HashSet<string>? localSpilledIds = null;
+        Dictionary<string, StringBuilder>? localToolOutputBuffers = null;
+        Dictionary<string, AwToolCallStep>? currentAssistantTools = null;
+
+        IReadOnlyList<AcpPlanEntry>? finalWorkflowTasks = null;
+        var clearWorkflowTasks = false;
+        var latestCursorId = initialCursorId;
+
         AwTimelineMessageItem? currentUser = null;
         string? currentUserMsgId = null;
         StringBuilder? userBuf = null;
@@ -3485,6 +3623,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         string? replayDeltaChannel = null;
         string? replayDeltaMessageId = null;
         string? replayDeltaSessionId = null;
+        var defaultTimestamp = FormatTimestamp();
 
         void CommitUser()
         {
@@ -3525,6 +3664,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             currentAssistant = null;
             assistantMarkdownBuf = null;
             assistantThinkingBuf = null;
+            currentAssistantTools?.Clear();
         }
 
         AwTimelineMessageItem EnsureAssistant()
@@ -3539,15 +3679,17 @@ public sealed class AwAgentTurnBridge : IDisposable
             {
                 Id = NextId("msg-assistant"),
                 Kind = AwTimelineItemKind.Assistant,
-                AgentId = _state.AgentId,
-                AuthorName = _state.AgentName,
-                TimestampText = FormatTimestamp(),
+                AgentId = agentId,
+                AuthorName = agentName,
+                TimestampText = defaultTimestamp,
                 IsStreaming = false,
             };
             currentAssistant.EnableSegments(startPreparing: false);
             built.Add(currentAssistant);
             assistantMarkdownBuf = new StringBuilder();
             assistantThinkingBuf = new StringBuilder();
+            currentAssistantTools ??= new Dictionary<string, AwToolCallStep>(StringComparer.Ordinal);
+            currentAssistantTools.Clear();
             return currentAssistant;
         }
 
@@ -3572,6 +3714,209 @@ public sealed class AwAgentTurnBridge : IDisposable
                 assistant.AppendStaticMarkdown(text);
                 assistantMarkdownBuf ??= new StringBuilder(assistant.MarkdownText);
                 assistantMarkdownBuf.Append(text);
+            }
+        }
+
+        void UpsertReplayToolCall(AwTimelineMessageItem assistant, AcpToolCallUpdate update)
+        {
+            var stepId = string.IsNullOrWhiteSpace(update.ToolCallId) ? NextId("tool") : update.ToolCallId;
+            var toolMap = currentAssistantTools!;
+            if (!toolMap.TryGetValue(stepId, out var step))
+            {
+                var effectiveStatus = string.IsNullOrWhiteSpace(update.Status)
+                    ? "done"
+                    : MapToolStatus(update.Status);
+                step = new AwToolCallStep
+                {
+                    Id = stepId,
+                    Title = update.Title ?? update.Name ?? update.Kind ?? "Tool",
+                    Target = ResolveToolTarget(update),
+                    Status = effectiveStatus,
+                    CommandPreview = update.Command ?? string.Empty,
+                    Kind = string.IsNullOrWhiteSpace(update.Kind) ? "other" : update.Kind,
+                    Description = update.Description ?? string.Empty,
+                    PrimaryPath = ResolveToolPrimaryPath(update),
+                    ExitCode = update.ExitCode,
+                };
+                toolMap[stepId] = step;
+                assistant.ToolCalls.Add(step);
+                assistant.AddToolStep(step);
+            }
+            else
+            {
+                if (!string.IsNullOrWhiteSpace(update.Title) || !string.IsNullOrWhiteSpace(update.Name))
+                {
+                    step.Title = update.Title ?? update.Name ?? step.Title;
+                }
+
+                var target = ResolveToolTarget(update);
+                if (!string.IsNullOrWhiteSpace(target)
+                    && (string.IsNullOrWhiteSpace(step.Target) || update.Locations.Count > 0))
+                {
+                    step.Target = target;
+                }
+
+                if (!string.IsNullOrWhiteSpace(update.Kind))
+                {
+                    step.Kind = update.Kind;
+                }
+
+                if (!string.IsNullOrWhiteSpace(update.Description))
+                {
+                    step.Description = update.Description;
+                }
+
+                var primaryPath = ResolveToolPrimaryPath(update);
+                if (!string.IsNullOrWhiteSpace(primaryPath))
+                {
+                    step.PrimaryPath = primaryPath;
+                }
+
+                if (update.ExitCode is { } exitCode)
+                {
+                    step.ExitCode = exitCode;
+                }
+
+                if (!string.IsNullOrWhiteSpace(update.Status))
+                {
+                    step.Status = MapToolStatus(update.Status);
+                }
+
+                if (!string.IsNullOrWhiteSpace(update.Command))
+                {
+                    step.CommandPreview = update.Command;
+                }
+
+                assistant.NotifyToolStepUpdated();
+            }
+
+            if (!string.IsNullOrEmpty(update.StdoutDelta))
+            {
+                localToolOutputBuffers ??= new Dictionary<string, StringBuilder>(StringComparer.Ordinal);
+                if (!localToolOutputBuffers.TryGetValue(step.Id, out var outBuf))
+                {
+                    outBuf = new StringBuilder(step.TerminalOutput);
+                    localToolOutputBuffers[step.Id] = outBuf;
+                }
+
+                if (localSpilledIds is not null && localSpilledIds.Contains(step.Id))
+                {
+                    var spillPath = _outputSpillStore.AppendChunks(
+                        BuildToolSpillKey(step.Id),
+                        initialPrefix: null,
+                        [update.StdoutDelta],
+                        separateWithNewline: false);
+                    if (string.IsNullOrWhiteSpace(step.FullOutputFilePath) && !string.IsNullOrWhiteSpace(spillPath))
+                    {
+                        step.FullOutputFilePath = spillPath;
+                    }
+                }
+                else if (outBuf.Length + update.StdoutDelta.Length > MaxToolOutputChars)
+                {
+                    var spillPath = _outputSpillStore.AppendChunks(
+                        BuildToolSpillKey(step.Id),
+                        initialPrefix: outBuf.ToString(),
+                        [update.StdoutDelta],
+                        separateWithNewline: false);
+                    if (!string.IsNullOrWhiteSpace(spillPath))
+                    {
+                        localSpilledIds ??= new HashSet<string>(StringComparer.Ordinal);
+                        if (localSpilledIds.Add(step.Id))
+                        {
+                            spilledToolIds ??= [];
+                            spilledToolIds.Add(step.Id);
+                        }
+
+                        step.FullOutputFilePath = spillPath;
+                    }
+                }
+
+                AppendBounded(outBuf, update.StdoutDelta, MaxToolOutputChars, "… (output truncated)\n");
+                step.TerminalOutput = outBuf.ToString();
+            }
+            else if (!string.IsNullOrEmpty(update.Stdout))
+            {
+                if (update.Stdout.Length > MaxToolOutputChars)
+                {
+                    var spillPath = _outputSpillStore.WriteSnapshot(BuildToolSpillKey(step.Id), update.Stdout);
+                    if (!string.IsNullOrWhiteSpace(spillPath))
+                    {
+                        localSpilledIds ??= new HashSet<string>(StringComparer.Ordinal);
+                        if (localSpilledIds.Add(step.Id))
+                        {
+                            spilledToolIds ??= [];
+                            spilledToolIds.Add(step.Id);
+                        }
+
+                        step.FullOutputFilePath = spillPath;
+                    }
+                }
+
+                step.TerminalOutput = TruncateHeadTail(update.Stdout, MaxToolOutputChars, "… (output truncated)\n");
+                localToolOutputBuffers?.Remove(step.Id);
+            }
+            else if (update.TextOutputs.Count > 0)
+            {
+                var joined = string.Join("\n", update.TextOutputs);
+                if (joined.Length > MaxToolOutputChars)
+                {
+                    var spillPath = _outputSpillStore.WriteSnapshot(BuildToolSpillKey(step.Id), joined);
+                    if (!string.IsNullOrWhiteSpace(spillPath))
+                    {
+                        localSpilledIds ??= new HashSet<string>(StringComparer.Ordinal);
+                        if (localSpilledIds.Add(step.Id))
+                        {
+                            spilledToolIds ??= [];
+                            spilledToolIds.Add(step.Id);
+                        }
+
+                        step.FullOutputFilePath = spillPath;
+                    }
+                }
+
+                step.TerminalOutput = TruncateHeadTail(joined, MaxToolOutputChars, "… (output truncated)\n");
+                localToolOutputBuffers?.Remove(step.Id);
+            }
+
+            if (!string.IsNullOrEmpty(update.Stderr))
+            {
+                step.StderrOutput = TruncateHeadTail(update.Stderr, MaxToolStderrChars, "… (stderr truncated)\n");
+            }
+
+            if (update.Diffs.Count > 0)
+            {
+                ApplyDiffToToolStep(step, update.Diffs[0]);
+                for (var di = 0; di < update.Diffs.Count; di++)
+                {
+                    var diff = update.Diffs[di];
+                    if (string.IsNullOrWhiteSpace(diff.Path))
+                    {
+                        continue;
+                    }
+
+                    var normalizedPath = diff.Path.Trim();
+                    var pathKey = OperatingSystem.IsLinux() ? normalizedPath : normalizedPath.ToLowerInvariant();
+                    var (added, removed) = CountDiffLines(diff);
+                    var status = string.IsNullOrEmpty(diff.OldText) && !string.IsNullOrEmpty(diff.NewText)
+                        ? "A"
+                        : (!string.IsNullOrEmpty(diff.OldText) && string.IsNullOrEmpty(diff.NewText) ? "D" : "M");
+                    var boundedOriginal = diff.OldText is { Length: > MaxToolDiffTextChars }
+                        ? diff.OldText[..MaxToolDiffTextChars]
+                        : diff.OldText;
+                    var boundedModified = diff.NewText is { Length: > MaxToolDiffTextChars }
+                        ? diff.NewText[..MaxToolDiffTextChars]
+                        : diff.NewText;
+                    impactedDiffs.Add(new HydratedImpactedDiff(
+                        StepId: step.Id,
+                        PathKey: pathKey,
+                        DisplayPath: normalizedPath,
+                        Added: added,
+                        Removed: removed,
+                        Status: status,
+                        DiffOriginal: boundedOriginal,
+                        DiffModified: boundedModified,
+                        RecordDetail: true));
+                }
             }
         }
 
@@ -3639,8 +3984,8 @@ public sealed class AwAgentTurnBridge : IDisposable
                             Kind = AwTimelineItemKind.User,
                             AuthorName = "You",
                             Text = user.Text,
-                            TimestampText = FormatTimestamp(),
-                            BeforeTurnCursorId = _latestSessionCursorId,
+                            TimestampText = defaultTimestamp,
+                            BeforeTurnCursorId = latestCursorId,
                         };
                     }
 
@@ -3649,7 +3994,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 case AcpCursorUpdatedEvent cursorEvt:
                     if (!string.IsNullOrWhiteSpace(cursorEvt.Cursor.CursorId))
                     {
-                        _latestSessionCursorId = cursorEvt.Cursor.CursorId;
+                        latestCursorId = cursorEvt.Cursor.CursorId;
                     }
 
                     break;
@@ -3669,7 +4014,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                         Kind = AwTimelineItemKind.User,
                         AuthorName = "You",
                         Text = string.Empty,
-                        TimestampText = FormatTimestamp(),
+                        TimestampText = defaultTimestamp,
                     };
                     currentUserMsgId ??= userImg.MessageId;
                     currentUser.Attachments.Add(new AwAttachmentChip(
@@ -3698,7 +4043,8 @@ public sealed class AwAgentTurnBridge : IDisposable
 
                     if (update.WorkflowTasks.Count > 0)
                     {
-                        SyncWorkflowTasksOnUi(update.WorkflowTasks);
+                        finalWorkflowTasks = update.WorkflowTasks;
+                        clearWorkflowTasks = false;
                         if (string.Equals(update.WorkflowAction, "todo_write", StringComparison.Ordinal))
                         {
                             break;
@@ -3706,21 +4052,18 @@ public sealed class AwAgentTurnBridge : IDisposable
                     }
 
                     var assistant = EnsureAssistant();
-                    UpsertToolCallOnAssistantOnUi(assistant, update, isReplay: true);
+                    UpsertReplayToolCall(assistant, update);
                     break;
                 }
 
                 case AcpPlanEvent planEvt:
-                    SyncWorkflowTasksOnUi(planEvt.Entries);
+                    finalWorkflowTasks = planEvt.Entries;
+                    clearWorkflowTasks = false;
                     break;
 
                 case AcpPlanRemovedEvent:
-                    if (_state.ActivityTray.WorkflowTasks.Count > 0)
-                    {
-                        _state.ActivityTray.WorkflowTasks.Clear();
-                        _state.ActivityTray.NotifyDerivedChanged();
-                    }
-
+                    finalWorkflowTasks = null;
+                    clearWorkflowTasks = true;
                     break;
 
                 case AcpCompactionEvent comp:
@@ -3733,7 +4076,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                             Id = NextId("msg-compaction"),
                             Kind = AwTimelineItemKind.System,
                             Text = comp.Update.Summary,
-                            TimestampText = FormatTimestamp(),
+                            TimestampText = defaultTimestamp,
                         });
                     }
 
@@ -3744,38 +4087,94 @@ public sealed class AwAgentTurnBridge : IDisposable
         FlushReplayTextDelta();
         CommitUser();
         CommitAssistant();
+
+        return new ReplayMaterialization
+        {
+            Messages = built,
+            ImpactedDiffs = impactedDiffs,
+            SpilledToolOutputIds = spilledToolIds,
+            FinalWorkflowTasks = finalWorkflowTasks,
+            ClearWorkflowTasks = clearWorkflowTasks,
+            LatestCursorId = latestCursorId,
+        };
+    }
+
+    private void CommitReplayMaterializationOnUi(ReplayMaterialization materialization, bool replaceExisting = false)
+    {
+        if (!string.IsNullOrWhiteSpace(materialization.LatestCursorId))
+        {
+            _latestSessionCursorId = materialization.LatestCursorId;
+        }
+
+        if (materialization.FinalWorkflowTasks is { Count: > 0 } tasks)
+        {
+            SyncWorkflowTasksOnUi(tasks);
+        }
+        else if (materialization.ClearWorkflowTasks && _state.ActivityTray.WorkflowTasks.Count > 0)
+        {
+            _state.ActivityTray.WorkflowTasks.Clear();
+            _state.ActivityTray.NotifyDerivedChanged();
+        }
+
         if (!HasActiveRootTurnOnUi())
         {
             _state.ActivityTray.SettleInProgressWorkflowTasks();
         }
 
-        if (built.Count == 0)
+        if (materialization.Messages.Count == 0)
         {
-            if (previousDiffs is not null)
-            {
-                _impactedDiffStats.Clear();
-                foreach (var (key, stats) in previousDiffs)
-                {
-                    _impactedDiffStats[key] = stats;
-                }
-
-                RefreshImpactedStatsOnUi();
-            }
-
             return;
         }
 
-        if (shouldReplace)
+        if (materialization.SpilledToolOutputIds is { Count: > 0 } spilled)
         {
-            _state.Messages.Clear();
+            for (var i = 0; i < spilled.Count; i++)
+            {
+                _spilledToolOutputIds.Add(spilled[i]);
+            }
         }
 
-        foreach (var msg in built)
-        {
-            _state.Messages.Add(msg);
-        }
+        var shouldReplace = _state.Messages.Count > 0
+            && (replaceExisting
+                || HydrationSource is AwTimelineHydrationSource.LocalTranscript or AwTimelineHydrationSource.SavedMultiAgentTimeline);
 
-        HydrationSource = AwTimelineHydrationSource.LiveAcp;
+        _state.BeginMessageBatch();
+        try
+        {
+            if (shouldReplace)
+            {
+                _state.Messages.Clear();
+                _impactedDiffStats.Clear();
+                _impactedFileDetails.Clear();
+            }
+
+            foreach (var msg in materialization.Messages)
+            {
+                _state.Messages.Add(msg);
+            }
+
+            if (materialization.ImpactedDiffs.Count > 0 || shouldReplace)
+            {
+                for (var i = 0; i < materialization.ImpactedDiffs.Count; i++)
+                {
+                    var d = materialization.ImpactedDiffs[i];
+                    _impactedDiffStats[(d.StepId, d.PathKey)] = (d.Added, d.Removed);
+                    if (d.RecordDetail)
+                    {
+                        RecordImpactedFileDetailOnUi(d.PathKey, d.DisplayPath, d.Status, d.DiffOriginal, d.DiffModified);
+                    }
+                }
+
+                var pathComparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
+                RefreshImpactedStatsOnUi(pathComparer);
+            }
+
+            HydrationSource = AwTimelineHydrationSource.LiveAcp;
+        }
+        finally
+        {
+            _state.EndMessageBatch();
+        }
     }
 
     private void AppendReplayUserMessageOnUi(string text, string? messageId)

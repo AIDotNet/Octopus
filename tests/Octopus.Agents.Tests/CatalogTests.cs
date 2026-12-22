@@ -317,6 +317,34 @@ public class CatalogTests
     }
 
     [Fact]
+    public void Claude_5_6_models_are_declared_in_claude_agy_and_cursor_catalogs()
+    {
+        var claude = Builtins.Get("claude");
+        var claudeModels = claude.Capabilities.Model!.Options.ToDictionary(o => o.Id, StringComparer.Ordinal);
+        Assert.Equal("Claude Opus 5.6", claudeModels["opus"].Label);
+        Assert.Equal("claude-opus-5-6", claudeModels["opus"].Note);
+        Assert.Equal("Claude Sonnet 5.6", claudeModels["sonnet"].Label);
+        Assert.Equal("claude-sonnet-5-6", claudeModels["sonnet"].Note);
+
+        var claudeEffortIds = claude.Capabilities.Effort!.Options.Select(o => o.Id).ToList();
+        Assert.Contains("medium", claudeEffortIds);
+        Assert.DoesNotContain("off", claudeEffortIds);
+        Assert.DoesNotContain("none", claudeEffortIds);
+
+        var agyIds = Builtins.Get("agy").Capabilities.Model!.Options.Select(o => o.Id).ToList();
+        Assert.Contains("claude-opus-5-6-high", agyIds);
+        Assert.Contains("claude-opus-5-6-medium", agyIds);
+        Assert.Contains("claude-opus-5-6-low", agyIds);
+        Assert.Contains("claude-sonnet-5-6-high", agyIds);
+        Assert.Contains("claude-sonnet-5-6-medium", agyIds);
+        Assert.Contains("claude-sonnet-5-6-low", agyIds);
+
+        var cursorIds = Builtins.Get("cursor").Capabilities.Model!.Options.Select(o => o.Id).ToList();
+        Assert.Contains("claude-opus-5-6-high", cursorIds);
+        Assert.Contains("claude-sonnet-5-6-high", cursorIds);
+    }
+
+    [Fact]
     public void Devin_discovers_models_through_native_acp()
     {
         var model = Builtins.Get("devin").Capabilities.Model!;

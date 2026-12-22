@@ -1382,6 +1382,60 @@ public sealed class LiveRuntimeIntegrationTests
     }
 
     [Fact]
+    public async Task LiveRuntime_wires_SideQuest_and_stages_quote_in_forked_session()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var env = new IsolatedHostEnv();
+        var projectDir = CreateSampleGitProject(env.Root, "sidequest-live-repo");
+
+        try
+        {
+            env.ConfigureHost(extraOverrides: services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAwAgentTransportFactory>(new FakeStreamingTransportFactory()));
+            });
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            await runtime.AddProjectAsync(projectDir, "SideQuest Live", activate: true, ct);
+
+            var sourcePane = runtime.OpenAgentTab("claude", title: "Original Session");
+            Assert.NotNull(sourcePane);
+            var sourceView = Assert.IsType<AwAgentGuiTabView>(sourcePane!.Content);
+            Assert.NotNull(sourceView.OnSideQuest);
+
+            sourceView.State.Messages.Add(new AwTimelineMessageItem
+            {
+                Id = "msg-asst-1",
+                Kind = AwTimelineItemKind.Assistant,
+                MarkdownText = "Selected excerpt from assistant reply",
+            });
+            sourceView.State.SetPendingSelectionQuote("Selected excerpt", "assistant", "msg-asst-1");
+
+            sourceView.OnSideQuest!.Invoke("Selected excerpt");
+
+            var activePane = runtime.ActiveProjectDock?.ActivePane;
+            Assert.NotNull(activePane);
+            Assert.NotEqual(sourcePane.Id, activePane!.Id);
+            var forkedView = Assert.IsType<AwAgentGuiTabView>(activePane.Content);
+            var forkedItem = runtime.Projects
+                .SelectMany(static p => p.Items)
+                .FirstOrDefault(i => string.Equals(i.Id, activePane.Id, StringComparison.Ordinal));
+            Assert.NotNull(forkedItem);
+            Assert.Equal(sourcePane.Id, forkedItem!.ParentItemId);
+            var quote = Assert.Single(forkedView.State.Composer.Quotes);
+            Assert.Equal("assistant", quote.SourceRole);
+            Assert.Equal("Selected excerpt", quote.Text);
+            Assert.Equal("msg-asst-1", quote.MessageId);
+
+            runtime.Dispose();
+        }
+        finally
+        {
+            CleanupGlobalState();
+        }
+    }
+
+    [Fact]
     public async Task LiveRuntime_projects_explorer_collab_schedules_sessions_and_locates_active_file()
     {
         var ct = TestContext.Current.CancellationToken;

@@ -2582,6 +2582,11 @@
     <unit id="TabMenuNewGroupRight"><segment><source>New group on the right</source></segment></unit>
     <unit id="TabMenuNewGroupAbove"><segment><source>New group above</source></segment></unit>
     <unit id="TabMenuNewGroupBelow"><segment><source>New group below</source></segment></unit>
+    <unit id="TabStripScrollLeft"><segment><source>Scroll tabs left</source></segment></unit>
+    <unit id="TabStripScrollRight"><segment><source>Scroll tabs right</source></segment></unit>
+    <unit id="TabStripAllTabs"><segment><source>All tabs</source></segment></unit>
+    <unit id="TabStripFilterPlaceholder"><segment><source>Filter tabs...</source></segment></unit>
+    <unit id="TabStripNoMatchingTabs"><segment><source>No matching tabs</source></segment></unit>
     <unit id="OpenInNewWindow"><segment><source>Open in New Window</source></segment></unit>
     <unit id="FocusDetachedWindow"><segment><source>Focus Window</source></segment></unit>
     <unit id="DetachedWindowBadge"><segment><source>Window</source></segment></unit>

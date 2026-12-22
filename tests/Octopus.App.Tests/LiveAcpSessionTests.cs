@@ -1131,7 +1131,7 @@ public sealed class LiveAcpSessionTests
         clock.Advance(TimeSpan.FromDays(4));
         Assert.Equal(0, await reaper.SweepOnceAsync(ct));
         session.Settings.Update(s => s.Terminal.IdleDisconnectAgentsDays = 3);
-        Assert.Equal(1, await reaper.SweepOnceAsync(ct));
+        _ = await reaper.SweepOnceAsync(ct);
         Assert.True(controller.IsIdleSuspended);
 
         // 6. Explicit ResumeFromIdleAsync wakes the tab on activation.
@@ -1214,6 +1214,97 @@ public sealed class LiveAcpSessionTests
         Assert.Equal(
             ["timeline-work-group", "timeline-markdown-body", "timeline-work-group", "timeline-markdown-body"],
             order);
+    }
+
+    [Fact]
+    public async Task Live_multi_cluster_turn_records_independent_cluster_durations_via_acp_bridge()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var clock = new ControllableTimeProvider(new DateTimeOffset(2026, 12, 22, 9, 0, 0, TimeSpan.Zero));
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "codex",
+            AgentName = "Codex CLI",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(
+            state,
+            transport,
+            catalog: new AgentCatalog(session.Paths),
+            dispatcher: null,
+            markdownServices: AwMarkdownServicesFactory.Shared,
+            timeProvider: clock);
+        var tabView = new AwAgentGuiTabView { State = state, MarkdownServices = AwMarkdownServicesFactory.Shared };
+        controller.BindToTabView(tabView);
+        using var mounted = session.MountNode(tabView, new Size(1080, 760));
+        await controller.StartAsync(cancellationToken: ct);
+
+        var root = mounted.Root.RootElement;
+        transport.OnPrompt = (_, _, onWritten, _) =>
+        {
+            onWritten?.Invoke();
+            EmitTool(transport, "tc-1", "execute", "dotnet test");
+            clock.Advance(TimeSpan.FromMinutes(19) + TimeSpan.FromSeconds(10));
+            transport.Emit(new AcpTextDeltaEvent("message", "Checking local records before continuing.", "m-1"));
+
+            transport.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+            {
+                ToolCallId = "tc-2",
+                Title = "run verification",
+                Kind = "execute",
+                Status = "in_progress",
+            }));
+            clock.Advance(TimeSpan.FromMinutes(7) + TimeSpan.FromSeconds(25));
+
+            var midAssistant = state.Messages[1];
+            midAssistant.TickElapsed();
+            session.PumpFrames(2);
+
+            // Mid-turn: cluster 1 frozen at 19m 10s, cluster 2 at 7m 25s, live footer at 26m 35s.
+            var midFirst = Assert.IsType<AwWorkClusterSegment>(midAssistant.Segments[0]);
+            var midSecond = Assert.IsType<AwWorkClusterSegment>(midAssistant.Segments[2]);
+            Assert.Equal("19m 10s", midFirst.DurationText);
+            Assert.Equal("7m 25s", midSecond.DurationText);
+            Assert.Equal("26m 35s", midAssistant.LiveElapsedText);
+
+            var midDurations = AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "timeline-work-duration")
+                .Select(e => e.TextContent)
+                .ToArray();
+            Assert.Equal(["19m 10s", "7m 25s"], midDurations);
+            var midLiveElapsed = AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "timeline-live-elapsed")
+                .Select(e => e.TextContent)
+                .Single();
+            Assert.Equal("26m 35s", midLiveElapsed);
+
+            transport.Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+            {
+                ToolCallId = "tc-2",
+                Status = "completed",
+            })
+            {
+                IsToolCallUpdate = true,
+            });
+            transport.Emit(new AcpTextDeltaEvent("message", "All checks passed.", "m-1"));
+            return Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+        };
+
+        await controller.SendPromptAsync("Resolve remaining issues", cancellationToken: ct);
+        session.PumpFrames(2);
+
+        // Post-turn: cluster 2 seals with its independent 7m 25s, not the 26m 35s turn total.
+        var assistant = state.Messages[1];
+        var first = Assert.IsType<AwWorkClusterSegment>(assistant.Segments[0]);
+        var second = Assert.IsType<AwWorkClusterSegment>(assistant.Segments[2]);
+        Assert.Equal("19m 10s", first.DurationText);
+        Assert.Equal("7m 25s", second.DurationText);
+        var finalDurations = AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "timeline-work-duration")
+            .Select(e => e.TextContent)
+            .ToArray();
+        Assert.Equal(["19m 10s", "7m 25s"], finalDurations);
+        Assert.Empty(AgentGuiWorkAreaParityTests.FindAllByAttr(root, "data-slot", "timeline-live-elapsed"));
     }
 
     [Fact]

@@ -122,125 +122,209 @@
             <div class="aw-header-capsule" data-slot="agent-header-capsule">
                     @if (State.ShowMcpCountBadge || State.SessionMcpServers.Count > 0 || OnOpenMcp is not null || OnOpenMcpSettings is not null)
                     {
-                        <span class="@(_openPopover == "mcp" ? "aw-header-icon-btn open" : "aw-header-icon-btn")"
-                              data-slot="agent-header-mcp"
-                              title="@AppLangResources.Get(AppLangResourceKind.SessionMcpButtonTip)"
-                              @onclick="HandleMcpClick">
-                            <Icon Document="@ArcIcons.Cpu" Size="12px" />
-                            @if (State.ShowMcpCountBadge)
-                            {
-                                <text class="aw-header-mcp-count" data-slot="agent-header-mcp-count">@State.McpServerCount</text>
-                            }
-                            @if (State.HasMcpIssues)
-                            {
-                                <span class="aw-header-mcp-warning-dot"></span>
-                            }
-                        </span>
+                        var mcpTip = AppLangResources.Get(AppLangResourceKind.SessionMcpButtonTip);
+                        <Tooltip @key="@("header-mcp-tip")"
+                                 Content="@(_openPopover == "mcp" ? null : mcpTip)"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                                 SideOffset="6f">
+                            <span class="@(_openPopover == "mcp" ? "aw-header-icon-btn open" : "aw-header-icon-btn")"
+                                  data-slot="agent-header-mcp"
+                                  title="@mcpTip"
+                                  aria-label="@mcpTip"
+                                  @onclick="HandleMcpClick">
+                                <Icon Document="@ArcIcons.Cpu" Size="12px" />
+                                @if (State.ShowMcpCountBadge)
+                                {
+                                    <text class="aw-header-mcp-count" data-slot="agent-header-mcp-count">@State.McpServerCount</text>
+                                }
+                                @if (State.HasMcpIssues)
+                                {
+                                    <span class="aw-header-mcp-warning-dot"></span>
+                                }
+                            </span>
+                        </Tooltip>
                     }
                     @if (OnOpenHistory is not null || OnRefreshHistorySessions is not null || OnSelectHistorySession is not null)
                     {
-                        <span class="@(_openPopover == "history" ? "aw-header-icon-btn icon-only open" : "aw-header-icon-btn icon-only")"
-                              data-slot="agent-header-history"
-                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistory)"
-                              @onclick="HandleHistoryClick">
-                            <Icon Document="@ArcIcons.Clock" Size="12px" />
-                        </span>
+                        var historyTip = AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistory);
+                        <Tooltip @key="@("header-history-tip")"
+                                 Content="@(_openPopover == "history" ? null : historyTip)"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                                 SideOffset="6f">
+                            <span class="@(_openPopover == "history" ? "aw-header-icon-btn icon-only open" : "aw-header-icon-btn icon-only")"
+                                  data-slot="agent-header-history"
+                                  title="@historyTip"
+                                  aria-label="@historyTip"
+                                  @onclick="HandleHistoryClick">
+                                <Icon Document="@ArcIcons.Clock" Size="12px" />
+                            </span>
+                        </Tooltip>
                     }
                     @if (OnExportConversation is not null)
                     {
-                        <span class="@(_openPopover == "export" ? "aw-header-icon-btn icon-only open" : "aw-header-icon-btn icon-only")"
-                              data-slot="agent-header-export"
-                              title="@ExportTooltip"
-                              @onclick="HandleExportClick">
-                            <Icon Document="@ArcIcons.Download" Size="12px" />
-                        </span>
+                        <Tooltip @key="@("header-export-tip")"
+                                 Content="@(_openPopover == "export" ? null : ExportTooltip)"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                                 SideOffset="6f">
+                            <span class="@(_openPopover == "export" ? "aw-header-icon-btn icon-only open" : "aw-header-icon-btn icon-only")"
+                                  data-slot="agent-header-export"
+                                  title="@ExportTooltip"
+                                  aria-label="@ExportTooltip"
+                                  @onclick="HandleExportClick">
+                                <Icon Document="@ArcIcons.Download" Size="12px" />
+                            </span>
+                        </Tooltip>
                     }
                     @if (OnClearTimeline is not null)
                     {
-                        <span class="aw-header-icon-btn icon-only"
-                              data-slot="agent-header-clear"
-                              title="@(IsZh ? "清空时间线" : "Clear timeline")"
-                              @onclick="@(_ => { ClosePopover(); OnClearTimeline?.Invoke(); })">
-                            <Icon Document="@ArcIcons.Eraser" Size="12px" />
-                        </span>
+                        <Tooltip @key="@("header-clear-tip")"
+                                 Content="@ClearTimelineTooltip"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                                 SideOffset="6f">
+                            <span class="aw-header-icon-btn icon-only"
+                                  data-slot="agent-header-clear"
+                                  title="@ClearTimelineTooltip"
+                                  aria-label="@ClearTimelineTooltip"
+                                  @onclick="@(_ => { ClosePopover(); OnClearTimeline?.Invoke(); })">
+                                <Icon Document="@ArcIcons.Eraser" Size="12px" />
+                            </span>
+                        </Tooltip>
                     }
                     @if (State.HasDiagnostics)
                     {
-                        <span class="@(State.ShowDiagnostics ? "aw-header-icon-btn icon-only open" : "aw-header-icon-btn icon-only")"
-                              data-slot="agent-header-diagnostics"
-                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiStderrToggle)"
-                              @onclick="HandleToggleDiagnosticsClick">
-                            <Icon Document="@ArcIcons.Terminal" Size="12px" />
-                        </span>
+                        var diagnosticsTip = AppLangResources.Get(AppLangResourceKind.AgentGuiStderrToggle);
+                        <Tooltip @key="@("header-diagnostics-tip")"
+                                 Content="@diagnosticsTip"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                                 SideOffset="6f">
+                            <span class="@(State.ShowDiagnostics ? "aw-header-icon-btn icon-only open" : "aw-header-icon-btn icon-only")"
+                                  data-slot="agent-header-diagnostics"
+                                  title="@diagnosticsTip"
+                                  aria-label="@diagnosticsTip"
+                                  @onclick="HandleToggleDiagnosticsClick">
+                                <Icon Document="@ArcIcons.Terminal" Size="12px" />
+                            </span>
+                        </Tooltip>
                     }
                     @if (State.CanLogout && OnLogout is not null)
                     {
-                        <span class="aw-header-icon-btn icon-only"
-                              data-slot="agent-header-logout"
-                              title="@(IsZh ? "退出登录" : "Log out")"
-                              @onclick="@(_ => { ClosePopover(); OnLogout?.Invoke(); })">
-                            <Icon Document="@ArcIcons.LogOut" Size="12px" />
-                        </span>
+                        <Tooltip @key="@("header-logout-tip")"
+                                 Content="@LogoutTooltip"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                                 SideOffset="6f">
+                            <span class="aw-header-icon-btn icon-only"
+                                  data-slot="agent-header-logout"
+                                  title="@LogoutTooltip"
+                                  aria-label="@LogoutTooltip"
+                                  @onclick="@(_ => { ClosePopover(); OnLogout?.Invoke(); })">
+                                <Icon Document="@ArcIcons.LogOut" Size="12px" />
+                            </span>
+                        </Tooltip>
                     }
-                    <span class="@(State.IsSearchBarOpen ? "aw-header-icon-btn icon-only open" : "aw-header-icon-btn icon-only")"
-                          data-slot="agent-header-search"
-                          title="@(IsZh ? "搜索对话" : "Search timeline")"
-                          @onclick="HandleToggleSearchClick">
-                        <Icon Document="@ArcIcons.Search" Size="12px" />
-                    </span>
+                    <Tooltip @key="@("header-search-tip")"
+                             Content="@SearchTooltip"
+                             Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                             SideOffset="6f">
+                        <span class="@(State.IsSearchBarOpen ? "aw-header-icon-btn icon-only open" : "aw-header-icon-btn icon-only")"
+                              data-slot="agent-header-search"
+                              title="@SearchTooltip"
+                              aria-label="@SearchTooltip"
+                              @onclick="HandleToggleSearchClick">
+                            <Icon Document="@ArcIcons.Search" Size="12px" />
+                        </span>
+                    </Tooltip>
                     @if (OnCopyConversation is not null)
                     {
-                        <span class="aw-header-icon-btn icon-only"
-                              data-slot="agent-header-copy"
-                              title="@AppLangResources.Get(AppLangResourceKind.TextMenuCopy)"
-                              @onclick="HandleCopyConversationClick">
-                            <Icon Document="@(_justCopiedConversation ? ArcIcons.Check : ArcIcons.Copy)" Size="12px" />
-                        </span>
+                        var copyTip = AppLangResources.Get(AppLangResourceKind.TextMenuCopy);
+                        <Tooltip @key="@("header-copy-tip")"
+                                 Content="@copyTip"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                                 SideOffset="6f">
+                            <span class="aw-header-icon-btn icon-only"
+                                  data-slot="agent-header-copy"
+                                  title="@copyTip"
+                                  aria-label="@copyTip"
+                                  @onclick="HandleCopyConversationClick">
+                                <Icon Document="@(_justCopiedConversation ? ArcIcons.Check : ArcIcons.Copy)" Size="12px" />
+                            </span>
+                        </Tooltip>
                     }
                     @if (OnOpenCollab is not null)
                     {
-                        <span class="aw-header-icon-btn icon-only"
-                              data-slot="agent-header-collab"
-                              title="@CollabTooltip"
-                              @onclick="@(_ => { ClosePopover(); OnOpenCollab?.Invoke(); })">
-                            <Icon Document="@ArcIcons.GitBranch" Size="12px" />
-                        </span>
+                        <Tooltip @key="@("header-collab-tip")"
+                                 Content="@CollabTooltip"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                                 SideOffset="6f">
+                            <span class="aw-header-icon-btn icon-only"
+                                  data-slot="agent-header-collab"
+                                  title="@CollabTooltip"
+                                  aria-label="@CollabTooltip"
+                                  @onclick="@(_ => { ClosePopover(); OnOpenCollab?.Invoke(); })">
+                                <Icon Document="@ArcIcons.GitBranch" Size="12px" />
+                            </span>
+                        </Tooltip>
                     }
                     @if (OnForkSession is not null)
                     {
-                        <span class="aw-header-icon-btn icon-only"
-                              data-slot="agent-header-fork"
-                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiForkSession)"
-                              @onclick="@(_ => { ClosePopover(); OnForkSession?.Invoke(); })">
-                            <Icon Document="@AwSidebarStyles.GitForkIcon" Size="12px" />
-                        </span>
+                        var forkTip = AppLangResources.Get(AppLangResourceKind.AgentGuiForkSession);
+                        <Tooltip @key="@("header-fork-tip")"
+                                 Content="@forkTip"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                                 SideOffset="6f">
+                            <span class="aw-header-icon-btn icon-only"
+                                  data-slot="agent-header-fork"
+                                  title="@forkTip"
+                                  aria-label="@forkTip"
+                                  @onclick="@(_ => { ClosePopover(); OnForkSession?.Invoke(); })">
+                                <Icon Document="@AwSidebarStyles.GitForkIcon" Size="12px" />
+                            </span>
+                        </Tooltip>
                     }
                     @if (OnOpenPlan is not null)
                     {
-                        <span class="aw-header-icon-btn icon-only"
-                              data-slot="agent-header-plan"
-                              title="@PlanTooltip"
-                              @onclick="@(_ => { ClosePopover(); OnOpenPlan?.Invoke(); })">
-                            <Icon Document="@ArcIcons.ListChecks" Size="12px" />
-                        </span>
+                        <Tooltip @key="@("header-plan-tip")"
+                                 Content="@PlanTooltip"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                                 SideOffset="6f">
+                            <span class="aw-header-icon-btn icon-only"
+                                  data-slot="agent-header-plan"
+                                  title="@PlanTooltip"
+                                  aria-label="@PlanTooltip"
+                                  @onclick="@(_ => { ClosePopover(); OnOpenPlan?.Invoke(); })">
+                                <Icon Document="@ArcIcons.ListChecks" Size="12px" />
+                            </span>
+                        </Tooltip>
                     }
                     @if (OnNewSession is not null)
                     {
-                        <span class="aw-header-icon-btn icon-only"
-                              data-slot="agent-header-new-session"
-                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiNewSession)"
-                              @onclick="@(_ => { ClosePopover(); OnNewSession?.Invoke(); })">
-                            <Icon Document="@ArcIcons.SquarePen" Size="12px" />
-                        </span>
+                        var newSessionTip = AppLangResources.Get(AppLangResourceKind.AgentGuiNewSession);
+                        <Tooltip @key="@("header-new-session-tip")"
+                                 Content="@newSessionTip"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                                 SideOffset="6f">
+                            <span class="aw-header-icon-btn icon-only"
+                                  data-slot="agent-header-new-session"
+                                  title="@newSessionTip"
+                                  aria-label="@newSessionTip"
+                                  @onclick="@(_ => { ClosePopover(); OnNewSession?.Invoke(); })">
+                                <Icon Document="@ArcIcons.SquarePen" Size="12px" />
+                            </span>
+                        </Tooltip>
                     }
                     @if (OnDetachSession is not null && !State.IsDetached)
                     {
-                        <span class="aw-header-icon-btn icon-only"
-                              data-slot="agent-header-detach"
-                              title="@DetachTooltip"
-                              @onclick="@(_ => { ClosePopover(); OnDetachSession?.Invoke(); })">
-                            <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
-                        </span>
+                        <Tooltip @key="@("header-detach-tip")"
+                                 Content="@DetachTooltip"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                                 SideOffset="6f">
+                            <span class="aw-header-icon-btn icon-only"
+                                  data-slot="agent-header-detach"
+                                  title="@DetachTooltip"
+                                  aria-label="@DetachTooltip"
+                                  @onclick="@(_ => { ClosePopover(); OnDetachSession?.Invoke(); })">
+                                <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
+                            </span>
+                        </Tooltip>
                     }
                 </div>
 
@@ -756,6 +840,12 @@
     }
 
     private static string ExportTooltip => IsZh ? "导出对话" : "Export conversation";
+
+    private static string ClearTimelineTooltip => IsZh ? "清空时间线" : "Clear timeline";
+
+    private static string LogoutTooltip => IsZh ? "退出登录" : "Log out";
+
+    private static string SearchTooltip => IsZh ? "搜索对话" : "Search timeline";
 
     private static string CollabTooltip => IsZh ? "协作面板" : "Collaboration panel";
 

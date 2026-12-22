@@ -384,6 +384,12 @@ public sealed class AwWorkClusterSegment : AwAssistantSegment
 
     public string DurationText { get; set; } = string.Empty;
 
+    /// <summary>UTC timestamp when this work cluster began, used to compute its independent duration.</summary>
+    public DateTimeOffset? StartedAtUtc { get; set; }
+
+    /// <summary>UTC timestamp when this work cluster stopped active work; null while still active.</summary>
+    public DateTimeOffset? CompletedAtUtc { get; set; }
+
     public bool HasDuration => !string.IsNullOrEmpty(DurationText);
 
     public bool ShowLiveTicker => IsActive && !IsExpanded && !IsWaitingForInput;

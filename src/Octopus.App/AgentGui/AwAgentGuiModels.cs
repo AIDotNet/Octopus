@@ -58,13 +58,17 @@ public sealed class AwCollapsibleSection : Component
             _ => BuildColumnWrapper(),
         };
 
+        var effectiveStyle = string.IsNullOrWhiteSpace(Style)
+            ? "width:100%;"
+            : (Style.Contains("width:", StringComparison.OrdinalIgnoreCase) ? Style : $"width:100%;{Style}");
+
         return new AwSmoothCollapse
         {
             IsExpanded = IsExpanded,
             LazyMount = LazyMount,
             Duration = Duration,
             Class = Class,
-            Style = Style,
+            Style = effectiveStyle,
             DataSlot = DataSlot,
             Child = content,
         };
@@ -1466,7 +1470,13 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
         UsesSegments = true;
         if (startPreparing)
         {
-            _activeCluster = new AwWorkClusterSegment { Id = NextSegmentId("work"), IsActive = true };
+            var startedAt = TurnStartedAtUtc ?? (IsStreaming ? TimeProvider.GetUtcNow() : null);
+            _activeCluster = new AwWorkClusterSegment
+            {
+                Id = NextSegmentId("work"),
+                IsActive = true,
+                StartedAtUtc = startedAt,
+            };
             Segments.Add(_activeCluster);
         }
 
@@ -1579,6 +1589,7 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
             }
             else if (_activeCluster is { } previous && !previous.HasAnyRunningTool())
             {
+                FinalizeClusterTiming(previous, TimeProvider.GetUtcNow());
                 previous.IsActive = false;
             }
 
@@ -1649,6 +1660,7 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
             return;
         }
 
+        var now = TimeProvider.GetUtcNow();
         _activeThoughtStep?.FinishThought();
         _activeThoughtStep = null;
         for (var i = Segments.Count - 1; i >= 0; i--)
@@ -1663,7 +1675,15 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
                     Segments.RemoveAt(i);
                     break;
                 case AwWorkClusterSegment cluster:
-                    cluster.Seal(ReferenceEquals(cluster, _activeCluster) ? durationText : null);
+                    if (cluster.StartedAtUtc is not null)
+                    {
+                        FinalizeClusterTiming(cluster, now);
+                        cluster.Seal();
+                    }
+                    else
+                    {
+                        cluster.Seal(ReferenceEquals(cluster, _activeCluster) ? durationText : null);
+                    }
                     break;
             }
         }
@@ -1684,15 +1704,28 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
 
         var now = TimeProvider.GetUtcNow();
         TurnStartedAtUtc ??= now;
-        var next = AwWorkFormat.FormatLiveElapsed(now - TurnStartedAtUtc.Value);
-        if (!string.Equals(LiveElapsedText, next, StringComparison.Ordinal))
-        {
-            if (UsesSegments && _activeCluster is { } cluster)
-            {
-                cluster.DurationText = next;
-            }
+        var nextTurn = AwWorkFormat.FormatLiveElapsed(now - TurnStartedAtUtc.Value);
+        var turnChanged = !string.Equals(LiveElapsedText, nextTurn, StringComparison.Ordinal);
+        var clusterChanged = false;
 
-            LiveElapsedText = next;
+        if (UsesSegments && _activeCluster is { IsActive: true } cluster)
+        {
+            cluster.StartedAtUtc ??= now;
+            var nextCluster = AwWorkFormat.FormatLiveElapsed(now - cluster.StartedAtUtc.Value);
+            if (!string.Equals(cluster.DurationText, nextCluster, StringComparison.Ordinal))
+            {
+                cluster.DurationText = nextCluster;
+                clusterChanged = true;
+            }
+        }
+
+        if (turnChanged)
+        {
+            LiveElapsedText = nextTurn;
+        }
+        else if (clusterChanged)
+        {
+            BumpSegments();
         }
 
         if (IsWaitingForInput)
@@ -1884,18 +1917,30 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
             if (IsStreaming)
             {
                 _activeCluster.IsActive = true;
+                _activeCluster.StartedAtUtc ??= TimeProvider.GetUtcNow();
+                _activeCluster.CompletedAtUtc = null;
             }
 
             return _activeCluster;
         }
 
-        _activeCluster?.IsActive = false;
+        var now = IsStreaming ? TimeProvider.GetUtcNow() : (DateTimeOffset?)null;
+        if (_activeCluster is { } previous)
+        {
+            if (now is { } timestamp)
+            {
+                FinalizeClusterTiming(previous, timestamp);
+            }
+
+            previous.IsActive = false;
+        }
 
         var created = new AwWorkClusterSegment
         {
             Id = NextSegmentId("work"),
             IsActive = IsStreaming,
             IsWaitingForInput = IsWaitingForInput,
+            StartedAtUtc = now,
         };
         _activeCluster = created;
         Segments.Add(created);
@@ -1914,10 +1959,36 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
         if (IsStreaming && !waiting && !_isWritingReply)
         {
             cluster.IsActive = true;
+            cluster.StartedAtUtc ??= TimeProvider.GetUtcNow();
+            cluster.CompletedAtUtc = null;
         }
         else if (!IsStreaming || _isWritingReply)
         {
+            if (cluster.IsActive)
+            {
+                FinalizeClusterTiming(cluster, TimeProvider.GetUtcNow());
+            }
+
             cluster.IsActive = false;
+        }
+    }
+
+    private static void FinalizeClusterTiming(AwWorkClusterSegment cluster, DateTimeOffset now)
+    {
+        if (cluster.StartedAtUtc is not { } start)
+        {
+            return;
+        }
+
+        if (cluster.CompletedAtUtc is null)
+        {
+            cluster.CompletedAtUtc = now >= start ? now : start;
+        }
+
+        var elapsed = cluster.CompletedAtUtc.Value - start;
+        if (elapsed.TotalMilliseconds >= 100)
+        {
+            cluster.DurationText = AwWorkFormat.FormatShortDuration(elapsed.TotalSeconds);
         }
     }
 
@@ -4763,12 +4834,16 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
         PendingSelectionQuote = normalized;
     }
 
+    public event Action? SelectionClearRequested;
+
     public void ClearPendingSelectionQuote()
     {
         PendingSelectionQuote = null;
         PendingSelectionSourceRole = null;
         PendingSelectionMessageId = null;
     }
+
+    public void RequestClearSelection() => SelectionClearRequested?.Invoke();
 
     public ObservableCollection<AwTimelineMessageItem> Messages { get; } = [];
 
@@ -5115,8 +5190,8 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
     /// <summary>Clears edit-and-resend state, optionally restoring the saved composer draft.</summary>
     public void ClearEditingTurnState(bool restoreDraft = false)
     {
-        var wasEditing = IsEditingTurn;
-        var previousId = EditingTurnId;
+        var wasEditing = IsEditingTurn || Composer.IsEditingTurn;
+        var previousId = !string.IsNullOrWhiteSpace(EditingTurnId) ? EditingTurnId : Composer.EditingTurnId;
         var savedDraft = _draftBeforeEdit;
         var savedAttachments = _attachmentsBeforeEdit;
         var savedQuotes = _quotesBeforeEdit;

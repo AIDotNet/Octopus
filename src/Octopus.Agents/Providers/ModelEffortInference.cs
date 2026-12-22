@@ -230,7 +230,9 @@ public static partial class ModelEffortInference
             return null;
         }
 
-        var clean = StripTagAndDateSuffix(StripVendorPrefix(modelId).ToLowerInvariant());
+        var lower = StripVendorPrefix(modelId).ToLowerInvariant();
+        var has1MVariant = lower.Contains("[1m]", StringComparison.Ordinal);
+        var clean = StripTagAndDateSuffix(lower);
 
         // OpenAI GPT-5/6 & Codex family (aligned with Codex CLI built-in models.json)
         if (clean is "gpt-6.2-sol" or "gpt-6.1-sol" or "gpt-6.1-terra")
@@ -253,9 +255,13 @@ public static partial class ModelEffortInference
             return 200_000;
         }
 
-        // Anthropic Claude family
+        // Anthropic Claude family (Opus/Sonnet 5.6+ and explicit [1m] variants have a 1M context window)
         if (clean.Contains("claude", StringComparison.Ordinal) || clean is "fable" or "opus" or "sonnet" or "haiku")
         {
+            if (has1MVariant || IsClaude1MContextModel(clean))
+            {
+                return 1_000_000;
+            }
             return 200_000;
         }
 
@@ -691,16 +697,26 @@ public static partial class ModelEffortInference
         var core = colon > 0 ? lowerId[..colon] : lowerId;
         var at = core.IndexOf('@');
         if (at > 0) core = core[..at];
+        var bracket = core.IndexOf('[');
+        if (bracket > 0) core = core[..bracket];
         return DateSuffixRegex().Replace(core, "");
     }
 
-    private static bool IsClaudeVersionAtLeast46(string clean)
+    private static bool IsClaude1MContextModel(string clean) =>
+        clean is "opus" or "sonnet"
+        || ((clean.Contains("claude-opus", StringComparison.Ordinal)
+                || clean.Contains("claude-sonnet", StringComparison.Ordinal))
+            && IsClaudeVersionAtLeast(clean, 5, 6));
+
+    private static bool IsClaudeVersionAtLeast46(string clean) => IsClaudeVersionAtLeast(clean, 4, 6);
+
+    private static bool IsClaudeVersionAtLeast(string clean, int minMajor, int minMinor)
     {
         var m = ClaudeVersionRegex().Match(clean);
         if (!m.Success) return false;
         if (!int.TryParse(m.Groups[1].Value, out var major)) return false;
         var minor = m.Groups[2].Success && int.TryParse(m.Groups[2].Value, out var parsedMinor) ? parsedMinor : 0;
-        return major > 4 || (major == 4 && minor >= 6);
+        return major > minMajor || (major == minMajor && minor >= minMinor);
     }
 
     private static bool IsOpenAiMiniOrNano(string clean) =>

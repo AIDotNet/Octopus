@@ -569,7 +569,7 @@
                     </span>
                 }
 
-                @if (State.IsTurnActive && State.CanSend)
+                @if (State.IsTurnActive && State.CanSend && !State.IsEditingTurn)
                 {
                     <span class="aw-composer-queue-btn"
                           data-slot="composer-queue-btn"
@@ -954,7 +954,7 @@
                 return AppLangResources.Get(AppLangResourceKind.AgentGuiStop);
             }
 
-            if (State.IsTurnActive && State.CanSend)
+            if (State.IsTurnActive && State.CanSend && !State.IsEditingTurn)
             {
                 var keyLabel = string.Equals(ComposerSendShortcuts.Normalize(State.SendShortcut), ComposerSendShortcuts.ModEnter, StringComparison.Ordinal)
                     ? (OperatingSystem.IsMacOS() ? "⌘Enter" : "Ctrl+Enter")
@@ -988,7 +988,7 @@
 
     public bool Submit()
     {
-        if (State.IsTurnActive)
+        if (State.IsTurnActive && !State.IsEditingTurn)
         {
             if (State.CanSend && OnEnqueue is not null)
             {
@@ -1008,6 +1008,7 @@
         RecordLocalPromptHistory(payload.Text);
         ClearDraftAfterSubmit();
         OnSend?.Invoke(payload);
+        ClearLocalEditingBannerStateIfStillActive();
         Invalidate();
         return true;
     }
@@ -1023,8 +1024,21 @@
         RecordLocalPromptHistory(payload.Text);
         ClearDraftAfterSubmit();
         OnEnqueue?.Invoke(payload);
+        ClearLocalEditingBannerStateIfStillActive();
         Invalidate();
         return true;
+    }
+
+    private void ClearLocalEditingBannerStateIfStillActive()
+    {
+        if (!State.IsEditingTurn && string.IsNullOrEmpty(State.EditingTurnId) && string.IsNullOrEmpty(State.EditingTurnPreview))
+        {
+            return;
+        }
+
+        State.EditingTurnId = null;
+        State.EditingTurnPreview = string.Empty;
+        State.IsEditingTurn = false;
     }
 
     public void ApplyMentionSelection(AwMentionRow row)
@@ -1565,9 +1579,28 @@
 
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
     {
+        var shouldFocus = string.Equals(e.PropertyName, nameof(AwComposerState.IsInputEnabled), StringComparison.Ordinal)
+            && State.IsInputEnabled;
+        if (Root?.Host?.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(() =>
+            {
+                if (!IsMounted)
+                {
+                    return;
+                }
+
+                Invalidate();
+                if (shouldFocus)
+                {
+                    TryFulfillPendingFocusRequest();
+                }
+            });
+            return;
+        }
+
         Invalidate();
-        if (string.Equals(e.PropertyName, nameof(AwComposerState.IsInputEnabled), StringComparison.Ordinal)
-            && State.IsInputEnabled)
+        if (shouldFocus)
         {
             TryFulfillPendingFocusRequest();
         }
@@ -2050,7 +2083,7 @@
 
             if (shouldSubmit)
             {
-                if (State.IsTurnActive)
+                if (State.IsTurnActive && !State.IsEditingTurn)
                 {
                     if (State.CanSend)
                     {
@@ -3023,7 +3056,7 @@
 
     private void HandleSendOrStop(global::AwAUI.UI.PointerEvent e)
     {
-        if (State.IsTurnActive)
+        if (State.IsTurnActive && !State.IsEditingTurn)
         {
             if (State.CanSend && OnEnqueue is not null)
             {

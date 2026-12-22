@@ -234,6 +234,95 @@
     font-weight: 600;
 }
 
+.octo-bots-host-refresh-btn {
+    margin-left: auto;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    color: var(--arc-text-muted);
+    background-color: transparent;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.octo-bots-host-refresh-btn:hover {
+    background-color: var(--arc-surface);
+    color: var(--arc-foreground);
+}
+
+.octo-bots-remote-banner {
+    display: flex;
+    flex-direction: column;
+    gap: 5px;
+    padding: 7px 8px;
+    border-radius: 8px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-subtle);
+    font-size: 11.5px;
+    color: var(--arc-text-secondary);
+}
+
+.octo-bots-remote-banner.error {
+    border-color: var(--arc-danger);
+    background-color: var(--arc-surface);
+}
+
+.octo-bots-remote-banner-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+}
+
+.octo-bots-remote-banner-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.octo-bots-remote-banner-detail {
+    font-size: 11px;
+    line-height: 1.35;
+    color: var(--arc-text-muted);
+}
+
+.octo-bots-remote-banner.error .octo-bots-remote-banner-detail {
+    color: var(--arc-danger);
+}
+
+.octo-bots-remote-retry-btn {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    padding: 2px 7px;
+    border-radius: 5px;
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--arc-foreground);
+    background-color: var(--arc-surface-muted);
+    border: 1px solid var(--arc-border);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 120ms ease, border-color 120ms ease;
+}
+
+.octo-bots-remote-retry-btn:hover {
+    background-color: var(--arc-accent-subtle);
+    border-color: var(--arc-accent);
+    color: var(--arc-accent-strong);
+}
+
 .octo-bots-tree {
     display: flex;
     flex-direction: column;

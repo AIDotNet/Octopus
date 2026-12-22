@@ -887,6 +887,9 @@
             or nameof(AwAgentGuiTabState.SelectedSubagentId)
             or nameof(AwAgentGuiTabState.SelectedSubagent)
             or nameof(AwAgentGuiTabState.HasBubbledApprovals)
+            or nameof(AwAgentGuiTabState.IsEditingTurn)
+            or nameof(AwAgentGuiTabState.EditingTurnId)
+            or nameof(AwAgentGuiTabState.EditingTurnPreview)
             or null
             or "")
         {
@@ -977,22 +980,29 @@
 
     private void HandleComposerSend(AwComposerSendPayload payload)
     {
-        if (State.IsEditingTurn && !string.IsNullOrWhiteSpace(State.EditingTurnId))
+        var editingId = !string.IsNullOrWhiteSpace(State.EditingTurnId)
+            ? State.EditingTurnId
+            : State.Composer.EditingTurnId;
+        if ((State.IsEditingTurn || State.Composer.IsEditingTurn) && !string.IsNullOrWhiteSpace(editingId))
         {
-            var editingId = State.EditingTurnId;
             State.RecordSentPrompt(payload.Text);
+            State.ClearEditingTurnState(restoreDraft: false);
             if (OnEditTurnSubmitted is not null)
             {
                 OnEditTurnSubmitted.Invoke(editingId, payload);
             }
             else
             {
-                State.ClearEditingTurnState(restoreDraft: false);
                 OnSend?.Invoke(payload);
             }
 
             Invalidate();
             return;
+        }
+
+        if (State.IsEditingTurn || State.Composer.IsEditingTurn)
+        {
+            State.ClearEditingTurnState(restoreDraft: false);
         }
 
         State.RecordSentPrompt(payload.Text);
@@ -1001,6 +1011,11 @@
 
     private void HandleComposerEnqueue(AwComposerSendPayload payload)
     {
+        if (State.IsEditingTurn || State.Composer.IsEditingTurn)
+        {
+            State.ClearEditingTurnState(restoreDraft: false);
+        }
+
         State.RecordSentPrompt(payload.Text);
         if (OnEnqueuePrompt is not null)
         {
@@ -1056,12 +1071,14 @@
 
         State.Composer.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
         State.ClearPendingSelectionQuote();
+        FocusComposer();
         OnQuoteMessage?.Invoke(quote);
         Invalidate();
     }
 
     private void HandleEditQueuedItem(AwQueuedPromptItem item)
     {
+        State.ClearEditingTurnState(restoreDraft: false);
         State.QueuedPrompts.Remove(item.Id);
         if (item.Payload is { } queuedPayload)
         {

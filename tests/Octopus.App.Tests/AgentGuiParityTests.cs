@@ -1778,6 +1778,233 @@ public sealed class AgentGuiParityTests
         Assert.False(openedMcpSettings);
     }
 
+    [Fact]
+    public void AgentHeaderCapsule_hovering_action_buttons_shows_bottom_tooltip()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude Code",
+            WorkingDirectory = "/tmp/octopus",
+            CanLogout = true,
+            IsDetached = false,
+        };
+        state.SessionMcpServers.Add(new AwSessionMcpItem("fs", "stdio", "loaded", null));
+        state.DiagnosticsText = "stderr line";
+
+        var header = new AwAgentConversationHeaderView
+        {
+            State = state,
+            OnOpenMcp = static () => { },
+            OnOpenHistory = static () => { },
+            OnExportConversation = static () => { },
+            OnClearTimeline = static () => { },
+            OnLogout = static () => { },
+            OnCopyConversation = static () => { },
+            OnOpenCollab = static () => { },
+            OnForkSession = static () => { },
+            OnOpenPlan = static () => { },
+            OnNewSession = static () => { },
+            OnDetachSession = static () => { },
+        };
+
+        using var mounted = session.MountNode(header, new Size(1280, 240));
+        session.PumpFrames(3);
+        var root = mounted.Root.RootElement;
+
+        var slots = new[]
+        {
+            "agent-header-mcp",
+            "agent-header-history",
+            "agent-header-export",
+            "agent-header-clear",
+            "agent-header-diagnostics",
+            "agent-header-logout",
+            "agent-header-search",
+            "agent-header-copy",
+            "agent-header-collab",
+            "agent-header-fork",
+            "agent-header-plan",
+            "agent-header-new-session",
+            "agent-header-detach",
+        };
+
+        var timestampMs = 10;
+        foreach (var slot in slots)
+        {
+            var button = Assert.IsType<Element>(FindByAttr(root, "data-slot", slot));
+            var expectedTip = button.GetAttribute("title");
+            Assert.False(string.IsNullOrWhiteSpace(expectedTip), $"Missing title on {slot}");
+
+            var rect = button.GetBoundingRect();
+            var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
+            var move = new RawPointerEvent(
+                RawPointerEventType.Move,
+                PointerType.Mouse,
+                pointerId: 1,
+                center,
+                PointerButtons.None,
+                PointerButtons.None,
+                KeyModifiers.None,
+                TimeSpan.FromMilliseconds(timestampMs));
+            timestampMs += 20;
+            mounted.Window.SendPointer(in move);
+            session.PumpFrames(2);
+
+            Thread.Sleep(350);
+            session.PumpFrames(4);
+
+            var openTooltips = FindAllByAttr(root, "data-slot", "arc-tooltip-content")
+                .Where(el => string.Equals(el.GetAttribute("data-state"), "open", StringComparison.Ordinal))
+                .ToList();
+            var tooltip = Assert.Single(openTooltips, el => string.Equals(ExtractText(el), expectedTip, StringComparison.Ordinal));
+            Assert.Equal("bottom", tooltip.GetAttribute("data-side"));
+        }
+
+        // Clicking MCP button while wrapped in Tooltip still opens its popover and dismisses the tooltip.
+        var mcpButton = Assert.IsType<Element>(FindByAttr(root, "data-slot", "agent-header-mcp"));
+        ClickElement(mounted, mcpButton);
+        session.PumpFrames(3);
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-session-mcp-popover"));
+        Assert.DoesNotContain(
+            FindAllByAttr(root, "data-slot", "arc-tooltip-content"),
+            el => string.Equals(el.GetAttribute("data-state"), "open", StringComparison.Ordinal));
+    }
+
+    [Fact]
+    public void AgentTimeline_selecting_assistant_markdown_shows_quote_and_sidequest_bar_and_quotes_selection()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude Code",
+            WorkingDirectory = "/tmp/octopus",
+        };
+        state.Messages.Add(new AwTimelineMessageItem
+        {
+            Id = "msg-user-1",
+            Kind = AwTimelineItemKind.User,
+            Text = "Explain quoting",
+        });
+        state.Messages.Add(new AwTimelineMessageItem
+        {
+            Id = "msg-asst-1",
+            Kind = AwTimelineItemKind.Assistant,
+            MarkdownText = "Alpha beta gamma delta epsilon",
+        });
+
+        string? sideQuestText = null;
+        var tabView = new AwAgentGuiTabView
+        {
+            State = state,
+            OnSideQuest = text => sideQuestText = text,
+        };
+
+        using var mounted = session.MountNode(tabView, new Size(920, 620));
+        session.PumpFrames(5);
+
+        var root = mounted.Root.RootElement;
+        var markdownHost = Assert.IsType<Element>(FindByAttr(root, "data-slot", "timeline-markdown-body"));
+        var rect = markdownHost.GetBoundingRect();
+        var start = new Point(rect.X + 4f, rect.Y + (rect.Height * 0.5f));
+        var end = new Point(Math.Min(rect.Right - 4f, rect.X + 180f), rect.Y + (rect.Height * 0.5f));
+
+        // 1. Drag-select text inside assistant Markdown -> floating Quote / SideQuest bar appears
+        var down = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 1,
+            start,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(10));
+        var move = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 1,
+            end,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(25));
+        var up = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 1,
+            end,
+            PointerButtons.None,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(40));
+        mounted.Window.SendPointer(in down);
+        mounted.Window.SendPointer(in move);
+        mounted.Window.SendPointer(in up);
+        session.PumpFrames(4);
+
+        Assert.True(state.HasPendingSelectionQuote, "Expected assistant Markdown selection to populate PendingSelectionQuote");
+        Assert.Equal("assistant", state.PendingSelectionSourceRole);
+        Assert.Equal("msg-asst-1", state.PendingSelectionMessageId);
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-timeline-quote-selection-btn"));
+        Assert.NotNull(FindByAttr(root, "data-slot", "agent-timeline-sidequest-btn"));
+
+        // 2. Clicking "Quote reply" stages the selected excerpt above the composer and dismisses the bar
+        var quoteBtn = Assert.IsType<Element>(FindByAttr(root, "data-slot", "agent-timeline-quote-selection-btn"));
+        ClickElement(mounted, quoteBtn);
+        session.PumpFrames(4);
+
+        Assert.Single(state.Composer.Quotes);
+        Assert.Equal("assistant", state.Composer.Quotes[0].SourceRole);
+        Assert.Equal("msg-asst-1", state.Composer.Quotes[0].MessageId);
+        Assert.False(state.HasPendingSelectionQuote);
+        Assert.Null(FindByAttr(root, "data-slot", "agent-timeline-selection-quote-bar"));
+
+        // 3. Re-select text and click "New session with selection" -> invokes OnSideQuest and clears bar
+        var down2 = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 1,
+            start,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(100));
+        var move2 = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 1,
+            end,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(120));
+        var up2 = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 1,
+            end,
+            PointerButtons.None,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(140));
+        mounted.Window.SendPointer(in down2);
+        mounted.Window.SendPointer(in move2);
+        mounted.Window.SendPointer(in up2);
+        session.PumpFrames(4);
+
+        var sideQuestBtn = Assert.IsType<Element>(FindByAttr(root, "data-slot", "agent-timeline-sidequest-btn"));
+        ClickElement(mounted, sideQuestBtn);
+        session.PumpFrames(4);
+
+        Assert.False(string.IsNullOrWhiteSpace(sideQuestText));
+        Assert.False(state.HasPendingSelectionQuote);
+        Assert.Null(FindByAttr(root, "data-slot", "agent-timeline-selection-quote-bar"));
+    }
+
     private static T? FindFirstElementOfType<T>(Element root) where T : Element
     {
         if (root is T match)

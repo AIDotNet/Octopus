@@ -262,6 +262,9 @@ public sealed class EngineCatalogTests : IDisposable
         Assert.Contains(cross, h => h.AgentId == "cursor");
         Assert.True(cross[0].IsCurrentAgent);
 
+        var byNote = catalog.Search("claude-opus-5-6", Session("claude"));
+        Assert.Contains(byNote, h => h.AgentId == "claude" && h.Model.Id == "opus");
+
         Assert.Empty(catalog.Search("   ", Session()));
         Assert.Empty(catalog.Search("zzz-no-such-model", Session()));
     }

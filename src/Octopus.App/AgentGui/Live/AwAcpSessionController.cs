@@ -941,6 +941,9 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         ArgumentException.ThrowIfNullOrWhiteSpace(messageId);
         ArgumentNullException.ThrowIfNull(payload);
 
+        // Exit edit mode immediately on submit so the composer banner never lingers while cancelling an active turn.
+        RunOnUi(() => State.ClearEditingTurnState(restoreDraft: false));
+
         if (IsBusy)
         {
             lock (_turnGate)
@@ -1038,7 +1041,15 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         ArgumentNullException.ThrowIfNull(payload);
 
         AwQueuedPromptItem? item = null;
-        RunOnUi(() => item = State.EnqueuePrompt(payload));
+        RunOnUi(() =>
+        {
+            if (State.IsEditingTurn || State.Composer.IsEditingTurn)
+            {
+                State.ClearEditingTurnState(restoreDraft: false);
+            }
+
+            item = State.EnqueuePrompt(payload);
+        });
 
         if (!IsBusy && !State.QueuedPrompts.IsQueuePaused)
         {

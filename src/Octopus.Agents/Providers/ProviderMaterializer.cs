@@ -528,13 +528,18 @@ public sealed class ProviderMaterializer
 
         modelObj["reasoning"] = true;
         var levels = new JsonArray();
-        if (!efforts.Contains("off", StringComparer.OrdinalIgnoreCase))
+        HashSet<string> seen = [with(StringComparer.OrdinalIgnoreCase)];
+        if (seen.Add("off"))
         {
             levels.Add((JsonNode)"off");
         }
         foreach (var effort in efforts)
         {
-            levels.Add((JsonNode)effort);
+            var mapped = string.Equals(effort, "none", StringComparison.OrdinalIgnoreCase) ? "off" : effort;
+            if (seen.Add(mapped))
+            {
+                levels.Add((JsonNode)mapped);
+            }
         }
         modelObj["supportedThinkingLevels"] = levels;
     }

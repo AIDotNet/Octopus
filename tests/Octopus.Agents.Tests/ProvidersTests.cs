@@ -934,7 +934,7 @@ public sealed class ProvidersTests : IDisposable
         var qwen = models["qwen4-35b-a3b"];
         Assert.True(qwen.GetProperty("reasoning").GetBoolean());
         Assert.Equal(
-            ["off", "none", "medium", "high", "xhigh", "max"],
+            ["off", "medium", "high", "xhigh", "max"],
             qwen.GetProperty("supportedThinkingLevels").EnumerateArray().Select(v => v.GetString()!).ToArray());
     }
 
@@ -1352,6 +1352,79 @@ public sealed class ProvidersTests : IDisposable
         Assert.Equal(
             ["low", "medium", "high"],
             ModelEffortInference.InferEfforts("gpt-6.3-mini", ProviderProtocol.OpenAIResponses));
+    }
+
+    [Fact]
+    public void Claude_5_6_presets_and_inference_use_1m_context_and_adaptive_thinking()
+    {
+        foreach (var presetId in new[] { "anthropic-official", "custom-anthropic" })
+        {
+            var preset = Assert.Single(ProviderPresets.All, p => p.Id == presetId);
+            var opus = Assert.Single(preset.DefaultModels, m => m.Id == "claude-opus-5-6");
+            var sonnet = Assert.Single(preset.DefaultModels, m => m.Id == "claude-sonnet-5-6");
+            var haiku = Assert.Single(preset.DefaultModels, m => m.Id == "claude-haiku-5-5");
+
+            Assert.Equal(ModelSlotTier.Flagship, opus.Tier);
+            Assert.Equal(1_000_000, opus.ContextWindow);
+            Assert.NotNull(opus.SupportedEfforts);
+            Assert.Equal(["low", "medium", "high", "xhigh", "max"], opus.SupportedEfforts);
+            Assert.DoesNotContain("off", opus.SupportedEfforts);
+            Assert.DoesNotContain("none", opus.SupportedEfforts);
+
+            Assert.Equal(ModelSlotTier.Balanced, sonnet.Tier);
+            Assert.Equal(1_000_000, sonnet.ContextWindow);
+            Assert.NotNull(sonnet.SupportedEfforts);
+            Assert.Equal(["low", "medium", "high", "xhigh"], sonnet.SupportedEfforts);
+            Assert.DoesNotContain("off", sonnet.SupportedEfforts);
+            Assert.DoesNotContain("none", sonnet.SupportedEfforts);
+
+            Assert.Equal(ModelSlotTier.Fast, haiku.Tier);
+        }
+
+        var openRouter = Assert.Single(ProviderPresets.All, p => p.Id == "openrouter");
+        Assert.Equal(1_000_000, Assert.Single(openRouter.DefaultModels, m => m.Id == "anthropic/claude-opus-5.6").ContextWindow);
+        Assert.Equal(1_000_000, Assert.Single(openRouter.DefaultModels, m => m.Id == "anthropic/claude-sonnet-5.6").ContextWindow);
+
+        foreach (var gatewayId in new[] { "nextco-work", "routin-ai" })
+        {
+            var gateway = Assert.Single(ProviderPresets.All, p => p.Id == gatewayId);
+            Assert.Equal(1_000_000, Assert.Single(gateway.DefaultModels, m => m.Id == "claude-opus-5-6").ContextWindow);
+            Assert.Equal(1_000_000, Assert.Single(gateway.DefaultModels, m => m.Id == "claude-sonnet-5-6").ContextWindow);
+        }
+
+        foreach (var opusId in new[]
+        {
+            "claude-opus-5-6",
+            "global.anthropic.claude-opus-5-6",
+            "us.anthropic.claude-opus-5-6-v1:0",
+            "anthropic/claude-opus-5.6",
+            "claude-opus-5-6-20261201",
+        })
+        {
+            var efforts = ModelEffortInference.InferEfforts(opusId, ProviderProtocol.Anthropic);
+            Assert.Equal(["low", "medium", "high", "xhigh", "max"], efforts);
+            Assert.Equal("medium", ModelEffortInference.InferDefaultEffort(opusId, efforts));
+            Assert.Equal(1_000_000, ModelEffortInference.InferContextWindow(opusId, ProviderProtocol.Anthropic));
+        }
+
+        foreach (var sonnetId in new[]
+        {
+            "claude-sonnet-5-6",
+            "global.anthropic.claude-sonnet-5-6",
+            "anthropic/claude-sonnet-5.6",
+        })
+        {
+            var efforts = ModelEffortInference.InferEfforts(sonnetId, ProviderProtocol.Anthropic);
+            Assert.Equal(["low", "medium", "high", "xhigh"], efforts);
+            Assert.Equal("medium", ModelEffortInference.InferDefaultEffort(sonnetId, efforts));
+            Assert.Equal(1_000_000, ModelEffortInference.InferContextWindow(sonnetId, ProviderProtocol.Anthropic));
+        }
+
+        Assert.Equal(200_000, ModelEffortInference.InferContextWindow("claude-opus-5-5", ProviderProtocol.Anthropic));
+        Assert.Equal(200_000, ModelEffortInference.InferContextWindow("claude-sonnet-5-5", ProviderProtocol.Anthropic));
+        Assert.Equal(200_000, ModelEffortInference.InferContextWindow("claude-haiku-5-5", ProviderProtocol.Anthropic));
+        Assert.Equal(1_000_000, ModelEffortInference.InferContextWindow("claude-opus-5-5[1m]", ProviderProtocol.Anthropic));
+        Assert.Equal(["low", "medium", "high", "xhigh", "max"], ModelEffortInference.InferEfforts("claude-opus-5-5[1m]", ProviderProtocol.Anthropic));
     }
 
     [Fact]
