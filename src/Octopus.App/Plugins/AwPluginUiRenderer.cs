@@ -71,19 +71,28 @@ public sealed class AwPluginUiRenderer
         try
         {
             var rendered = RenderByType(type, props, childrenArray);
+            if (Str(props, "tooltip") is { Length: > 0 } tip && type != "Tooltip")
+            {
+                return new Div
+                {
+                    Key = key,
+                    Class = "octopus-plugin-tooltip-host",
+                    Attributes = { ["data-plugin-tooltip-for"] = type },
+                    Style = BuildTooltipHostStyle(props, type),
+                    Children =
+                    {
+                        new Tooltip
+                        {
+                            Content = tip,
+                            Children = new NodeList { rendered },
+                        },
+                    },
+                };
+            }
+
             if (!string.IsNullOrEmpty(key))
             {
                 rendered.Key = key;
-            }
-
-            if (Str(props, "tooltip") is { Length: > 0 } tip && type != "Tooltip")
-            {
-                return new Tooltip
-                {
-                    Key = key,
-                    Content = tip,
-                    Children = new NodeList { rendered },
-                };
             }
 
             return rendered;
@@ -179,7 +188,7 @@ public sealed class AwPluginUiRenderer
     private Node RenderFlex(JsonObject p, JsonArray? childrenArray, bool vertical, double defaultGap)
     {
         var gapPx = SpacePx(Num(p, "gap") ?? defaultGap);
-        var align = MapAlign(Str(p, "align"));
+        var align = MapAlign(Str(p, "align") ?? (vertical ? "stretch" : "center"));
         var justify = MapJustify(Str(p, "justify"));
         var wrap = Bool(p, "wrap") == true ? "wrap" : "nowrap";
         var dir = vertical ? "column" : "row";
@@ -373,9 +382,14 @@ public sealed class AwPluginUiRenderer
             ? requestedActive
             : tabSpecs.FirstOrDefault().Id;
 
-        var list = new TabsList
+        // Render a wrapped tablist directly instead of Arc's single-row TabsList so multi-row tab strips
+        // (such as the agent-usage popover with 6+ agents) paint each active pill on its own button rather
+        // than stretching a single-row sliding indicator across every wrapped row.
+        var list = new Div
         {
-            Rest = new AttributeDictionary { ["style"] = "flex-wrap: wrap; width: 100%; height: auto; gap: 2px;" },
+            Role = Role.TabList,
+            Class = "octopus-plugin-tabs-list",
+            Attributes = { ["data-slot"] = "plugin-tabs-list" },
             Children = new NodeList(),
         };
         var contents = new NodeList();
@@ -389,8 +403,10 @@ public sealed class AwPluginUiRenderer
             var (id, label, icon) = tabSpecs[i];
             var trigger = new TabsTrigger
             {
+                Key = $"tab-trigger:{id}",
                 Value = id,
                 Icon = !string.IsNullOrWhiteSpace(icon) ? AwPluginIconCatalog.Resolve(icon) : null,
+                Class = "octopus-plugin-tabs-trigger",
                 Children = new NodeList { new Text(label) },
             };
             list.Children.Add(trigger);
@@ -422,7 +438,7 @@ public sealed class AwPluginUiRenderer
         {
             Value = active,
             ValueChanged = v => FireEvent(p, eventName, JsonValue.Create(v)),
-            Class = "w-full",
+            Class = "w-full octopus-plugin-tabs",
             Rest = new AttributeDictionary { ["data-plugin-type"] = "Tabs" },
             Children = tabChildren,
         };
@@ -508,7 +524,10 @@ public sealed class AwPluginUiRenderer
             _ => defaultWeight,
         };
 
-        var color = MapColorCss(Str(p, "color") ?? Str(p, "tone"));
+        var explicitColor = Str(p, "color") ?? Str(p, "tone");
+        var color = explicitColor is not null
+            ? MapColorCss(explicitColor)
+            : (string.Equals(variant, "caption", StringComparison.Ordinal) ? "var(--arc-text-secondary)" : "var(--arc-foreground)");
         var font = (Bool(p, "mono") == true || string.Equals(variant, "mono", StringComparison.Ordinal))
             ? "font-family: var(--arc-font-mono);"
             : string.Empty;
@@ -1057,6 +1076,7 @@ public sealed class AwPluginUiRenderer
             Size = MapSize(Str(p, "size") ?? (isIcon ? "sm" : null)),
             Disabled = Bool(p, "disabled") ?? false,
             IsLoading = Bool(p, "loading") ?? false,
+            Class = isIcon ? "octopus-plugin-icon-btn" : null,
             OnClick = _ => FireEvent(p, "onClick"),
             Rest = new AttributeDictionary { ["data-plugin-type"] = isIcon ? "IconButton" : "Button" },
             Children = children,
@@ -1913,6 +1933,49 @@ public sealed class AwPluginUiRenderer
             {
                 style += string.Create(CultureInfo.InvariantCulture, $" border-radius: {Math.Clamp(radius, 0, 64):0}px;");
             }
+        }
+
+        return style;
+    }
+
+    private static string BuildTooltipHostStyle(JsonObject p, string type)
+    {
+        var style = string.Empty;
+        if (Num(p, "grow") is { } grow && grow > 0)
+        {
+            style += string.Create(CultureInfo.InvariantCulture, $"flex-grow: {grow:0.##}; flex-shrink: 1; min-width: 0;");
+        }
+        else if (Num(p, "shrink") is { } shrink)
+        {
+            style += string.Create(CultureInfo.InvariantCulture, $"flex-shrink: {Math.Max(0, shrink):0.##};");
+        }
+        else if (Num(p, "width") is not null || type is "Button" or "IconButton" or "Icon" or "Badge" or "Kbd" or "Avatar" or "Spinner" or "Ring")
+        {
+            style += "flex-shrink: 0;";
+        }
+
+        if (Num(p, "width") is { } w)
+        {
+            style += string.Create(CultureInfo.InvariantCulture, $" width: {Math.Clamp(w, 0, 4000):0}px; max-width: 100%;");
+        }
+        else if (string.Equals(Str(p, "width"), "fill", StringComparison.Ordinal))
+        {
+            style += " width: 100%;";
+        }
+
+        if (Num(p, "minWidth") is { } minW)
+        {
+            style += string.Create(CultureInfo.InvariantCulture, $" min-width: {Math.Clamp(minW, 0, 4000):0}px;");
+        }
+
+        if (Num(p, "maxWidth") is { } maxW)
+        {
+            style += string.Create(CultureInfo.InvariantCulture, $" max-width: {Math.Clamp(maxW, 0, 4000):0}px;");
+        }
+
+        if (string.Equals(Str(p, "height"), "fill", StringComparison.Ordinal))
+        {
+            style += " height: 100%;";
         }
 
         return style;

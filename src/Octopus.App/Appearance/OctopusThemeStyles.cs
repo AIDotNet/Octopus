@@ -227,6 +227,78 @@ public static class OctopusThemeStyles
             --arc-popup-x: -5px;
             --arc-popup-y: 0px;
         }
+
+        .octopus-plugin-tooltip-host {
+            display: flex;
+            min-width: 0;
+        }
+
+        .octopus-plugin-tooltip-host > [data-slot="arc-tooltip-trigger"] {
+            display: flex;
+            flex: 1 1 auto;
+            width: 100%;
+            min-width: 0;
+        }
+
+        .octopus-plugin-tooltip-host > [data-slot="arc-tooltip-trigger"] > * {
+            flex: 1 1 auto;
+            min-width: 0;
+        }
+
+        .octopus-plugin-tabs {
+            gap: 8px;
+        }
+
+        .octopus-plugin-tabs-list {
+            display: flex;
+            flex-direction: row;
+            flex-wrap: wrap;
+            align-items: center;
+            gap: 3px;
+            width: 100%;
+            padding: 3px;
+            border-radius: 9px;
+            border: 1px solid var(--arc-border-subtle);
+            background-color: var(--arc-surface-muted);
+        }
+
+        .octopus-plugin-tabs-list .octopus-plugin-tabs-trigger {
+            min-height: 24px;
+            padding: 3px 8px;
+            gap: 5px;
+            border-radius: 6px;
+            border: 1px solid transparent;
+            font-size: var(--arc-type-xs, 12px);
+            font-weight: 500;
+            line-height: 1.25;
+            white-space: nowrap;
+        }
+
+        .octopus-plugin-tabs-list .octopus-plugin-tabs-trigger[data-state="active"] {
+            background-color: var(--arc-surface);
+            border-color: var(--arc-border);
+            color: var(--arc-foreground);
+            box-shadow: var(--arc-shadow-resting, 0 1px 2px rgba(0, 0, 0, 0.16));
+        }
+
+        .octopus-plugin-tabs-list .octopus-plugin-tabs-trigger[data-state="inactive"] {
+            background-color: transparent;
+            border-color: transparent;
+            color: var(--arc-text-muted);
+        }
+
+        .octopus-plugin-tabs-list .octopus-plugin-tabs-trigger[data-state="inactive"]:hover {
+            color: var(--arc-foreground);
+            background-color: var(--octopus-theme-list-hover-background, rgba(128, 128, 128, 0.1));
+        }
+
+        button.octopus-plugin-icon-btn {
+            width: 24px;
+            height: 24px;
+            min-height: 24px;
+            padding: 0;
+            border-radius: 6px;
+        }
         """;
 
     /// <summary>Registers the Octopus static token stylesheet once with AwAUI's global <see cref="AppStyleSheets"/>.</summary>

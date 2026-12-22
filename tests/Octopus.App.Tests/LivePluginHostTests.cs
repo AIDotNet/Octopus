@@ -917,6 +917,201 @@ public sealed class LivePluginHostTests
     }
 
     [Fact]
+    public void AwPluginUiRenderer_agent_usage_popover_preserves_tooltip_flex_grow_progress_width_and_wrapped_tabs()
+    {
+        using var session = AwTestApp.Fresh();
+        var fired = new List<(string Handler, string Args)>();
+        var sink = new DelegatePluginEventSink(
+            onFire: (h, a) => fired.Add((h, a.ToJsonString())),
+            onCommand: (_, _) => { });
+
+        var updatedAtMs = DateTimeOffset.UtcNow.AddHours(-2).ToUnixTimeMilliseconds();
+        var tree = JsonNode.Parse($$"""
+        {
+          "t": "Column",
+          "p": { "gap": 1, "width": 400 },
+          "c": [
+            {
+              "t": "Row",
+              "p": { "gap": 1, "align": "center" },
+              "c": [
+                { "t": "Text", "p": { "value": "智能体用量", "variant": "heading", "grow": 1, "tooltip": "Quotas processed locally." } },
+                { "t": "IconButton", "p": { "icon": "lucide:chart-column", "tooltip": "Usage history", "command": "octopus.agent-usage.history.open" } },
+                { "t": "IconButton", "p": { "icon": "lucide:refresh-cw", "tooltip": "Refresh", "onClick": { "$h": "r:refresh" } } }
+              ]
+            },
+            {
+              "t": "Tabs",
+              "p": {
+                "tabs": [
+                  { "id": "claude", "title": "Claude 0%" },
+                  { "id": "codex", "title": "Codex 0%" },
+                  { "id": "antigravity", "title": "Antigravity 100%" },
+                  { "id": "grok", "title": "Grok" },
+                  { "id": "opencode", "title": "OpenCode" },
+                  { "id": "devin", "title": "Devin" },
+                  { "id": "api", "title": "API 余额" }
+                ],
+                "selected": "claude",
+                "onSelect": { "$h": "r:onSelect" }
+              },
+              "c": [
+                {
+                  "t": "Column",
+                  "p": { "gap": 2, "margin": [1, 0] },
+                  "c": [
+                    {
+                      "t": "Column",
+                      "p": { "gap": 0.75 },
+                      "c": [
+                        {
+                          "t": "Row",
+                          "p": { "gap": 1.5, "align": "center" },
+                          "c": [
+                            { "t": "Text", "p": { "value": "9e2379", "variant": "body", "truncate": true, "grow": 1, "tooltip": "9e2379" } },
+                            { "t": "Text", "p": { "value": "Other", "variant": "caption", "color": "secondary" } },
+                            { "t": "RelativeTime", "p": { "at": {{updatedAtMs}} } }
+                          ]
+                        },
+                        {
+                          "t": "Row",
+                          "p": { "gap": 1.5, "align": "center", "tooltip": "7d · used 0% · has reset" },
+                          "c": [
+                            { "t": "Text", "p": { "value": "7d", "variant": "caption", "color": "secondary", "width": 52, "truncate": true } },
+                            { "t": "Progress", "p": { "value": 0.42, "grow": 1, "height": 4 } },
+                            { "t": "Text", "p": { "value": "42%", "width": 38, "align": "end" } },
+                            { "t": "Text", "p": { "value": "已重置", "variant": "caption", "color": "muted", "width": 68, "align": "end", "truncate": true } }
+                          ]
+                        }
+                      ]
+                    }
+                  ]
+                }
+              ]
+            }
+          ]
+        }
+        """);
+
+        var renderer = new AwPluginUiRenderer(sink);
+        Octopus.App.Shell.AwShellStyles.EnsureRegistered();
+        var wrapper = new Div
+        {
+            Attributes = { ["data-arc-theme"] = "dark" },
+            Style = "padding: 16px; background-color: #111111; display: flex; align-items: flex-start; justify-content: flex-start;",
+            Children =
+            {
+                new Div
+                {
+                    Class = "octopus-plugin-popover",
+                    Children =
+                    {
+                        new Div
+                        {
+                            Class = "octopus-plugin-popover-body",
+                            Children = { renderer.Render(tree) },
+                        },
+                    },
+                },
+            },
+        };
+        using var handle = session.MountNode(wrapper, new Size(460, 420));
+        session.PumpFrames(3);
+
+        var root = handle.Root.RootElement;
+        var rootColumn = FindByAttribute(root, "data-plugin-type", "Column")!;
+        var rootRect = rootColumn.GetBoundingRect();
+        Assert.InRange(rootRect.Width, 395f, 405f);
+
+        // Header icon buttons must be pushed to the right edge because the tooltip-wrapped title keeps grow: 1.
+        var iconButtons = FindAllByAttribute(root, "data-plugin-type", "IconButton");
+        Assert.Equal(2, iconButtons.Count);
+        var refreshRect = iconButtons[1].GetBoundingRect();
+        Assert.True(
+            refreshRect.X + refreshRect.Width >= rootRect.X + rootRect.Width - 4f,
+            $"Expected refresh icon at right edge of 400px header, got x={refreshRect.X:0.0} w={refreshRect.Width:0.0} (root right={rootRect.X + rootRect.Width:0.0}).");
+        Assert.InRange(refreshRect.Width, 20f, 30f);
+
+        // Account row relative time must also be pushed to the right edge by the tooltip-wrapped grow: 1 account label.
+        var relativeTime = FindByAttribute(root, "data-plugin-type", "RelativeTime")!;
+        var relRect = relativeTime.GetBoundingRect();
+        Assert.True(
+            relRect.X + relRect.Width >= rootRect.X + rootRect.Width - 6f,
+            $"Expected RelativeTime at right edge, got x={relRect.X:0.0} w={relRect.Width:0.0} (root right={rootRect.X + rootRect.Width:0.0}).");
+
+        // Tooltip-wrapped window row must stretch to full popover width so the grow: 1 Progress bar fills the middle track.
+        var progressEl = FindByAttribute(root, "data-plugin-type", "Progress")!;
+        var progressRect = progressEl.GetBoundingRect();
+        Assert.True(
+            progressRect.Width >= 180f,
+            $"Expected Progress bar to stretch across available window row width, got width={progressRect.Width:0.0}.");
+
+        // Wrapped Tabs must NOT render Arc's single-row sliding indicator spanning multiple rows,
+        // and each active trigger must stay single-row height.
+        Assert.Null(FindByAttribute(root, "data-slot", "arc-tabs-indicator"));
+        var triggers = FindAllByAttribute(root, "data-slot", "arc-tabs-trigger");
+        Assert.Equal(7, triggers.Count);
+        var activeTrigger = triggers.Single(e => string.Equals(e.GetAttribute("data-state"), "active", StringComparison.Ordinal));
+        var activeRect = activeTrigger.GetBoundingRect();
+        Assert.InRange(activeRect.Height, 20f, 32f);
+
+        // Verify clicking a wrapped second-row tab fires onSelect with its id.
+        var apiTab = triggers.Last();
+        var apiRect = apiTab.GetBoundingRect();
+        Assert.True(apiRect.Y > activeRect.Y, "Expected 7 tabs in 400px popover to wrap onto a second row.");
+        ClickElement(handle, apiTab);
+        Assert.Contains(fired, f => f.Handler == "r:onSelect" && f.Args.Contains("api", StringComparison.Ordinal));
+    }
+
+    private static void ClickElement(AwMountedNodeHandle handle, Element element)
+    {
+        var rect = element.GetBoundingRect();
+        Assert.True(rect.Width > 0 && rect.Height > 0, $"Expected clickable element to have positive bounds, got {rect.Width}x{rect.Height}.");
+        var center = new Point((float)(rect.X + (rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
+        var down = new AwAUI.Platform.RawPointerEvent(
+            AwAUI.Platform.RawPointerEventType.Down,
+            AwAUI.Platform.PointerType.Mouse,
+            pointerId: 1,
+            center,
+            AwAUI.Platform.PointerButtons.Left,
+            AwAUI.Platform.PointerButtons.Left,
+            AwAUI.Platform.KeyModifiers.None,
+            TimeSpan.FromMilliseconds(10));
+        var up = new AwAUI.Platform.RawPointerEvent(
+            AwAUI.Platform.RawPointerEventType.Up,
+            AwAUI.Platform.PointerType.Mouse,
+            pointerId: 1,
+            center,
+            AwAUI.Platform.PointerButtons.Left,
+            AwAUI.Platform.PointerButtons.None,
+            AwAUI.Platform.KeyModifiers.None,
+            TimeSpan.FromMilliseconds(20));
+        handle.Window.SendPointer(in down);
+        handle.Window.SendPointer(in up);
+        handle.Session.PumpFrames(2);
+    }
+
+    private static List<Element> FindAllByAttribute(Element root, string name, string value)
+    {
+        var results = new List<Element>();
+        CollectByAttribute(root, name, value, results);
+        return results;
+    }
+
+    private static void CollectByAttribute(Element node, string name, string value, List<Element> results)
+    {
+        if (string.Equals(node.GetAttribute(name), value, StringComparison.Ordinal))
+        {
+            results.Add(node);
+        }
+
+        foreach (var child in node.Children)
+        {
+            CollectByAttribute(child, name, value, results);
+        }
+    }
+
+    [Fact]
     public void Sidebar_renders_plugin_item_decoration_badge_and_appends_plugin_context_menus()
     {
         using var session = AwTestApp.Fresh();
