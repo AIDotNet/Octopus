@@ -1504,8 +1504,11 @@ public sealed class AgentGuiAwTests
     public void Mention_agents_only_include_enabled_and_available_installations()
     {
         using var session = AwTestApp.Fresh();
-        var catalog = new AgentCatalog();
-        var projects = new Octopus.App.Services.ProjectService(session.Settings, catalog);
+        var catalog = new AgentCatalog(session.Paths);
+        var projects = new Octopus.App.Services.ProjectService(
+            new Octopus.Storage.JsonProjectStore(session.Paths),
+            new Octopus.App.Common.PathComparer(!OperatingSystem.IsLinux()),
+            session.Settings);
 
         // Configure: claude installed & enabled, codex installed & disabled, gemini not installed but custom command & enabled.
         session.Settings.Update(s =>
@@ -1538,7 +1541,7 @@ public sealed class AgentGuiAwTests
         Assert.DoesNotContain(available, static a => a.AgentId == "aider");
 
         // Remote device mentions only include agents reported by resolveDeviceAgents for that host.
-        session.Settings.Update(s => s.Agents.Collab.Devices["dev-1"] = new Octopus.Core.Settings.CollabDeviceOptions { Mentionable = true });
+        session.Settings.Update(s => s.Agents.Collab.Devices["dev-1"] = new CollabDeviceOptions { Mentionable = true });
         var rows = collab.BuildMentionSuggestions(callerItemId: string.Empty);
         var deviceRow = Assert.Single(rows, static r => r.Category == AwMentionCategory.Devices);
         Assert.Equal("claude", deviceRow.AgentId);
