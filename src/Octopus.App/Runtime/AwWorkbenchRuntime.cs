@@ -133,7 +133,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     private readonly IItemActivityService? _activityService;
     private readonly TerminalSessionRegistry? _terminalSessionRegistry;
     private readonly ISandboxManager? _sandboxManager;
+    private readonly HeadlessAcpManager? _headlessAcpManager;
     private IItemActivityService? _subscribedActivityService;
+    private HeadlessAcpManager? _subscribedHeadlessAcpManager;
     private static readonly ConcurrentDictionary<AwWorkbenchRuntime, byte> LiveRuntimes = new();
 
     private readonly Dictionary<string, AwProjectDockController> _projectDocks = new(StringComparer.Ordinal);
@@ -141,6 +143,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     private readonly Dictionary<string, AwBotDockController> _botDocksByBotId = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string OriginalText, string ModifiedText, bool CanEdit)> _pendingDiffPayloads = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AwAcpSessionController> _agentSessions = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, AwHeadlessConversationAdapter> _headlessAgentSessions = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, long> _mentionPickerAppliedVersions = new(StringComparer.Ordinal);
     private readonly SshCredentialStore _sshCredentials;
     private AwAcpIdleReaper? _acpIdleReaper;
@@ -233,7 +236,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         IItemLaunchService? itemLaunchService = null,
         IItemActivityService? activityService = null,
         TerminalSessionRegistry? terminalSessionRegistry = null,
-        ISandboxManager? sandboxManager = null)
+        ISandboxManager? sandboxManager = null,
+        HeadlessAcpManager? headlessAcpManager = null)
     {
         _projects = projects ?? throw new ArgumentNullException(nameof(projects));
         _settings = settings ?? throw new ArgumentNullException(nameof(settings));
@@ -269,6 +273,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         _activityService = activityService;
         _terminalSessionRegistry = terminalSessionRegistry;
         _sandboxManager = sandboxManager;
+        _headlessAcpManager = headlessAcpManager;
 
         SidebarState = sidebarState ?? new AwSidebarState();
         LayoutState = layoutState ?? new LayoutCustomizerState(_settings);
@@ -365,6 +370,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private ISandboxManager? EffectiveSandboxManager =>
         _sandboxManager ?? AwAppHost.TryGetExisting<ISandboxManager>();
+
+    private HeadlessAcpManager? EffectiveHeadlessAcpManager =>
+        _headlessAcpManager ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<HeadlessAcpManager>() : null);
 
     private IProjectScheduleStore? EffectiveProjectScheduleStore =>
         AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<IProjectScheduleStore>() : null;
@@ -484,7 +492,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
     }
 
-    public int ActiveAgentSessionCount => _agentSessions.Count;
+    public int ActiveAgentSessionCount => _agentSessions.Count + _headlessAgentSessions.Count;
 
     public bool IsAccountSignedIn { get; private set; }
 
@@ -587,6 +595,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     /// <summary>Returns the live <see cref="AwAcpSessionController"/> tracked for an open AgentGui tab, if any.</summary>
     public AwAcpSessionController? FindAgentSession(string itemId) =>
         string.IsNullOrWhiteSpace(itemId) ? null : _agentSessions.GetValueOrDefault(itemId);
+
+    /// <summary>Returns the live <see cref="AwHeadlessConversationAdapter"/> attached to an open headless-backed AgentGui tab, if any.</summary>
+    public AwHeadlessConversationAdapter? FindHeadlessAgentSession(string itemId) =>
+        string.IsNullOrWhiteSpace(itemId) ? null : _headlessAgentSessions.GetValueOrDefault(itemId);
 
     /// <summary>
     /// Clears a Bot chat (including Home Chat): clears persisted session ids locally and on any remote/cloud host,
@@ -1797,6 +1809,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (!_agentSessions.TryGetValue(itemId, out var controller))
         {
+            if (_headlessAgentSessions.TryGetValue(itemId, out var headlessAdapter))
+            {
+                return await headlessAdapter.SendPromptAsync(payload).ConfigureAwait(false);
+            }
+
             return false;
         }
 
@@ -3525,6 +3542,77 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 }
             }
 
+            if (EffectiveHeadlessAcpManager is { } headlessManager)
+            {
+                foreach (var conversation in headlessManager.GetConversations())
+                {
+                    if (!seenIds.Add(conversation.ItemId))
+                    {
+                        continue;
+                    }
+
+                    if (conversation.IsBusy)
+                    {
+                        runningCount++;
+                    }
+
+                    if (conversation.IsConnected || conversation.IsBusy)
+                    {
+                        wakeupCount++;
+                    }
+
+                    var pendingList = conversation.PendingApprovals;
+                    var hasPendingApproval = false;
+                    foreach (var approval in pendingList)
+                    {
+                        if (!approval.IsResolved)
+                        {
+                            hasPendingApproval = true;
+                            approvals.Add(new AwCollabApprovalRow(
+                                Id: approval.ApprovalId,
+                                ChildTitle: conversation.DisplayTitle,
+                                ChildAgentId: conversation.AgentId,
+                                Detail: !string.IsNullOrWhiteSpace(approval.Title)
+                                    ? approval.Title
+                                    : (approval.Detail ?? string.Empty)));
+                        }
+                    }
+
+                    var statusLabel = hasPendingApproval
+                        ? "Waiting"
+                        : conversation.IsBusy
+                            ? "Running"
+                            : (conversation.IsConnected ? "Connected" : "Idle");
+                    var summary = !string.IsNullOrWhiteSpace(conversation.CurrentStatusDetail)
+                        ? conversation.CurrentStatusDetail
+                        : conversation.ReadRecentSummary(maxTurns: 1);
+                    var row = new AwCollabTaskRow(
+                        TaskId: conversation.ItemId,
+                        Title: conversation.DisplayTitle,
+                        AgentId: conversation.AgentId,
+                        StatusLabel: statusLabel,
+                        SummaryPreview: string.IsNullOrWhiteSpace(summary) ? null : summary,
+                        CanFocus: true,
+                        CanCancel: conversation.IsBusy);
+
+                    var projectItem = _projects.FindItem(conversation.ItemId);
+                    if (!string.IsNullOrWhiteSpace(projectItem?.ParentItemId))
+                    {
+                        if (!groupedByParent.TryGetValue(projectItem.ParentItemId, out var members))
+                        {
+                            members = [];
+                            groupedByParent[projectItem.ParentItemId] = members;
+                        }
+
+                        members.Add(row);
+                    }
+                    else
+                    {
+                        standaloneTasks.Add(row);
+                    }
+                }
+            }
+
             if (_collabBridge is not null)
             {
                 foreach (var peer in _collabBridge.ListPeers(callerItemId: string.Empty, scope: "global"))
@@ -3673,6 +3761,41 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
         }
 
+        if (!handled && EffectiveHeadlessAcpManager is { } headlessManager)
+        {
+            foreach (var conversation in headlessManager.GetConversations())
+            {
+                var pending = conversation.PendingApprovals.FirstOrDefault(a =>
+                    !a.IsResolved && string.Equals(a.ApprovalId, row.Id, StringComparison.Ordinal));
+                if (pending is null)
+                {
+                    continue;
+                }
+
+                string? chosenOptionId = null;
+                if (approve)
+                {
+                    chosenOptionId = pending.Options.FirstOrDefault(static o =>
+                            string.Equals(o.Kind, "allow_once", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(o.Kind, "allow", StringComparison.OrdinalIgnoreCase)
+                            || string.Equals(o.Kind, "allow_always", StringComparison.OrdinalIgnoreCase))?.OptionId
+                        ?? pending.Options.FirstOrDefault()?.OptionId;
+                }
+                else
+                {
+                    chosenOptionId = pending.Options.FirstOrDefault(static o =>
+                        string.Equals(o.Kind, "reject_once", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(o.Kind, "reject_always", StringComparison.OrdinalIgnoreCase)
+                        || string.Equals(o.Kind, "reject", StringComparison.OrdinalIgnoreCase))?.OptionId;
+                }
+
+                pending.TryRespond(chosenOptionId);
+                _collabBridge?.RecordApproval("user", row.ChildTitle, row.Detail, approve, taskId: conversation.ItemId);
+                handled = true;
+                break;
+            }
+        }
+
         RefreshExplorerCollab();
     }
 
@@ -3726,9 +3849,34 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
+        if (EffectiveHeadlessAcpManager?.Find(taskId) is { } headlessConversation)
+        {
+            headlessConversation.CancelQueuedCollabPrompts(taskId: taskId);
+            _ = CancelHeadlessConversationTurnSafelyAsync(headlessConversation);
+            return;
+        }
+
         if (_collabBridge?.CancelCollabTask(task) == true)
         {
             RefreshExplorerCollab();
+        }
+    }
+
+    private async Task CancelHeadlessConversationTurnSafelyAsync(HeadlessAcpConversation conversation)
+    {
+        try
+        {
+            await conversation.CancelTurnAsync().ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or InvalidOperationException)
+        {
+        }
+        finally
+        {
+            if (!_disposed)
+            {
+                RefreshExplorerCollab();
+            }
         }
     }
 
@@ -7196,6 +7344,14 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var requestedAgentId = string.IsNullOrWhiteSpace(item.AgentId) ? "claude" : item.AgentId.Trim();
         var definition = _agentCatalog.Find(requestedAgentId);
 
+        if (EffectiveHeadlessAcpManager?.Find(item.Id) is { } liveHeadlessConversation)
+        {
+            return CreateHeadlessAttachedAgentTabContent(project, item, liveHeadlessConversation, workingDir, definition);
+        }
+
+        var parentTitle = !string.IsNullOrWhiteSpace(item.ParentItemId)
+            ? (_projects.FindItem(item.ParentItemId)?.DisplayTitle ?? item.ParentItemId)
+            : string.Empty;
         var state = new AwAgentGuiTabState
         {
             AgentId = definition?.Id ?? requestedAgentId,
@@ -7206,6 +7362,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             LocalPathActionsEnabled = string.IsNullOrWhiteSpace(project.RemoteHost) && string.IsNullOrWhiteSpace(project.SshHost),
             StreamRevealEffect = _themeService.StreamRevealEffect,
             StreamRevealUnit = _themeService.StreamRevealUnit,
+            HasCollabParent = !string.IsNullOrWhiteSpace(parentTitle),
+            CollabParentLabel = parentTitle,
         };
 
         PopulateAgentCatalogEngines(state, definition, item);
@@ -7571,6 +7729,178 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     }
                 }
             },
+            onFocus: () => state.Composer.RequestFocus());
+    }
+
+    private IAwTabContent CreateHeadlessAttachedAgentTabContent(
+        Project project,
+        ProjectItem item,
+        HeadlessAcpConversation conversation,
+        string workingDir,
+        AgentDefinition? definition)
+    {
+        var parentTitle = !string.IsNullOrWhiteSpace(item.ParentItemId)
+            ? (_projects.FindItem(item.ParentItemId)?.DisplayTitle ?? item.ParentItemId)
+            : string.Empty;
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = definition?.Id ?? conversation.AgentId,
+            AgentName = definition?.Name ?? conversation.DisplayTitle,
+            AcpProtocolBadgeText = definition?.SupportsAcp != false ? "ACP" : "CLI",
+            SourceLabel = definition?.OriginName ?? (definition?.IsCustom == true ? "Custom" : "Built-in"),
+            WorkingDirectory = workingDir,
+            LocalPathActionsEnabled = string.IsNullOrWhiteSpace(project.RemoteHost) && string.IsNullOrWhiteSpace(project.SshHost),
+            StreamRevealEffect = _themeService.StreamRevealEffect,
+            StreamRevealUnit = _themeService.StreamRevealUnit,
+            HasCollabParent = !string.IsNullOrWhiteSpace(parentTitle),
+            CollabParentLabel = parentTitle,
+        };
+
+        PopulateAgentCatalogEngines(state, definition, item);
+        PopulateCustomAgentsCached(state, workingDir);
+        PopulateMentionSources(state, project, item.Id);
+
+        var adapter = new AwHeadlessConversationAdapter(
+            conversation,
+            state,
+            dispatcher: _platformServices.Dispatcher,
+            collabBridge: _collabBridge,
+            onActivityStateChanged: RefreshExplorerCollab);
+        adapter.Attach();
+
+        _headlessAgentSessions[item.Id] = adapter;
+        _collabBridge?.RegisterSession(conversation);
+        RefreshExplorerCollab();
+
+        AwAgentGuiTabView CreateHeadlessAgentView()
+        {
+            var created = new AwAgentGuiTabView
+            {
+                State = state,
+                PluginHost = _pluginHost,
+                ItemId = item.Id,
+                ProjectId = project.Id,
+                MarkdownServices = AwMarkdownServicesFactory.Shared,
+                PathExistsCheck = rawPath => CheckAgentPathExists(rawPath, workingDir),
+                OnActivateCollabParent = () =>
+                {
+                    if (!string.IsNullOrWhiteSpace(item.ParentItemId))
+                    {
+                        FocusTabOrItem(item.ParentItemId);
+                    }
+                },
+                OnLinkClicked = target => HandleAgentLinkClicked(target, workingDir),
+                OnCopyMessageText = text => _ = _platformServices.Clipboard.SetTextAsync(text),
+                OnCopyFilePath = reference => _ = _platformServices.Clipboard.SetTextAsync(reference.Path),
+                OnRevealFilePath = reference => RevealPathInFileManager(reference.Path),
+                OnOpenFilePath = reference => OpenFileTab(reference.Path, reference.Line),
+                OnOpenDiff = step =>
+                {
+                    if (!string.IsNullOrWhiteSpace(step.DiffFilePath)
+                        && step.DiffOriginal is not null
+                        && step.DiffModified is not null)
+                    {
+                        OpenDiffTab(step.DiffFilePath, step.DiffOriginal, step.DiffModified);
+                    }
+                },
+                OnFocusCollab = FocusSession,
+                OnCopySessionId = sessionId =>
+                {
+                    var effectiveId = !string.IsNullOrWhiteSpace(sessionId) ? sessionId : (conversation.SessionId ?? item.AcpSessionId ?? string.Empty);
+                    if (string.IsNullOrWhiteSpace(effectiveId))
+                    {
+                        return;
+                    }
+
+                    _ = _platformServices.Clipboard.SetTextAsync(effectiveId);
+                    var notice = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                        ? "已复制会话 ID"
+                        : "Session ID copied";
+                    state.StatusText = notice;
+                    _ = ClearTemporaryStatusTextAsync(state, notice);
+                },
+                OnExportConversation = () => _ = ExportAgentConversationAsync(state),
+                OnCopyConversation = () => CopyAgentConversation(state),
+                OnOpenMcpSettings = () => OpenSettings("mcp"),
+                OnOpenCollab = () =>
+                {
+                    if (!LayoutState.ShowSecondarySidebar)
+                    {
+                        LayoutState.ToggleSecondarySidebar();
+                    }
+
+                    ExplorerState.SelectBuiltInTab(AwExplorerTabKind.Collab);
+                    RefreshExplorerCollab();
+                    NotifyStateChanged();
+                },
+                OnOpenPlan = () =>
+                {
+                    if (state.ActivityTray.WorkflowTasks.Count > 0 || state.ActivityTray.HasAny)
+                    {
+                        state.ActivityTray.IsExpanded = !state.ActivityTray.IsExpanded;
+                        return;
+                    }
+
+                    if (!LayoutState.ShowSecondarySidebar)
+                    {
+                        LayoutState.ToggleSecondarySidebar();
+                    }
+
+                    ExplorerState.SelectBuiltInTab(AwExplorerTabKind.Schedules);
+                    RefreshExplorerSchedules();
+                    NotifyStateChanged();
+                },
+                OnDetachSession = () => SessionDetachRequested?.Invoke(this, item.Id),
+                OnOpenImpactedFileDiff = impacted => OpenImpactedFileDiff(impacted, workingDir),
+                OnOpenImpactedFilePath = rawPath => OpenFileTab(ResolveAgentFilePath(rawPath, workingDir)),
+                OnOpenSettings = () => OpenSettings("agents"),
+                OnNewSession = () => OpenAgentTab(state.AgentId, workingDir, item.WorkspaceId),
+                OnPickAttachment = () => _ = PickAgentAttachmentsAsync(state),
+                OnFocusTaskOwner = FocusTabOrItem,
+                OnOpenFanOutDispatch = () => _ = PromptFanOutDispatchAsync(),
+                OnSelectSubagent = subagent => OpenSubagentInspector(item.Id, subagent.Id),
+                OnEditCustomAgent = agentName => OpenOrConfigureCustomAgent(agentName, workingDir),
+                OnCreateCustomAgent = () => OpenSettings("skills-locations"),
+                OnConfigureCustomAgents = () => OpenSettings("skills-locations"),
+            };
+
+            adapter.BindToTabView(created);
+            return created;
+        }
+
+        var view = CreateHeadlessAgentView();
+        return new AwTabContentHandle(
+            item.Id,
+            ProjectItemKind.Agent,
+            view,
+            hasRunningChild: () => Task.FromResult(conversation.IsBusy),
+            onRelease: async () =>
+            {
+                if (_headlessAgentSessions.TryRemove(item.Id, out var tracked))
+                {
+                    tracked.Dispose();
+                }
+
+                if (EffectiveHeadlessAcpManager is { } manager)
+                {
+                    await manager.CloseAsync(item.Id).ConfigureAwait(false);
+                }
+
+                if (!_agentSessions.ContainsKey(item.Id))
+                {
+                    _collabBridge?.UnregisterSession(item.Id);
+                }
+
+                AwAppHost.TryGetExisting<CollabMcpServer>()?.RevokeToken(item.Id);
+                _subagents?.ReportExternal(item.Id, []);
+
+                if (!_disposed)
+                {
+                    RefreshExplorerCollab();
+                }
+            },
+            viewFactory: CreateHeadlessAgentView,
+            onHostVisibleChanged: visible => state.SetHostVisible(visible),
             onFocus: () => state.Composer.RequestFocus());
     }
 
@@ -10720,6 +11050,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         _subscribedActivityService = ActivityService;
         _subscribedActivityService?.Changed += OnItemActivityChanged;
+        _subscribedHeadlessAcpManager = EffectiveHeadlessAcpManager;
+        if (_subscribedHeadlessAcpManager is not null)
+        {
+            _subscribedHeadlessAcpManager.ActivityChanged += OnHeadlessAcpActivityChanged;
+            _subscribedHeadlessAcpManager.TitleChanged += OnHeadlessAcpTitleChanged;
+        }
         SubscribeSubagents();
 
         ExplorerState.PropertyChanged += OnExplorerStatePropertyChanged;
@@ -10818,6 +11154,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         _subscribedActivityService?.Changed -= OnItemActivityChanged;
         _subscribedActivityService = null;
+        if (_subscribedHeadlessAcpManager is not null)
+        {
+            _subscribedHeadlessAcpManager.ActivityChanged -= OnHeadlessAcpActivityChanged;
+            _subscribedHeadlessAcpManager.TitleChanged -= OnHeadlessAcpTitleChanged;
+            _subscribedHeadlessAcpManager = null;
+        }
         UnsubscribeSubagents();
 
         ExplorerState.PropertyChanged -= OnExplorerStatePropertyChanged;
@@ -10921,11 +11263,17 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (e.Kind == ProjectChangeKind.Items && e.Item is { } changedItem && e.Project is { } changedProject)
         {
-            if (!changedProject.Items.Contains(changedItem)
-                && _projectDocks.TryGetValue(changedProject.Id, out var changedDock)
-                && changedDock.Panes.ContainsKey(changedItem.Id))
+            if (!changedProject.Items.Contains(changedItem))
             {
-                _ = changedDock.CloseTabAsync(changedItem.Id, force: true);
+                if (_projectDocks.TryGetValue(changedProject.Id, out var changedDock)
+                    && changedDock.Panes.ContainsKey(changedItem.Id))
+                {
+                    _ = changedDock.CloseTabAsync(changedItem.Id, force: true);
+                }
+                else if (EffectiveHeadlessAcpManager?.Find(changedItem.Id) is not null)
+                {
+                    _ = EffectiveHeadlessAcpManager.CloseAsync(changedItem.Id);
+                }
             }
 
             PublishPluginWorkspaceItemLifecycle(changedProject, changedItem);
@@ -11380,6 +11728,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         if (ActiveProjectDock is not null)
         {
             _ = ActiveProjectDock.CloseTabAsync(session.Id, force: true);
+        }
+
+        if (EffectiveHeadlessAcpManager?.Find(session.Id) is not null && !_headlessAgentSessions.ContainsKey(session.Id))
+        {
+            _ = EffectiveHeadlessAcpManager.CloseAsync(session.Id);
         }
 
         _projects.RemoveItem(session.Id);
@@ -12161,6 +12514,58 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         NotifyStateChanged();
     }
 
+    private void OnHeadlessAcpActivityChanged(string itemId)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(itemId))
+        {
+            return;
+        }
+
+        var manager = _subscribedHeadlessAcpManager ?? EffectiveHeadlessAcpManager;
+        var conversation = manager?.Find(itemId);
+        if (conversation is not null)
+        {
+            if (!_agentSessions.ContainsKey(itemId))
+            {
+                _collabBridge?.RegisterSession(conversation);
+            }
+
+            var mapped = conversation.Activity switch
+            {
+                Octopus.Remote.Protocol.ItemActivities.Working => ItemActivity.Working,
+                Octopus.Remote.Protocol.ItemActivities.Waiting => ItemActivity.Waiting,
+                Octopus.Remote.Protocol.ItemActivities.Error => ItemActivity.Error,
+                _ => ItemActivity.Idle,
+            };
+            ActivityService?.ReportStatus(itemId, mapped);
+        }
+        else if (!_agentSessions.ContainsKey(itemId))
+        {
+            if (_collabBridge?.FindSession(itemId) is HeadlessAcpConversation)
+            {
+                _collabBridge.UnregisterSession(itemId);
+            }
+
+            ActivityService?.ReportExit(itemId);
+        }
+
+        RefreshExplorerCollab();
+    }
+
+    private void OnHeadlessAcpTitleChanged(string itemId, string title)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(itemId) || string.IsNullOrWhiteSpace(title))
+        {
+            return;
+        }
+
+        var item = _projects.FindItem(itemId);
+        if (item is not null && string.IsNullOrWhiteSpace(item.CustomTitle))
+        {
+            _projects.SetItemTitle(itemId, title);
+        }
+    }
+
     private void OnItemActivityChanged(object? sender, string itemId)
     {
         if (_disposed)
@@ -12255,6 +12660,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             {
                 return true;
             }
+        }
+
+        if (EffectiveHeadlessAcpManager?.HasActiveAgentTurns == true)
+        {
+            return true;
         }
 
         return false;
@@ -18040,6 +18450,14 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             if (_pluginSurfaces.TryRemove(key, out var surface))
             {
                 asyncDisposals.Add(DisposeResourceSafelyAsync(surface));
+            }
+        }
+
+        foreach (var key in _headlessAgentSessions.Keys.ToList())
+        {
+            if (_headlessAgentSessions.TryRemove(key, out var adapter))
+            {
+                adapter.Dispose();
             }
         }
 

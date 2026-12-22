@@ -93,6 +93,9 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
     public HeadlessAcpConversation? Find(string itemId) =>
         _conversations.TryGetValue(itemId, out var conv) ? conv : null;
 
+    public IReadOnlyList<HeadlessAcpConversation> GetConversations() =>
+        _conversations.Values.ToArray();
+
     public HeadlessAcpConversation GetOrCreate(
         Project project,
         ProjectItem item,
@@ -160,6 +163,7 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
         finally
         {
             _inFlightReleases.TryRemove(itemId, out _);
+            ActivityChanged?.Invoke(itemId);
         }
     }
 
@@ -178,6 +182,7 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
         if (_conversations.TryRemove(itemId, out var conversation))
         {
             await conversation.DisposeAsync().ConfigureAwait(false);
+            ActivityChanged?.Invoke(itemId);
         }
     }
 

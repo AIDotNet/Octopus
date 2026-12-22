@@ -128,7 +128,7 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
             foreach (var item in project.Items)
             {
                 if (item.Kind != ProjectItemKind.Agent || item.Id == callerItemId || item.TabClosed) continue;
-                var target = _sessions()?.FindConversationTarget(item.Id);
+                var target = _sessions()?.FindCollabBridge(item.Id);
                 sessions.Add((JsonNode)new JsonObject
                 {
                     ["item_id"] = item.Id,
@@ -165,7 +165,7 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
         var itemId = Str(args, "item_id") ?? Str(args, "target_item_id");
         if (string.IsNullOrWhiteSpace(itemId)) return Error("item_id is required.");
         var maxTurns = args?["max_turns"]?.GetValue<int>() ?? 5;
-        var target = _sessions()?.FindConversationTarget(itemId);
+        var target = _sessions()?.FindCollabBridge(itemId);
         if (target is null) return Error($"No live session found for '{itemId}'.");
         return Ok(new JsonObject
         {

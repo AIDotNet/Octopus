@@ -250,6 +250,20 @@ internal static class AwAppRegistration
                     : hostId => ResolveRemoteDeviceMentionAgents(clientRuntime, hostId));
         });
 
+        // Wrap HeadlessSessionHost so collaboration MCP tools see already-open desktop AwAcpSessionController
+        // tabs without spawning a duplicate headless ACP subprocess for the same ProjectItem.
+        services.Replace(ServiceDescriptor.Singleton<IRuntimeSessionHost>(static sp =>
+        {
+            var workspace = sp.GetRequiredService<HeadlessHostWorkspace>();
+            var headlessHost = new HeadlessSessionHost(
+                sp.GetRequiredService<HeadlessAcpManager>(),
+                sp.GetRequiredService<IAgentScanner>(),
+                workspace.IsAttachmentPathAllowed,
+                workspace.CaptureTerminalForRelease,
+                workspace.IsTerminalRunning);
+            return new AwDesktopSessionHost(headlessHost, () => sp.GetService<AwWorkbenchRuntime>());
+        }));
+
         // End-to-end live workbench runtime coordinator.
         services.AddSingleton(static sp => new AwWorkbenchRuntime(
             sp.GetRequiredService<IProjectService>(),
@@ -286,7 +300,8 @@ internal static class AwAppRegistration
             sp.GetService<RelayAccess>(),
             sp.GetService<ITunnelService>(),
             sp.GetService<ISshHostCatalog>(),
-            sp.GetService<ISecretStore>()));
+            sp.GetService<ISecretStore>(),
+            headlessAcpManager: sp.GetService<HeadlessAcpManager>()));
 
         return services;
     }

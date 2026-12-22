@@ -23,6 +23,13 @@ public sealed partial class HeadlessAcpConversation
 
     public string ItemId => _item.Id;
     public string AgentId => _definition.Id;
+    public string? SessionId
+    {
+        get
+        {
+            lock (_gate) { return _session?.SessionId ?? _resumeSessionId; }
+        }
+    }
     public string DisplayTitle
     {
         get
