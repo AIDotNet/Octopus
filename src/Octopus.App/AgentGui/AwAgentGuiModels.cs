@@ -3843,6 +3843,29 @@ public sealed partial class AwEnginePickerState : ObservableObject
         return false;
     }
 
+    /// <summary>Synchronizes the pinned flag of one model without toggling, e.g. across sibling tabs.</summary>
+    public bool SetPin(string engineId, string modelId, bool isPinned)
+    {
+        for (var i = 0; i < Models.Count; i++)
+        {
+            if (string.Equals(Models[i].Id, modelId, StringComparison.Ordinal)
+                && (string.IsNullOrWhiteSpace(engineId)
+                    || string.Equals(Models[i].EngineId, engineId, StringComparison.OrdinalIgnoreCase)))
+            {
+                if (Models[i].IsPinned != isPinned)
+                {
+                    Models[i] = Models[i] with { IsPinned = isPinned };
+                    NotifyModelListChanged();
+                    return true;
+                }
+
+                return false;
+            }
+        }
+
+        return false;
+    }
+
     public void SelectModel(string modelId, string? engineId = null)
     {
         SelectedModelId = modelId;

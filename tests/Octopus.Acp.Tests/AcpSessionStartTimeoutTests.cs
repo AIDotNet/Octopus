@@ -20,6 +20,7 @@ public sealed class AcpSessionStartTimeoutTests
     [Fact]
     public async Task Session_new_honours_configured_session_start_timeout()
     {
+        var ct = TestContext.Current.CancellationToken;
         using var clientToAgentServer = new AnonymousPipeServerStream(PipeDirection.In);
         using var clientToAgentClient = new AnonymousPipeClientStream(PipeDirection.Out, clientToAgentServer.ClientSafePipeHandle);
         using var agentToClientServer = new AnonymousPipeServerStream(PipeDirection.Out);
@@ -32,7 +33,7 @@ public sealed class AcpSessionStartTimeoutTests
                 using var reader = new StreamReader(clientToAgentServer, Encoding.UTF8);
                 await using var writer = new StreamWriter(agentToClientServer, new UTF8Encoding(false)) { AutoFlush = true };
 
-                var initLine = await reader.ReadLineAsync();
+                var initLine = await reader.ReadLineAsync(ct);
                 using var initDoc = JsonDocument.Parse(initLine!);
                 var initId = initDoc.RootElement.GetProperty("id").GetInt32();
                 await writer.WriteLineAsync(new JsonObject
@@ -47,7 +48,7 @@ public sealed class AcpSessionStartTimeoutTests
                     },
                 }.ToJsonString());
 
-                var newLine = await reader.ReadLineAsync();
+                var newLine = await reader.ReadLineAsync(ct);
                 if (newLine is null)
                 {
                     return;
@@ -56,7 +57,7 @@ public sealed class AcpSessionStartTimeoutTests
                 using var newDoc = JsonDocument.Parse(newLine);
                 var newId = newDoc.RootElement.GetProperty("id").GetInt32();
                 // Reply after the configured 100 ms timeout; the old hard-coded 60 s timeout would let this succeed.
-                await Task.Delay(300);
+                await Task.Delay(300, ct);
                 await writer.WriteLineAsync(new JsonObject
                 {
                     ["jsonrpc"] = "2.0",
@@ -64,10 +65,10 @@ public sealed class AcpSessionStartTimeoutTests
                     ["result"] = new JsonObject { ["sessionId"] = "slow-session" },
                 }.ToJsonString());
             }
-            catch (Exception ex) when (ex is IOException or ObjectDisposedException or ArgumentException)
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or ArgumentException or OperationCanceledException)
             {
             }
-        });
+        }, ct);
 
         await using var runtime = new AcpSessionRuntime(
             agentToClientClient,
@@ -79,7 +80,7 @@ public sealed class AcpSessionStartTimeoutTests
             });
 
         var ex = await Assert.ThrowsAsync<AcpTimeoutException>(
-            () => runtime.StartSessionAsync(Path.GetTempPath()));
+            () => runtime.StartSessionAsync(Path.GetTempPath(), cancellationToken: ct));
         Assert.Equal("session/new", ex.Method);
         Assert.Contains("100 ms", ex.Message, StringComparison.Ordinal);
 

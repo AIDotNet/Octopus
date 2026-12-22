@@ -357,6 +357,23 @@ public sealed class AgentGuiAwTests
         Assert.Equal(string.Empty, composerState.InputText);
         Assert.Equal(2, openedHistory);
         Assert.Null(sentPayload);
+
+        // Do not swallow /sessions while editing an existing turn or when no history handler is wired.
+        composerState.IsEditingTurn = true;
+        composerState.InputText = "/sessions";
+        Assert.True(composerView.Submit());
+        Assert.Equal(2, openedHistory);
+        Assert.NotNull(sentPayload);
+        Assert.Equal("/sessions", sentPayload.Text);
+
+        sentPayload = null;
+        composerState.IsEditingTurn = false;
+        composerView.OnOpenSessionHistory = null;
+        composerState.InputText = "/sessions";
+        Assert.True(composerView.Submit());
+        Assert.Equal(2, openedHistory);
+        Assert.NotNull(sentPayload);
+        Assert.Equal("/sessions", sentPayload.Text);
     }
 
     [Fact]

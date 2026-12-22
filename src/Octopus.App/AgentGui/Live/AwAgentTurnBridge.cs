@@ -259,6 +259,9 @@ public sealed class AwAgentTurnBridge : IDisposable
     /// <summary>Maximum time an interactive approval card waits before timing out and cancelling cleanly.</summary>
     public TimeSpan ApprovalTimeout { get; set; } = TimeSpan.FromMinutes(10);
 
+    /// <summary>Optional lookup for persisted pinned-model state when the live ACP session replaces its model list.</summary>
+    public Func<string, string, bool>? IsModelPinned { get; set; }
+
     /// <summary>Optional predicate marking first-party tool calls auto-approved without prompting the user.</summary>
     public Func<AcpToolCallUpdate, bool>? AutoApproveToolCall { get; set; }
 
@@ -4840,6 +4843,9 @@ public sealed class AwAgentTurnBridge : IDisposable
 
             var selected = string.Equals(id, currentModelId, StringComparison.Ordinal);
             var iconKey = ModelIcons.KeyFor(id) ?? ModelIcons.KeyFor(label) ?? _state.AgentId;
+            var isPinned = IsModelPinned is not null
+                ? IsModelPinned(_state.AgentId, id)
+                : pinnedIds.Contains(id);
             var modelItem = new AwEngineModelItem(
                 Id: id,
                 EngineId: _state.AgentId,
@@ -4847,7 +4853,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 Description: description,
                 Meta: meta,
                 ModelIconKey: iconKey,
-                IsPinned: pinnedIds.Contains(id),
+                IsPinned: isPinned,
                 IsSelected: selected);
             _state.Composer.EnginePicker.Models.Insert(insertIndex++, modelItem);
             if (selected)

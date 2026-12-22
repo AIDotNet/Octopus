@@ -390,6 +390,48 @@ public sealed class AgentGuiParityTests
         // Unpinning removes the favorite section and restores the provider group layout.
         Assert.False(state.TogglePin("opencode", "deepseek-v4"));
         Assert.DoesNotContain(state.FilteredModelGroups, static g => g.IsPinnedGroup);
+
+        // SetPin synchronizes sibling tabs idempotently without flipping already-matching rows.
+        Assert.True(state.SetPin("opencode", "deepseek-v4", true));
+        Assert.False(state.SetPin("opencode", "deepseek-v4", true));
+        Assert.True(state.Models.First(m => m.EngineId == "opencode" && m.Id == "deepseek-v4").IsPinned);
+        Assert.False(state.Models.Single(m => m.EngineId == "claude").IsPinned);
+    }
+
+    [Fact]
+    public void TurnBridge_live_model_refresh_restores_persisted_pinned_state_for_dynamic_models()
+    {
+        var settings = new AgentSettings();
+        settings.PinnedModels.Add(AgentSettings.PinnedModelKey("opencode", "magpie/deepseek-v4.1-flash"));
+
+        var tabState = new AwAgentGuiTabState { AgentId = "opencode" };
+        using var bridge = new AwAgentTurnBridge(tabState)
+        {
+            IsModelPinned = settings.IsModelPinned,
+        };
+
+        var start = new AcpSessionStartResult
+        {
+            SessionId = "sess-live",
+            Kind = "new",
+            Models = new AcpSessionModelState
+            {
+                CurrentModelId = "magpie/deepseek-v4.1-flash",
+                AvailableModels =
+                [
+                    new AcpModelInfo { ModelId = "magpie/deepseek-v4.1-flash", Name = "magpie / DeepSeek V4.1 Flash" },
+                    new AcpModelInfo { ModelId = "opencode/gpt-5", Name = "OpenCode / GPT-5" },
+                ],
+            },
+        };
+
+        bridge.ApplySessionStart(start);
+
+        var pinned = Assert.Single(tabState.Composer.EnginePicker.Models, m => m.Id == "magpie/deepseek-v4.1-flash");
+        var unpinned = Assert.Single(tabState.Composer.EnginePicker.Models, m => m.Id == "opencode/gpt-5");
+        Assert.True(pinned.IsPinned);
+        Assert.False(unpinned.IsPinned);
+        Assert.True(tabState.Composer.EnginePicker.FilteredModelGroups[0].IsPinnedGroup);
     }
 
     [Fact]

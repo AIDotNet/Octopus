@@ -141,6 +141,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         ItemId = string.IsNullOrWhiteSpace(itemId) ? "aw-agent-" + Guid.NewGuid().ToString("N")[..8] : itemId;
         Bridge = new AwAgentTurnBridge(State, dispatcher, markdownServices, _timeProvider);
         Bridge.SetAgentDefinition(_catalog?.Find(State.AgentId));
+        Bridge.IsModelPinned = (engineId, modelId) =>
+            _settings?.Current.Agents.IsModelPinned(engineId, modelId) == true;
         Bridge.EvaluateToolMiddlewareBeforeAsync = (toolCall, ct) =>
             PluginHost is { ToolMiddleware.HasMiddlewares: true } host
                 ? host.ToolMiddleware.EvaluateBeforeAsync(
@@ -3104,7 +3106,10 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             {
                 State.Composer.EnginePicker.SelectModel(modelId, State.AgentId);
                 var matched = State.Composer.EnginePicker.Models.FirstOrDefault(m =>
-                    string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase));
+                        string.Equals(m.EngineId, State.AgentId, StringComparison.OrdinalIgnoreCase)
+                        && string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase))
+                    ?? State.Composer.EnginePicker.Models.FirstOrDefault(m =>
+                        string.Equals(m.Id, modelId, StringComparison.OrdinalIgnoreCase));
                 State.Composer.SelectedModelId = modelId;
                 State.Composer.SelectedModelLabel = matched?.Label ?? modelId;
                 State.Composer.SelectedModelIconKey = matched?.ModelIconKey

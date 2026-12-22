@@ -1061,6 +1061,11 @@
 
     private bool TryExecuteBuiltInSlashCommand()
     {
+        if (State.IsEditingTurn || OnOpenSessionHistory is null)
+        {
+            return false;
+        }
+
         var trimmed = (State.InputText ?? string.Empty).Trim();
         if (!string.Equals(trimmed, "/sessions", StringComparison.OrdinalIgnoreCase))
         {
@@ -1070,7 +1075,7 @@
         State.InputText = string.Empty;
         State.MentionPicker.Close();
         Invalidate();
-        OnOpenSessionHistory?.Invoke();
+        OnOpenSessionHistory.Invoke();
         return true;
     }
 
@@ -1084,18 +1089,26 @@
         var lastTrigger = FindActiveTriggerIndex(text, caret, triggerChar);
         if (row.IsBuiltIn)
         {
-            if (lastTrigger == 0)
-            {
-                State.InputText = caret < text.Length ? text[caret..].TrimStart() : string.Empty;
-            }
-
             State.MentionPicker.Close();
-            Invalidate();
-            if (string.Equals(row.Id, "builtin-sessions", StringComparison.Ordinal))
+            if (string.Equals(row.Id, "builtin-sessions", StringComparison.Ordinal) && OnOpenSessionHistory is not null)
             {
-                OnOpenSessionHistory?.Invoke();
+                if (lastTrigger == 0)
+                {
+                    State.InputText = caret < text.Length ? text[caret..].TrimStart() : string.Empty;
+                }
+                else if (lastTrigger > 0)
+                {
+                    var before = text[..lastTrigger].TrimEnd();
+                    var after = caret < text.Length ? text[caret..].TrimStart() : string.Empty;
+                    State.InputText = before.Length > 0 && after.Length > 0 ? $"{before} {after}" : before + after;
+                }
+
+                Invalidate();
+                OnOpenSessionHistory.Invoke();
+                return;
             }
 
+            Invalidate();
             return;
         }
 

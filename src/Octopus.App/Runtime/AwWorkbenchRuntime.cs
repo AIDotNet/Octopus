@@ -1879,6 +1879,18 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
             settings.Agents.PinnedModels = next;
         });
+
+        // Keep sibling open agent tabs in sync so pinning in one tab immediately reflects everywhere.
+        foreach (var (otherId, otherController) in _agentSessions)
+        {
+            if (string.Equals(otherId, itemId, StringComparison.Ordinal))
+            {
+                continue;
+            }
+
+            otherController.State.Composer.EnginePicker.SetPin(engineId, modelId, pinned);
+        }
+
         return pinned;
     }
 
@@ -15836,6 +15848,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                                 Description: model.Description,
                                 Meta: model.Meta,
                                 ModelIconKey: ModelIcons.KeyFor(model.Id) ?? ModelIcons.KeyFor(model.Label) ?? def.Id,
+                                IsPinned: agentSettings.IsModelPinned(def.Id, model.Id),
                                 IsSelected: false));
                         }
                     }
