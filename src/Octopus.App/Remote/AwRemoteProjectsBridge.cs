@@ -10,8 +10,11 @@ using Octopus.App.Services;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Core.Terminals;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
+using Octopus.Runtime.Remote;
+using Octopus.Terminal;
 
 namespace Octopus.App.Remote;
 
@@ -34,7 +37,9 @@ public sealed class AwRemoteProjectsBridge : IDisposable
 
     private readonly ConcurrentDictionary<string, AttachedHostClient> _attachedHosts = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string HostId, string ItemId), RemoteAgentSessionEntry> _remoteSessions = new();
+    private readonly Dictionary<string, string?> _customTitles = new(StringComparer.Ordinal);
     private readonly CancellationTokenSource _disposeCts = new();
+    private bool _applying;
     private bool _disposed;
 
     public AwRemoteProjectsBridge(
@@ -53,6 +58,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         _dispatcher = dispatcher;
         _agentCatalog = agentCatalog;
         _activityService = activityService;
+        _projects.Changed += OnProjectsChanged;
     }
 
     /// <summary>Raised whenever remote host projects, files, or session connection states change.</summary>
@@ -295,6 +301,147 @@ public sealed class AwRemoteProjectsBridge : IDisposable
     }
 
     /// <summary>
+    /// Creates a terminal or agent item on <see cref="Project.RemoteHost"/> via <see cref="RemoteHostClient.CreateItemAsync"/>,
+    /// mirrors the created host item into <see cref="IProjectService"/> with the host-assigned ID, and returns it.
+    /// </summary>
+    public async Task<ProjectItem?> CreateItemAsync(
+        Project project,
+        string? agentId = null,
+        AgentLaunchOptions? launch = null,
+        string? workspaceId = null,
+        string? title = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        if (_disposed || string.IsNullOrWhiteSpace(project.RemoteHost))
+        {
+            return null;
+        }
+
+        var hostId = project.RemoteHost.Trim();
+        var isCloud = _clientRuntime.IsCloudHost(hostId);
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_disposeCts.Token, cancellationToken);
+        var ct = linked.Token;
+
+        var client = await EnsureConnectedClientAsync(hostId, isCloud, ct).ConfigureAwait(false)
+            ?? throw new IOException(_clientRuntime.ErrorOf(hostId) ?? $"Remote host '{hostId}' is offline.");
+
+        EnsureClientAttached(hostId, client);
+
+        var remoteProjectId = project.RemoteId?.Trim();
+        if (string.IsNullOrWhiteSpace(remoteProjectId))
+        {
+            await ImportHostProjectsCoreAsync(hostId, client, ct).ConfigureAwait(false);
+            remoteProjectId = project.RemoteId?.Trim();
+        }
+
+        if (string.IsNullOrWhiteSpace(remoteProjectId))
+        {
+            throw new InvalidOperationException($"Remote project '{project.Name}' is missing its host project id.");
+        }
+
+        var normalizedAgentId = string.IsNullOrWhiteSpace(agentId) ? null : agentId.Trim();
+        string? requestedSurface = null;
+        string? hostBackendRef = null;
+        if (normalizedAgentId is not null)
+        {
+            if (launch?.Surface == AgentSurface.Gui && client.SupportsAcpGui)
+            {
+                requestedSurface = ItemSurfaces.Gui;
+            }
+            else if (launch?.Surface == AgentSurface.Terminal)
+            {
+                requestedSurface = ItemSurfaces.Terminal;
+            }
+            else if (launch?.Surface is null && client.SupportsAcpGui)
+            {
+                var remoteAgent = _clientRuntime.AgentsOf(hostId)
+                    .FirstOrDefault(a => string.Equals(a.Id, normalizedAgentId, StringComparison.OrdinalIgnoreCase));
+                if (remoteAgent is { SupportsAcp: true, DefaultSurface: ItemSurfaces.Gui })
+                {
+                    requestedSurface = ItemSurfaces.Gui;
+                }
+            }
+
+            var effectiveRef = launch?.BackendRef;
+            if (string.IsNullOrWhiteSpace(effectiveRef)
+                && project.AgentBackends is not null
+                && project.AgentBackends.TryGetValue(normalizedAgentId, out var projectRef))
+            {
+                effectiveRef = projectRef;
+            }
+
+            if (!AgentBackendRefs.TryParseTunnel(effectiveRef, out _))
+            {
+                hostBackendRef = HostProviderSettingsHelper.NormalizeHostBackendRef(effectiveRef);
+            }
+        }
+
+        var created = await client.CreateItemAsync(new CreateItemMessage
+        {
+            ProjectId = remoteProjectId,
+            WorkspaceId = string.IsNullOrWhiteSpace(workspaceId) ? null : workspaceId.Trim(),
+            Kind = normalizedAgentId is null ? ItemKinds.Terminal : ItemKinds.Agent,
+            AgentId = normalizedAgentId,
+            Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
+            Model = launch?.Model,
+            Effort = launch?.Effort,
+            Permission = launch?.Permission,
+            Prompt = launch?.Prompt,
+            Surface = requestedSurface,
+            BackendRef = hostBackendRef,
+        }, ct).ConfigureAwait(false);
+
+        ProjectItem? mirrored = null;
+        await RunOnUiAsync(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            _applying = true;
+            try
+            {
+                mirrored = project.Items.FirstOrDefault(i => string.Equals(i.Id, created.Id, StringComparison.Ordinal));
+                if (mirrored is null)
+                {
+                    mirrored = CreateMirroredItem(hostId, created);
+                    _projects.AddItem(project, mirrored, activate: true);
+                }
+                else
+                {
+                    UpdateMirroredItem(mirrored, created, hostId);
+                    _projects.ActivateItem(mirrored.Id);
+                }
+
+                _customTitles[mirrored.Id] = mirrored.CustomTitle;
+                _activityService?.ReportRemote(created.Id, MapRemoteActivity(created.Activity));
+            }
+            finally
+            {
+                _applying = false;
+            }
+        }, ct).ConfigureAwait(false);
+
+        NotifyChanged();
+        return mirrored;
+    }
+
+    /// <summary>
+    /// Creates an <see cref="ITerminalConnectionFactory"/> for a remote item that attaches to the live
+    /// <see cref="RemoteHostClient"/> on each start and triggers background reconnect when the host is offline.
+    /// </summary>
+    public ITerminalConnectionFactory CreateRemoteTerminalFactory(Project project, ProjectItem item)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ArgumentNullException.ThrowIfNull(item);
+
+        var hostId = project.RemoteHost?.Trim() ?? string.Empty;
+        return new HostTerminalFactory(this, hostId, item.Id);
+    }
+
+    /// <summary>
     /// Creates a live <see cref="AwRemoteAgentGuiTabView"/> tab content handle for an agent session hosted on
     /// <see cref="Project.RemoteHost"/> and attaches to the host's ACP conversation stream.
     /// </summary>
@@ -357,7 +504,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             onRelease: async () =>
             {
                 _remoteSessions.TryRemove(sessionKey, out _);
-                if (!string.IsNullOrWhiteSpace(hostId) && _clientRuntime.ClientOf(hostId) is { } activeClient)
+                if (!string.IsNullOrWhiteSpace(hostId) && GetConnectedClient(hostId) is { } activeClient)
                 {
                     try
                     {
@@ -380,6 +527,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         }
 
         _disposed = true;
+        _projects.Changed -= OnProjectsChanged;
         try
         {
             _disposeCts.Cancel();
@@ -401,12 +549,14 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         _remoteSessions.Clear();
     }
 
+    private RemoteHostClient? GetConnectedClient(string hostId) => _clientRuntime.ClientOf(hostId);
+
     private async Task<RemoteHostClient?> EnsureConnectedClientAsync(
         string hostId,
         bool isCloud,
         CancellationToken cancellationToken)
     {
-        if (_clientRuntime.ClientOf(hostId) is { } existing)
+        if (GetConnectedClient(hostId) is { } existing)
         {
             return existing;
         }
@@ -414,6 +564,133 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         return isCloud
             ? await _clientRuntime.ConnectCloudAsync(hostId, cancellationToken).ConfigureAwait(false)
             : await _clientRuntime.ConnectAsync(hostId).ConfigureAwait(false);
+    }
+
+    private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
+    {
+        if (_disposed || _applying || e.Project is not { RemoteHost: { Length: > 0 } rawHostId } project)
+        {
+            return;
+        }
+
+        var hostId = rawHostId.Trim();
+        switch (e.Kind)
+        {
+            case ProjectChangeKind.Items when e.Item is { } removed && IsRemoteSessionItem(removed) && !project.Items.Contains(removed):
+                _customTitles.Remove(removed.Id);
+                _ = ForwardToHostAsync(hostId, client => client.RemoveItemAsync(removed.Id, _disposeCts.Token));
+                break;
+
+            case ProjectChangeKind.ItemTitle when e.Item is { } renamed && IsRemoteSessionItem(renamed):
+                var custom = string.IsNullOrWhiteSpace(renamed.CustomTitle) ? null : renamed.CustomTitle;
+                if (_customTitles.TryGetValue(renamed.Id, out var sent) && string.Equals(sent, custom, StringComparison.Ordinal))
+                {
+                    break;
+                }
+
+                _customTitles[renamed.Id] = custom;
+                _ = ForwardToHostAsync(hostId, client => client.RenameItemAsync(renamed.Id, custom, _disposeCts.Token));
+                break;
+        }
+    }
+
+    private async Task ForwardToHostAsync(string hostId, Func<RemoteHostClient, Task> action)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(hostId))
+        {
+            return;
+        }
+
+        try
+        {
+            var client = await EnsureConnectedClientAsync(
+                hostId,
+                isCloud: _clientRuntime.IsCloudHost(hostId),
+                _disposeCts.Token).ConfigureAwait(false);
+            if (client is null)
+            {
+                return;
+            }
+
+            await action(client).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+        }
+    }
+
+    private static bool IsRemoteSessionItem(ProjectItem item) =>
+        item.Kind is ProjectItemKind.Terminal or ProjectItemKind.Agent;
+
+    private static ProjectItem CreateMirroredItem(string hostId, ItemMessage rm)
+    {
+        var kind = string.Equals(rm.Kind, ItemKinds.Agent, StringComparison.OrdinalIgnoreCase)
+            ? ProjectItemKind.Agent
+            : ProjectItemKind.Terminal;
+        var surface = string.Equals(rm.Surface, ItemSurfaces.Gui, StringComparison.OrdinalIgnoreCase)
+            ? AgentSurface.Gui
+            : AgentSurface.Terminal;
+
+        return new ProjectItem
+        {
+            Id = rm.Id,
+            Kind = kind,
+            Title = string.IsNullOrWhiteSpace(rm.Title) ? (rm.AgentId ?? rm.Id) : rm.Title,
+            AgentId = rm.AgentId,
+            Surface = kind == ProjectItemKind.Agent ? surface : null,
+            WorkspaceId = rm.WorkspaceId,
+            ParentItemId = rm.ParentItemId,
+            RemoteHostId = hostId,
+        };
+    }
+
+    private static bool UpdateMirroredItem(ProjectItem existing, ItemMessage rm, string hostId)
+    {
+        var changed = false;
+        var nextTitle = string.IsNullOrWhiteSpace(rm.Title) ? (rm.AgentId ?? rm.Id) : rm.Title;
+        if (!string.Equals(existing.Title, nextTitle, StringComparison.Ordinal))
+        {
+            existing.Title = nextTitle;
+            changed = true;
+        }
+
+        if (!string.Equals(existing.AgentId, rm.AgentId, StringComparison.Ordinal))
+        {
+            existing.AgentId = rm.AgentId;
+            changed = true;
+        }
+
+        if (existing.Kind == ProjectItemKind.Agent)
+        {
+            var nextSurface = string.Equals(rm.Surface, ItemSurfaces.Gui, StringComparison.OrdinalIgnoreCase)
+                ? AgentSurface.Gui
+                : AgentSurface.Terminal;
+            if (existing.Surface != nextSurface)
+            {
+                existing.Surface = nextSurface;
+                changed = true;
+            }
+        }
+
+        if (!string.Equals(existing.WorkspaceId, rm.WorkspaceId, StringComparison.Ordinal))
+        {
+            existing.WorkspaceId = rm.WorkspaceId;
+            changed = true;
+        }
+
+        if (!string.Equals(existing.ParentItemId, rm.ParentItemId, StringComparison.Ordinal))
+        {
+            existing.ParentItemId = rm.ParentItemId;
+            changed = true;
+        }
+
+        if (!string.Equals(existing.RemoteHostId, hostId, StringComparison.Ordinal))
+        {
+            existing.RemoteHostId = hostId;
+            changed = true;
+        }
+
+        return changed;
     }
 
     private void EnsureClientAttached(string hostId, RemoteHostClient client)
@@ -464,13 +741,61 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             }
         };
 
+        Action<ItemMessage> itemChangedHandler = item =>
+        {
+            if (_disposed || item is null || string.IsNullOrWhiteSpace(item.Id))
+            {
+                return;
+            }
+
+            RunOnUi(() => ApplyRemoteItemChanged(hostId, item));
+        };
+
         client.WorkspaceChanged += workspaceChangedHandler;
         client.AcpUpdated += acpUpdatedHandler;
+        client.ItemChanged += itemChangedHandler;
 
-        var attached = new AttachedHostClient(client, watchAttachment, workspaceChangedHandler, acpUpdatedHandler);
+        var attached = new AttachedHostClient(client, watchAttachment, workspaceChangedHandler, acpUpdatedHandler, itemChangedHandler);
         if (!_attachedHosts.TryAdd(hostId, attached))
         {
             attached.Dispose();
+        }
+    }
+
+    private void ApplyRemoteItemChanged(string hostId, ItemMessage item)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        _activityService?.ReportRemote(item.Id, MapRemoteActivity(item.Activity));
+        var mirrorProject = _projects.Projects.FirstOrDefault(p =>
+            string.Equals(p.RemoteHost, hostId, StringComparison.Ordinal)
+            && string.Equals(p.RemoteId, item.ProjectId, StringComparison.Ordinal));
+        if (mirrorProject is null)
+        {
+            return;
+        }
+
+        var existing = mirrorProject.Items.FirstOrDefault(i => string.Equals(i.Id, item.Id, StringComparison.Ordinal));
+        if (existing is null)
+        {
+            return;
+        }
+
+        _applying = true;
+        try
+        {
+            if (UpdateMirroredItem(existing, item, hostId))
+            {
+                _projects.NotifyRemoteItemMetadataChanged(mirrorProject, existing);
+                NotifyChanged();
+            }
+        }
+        finally
+        {
+            _applying = false;
         }
     }
 
@@ -542,7 +867,15 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         {
             if (!_disposed)
             {
-                syncResult = _projects.SyncRemoteHost(hostId, projectSnapshots, groupSnapshots);
+                _applying = true;
+                try
+                {
+                    syncResult = _projects.SyncRemoteHost(hostId, projectSnapshots, groupSnapshots);
+                }
+                finally
+                {
+                    _applying = false;
+                }
             }
         }, cancellationToken).ConfigureAwait(false);
 
@@ -576,50 +909,56 @@ public sealed class AwRemoteProjectsBridge : IDisposable
 
     private void SyncMirroredItems(string hostId, Project mirrorProject, IReadOnlyList<ItemMessage> remoteItems)
     {
-        var existingIds = mirrorProject.Items
-            .Select(static i => i.Id)
-            .ToHashSet(StringComparer.Ordinal);
-        var remoteOrder = new List<string>(remoteItems.Count);
-        var knownIds = new HashSet<string>(StringComparer.Ordinal);
-
-        foreach (var rm in remoteItems)
+        _applying = true;
+        try
         {
-            if (string.IsNullOrWhiteSpace(rm.Id))
+            var existingById = mirrorProject.Items
+                .ToDictionary(static i => i.Id, StringComparer.Ordinal);
+            var remoteOrder = new List<string>(remoteItems.Count);
+            var knownIds = new HashSet<string>(StringComparer.Ordinal);
+
+            foreach (var rm in remoteItems)
             {
-                continue;
-            }
-
-            remoteOrder.Add(rm.Id);
-            knownIds.Add(rm.Id);
-
-            if (!existingIds.Contains(rm.Id))
-            {
-                var kind = string.Equals(rm.Kind, ItemKinds.Agent, StringComparison.OrdinalIgnoreCase)
-                    ? ProjectItemKind.Agent
-                    : ProjectItemKind.Terminal;
-                var surface = string.Equals(rm.Surface, ItemSurfaces.Gui, StringComparison.OrdinalIgnoreCase)
-                    ? AgentSurface.Gui
-                    : AgentSurface.Terminal;
-
-                var item = new ProjectItem
+                if (string.IsNullOrWhiteSpace(rm.Id))
                 {
-                    Id = rm.Id,
-                    Kind = kind,
-                    Title = string.IsNullOrWhiteSpace(rm.Title) ? (rm.AgentId ?? rm.Id) : rm.Title,
-                    AgentId = rm.AgentId,
-                    Surface = kind == ProjectItemKind.Agent ? surface : null,
-                    WorkspaceId = rm.WorkspaceId,
-                    ParentItemId = rm.ParentItemId,
-                    RemoteHostId = hostId,
-                };
-                _projects.AddItem(mirrorProject, item, activate: false);
+                    continue;
+                }
+
+                remoteOrder.Add(rm.Id);
+                knownIds.Add(rm.Id);
+
+                if (!existingById.TryGetValue(rm.Id, out var existing))
+                {
+                    var item = CreateMirroredItem(hostId, rm);
+                    _projects.AddItem(mirrorProject, item, activate: false);
+                    _customTitles[item.Id] = item.CustomTitle;
+                }
+                else if (UpdateMirroredItem(existing, rm, hostId))
+                {
+                    _projects.NotifyRemoteItemMetadataChanged(mirrorProject, existing);
+                }
+
+                _activityService?.ReportRemote(rm.Id, MapRemoteActivity(rm.Activity));
             }
 
-            _activityService?.ReportRemote(rm.Id, MapRemoteActivity(rm.Activity));
-        }
+            // Remove stale session items (e.g. closed on the host or legacy client-only IDs) that no longer exist remotely.
+            var staleIds = mirrorProject.Items
+                .Where(i => IsRemoteSessionItem(i) && !knownIds.Contains(i.Id))
+                .Select(static i => i.Id)
+                .ToList();
+            foreach (var staleId in staleIds)
+            {
+                _customTitles.Remove(staleId);
+                _projects.RemoveItem(staleId);
+            }
 
-        _projects.ReconcileRemoteItemOrder(mirrorProject, remoteOrder);
-        _projects.ReconcileRememberedRemoteState(mirrorProject, knownIds);
+            _projects.ReconcileRemoteItemOrder(mirrorProject, remoteOrder);
+            _projects.ReconcileRememberedRemoteState(mirrorProject, knownIds);
+        }
+        finally
+        {
+            _applying = false;
+        }
     }
 
     private async Task AttachRemoteConversationAsync(
@@ -741,7 +1080,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             return;
         }
 
-        if (_clientRuntime.ClientOf(hostId) is not { } client)
+        if (GetConnectedClient(hostId) is not { } client)
         {
             return;
         }
@@ -1116,11 +1455,87 @@ public sealed class AwRemoteProjectsBridge : IDisposable
 
     private sealed record RemoteAgentSessionEntry(string HostId, string ItemId, AwRemoteAgentGuiTabState State);
 
+    private sealed class HostTerminalFactory(
+        AwRemoteProjectsBridge owner,
+        string hostId,
+        string itemId) : ITerminalConnectionFactory
+    {
+        private RemoteHostClient? _client;
+        private ITerminalConnectionFactory? _inner;
+
+        public ITerminalConnection Start(LaunchSpec spec, int columns, int rows)
+        {
+            if (owner.GetConnectedClient(hostId) is not { } client)
+            {
+                _ = ReconnectInBackgroundAsync();
+                var hostName = owner._clientRuntime.HostName(hostId);
+                var why = owner._clientRuntime.ErrorOf(hostId) ?? "Not connected to the host.";
+                return new UnavailableRemoteTerminalConnection($"{hostName}: {why}");
+            }
+
+            if (!ReferenceEquals(client, _client))
+            {
+                (_client, _inner) = (client, client.OpenTerminal(itemId, supportsClipboardWrite: true));
+            }
+
+            return _inner!.Start(spec, columns, rows);
+        }
+
+        private async Task ReconnectInBackgroundAsync()
+        {
+            if (owner._disposed || string.IsNullOrWhiteSpace(hostId))
+            {
+                return;
+            }
+
+            try
+            {
+                var isCloud = owner._clientRuntime.IsCloudHost(hostId);
+                await owner.EnsureConnectedClientAsync(hostId, isCloud, owner._disposeCts.Token).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or Octopus.Remote.Security.HandshakeException)
+            {
+            }
+        }
+    }
+
+    private sealed class UnavailableRemoteTerminalConnection(string message) : ITerminalConnection
+    {
+        private readonly TaskCompletionSource<TerminalExit> _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public int ProcessId => 0;
+
+        public Task<TerminalExit> Exited => _exit.Task;
+
+        public async IAsyncEnumerable<ReadOnlyMemory<byte>> ReadOutputAsync(
+            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
+        {
+            yield return Encoding.UTF8.GetBytes("\u001b[31m" + message + "\u001b[0m\r\n");
+            await Task.CompletedTask.ConfigureAwait(false);
+            _exit.TrySetResult(new TerminalExit(null, null));
+        }
+
+        public ValueTask WriteAsync(ReadOnlyMemory<byte> input, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
+
+        public ValueTask ResizeAsync(int columns, int rows, int pixelWidth, int pixelHeight) => ValueTask.CompletedTask;
+
+        public ValueTask SignalAsync(TerminalSignal signal) => ValueTask.CompletedTask;
+
+        public ValueTask<string?> GetForegroundProcessNameAsync() => ValueTask.FromResult<string?>(null);
+
+        public ValueTask DisposeAsync()
+        {
+            _exit.TrySetResult(new TerminalExit(null, null));
+            return ValueTask.CompletedTask;
+        }
+    }
+
     private sealed class AttachedHostClient(
         RemoteHostClient client,
         IDisposable? watchAttachment,
         Action workspaceChangedHandler,
-        Action<AcpUpdateMessage> acpUpdatedHandler) : IDisposable
+        Action<AcpUpdateMessage> acpUpdatedHandler,
+        Action<ItemMessage> itemChangedHandler) : IDisposable
     {
         public RemoteHostClient Client { get; } = client;
 
@@ -1128,6 +1543,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         {
             Client.WorkspaceChanged -= workspaceChangedHandler;
             Client.AcpUpdated -= acpUpdatedHandler;
+            Client.ItemChanged -= itemChangedHandler;
             watchAttachment?.Dispose();
         }
     }

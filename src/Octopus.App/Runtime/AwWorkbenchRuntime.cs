@@ -6715,10 +6715,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             activityService: ActivityService,
             initialVisible: isInitiallyVisible,
             onSplitEmptyGroup: isRemoteProject
-                ? (group, direction) =>
-                {
-                    _ = OpenRemoteItemAsync(project, agentId: null, launch: null, targetGroup: group, splitDirection: direction);
-                }
+                ? (group, direction) => _ = OpenRemoteItemAsync(project, agentId: null, launch: null, targetGroup: group, splitDirection: direction)
                 : null);
 
         dock.ActivePaneChanged += (_, pane) =>

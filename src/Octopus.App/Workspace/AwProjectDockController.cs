@@ -25,6 +25,7 @@ public sealed class AwProjectDockController : IDisposable
     private readonly IAwTabContentRegistry _registry;
     private readonly AwCloseConfirmation _confirmation;
     private readonly Func<ProjectItem?>? _newTerminalFactory;
+    private readonly Action<DockGroup, DockDropZone>? _onSplitEmptyGroup;
     private readonly Action<string?>? _onLayoutSaved;
     private readonly Dictionary<string, DockPane> _panes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Node> _detachedPlaceholders = new(StringComparer.Ordinal);
@@ -52,12 +53,14 @@ public sealed class AwProjectDockController : IDisposable
         IProjectService? projects = null,
         Action<string?>? onLayoutSaved = null,
         IItemActivityService? activityService = null,
-        bool initialVisible = true)
+        bool initialVisible = true,
+        Action<DockGroup, DockDropZone>? onSplitEmptyGroup = null)
     {
         _project = project ?? throw new ArgumentNullException(nameof(project));
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
         _confirmation = confirmation ?? new AwCloseConfirmation(registry);
         _newTerminalFactory = newTerminalFactory;
+        _onSplitEmptyGroup = onSplitEmptyGroup;
         _projects = projects;
         _onLayoutSaved = onLayoutSaved;
         _activityService = activityService;
@@ -412,22 +415,16 @@ public sealed class AwProjectDockController : IDisposable
         var created = _newTerminalFactory?.Invoke();
         if (created is null)
         {
+            if (_onSplitEmptyGroup is not null)
+            {
+                _onSplitEmptyGroup(group, DockDropZone.Right);
+                return true;
+            }
+
             return false;
         }
 
-        using (BeginInternalBatch())
-        {
-            var newPane = OpenItem(created, activate: false, targetGroup: group);
-            var ok = Workspace.SplitGroup(group, newPane, DockDropZone.Right, 0.5);
-            if (ok)
-            {
-                HydrateVisiblePanes();
-                SyncAllGroupsWarmVisibility();
-                ActivatePane(newPane);
-            }
-
-            return ok;
-        }
+        return SplitNewItem(group, created, DockDropZone.Right);
     }
 
     /// <summary>
@@ -475,13 +472,34 @@ public sealed class AwProjectDockController : IDisposable
         var created = _newTerminalFactory?.Invoke();
         if (created is null)
         {
+            if (_onSplitEmptyGroup is not null)
+            {
+                _onSplitEmptyGroup(group, DockDropZone.Bottom);
+                return true;
+            }
+
+            return false;
+        }
+
+        return SplitNewItem(group, created, DockDropZone.Bottom);
+    }
+
+    /// <summary>Opens <paramref name="item"/> and splits it out of <paramref name="group"/> in <paramref name="direction"/>.</summary>
+    public bool SplitNewItem(DockGroup group, ProjectItem item, DockDropZone direction)
+    {
+        ArgumentNullException.ThrowIfNull(group);
+        ArgumentNullException.ThrowIfNull(item);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (!CanSplitGroup)
+        {
             return false;
         }
 
         using (BeginInternalBatch())
         {
-            var newPane = OpenItem(created, activate: false, targetGroup: group);
-            var ok = Workspace.SplitGroup(group, newPane, DockDropZone.Bottom, 0.5);
+            var newPane = OpenItem(item, activate: false, targetGroup: group);
+            var ok = Workspace.SplitGroup(group, newPane, direction, 0.5);
             if (ok)
             {
                 HydrateVisiblePanes();
@@ -994,7 +1012,15 @@ public sealed class AwProjectDockController : IDisposable
             _pendingCloseReleases[id] = releaseTask;
         }
 
-        _project.Items.RemoveAll(i => string.Equals(i.Id, id, StringComparison.Ordinal));
+        if (_projects is not null && _projects.FindItem(id) is not null)
+        {
+            _projects.RemoveItem(id);
+        }
+        else
+        {
+            _project.Items.RemoveAll(i => string.Equals(i.Id, id, StringComparison.Ordinal));
+        }
+
         _project.ActiveItemId = Workspace.ActivePane?.Id;
         HydrateVisiblePanes();
         SyncAllGroupsWarmVisibility();
