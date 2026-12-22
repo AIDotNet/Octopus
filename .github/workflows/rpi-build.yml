@@ -1,0 +1,101 @@
+name: Build (rpi Windows + macOS Intel)
+
+on:
+  workflow_dispatch:
+    inputs:
+      version:
+        description: Version for the build (no leading v)
+        default: 1.1.1000-rpi.1
+        required: true
+
+permissions:
+  contents: read
+
+env:
+  DOTNET_NOLOGO: true
+  DOTNET_CLI_TELEMETRY_OPTOUT: true
+  DOTNET_SKIP_FIRST_TIME_EXPERIENCE: true
+  VERSION: ${{ inputs.version }}
+
+jobs:
+  windows:
+    name: Windows (win-x64)
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Publish
+        shell: bash
+        run: |
+          V="${VERSION#v}"
+          dotnet publish src/Octopus.App -c Release -r win-x64 \
+            -p:Version="$V" -p:DebugType=None -p:DebugSymbols=false -o build/win-x64
+          find build/win-x64 -type f \( -name '*.pdb' -o -name '*.xml' -o -name '*.dbg' -o -name '*.lib' -o -name '*.exp' -o -name '*.a' \) -delete
+
+      - name: Portable zip
+        shell: pwsh
+        run: |
+          $v = $env:VERSION.TrimStart('v')
+          New-Item -ItemType Directory -Force dist | Out-Null
+          Copy-Item build/win-x64 "build/Octopus-$v-win-x64" -Recurse
+          $zipPath = "$PWD/dist/Octopus-$v-win-x64.zip"
+          if (Get-Command 7z -ErrorAction SilentlyContinue) {
+            Push-Location build
+            7z a -tzip -mx=9 "$zipPath" "Octopus-$v-win-x64"
+            if ($LASTEXITCODE -ne 0) { throw "7z failed with $LASTEXITCODE" }
+            Pop-Location
+          } else {
+            Compress-Archive -Path "build/Octopus-$v-win-x64" -DestinationPath $zipPath -CompressionLevel Optimal
+          }
+
+      - name: Installer (Inno Setup)
+        shell: pwsh
+        run: |
+          $v = $env:VERSION.TrimStart('v')
+          $iscc = (Get-Command iscc -ErrorAction SilentlyContinue)?.Source
+          if (-not $iscc) { $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe" }
+          if (-not (Test-Path $iscc)) {
+            choco install innosetup --no-progress -y
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+          }
+          & $iscc "/DAppVersion=$v" "/DSourceDir=$PWD\build\win-x64" "/DOutputDir=$PWD\dist" packaging/windows/octopus.iss
+          if ($LASTEXITCODE -ne 0) { throw "iscc failed with $LASTEXITCODE" }
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octopus-win-x64
+          path: |
+            dist/*.zip
+            dist/*-setup.exe
+          if-no-files-found: error
+
+  macos:
+    name: macOS (osx-x64)
+    runs-on: macos-latest
+    env:
+      SIGN_IDENTITY: "-"
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          global-json-file: global.json
+
+      - name: Package
+        run: tools/package-macos.sh osx-x64 "${VERSION#v}" dist
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: octopus-osx-x64
+          path: |
+            dist/*.dmg
+            dist/*.zip
+          if-no-files-found: error
