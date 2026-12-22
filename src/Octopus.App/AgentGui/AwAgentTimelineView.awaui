@@ -163,6 +163,7 @@
     public bool ShowJumpToBottom { get; set; }
 
     private const int RequiredStableLayoutFrames = 3;
+    private const int InitialBottomJumpTailWindow = 16;
 
     private readonly global::AwAUI.UI.ScrollController _scrollController = new();
     private global::AwAUI.UI.UIRoot? _subscribedRoot;
@@ -172,6 +173,7 @@
     private bool _pinnedToBottom = true;
     private bool _pendingBottomSnap;
     private bool _awaitingRemountSnap;
+    private bool _deferNonTailRowsUntilBottomJump;
     private bool _userInitiatedScroll;
     private bool _afterLayoutSnapQueued;
     private int _settleStableFrames;
@@ -200,6 +202,7 @@
     {
         _userInitiatedScroll = true;
         _pendingBottomSnap = false;
+        _deferNonTailRowsUntilBottomJump = false;
         _settleStableFrames = 0;
         _scrollController.JumpTo(0.0, y);
     }
@@ -219,6 +222,10 @@
         State.HasSavedScrollPosition = true;
         var hadScrolledUp = _isScrolledUp;
         _isScrolledUp = false;
+
+        var visibleCount = VisibleMessages.Count;
+        _deferNonTailRowsUntilBottomJump = visibleCount > InitialBottomJumpTailWindow
+            && (deferUntilAfterLayout || _scrollController.MaxOffset.Y <= 0.5);
 
         if (deferUntilAfterLayout)
         {
@@ -244,7 +251,7 @@
     private void ApplyInstantJumpToMax()
     {
         _afterLayoutSnapQueued = false;
-        if (!IsMounted || !_pinnedToBottom || !State.IsHostVisible)
+        if (!IsMounted || !_pinnedToBottom || !State.IsHostVisible || _userInitiatedScroll)
         {
             return;
         }
@@ -254,6 +261,7 @@
         if (double.IsFinite(maxY) && maxY > 0.0)
         {
             _awaitingRemountSnap = false;
+            _deferNonTailRowsUntilBottomJump = false;
             _inProgrammaticJump = true;
             try
             {
@@ -289,6 +297,7 @@
         UnsubscribeRootLayout();
         _inProgrammaticJump = false;
         _pendingBottomSnap = false;
+        _deferNonTailRowsUntilBottomJump = false;
         UnsubscribeStreamingMessage();
         UnsubscribeState();
     }
@@ -316,6 +325,7 @@
 
     private void RestoreOrSnapScrollForCurrentState()
     {
+        _deferNonTailRowsUntilBottomJump = false;
         if (State.HasSavedScrollPosition && !State.SavedPinnedToBottom)
         {
             var restoreY = Math.Max(0.0, State.SavedScrollOffsetY);
@@ -420,7 +430,21 @@
                     Invalidate();
                 }
             }
+            else if (_deferNonTailRowsUntilBottomJump)
+            {
+                // All messages fit inside the viewport without scrolling — release deferred placeholders immediately.
+                _awaitingRemountSnap = false;
+                _deferNonTailRowsUntilBottomJump = false;
+                Invalidate();
+            }
 
+            return;
+        }
+
+        if (_deferNonTailRowsUntilBottomJump && maxY <= 0.5)
+        {
+            _deferNonTailRowsUntilBottomJump = false;
+            Invalidate();
             return;
         }
 
@@ -455,11 +479,21 @@
         }
 
         var contentGrew = maxY > _lastObservedMaxY + 0.5 || _lastObservedMaxY <= 0.5;
-        if (double.IsFinite(maxY) && maxY > 0.5 && (maxY - offsetY) > 0.5 && (_pendingBottomSnap || contentGrew))
+        if (double.IsFinite(maxY)
+            && maxY > 0.5
+            && (maxY - offsetY) > 0.5
+            && (_pendingBottomSnap || contentGrew || (!_userInitiatedScroll && (maxY - offsetY) <= 48.0)))
         {
             // Variable-height ItemsRepeater measures newly realized rows after layout and expands MaxOffset.Y
-            // on the following frame. Snap immediately on each layout pass while pinned until MaxOffset stabilizes.
+            // or applies anchor adjustments after our LayoutCompleted callback runs. Snap immediately and
+            // schedule one AfterLayout pass so VirtualizerHost adjustments settle cleanly on the same frame.
             ApplyInstantJumpToMax();
+            if (!_afterLayoutSnapQueued)
+            {
+                _afterLayoutSnapQueued = true;
+                root.RequestAfterLayout(ApplyInstantJumpToMax);
+            }
+
             if (_isScrolledUp)
             {
                 _isScrolledUp = false;
@@ -467,6 +501,12 @@
             }
 
             return;
+        }
+
+        if (_pendingBottomSnap && !_userInitiatedScroll && !_afterLayoutSnapQueued && maxY > 0.5)
+        {
+            _afterLayoutSnapQueued = true;
+            root.RequestAfterLayout(ApplyInstantJumpToMax);
         }
 
         var extentStable = Math.Abs(maxY - _lastObservedMaxY) <= 0.5;
@@ -688,6 +728,7 @@
             _hasSavedScrollOffset = !_pinnedToBottom && _savedScrollOffsetY > 0.5;
             _lastObservedOffsetY = 0.0;
             _lastObservedMaxY = 0.0;
+            _deferNonTailRowsUntilBottomJump = false;
             Invalidate();
             return;
         }
@@ -891,6 +932,12 @@
     private void HandleTimelineUserScrollInput(global::AwAUI.UI.WheelEvent e)
     {
         _userInitiatedScroll = true;
+        if (_deferNonTailRowsUntilBottomJump)
+        {
+            _deferNonTailRowsUntilBottomJump = false;
+            Invalidate();
+        }
+
         if (e.DeltaY < -0.5)
         {
             _pendingBottomSnap = false;
@@ -901,6 +948,11 @@
     private void HandleTimelineUserScrollPointerDown(global::AwAUI.UI.PointerEvent e)
     {
         _userInitiatedScroll = true;
+        if (_deferNonTailRowsUntilBottomJump)
+        {
+            _deferNonTailRowsUntilBottomJump = false;
+            Invalidate();
+        }
     }
 
     private void HandleJumpToBottom(global::AwAUI.UI.PointerEvent e)
@@ -956,6 +1008,7 @@
 
         PendingSelectionQuote = null;
         State.ClearPendingSelectionQuote();
+        State.RequestClearSelection();
         Root?.Selection.Clear();
 
         if (OnQuoteMessage is not null)
@@ -975,6 +1028,7 @@
         e.StopPropagation();
         PendingSelectionQuote = null;
         State.ClearPendingSelectionQuote();
+        State.RequestClearSelection();
         Root?.Selection.Clear();
         Invalidate();
     }
@@ -999,11 +1053,51 @@
         return _cachedStreamReveal;
     }
 
+    private bool IsInInitialBottomTail(AwTimelineMessageItem msg)
+    {
+        var list = VisibleMessages;
+        var count = list.Count;
+        if (count <= InitialBottomJumpTailWindow)
+        {
+            return true;
+        }
+
+        var tailStart = count - InitialBottomJumpTailWindow;
+        for (var i = count - 1; i >= tailStart; i--)
+        {
+            if (ReferenceEquals(list[i], msg))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private global::AwAUI.UI.Node RenderMessageRow(object? item)
     {
         if (item is not AwTimelineMessageItem msg)
         {
             return new global::AwAUI.UI.Div();
+        }
+
+        // On initial mount/remount or bulk history hydration while pinned to bottom, ItemsRepeater realizes
+        // top rows (OffsetY = 0) on Frame 1 before LayoutCompleted snaps ScrollController to MaxOffset.Y.
+        // Return lightweight fixed-height placeholders for non-tail rows on that first layout pass so we don't
+        // synchronously parse Markdown & highlight syntax for rows that are immediately discarded on Frame 2.
+        if (_deferNonTailRowsUntilBottomJump && _pinnedToBottom && !IsInInitialBottomTail(msg))
+        {
+            return new global::AwAUI.UI.Div
+            {
+                Key = msg.Id,
+                Style = "height: 96px; min-height: 96px; width: 100%;",
+                Attributes =
+                {
+                    ["data-slot"] = "timeline-item",
+                    ["data-item-id"] = msg.Id,
+                    ["data-deferred"] = "true",
+                },
+            };
         }
 
         return new AwAgentTimelineMessageRow
@@ -1144,7 +1238,10 @@
             OnSideQuest?.Invoke(selected);
         }
 
+        PendingSelectionQuote = null;
         State.ClearPendingSelectionQuote();
+        State.RequestClearSelection();
+        Root?.Selection.Clear();
         Invalidate();
     }
 }

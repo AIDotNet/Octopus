@@ -1,6 +1,8 @@
+using System.Collections.Specialized;
 using System.Diagnostics;
 using System.Text;
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.Acp.Protocol;
 using Octopus.App.AgentGui;
@@ -648,6 +650,269 @@ public sealed class PerformanceGuardrailTests
         Assert.Equal(11, host.BuildCount);
         Assert.Same(explorerElBefore, FindBySlot(mounted.Root.RootElement, "explorer-panel-view"));
         Assert.Same(statusBarBefore, FindBySlot(mounted.Root.RootElement, "plugin-status-bar"));
+    }
+
+    [Fact]
+    public void History_replay_materializes_in_single_batch_with_single_impacted_stats_refresh()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        using var bridge = new AwAgentTurnBridge(
+            state,
+            dispatcher: null,
+            markdownServices: AwMarkdownServicesFactory.Shared);
+
+        var unbatchedMessageNotifications = 0;
+        var batchCommits = 0;
+        var impactedResetCount = 0;
+
+        state.Messages.CollectionChanged += (_, _) =>
+        {
+            if (!state.IsBatchUpdatingMessages)
+            {
+                unbatchedMessageNotifications++;
+            }
+        };
+        state.MessagesBatchCommitted += (_, _) => batchCommits++;
+        state.ImpactedFiles.CollectionChanged += (_, args) =>
+        {
+            if (args.Action == NotifyCollectionChangedAction.Reset)
+            {
+                impactedResetCount++;
+            }
+        };
+
+        var generation = bridge.BeginSession(protocolVersion: 2, markReady: false);
+        bridge.BeginHistoryReplay(generation, acceptReplay: true, replaceExistingOnNonEmptyReplay: false);
+
+        const int turnCount = 60;
+        for (var i = 0; i < turnCount; i++)
+        {
+            bridge.EnqueueEvent(new AcpUserMessageEvent($"Prompt #{i} referencing src/Module{i % 20}.cs", $"u-{i}"), generation);
+            bridge.EnqueueEvent(new AcpToolCallEvent(new AcpToolCallUpdate
+            {
+                ToolCallId = $"tc-{i}",
+                Title = "Edit",
+                Kind = "edit",
+                Status = "completed",
+                Diffs =
+                [
+                    new AcpToolDiff
+                    {
+                        Path = $"src/Module{i % 20}.cs",
+                        OldText = $"var oldVal = {i};",
+                        NewText = $"var newVal = {i + 1};\nvar extra = {i + 2};",
+                    },
+                ],
+            }), generation);
+            for (var c = 0; c < 12; c++)
+            {
+                bridge.EnqueueEvent(new AcpTextDeltaEvent("message", $"Chunk {c} for turn {i}. ", $"a-{i}"), generation);
+            }
+        }
+
+        var sw = Stopwatch.StartNew();
+        bridge.FinishHistoryReplay(generation);
+        sw.Stop();
+
+        Assert.Equal(turnCount * 2, state.Messages.Count);
+        Assert.Equal(20, state.ImpactedFilesCount);
+        Assert.Equal(0, unbatchedMessageNotifications);
+        Assert.Equal(1, batchCommits);
+        Assert.True(impactedResetCount <= 1, $"Expected at most 1 impacted-files refresh during replay, got {impactedResetCount}.");
+        Assert.True(sw.ElapsedMilliseconds < 2_000, $"Replaying {turnCount} turns took {sw.ElapsedMilliseconds}ms.");
+    }
+
+    [Fact]
+    public void Timeline_row_defers_context_menu_path_checks_until_right_click_and_populates_on_open()
+    {
+        using var session = AwTestApp.Fresh();
+        var pathChecks = 0;
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        state.BeginMessageBatch();
+        try
+        {
+            for (var i = 0; i < 30; i++)
+            {
+                state.Messages.Add(new AwTimelineMessageItem
+                {
+                    Id = $"lazy-ctx-{i}",
+                    Kind = i % 2 == 0 ? AwTimelineItemKind.User : AwTimelineItemKind.Assistant,
+                    AuthorName = i % 2 == 0 ? "You" : "Claude",
+                    Text = i % 2 == 0 ? $"Check src/Module{i}.cs please" : string.Empty,
+                    MarkdownText = i % 2 == 0 ? string.Empty : $"Updated `src/Module{i}.cs` and `tests/Module{i}Tests.cs` cleanly.",
+                });
+            }
+        }
+        finally
+        {
+            state.EndMessageBatch();
+        }
+
+        var timeline = new AwAgentTimelineView
+        {
+            State = state,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+            PathExistsCheck = _ =>
+            {
+                pathChecks++;
+                return true;
+            },
+        };
+
+        using var mounted = session.MountNode(timeline, new Size(920, 540));
+        session.PumpFrames(16);
+
+        // Zero FilePathDetector / PathExistsCheck scans during initial hydration, bottom jump, and rendering.
+        Assert.Equal(0, pathChecks);
+
+        // Right-clicking a visible realized message row lazily computes and opens the context menu with file-path actions.
+        var triggers = FindAllBySlot(mounted.Root.RootElement, "arc-context-menu-trigger");
+        var visibleTrigger = triggers.LastOrDefault(t =>
+        {
+            var r = t.GetBoundingRect();
+            var cy = r.Y + (r.Height * 0.5f);
+            return r.Width > 0 && r.Height > 0 && cy >= 10 && cy <= 530;
+        });
+        Assert.NotNull(visibleTrigger);
+        RightClickElement(mounted, visibleTrigger!);
+        session.PumpFrames(4);
+
+        Assert.True(pathChecks > 0, "Expected lazy context menu path existence check to run once right-clicked.");
+        var openedMenuItems = FindAllByAttr(mounted.Root.RootElement, "role", "menuitem");
+        Assert.True(openedMenuItems.Count >= 3, $"Expected copy + file-path context menu items on right-click, found {openedMenuItems.Count}.");
+    }
+
+    [Fact]
+    public void Timeline_initial_bottom_jump_defers_non_tail_rows_and_settles_real_bottom_rows()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        state.BeginMessageBatch();
+        try
+        {
+            for (var i = 0; i < 120; i++)
+            {
+                state.Messages.Add(new AwTimelineMessageItem
+                {
+                    Id = $"old-msg-{i}",
+                    Kind = i % 2 == 0 ? AwTimelineItemKind.User : AwTimelineItemKind.Assistant,
+                    AuthorName = i % 2 == 0 ? "You" : "Claude",
+                    Text = i % 2 == 0 ? $"User prompt #{i}" : string.Empty,
+                    MarkdownText = i % 2 == 0
+                        ? string.Empty
+                        : $"### Answer #{i}\n\n```csharp\nvar value = {i};\n```\n\nFinished step {i}.",
+                });
+            }
+        }
+        finally
+        {
+            state.EndMessageBatch();
+        }
+
+        var timeline = new AwAgentTimelineView
+        {
+            State = state,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+        };
+
+        using var mounted = session.MountNode(timeline, new Size(920, 560));
+        session.PumpFrames(16);
+
+        Assert.True(timeline.IsPinnedToBottom);
+        Assert.True(timeline.MaxScrollOffsetY > 400.0);
+        Assert.True(
+            timeline.MaxScrollOffsetY - timeline.ScrollOffsetY <= 2.0,
+            $"Expected initial settle at bottom: OffsetY={timeline.ScrollOffsetY}, MaxY={timeline.MaxScrollOffsetY}");
+
+        var settledRows = FindAllBySlot(mounted.Root.RootElement, "timeline-item");
+        Assert.NotEmpty(settledRows);
+        Assert.All(settledRows, static el => Assert.Null(el.GetAttribute("data-deferred")));
+
+        // Hiding and re-showing the warm tab settles back to real bottom rows with zero leftover placeholders.
+        state.SetHostVisible(false);
+        session.PumpFrames(2);
+        state.SetHostVisible(true);
+        session.PumpFrames(16);
+
+        Assert.True(timeline.IsPinnedToBottom);
+        Assert.True(
+            timeline.MaxScrollOffsetY - timeline.ScrollOffsetY <= 2.0,
+            $"Expected remount settle at bottom: OffsetY={timeline.ScrollOffsetY}, MaxY={timeline.MaxScrollOffsetY}");
+        var remountRows = FindAllBySlot(mounted.Root.RootElement, "timeline-item");
+        Assert.NotEmpty(remountRows);
+        Assert.All(remountRows, static el => Assert.Null(el.GetAttribute("data-deferred")));
+
+        // Scrolling back up to the top renders real top rows (no deferred placeholders).
+        timeline.ScrollToOffset(0.0);
+        session.PumpFrames(6);
+        var topRows = FindAllBySlot(mounted.Root.RootElement, "timeline-item");
+        Assert.NotEmpty(topRows);
+        Assert.All(topRows, static el => Assert.Null(el.GetAttribute("data-deferred")));
+    }
+
+    private static void RightClickElement(AwMountedNodeHandle handle, Element element)
+    {
+        var rect = element.GetBoundingRect();
+        var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
+        var down = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 1,
+            center,
+            PointerButtons.Right,
+            PointerButtons.Right,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(10));
+        var up = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 1,
+            center,
+            PointerButtons.Right,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(20));
+        handle.Window.SendPointer(in down);
+        handle.Window.SendPointer(in up);
+    }
+
+    private static List<Element> FindAllByAttr(Element root, string attr, string value)
+    {
+        var results = new List<Element>();
+        CollectByAttr(root, attr, value, results);
+        return results;
+    }
+
+    private static void CollectByAttr(Element current, string attr, string value, List<Element> results)
+    {
+        if (string.Equals(current.GetAttribute(attr), value, StringComparison.Ordinal))
+        {
+            results.Add(current);
+        }
+
+        foreach (var child in current.Children)
+        {
+            CollectByAttr(child, attr, value, results);
+        }
     }
 
     private sealed class CountingShellHost : Component

@@ -2631,6 +2631,11 @@ public enum AppLangResourceKind
     TabMenuNewGroupRight,
     TabMenuNewGroupAbove,
     TabMenuNewGroupBelow,
+    TabStripScrollLeft,
+    TabStripScrollRight,
+    TabStripAllTabs,
+    TabStripFilterPlaceholder,
+    TabStripNoMatchingTabs,
     // Detached session windows & floating mini capsule.
     OpenInNewWindow,
     FocusDetachedWindow,

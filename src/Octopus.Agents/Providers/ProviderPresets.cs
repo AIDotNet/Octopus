@@ -37,8 +37,10 @@ public static class ProviderPresets
             AuthEnvPreference: "ANTHROPIC_API_KEY",
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "claude-opus-5-5", DisplayName = "Claude Opus 5.5", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"] },
-                new ManagedModelSpec { Id = "claude-sonnet-5-5", DisplayName = "Claude Sonnet 5.5", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
+                new ManagedModelSpec { Id = "claude-opus-5-6", DisplayName = "Claude Opus 5.6", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "claude-sonnet-5-6", DisplayName = "Claude Sonnet 5.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "claude-opus-5-5", DisplayName = "Claude Opus 5.5", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"] },
+                new ManagedModelSpec { Id = "claude-sonnet-5-5", DisplayName = "Claude Sonnet 5.5", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
                 new ManagedModelSpec { Id = "claude-haiku-5-5", DisplayName = "Claude Haiku 5.5", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high"] },
             ],
             Category: ProviderPresetCategory.Official,
@@ -102,8 +104,9 @@ public static class ProviderPresets
             AuthEnvPreference: null,
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "anthropic/claude-sonnet-4.6", DisplayName = "Claude Sonnet 4.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
-                new ManagedModelSpec { Id = "deepseek/deepseek-r1", DisplayName = "DeepSeek R1", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["medium", "high"] },
+                new ManagedModelSpec { Id = "anthropic/claude-opus-5.6", DisplayName = "Claude Opus 5.6", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "anthropic/claude-sonnet-5.6", DisplayName = "Claude Sonnet 5.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "deepseek/deepseek-r1", DisplayName = "DeepSeek R1", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["medium", "high"] },
                 new ManagedModelSpec { Id = "qwen/qwen3-coder", DisplayName = "Qwen3 Coder", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium"] },
             ],
             Category: ProviderPresetCategory.Gateway,
@@ -124,8 +127,9 @@ public static class ProviderPresets
             AuthEnvPreference: null,
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "claude-sonnet-4-6", DisplayName = "Claude Sonnet 4.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
-                new ManagedModelSpec { Id = "gpt-5.4", DisplayName = "GPT-5.4", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
+                new ManagedModelSpec { Id = "claude-opus-5-6", DisplayName = "Claude Opus 5.6", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "claude-sonnet-5-6", DisplayName = "Claude Sonnet 5.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "gpt-5.4", DisplayName = "GPT-5.4", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
                 new ManagedModelSpec { Id = "deepseek-r1", DisplayName = "DeepSeek R1", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["medium", "high"] },
             ],
             Category: ProviderPresetCategory.Gateway,
@@ -146,8 +150,9 @@ public static class ProviderPresets
             AuthEnvPreference: null,
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "claude-sonnet-4-6", DisplayName = "Claude Sonnet 4.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
-                new ManagedModelSpec { Id = "gpt-5.4", DisplayName = "GPT-5.4", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
+                new ManagedModelSpec { Id = "claude-opus-5-6", DisplayName = "Claude Opus 5.6", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "claude-sonnet-5-6", DisplayName = "Claude Sonnet 5.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "gpt-5.4", DisplayName = "GPT-5.4", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
                 new ManagedModelSpec { Id = "deepseek-chat", DisplayName = "DeepSeek Chat", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium"] },
             ],
             Category: ProviderPresetCategory.Gateway,
@@ -356,8 +361,10 @@ public static class ProviderPresets
             AuthEnvPreference: "ANTHROPIC_AUTH_TOKEN",
             DefaultModels:
             [
-                new ManagedModelSpec { Id = "claude-opus-5-5", DisplayName = "Claude Opus 5.5", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"] },
-                new ManagedModelSpec { Id = "claude-sonnet-5-5", DisplayName = "Claude Sonnet 5.5", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
+                new ManagedModelSpec { Id = "claude-opus-5-6", DisplayName = "Claude Opus 5.6", Enabled = true, Tier = ModelSlotTier.Flagship, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "claude-sonnet-5-6", DisplayName = "Claude Sonnet 5.6", Enabled = true, Tier = ModelSlotTier.Balanced, SupportedEfforts = ["low", "medium", "high", "xhigh"], ContextWindow = 1_000_000 },
+                new ManagedModelSpec { Id = "claude-opus-5-5", DisplayName = "Claude Opus 5.5", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh", "max"] },
+                new ManagedModelSpec { Id = "claude-sonnet-5-5", DisplayName = "Claude Sonnet 5.5", Enabled = true, Tier = ModelSlotTier.None, SupportedEfforts = ["low", "medium", "high", "xhigh"] },
                 new ManagedModelSpec { Id = "claude-haiku-5-5", DisplayName = "Claude Haiku 5.5", Enabled = true, Tier = ModelSlotTier.Fast, SupportedEfforts = ["low", "medium", "high"] },
             ],
             Category: ProviderPresetCategory.Custom,

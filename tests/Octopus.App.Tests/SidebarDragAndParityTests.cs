@@ -336,6 +336,58 @@ public sealed class SidebarDragAndParityTests
     }
 
     [Fact]
+    public void ProjectRail_hides_scrollbar_while_preserving_scroll_behavior()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwSidebarState();
+        var projects = Enumerable.Range(1, 20)
+            .Select(i => new AwProjectChipItem($"p{i}", $"Project {i}", $"/tmp/project-{i}"))
+            .ToArray();
+        state.SetProjects(projects, []);
+        state.SelectProject("p1");
+
+        using var mounted = session.MountNode(new AwProjectRailView { State = state }, new Size(56, 280));
+        session.PumpFrames(3);
+
+        var root = mounted.Root.RootElement;
+        var scrollEl = FindByClass(root, "octopus-rail-projects-scroll");
+        Assert.NotNull(scrollEl);
+        Assert.Equal(AwAUI.Css.Values.CssScrollbarWidth.None, scrollEl!.ComputedStyle?.ScrollbarWidth);
+
+        var firstChip = Assert.IsType<Element>(FindByAttr(root, "data-project-chip", "p1"));
+        var beforeY = firstChip.GetBoundingRect().Y;
+
+        var rect = scrollEl.GetBoundingRect();
+        var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
+        mounted.Window.WheelNotches(center, down: 4f, timestamp: TimeSpan.FromMilliseconds(20));
+        session.PumpFrames(6);
+
+        var afterY = firstChip.GetBoundingRect().Y;
+        Assert.True(afterY < beforeY, $"Expected project rail to scroll down: beforeY={beforeY}, afterY={afterY}");
+    }
+
+    private static Element? FindByClass(Element root, string className)
+    {
+        var cls = root.GetAttribute("class");
+        if (cls is not null && cls.Split(' ', StringSplitOptions.RemoveEmptyEntries).Contains(className, StringComparer.Ordinal))
+        {
+            return root;
+        }
+
+        foreach (var child in root.ElementChildren)
+        {
+            var found = FindByClass(child, className);
+            if (found is not null)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    [Fact]
     public void ProjectPanelView_session_drag_lifts_displaces_neighbors_with_spring_and_settles_smoothly()
     {
         using var session = AwTestApp.Fresh();

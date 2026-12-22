@@ -3,6 +3,7 @@ using AwA.Arc.Dock;
 using AwA.Arc.Fonts;
 using AwAUI;
 using AwAUI.Desktop;
+using AwAUI.Headless;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.App.AgentGui;
@@ -2673,6 +2674,308 @@ public sealed class ShellWorkspaceTests
         Assert.False(botDock.SplitRight(b5.Id));
         Assert.False(botDock.SplitDown(b1.Id));
         Assert.Equal(4, botDock.Workspace.AllGroups().Count());
+    }
+
+    [Fact]
+    public void DockLayout_ComputeScrollOffsetToRevealTab_handles_visible_clipped_and_edge_cases()
+    {
+        // Already fully inside safe region (viewport 100..500, pad 24 -> safe 124..476)
+        var unchanged = AwDockLayoutView.ComputeScrollOffsetToRevealTab(
+            currentOffsetX: 200.0,
+            maxOffsetX: 600.0,
+            viewportLeft: 100.0,
+            viewportRight: 500.0,
+            tabLeft: 160.0,
+            tabRight: 280.0,
+            edgePadding: 24.0);
+        Assert.Equal(200.0, unchanged);
+
+        // Clipped past right edge (tabRight = 560 > safeRight 476) -> scrolls right with 24px clearance
+        var scrolledRight = AwDockLayoutView.ComputeScrollOffsetToRevealTab(
+            currentOffsetX: 0.0,
+            maxOffsetX: 600.0,
+            viewportLeft: 100.0,
+            viewportRight: 500.0,
+            tabLeft: 440.0,
+            tabRight: 560.0,
+            edgePadding: 24.0);
+        Assert.Equal(84.0, scrolledRight);
+
+        // Clipped past left edge (tabLeft = 40 < safeLeft 124) -> scrolls left with 24px clearance
+        var scrolledLeft = AwDockLayoutView.ComputeScrollOffsetToRevealTab(
+            currentOffsetX: 300.0,
+            maxOffsetX: 600.0,
+            viewportLeft: 100.0,
+            viewportRight: 500.0,
+            tabLeft: 40.0,
+            tabRight: 160.0,
+            edgePadding: 24.0);
+        Assert.Equal(216.0, scrolledLeft);
+
+        // First tab clamps cleanly to 0
+        var clampedStart = AwDockLayoutView.ComputeScrollOffsetToRevealTab(
+            currentOffsetX: 120.0,
+            maxOffsetX: 600.0,
+            viewportLeft: 100.0,
+            viewportRight: 500.0,
+            tabLeft: -20.0,
+            tabRight: 90.0,
+            edgePadding: 24.0);
+        Assert.Equal(0.0, clampedStart);
+
+        // Last tab clamps cleanly to maxOffsetX
+        var clampedEnd = AwDockLayoutView.ComputeScrollOffsetToRevealTab(
+            currentOffsetX: 500.0,
+            maxOffsetX: 600.0,
+            viewportLeft: 100.0,
+            viewportRight: 500.0,
+            tabLeft: 510.0,
+            tabRight: 600.0,
+            edgePadding: 24.0);
+        Assert.Equal(600.0, clampedEnd);
+
+        // No overflow returns 0
+        var noOverflow = AwDockLayoutView.ComputeScrollOffsetToRevealTab(
+            currentOffsetX: 0.0,
+            maxOffsetX: 0.0,
+            viewportLeft: 0.0,
+            viewportRight: 500.0,
+            tabLeft: 10.0,
+            tabRight: 110.0);
+        Assert.Equal(0.0, noOverflow);
+    }
+
+    [Fact]
+    public void DockLayout_tab_strip_auto_scrolls_to_active_tab_and_shows_overflow_controls_only_when_needed()
+    {
+        using var session = AwTestApp.Fresh();
+
+        // 1. Non-overflowing strip: overflow controls stay hidden (1:1 parity with Avalonia reference).
+        var shortRegistry = new AwTabContentRegistry((_, item) => new AwTabContentHandle(item.Id, item.Kind, new Div { Children = [new Text(item.Title)] }));
+        var shortProject = new Project { Id = "p-short", Name = "Short", Path = "/tmp/short" };
+        using var shortDock = new AwProjectDockController(shortProject, shortRegistry);
+        shortDock.OpenItem(new ProjectItem { Id = "s1", Kind = ProjectItemKind.Agent, Title = "Alpha" }, activate: true);
+        shortDock.OpenItem(new ProjectItem { Id = "s2", Kind = ProjectItemKind.Agent, Title = "Beta" }, activate: true);
+
+        var shortView = new AwWorkspaceView { ProjectDock = shortDock, HasProject = true };
+        using (var mountedShort = session.MountNode(shortView, new Size(900, 400)))
+        {
+            session.PumpFrames(4);
+            var shortRoot = mountedShort.Root.RootElement;
+            Assert.Null(FindByAttr(shortRoot, "data-action", "dock-scroll-tabs-left"));
+            Assert.Null(FindByAttr(shortRoot, "data-action", "dock-scroll-tabs-right"));
+            Assert.Null(FindByAttr(shortRoot, "data-action", "dock-group-tabs-picker"));
+        }
+
+        // 2. Overflowing strip: auto-scrolls to initially active tail tab, follows sidebar activation, and supports scroll buttons.
+        var registry = new AwTabContentRegistry((_, item) => new AwTabContentHandle(item.Id, item.Kind, new Div { Children = [new Text(item.Title)] }));
+        var project = new Project { Id = "p-many", Name = "Octopus", Path = "/tmp/octopus" };
+        using var dock = new AwProjectDockController(project, registry);
+        for (var i = 1; i <= 12; i++)
+        {
+            dock.OpenItem(
+                new ProjectItem { Id = $"sess-{i}", Kind = ProjectItemKind.Agent, Title = $"Session Title Number {i}" },
+                activate: i == 12);
+        }
+
+        var group = dock.Workspace.AllGroups().Single();
+        var workspaceView = new AwWorkspaceView { ProjectDock = dock, HasProject = true };
+        using var mounted = session.MountNode(workspaceView, new Size(640, 420));
+        session.PumpFrames(6);
+
+        var root = mounted.Root.RootElement;
+        var viewportEl = FindByAttr(root, "data-slot", "dock-tabs-row");
+        Assert.NotNull(viewportEl);
+        Assert.True(viewportEl!.ScrollController.MaxOffset.X > 100.0);
+
+        // Overflow controls are visible and report total tab count
+        var leftBtn = FindByAttr(root, "data-action", "dock-scroll-tabs-left");
+        var rightBtn = FindByAttr(root, "data-action", "dock-scroll-tabs-right");
+        var pickerBtn = FindByAttr(root, "data-action", "dock-group-tabs-picker");
+        Assert.NotNull(leftBtn);
+        Assert.NotNull(rightBtn);
+        Assert.NotNull(pickerBtn);
+        Assert.Equal("12", pickerBtn!.GetAttribute("data-tab-count"));
+
+        // Initially active tab #12 automatically scrolled into view
+        var tab12 = FindByAttr(root, "data-pane-id", "sess-12");
+        Assert.NotNull(tab12);
+        var vpRect = viewportEl.GetBoundingRect();
+        var tab12Rect = tab12!.GetBoundingRect();
+        Assert.True(viewportEl.ScrollController.OffsetX > 0.0, $"Expected OffsetX > 0, got {viewportEl.ScrollController.OffsetX} (MaxOffset={viewportEl.ScrollController.MaxOffset.X})");
+        Assert.True(
+            tab12Rect.Left >= vpRect.Left - 1.0 && tab12Rect.Right <= vpRect.Right + 1.0,
+            $"Expected tab12 [{tab12Rect.Left}..{tab12Rect.Right}] inside viewport [{vpRect.Left}..{vpRect.Right}], OffsetX={viewportEl.ScrollController.OffsetX}, MaxOffsetX={viewportEl.ScrollController.MaxOffset.X}, ContentW={viewportEl.ScrollController.ContentSize.Width}, ViewportW={viewportEl.ScrollController.ViewportSize.Width}");
+
+        // Activating tab #1 (e.g. from left sidebar) automatically scrolls back to the start
+        Assert.True(dock.ActivateTab("sess-1"));
+        session.PumpFrames(5);
+        var tab1 = FindByAttr(root, "data-pane-id", "sess-1");
+        Assert.NotNull(tab1);
+        vpRect = viewportEl.GetBoundingRect();
+        var tab1Rect = tab1!.GetBoundingRect();
+        Assert.True(viewportEl.ScrollController.OffsetX <= 1.0);
+        Assert.True(tab1Rect.Left >= vpRect.Left - 1.0 && tab1Rect.Right <= vpRect.Right + 1.0);
+
+        // Activating tab #10 scrolls it cleanly into view
+        Assert.True(dock.ActivateTab("sess-10"));
+        session.PumpFrames(5);
+        var tab10 = FindByAttr(root, "data-pane-id", "sess-10");
+        Assert.NotNull(tab10);
+        vpRect = viewportEl.GetBoundingRect();
+        var tab10Rect = tab10!.GetBoundingRect();
+        Assert.True(tab10Rect.Left >= vpRect.Left - 1.0 && tab10Rect.Right <= vpRect.Right + 1.0);
+
+        // Manually scrolling away via left button moves scroll offset left; re-activating already-active tab #10 reveals it again
+        var offsetBeforeManualScroll = viewportEl.ScrollController.OffsetX;
+        Assert.True(offsetBeforeManualScroll > 50.0);
+        viewportEl.ScrollController.JumpTo(0.0, 0.0);
+        session.PumpFrames(3);
+        Assert.True(viewportEl.ScrollController.OffsetX <= 1.0);
+
+        dock.ActivateTab("sess-10");
+        session.PumpFrames(5);
+        vpRect = viewportEl.GetBoundingRect();
+        tab10Rect = FindByAttr(root, "data-pane-id", "sess-10")!.GetBoundingRect();
+        Assert.True(viewportEl.ScrollController.OffsetX > 0.0);
+        Assert.True(tab10Rect.Left >= vpRect.Left - 1.0 && tab10Rect.Right <= vpRect.Right + 1.0);
+
+        // Verify left/right scroll button click adjusts scroll offset
+        var beforeBtnClick = viewportEl.ScrollController.OffsetX;
+        var scrollLeftBtn = FindByAttr(root, "data-action", "dock-scroll-tabs-left");
+        Assert.NotNull(scrollLeftBtn);
+        ClickCenter(mounted.Window, scrollLeftBtn!);
+        session.PumpFrames(4);
+        Assert.True(viewportEl.ScrollController.OffsetX < beforeBtnClick);
+        Assert.Equal(12, group.Panes.Count);
+    }
+
+    [Fact]
+    public void DockLayout_all_tabs_popover_lists_filters_activates_and_closes_occluded_tabs()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var panes = new List<DockPane>();
+        for (var i = 1; i <= 10; i++)
+        {
+            var title = i == 10 ? "Review Open Issues And PRs" : $"Long Workspace Session Tab {i}";
+            panes.Add(new DockPane($"p-{i}", title, new Div { Children = [new Text(title)] }) { CanClose = true });
+        }
+
+        var group = new DockGroup(DockGroupKind.Document, [.. panes]);
+        var workspace = new DockWorkspace
+        {
+            Root = new DockDocumentArea(group),
+        };
+        workspace.ActivatePane(panes[0]);
+
+        var dockView = new AwDockLayoutView { Workspace = workspace };
+        using var mounted = session.MountNode(dockView, new Size(640, 420));
+        session.PumpFrames(5);
+
+        var root = mounted.Root.RootElement;
+        Assert.True(dockView.IsGroupTabStripOverflowing(group.Id));
+
+        // Open all-tabs popover
+        var pickerBtn = FindByAttr(root, "data-action", "dock-group-tabs-picker");
+        Assert.NotNull(pickerBtn);
+        ClickCenter(mounted.Window, pickerBtn!);
+        session.PumpFrames(3);
+
+        var popover = FindByAttr(root, "data-slot", "dock-group-tabs-popover");
+        Assert.NotNull(popover);
+        var allItems = FindAllByAttr(popover!, "data-slot", "dock-tabs-popover-item");
+        Assert.Equal(10, allItems.Count);
+
+        // Filter tabs using the search box to find the occluded 10th tab
+        var searchInput = FindByAttr(popover!, "data-slot", "dock-tabs-search");
+        Assert.NotNull(searchInput);
+        ClickCenter(mounted.Window, searchInput!);
+        mounted.Window.TypeText("Review Open");
+        session.PumpFrames(3);
+
+        popover = FindByAttr(root, "data-slot", "dock-group-tabs-popover");
+        Assert.NotNull(popover);
+        var filteredItems = FindAllByAttr(popover!, "data-slot", "dock-tabs-popover-item");
+        Assert.Single(filteredItems);
+        Assert.Equal("p-10", filteredItems[0].GetAttribute("data-pane-id"));
+
+        // Click the filtered tab -> activates it, closes popover, and auto-scrolls tab strip to reveal it
+        ClickCenter(mounted.Window, filteredItems[0]);
+        session.PumpFrames(5);
+
+        Assert.Null(FindByAttr(root, "data-slot", "dock-group-tabs-popover"));
+        Assert.Equal("p-10", workspace.ActivePane?.Id);
+        Assert.True(dockView.GetGroupTabScrollOffsetX(group.Id) > 0.0);
+
+        var viewportEl = FindByAttr(root, "data-slot", "dock-tabs-row")!;
+        var tab10El = FindByAttr(root, "data-pane-id", "p-10")!;
+        var vpRect = viewportEl.GetBoundingRect();
+        var tab10Rect = tab10El.GetBoundingRect();
+        Assert.True(tab10Rect.Left >= vpRect.Left - 1.0 && tab10Rect.Right <= vpRect.Right + 1.0);
+
+        // Re-open popover and close tab p-2 directly from the list
+        pickerBtn = FindByAttr(root, "data-action", "dock-group-tabs-picker");
+        Assert.NotNull(pickerBtn);
+        ClickCenter(mounted.Window, pickerBtn!);
+        session.PumpFrames(3);
+
+        popover = FindByAttr(root, "data-slot", "dock-group-tabs-popover");
+        Assert.NotNull(popover);
+        var closeBtnP2 = FindAllByAttr(popover!, "data-action", "dock-tabs-popover-close")
+            .FirstOrDefault(e => string.Equals(e.GetAttribute("data-pane-id"), "p-2", StringComparison.Ordinal));
+        Assert.NotNull(closeBtnP2);
+        ClickCenter(mounted.Window, closeBtnP2!);
+        session.PumpFrames(3);
+
+        Assert.Equal(9, group.Panes.Count);
+        Assert.DoesNotContain(group.Panes, static p => string.Equals(p.Id, "p-2", StringComparison.Ordinal));
+    }
+
+    private static void ClickCenter(HeadlessWindow window, Element element)
+    {
+        var rect = element.GetBoundingRect();
+        var pt = new Point((float)(rect.X + (rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
+        var down = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 1,
+            pt,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(10));
+        var up = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 1,
+            pt,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(20));
+        window.SendPointer(in down);
+        window.SendPointer(in up);
+    }
+
+    private static List<Element> FindAllByAttr(Element root, string name, string expected)
+    {
+        var matches = new List<Element>();
+        CollectByAttr(root, name, expected, matches);
+        return matches;
+    }
+
+    private static void CollectByAttr(Element node, string name, string expected, List<Element> matches)
+    {
+        if (string.Equals(node.GetAttribute(name), expected, StringComparison.Ordinal))
+        {
+            matches.Add(node);
+        }
+
+        foreach (var child in node.Children)
+        {
+            CollectByAttr(child, name, expected, matches);
+        }
     }
 
     private static Element? FindPaneHost(Element root, string paneId)

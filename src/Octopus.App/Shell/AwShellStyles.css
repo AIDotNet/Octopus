@@ -627,14 +627,49 @@
     flex-shrink: 0;
 }
 
+.octopus-dock-tabs-viewport {
+    position: relative;
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    min-width: 0;
+    flex: 0 1 auto;
+    height: 100%;
+    overflow: hidden;
+}
+
 .octopus-dock-tabs-row {
     display: flex;
     flex-direction: row;
     align-items: center;
     gap: var(--arc-dock-tab-gap, 2px);
     min-width: 0;
-    overflow: hidden;
+    max-width: 100%;
+    height: 100%;
+    overflow-x: auto;
+    overflow-y: hidden;
     flex-shrink: 1;
+}
+
+.octopus-dock-tabs-fade {
+    position: absolute;
+    top: 0;
+    bottom: 0;
+    width: 22px;
+    pointer-events: none;
+    z-index: 4;
+    opacity: 0;
+    transition: opacity 120ms ease;
+}
+
+.octopus-dock-tabs-fade.left {
+    left: 0;
+    background: linear-gradient(90deg, var(--octopus-theme-workspace-background, var(--arc-background)) 0%, transparent 100%);
+}
+
+.octopus-dock-tabs-fade.right {
+    right: 0;
+    background: linear-gradient(270deg, var(--octopus-theme-workspace-background, var(--arc-background)) 0%, transparent 100%);
 }
 
 .octopus-dock-tab {
@@ -754,6 +789,189 @@
 .octopus-dock-action-btn.active {
     background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
     color: var(--arc-foreground);
+}
+
+.octopus-dock-scroll-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 20px;
+    height: var(--octopus-icon-button-size, 24px);
+    min-width: 20px;
+    min-height: var(--octopus-icon-button-size, 24px);
+    border-radius: var(--arc-radius-control, 6px);
+    background-color: transparent;
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 100ms ease, color 100ms ease, opacity 100ms ease;
+}
+
+.octopus-dock-scroll-btn:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+    color: var(--arc-foreground);
+}
+
+.octopus-dock-scroll-btn.disabled {
+    opacity: 0.32;
+    cursor: default;
+    pointer-events: none;
+}
+
+.octopus-dock-tabs-picker-btn {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: center;
+    gap: 2px;
+    height: var(--octopus-icon-button-size, 24px);
+    min-height: var(--octopus-icon-button-size, 24px);
+    padding: 0 6px;
+    border-radius: var(--arc-radius-control, 6px);
+    background-color: transparent;
+    color: var(--arc-text-secondary);
+    font-size: 11px;
+    font-weight: 600;
+    font-variant-numeric: tabular-nums;
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 100ms ease, color 100ms ease;
+}
+
+.octopus-dock-tabs-picker-btn:hover,
+.octopus-dock-tabs-picker-btn.active {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+    color: var(--arc-foreground);
+}
+
+.octopus-dock-tabs-popover {
+    padding: 5px;
+    gap: 4px;
+}
+
+.octopus-dock-tabs-search-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 6px;
+    height: 28px;
+    padding: 0 8px;
+    border-radius: var(--octopus-theme-row-corner-radius, 6px);
+    background-color: var(--arc-surface-muted, var(--arc-background));
+    border: 1px solid var(--arc-border-subtle);
+}
+
+.octopus-dock-tabs-search-icon {
+    color: var(--arc-text-muted);
+    flex-shrink: 0;
+}
+
+.octopus-dock-tabs-search-input {
+    flex: 1;
+    min-width: 0;
+    height: 24px;
+    padding: 0;
+    border: none;
+    outline: none;
+    background-color: transparent;
+    color: var(--arc-foreground);
+    font-size: var(--arc-type-sm, 12px);
+}
+
+.octopus-dock-tabs-search-clear {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    border-radius: 3px;
+    color: var(--arc-text-muted);
+    cursor: pointer;
+    flex-shrink: 0;
+}
+
+.octopus-dock-tabs-search-clear:hover {
+    background-color: var(--arc-border-subtle);
+    color: var(--arc-foreground);
+}
+
+.octopus-dock-tabs-popover-list {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+}
+
+.octopus-dock-tabs-popover-item {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    height: var(--octopus-launcher-row-height, 28px);
+    padding: 0 8px;
+    gap: 7px;
+    border-radius: var(--octopus-theme-row-corner-radius, 6px);
+    font-size: var(--arc-type-sm, 12px);
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+    transition: background-color 90ms ease, color 90ms ease;
+}
+
+.octopus-dock-tabs-popover-item:hover,
+.octopus-dock-tabs-popover-item.highlighted {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+    color: var(--arc-foreground);
+}
+
+.octopus-dock-tabs-popover-item.active {
+    background-color: var(--octopus-theme-tab-active-background, var(--arc-surface-muted));
+    color: var(--arc-foreground);
+    font-weight: 500;
+}
+
+.octopus-dock-tabs-popover-title {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.octopus-dock-tabs-popover-check {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--arc-accent-strong, var(--arc-accent));
+    flex-shrink: 0;
+}
+
+.octopus-dock-tabs-popover-close {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    color: var(--arc-text-muted);
+    opacity: 0;
+    flex-shrink: 0;
+    cursor: pointer;
+}
+
+.octopus-dock-tabs-popover-item:hover .octopus-dock-tabs-popover-close,
+.octopus-dock-tabs-popover-item.active .octopus-dock-tabs-popover-close {
+    opacity: 0.78;
+}
+
+.octopus-dock-tabs-popover-close:hover {
+    opacity: 1;
+    background-color: var(--arc-border);
+    color: var(--arc-foreground);
+}
+
+.octopus-dock-tabs-popover-empty {
+    padding: 14px 8px;
+    text-align: center;
+    font-size: var(--arc-type-sm, 12px);
+    color: var(--arc-text-muted);
 }
 
 .octopus-dock-drag-spacer {

@@ -25,6 +25,8 @@ public sealed class AwWorkspaceView : Component
     private bool _lastIsBotMode;
     private long _lastCaptionDownMs;
     private int _dockChangeVersion;
+    private string? _revealPaneId;
+    private int _revealVersion;
 
     public AwProjectDockController? ProjectDock { get; set; }
 
@@ -112,13 +114,17 @@ public sealed class AwWorkspaceView : Component
         _lastContextKey = ResolveContextKey();
         _lastIsBotMode = IsBotMode;
         ProjectDock?.Changed += OnDockChanged;
+        ProjectDock?.PaneRevealRequested += OnPaneRevealRequested;
         BotDock?.Changed += OnDockChanged;
+        BotDock?.PaneRevealRequested += OnPaneRevealRequested;
     }
 
     protected override void OnUnmount()
     {
         ProjectDock?.Changed -= OnDockChanged;
+        ProjectDock?.PaneRevealRequested -= OnPaneRevealRequested;
         BotDock?.Changed -= OnDockChanged;
+        BotDock?.PaneRevealRequested -= OnPaneRevealRequested;
         _switchMotion?.Dispose();
         _switchMotion = null;
     }
@@ -126,6 +132,13 @@ public sealed class AwWorkspaceView : Component
     private void OnDockChanged(object? sender, EventArgs e)
     {
         _dockChangeVersion++;
+        Invalidate();
+    }
+
+    private void OnPaneRevealRequested(object? sender, DockPane pane)
+    {
+        _revealPaneId = pane.Id;
+        _revealVersion++;
         Invalidate();
     }
 
@@ -158,6 +171,8 @@ public sealed class AwWorkspaceView : Component
                 TopTrailing = TopTrailing,
                 TopBarChromeKey = TopBarChromeKey,
                 DockVersion = _dockChangeVersion,
+                RevealPaneId = _revealPaneId,
+                RevealVersion = _revealVersion,
                 EmptyContent = new AwEmptyProjectView
                 {
                     OnNewTerminal = OnNewTerminal,
@@ -485,12 +500,14 @@ public sealed class AwWorkspaceView : Component
             if (IsMounted)
             {
                 ProjectDock?.Changed -= OnDockChanged;
+                ProjectDock?.PaneRevealRequested -= OnPaneRevealRequested;
             }
 
             ProjectDock = o.ProjectDock;
             if (IsMounted)
             {
                 ProjectDock?.Changed += OnDockChanged;
+                ProjectDock?.PaneRevealRequested += OnPaneRevealRequested;
             }
         }
 
@@ -499,12 +516,14 @@ public sealed class AwWorkspaceView : Component
             if (IsMounted)
             {
                 BotDock?.Changed -= OnDockChanged;
+                BotDock?.PaneRevealRequested -= OnPaneRevealRequested;
             }
 
             BotDock = o.BotDock;
             if (IsMounted)
             {
                 BotDock?.Changed += OnDockChanged;
+                BotDock?.PaneRevealRequested += OnPaneRevealRequested;
             }
         }
 

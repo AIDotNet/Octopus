@@ -153,6 +153,8 @@ public sealed class AwProjectDockController : IDisposable
 
     public event EventHandler<DockPane?>? ActivePaneChanged;
 
+    public event EventHandler<DockPane>? PaneRevealRequested;
+
     public bool IsPaneDeferred(string itemId) => _deferredPaneIds.Contains(itemId);
 
     public string SaveLayout() => DockLayoutSerializer.Serialize(Workspace);
@@ -282,6 +284,7 @@ public sealed class AwProjectDockController : IDisposable
         }
 
         _registry.Find(pane.Id)?.FocusContent();
+        PaneRevealRequested?.Invoke(this, pane);
         return activated;
     }
 

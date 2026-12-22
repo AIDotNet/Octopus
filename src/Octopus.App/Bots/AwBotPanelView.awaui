@@ -15,6 +15,9 @@
     var selectedChatId = EffectiveSelectedChatId;
     var hasAnyContent = bots.Count > 0 || groups.Count > 0;
     var hasRemoteBots = bots.Any(AwBotUiHelpers.IsRemote);
+    var isActiveDeviceRemote = Bridge?.IsActiveDeviceRemote == true;
+    var showHostFilter = hasRemoteBots || isActiveDeviceRemote;
+    var remoteSyncBanner = ResolveRemoteSyncBanner();
 }
 
 <div class="octo-bots-sidebar" data-slot="bot-panel-view" data-bot-count="@bots.Count" data-lang="@LangVersion" data-rev="@Revision">
@@ -108,22 +111,81 @@
                                  Size="ControlSize.Small" />
         }
 
-        <!-- Compact Host Filter (only shown when remote/cloud bots exist) -->
-        @if (hasRemoteBots)
+        <!-- Compact Host Filter (shown when remote/cloud bots exist or active device is remote/cloud) -->
+        @if (showHostFilter)
         {
             <div class="octo-bots-host-pills" data-slot="bot-panel-host-filter">
                 <div class="@(HostFilter == "all" ? "octo-bots-host-pill selected" : "octo-bots-host-pill")"
+                     data-host-filter="all"
                      @onclick="@(() => HostFilter = "all")">
                     <text>@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarFilterAll)</text>
                 </div>
                 <div class="@(HostFilter == "local" ? "octo-bots-host-pill selected" : "octo-bots-host-pill")"
+                     data-host-filter="local"
                      @onclick="@(() => HostFilter = "local")">
                     <text>@AwBotUiHelpers.L(AppLangResourceKind.DeviceSectionLocal)</text>
                 </div>
                 <div class="@(HostFilter == "remote" ? "octo-bots-host-pill selected" : "octo-bots-host-pill")"
+                     data-host-filter="remote"
                      @onclick="@(() => HostFilter = "remote")">
                     <text>@AwBotUiHelpers.L(AppLangResourceKind.DeviceSectionRemote)</text>
                 </div>
+                @if (Bridge is not null)
+                {
+                    <div class="octo-bots-host-refresh-btn"
+                         data-slot="bot-panel-remote-refresh-btn"
+                         title="@AwBotUiHelpers.L(AppLangResourceKind.ExplorerRefresh)"
+                         @onclick="HandleRefreshRemoteBots">
+                        <Icon Document="@ArcIcons.RefreshCw" Size="12px" />
+                    </div>
+                }
+            </div>
+        }
+
+        @if (remoteSyncBanner is { } banner)
+        {
+            var bannerStateKind = banner.IsSyncing
+                ? "syncing"
+                : !string.IsNullOrWhiteSpace(banner.Error)
+                    ? "error"
+                    : "empty";
+            var bannerTitle = banner.IsSyncing
+                ? $"{banner.HostName} · {AwBotUiHelpers.L(AppLangResourceKind.DeviceStatusConnecting)}"
+                : !string.IsNullOrWhiteSpace(banner.Error)
+                    ? $"{banner.HostName} · {AwBotUiHelpers.L(AppLangResourceKind.BotChannelStateError)}"
+                    : $"{banner.HostName} · 0 {AwBotUiHelpers.L(AppLangResourceKind.BotsTitle)}";
+            var retryLabel = !string.IsNullOrWhiteSpace(banner.Error)
+                ? AwBotUiHelpers.L(AppLangResourceKind.RemoteHostSettingsRetry)
+                : AwBotUiHelpers.L(AppLangResourceKind.ExplorerRefresh);
+
+            <div class="@(bannerStateKind == "error" ? "octo-bots-remote-banner error" : "octo-bots-remote-banner")"
+                 data-slot="bot-panel-remote-sync-banner"
+                 data-sync-state="@bannerStateKind"
+                 data-host-id="@banner.HostId">
+                <div class="octo-bots-remote-banner-header">
+                    @if (banner.IsSyncing)
+                    {
+                        <ProgressRing Indeterminate="true" Size="11f" />
+                    }
+                    else
+                    {
+                        <Icon Document="@(banner.IsCloud ? ArcIcons.Cloud : ArcIcons.Server)" Size="12px" />
+                    }
+                    <text class="octo-bots-remote-banner-title">@bannerTitle</text>
+                    @if (!banner.IsSyncing)
+                    {
+                        <div class="octo-bots-remote-retry-btn"
+                             data-slot="bot-panel-remote-retry-btn"
+                             @onclick="@(() => HandleRetryRemoteHostSync(banner.HostId))">
+                            <Icon Document="@ArcIcons.RefreshCw" Size="10px" />
+                            <text>@retryLabel</text>
+                        </div>
+                    }
+                </div>
+                @if (!string.IsNullOrWhiteSpace(banner.Error))
+                {
+                    <text class="octo-bots-remote-banner-detail">@banner.Error</text>
+                }
             </div>
         }
     </div>
@@ -395,9 +457,13 @@
                                                     {
                                                         <text class="octo-bot-inline-tag">@AwBotUiHelpers.L(AppLangResourceKind.BotPausedTag)</text>
                                                     }
-                                                    else if (isRemote)
+                                                    @if (isRemote)
                                                     {
-                                                        <text class="octo-bot-inline-tag remote">@AwBotUiHelpers.FormatHostLabel(capturedBot.HostDeviceKey)</text>
+                                                        <text class="octo-bot-inline-tag remote" data-host-kind="remote">@FormatHostLabel(capturedBot)</text>
+                                                    }
+                                                    else if (showHostFilter)
+                                                    {
+                                                        <text class="octo-bot-inline-tag" data-host-kind="local">@AwBotUiHelpers.L(AppLangResourceKind.DeviceStatusLocal)</text>
                                                     }
                                                 </div>
 
@@ -622,6 +688,12 @@
         {
             _subscribedBridge = Bridge;
             _subscribedBridge.Changed += OnBridgeChanged;
+            if (Bridge.IsActiveDeviceRemote
+                && Bridge.ActiveRemoteHostSyncState is { HasSynced: false, IsSyncing: false } pendingSync
+                && string.IsNullOrWhiteSpace(pendingSync.Error))
+            {
+                _ = Bridge.SyncActiveRemoteHostAsync();
+            }
         }
     }
 
@@ -658,16 +730,80 @@
 
     private void OnBridgeChanged(object? sender, EventArgs e) => Revision++;
 
-    private IReadOnlyList<BotDefinition> GetFilteredBots(IReadOnlyList<BotDefinition> bots) =>
-    [
-        .. bots.Where(b =>
+    private IReadOnlyList<BotDefinition> GetFilteredBots(IReadOnlyList<BotDefinition> bots)
+    {
+        var query = bots.Where(b =>
             (HostFilter == "all"
                 || (HostFilter == "local" && !AwBotUiHelpers.IsRemote(b))
                 || (HostFilter == "remote" && AwBotUiHelpers.IsRemote(b)))
             && (string.IsNullOrWhiteSpace(SearchQuery)
                 || b.Name.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)
-                || b.Chats.Any(c => c.DisplayTitle.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase)))),
-    ];
+                || b.Chats.Any(c => c.DisplayTitle.Contains(SearchQuery, StringComparison.OrdinalIgnoreCase))));
+
+        if (Bridge is { IsActiveDeviceRemote: true } bridge)
+        {
+            query = query.OrderByDescending(b => bridge.MatchesActiveRemoteHost(b));
+        }
+
+        return [.. query];
+    }
+
+    private string FormatHostLabel(BotDefinition bot) =>
+        Bridge is not null
+            ? Bridge.FormatHostDisplayName(bot.HostDeviceKey)
+            : AwBotUiHelpers.FormatHostLabel(bot.HostDeviceKey);
+
+    private AwRemoteBotSyncState? ResolveRemoteSyncBanner()
+    {
+        if (Bridge is null)
+        {
+            return null;
+        }
+
+        if (Bridge.ActiveRemoteHostSyncState is { } activeState
+            && (activeState.IsSyncing
+                || !string.IsNullOrWhiteSpace(activeState.Error)
+                || (activeState.HasSynced && activeState.BotCount == 0)))
+        {
+            return activeState;
+        }
+
+        if (HostFilter == "remote")
+        {
+            return Bridge.RemoteHostSyncStates.FirstOrDefault(static s =>
+                s.IsSyncing || !string.IsNullOrWhiteSpace(s.Error));
+        }
+
+        return null;
+    }
+
+    private void HandleRetryRemoteHostSync(string hostId)
+    {
+        if (Bridge is not null)
+        {
+            _ = Bridge.RetryRemoteHostSyncAsync(hostId);
+        }
+    }
+
+    private void HandleRefreshRemoteBots()
+    {
+        if (Bridge is null)
+        {
+            return;
+        }
+
+        if (Bridge.IsActiveDeviceRemote)
+        {
+            _ = Bridge.RetryRemoteHostSyncAsync(Bridge.ActiveRemoteHostId);
+            return;
+        }
+
+        var syncedHost = Bridge.RemoteHostSyncStates.FirstOrDefault();
+        if (syncedHost is not null)
+        {
+            _ = Bridge.RetryRemoteHostSyncAsync(syncedHost.HostId);
+        }
+    }
 
     private static IReadOnlyList<CategorySection> GroupBotsByCategory(IReadOnlyList<BotDefinition> bots)
     {

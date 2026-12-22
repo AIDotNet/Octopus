@@ -13,7 +13,7 @@
 @using StreamMark.AwAUI.Rendering
 
 <div class="aw-timeline-item" data-slot="timeline-item" data-item-id="@Item.Id" data-kind="@Item.Kind">
-    <ContextMenu Items="@ContextMenuItems">
+    <ContextMenu Items="@ContextMenuItems" OpenChanged="HandleContextMenuOpenChanged">
         <div class="aw-timeline-context-host">
         @if (Item.Kind == AwTimelineItemKind.User)
         {
@@ -485,6 +485,7 @@
                     else if (segment is AwMarkdownSegment markdown && markdown.HasContent)
                     {
                         var liveMarkdown = Item.IsStreaming && !markdown.IsSealed;
+                        var capturedMarkdownId = markdown.Id;
                         <div @key="@markdown.Id" data-slot="timeline-markdown-body" data-segment-id="@markdown.Id">
                             <Markdown Stream="@markdown.Stream"
                                       Text="@(markdown.Stream is null ? markdown.Text : null)"
@@ -493,8 +494,9 @@
                                       ShowStreamCaret="@liveMarkdown"
                                       IsPaced="@liveMarkdown"
                                       OpensLinks="false"
+                                      OnReady="@(md => RegisterMarkdownSegment(capturedMarkdownId, md))"
                                       OnLinkClicked="HandleMarkdownLinkClicked"
-                                      OnSelectionChanged="HandleMarkdownSelectionChanged" />
+                                      OnSelectionChanged="@(() => HandleMarkdownSelectionChanged(capturedMarkdownId))" />
                         </div>
                     }
                 }
@@ -850,7 +852,7 @@
                                         var capturedQuestion = question;
                                         var questionNumber = qIdx + 1;
                                         var showNumber = approval.Questions.Count > 1;
-                                        <div @key="@capturedQuestion.Id"
+                                        <div @key="@($"q-{qIdx}-{capturedQuestion.Id}")"
                                              class="aw-approval-question-block"
                                              data-slot="approval-question-item"
                                              data-question-id="@capturedQuestion.Id"
@@ -863,15 +865,15 @@
                                             }
                                             @if (capturedQuestion.HasOptions)
                                             {
-                                                <div style="display: flex; flex-direction: column; gap: 4px;">
+                                                <div style="display: flex; flex-direction: column; gap: 4px; width: 100%;">
                                                     @for (var oi = 0; oi < capturedQuestion.Options.Count; oi++)
                                                     {
                                                         var opt = capturedQuestion.Options[oi];
                                                         var capturedOpt = opt;
                                                         var selected = capturedQuestion.IsOptionSelected(capturedOpt.Id);
-                                                        <div @key="@($"qo-{capturedQuestion.Id}-{oi}-{capturedOpt.Id}")"
+                                                        <div @key="@($"qo-{qIdx}-{capturedQuestion.Id}-{oi}-{capturedOpt.Id}")"
                                                              class="@(selected ? "aw-chip-choice selected" : "aw-chip-choice")"
-                                                             style="display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 5px 9px;"
+                                                             style="display: flex; flex-direction: column; align-items: flex-start; gap: 1px; padding: 5px 9px; width: 100%; box-sizing: border-box;"
                                                              data-slot="approval-choice-chip"
                                                              data-question-id="@capturedQuestion.Id"
                                                              data-option-id="@capturedOpt.Id"
@@ -1106,7 +1108,9 @@
     private AwAgentGuiTabState? _subscribedHostState;
     private AwPluginRuntimeHost? _subscribedPluginHost;
     private readonly List<AwToolCallStep> _subscribedToolSteps = [];
+    private readonly List<AwApprovalQuestionState> _subscribedApprovalQuestions = [];
     private readonly List<AwPluginLiveSurface> _mountedTimelineCards = [];
+    private readonly Dictionary<string, global::AwA.Arc.Markdown> _mountedMarkdowns = new(StringComparer.Ordinal);
     private AwPluginLiveSurface? _activeTimelinePopover;
     private string? _activeTimelinePopoverKey;
     private string? _lastTimelineCardFingerprint;
@@ -1115,6 +1119,7 @@
     private IDisposable? _elapsedTimer;
 
     private bool IsHostCurrentlyVisible => HostState?.IsHostVisible ?? true;
+    private bool _contextMenuOpened;
     private IReadOnlyList<ArcMenuItem>? _cachedContextMenuItems;
     private AwTimelineMessageItem? _cachedMenuItemRef;
     private string? _cachedMenuText;
@@ -1129,18 +1134,74 @@
     private void HandleMarkdownLinkClicked(LinkClickedEventArgs args) =>
         OnLinkClicked?.Invoke(args.Url);
 
-    private void HandleMarkdownSelectionChanged()
+    private void RegisterMarkdownSegment(string segmentId, global::AwA.Arc.Markdown markdown)
+    {
+        if (!string.IsNullOrEmpty(segmentId))
+        {
+            _mountedMarkdowns[segmentId] = markdown;
+        }
+    }
+
+    private string? TryGetMarkdownSelectedText(string segmentId)
+    {
+        if (_mountedMarkdowns.TryGetValue(segmentId, out var md))
+        {
+            var text = md.GetSelectedText();
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                return text;
+            }
+        }
+
+        return null;
+    }
+
+    private string? TryGetAnyMarkdownSelectedText()
+    {
+        foreach (var md in _mountedMarkdowns.Values)
+        {
+            var text = md.GetSelectedText();
+            if (!string.IsNullOrWhiteSpace(text))
+            {
+                return text;
+            }
+        }
+
+        return null;
+    }
+
+    private void ClearMarkdownSelections()
+    {
+        foreach (var md in _mountedMarkdowns.Values)
+        {
+            md.View?.Selection.Clear();
+        }
+    }
+
+    private void HandleClearSelectionRequested()
+    {
+        ClearMarkdownSelections();
+    }
+
+    private void HandleMarkdownSelectionChanged(string segmentId)
     {
         if (HostState is null)
         {
             return;
         }
 
-        var selected = Root?.Selection is { HasSelection: true } sel ? sel.SelectedText : null;
+        // AwA.Arc.Markdown maintains its own selection model separate from Root.Selection.
+        var selected = TryGetMarkdownSelectedText(segmentId)
+            ?? (Root?.Selection is { HasSelection: true } sel ? sel.SelectedText : null);
         if (!string.IsNullOrWhiteSpace(selected))
         {
             var role = Item.Kind == AwTimelineItemKind.User ? "user" : "assistant";
             HostState.SetPendingSelectionQuote(selected, role, Item.Id);
+        }
+        else if (string.Equals(HostState.PendingSelectionMessageId, Item.Id, StringComparison.Ordinal)
+            && TryGetAnyMarkdownSelectedText() is null)
+        {
+            HostState.ClearPendingSelectionQuote();
         }
     }
 
@@ -1153,13 +1214,16 @@
         }
 
         var sourceRole = Item.Kind == AwTimelineItemKind.User ? "user" : "assistant";
-        var selected = Root?.Selection is { HasSelection: true } sel && !string.IsNullOrWhiteSpace(sel.SelectedText)
+        var markdownSelected = TryGetAnyMarkdownSelectedText();
+        var rootSelected = Root?.Selection is { HasSelection: true } sel && !string.IsNullOrWhiteSpace(sel.SelectedText)
             ? sel.SelectedText
             : null;
+        var selected = !string.IsNullOrWhiteSpace(markdownSelected) ? markdownSelected : rootSelected;
         string excerpt;
         if (!string.IsNullOrWhiteSpace(selected))
         {
             excerpt = AwQuoteChip.TruncateExcerpt(selected, AwQuoteChip.MaxExcerptChars);
+            ClearMarkdownSelections();
             Root?.Selection.Clear();
             HostState?.ClearPendingSelectionQuote();
         }
@@ -1194,10 +1258,26 @@
         }
     }
 
+    private void HandleContextMenuOpenChanged(bool open)
+    {
+        if (open && !_contextMenuOpened)
+        {
+            _contextMenuOpened = true;
+            Invalidate();
+        }
+    }
+
     private IReadOnlyList<ArcMenuItem> ContextMenuItems
     {
         get
         {
+            // Defer FilePathDetector token scanning and filesystem existence checks until the user
+            // actually opens this row's context menu, avoiding synchronous stat() bursts while loading or scrolling.
+            if (!_contextMenuOpened)
+            {
+                return [];
+            }
+
             var searchableText = Item.EffectiveSearchableText;
             var isStreaming = Item.IsStreaming;
             if (_cachedContextMenuItems is not null
@@ -1262,10 +1342,13 @@
 
     protected override void OnUnmount()
     {
+        _contextMenuOpened = false;
+        _cachedContextMenuItems = null;
         StopElapsedTicker();
         UnsubscribePluginHost();
         CloseActiveTimelinePopover();
         DisposeMountedTimelineCards();
+        _mountedMarkdowns.Clear();
         UnsubscribeHostState();
         UnsubscribeItem();
     }
@@ -1273,6 +1356,41 @@
     protected override void AdoptProps(global::AwAUI.UI.Component other)
     {
         var next = (AwAgentTimelineMessageRow)other;
+        if (!ReferenceEquals(Item, next.Item))
+        {
+            _contextMenuOpened = false;
+            _cachedContextMenuItems = null;
+            if (_mountedMarkdowns.Count > 0)
+            {
+                var liveIds = new HashSet<string>(StringComparer.Ordinal);
+                foreach (var seg in next.Item.GetRenderSegments())
+                {
+                    if (seg is AwMarkdownSegment mdSeg && mdSeg.HasContent)
+                    {
+                        liveIds.Add(mdSeg.Id);
+                    }
+                }
+
+                List<string>? staleIds = null;
+                foreach (var key in _mountedMarkdowns.Keys)
+                {
+                    if (!liveIds.Contains(key))
+                    {
+                        staleIds ??= [];
+                        staleIds.Add(key);
+                    }
+                }
+
+                if (staleIds is not null)
+                {
+                    foreach (var staleId in staleIds)
+                    {
+                        _mountedMarkdowns.Remove(staleId);
+                    }
+                }
+            }
+        }
+
         Item = next.Item;
         HostState = next.HostState;
         PluginHost = next.PluginHost;
@@ -1570,6 +1688,7 @@
         if (_subscribedHostState is not null)
         {
             _subscribedHostState.HostVisibilityChanged += HandleHostVisibilityChanged;
+            _subscribedHostState.SelectionClearRequested += HandleClearSelectionRequested;
         }
     }
 
@@ -1581,6 +1700,7 @@
         }
 
         _subscribedHostState.HostVisibilityChanged -= HandleHostVisibilityChanged;
+        _subscribedHostState.SelectionClearRequested -= HandleClearSelectionRequested;
         _subscribedHostState = null;
     }
 
@@ -1610,7 +1730,74 @@
         if (_subscribedApproval is not null)
         {
             _subscribedApproval.PropertyChanged += HandleItemChanged;
+            _subscribedApproval.Questions.CollectionChanged += HandleApprovalCollectionChanged;
+            _subscribedApproval.QuestionOptions.CollectionChanged += HandleApprovalCollectionChanged;
+            _subscribedApproval.ActionOptions.CollectionChanged += HandleApprovalCollectionChanged;
+            _subscribedApproval.PlanSteps.CollectionChanged += HandleApprovalCollectionChanged;
+            SyncApprovalQuestionSubscriptions();
         }
+    }
+
+    private void SyncApprovalQuestionSubscriptions()
+    {
+        foreach (var q in _subscribedApprovalQuestions)
+        {
+            q.PropertyChanged -= HandleApprovalQuestionChanged;
+            q.Options.CollectionChanged -= HandleApprovalQuestionCollectionChanged;
+            q.SelectedOptionIds.CollectionChanged -= HandleApprovalQuestionCollectionChanged;
+        }
+
+        _subscribedApprovalQuestions.Clear();
+        if (_subscribedApproval is null)
+        {
+            return;
+        }
+
+        foreach (var q in _subscribedApproval.Questions)
+        {
+            q.PropertyChanged += HandleApprovalQuestionChanged;
+            q.Options.CollectionChanged += HandleApprovalQuestionCollectionChanged;
+            q.SelectedOptionIds.CollectionChanged += HandleApprovalQuestionCollectionChanged;
+            _subscribedApprovalQuestions.Add(q);
+        }
+    }
+
+    private void HandleApprovalCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (_subscribedApproval is not null && ReferenceEquals(sender, _subscribedApproval.Questions))
+        {
+            SyncApprovalQuestionSubscriptions();
+        }
+
+        if (!IsHostCurrentlyVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+
+        Invalidate();
+    }
+
+    private void HandleApprovalQuestionChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (!IsHostCurrentlyVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+
+        Invalidate();
+    }
+
+    private void HandleApprovalQuestionCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    {
+        if (!IsHostCurrentlyVisible)
+        {
+            _dirtyWhileHidden = true;
+            return;
+        }
+
+        Invalidate();
     }
 
     private void SyncToolStepSubscriptions()
@@ -1648,9 +1835,22 @@
 
         _subscribedToolSteps.Clear();
 
+        foreach (var q in _subscribedApprovalQuestions)
+        {
+            q.PropertyChanged -= HandleApprovalQuestionChanged;
+            q.Options.CollectionChanged -= HandleApprovalQuestionCollectionChanged;
+            q.SelectedOptionIds.CollectionChanged -= HandleApprovalQuestionCollectionChanged;
+        }
+
+        _subscribedApprovalQuestions.Clear();
+
         if (_subscribedApproval is not null)
         {
             _subscribedApproval.PropertyChanged -= HandleItemChanged;
+            _subscribedApproval.Questions.CollectionChanged -= HandleApprovalCollectionChanged;
+            _subscribedApproval.QuestionOptions.CollectionChanged -= HandleApprovalCollectionChanged;
+            _subscribedApproval.ActionOptions.CollectionChanged -= HandleApprovalCollectionChanged;
+            _subscribedApproval.PlanSteps.CollectionChanged -= HandleApprovalCollectionChanged;
             _subscribedApproval = null;
         }
 

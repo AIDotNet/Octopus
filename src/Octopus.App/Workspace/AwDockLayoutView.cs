@@ -4,6 +4,7 @@ using AwA.Arc.Dock;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
+using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Shell;
 using Octopus.Core.Common;
@@ -27,10 +28,23 @@ public sealed class AwDockLayoutView : Component
     /// <summary>Maximum number of recently active panes kept mounted (hidden via <c>display: none</c>) per dock group for instant tab switching.</summary>
     public const int MaxWarmMountedPanesPerGroup = 3;
 
+    /// <summary>Horizontal breathing room (px) kept around a newly revealed tab so it clears the edge fade masks.</summary>
+    public const double TabRevealEdgePadding = 24.0;
+
+    private const float TabFadeMaskWidthPx = 22f;
+
+    private static readonly ScrollAnimation TabRevealAnimation = new()
+    {
+        Duration = TimeSpan.FromMilliseconds(160),
+        Easing = ScrollEasing.EaseOut,
+    };
+
     private readonly Ref<Element> _layoutRootRef = new();
+    private readonly Ref<Element> _tabListSearchRef = new();
     private readonly Dictionary<string, Ref<Element>> _groupStripRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Ref<Element>> _groupBodyRefs = new(StringComparer.Ordinal);
     private readonly Dictionary<string, Ref<Element>> _tabRefs = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, GroupTabStripState> _groupStripStates = new(StringComparer.Ordinal);
     private readonly Dictionary<string, List<string>> _warmPaneOrderByGroup = new(StringComparer.Ordinal);
     private readonly HashSet<string> _liveGroupsScratch = new(StringComparer.Ordinal);
     private readonly HashSet<string> _livePanesScratch = new(StringComparer.Ordinal);
@@ -38,7 +52,12 @@ public sealed class AwDockLayoutView : Component
     private readonly HashSet<string> _warmSetScratch = new(StringComparer.Ordinal);
     private readonly Dictionary<string, HashSet<string>> _panesByGroupScratch = new(StringComparer.Ordinal);
 
+    private UIRoot? _subscribedRoot;
     private string? _openMenuGroupId;
+    private string? _openTabListGroupId;
+    private string _tabListFilter = string.Empty;
+    private int _tabListHighlightIndex;
+    private bool _focusTabListSearchOnNextLayout;
     private DockSplit? _draggingSplit;
     private int _draggingIndex;
     private double _dragLastCoord;
@@ -72,6 +91,12 @@ public sealed class AwDockLayoutView : Component
 
     /// <summary>Optional dock-mutation version supplied by <see cref="AwWorkspaceView"/> so pane-content swaps (e.g. detach/reattach) rebuild cleanly.</summary>
     public int DockVersion { get; set; }
+
+    /// <summary>Optional pane ID requested to scroll into view (e.g. re-clicking an already-active sidebar session).</summary>
+    public string? RevealPaneId { get; set; }
+
+    /// <summary>Monotonically incremented counter accompanying <see cref="RevealPaneId"/>.</summary>
+    public int RevealVersion { get; set; }
 
     public Node? EmptyContent { get; set; }
 
@@ -129,6 +154,59 @@ public sealed class AwDockLayoutView : Component
     public DockPane? DraggingPane => _isDraggingTab ? _pendingDragPane : null;
 
     public DockDropZone? ActiveDropZone => _dropBodyZone;
+
+    /// <summary>
+    /// Computes the horizontal scroll offset required to keep a tab fully visible inside its strip viewport
+    /// with <paramref name="edgePadding"/> px of clearance from the left/right fade masks.
+    /// Returns <paramref name="currentOffsetX"/> unchanged when the tab is already within the safe visible region.
+    /// </summary>
+    public static double ComputeScrollOffsetToRevealTab(
+        double currentOffsetX,
+        double maxOffsetX,
+        double viewportLeft,
+        double viewportRight,
+        double tabLeft,
+        double tabRight,
+        double edgePadding = TabRevealEdgePadding)
+    {
+        var viewportWidth = viewportRight - viewportLeft;
+        var tabWidth = tabRight - tabLeft;
+        if (maxOffsetX <= 0.5 || viewportWidth <= 0.0 || tabWidth <= 0.0)
+        {
+            return 0.0;
+        }
+
+        var contentTabLeft = currentOffsetX + (tabLeft - viewportLeft);
+        var contentTabRight = currentOffsetX + (tabRight - viewportLeft);
+        if (tabWidth >= viewportWidth)
+        {
+            return Math.Clamp(contentTabLeft, 0.0, maxOffsetX);
+        }
+
+        var pad = Math.Min(Math.Max(0.0, edgePadding), (viewportWidth - tabWidth) * 0.5);
+        var safeLeft = currentOffsetX + pad;
+        var safeRight = currentOffsetX + viewportWidth - pad;
+
+        var target = currentOffsetX;
+        if (contentTabLeft < safeLeft)
+        {
+            target = contentTabLeft - pad;
+        }
+        else if (contentTabRight > safeRight)
+        {
+            target = contentTabRight - viewportWidth + pad;
+        }
+
+        return Math.Clamp(target, 0.0, maxOffsetX);
+    }
+
+    /// <summary>Returns the current horizontal scroll offset (px) for the specified dock group's tab strip.</summary>
+    public double GetGroupTabScrollOffsetX(string groupId) =>
+        _groupStripStates.TryGetValue(groupId, out var state) ? state.ScrollController.OffsetX : 0.0;
+
+    /// <summary>Returns <see langword="true"/> when the specified dock group's tab strip currently overflows its viewport.</summary>
+    public bool IsGroupTabStripOverflowing(string groupId) =>
+        _groupStripStates.TryGetValue(groupId, out var state) && state.HasOverflow;
 
     /// <summary>
     /// Computes the drop zone for a pointer position local to a <see cref="DockGroup"/> body rectangle.
@@ -279,15 +357,18 @@ public sealed class AwDockLayoutView : Component
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
+        SubscribeRootLayout();
         if (Workspace is not null)
         {
             Workspace.Changed += OnWorkspaceChanged;
             Workspace.ActivePaneChanged += OnActivePaneChanged;
+            QueueInitialGroupReveals();
         }
     }
 
     protected override void OnUnmount()
     {
+        UnsubscribeRootLayout();
         if (Workspace is not null)
         {
             Workspace.Changed -= OnWorkspaceChanged;
@@ -296,6 +377,12 @@ public sealed class AwDockLayoutView : Component
 
         ResetTabDragState(clearSuppressClick: true);
         _draggingSplit = null;
+        _openMenuGroupId = null;
+        _openTabListGroupId = null;
+        _tabListFilter = string.Empty;
+        _tabListHighlightIndex = 0;
+        _focusTabListSearchOnNextLayout = false;
+        ClearGroupStripStates();
         _groupStripRefs.Clear();
         _groupBodyRefs.Clear();
         _tabRefs.Clear();
@@ -310,6 +397,7 @@ public sealed class AwDockLayoutView : Component
     protected override Node Build()
     {
         _ = _renderVersion;
+        SubscribeRootLayout();
         var rootNode = UnwrapRoot(Workspace?.Root);
         if (rootNode is null)
         {
@@ -331,14 +419,14 @@ public sealed class AwDockLayoutView : Component
             Children = [RenderDockNode(rootNode, isTopLeft: true, isTopRight: true)],
         };
 
-        if (!string.IsNullOrEmpty(_openMenuGroupId))
+        if (!string.IsNullOrEmpty(_openMenuGroupId) || !string.IsNullOrEmpty(_openTabListGroupId))
         {
             container.Children.Add(new Div
             {
                 Style = "position: absolute; inset: 0; z-index: 38; background-color: transparent;",
                 OnPointerDown = _ =>
                 {
-                    _openMenuGroupId = null;
+                    CloseAllPopovers();
                     Bump();
                 },
             });
@@ -382,6 +470,7 @@ public sealed class AwDockLayoutView : Component
         other is AwDockLayoutView o
         && ReferenceEquals(Workspace, o.Workspace)
         && DockVersion == o.DockVersion
+        && RevealVersion == o.RevealVersion
         && (TopBarChromeKey.HasValue && o.TopBarChromeKey.HasValue
             ? TopBarChromeKey.Value == o.TopBarChromeKey.Value
             : ReferenceEquals(TopLeading, o.TopLeading) && ReferenceEquals(TopTrailing, o.TopTrailing));
@@ -389,7 +478,8 @@ public sealed class AwDockLayoutView : Component
     protected override void AdoptProps(Component other)
     {
         var o = (AwDockLayoutView)other;
-        if (!ReferenceEquals(Workspace, o.Workspace))
+        var workspaceChanged = !ReferenceEquals(Workspace, o.Workspace);
+        if (workspaceChanged)
         {
             if (IsMounted && Workspace is not null)
             {
@@ -399,6 +489,8 @@ public sealed class AwDockLayoutView : Component
 
             ResetTabDragState(clearSuppressClick: true);
             _draggingSplit = null;
+            CloseAllPopovers();
+            ClearGroupStripStates();
             _groupStripRefs.Clear();
             _groupBodyRefs.Clear();
             _tabRefs.Clear();
@@ -410,13 +502,20 @@ public sealed class AwDockLayoutView : Component
             {
                 Workspace.Changed += OnWorkspaceChanged;
                 Workspace.ActivePaneChanged += OnActivePaneChanged;
+                QueueInitialGroupReveals();
             }
         }
+
+        var revealRequested = !workspaceChanged
+            && RevealVersion != o.RevealVersion
+            && !string.IsNullOrWhiteSpace(o.RevealPaneId);
 
         TopLeading = o.TopLeading;
         TopTrailing = o.TopTrailing;
         TopBarChromeKey = o.TopBarChromeKey;
         DockVersion = o.DockVersion;
+        RevealPaneId = o.RevealPaneId;
+        RevealVersion = o.RevealVersion;
         EmptyContent = o.EmptyContent;
         OnActivatePane = o.OnActivatePane;
         OnHydratePane = o.OnHydratePane;
@@ -441,11 +540,24 @@ public sealed class AwDockLayoutView : Component
         IsPaneActiveIndicator = o.IsPaneActiveIndicator;
         OnDragStart = o.OnDragStart;
         OnTitleDoubleClick = o.OnTitleDoubleClick;
+
+        if (revealRequested && IsMounted && Workspace is not null)
+        {
+            RequestRevealPaneById(o.RevealPaneId!, instant: false);
+        }
     }
 
     private void OnWorkspaceChanged(object? sender, EventArgs e) => Bump();
 
-    private void OnActivePaneChanged(object? sender, DockPaneEventArgs e) => Bump();
+    private void OnActivePaneChanged(object? sender, DockPaneEventArgs e)
+    {
+        if (e.Pane?.Group is { } group)
+        {
+            RequestRevealPane(group.Id, e.Pane.Id, instant: false);
+        }
+
+        Bump();
+    }
 
     private void Bump()
     {
@@ -543,7 +655,24 @@ public sealed class AwDockLayoutView : Component
     {
         var activePane = group.ActivePane ?? group.Panes.FirstOrDefault();
         var isMenuOpen = string.Equals(_openMenuGroupId, group.Id, StringComparison.Ordinal);
+        var isTabListOpen = string.Equals(_openTabListGroupId, group.Id, StringComparison.Ordinal);
         var capturedGroup = group;
+        var stripState = GetOrCreateGroupStripState(group.Id);
+
+        if (activePane is not null
+            && !string.Equals(stripState.LastActivePaneId, activePane.Id, StringComparison.Ordinal))
+        {
+            var isInitial = stripState.LastActivePaneId is null;
+            stripState.LastActivePaneId = activePane.Id;
+            stripState.PendingRevealPaneId = activePane.Id;
+            stripState.PendingRevealInstant = isInitial;
+            stripState.PendingRevealRetries = 3;
+        }
+        else if (activePane is null)
+        {
+            stripState.LastActivePaneId = null;
+            stripState.PendingRevealPaneId = null;
+        }
 
         var stripChildren = new NodeList();
 
@@ -571,63 +700,9 @@ public sealed class AwDockLayoutView : Component
             }
 
             var tabContent = new NodeList();
-            var activityIndicator = ResolveActivityIndicator(pane);
-            if (activityIndicator is { Slug: "running" })
-            {
-                tabContent.Add(new Div
-                {
-                    Class = "octopus-dock-tab-activity",
-                    Style = "display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; flex-shrink: 0;",
-                    Attributes =
-                    {
-                        ["data-slot"] = "dock-tab-activity",
-                        ["data-activity"] = "running",
-                    },
-                    Children = [Octopus.App.Sidebar.AwSidebarStyles.BuildCalmRing(12)],
-                });
-            }
-            else if (activityIndicator is { Slug: "done" } doneActivity)
-            {
-                tabContent.Add(new Div
-                {
-                    Class = "octopus-dock-tab-activity",
-                    Style = $"display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; flex-shrink: 0; color: {doneActivity.Color};",
-                    Attributes =
-                    {
-                        ["data-slot"] = "dock-tab-activity",
-                        ["data-activity"] = "done",
-                    },
-                    Children = [new Icon { Document = ArcIcons.Check, Size = "13px" }],
-                });
-            }
-            else
-            {
-                if (pane.Icon is { } paneIcon)
-                {
-                    tabContent.Add(new Div
-                    {
-                        Class = "octopus-dock-tab-icon",
-                        Style = "display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; opacity: 0.85;",
-                        Attributes = { ["data-slot"] = "dock-tab-icon" },
-                        Children = [new Icon { Document = paneIcon, Size = "13px" }],
-                    });
-                }
+            AppendPaneLeadingGlyph(tabContent, pane);
 
-                if (activityIndicator is { } activity)
-                {
-                    tabContent.Add(new Div
-                    {
-                        Class = "octopus-dock-tab-activity",
-                        Style = $"width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background-color: {activity.Color};",
-                        Attributes =
-                        {
-                            ["data-slot"] = "dock-tab-activity",
-                            ["data-activity"] = activity.Slug,
-                        },
-                    });
-                }
-            }
-
+            var displayTitle = string.IsNullOrWhiteSpace(pane.Title) ? pane.Id : pane.Title;
             var isRenaming = string.Equals(_renamingPaneId, pane.Id, StringComparison.Ordinal);
             if (isRenaming)
             {
@@ -664,7 +739,7 @@ public sealed class AwDockLayoutView : Component
             }
             else
             {
-                tabContent.Add(new Text(string.IsNullOrWhiteSpace(pane.Title) ? pane.Id : pane.Title)
+                tabContent.Add(new Text(displayTitle)
                 {
                     Class = "octopus-dock-tab-title",
                 });
@@ -713,6 +788,7 @@ public sealed class AwDockLayoutView : Component
                     ["data-pane-id"] = pane.Id,
                     ["data-active"] = isSelected ? "true" : "false",
                     ["data-window-region"] = "client",
+                    ["title"] = displayTitle,
                 },
                 OnPointerDown = e =>
                 {
@@ -771,12 +847,61 @@ public sealed class AwDockLayoutView : Component
             });
         }
 
+        var leftFadeOpacity = stripState.LastLeftFadeOpacity >= 0f ? stripState.LastLeftFadeOpacity : 0f;
+        var rightFadeOpacity = stripState.LastRightFadeOpacity >= 0f ? stripState.LastRightFadeOpacity : 0f;
         stripChildren.Add(new Div
         {
-            Key = "dock-strip-tabs",
-            Class = "octopus-dock-tabs-row",
-            Attributes = { ["data-window-region"] = "client" },
-            Children = tabsRow,
+            Key = "dock-strip-tabs-viewport",
+            Class = "octopus-dock-tabs-viewport",
+            Attributes =
+            {
+                ["data-slot"] = "dock-tabs-viewport",
+                ["data-overflow"] = stripState.HasOverflow ? "true" : "false",
+                ["data-can-scroll-left"] = stripState.CanScrollLeft ? "true" : "false",
+                ["data-can-scroll-right"] = stripState.CanScrollRight ? "true" : "false",
+                ["data-window-region"] = "client",
+            },
+            Children =
+            [
+                new Div
+                {
+                    Key = "dock-strip-tabs",
+                    Ref = stripState.ViewportRef,
+                    ScrollController = stripState.ScrollController,
+                    Class = "octopus-dock-tabs-row",
+                    Attributes =
+                    {
+                        ["data-slot"] = "dock-tabs-row",
+                        ["data-window-region"] = "client",
+                    },
+                    OnWheel = e => HandleTabsWheel(stripState, e),
+                    Children = tabsRow,
+                },
+                new Div
+                {
+                    Key = "dock-strip-fade-left",
+                    Ref = stripState.LeftFadeRef,
+                    Class = "octopus-dock-tabs-fade left",
+                    Style = FormattableString.Invariant($"opacity: {leftFadeOpacity:0.###};"),
+                    Attributes =
+                    {
+                        ["aria-hidden"] = "true",
+                        ["data-slot"] = "dock-tabs-fade-left",
+                    },
+                },
+                new Div
+                {
+                    Key = "dock-strip-fade-right",
+                    Ref = stripState.RightFadeRef,
+                    Class = "octopus-dock-tabs-fade right",
+                    Style = FormattableString.Invariant($"opacity: {rightFadeOpacity:0.###};"),
+                    Attributes =
+                    {
+                        ["aria-hidden"] = "true",
+                        ["data-slot"] = "dock-tabs-fade-right",
+                    },
+                },
+            ],
         });
 
         // Inline "+" button right after the last tab
@@ -795,7 +920,7 @@ public sealed class AwDockLayoutView : Component
             OnClick = e =>
             {
                 e.StopPropagation();
-                _openMenuGroupId = null;
+                CloseAllPopovers();
                 OnAddTabRequested?.Invoke(capturedGroup, e.Position.X);
             },
             Children = [new Icon { Document = ArcIcons.Plus, Size = "14px" }],
@@ -833,28 +958,111 @@ public sealed class AwDockLayoutView : Component
         };
         stripChildren.Add(dragSpacer);
 
-        // Right-side actions: per-group "..." split/overflow menu + TopTrailing (indicators, RunConfigs, PanelRight, captions)
-        var rightActions = new NodeList
+        // Right-side actions: overflow controls (only when tabs overflow) + per-group "..." menu + TopTrailing
+        var rightActions = new NodeList();
+        if (stripState.HasOverflow || isTabListOpen)
         {
-            new Div
+            var scrollLeftLabel = AppLangResources.Get(AppLangResourceKind.TabStripScrollLeft);
+            var scrollRightLabel = AppLangResources.Get(AppLangResourceKind.TabStripScrollRight);
+            var allTabsLabel = AppLangResources.Get(AppLangResourceKind.TabStripAllTabs);
+
+            rightActions.Add(new Div
             {
-                Class = isMenuOpen ? "octopus-dock-action-btn active" : "octopus-dock-action-btn",
+                Key = "dock-scroll-left",
+                Class = stripState.CanScrollLeft ? "octopus-dock-scroll-btn" : "octopus-dock-scroll-btn disabled",
                 Attributes =
                 {
-                    ["data-action"] = "dock-group-menu",
+                    ["data-action"] = "dock-scroll-tabs-left",
+                    ["data-disabled"] = stripState.CanScrollLeft ? "false" : "true",
                     ["data-window-region"] = "client",
-                    ["aria-label"] = AppLangResources.Get(AppLangResourceKind.SplitRight),
+                    ["title"] = scrollLeftLabel,
+                    ["aria-label"] = scrollLeftLabel,
                 },
                 OnPointerDown = e => e.StopPropagation(),
                 OnClick = e =>
                 {
                     e.StopPropagation();
-                    _openMenuGroupId = isMenuOpen ? null : capturedGroup.Id;
-                    Bump();
+                    if (stripState.CanScrollLeft)
+                    {
+                        ScrollGroupTabsBy(stripState, -1);
+                    }
                 },
-                Children = [new Icon { Document = ArcIcons.Ellipsis, Size = "14px" }],
+                Children = [new Icon { Document = ArcIcons.ChevronLeft, Size = "13px" }],
+            });
+
+            rightActions.Add(new Div
+            {
+                Key = "dock-scroll-right",
+                Class = stripState.CanScrollRight ? "octopus-dock-scroll-btn" : "octopus-dock-scroll-btn disabled",
+                Attributes =
+                {
+                    ["data-action"] = "dock-scroll-tabs-right",
+                    ["data-disabled"] = stripState.CanScrollRight ? "false" : "true",
+                    ["data-window-region"] = "client",
+                    ["title"] = scrollRightLabel,
+                    ["aria-label"] = scrollRightLabel,
+                },
+                OnPointerDown = e => e.StopPropagation(),
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    if (stripState.CanScrollRight)
+                    {
+                        ScrollGroupTabsBy(stripState, 1);
+                    }
+                },
+                Children = [new Icon { Document = ArcIcons.ChevronRight, Size = "13px" }],
+            });
+
+            rightActions.Add(new Div
+            {
+                Key = "dock-tabs-picker",
+                Ref = stripState.PickerTriggerRef,
+                Class = isTabListOpen ? "octopus-dock-tabs-picker-btn active" : "octopus-dock-tabs-picker-btn",
+                Attributes =
+                {
+                    ["data-action"] = "dock-group-tabs-picker",
+                    ["data-tab-count"] = group.Panes.Count.ToString(CultureInfo.InvariantCulture),
+                    ["data-window-region"] = "client",
+                    ["title"] = allTabsLabel,
+                    ["aria-label"] = allTabsLabel,
+                },
+                OnPointerDown = e => e.StopPropagation(),
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    ToggleGroupTabList(capturedGroup.Id);
+                },
+                Children =
+                [
+                    new Text(group.Panes.Count.ToString(CultureInfo.InvariantCulture)),
+                    new Icon { Document = ArcIcons.ChevronDown, Size = "12px" },
+                ],
+            });
+        }
+
+        rightActions.Add(new Div
+        {
+            Key = "dock-group-menu-btn",
+            Ref = stripState.MenuTriggerRef,
+            Class = isMenuOpen ? "octopus-dock-action-btn active" : "octopus-dock-action-btn",
+            Attributes =
+            {
+                ["data-action"] = "dock-group-menu",
+                ["data-window-region"] = "client",
+                ["aria-label"] = AppLangResources.Get(AppLangResourceKind.SplitRight),
             },
-        };
+            OnPointerDown = e => e.StopPropagation(),
+            OnClick = e =>
+            {
+                e.StopPropagation();
+                _openTabListGroupId = null;
+                _tabListFilter = string.Empty;
+                _openMenuGroupId = isMenuOpen ? null : capturedGroup.Id;
+                Bump();
+            },
+            Children = [new Icon { Document = ArcIcons.Ellipsis, Size = "14px" }],
+        });
 
         if (isTopRight && TopTrailing is not null)
         {
@@ -973,9 +1181,14 @@ public sealed class AwDockLayoutView : Component
         };
 
         var groupChildren = new NodeList { strip, body };
+        if (isTabListOpen)
+        {
+            groupChildren.Add(BuildGroupTabsPopover(capturedGroup, stripState, isTopRight));
+        }
+
         if (isMenuOpen)
         {
-            groupChildren.Add(BuildGroupOverflowMenu(capturedGroup, isTopRight));
+            groupChildren.Add(BuildGroupOverflowMenu(capturedGroup, stripState, isTopRight));
         }
 
         return new Div
@@ -991,12 +1204,353 @@ public sealed class AwDockLayoutView : Component
         };
     }
 
+    private void AppendPaneLeadingGlyph(NodeList container, DockPane pane)
+    {
+        var activityIndicator = ResolveActivityIndicator(pane);
+        if (activityIndicator is { Slug: "running" })
+        {
+            container.Add(new Div
+            {
+                Class = "octopus-dock-tab-activity",
+                Style = "display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; flex-shrink: 0;",
+                Attributes =
+                {
+                    ["data-slot"] = "dock-tab-activity",
+                    ["data-activity"] = "running",
+                },
+                Children = [Octopus.App.Sidebar.AwSidebarStyles.BuildCalmRing(12)],
+            });
+            return;
+        }
+
+        if (activityIndicator is { Slug: "done" } doneActivity)
+        {
+            container.Add(new Div
+            {
+                Class = "octopus-dock-tab-activity",
+                Style = $"display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; flex-shrink: 0; color: {doneActivity.Color};",
+                Attributes =
+                {
+                    ["data-slot"] = "dock-tab-activity",
+                    ["data-activity"] = "done",
+                },
+                Children = [new Icon { Document = ArcIcons.Check, Size = "13px" }],
+            });
+            return;
+        }
+
+        if (pane.Icon is { } paneIcon)
+        {
+            container.Add(new Div
+            {
+                Class = "octopus-dock-tab-icon",
+                Style = "display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; opacity: 0.85;",
+                Attributes = { ["data-slot"] = "dock-tab-icon" },
+                Children = [new Icon { Document = paneIcon, Size = "13px" }],
+            });
+        }
+
+        if (activityIndicator is { } activity)
+        {
+            container.Add(new Div
+            {
+                Class = "octopus-dock-tab-activity",
+                Style = $"width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background-color: {activity.Color};",
+                Attributes =
+                {
+                    ["data-slot"] = "dock-tab-activity",
+                    ["data-activity"] = activity.Slug,
+                },
+            });
+        }
+    }
+
     private bool CanCreateAdditionalSplitGroup() =>
         Workspace is not null && SplitScreenPolicy.CanCreateSplitGroup(Workspace.AllGroups().Count());
 
-    private Node BuildGroupOverflowMenu(DockGroup group, bool isTopRight)
+    private string ResolvePopoverRightOffset(DockGroup group, Ref<Element> triggerRef, double popoverWidth, bool isTopRight)
     {
-        var rightOffset = isTopRight ? "42px" : "8px";
+        if (_groupStripRefs.TryGetValue(group.Id, out var stripRef)
+            && stripRef.Current is { } stripEl
+            && triggerRef.Current is { } triggerEl)
+        {
+            var stripRect = stripEl.GetBoundingRect();
+            var triggerRect = triggerEl.GetBoundingRect();
+            if (stripRect.Width > 0.0 && triggerRect.Width > 0.0)
+            {
+                var maxRight = Math.Max(6.0, stripRect.Width - popoverWidth - 6.0);
+                var rightPx = Math.Clamp(stripRect.Right - triggerRect.Right, 6.0, maxRight);
+                return FormattableString.Invariant($"{rightPx:0.##}px");
+            }
+        }
+
+        return isTopRight ? "42px" : "8px";
+    }
+
+    private Node BuildGroupTabsPopover(DockGroup group, GroupTabStripState stripState, bool isTopRight)
+    {
+        const double popoverWidth = 276.0;
+        var rightOffset = ResolvePopoverRightOffset(group, stripState.PickerTriggerRef, popoverWidth, isTopRight);
+        var activePane = group.ActivePane;
+        var query = _tabListFilter.Trim();
+
+        var filtered = new List<DockPane>(group.Panes.Count);
+        for (var i = 0; i < group.Panes.Count; i++)
+        {
+            var candidate = group.Panes[i];
+            if (string.IsNullOrEmpty(query))
+            {
+                filtered.Add(candidate);
+                continue;
+            }
+
+            var title = string.IsNullOrWhiteSpace(candidate.Title) ? candidate.Id : candidate.Title;
+            if (title.Contains(query, StringComparison.OrdinalIgnoreCase)
+                || candidate.Id.Contains(query, StringComparison.OrdinalIgnoreCase))
+            {
+                filtered.Add(candidate);
+            }
+        }
+
+        if (filtered.Count == 0)
+        {
+            _tabListHighlightIndex = 0;
+        }
+        else if (_tabListHighlightIndex < 0 || _tabListHighlightIndex >= filtered.Count)
+        {
+            _tabListHighlightIndex = 0;
+        }
+
+        var searchChildren = new NodeList
+        {
+            new Icon { Document = ArcIcons.Search, Size = "12px", Class = "octopus-dock-tabs-search-icon" },
+            new AwAUI.UI.Input
+            {
+                Key = $"dock-tabs-search-{group.Id}",
+                Ref = _tabListSearchRef,
+                Value = _tabListFilter,
+                Placeholder = AppLangResources.Get(AppLangResourceKind.TabStripFilterPlaceholder),
+                Class = "octopus-dock-tabs-search-input",
+                Attributes =
+                {
+                    ["data-slot"] = "dock-tabs-search",
+                    ["data-window-region"] = "client",
+                },
+                OnPointerDown = e => e.StopPropagation(),
+                OnClick = e => e.StopPropagation(),
+                OnInput = e =>
+                {
+                    _tabListFilter = e.Value;
+                    _tabListHighlightIndex = 0;
+                    Bump();
+                },
+                OnKeyDown = e =>
+                {
+                    if (e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal))
+                    {
+                        e.PreventDefault();
+                        e.StopPropagation();
+                        CloseAllPopovers();
+                        Bump();
+                    }
+                    else if (e.PhysicalKey == PhysicalKey.ArrowDown || string.Equals(e.Key, "ArrowDown", StringComparison.Ordinal))
+                    {
+                        if (filtered.Count > 0)
+                        {
+                            e.PreventDefault();
+                            e.StopPropagation();
+                            _tabListHighlightIndex = (_tabListHighlightIndex + 1) % filtered.Count;
+                            Bump();
+                        }
+                    }
+                    else if (e.PhysicalKey == PhysicalKey.ArrowUp || string.Equals(e.Key, "ArrowUp", StringComparison.Ordinal))
+                    {
+                        if (filtered.Count > 0)
+                        {
+                            e.PreventDefault();
+                            e.StopPropagation();
+                            _tabListHighlightIndex = (_tabListHighlightIndex - 1 + filtered.Count) % filtered.Count;
+                            Bump();
+                        }
+                    }
+                    else if (e.PhysicalKey == PhysicalKey.Enter || string.Equals(e.Key, "Enter", StringComparison.Ordinal))
+                    {
+                        if (filtered.Count > 0)
+                        {
+                            e.PreventDefault();
+                            e.StopPropagation();
+                            var selected = filtered[Math.Clamp(_tabListHighlightIndex, 0, filtered.Count - 1)];
+                            SelectPaneFromTabList(group, selected);
+                        }
+                    }
+                },
+            },
+        };
+
+        if (!string.IsNullOrEmpty(_tabListFilter))
+        {
+            searchChildren.Add(new Div
+            {
+                Class = "octopus-dock-tabs-search-clear",
+                Attributes =
+                {
+                    ["data-action"] = "dock-tabs-search-clear",
+                    ["data-window-region"] = "client",
+                },
+                OnPointerDown = e => e.StopPropagation(),
+                OnClick = e =>
+                {
+                    e.StopPropagation();
+                    _tabListFilter = string.Empty;
+                    _tabListHighlightIndex = 0;
+                    _focusTabListSearchOnNextLayout = true;
+                    Bump();
+                },
+                Children = [new Icon { Document = ArcIcons.X, Size = "11px" }],
+            });
+        }
+
+        var listRows = new NodeList();
+        if (filtered.Count == 0)
+        {
+            listRows.Add(new Div
+            {
+                Class = "octopus-dock-tabs-popover-empty",
+                Attributes = { ["data-slot"] = "dock-tabs-popover-empty" },
+                Children = [new Text(AppLangResources.Get(AppLangResourceKind.TabStripNoMatchingTabs))],
+            });
+        }
+        else
+        {
+            for (var i = 0; i < filtered.Count; i++)
+            {
+                var candidate = filtered[i];
+                var isSelected = activePane is not null && ReferenceEquals(candidate, activePane);
+                var isHighlighted = i == _tabListHighlightIndex;
+                var displayTitle = string.IsNullOrWhiteSpace(candidate.Title) ? candidate.Id : candidate.Title;
+
+                var rowClass = "octopus-dock-tabs-popover-item";
+                if (isSelected)
+                {
+                    rowClass += " active";
+                }
+
+                if (isHighlighted)
+                {
+                    rowClass += " highlighted";
+                }
+
+                var rowChildren = new NodeList();
+                AppendPaneLeadingGlyph(rowChildren, candidate);
+                rowChildren.Add(new Text(displayTitle)
+                {
+                    Class = "octopus-dock-tabs-popover-title",
+                });
+
+                if (candidate.IsDirty)
+                {
+                    rowChildren.Add(new Div
+                    {
+                        Class = "octopus-dock-tab-dirty",
+                        Style = "width:6px;height:6px;border-radius:50%;flex-shrink:0;background-color:var(--arc-accent,var(--arc-foreground));",
+                    });
+                }
+
+                if (isSelected)
+                {
+                    rowChildren.Add(new Div
+                    {
+                        Class = "octopus-dock-tabs-popover-check",
+                        Children = [new Icon { Document = ArcIcons.Check, Size = "12px" }],
+                    });
+                }
+
+                if (candidate.CanClose)
+                {
+                    rowChildren.Add(new Div
+                    {
+                        Class = "octopus-dock-tabs-popover-close",
+                        Attributes =
+                        {
+                            ["data-action"] = "dock-tabs-popover-close",
+                            ["data-pane-id"] = candidate.Id,
+                            ["data-window-region"] = "client",
+                            ["aria-label"] = AppLangResources.Get(AppLangResourceKind.CloseItem),
+                        },
+                        OnPointerDown = e => e.StopPropagation(),
+                        OnClick = e =>
+                        {
+                            e.StopPropagation();
+                            ClosePane(candidate);
+                        },
+                        Children = [new Icon { Document = ArcIcons.X, Size = "11px" }],
+                    });
+                }
+
+                listRows.Add(new Div
+                {
+                    Key = $"tab-list-row-{candidate.Id}",
+                    Class = rowClass,
+                    Attributes =
+                    {
+                        ["data-slot"] = "dock-tabs-popover-item",
+                        ["data-pane-id"] = candidate.Id,
+                        ["data-active"] = isSelected ? "true" : "false",
+                        ["data-window-region"] = "client",
+                        ["title"] = displayTitle,
+                    },
+                    OnPointerDown = e => e.StopPropagation(),
+                    OnClick = e =>
+                    {
+                        e.StopPropagation();
+                        SelectPaneFromTabList(group, candidate);
+                    },
+                    Children = rowChildren,
+                });
+            }
+        }
+
+        return new Div
+        {
+            Key = $"dock-tabs-popover-{group.Id}",
+            Class = "octopus-floating-menu octopus-dock-tabs-popover",
+            Style = FormattableString.Invariant(
+                $"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + 2px); right: {rightOffset}; width: {popoverWidth:0}px; z-index: 42;"),
+            Attributes =
+            {
+                ["data-slot"] = "dock-group-tabs-popover",
+                ["data-group-id"] = group.Id,
+                ["data-window-region"] = "client",
+            },
+            OnPointerDown = e => e.StopPropagation(),
+            Children =
+            [
+                new Div
+                {
+                    Class = "octopus-dock-tabs-search-row",
+                    Children = searchChildren,
+                },
+                new Div { Class = "octopus-menu-divider" },
+                new ScrollArea
+                {
+                    MaxHeight = "320px",
+                    ShowFadeMask = true,
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "octopus-dock-tabs-popover-list",
+                            Children = listRows,
+                        },
+                    ],
+                },
+            ],
+        };
+    }
+
+    private Node BuildGroupOverflowMenu(DockGroup group, GroupTabStripState stripState, bool isTopRight)
+    {
+        var rightOffset = ResolvePopoverRightOffset(group, stripState.MenuTriggerRef, 176.0, isTopRight);
         var hasMultiple = group.Panes.Count > 1;
         var hasAny = group.Panes.Count > 0;
         var canSplitMore = hasAny && CanCreateAdditionalSplitGroup();
@@ -1375,6 +1929,11 @@ public sealed class AwDockLayoutView : Component
             Workspace?.ActivatePane(pane);
         }
 
+        if (pane.Group is { } group)
+        {
+            RequestRevealPane(group.Id, pane.Id, instant: false);
+        }
+
         Bump();
     }
 
@@ -1446,6 +2005,7 @@ public sealed class AwDockLayoutView : Component
     {
         if (Workspace is null)
         {
+            ClearGroupStripStates();
             _groupStripRefs.Clear();
             _groupBodyRefs.Clear();
             _tabRefs.Clear();
@@ -1480,6 +2040,18 @@ public sealed class AwDockLayoutView : Component
         RemoveStaleKeys(_groupStripRefs, _liveGroupsScratch);
         RemoveStaleKeys(_groupBodyRefs, _liveGroupsScratch);
         RemoveStaleKeys(_tabRefs, _livePanesScratch);
+        PruneStaleGroupStripStates(_liveGroupsScratch);
+
+        if (!string.IsNullOrEmpty(_openMenuGroupId) && !_liveGroupsScratch.Contains(_openMenuGroupId))
+        {
+            _openMenuGroupId = null;
+        }
+
+        if (!string.IsNullOrEmpty(_openTabListGroupId) && !_liveGroupsScratch.Contains(_openTabListGroupId))
+        {
+            _openTabListGroupId = null;
+            _tabListFilter = string.Empty;
+        }
 
         List<string>? staleWarmGroups = null;
         foreach (var (groupId, order) in _warmPaneOrderByGroup)
@@ -1682,13 +2254,23 @@ public sealed class AwDockLayoutView : Component
 
     private void HandleContainerKeyDown(KeyEvent e)
     {
-        if (_isDraggingTab
-            && (e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal)))
+        if (e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal))
         {
-            _layoutRootRef.Current?.ReleasePointerCapture(_dragPointerId);
-            ResetTabDragState(clearSuppressClick: true);
-            Bump();
-            e.StopPropagation();
+            if (_isDraggingTab)
+            {
+                _layoutRootRef.Current?.ReleasePointerCapture(_dragPointerId);
+                ResetTabDragState(clearSuppressClick: true);
+                Bump();
+                e.StopPropagation();
+                return;
+            }
+
+            if (!string.IsNullOrEmpty(_openMenuGroupId) || !string.IsNullOrEmpty(_openTabListGroupId))
+            {
+                CloseAllPopovers();
+                Bump();
+                e.StopPropagation();
+            }
         }
     }
 
@@ -1719,7 +2301,12 @@ public sealed class AwDockLayoutView : Component
             }
 
             var insertIndex = group.Panes.Count;
-            var lineViewportX = stripRect.X + 4.0;
+            var viewportRect = _groupStripStates.TryGetValue(group.Id, out var stripState)
+                && stripState.ViewportRef.Current is { } viewportEl
+                ? viewportEl.GetBoundingRect()
+                : stripRect;
+            var hasViewportBounds = viewportRect.Width > 0.0;
+            var lineViewportX = (hasViewportBounds ? viewportRect.X : stripRect.X) + 4.0;
             double? lastTabRight = null;
             var foundSlot = false;
 
@@ -1733,6 +2320,11 @@ public sealed class AwDockLayoutView : Component
 
                 var tabRect = tabEl.GetBoundingRect();
                 if (tabRect.Width <= 0.0)
+                {
+                    continue;
+                }
+
+                if (hasViewportBounds && (tabRect.Right < viewportRect.X || tabRect.X > viewportRect.Right))
                 {
                     continue;
                 }
@@ -1752,6 +2344,11 @@ public sealed class AwDockLayoutView : Component
             if (!foundSlot && lastTabRight.HasValue)
             {
                 lineViewportX = lastTabRight.Value + 1.0;
+            }
+
+            if (hasViewportBounds)
+            {
+                lineViewportX = Math.Clamp(lineViewportX, viewportRect.X, viewportRect.Right);
             }
 
             _dropStripGroupId = group.Id;
@@ -1831,6 +2428,532 @@ public sealed class AwDockLayoutView : Component
         if (clearSuppressClick)
         {
             _suppressNextTabClick = false;
+        }
+    }
+
+    private void CloseAllPopovers()
+    {
+        _openMenuGroupId = null;
+        _openTabListGroupId = null;
+        _tabListFilter = string.Empty;
+        _tabListHighlightIndex = 0;
+        _focusTabListSearchOnNextLayout = false;
+    }
+
+    private void ToggleGroupTabList(string groupId)
+    {
+        _openMenuGroupId = null;
+        if (string.Equals(_openTabListGroupId, groupId, StringComparison.Ordinal))
+        {
+            _openTabListGroupId = null;
+            _tabListFilter = string.Empty;
+            _tabListHighlightIndex = 0;
+            _focusTabListSearchOnNextLayout = false;
+        }
+        else
+        {
+            _openTabListGroupId = groupId;
+            _tabListFilter = string.Empty;
+            _tabListHighlightIndex = 0;
+            _focusTabListSearchOnNextLayout = true;
+        }
+
+        Bump();
+    }
+
+    private void SelectPaneFromTabList(DockGroup group, DockPane pane)
+    {
+        CloseAllPopovers();
+        ActivatePane(pane);
+        RequestRevealPane(group.Id, pane.Id, instant: false);
+    }
+
+    private GroupTabStripState GetOrCreateGroupStripState(string groupId)
+    {
+        if (_groupStripStates.TryGetValue(groupId, out var existing))
+        {
+            return existing;
+        }
+
+        var controller = new ScrollController
+        {
+            ScrollbarWidth = ScrollbarWidth.None,
+            OverscrollBehaviorX = OverscrollBehavior.Contain,
+            ScrollAnchoring = false,
+        };
+        var state = new GroupTabStripState(controller);
+        Action<ScrollEvent> onScrolled = _ => UpdateGroupScrollVisuals(state);
+        state.ScrolledHandler = onScrolled;
+        controller.Scrolled += onScrolled;
+        _groupStripStates[groupId] = state;
+        return state;
+    }
+
+    private void PruneStaleGroupStripStates(HashSet<string> liveGroupIds)
+    {
+        List<string>? stale = null;
+        foreach (var groupId in _groupStripStates.Keys)
+        {
+            if (!liveGroupIds.Contains(groupId))
+            {
+                stale ??= [];
+                stale.Add(groupId);
+            }
+        }
+
+        if (stale is null)
+        {
+            return;
+        }
+
+        for (var i = 0; i < stale.Count; i++)
+        {
+            if (_groupStripStates.Remove(stale[i], out var state))
+            {
+                state.Dispose();
+            }
+        }
+    }
+
+    private void ClearGroupStripStates()
+    {
+        foreach (var state in _groupStripStates.Values)
+        {
+            state.Dispose();
+        }
+
+        _groupStripStates.Clear();
+    }
+
+    private void QueueInitialGroupReveals()
+    {
+        if (Workspace is null)
+        {
+            return;
+        }
+
+        foreach (var group in Workspace.AllGroups())
+        {
+            var activePane = group.ActivePane ?? group.Panes.FirstOrDefault();
+            if (activePane is null)
+            {
+                continue;
+            }
+
+            var state = GetOrCreateGroupStripState(group.Id);
+            state.LastActivePaneId = activePane.Id;
+            state.PendingRevealPaneId = activePane.Id;
+            state.PendingRevealInstant = true;
+            state.PendingRevealRetries = 3;
+        }
+    }
+
+    private void RequestRevealPaneById(string paneId, bool instant)
+    {
+        if (Workspace is null)
+        {
+            return;
+        }
+
+        foreach (var group in Workspace.AllGroups())
+        {
+            for (var i = 0; i < group.Panes.Count; i++)
+            {
+                if (string.Equals(group.Panes[i].Id, paneId, StringComparison.Ordinal))
+                {
+                    RequestRevealPane(group.Id, paneId, instant);
+                    return;
+                }
+            }
+        }
+    }
+
+    private void RequestRevealPane(string groupId, string paneId, bool instant)
+    {
+        var state = GetOrCreateGroupStripState(groupId);
+        state.LastActivePaneId = paneId;
+        state.PendingRevealPaneId = paneId;
+        state.PendingRevealInstant = instant;
+        state.PendingRevealRetries = 3;
+
+        if (IsMounted && Root is not null)
+        {
+            Root.RequestAfterLayout(() => SyncAllGroupTabStrips());
+        }
+    }
+
+    private void SubscribeRootLayout()
+    {
+        var root = Root;
+        if (ReferenceEquals(_subscribedRoot, root))
+        {
+            return;
+        }
+
+        UnsubscribeRootLayout();
+        if (root is not null)
+        {
+            _subscribedRoot = root;
+            _subscribedRoot.LayoutCompleted += HandleRootLayoutCompleted;
+        }
+    }
+
+    private void UnsubscribeRootLayout()
+    {
+        if (_subscribedRoot is null)
+        {
+            return;
+        }
+
+        _subscribedRoot.LayoutCompleted -= HandleRootLayoutCompleted;
+        _subscribedRoot = null;
+    }
+
+    private void HandleRootLayoutCompleted(UIRoot root)
+    {
+        if (!IsMounted)
+        {
+            return;
+        }
+
+        if (_focusTabListSearchOnNextLayout && _tabListSearchRef.Current is { IsAttached: true } searchEl)
+        {
+            _focusTabListSearchOnNextLayout = false;
+            searchEl.Focus();
+        }
+
+        SyncAllGroupTabStrips();
+    }
+
+    private void SyncAllGroupTabStrips()
+    {
+        if (!IsMounted || Workspace is null)
+        {
+            return;
+        }
+
+        var needsRebuild = false;
+        foreach (var group in Workspace.AllGroups())
+        {
+            if (!_groupStripStates.TryGetValue(group.Id, out var state))
+            {
+                continue;
+            }
+
+            var controller = state.ScrollController;
+            var viewportRect = state.ViewportRef.Current is { IsAttached: true } viewportEl
+                ? viewportEl.GetBoundingRect()
+                : default;
+            var metricsSynced = viewportRect.Width > 0.0
+                && Math.Abs(controller.ViewportSize.Width - viewportRect.Width) <= 1.0;
+            var maxX = double.IsFinite(controller.MaxOffset.X) ? Math.Max(0.0, controller.MaxOffset.X) : 0.0;
+            var hasOverflow = maxX > 1.0;
+            var overflowJustAppeared = !state.HasOverflow && hasOverflow;
+            var viewportShrank = metricsSynced
+                && state.LastSyncedViewportWidth > 0.0
+                && viewportRect.Width < state.LastSyncedViewportWidth - 1.0;
+
+            if (viewportShrank
+                && string.IsNullOrEmpty(state.PendingRevealPaneId)
+                && state.ActiveWasVisibleBeforeResize
+                && group.ActivePane is { } resizedActive)
+            {
+                state.PendingRevealPaneId = resizedActive.Id;
+                state.PendingRevealInstant = true;
+                state.PendingRevealRetries = 3;
+            }
+
+            if (metricsSynced)
+            {
+                state.LastSyncedViewportWidth = viewportRect.Width;
+            }
+
+            var revealedThisPass = false;
+
+            if (!string.IsNullOrEmpty(state.PendingRevealPaneId))
+            {
+                var revealPaneId = state.PendingRevealPaneId;
+                if (!metricsSynced)
+                {
+                    if (state.PendingRevealRetries > 0)
+                    {
+                        state.PendingRevealRetries--;
+                        Root?.RequestAfterLayout(SyncAllGroupTabStrips);
+                    }
+                    else
+                    {
+                        state.PendingRevealPaneId = null;
+                    }
+                }
+                else if (TryRevealPaneInStrip(state, revealPaneId, maxX))
+                {
+                    state.PendingRevealPaneId = null;
+                    state.PendingRevealRetries = 0;
+                    revealedThisPass = true;
+                }
+                else if (state.PendingRevealRetries > 0)
+                {
+                    state.PendingRevealRetries--;
+                    Root?.RequestAfterLayout(SyncAllGroupTabStrips);
+                }
+                else
+                {
+                    state.PendingRevealPaneId = null;
+                }
+            }
+
+            // When overflow controls appear for the first time, the next layout pass narrows the viewport;
+            // re-queue reveal for the active pane so it stays completely visible after the buttons appear.
+            if (overflowJustAppeared && (revealedThisPass || group.ActivePane is not null))
+            {
+                var activeId = group.ActivePane?.Id;
+                if (!string.IsNullOrEmpty(activeId))
+                {
+                    state.PendingRevealPaneId = activeId;
+                    state.PendingRevealInstant = true;
+                    state.PendingRevealRetries = 3;
+                }
+            }
+
+            if (metricsSynced && group.ActivePane is { } currentActive)
+            {
+                state.ActiveWasVisibleBeforeResize = revealedThisPass || IsPaneVisibleInStrip(state, currentActive.Id, viewportRect);
+            }
+
+            if (UpdateGroupScrollVisuals(state, triggerBump: false))
+            {
+                needsRebuild = true;
+            }
+        }
+
+        if (needsRebuild)
+        {
+            Bump();
+        }
+    }
+
+    private bool IsPaneVisibleInStrip(GroupTabStripState state, string paneId, Rect viewportRect)
+    {
+        if (viewportRect.Width <= 0.0
+            || !_tabRefs.TryGetValue(paneId, out var tabRef)
+            || tabRef.Current is not { IsAttached: true } tabEl)
+        {
+            return false;
+        }
+
+        var tabRect = tabEl.GetBoundingRect();
+        return tabRect.Width > 0.0
+            && tabRect.Left >= viewportRect.Left - 1.0
+            && tabRect.Right <= viewportRect.Right + 1.0;
+    }
+
+    private bool TryRevealPaneInStrip(GroupTabStripState state, string paneId, double maxX)
+    {
+        if (state.ViewportRef.Current is not { IsAttached: true } viewportEl
+            || !_tabRefs.TryGetValue(paneId, out var tabRef)
+            || tabRef.Current is not { IsAttached: true } tabEl)
+        {
+            return false;
+        }
+
+        var viewportRect = viewportEl.GetBoundingRect();
+        var tabRect = tabEl.GetBoundingRect();
+        if (viewportRect.Width <= 0.0 || tabRect.Width <= 0.0)
+        {
+            return false;
+        }
+
+        var controller = state.ScrollController;
+        if (maxX <= 0.5)
+        {
+            if (controller.OffsetX > 0.5)
+            {
+                ScrollTabStripTo(controller, 0.0, instant: true);
+            }
+
+            return true;
+        }
+
+        var currentX = Math.Clamp(controller.OffsetX, 0.0, maxX);
+        var targetX = ComputeScrollOffsetToRevealTab(
+            currentX,
+            maxX,
+            viewportRect.Left,
+            viewportRect.Right,
+            tabRect.Left,
+            tabRect.Right,
+            TabRevealEdgePadding);
+
+        if (Math.Abs(targetX - currentX) > 0.5)
+        {
+            ScrollTabStripTo(controller, targetX, state.PendingRevealInstant);
+        }
+
+        return true;
+    }
+
+    private bool UpdateGroupScrollVisuals(GroupTabStripState state, bool triggerBump = true)
+    {
+        var controller = state.ScrollController;
+        var maxX = double.IsFinite(controller.MaxOffset.X) ? Math.Max(0.0, controller.MaxOffset.X) : 0.0;
+        var offsetX = double.IsFinite(controller.OffsetX) ? Math.Clamp(controller.OffsetX, 0.0, maxX) : 0.0;
+
+        var leftOpacity = maxX > 1.0 ? Math.Clamp((float)(offsetX / TabFadeMaskWidthPx), 0f, 1f) : 0f;
+        var rightOpacity = maxX > 1.0 ? Math.Clamp((float)((maxX - offsetX) / TabFadeMaskWidthPx), 0f, 1f) : 0f;
+
+        ApplyFadeOpacity(state.LeftFadeRef.Current, ref state.LastLeftFadeOpacity, leftOpacity);
+        ApplyFadeOpacity(state.RightFadeRef.Current, ref state.LastRightFadeOpacity, rightOpacity);
+
+        var hasOverflow = maxX > 1.0;
+        var canScrollLeft = hasOverflow && offsetX > 1.0;
+        var canScrollRight = hasOverflow && (maxX - offsetX) > 1.0;
+
+        var changed = hasOverflow != state.HasOverflow
+            || canScrollLeft != state.CanScrollLeft
+            || canScrollRight != state.CanScrollRight;
+
+        if (!changed)
+        {
+            return false;
+        }
+
+        state.HasOverflow = hasOverflow;
+        state.CanScrollLeft = canScrollLeft;
+        state.CanScrollRight = canScrollRight;
+
+        if (triggerBump && IsMounted)
+        {
+            Bump();
+        }
+
+        return true;
+    }
+
+    private static void ApplyFadeOpacity(Element? element, ref float cached, float next)
+    {
+        if (MathF.Abs(cached - next) <= 0.005f)
+        {
+            return;
+        }
+
+        cached = next;
+        if (element is { IsAttached: true })
+        {
+            element.SetStyleOverride("opacity", next.ToString("0.###", CultureInfo.InvariantCulture));
+        }
+    }
+
+    private void HandleTabsWheel(GroupTabStripState state, WheelEvent e)
+    {
+        var controller = state.ScrollController;
+        var maxX = double.IsFinite(controller.MaxOffset.X) ? Math.Max(0.0, controller.MaxOffset.X) : 0.0;
+        if (maxX <= 0.5)
+        {
+            return;
+        }
+
+        // Let native horizontal trackpad / Shift+Wheel scrolling pass directly to AwAUI ScrollManager.
+        if (Math.Abs(e.DeltaX) > 0.01f || Math.Abs(e.DeltaY) <= 0.01f)
+        {
+            return;
+        }
+
+        var deltaPx = e.DeltaMode switch
+        {
+            WheelDeltaMode.Line => e.DeltaY * 36.0,
+            WheelDeltaMode.Page => e.DeltaY * Math.Max(120.0, controller.ViewportSize.Width * 0.8),
+            _ => e.DeltaY,
+        };
+
+        var targetX = Math.Clamp(controller.OffsetX + deltaPx, 0.0, maxX);
+        if (Math.Abs(targetX - controller.OffsetX) > 0.25)
+        {
+            controller.JumpTo(targetX, 0.0);
+            UpdateGroupScrollVisuals(state);
+        }
+
+        e.PreventDefault();
+        e.StopPropagation();
+    }
+
+    private void ScrollGroupTabsBy(GroupTabStripState state, int direction)
+    {
+        var controller = state.ScrollController;
+        var maxX = double.IsFinite(controller.MaxOffset.X) ? Math.Max(0.0, controller.MaxOffset.X) : 0.0;
+        if (maxX <= 0.5)
+        {
+            return;
+        }
+
+        var viewportWidth = controller.ViewportSize.Width;
+        var step = Math.Max(140.0, viewportWidth * 0.65);
+        var targetX = Math.Clamp(controller.OffsetX + (direction * step), 0.0, maxX);
+        ScrollTabStripTo(controller, targetX, instant: false);
+        UpdateGroupScrollVisuals(state);
+    }
+
+    private void ScrollTabStripTo(ScrollController controller, double targetX, bool instant)
+    {
+        if (instant || AwProjectSwitchMotion.ResolveEffectiveMotionLevel(Root) != ArcMotionLevel.Full)
+        {
+            controller.JumpTo(targetX, 0.0);
+        }
+        else
+        {
+            _ = controller.ScrollTo(targetX, 0.0, TabRevealAnimation);
+        }
+    }
+
+    private sealed class GroupTabStripState : IDisposable
+    {
+        public GroupTabStripState(ScrollController scrollController)
+        {
+            ScrollController = scrollController;
+        }
+
+        public ScrollController ScrollController { get; }
+
+        public Ref<Element> ViewportRef { get; } = new();
+
+        public Ref<Element> LeftFadeRef { get; } = new();
+
+        public Ref<Element> RightFadeRef { get; } = new();
+
+        public Ref<Element> PickerTriggerRef { get; } = new();
+
+        public Ref<Element> MenuTriggerRef { get; } = new();
+
+        public Action<ScrollEvent>? ScrolledHandler { get; set; }
+
+        public bool HasOverflow { get; set; }
+
+        public bool CanScrollLeft { get; set; }
+
+        public bool CanScrollRight { get; set; }
+
+        public float LastLeftFadeOpacity = -1f;
+
+        public float LastRightFadeOpacity = -1f;
+
+        public string? LastActivePaneId { get; set; }
+
+        public string? PendingRevealPaneId { get; set; }
+
+        public bool PendingRevealInstant { get; set; }
+
+        public int PendingRevealRetries { get; set; }
+
+        public double LastSyncedViewportWidth { get; set; }
+
+        public bool ActiveWasVisibleBeforeResize { get; set; }
+
+        public void Dispose()
+        {
+            if (ScrolledHandler is not null)
+            {
+                ScrollController.Scrolled -= ScrolledHandler;
+                ScrolledHandler = null;
+            }
         }
     }
 }

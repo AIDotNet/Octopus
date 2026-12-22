@@ -2583,6 +2583,11 @@
     <unit id="TabMenuNewGroupRight"><segment><source>New group on the right</source><target state="translated">右侧新分组</target></segment></unit>
     <unit id="TabMenuNewGroupAbove"><segment><source>New group above</source><target state="translated">上方新分组</target></segment></unit>
     <unit id="TabMenuNewGroupBelow"><segment><source>New group below</source><target state="translated">下方新分组</target></segment></unit>
+    <unit id="TabStripScrollLeft"><segment><source>Scroll tabs left</source><target state="translated">向左滚动标签</target></segment></unit>
+    <unit id="TabStripScrollRight"><segment><source>Scroll tabs right</source><target state="translated">向右滚动标签</target></segment></unit>
+    <unit id="TabStripAllTabs"><segment><source>All tabs</source><target state="translated">全部标签</target></segment></unit>
+    <unit id="TabStripFilterPlaceholder"><segment><source>Filter tabs...</source><target state="translated">搜索标签...</target></segment></unit>
+    <unit id="TabStripNoMatchingTabs"><segment><source>No matching tabs</source><target state="translated">没有匹配的标签</target></segment></unit>
     <unit id="OpenInNewWindow"><segment><source>Open in New Window</source><target state="translated">在独立窗口中打开</target></segment></unit>
     <unit id="FocusDetachedWindow"><segment><source>Focus Window</source><target state="translated">聚焦独立窗口</target></segment></unit>
     <unit id="DetachedWindowBadge"><segment><source>Window</source><target state="translated">独立窗</target></segment></unit>

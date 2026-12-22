@@ -58,13 +58,17 @@ public sealed class AwCollapsibleSection : Component
             _ => BuildColumnWrapper(),
         };
 
+        var effectiveStyle = string.IsNullOrWhiteSpace(Style)
+            ? "width:100%;"
+            : (Style.Contains("width:", StringComparison.OrdinalIgnoreCase) ? Style : $"width:100%;{Style}");
+
         return new AwSmoothCollapse
         {
             IsExpanded = IsExpanded,
             LazyMount = LazyMount,
             Duration = Duration,
             Class = Class,
-            Style = Style,
+            Style = effectiveStyle,
             DataSlot = DataSlot,
             Child = content,
         };
@@ -4830,12 +4834,16 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
         PendingSelectionQuote = normalized;
     }
 
+    public event Action? SelectionClearRequested;
+
     public void ClearPendingSelectionQuote()
     {
         PendingSelectionQuote = null;
         PendingSelectionSourceRole = null;
         PendingSelectionMessageId = null;
     }
+
+    public void RequestClearSelection() => SelectionClearRequested?.Invoke();
 
     public ObservableCollection<AwTimelineMessageItem> Messages { get; } = [];
 
@@ -5182,8 +5190,8 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
     /// <summary>Clears edit-and-resend state, optionally restoring the saved composer draft.</summary>
     public void ClearEditingTurnState(bool restoreDraft = false)
     {
-        var wasEditing = IsEditingTurn;
-        var previousId = EditingTurnId;
+        var wasEditing = IsEditingTurn || Composer.IsEditingTurn;
+        var previousId = !string.IsNullOrWhiteSpace(EditingTurnId) ? EditingTurnId : Composer.EditingTurnId;
         var savedDraft = _draftBeforeEdit;
         var savedAttachments = _attachmentsBeforeEdit;
         var savedQuotes = _quotesBeforeEdit;

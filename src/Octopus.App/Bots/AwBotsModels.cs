@@ -197,6 +197,17 @@ public sealed record AwBotGroupEntry(
     string SharedDirectory,
     int PendingApprovals);
 
+/// <summary>Live synchronization state for Bots hosted on a paired remote or Octopus Cloud machine.</summary>
+public sealed record AwRemoteBotSyncState(
+    string HostId,
+    string HostName,
+    bool IsCloud,
+    bool IsSyncing,
+    bool HasSynced,
+    int BotCount,
+    string? Error = null,
+    DateTimeOffset? LastSyncedAt = null);
+
 /// <summary>One message bubble rendered in Bot or Group conversation views.</summary>
 public sealed record AwBotMessageItem(
     string Id,

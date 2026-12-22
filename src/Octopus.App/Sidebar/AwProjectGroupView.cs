@@ -342,6 +342,25 @@ public sealed class AwProjectGroupView : Component
         var capsuleBg = AwSidebarStyles.WithAlpha(group.TintHex, 0.14);
         var capsuleBorder = AwSidebarStyles.WithAlpha(group.TintHex, 0.52);
 
+        var headerChildren = new NodeList
+        {
+            new Svg(ArcIcons.FolderOpen)
+            {
+                Style =
+                    "width:var(--octopus-project-chip-icon-size, 14px);height:var(--octopus-project-chip-icon-size, 14px);"
+                    + $"color:{group.TintHex};flex-shrink:0;",
+            },
+        };
+        if (!string.IsNullOrWhiteSpace(group.Name))
+        {
+            var groupLabel = new Text(group.Name.Trim())
+            {
+                Class = "octopus-rail-group-header-label",
+            };
+            groupLabel.Attributes["data-slot"] = "rail-group-header-label";
+            headerChildren.Add(groupLabel);
+        }
+
         var headerBtn = new Div
         {
             Class = "octopus-rail-group-header",
@@ -354,7 +373,7 @@ public sealed class AwProjectGroupView : Component
 
                 OnToggleGroup?.Invoke(group.Id);
             },
-            Children = [new Svg(ArcIcons.FolderOpen) { Style = $"width:var(--octopus-project-chip-icon-size, 14px);height:var(--octopus-project-chip-icon-size, 14px);color:{group.TintHex};" }],
+            Children = headerChildren,
         };
         headerBtn.Attributes["data-rail-group-header"] = group.Id;
         headerBtn.Attributes["title"] = tip;

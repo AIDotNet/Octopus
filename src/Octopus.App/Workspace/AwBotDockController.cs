@@ -77,6 +77,12 @@ public sealed class AwBotDockController : IDisposable
         remove => _inner.Changed -= value;
     }
 
+    public event EventHandler<DockPane>? PaneRevealRequested
+    {
+        add => _inner.PaneRevealRequested += value;
+        remove => _inner.PaneRevealRequested -= value;
+    }
+
     public void UpdateMetadata(string? botName, string? botHomePath)
     {
         if (!string.IsNullOrWhiteSpace(botName))
