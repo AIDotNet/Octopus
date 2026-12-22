@@ -35,7 +35,7 @@
     @if (State.ShowPreviewHeader && !string.IsNullOrWhiteSpace(State.PreviewAgentName))
     {
         <div class="aw-notice-strip info" style="margin: 4px 8px;" data-slot="engine-picker-preview-banner">
-            <text class="aw-notice-strip-body">@AppLangResources.Format(AppLangResourceKind.EnginePickerWillSwitch, (object?)State.PreviewAgentName)</text>
+            <text class="aw-notice-strip-body">@($"{State.PreviewAgentName} · {AppLangResources.Get(AppLangResourceKind.EnginePickerWillSwitch)}")</text>
         </div>
     }
 

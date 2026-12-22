@@ -829,7 +829,7 @@ public sealed class WalletPage : Component
             ? detail
             : !string.IsNullOrWhiteSpace(error)
                 ? error
-                : MobileLangResources.Format(MobileLangResourceKind.WalletErrorGeneric, (object)"unknown");
+                : MobileLangResources.Format(MobileLangResourceKind.WalletErrorGeneric, "unknown");
 
     private static Node BuildStatTile(string label, string value) =>
         new Div

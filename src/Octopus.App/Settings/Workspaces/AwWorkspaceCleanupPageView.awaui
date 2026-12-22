@@ -1,10 +1,8 @@
 @using global::System.Globalization
 @using global::AwAUI.Platform
 @using global::Octopus.App.Platform
-@using global::Octopus.App.Services
-@using global::Octopus.Core.Projects
+@using global::Octopus.App.Runtime
 @using global::Octopus.Core.Settings
-@using global::Octopus.Git
 @using global::Octopus.Platform
 @using global::Octopus.Storage
 
@@ -141,7 +139,7 @@
             </AwSettingsRow>
 
             <AwSettingsRow Header="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupRuleInactiveTitle)"
-                           Tip="@AppLangResources.Get(AppLangResourceKind.WorkspaceCleanupRuleInactiveDescription)">
+                           Tip="@AppLangResources.Format(AppLangResourceKind.WorkspaceCleanupRuleInactiveDescription, (int)InactiveDays)">
                 <AwA.Arc.Switch Checked="@DeleteInactive" CheckedChanged="OnDeleteInactiveChanged" />
             </AwSettingsRow>
 
@@ -238,10 +236,6 @@
 
     public ISettingsStore? Settings { get; set; }
 
-    public IProjectService? ProjectService { get; set; }
-
-    public IGitService? GitService { get; set; }
-
     public Func<CancellationToken, Task<string>>? OnRunNowRequested { get; set; }
 
     [State]
@@ -298,9 +292,7 @@
 
     private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
 
-    private IProjectService? EffectiveProjects => AwSettingsServices.Resolve(ProjectService);
-
-    private IGitService? EffectiveGit => AwSettingsServices.Resolve(GitService);
+    private static AwWorkbenchRuntime? EffectiveRuntime => AwSettingsServices.Resolve<AwWorkbenchRuntime>(null);
 
     private IFileOpener? EffectiveFileOpener => AwSettingsServices.Resolve<IFileOpener>(null);
 
@@ -514,193 +506,51 @@
     private async Task RunCleanupNowAsync()
     {
         var ct = _opCts?.Token ?? CancellationToken.None;
+        var summary = "";
+        var error = "";
         try
         {
             if (OnRunNowRequested is { } handler)
             {
-                var customSummary = await handler(ct).ConfigureAwait(false);
-                AwSettingsUiThread.Post(() =>
-                {
-                    if (_mounted)
-                    {
-                        LastRunSummary = customSummary;
-                        IsRunningCleanup = false;
-                        InspectDiskWorktrees();
-                    }
-                });
-                return;
+                summary = await handler(ct).ConfigureAwait(false);
             }
-
-            var projects = EffectiveProjects;
-            var git = EffectiveGit;
-            if (projects is null || git is null)
+            else if (EffectiveRuntime?.WorkspaceCleanup is { } cleanup)
             {
-                AwSettingsUiThread.Post(() =>
-                {
-                    if (_mounted)
-                    {
-                        InspectDiskWorktrees();
-                        LastRunSummary = AwSettingsText.Bi(
-                            $"已完成目录检查（共发现 {_discoveredWorktrees.Count} 个工作区目录）。",
-                            $"Inspected workspace directory ({_discoveredWorktrees.Count} worktree folders found).");
-                        IsRunningCleanup = false;
-                    }
-                });
-                return;
+                summary = AwWorkbenchRuntime.FormatCleanupSummary(
+                    await cleanup.RunAutoCleanupAsync(isAutomatic: false, ct).ConfigureAwait(false));
             }
-
-            var deleteMerged = DeleteMerged;
-            var deleteUnchanged = DeleteUnchanged;
-            var deleteInactive = DeleteInactive;
-            var deleteMergedBranch = DeleteMergedBranch;
-            var fetchBeforeCheck = FetchBeforeCheck;
-            var inactiveDays = Math.Clamp((int)Math.Round(InactiveDays), WorkspaceCleanupSettings.MinInactiveDays, WorkspaceCleanupSettings.MaxInactiveDays);
-            var graceHours = int.TryParse(UnchangedGraceKey, NumberStyles.Integer, CultureInfo.InvariantCulture, out var parsedGrace)
-                ? Math.Clamp(parsedGrace, 0, WorkspaceCleanupSettings.MaxUnchangedGraceHours)
-                : 1;
-
-            var now = DateTimeOffset.UtcNow;
-            var inspected = 0;
-            var removed = 0;
-            var skipped = 0;
-            var fetchedRepos = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-
-            var localProjects = projects.Projects.Where(ProjectLocation.IsOnThisComputer).ToList();
-            foreach (var project in localProjects)
-            {
-                ct.ThrowIfCancellationRequested();
-                var workspaces = project.Workspaces.Where(static w => !w.IsOnOtherDevice()).ToList();
-                if (workspaces.Count == 0)
-                {
-                    continue;
-                }
-
-                var repoRoot = await git.FindRepositoryRootAsync(project.Path, ct).ConfigureAwait(false);
-                if (string.IsNullOrWhiteSpace(repoRoot))
-                {
-                    continue;
-                }
-
-                if (fetchBeforeCheck && fetchedRepos.Add(repoRoot))
-                {
-                    _ = await git.FetchAsync(repoRoot, ct).ConfigureAwait(false);
-                }
-
-                foreach (var ws in workspaces)
-                {
-                    ct.ThrowIfCancellationRequested();
-                    inspected++;
-
-                    if (ws.IsPinned || ws.IsDelegated)
-                    {
-                        skipped++;
-                        continue;
-                    }
-
-                    if (string.IsNullOrWhiteSpace(ws.Path) || !Directory.Exists(ws.Path))
-                    {
-                        _ = await git.PruneWorktreesAsync(repoRoot, ct).ConfigureAwait(false);
-                        projects.RemoveWorkspace(project, ws.Id);
-                        removed++;
-                        continue;
-                    }
-
-                    var probe = await git.ProbeWorkspaceCleanupAsync(repoRoot, ws.Path, ws.BaseRef, ct, allowObjectWrites: false).ConfigureAwait(false);
-                    if (probe.StatusUnavailable || probe.HasUncommittedChanges)
-                    {
-                        skipped++;
-                        continue;
-                    }
-
-                    var lastActivity = ws.LastActivityAt ?? ws.CreatedAt;
-                    if (probe.LastCommitDate is { } commitDate && commitDate > lastActivity)
-                    {
-                        lastActivity = commitDate;
-                    }
-
-                    var matchedMerged = deleteMerged
-                        && (probe.IsMergedByCommitOrPatch
-                            || probe.IsMergedIntoRemoteDefault
-                            || (probe.CommitsAheadOfDefault == 0 && probe.IsAncestorOfDefault && probe.UnpushedCommitCount == 0));
-
-                    var matchedUnchanged = deleteUnchanged
-                        && !string.IsNullOrWhiteSpace(ws.InitialHead)
-                        && string.Equals(ws.InitialHead, probe.HeadHash, StringComparison.OrdinalIgnoreCase)
-                        && probe.CommitsAheadOfDefault == 0
-                        && probe.UnpushedCommitCount == 0
-                        && (now - lastActivity) >= TimeSpan.FromHours(graceHours);
-
-                    var matchedInactive = deleteInactive
-                        && probe.UnpushedCommitCount == 0
-                        && (now - lastActivity) >= TimeSpan.FromDays(inactiveDays);
-
-                    if (!matchedMerged && !matchedUnchanged && !matchedInactive)
-                    {
-                        skipped++;
-                        continue;
-                    }
-
-                    var removeRes = await git.RemoveWorktreeAsync(repoRoot, ws.Path, force: false, ct).ConfigureAwait(false);
-                    if (!removeRes.Succeeded)
-                    {
-                        skipped++;
-                        continue;
-                    }
-
-                    if (matchedMerged && deleteMergedBranch && !string.IsNullOrWhiteSpace(ws.Branch))
-                    {
-                        _ = await git.DeleteBranchAsync(repoRoot, ws.Branch, force: false, ct).ConfigureAwait(false);
-                    }
-
-                    projects.RemoveWorkspace(project, ws.Id);
-                    removed++;
-                }
-            }
-
-            if (removed > 0)
-            {
-                await projects.FlushAsync().ConfigureAwait(false);
-            }
-
-            var timestamp = DateTime.Now.ToString("HH:mm:ss", CultureInfo.InvariantCulture);
-            var summary = AwSettingsText.Bi(
-                $"清理完成（{timestamp}）：已检查 {inspected} 个分支工作区，清理 {removed} 个，保留 {skipped} 个。",
-                $"Cleanup completed ({timestamp}): inspected {inspected} workspaces, removed {removed}, kept {skipped}.");
-
-            AwSettingsUiThread.Post(() =>
-            {
-                if (_mounted)
-                {
-                    LastRunSummary = summary;
-                    IsRunningCleanup = false;
-                    InspectDiskWorktrees();
-                }
-            });
         }
         catch (OperationCanceledException)
         {
-            AwSettingsUiThread.Post(() =>
-            {
-                if (_mounted)
-                {
-                    IsRunningCleanup = false;
-                }
-            });
+            // The page was closed.
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
-            AwSettingsUiThread.Post(() =>
-            {
-                if (_mounted)
-                {
-                    LastRunError = ex.Message;
-                    IsRunningCleanup = false;
-                }
-            });
+            error = ex.Message;
         }
+
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted)
+            {
+                LastRunSummary = summary;
+                LastRunError = error;
+                IsRunningCleanup = false;
+            }
+        });
     }
 
-    private void OnInspectWorkspaces(global::AwAUI.UI.PointerEvent _) => InspectDiskWorktrees();
+    private void OnInspectWorkspaces(global::AwAUI.UI.PointerEvent e)
+    {
+        if (EffectiveRuntime is { } runtime)
+        {
+            _ = runtime.PromptInspectWorkspacesAsync();
+        }
+        else
+        {
+            InspectDiskWorktrees();
+        }
+    }
 
     private void InspectDiskWorktrees()
     {

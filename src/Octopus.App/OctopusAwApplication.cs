@@ -466,10 +466,7 @@ public sealed class OctopusAwApplication : Application
 
         if (waitingCount > 0 && workingCount > 0)
         {
-            var waitingText = string.Format(
-                CultureInfo.CurrentCulture,
-                AppLangResources.Get(AppLangResourceKind.TrayWaiting),
-                waitingCount);
+            var waitingText = AppLangResources.Format(AppLangResourceKind.TrayWaiting, waitingCount);
             var workingSuffix = isZh
                 ? string.Create(CultureInfo.CurrentCulture, $"{workingCount} 运行中")
                 : string.Create(CultureInfo.CurrentCulture, $"{workingCount} running");
@@ -479,10 +476,7 @@ public sealed class OctopusAwApplication : Application
 
         if (waitingCount > 0)
         {
-            var waitingText = string.Format(
-                CultureInfo.CurrentCulture,
-                AppLangResources.Get(AppLangResourceKind.TrayWaiting),
-                waitingCount);
+            var waitingText = AppLangResources.Format(AppLangResourceKind.TrayWaiting, waitingCount);
             return (waitingText, waitingText);
         }
 

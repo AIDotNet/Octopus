@@ -1,4 +1,3 @@
-using System.Globalization;
 using AwA.Arc;
 using AwAUI.UI;
 using Octopus.App.Localization;
@@ -25,7 +24,8 @@ public sealed class AwSchedulesPanelView : Component
 
     public Action<AwScheduleRow>? OnToggleEnabled { get; set; }
 
-    public Action<AwScheduleRow>? OnSaveSchedule { get; set; }
+    /// <summary>Persists the open form and closes the editor; returns false when a field is invalid.</summary>
+    public Func<bool>? OnSaveSchedule { get; set; }
 
     public Action<AwScheduleRunRow>? OnOpenRunSession { get; set; }
 
@@ -271,11 +271,7 @@ public sealed class AwSchedulesPanelView : Component
             });
         }
 
-        var runsHeaderText = schedule.RecentRuns.Count > 0
-            ? string.Create(
-                CultureInfo.InvariantCulture,
-                $"{AppLangResources.Get(AppLangResourceKind.SchedulesRunsSection)} ({schedule.RecentRuns.Count})")
-            : AppLangResources.Get(AppLangResourceKind.SchedulesRunsSection);
+        var runsHeaderText = AppLangResources.Format(AppLangResourceKind.SchedulesRunsSection, schedule.RecentRuns.Count);
 
         cardChildren.Add(new Div
         {
@@ -318,17 +314,19 @@ public sealed class AwSchedulesPanelView : Component
                             OnClick = _ => OnRunNow?.Invoke(captured),
                             Children = [new Icon { Document = ArcIcons.Play, Size = "12px" }],
                         },
-                        new Div
-                        {
-                            Class = "octopus-explorer-icon-btn",
-                            Attributes = { ["data-slot"] = "schedule-edit-btn", ["title"] = editTip, ["aria-label"] = editTip },
-                            OnClick = _ =>
+                        schedule.CanEdit
+                            ? new Div
                             {
-                                State.BeginEdit(captured);
-                                Invalidate();
-                            },
-                            Children = [new Icon { Document = ArcIcons.Pencil, Size = "12px" }],
-                        },
+                                Class = "octopus-explorer-icon-btn",
+                                Attributes = { ["data-slot"] = "schedule-edit-btn", ["title"] = editTip, ["aria-label"] = editTip },
+                                OnClick = _ =>
+                                {
+                                    State.BeginEdit(captured);
+                                    Invalidate();
+                                },
+                                Children = [new Icon { Document = ArcIcons.Pencil, Size = "12px" }],
+                            }
+                            : new Fragment([]),
                         new Div
                         {
                             Class = "octopus-explorer-icon-btn",
@@ -485,7 +483,12 @@ public sealed class AwSchedulesPanelView : Component
                                 new Span
                                 {
                                     Class = "octopus-explorer-project-title",
-                                    Children = { new Text(AppLangResources.Get(AppLangResourceKind.SchedulesNewButton)) },
+                                    Children =
+                                    {
+                                        new Text(AppLangResources.Get(State.IsEditExisting
+                                            ? AppLangResourceKind.SchedulesFormEditTitle
+                                            : AppLangResourceKind.SchedulesFormNewTitle)),
+                                    },
                                 },
                             },
                         },
@@ -501,45 +504,7 @@ public sealed class AwSchedulesPanelView : Component
                         new Div
                         {
                             Style = "display: flex; flex-direction: column; gap: 8px; padding: 4px 8px;",
-                            Children =
-                            {
-                                BuildField(
-                                    AppLangResources.Get(AppLangResourceKind.SchedulesFieldTitle),
-                                    new ArcInput
-                                    {
-                                        Size = ControlSize.Small,
-                                        Value = State.FormTitle,
-                                        Placeholder = AppLangResources.Get(AppLangResourceKind.SchedulesFieldTitlePlaceholder),
-                                        ValueChanged = v => State.FormTitle = v,
-                                    }),
-                                BuildField(
-                                    AppLangResources.Get(AppLangResourceKind.SchedulesFieldAgent),
-                                    new ArcInput
-                                    {
-                                        Size = ControlSize.Small,
-                                        Value = State.FormAgentId,
-                                        Placeholder = "claude",
-                                        ValueChanged = v => State.FormAgentId = v,
-                                    }),
-                                BuildField(
-                                    AppLangResources.Get(AppLangResourceKind.SchedulesFieldCron),
-                                    new ArcInput
-                                    {
-                                        Size = ControlSize.Small,
-                                        Value = State.FormScheduleExpr,
-                                        Placeholder = AppLangResources.Get(AppLangResourceKind.SchedulesFieldCronPlaceholder),
-                                        ValueChanged = v => State.FormScheduleExpr = v,
-                                    }),
-                                BuildField(
-                                    AppLangResources.Get(AppLangResourceKind.SchedulesFieldPrompt),
-                                    new Textarea
-                                    {
-                                        Value = State.FormPrompt,
-                                        Placeholder = AppLangResources.Get(AppLangResourceKind.SchedulesFieldPromptPlaceholder),
-                                        Rows = 3,
-                                        ValueChanged = v => State.FormPrompt = v,
-                                    }),
-                            },
+                            Children = BuildEditorFields(),
                         },
                     },
                 },
@@ -567,16 +532,10 @@ public sealed class AwSchedulesPanelView : Component
                             Class = "flex-1",
                             OnClick = _ =>
                             {
-                                if (State.SaveForm())
-                                {
-                                    if (State.LastSavedSchedule is { } saved)
-                                    {
-                                        OnSaveSchedule?.Invoke(saved);
-                                    }
-
-                                    Invalidate();
-                                }
+                                OnSaveSchedule?.Invoke();
+                                Invalidate();
                             },
+                            Rest = new AttributeDictionary { ["data-action"] = "schedule-save" },
                             Children = new NodeList { new Text(saveLabel) },
                         },
                     },
@@ -584,6 +543,173 @@ public sealed class AwSchedulesPanelView : Component
             },
         };
     }
+
+    private NodeList BuildEditorFields()
+    {
+        var fields = new NodeList
+        {
+            BuildTextField(
+                "title",
+                AppLangResourceKind.SchedulesFieldTitle,
+                State.FormTitle,
+                v => State.FormTitle = v,
+                AppLangResources.Get(AppLangResourceKind.SchedulesFieldTitlePlaceholder)),
+        };
+
+        if (!State.IsBotSchedule)
+        {
+            fields.Add(BuildSelectField(
+                "agent",
+                AppLangResourceKind.SchedulesFieldAgent,
+                BuildAgentOptions(),
+                State.FormAgentId,
+                v => State.FormAgentId = v));
+            fields.Add(BuildTextField(
+                "model",
+                AppLangResourceKind.SchedulesFieldModel,
+                State.FormModel,
+                v => State.FormModel = v,
+                AppLangResources.Get(AppLangResourceKind.SchedulesFieldModelPlaceholder)));
+            fields.Add(BuildSelectField(
+                "effort",
+                AppLangResourceKind.SchedulesFieldEffort,
+                AwScheduleFormOptions.Efforts(),
+                State.FormEffort,
+                v => State.FormEffort = v));
+        }
+
+        fields.Add(BuildSelectField(
+            "kind",
+            AppLangResourceKind.SchedulesFieldKind,
+            AwScheduleFormOptions.Kinds(State.IsBotSchedule),
+            State.FormKind,
+            v => State.FormKind = v));
+
+        switch (State.FormKind)
+        {
+            case AwScheduleFormValues.KindOnce:
+                fields.Add(BuildTextField(
+                    "run-at",
+                    AppLangResourceKind.SchedulesFieldRunAt,
+                    State.FormRunAt,
+                    v => State.FormRunAt = v,
+                    AppLangResources.Get(AppLangResourceKind.SchedulesFieldRunAtPlaceholder)));
+                break;
+            case AwScheduleFormValues.KindCron:
+                fields.Add(BuildTextField(
+                    "cron",
+                    AppLangResourceKind.SchedulesFieldCron,
+                    State.FormCron,
+                    v => State.FormCron = v,
+                    AppLangResources.Get(AppLangResourceKind.SchedulesFieldCronPlaceholder)));
+                break;
+            default:
+                fields.Add(BuildTextField(
+                    "time",
+                    AppLangResourceKind.SchedulesFieldTime,
+                    State.FormTimeOfDay,
+                    v => State.FormTimeOfDay = v,
+                    AwScheduleFormValues.DefaultTimeOfDay));
+                break;
+        }
+
+        if (State.FormKind == AwScheduleFormValues.KindWeekly)
+        {
+            fields.Add(BuildTextField(
+                "days",
+                AppLangResourceKind.SchedulesFieldDays,
+                State.FormDaysOfWeek,
+                v => State.FormDaysOfWeek = v,
+                AppLangResources.Get(AppLangResourceKind.SchedulesFieldDaysPlaceholder)));
+        }
+
+        if (!State.IsBotSchedule)
+        {
+            fields.Add(BuildTextField(
+                "time-zone",
+                AppLangResourceKind.SchedulesFieldTimeZone,
+                State.FormTimeZoneId,
+                v => State.FormTimeZoneId = v,
+                AppLangResources.Get(AppLangResourceKind.SchedulesFieldTimeZonePlaceholder)));
+            fields.Add(BuildSelectField(
+                "misfire",
+                AppLangResourceKind.SchedulesFieldMisfire,
+                AwScheduleFormOptions.MisfirePolicies(),
+                State.FormMisfirePolicy,
+                v => State.FormMisfirePolicy = v));
+        }
+
+        fields.Add(BuildField(
+            "prompt",
+            AppLangResources.Get(AppLangResourceKind.SchedulesFieldPrompt),
+            new Textarea
+            {
+                Value = State.FormPrompt,
+                Placeholder = AppLangResources.Get(AppLangResourceKind.SchedulesFieldPromptPlaceholder),
+                Rows = 3,
+                ValueChanged = v => State.FormPrompt = v,
+            }));
+
+        if (!string.IsNullOrWhiteSpace(State.FormError))
+        {
+            fields.Add(new Span
+            {
+                Attributes = { ["data-slot"] = "schedule-form-error", ["role"] = "alert" },
+                Style = "color: var(--arc-danger); font-size: 12px; white-space: normal; word-break: break-word;",
+                Children = { new Text(State.FormError!) },
+            });
+        }
+
+        return fields;
+    }
+
+    /// <summary>Keeps an agent that is no longer in the catalog selectable, so editing does not silently replace it.</summary>
+    private IReadOnlyList<SelectOption> BuildAgentOptions()
+    {
+        var current = State.FormAgentId;
+        return string.IsNullOrWhiteSpace(current)
+            || State.AgentOptions.Any(o => string.Equals(o.Value, current, StringComparison.OrdinalIgnoreCase))
+                ? State.AgentOptions
+                : [new SelectOption(current, current), .. State.AgentOptions];
+    }
+
+    private static Node BuildTextField(
+        string id,
+        AppLangResourceKind label,
+        string value,
+        Action<string> onChanged,
+        string placeholder) =>
+        BuildField(
+            id,
+            AppLangResources.Get(label),
+            new ArcInput
+            {
+                Size = ControlSize.Small,
+                Value = value,
+                Placeholder = placeholder,
+                ValueChanged = onChanged,
+            });
+
+    private Node BuildSelectField(
+        string id,
+        AppLangResourceKind label,
+        IReadOnlyList<SelectOption> options,
+        string value,
+        Action<string> onChanged) =>
+        BuildField(
+            id,
+            AppLangResources.Get(label),
+            new Select
+            {
+                Size = ControlSize.Small,
+                Options = options,
+                Value = value,
+                ValueChanged = v =>
+                {
+                    onChanged(v ?? string.Empty);
+                    Invalidate();
+                },
+            });
 
     private static BadgeVariant ResolveRunBadgeVariant(string statusLabel)
     {
@@ -611,8 +737,10 @@ public sealed class AwSchedulesPanelView : Component
         return BadgeVariant.Secondary;
     }
 
-    private static Node BuildField(string label, Node input) => new Div
+    private static Node BuildField(string id, string label, Node input) => new Div
     {
+        Key = "schedule-field-" + id,
+        Attributes = { ["data-slot"] = "schedule-field", ["data-field"] = id },
         Style = "display: flex; flex-direction: column; gap: 3px;",
         Children =
         {

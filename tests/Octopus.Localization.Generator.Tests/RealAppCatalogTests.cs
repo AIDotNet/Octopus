@@ -79,12 +79,20 @@ public sealed class RealAppCatalogTests : IDisposable
             AppLangResources.Format(AppLangResourceKind.SettingsSshSubtitle, 3));
         Assert.Equal(
             "来自 ~/.ssh/config 的 3 个主机。新建项目时可以选择它们。",
-            AppLangResources.Format(AppLangResourceKind.SettingsSshSubtitle, "zh-CN", 3));
+            AppLangResources.FormatInLanguage(AppLangResourceKind.SettingsSshSubtitle, "zh-CN", 3));
 
         AppLangResources.SetLanguage("zh-CN");
         Assert.Equal(
             "文件超过 50 MB，不复制到本机。",
             AppLangResources.Format(AppLangResourceKind.RemoteFileTooLarge, 50));
+    }
+
+    [Fact]
+    public void Format_WithOneTextArgument_PutsItIntoTheText()
+    {
+        // The text used to be taken for the language to format in, which left {0} without a value and threw.
+        AppLangResources.SetLanguage("en-US");
+        Assert.Equal("Delete branch feat/x?", AppLangResources.Format(AppLangResourceKind.ExplorerDeleteBranchTitle, "feat/x"));
     }
 
     [Fact]

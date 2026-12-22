@@ -1257,6 +1257,7 @@
     <unit id="WorkspaceInspectBadgeUncommitted"><segment><source>Uncommitted ({0})</source><target state="translated">未提交（{0}）</target></segment></unit>
     <unit id="WorkspaceInspectBadgeUnpushed"><segment><source>Unpushed ({0})</source><target state="translated">未推送（{0}）</target></segment></unit>
     <unit id="WorkspaceInspectBadgeUnavailable"><segment><source>Status unavailable</source><target state="translated">状态不可用</target></segment></unit>
+    <unit id="WorkspaceInspectKeptProtected"><segment><source>Kept: it has unsaved work or something is running</source><target state="translated">有未保存的工作或正在运行，已保留</target></segment></unit>
     <unit id="WorkspaceInspectLastActivityToday"><segment><source>Active today</source><target state="translated">今天活跃</target></segment></unit>
     <unit id="WorkspaceInspectLastActivityDays"><segment><source>Last active {0}d ago</source><target state="translated">{0} 天前活跃</target></segment></unit>
     <unit id="WorkspacePin"><segment><source>Pin workspace</source><target state="translated">固定工作区</target></segment></unit>
@@ -3028,6 +3029,19 @@
     <unit id="SchedulesErrDaysInvalid"><segment><source>Enter days of week (e.g. mon,wed,fri or weekdays).</source><target state="translated">请输入有效的星期（如 mon,wed,fri 或 weekdays）。</target></segment></unit>
     <unit id="SchedulesErrCronInvalid"><segment><source>Enter a valid 5-field cron expression.</source><target state="translated">请输入有效的 5 段 Cron 表达式。</target></segment></unit>
     <unit id="SchedulesErrNoProject"><segment><source>Open a local project first.</source><target state="translated">请先打开一个本地项目。</target></segment></unit>
+    <unit id="SchedulesErrNotFound"><segment><source>This scheduled task no longer exists.</source><target state="translated">该定时任务已不存在。</target></segment></unit>
+    <unit id="SchedulesErrLimitReached"><segment><source>A project can have at most {0} scheduled tasks.</source><target state="translated">每个项目最多创建 {0} 个定时任务。</target></segment></unit>
+    <unit id="BudgetBannerTripped"><segment><source>Budget circuit breaker tripped: {0}</source><target state="translated">用量预算熔断：{0}</target></segment></unit>
+    <unit id="BudgetBannerAllowOnce"><segment><source>Allow once</source><target state="translated">放行一次</target></segment></unit>
+    <unit id="BudgetBannerBypass30Min"><segment><source>Bypass 30m</source><target state="translated">解除 30 分钟</target></segment></unit>
+    <unit id="BudgetBannerSettings"><segment><source>Budget settings</source><target state="translated">预算设置</target></segment></unit>
+    <unit id="BudgetReasonDaily"><segment><source>Estimated daily spend (${0}) reached the limit (${1}).</source><target state="translated">今日估算消费 ${0} 已达到上限 ${1}。</target></segment></unit>
+    <unit id="BudgetReasonWeekly"><segment><source>Estimated weekly spend (${0}) reached the limit (${1}).</source><target state="translated">本周估算消费 ${0} 已达到上限 ${1}。</target></segment></unit>
+    <unit id="BudgetReasonMonthly"><segment><source>Estimated monthly spend (${0}) reached the limit (${1}).</source><target state="translated">本月估算消费 ${0} 已达到上限 ${1}。</target></segment></unit>
+    <unit id="BudgetReasonAgent"><segment><source>Estimated daily spend for {2} (${0}) reached the limit (${1}).</source><target state="translated">{2} 今日估算消费 ${0} 已达到上限 ${1}。</target></segment></unit>
+    <unit id="BudgetReasonProject"><segment><source>Estimated daily spend for project {2} (${0}) reached the limit (${1}).</source><target state="translated">项目 {2} 今日估算消费 ${0} 已达到上限 ${1}。</target></segment></unit>
+    <unit id="BudgetTurnHeld"><segment><source>{0} Your message was not sent; it is waiting in the paused queue.</source><target state="translated">{0}消息未发送，已保留在暂停的队列中。</target></segment></unit>
+    <unit id="BudgetFallbackUnavailable"><segment><source>Over budget, but this agent could not switch to the fallback model {0}. The turn continues on the current model.</source><target state="translated">已超出预算，但此智能体无法切换到降级模型 {0}，本轮继续使用当前模型。</target></segment></unit>
     <unit id="EnginePickerFavorites"><segment><source>Favorites</source><target state="translated">收藏的模型</target></segment></unit>
     <unit id="EnginePickerNoFavorites"><segment><source>No favorite models yet. Hover a model and click ☆ to pin it.</source><target state="translated">暂无收藏模型，悬停模型并点击 ☆ 即可收藏。</target></segment></unit>
     <unit id="EnginePickerAddProvider"><segment><source>Configure providers &amp; models</source><target state="translated">配置提供商与模型</target></segment></unit>

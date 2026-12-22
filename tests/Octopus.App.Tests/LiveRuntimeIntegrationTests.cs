@@ -900,20 +900,20 @@ public sealed class LiveRuntimeIntegrationTests
             Assert.True(runtime.ExplorerState.IsRemoteWorkspace);
             Assert.Equal("SSH · dev-box", runtime.ExplorerState.RemoteHostLabel);
             var row = Assert.Single(runtime.ExplorerState.Tunnels);
-            Assert.False(row.IsRunning);
+            Assert.False(row.IsOn);
 
             runtime.ToggleTunnel(row);
-            Assert.True(row.IsRunning);
+            Assert.True(row.IsOn);
 
             var previewPane = runtime.OpenTunnelPreview(row.LocalPreviewUrl!);
             Assert.NotNull(previewPane);
             var previewView = Assert.IsType<AwWebPreviewTabView>(previewPane!.Content);
             Assert.True(previewView.IsAutoFreezeOnOverlayEnabled);
-            Assert.Equal("http://127.0.0.1:5173", previewView.State.AddressText);
+            Assert.Equal("http://localhost:5173", previewView.State.AddressText);
 
             runtime.ToggleTunnel(row);
-            Assert.False(row.IsRunning);
-            Assert.Equal("Stopped", row.StatusText);
+            Assert.False(row.IsOn);
+            Assert.Equal(TunnelState.Stopped, row.Status.State);
 
             runtime.Dispose();
         }

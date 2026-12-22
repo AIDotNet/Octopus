@@ -5,6 +5,7 @@ using Octopus.App.Collab;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Core.Usage;
 using Octopus.Storage;
 
 namespace Octopus.Runtime.Headless;
@@ -25,6 +26,7 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
     private readonly ISettingsStore _settings;
     private readonly Func<IRuntimeSessionHost?> _sessions;
     private readonly TimeProvider _timeProvider;
+    private readonly IUsageBudgetGuard? _budgetGuard;
     private readonly object _gate = new();
     private readonly Dictionary<string, TrackedTask> _tasks = new(StringComparer.Ordinal);
     private readonly Dictionary<string, TrackedThread> _threads = new(StringComparer.Ordinal);
@@ -70,9 +72,11 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
         IAgentScanner scanner,
         ISettingsStore settings,
         Func<IRuntimeSessionHost?> sessions,
-        TimeProvider? timeProvider = null)
+        TimeProvider? timeProvider = null,
+        IUsageBudgetGuard? budgetGuard = null)
     {
         _projects = projects;
+        _budgetGuard = budgetGuard;
         _catalog = catalog;
         _scanner = scanner;
         _settings = settings;
@@ -226,6 +230,12 @@ public sealed class HeadlessCollabHandler : ICollabToolHandler
         var agentId = Str(args, "agent_id") ?? _settings.Current.Agents.DefaultAgentId ?? "claude";
         var def = _catalog.Find(agentId);
         if (def is null || !def.SupportsAcp) return Error($"Agent '{agentId}' is not available for ACP delegation.");
+
+        // Checked before the session is added, so a blocked delegation leaves no empty session behind.
+        if (_budgetGuard?.CheckLaunch(def.Id, project.Path, isBackground: true) is { Allowed: false } blocked)
+        {
+            return Error($"Usage budget limit reached: {blocked.BlockedReason}");
+        }
 
         var title = Str(args, "title") ?? $"[Collab] {def.Name}";
         var taskId = $"task_{Guid.NewGuid():N}"[..16];

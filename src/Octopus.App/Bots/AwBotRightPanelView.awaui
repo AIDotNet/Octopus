@@ -571,13 +571,13 @@
                                                        Size="ControlSize.Small" />
                                         <div class="octo-row-inline" style="gap: 4px; flex-wrap: wrap;">
                                             <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ScheduleCronDraft = "0 9 * * *")">
-                                                @AwBotUiHelpers.L(AppLangResourceKind.BotScheduleDaily)
+                                                @AwBotUiHelpers.Format(AppLangResourceKind.BotScheduleDaily, "09:00")
                                             </AwA.Arc.Button>
                                             <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ScheduleCronDraft = "0 9 * * 1-5")">
-                                                @AwBotUiHelpers.L(AppLangResourceKind.BotScheduleWeekdays)
+                                                @AwBotUiHelpers.Format(AppLangResourceKind.BotScheduleWeekdays, "09:00")
                                             </AwA.Arc.Button>
                                             <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => ScheduleCronDraft = "0 * * * *")">
-                                                @AwBotUiHelpers.L(AppLangResourceKind.BotScheduleHourly)
+                                                @AwBotUiHelpers.Format(AppLangResourceKind.BotScheduleHourly, "00")
                                             </AwA.Arc.Button>
                                         </div>
                                     }
@@ -621,7 +621,9 @@
                                                     <div class="octo-row-inline" style="gap: 5px; flex-wrap: wrap;">
                                                         <text class="octo-settings-mono">
                                                             @(string.IsNullOrWhiteSpace(capturedSch.Cron)
-                                                                ? (capturedSch.RunAt?.LocalDateTime.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture) ?? AwBotUiHelpers.L(AppLangResourceKind.BotScheduleOnce))
+                                                                ? (capturedSch.RunAt is { } runAt
+                                                                    ? AwBotUiHelpers.Format(AppLangResourceKind.BotScheduleOnce, runAt.LocalDateTime.ToString("MM-dd HH:mm", CultureInfo.InvariantCulture))
+                                                                    : (AwBotUiHelpers.IsZh ? "单次" : "One-time"))
                                                                 : capturedSch.Cron)
                                                         </text>
                                                         @if (capturedSch.NextRunAt is { } nextRun)
@@ -1369,7 +1371,7 @@
     private IReadOnlyList<SegmentedOption> ScheduleModeOptions =>
     [
         new("cron", AwBotUiHelpers.IsZh ? "周期 (Cron)" : "Recurring (Cron)"),
-        new("once", AwBotUiHelpers.L(AppLangResourceKind.BotScheduleOnce)),
+        new("once", AwBotUiHelpers.IsZh ? "单次" : "One-time"),
     ];
 
     protected override void OnMount()

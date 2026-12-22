@@ -130,7 +130,7 @@
                                                 @AwBotUiHelpers.GetInitial(capturedApproval.BotName)
                                             </div>
                                             <text style="font-weight: 600; font-size: 12px;">@capturedApproval.BotName</text>
-                                            <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AwBotUiHelpers.L(AppLangResourceKind.BotGroupApprovalNeedsYou)</AwA.Arc.Badge>
+                                            <AwA.Arc.Badge Variant="BadgeVariant.Warning">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemStatusNeedsYou)</AwA.Arc.Badge>
                                         </div>
                                         <text style="font-size: 12px; color: var(--arc-foreground);">@capturedApproval.Title</text>
                                     </div>

@@ -356,8 +356,8 @@ internal static class LocalizationEmitter
         sb.Append(i1).AppendLine("}");
         sb.AppendLine();
 
-        // Format(key, language, params object?[] args)
-        sb.Append(i1).Append("public static string Format(").Append(enumRef).AppendLine(" key, string language, params object?[] args)");
+        // Not an overload of Format: Format(key, someText) would bind to it and take the text for a language name.
+        sb.Append(i1).Append("public static string FormatInLanguage(").Append(enumRef).AppendLine(" key, string language, params object?[] args)");
         sb.Append(i1).AppendLine("{");
         sb.Append(i2).AppendLine("if (TryResolveLanguage(language, out var resolvedLanguage, out var resolvedTableIndex))");
         sb.Append(i2).AppendLine("{");

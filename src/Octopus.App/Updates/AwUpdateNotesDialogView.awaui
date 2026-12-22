@@ -11,7 +11,7 @@
                 <Icon Document="@ArcIcons.Sparkles" Size="15px" />
             </div>
             <text style="font-size: var(--arc-type-lg); font-weight: 600; color: var(--arc-foreground);">
-                @AppLangResources.Get(AppLangResourceKind.UpdateNotesTitle)
+                @AppLangResources.Format(AppLangResourceKind.UpdateNotesTitle, Version)
             </text>
             <AwA.Arc.Badge Variant="BadgeVariant.Accent">@($"v{Version}")</AwA.Arc.Badge>
         </div>

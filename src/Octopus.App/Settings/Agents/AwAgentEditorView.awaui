@@ -192,7 +192,7 @@
                 <div style="flex: 1;">
                     <AwA.Arc.Input Value="@NewAccountLabel"
                                    ValueChanged="@(v => NewAccountLabel = v)"
-                                   Placeholder="@(IsGlobalKeyring ? AwSettingsText.Bi("快照名称（如 Work / Personal）", "Snapshot name (e.g. Work / Personal)") : AppLangResources.Get(AppLangResourceKind.AccountAddDefaultLabel))"
+                                   Placeholder="@(IsGlobalKeyring ? AwSettingsText.Bi("快照名称（如 Work / Personal）", "Snapshot name (e.g. Work / Personal)") : AppLangResources.Format(AppLangResourceKind.AccountAddDefaultLabel, _accounts.Count + 1))"
                                    Size="ControlSize.Small" />
                 </div>
                 <div class="octo-row-inline">
@@ -479,7 +479,7 @@
     {
         ErrorText = "";
         var label = string.IsNullOrWhiteSpace(NewAccountLabel)
-            ? $"Account {_accounts.Count + 1}"
+            ? AppLangResources.Format(AppLangResourceKind.AccountAddDefaultLabel, _accounts.Count + 1)
             : NewAccountLabel.Trim();
 
         if (_definition is not null && EffectiveAccountService is { } svc && _definition.Accounts is { Mode: AccountModes.EnvDir })

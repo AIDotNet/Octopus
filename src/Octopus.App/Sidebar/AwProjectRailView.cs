@@ -806,6 +806,12 @@ public sealed class AwProjectRailView : Component
                 Icon: ArcIcons.Box,
                 OnClick: () => state.RequestProjectSandbox(project)),
             new(
+                Id: "project-export-team-config",
+                Label: AppLangResources.Get(AppLangResourceKind.TeamConfigExportAction),
+                Icon: ArcIcons.Share2,
+                IsEnabled: string.Equals(project.DeviceId, "local", StringComparison.OrdinalIgnoreCase) && !string.IsNullOrWhiteSpace(project.Path),
+                OnClick: () => state.RequestExportTeamConfig(project)),
+            new(
                 Id: "project-reveal",
                 Label: AppLangResources.Get(AppLangResourceKind.RevealInFileManager),
                 Icon: ArcIcons.FolderOpen,

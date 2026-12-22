@@ -278,7 +278,7 @@ public sealed class AwAgentAttentionNotifier : IDisposable
                 return;
             }
 
-            var message = AppLangResources.Format(AppLangResourceKind.AgentWaitingToast, (object)waitItem.DisplayTitle);
+            var message = AppLangResources.Format(AppLangResourceKind.AgentWaitingToast, waitItem.DisplayTitle);
             var lookingAt = IsWindowFocused()
                 && !IsInBotMode()
                 && string.Equals(_projects.Current?.Id, waitProject.Id, StringComparison.Ordinal)
@@ -315,7 +315,7 @@ public sealed class AwAgentAttentionNotifier : IDisposable
                 return;
             }
 
-            var message = AppLangResources.Format(AppLangResourceKind.AgentCompletedToast, (object)doneItem.DisplayTitle);
+            var message = AppLangResources.Format(AppLangResourceKind.AgentCompletedToast, doneItem.DisplayTitle);
             var lookingAt = IsWindowFocused()
                 && !IsInBotMode()
                 && string.Equals(_projects.Current?.Id, doneProject.Id, StringComparison.Ordinal)
@@ -368,7 +368,7 @@ public sealed class AwAgentAttentionNotifier : IDisposable
                 return;
             }
 
-            var message = AppLangResources.Format(AppLangResourceKind.BotNotifyWaitingToast, (object)bot.Name, chat.DisplayTitle);
+            var message = AppLangResources.Format(AppLangResourceKind.BotNotifyWaitingToast, bot.Name, chat.DisplayTitle);
             ShowBotToast(WaitingToastId(itemId), message, AwToastSeverity.Warning, bot, chat, prefs);
             return;
         }
@@ -388,7 +388,7 @@ public sealed class AwAgentAttentionNotifier : IDisposable
                 return;
             }
 
-            var message = AppLangResources.Format(AppLangResourceKind.BotNotifyFailedToast, (object)bot.Name, chat.DisplayTitle);
+            var message = AppLangResources.Format(AppLangResourceKind.BotNotifyFailedToast, bot.Name, chat.DisplayTitle);
             ShowBotToast(BotFailedToastId(itemId), message, AwToastSeverity.Error, bot, chat, prefs);
             return;
         }
@@ -406,7 +406,7 @@ public sealed class AwAgentAttentionNotifier : IDisposable
                 return;
             }
 
-            var message = AppLangResources.Format(AppLangResourceKind.BotNotifyDoneToast, (object)bot.Name, chat.DisplayTitle);
+            var message = AppLangResources.Format(AppLangResourceKind.BotNotifyDoneToast, bot.Name, chat.DisplayTitle);
             ShowBotToast(BotDoneToastId(itemId), message, AwToastSeverity.Success, bot, chat, prefs);
             return;
         }
@@ -499,7 +499,7 @@ public sealed class AwAgentAttentionNotifier : IDisposable
                     continue;
                 }
 
-                var message = AppLangResources.Format(AppLangResourceKind.BotNotifyWaitingToast, (object)itemBot.Name, workItem.Title);
+                var message = AppLangResources.Format(AppLangResourceKind.BotNotifyWaitingToast, itemBot.Name, workItem.Title);
                 ShowBotToast(WorkItemToastId(workItem.Id), message, AwToastSeverity.Warning, itemBot, targetChat, prefs);
             }
 
@@ -552,7 +552,7 @@ public sealed class AwAgentAttentionNotifier : IDisposable
                 var label = string.IsNullOrWhiteSpace(schedule.Title)
                     ? (targetChat?.DisplayTitle ?? schedBot.Name)
                     : schedule.Title;
-                var message = AppLangResources.Format(AppLangResourceKind.BotNotifyFailedToast, (object)schedBot.Name, label);
+                var message = AppLangResources.Format(AppLangResourceKind.BotNotifyFailedToast, schedBot.Name, label);
                 ShowBotToast(ScheduleFailedToastId(schedule.Id), message, AwToastSeverity.Error, schedBot, targetChat, prefs);
             }
         }

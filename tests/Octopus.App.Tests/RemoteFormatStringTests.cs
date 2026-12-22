@@ -100,7 +100,7 @@ public sealed class RemoteFormatStringTests
             Assert.False(string.IsNullOrWhiteSpace(relayFailedFallback));
             Assert.DoesNotContain("{0}", relayFailedFallback, StringComparison.Ordinal);
 
-            var cloudError = AppLangResources.Format(AppLangResourceKind.AccountCloudLastErrorPrefix, (object)"Out of quota");
+            var cloudError = AppLangResources.Format(AppLangResourceKind.AccountCloudLastErrorPrefix, "Out of quota");
             Assert.DoesNotContain("{0}", cloudError, StringComparison.Ordinal);
             Assert.Contains("Out of quota", cloudError, StringComparison.Ordinal);
 

@@ -143,7 +143,7 @@ public sealed class AwDeviceSwitcherView : Component
         if (!isSignedIn)
         {
             var signInTitle = AppLangResources.Get(AppLangResourceKind.AccountLogin);
-            var signInSubtitle = AppLangResources.Format(AppLangResourceKind.AccountCapsuleTooltipSignedOut, (object)"octoterm.si");
+            var signInSubtitle = AppLangResources.Format(AppLangResourceKind.AccountCapsuleTooltipSignedOut, "octoterm.si");
             var row = new Div
             {
                 Class = "octopus-device-popover-account-row",

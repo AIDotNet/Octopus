@@ -1,6 +1,7 @@
 @using System.Globalization
 @using System.Reflection
 @using System.Runtime.InteropServices
+@using global::Octopus.App.Common
 @using global::Octopus.App.Platform
 @using global::Octopus.App.Shell
 @using global::Octopus.Core.Updates
@@ -342,6 +343,24 @@
             ? BadgeVariant.Warning
             : BadgeVariant.Secondary;
 
+    /// <summary>Nothing to install: when the last check was, or when the next one is if checks are put off.</summary>
+    private static string FormatIdleStatus(UpdateSnapshot snap)
+    {
+        var now = DateTimeOffset.Now;
+        if (snap.DeferredUntil is { } until && until > now)
+        {
+            var local = until.ToLocalTime();
+            var when = local.ToString(local - now < TimeSpan.FromHours(24) ? "g" : "d", CultureInfo.GetCultureInfo(AppLangResources.CurrentLanguage));
+            return AppLangResources.Format(
+                snap.IsExplicitlyDeferred ? AppLangResourceKind.SettingsUpdateStatusDeferred : AppLangResourceKind.SettingsUpdateStatusNextCheck,
+                when);
+        }
+
+        return snap.LastCheckedAt is { } at
+            ? AppLangResources.Format(AppLangResourceKind.SettingsUpdateStatusUpToDate, AwRelativeTime.Format(at, now))
+            : AppLangResources.Get(AppLangResourceKind.SettingsUpdateStatusNever);
+    }
+
     private string EffectiveUpdateStatusText
     {
         get
@@ -370,13 +389,13 @@
                     UpdateStatus.Failed => string.IsNullOrWhiteSpace(snap.ErrorDetail)
                         ? AwSettingsText.Bi("检查或下载更新失败。", "Update check or download failed.")
                         : snap.ErrorDetail,
-                    _ => AppLangResources.Get(AppLangResourceKind.SettingsUpdateStatusUpToDate),
+                    _ => FormatIdleStatus(snap),
                 };
             }
 
             return EffectiveUpdateService is null
                 ? AppLangResources.Get(AppLangResourceKind.SettingsUpdateDisabled)
-                : AppLangResources.Get(AppLangResourceKind.SettingsUpdateStatusUpToDate);
+                : AppLangResources.Get(AppLangResourceKind.SettingsUpdateStatusNever);
         }
     }
 
@@ -571,7 +590,7 @@
             return;
         }
 
-        StatusMessage = AppLangResources.Get(AppLangResourceKind.SettingsUpdateStatusUpToDate);
+        StatusMessage = AppLangResources.Get(AppLangResourceKind.SettingsUpdateDisabled);
     }
 
     private async Task CheckUpdatesAsync(IUpdateService updater)

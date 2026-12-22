@@ -63,6 +63,10 @@ public interface IAwAgentTransport : IAsyncDisposable
         CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("ACP session/fork is not supported by this transport.");
 
+    /// <summary>Signs out of the agent's account; only called when the agent advertises <c>auth.logout</c>.</summary>
+    Task LogoutAsync(CancellationToken cancellationToken = default) =>
+        throw new NotSupportedException("ACP auth/logout is not supported by this transport.");
+
     Task<AcpSessionStartResult> StartAsync(
         AwAgentTransportStartRequest request,
         AcpSessionCallbacks callbacks,
@@ -218,6 +222,8 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
         string? cursorId = null,
         CancellationToken cancellationToken = default) =>
         RequireSession().ForkSessionAsync(workingDirectory, cursorId, cancellationToken);
+
+    public Task LogoutAsync(CancellationToken cancellationToken = default) => RequireSession().LogoutAsync(cancellationToken);
 
     public async Task<AcpSessionStartResult> StartAsync(
         AwAgentTransportStartRequest request,

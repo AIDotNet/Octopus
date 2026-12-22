@@ -253,7 +253,7 @@ public sealed class RemoteStatusAndFormatTests
             session.PumpFrames(2);
             mountedDetail.Host.RunFrame();
 
-            Assert.Equal(MobileLangResources.Format(MobileLangResourceKind.BotControlDocEditorSaved, (object)"SOUL.md"), detail.DocumentStatus);
+            Assert.Equal(MobileLangResources.Format(MobileLangResourceKind.BotControlDocEditorSaved, "SOUL.md"), detail.DocumentStatus);
             AssertNoRawFormatPlaceholders(CollectTexts(mountedDetail.Root.RootElement));
         }
 

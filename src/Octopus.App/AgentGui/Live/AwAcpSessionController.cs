@@ -12,6 +12,7 @@ using Octopus.Agents.Sessions;
 using Octopus.App.Activity;
 using Octopus.App.Bots;
 using Octopus.App.Collab;
+using Octopus.App.Common;
 using Octopus.App.Common.Icons;
 using Octopus.App.Localization;
 using Octopus.App.Platform;
@@ -19,6 +20,7 @@ using Octopus.App.Plugins.Live;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Settings;
+using Octopus.Core.Usage;
 using Octopus.Plugins.Customizations;
 using Octopus.Plugins.Skills;
 using Octopus.Storage;
@@ -32,7 +34,7 @@ namespace Octopus.App.AgentGui.Live;
 /// <see cref="CustomAgentPromptTracker"/>, and <see cref="AwCollabBridge"/> into <see cref="AwAgentGuiTabState"/>
 /// via <see cref="AwAgentTurnBridge"/>.
 /// </summary>
-public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposable
+public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposable
 {
     private readonly IAwAgentTransportFactory _transportFactory;
     private readonly IAgentCatalog? _catalog;
@@ -184,6 +186,9 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
     public AwPluginRuntimeHost? PluginHost { get; init; }
 
     public string? ProjectId { get; init; }
+
+    /// <summary>Usage budget circuit breaker consulted before every turn; null leaves turns ungated.</summary>
+    public IUsageBudgetGuard? BudgetGuard { get; init; }
 
     public string ItemId { get; }
 
@@ -518,19 +523,7 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
                 continue;
             }
 
-            byId[local.SessionId] = new AcpSessionInfo
-            {
-                SessionId = local.SessionId,
-                Cwd = local.WorkingDirectory ?? State.WorkingDirectory,
-                Title = local.Title,
-                Summary = local.Summary,
-                SummaryRole = local.SummaryRole,
-                Model = local.Model,
-                MessageCount = local.MessageCount,
-                GitBranch = local.GitBranch,
-                CreatedAt = local.StartedAt,
-                UpdatedAt = local.UpdatedAt,
-            };
+            byId[local.SessionId] = ToSessionInfo(local);
         }
 
         return byId.Values
@@ -892,6 +885,7 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
             }
         }
 
+        RunOnUi(() => State.CanLogout = SupportsLogout);
         RefreshCustomAgents(_customAgentLocationsOverride);
         _collabBridge?.RegisterSession(this);
         SessionStarted?.Invoke(this, started);
@@ -1357,6 +1351,76 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+        var decision = CheckTurnBudget(isBackground: false);
+        if (!decision.Allowed)
+        {
+            HoldPromptOverBudget(decision, text ?? string.Empty, attachments, mentions);
+            return new AcpPromptResult { StopReason = "cancelled" };
+        }
+
+        return await SendPromptCoreAsync(text ?? string.Empty, attachments, mentions, decision.OverrideModelId, cancellationToken)
+            .ConfigureAwait(false);
+    }
+
+    private UsageBudgetDecision CheckTurnBudget(bool isBackground) =>
+        BudgetGuard?.CheckLaunch(State.AgentId, State.WorkingDirectory, isBackground, consumeOneTimeBypass: !isBackground)
+        ?? UsageBudgetDecision.Permit;
+
+    /// <summary>Keeps a prompt the budget blocked at the head of a paused queue, so nothing the user wrote is lost.</summary>
+    private void HoldPromptOverBudget(
+        UsageBudgetDecision decision,
+        string text,
+        IReadOnlyList<AwAttachmentChip>? attachments,
+        IReadOnlyList<CollabMentionReference>? mentions) =>
+        RunOnUi(() =>
+        {
+            State.QueuedPrompts.Pause();
+            State.QueuedPrompts.EnqueueFirst(new AwComposerSendPayload(
+                Text: text,
+                Attachments: attachments ?? [],
+                ModeId: State.Composer.SelectedModeId,
+                CustomAgentId: State.Composer.SelectedCustomAgentId,
+                ModelId: State.Composer.SelectedModelId,
+                PermissionId: State.Composer.SelectedPermissionId,
+                EffortIndex: State.Composer.SelectedEffortIndex,
+                FastMode: State.Composer.FastMode,
+                ThinkingEnabled: State.Composer.ThinkingEnabled,
+                Mentions: mentions));
+            State.ErrorBanner = AppLangResources.Format(AppLangResourceKind.BudgetTurnHeld, (object?)AwUsageBudgetText.Reason(decision));
+        });
+
+    private async Task ApplyBudgetFallbackModelAsync(string? modelId, CancellationToken cancellationToken)
+    {
+        if (string.IsNullOrWhiteSpace(modelId)
+            || string.Equals(State.Composer.SelectedModelId, modelId, StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        try
+        {
+            await SelectModelAsync(modelId, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is AcpRpcException or InvalidOperationException or IOException)
+        {
+            // This agent does not offer the fallback model: the turn still runs, but the user has to know at which cost.
+            // A timeline line, because starting the turn clears the banner.
+            RunOnUi(() => State.Messages.Add(new AwTimelineMessageItem
+            {
+                Id = "msg-budget-" + Guid.NewGuid().ToString("N")[..8],
+                Kind = AwTimelineItemKind.System,
+                Text = AppLangResources.Format(AppLangResourceKind.BudgetFallbackUnavailable, (object?)modelId),
+            }));
+        }
+    }
+
+    private async Task<AcpPromptResult> SendPromptCoreAsync(
+        string text,
+        IReadOnlyList<AwAttachmentChip>? attachments,
+        IReadOnlyList<CollabMentionReference>? mentions,
+        string? budgetModelId,
+        CancellationToken cancellationToken)
+    {
         RecordActivity();
         if (IsIdleSuspended || (_transport is null && !string.IsNullOrWhiteSpace(ConfiguredResumeSessionId)))
         {
@@ -1364,8 +1428,9 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         }
 
         var transport = _transport ?? throw new InvalidOperationException("Session has not been started.");
+        await ApplyBudgetFallbackModelAsync(budgetModelId, cancellationToken).ConfigureAwait(false);
 
-        var visibleText = text ?? string.Empty;
+        var visibleText = text;
         RunOnUi(() => State.RecordSentPrompt(visibleText));
 
         var selectedCustomAgent = ResolveSelectedCustomAgent();
@@ -1475,6 +1540,11 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
             var result = await transport.PromptAsync(wirePrompt, acpAttachments, onPromptWritten, turnCts.Token).ConfigureAwait(false);
             Bridge.EndUserTurn(epoch, result);
             completedNormally = true;
+            if (result.Usage is { TotalTokens: > 0 } turnUsage)
+            {
+                BudgetGuard?.ReportTurnTokens(turnUsage.TotalTokens);
+            }
+
             if (HasMultiAgentHistory || PersistMultiAgentTimeline)
             {
                 _ = PersistSavedTimelineAsync();
@@ -2000,9 +2070,18 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
             return false;
         }
 
+        // The sending session is told the delivery failed; queueing it here would run it later without that session knowing.
+        var decision = CheckTurnBudget(isBackground: true);
+        if (!decision.Allowed)
+        {
+            RunOnUi(() => State.ErrorBanner = AwUsageBudgetText.Reason(decision));
+            return false;
+        }
+
         try
         {
-            await SendPromptAsync(promptText, cancellationToken: cancellationToken).ConfigureAwait(false);
+            await SendPromptCoreAsync(promptText, attachments: null, mentions: null, decision.OverrideModelId, cancellationToken)
+                .ConfigureAwait(false);
             return true;
         }
         catch (OperationCanceledException)

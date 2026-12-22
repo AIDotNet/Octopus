@@ -1393,6 +1393,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _turnProducedVisibleOutput = false;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
             _state.ActivityTray.SettleInProgressWorkflowTasks();
+            InterruptRunningSubagentsOnUi();
 
             var interruptedText = string.IsNullOrWhiteSpace(reason)
                 ? AppLangResources.Get(AppLangResourceKind.AgentGuiInterruptedTurnMessage)
@@ -1443,6 +1444,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _turnProducedVisibleOutput = false;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
             _state.ActivityTray.SettleInProgressWorkflowTasks();
+            InterruptRunningSubagentsOnUi();
 
             var summary = FormatErrorBannerSummary(errorMessage);
             _state.Messages.Add(new AwTimelineMessageItem
@@ -3016,7 +3018,9 @@ public sealed class AwAgentTurnBridge : IDisposable
                     Name: update.SubagentType ?? update.Title ?? update.Name ?? "Subagent",
                     AgentId: _state.AgentId,
                     StatusText: update.Description ?? update.Status ?? "running",
-                    IsRunning: isRunning),
+                    IsRunning: isRunning,
+                    IsFailed: update.Status is "failed",
+                    IsInterrupted: update.Status is "cancelled"),
                 BuildSubagentToolTraceLine(update));
         }
         else if (!toolEvt.IsReplay
@@ -3364,8 +3368,30 @@ public sealed class AwAgentTurnBridge : IDisposable
                 Name: update.Title ?? update.ChildSessionId,
                 AgentId: _state.AgentId,
                 StatusText: statusText,
-                IsRunning: isRunning),
+                IsRunning: isRunning,
+                IsFailed: update.State is "failed" or "error" || !string.IsNullOrWhiteSpace(update.ErrorMessage),
+                IsInterrupted: update.State is "stopped" or "cancelled"),
             traceLine);
+    }
+
+    /// <summary>A cancelled or failed turn sends no end event for the subagents it was still running.</summary>
+    private void InterruptRunningSubagentsOnUi()
+    {
+        var subagents = _state.ActivityTray.Subagents;
+        var changed = false;
+        for (var i = 0; i < subagents.Count; i++)
+        {
+            if (subagents[i].IsRunning)
+            {
+                subagents[i] = subagents[i] with { IsRunning = false, IsInterrupted = true, CompletedAt = _timeProvider.GetUtcNow() };
+                changed = true;
+            }
+        }
+
+        if (changed)
+        {
+            _state.ActivityTray.NotifyDerivedChanged();
+        }
     }
 
     private void UpsertSubagentOnUi(AwSubagentActivityItem item, string? traceLine = null)
