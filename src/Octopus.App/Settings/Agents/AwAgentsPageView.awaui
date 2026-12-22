@@ -35,7 +35,7 @@
         <div class="octo-agents-defaults-header">
             <div class="octo-settings-title-row">
                 <text class="octo-settings-title">@AppLangResources.Get(AppLangResourceKind.SettingsAgentsTitle)</text>
-                <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsAgentsSubtitle)" />
+                <AwSettingHelpTip Tip="@AppLangResources.Format(AppLangResourceKind.SettingsAgentsSubtitle, _agents.Count(static a => a.Installed))" />
             </div>
             <AwA.Arc.SegmentedControl Value="@PageMode"
                                       ValueChanged="OnPageModeChanged"
