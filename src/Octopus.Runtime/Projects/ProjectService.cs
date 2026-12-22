@@ -1377,6 +1377,30 @@ public sealed class ProjectService(IProjectStore store, PathComparer paths, ISet
         Raise(ProjectChangeKind.Items, project, item);
     }
 
+    public void SetItemPermission(string itemId, string? permission)
+    {
+        var item = FindItem(itemId);
+        if (item is null || item.Kind != ProjectItemKind.Agent)
+        {
+            return;
+        }
+        var value = string.IsNullOrWhiteSpace(permission) ? null : permission.Trim();
+        if (string.Equals(item.Launch?.Permission, value, StringComparison.Ordinal))
+        {
+            return;
+        }
+        if (value is not null)
+        {
+            item.Launch ??= new AgentLaunchOptions();
+            item.Launch.Permission = value;
+        }
+        else
+        {
+            item.Launch?.Permission = null;
+        }
+        ScheduleSave();
+    }
+
     public void SetItemMcpServers(string itemId, IReadOnlyList<string>? mcpServers)
     {
         var project = FindProjectOf(itemId);

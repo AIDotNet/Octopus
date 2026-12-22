@@ -410,6 +410,250 @@ public sealed class AgentGuiIssueFixesTests
         var bodyRect = body.GetBoundingRect();
         Assert.True(bodyRect.Width > 0 && bodyRect.Width <= viewportWidth + 1f);
         Assert.True(bodyRect.Height > 0);
+
+        var surfaces = FindAllDescendants<DrawingSurfaceElement>(body);
+        var surface = surfaces[^1];
+        var scrollHost = surface.Parent;
+        Assert.NotNull(scrollHost);
+        var hostRect = scrollHost.GetBoundingRect();
+        var scroll = scrollHost.ScrollController;
+        Assert.True(
+            scroll.MaxOffset.X > 100,
+            $"Expected horizontal scroll range > 100px, got {scroll.MaxOffset.X:F1} (vp={scroll.ViewportSize.Width:F1}, content={scroll.ContentSize.Width:F1}).");
+
+        // 1. Horizontal mouse wheel / trackpad gesture over the fenced code block must scroll horizontally.
+        var center = new Point(hostRect.X + (hostRect.Width * 0.5f), hostRect.Y + (hostRect.Height * 0.5f));
+        var wheel = RawPointerEvent.CreateWheel(
+            center,
+            deltaX: -120f,
+            deltaY: 0f,
+            WheelDeltaMode.Pixel,
+            precise: true,
+            ScrollPhase.Began,
+            ScrollPhase.None,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(20));
+        mounted.Window.SendPointer(in wheel);
+        session.PumpFrames(3);
+        Assert.True(scroll.OffsetX > 0, $"Expected horizontal wheel to scroll OffsetX > 0, got {scroll.OffsetX:F1}");
+
+        // 2. Dragging the horizontal scrollbar thumb at the bottom of the code block must scroll horizontally.
+        scroll.JumpTo(0, 0);
+        session.PumpFrames(2);
+        var thumbY = hostRect.Y + hostRect.Height - 4f;
+        var thumbStart = new Point(hostRect.X + 24f, thumbY);
+        var thumbEnd = new Point(hostRect.X + 180f, thumbY);
+        var hover = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 1,
+            thumbStart,
+            PointerButtons.None,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(40));
+        mounted.Window.SendPointer(in hover);
+        session.PumpFrames(2);
+        var down = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 1,
+            thumbStart,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(50));
+        var move = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 1,
+            thumbEnd,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(60));
+        var up = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 1,
+            thumbEnd,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(70));
+        mounted.Window.SendPointer(in down);
+        mounted.Window.SendPointer(in move);
+        mounted.Window.SendPointer(in up);
+        session.PumpFrames(3);
+        Assert.True(scroll.OffsetX > 100, $"Expected scrollbar drag to scroll OffsetX > 100, got {scroll.OffsetX:F1}");
+
+        // 3. Classic scrollbar mode (Windows/Linux) must also drag horizontally cleanly.
+        var renderPipeline = Assert.IsType<RenderPipeline>(mounted.Root.Pipeline);
+        renderPipeline.ScrollbarStyle = ScrollbarStyle.Classic;
+        scroll.JumpTo(0, 0);
+        session.PumpFrames(2);
+        var classicHostRect = scrollHost.GetBoundingRect();
+        var classicThumbY = classicHostRect.Y + classicHostRect.Height - 5f;
+        var classicStart = new Point(classicHostRect.X + 24f, classicThumbY);
+        var classicEnd = new Point(classicHostRect.X + 180f, classicThumbY);
+        var classicDown = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 2,
+            classicStart,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(90));
+        var classicMove = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 2,
+            classicEnd,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(100));
+        var classicUp = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 2,
+            classicEnd,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(110));
+        mounted.Window.SendPointer(in classicDown);
+        mounted.Window.SendPointer(in classicMove);
+        mounted.Window.SendPointer(in classicUp);
+        session.PumpFrames(3);
+        Assert.True(scroll.OffsetX > 100, $"Expected classic scrollbar drag to scroll OffsetX > 100, got {scroll.OffsetX:F1}");
+    }
+
+    [Fact]
+    public void Streaming_markdown_fenced_code_block_supports_horizontal_scrollbar_in_agent_tab()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var longLine = "export const piHarnessVeryLongStreamingIdentifier = \"" + new string('a', 240) + "\";";
+        using var stream = AwMarkdownServicesFactory.CreateStream(smooth: false);
+        stream.Push("```ts\n");
+        stream.Push(longLine);
+        stream.Push("\n```\n");
+        stream.Complete();
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "pi",
+            AgentName = "Pi",
+            WorkingDirectory = session.Paths.Root,
+        };
+        var item = new AwTimelineMessageItem
+        {
+            Id = "msg-pi-stream-code",
+            Kind = AwTimelineItemKind.Assistant,
+            IsStreaming = false,
+            MarkdownText = "```ts\n" + longLine + "\n```\n",
+        };
+        item.EnableSegments(startPreparing: false);
+        var (segment, _) = item.BeginMarkdown("```ts\n" + longLine + "\n```\n");
+        Assert.NotNull(segment);
+        segment.Stream = stream;
+        item.SealActiveMarkdown();
+        state.Messages.Add(item);
+
+        var tabView = new AwAgentGuiTabView
+        {
+            State = state,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+        };
+
+        const float viewportWidth = 600f;
+        using var mounted = session.MountNode(tabView, new Size(viewportWidth, 460));
+        session.PumpFrames(4);
+
+        var body = FindBySlot(mounted.Root.RootElement, "timeline-markdown-body");
+        Assert.NotNull(body);
+        var bodyRect = body.GetBoundingRect();
+        Assert.True(bodyRect.Width > 0 && bodyRect.Width <= viewportWidth + 1f);
+
+        var surfaces = FindAllDescendants<DrawingSurfaceElement>(body);
+        Assert.NotEmpty(surfaces);
+        var scrollHost = surfaces[^1].Parent;
+        Assert.NotNull(scrollHost);
+        var scroll = scrollHost.ScrollController;
+        Assert.True(
+            scroll.MaxOffset.X > 100,
+            $"Expected streaming fenced code block MaxOffset.X > 100, got {scroll.MaxOffset.X:F1}.");
+
+        var hostRect = scrollHost.GetBoundingRect();
+        var thumbY = hostRect.Y + hostRect.Height - 4f;
+        var thumbStart = new Point(hostRect.X + 24f, thumbY);
+        var thumbEnd = new Point(hostRect.X + 180f, thumbY);
+        var hover = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 1,
+            thumbStart,
+            PointerButtons.None,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(20));
+        var down = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 1,
+            thumbStart,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(30));
+        var move = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 1,
+            thumbEnd,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(40));
+        var up = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 1,
+            thumbEnd,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(50));
+        mounted.Window.SendPointer(in hover);
+        session.PumpFrames(2);
+        mounted.Window.SendPointer(in down);
+        mounted.Window.SendPointer(in move);
+        mounted.Window.SendPointer(in up);
+        session.PumpFrames(3);
+        Assert.True(scroll.OffsetX > 100, $"Expected streaming code block scrollbar drag OffsetX > 100, got {scroll.OffsetX:F1}");
+    }
+
+    private static List<TElement> FindAllDescendants<TElement>(Element root) where TElement : Element
+    {
+        var list = new List<TElement>();
+        CollectDescendants(root, list);
+        return list;
+    }
+
+    private static void CollectDescendants<TElement>(Element current, List<TElement> list) where TElement : Element
+    {
+        if (current is TElement match)
+        {
+            list.Add(match);
+        }
+
+        foreach (var child in current.Children)
+        {
+            CollectDescendants(child, list);
+        }
     }
 
     [Fact]

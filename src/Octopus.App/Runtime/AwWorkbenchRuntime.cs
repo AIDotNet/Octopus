@@ -7401,6 +7401,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         var agentProfile = _settings.Current.Agents.ProfileOf(state.AgentId);
+        var teamDefaults = ResolveTeamConfigService()?.ResolveEffectiveAgentDefaults(project, state.AgentId, workingDir, item.Launch);
         var initialConfiguredModel = !string.IsNullOrWhiteSpace(item.Launch?.Model)
             ? item.Launch.Model.Trim()
             : (!string.IsNullOrWhiteSpace(agentProfile.Model) ? agentProfile.Model.Trim() : null);
@@ -7408,9 +7409,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             ? item.Launch.Effort.Trim()
             : (!string.IsNullOrWhiteSpace(agentProfile.Effort) ? agentProfile.Effort.Trim() : null);
         var initialConfiguredFast = item.Launch?.Fast ?? agentProfile.Fast;
-        var initialConfiguredPermission = !string.IsNullOrWhiteSpace(item.Launch?.Permission)
-            ? item.Launch.Permission.Trim()
-            : null;
+        var initialConfiguredPermission = ResolveInitialConfiguredPermission(
+            teamDefaults?.Permission,
+            item.Launch?.Permission,
+            agentProfile.Permission,
+            _settings.Current.Agents.DefaultPermission);
+        if (!string.IsNullOrWhiteSpace(initialConfiguredPermission))
+        {
+            state.Composer.SelectPermission(AwAcpSessionController.ToUiPermissionId(initialConfiguredPermission));
+        }
 
         var wasRestored = _projects.WasRestored(item.Id);
         string? pendingInitialPrompt = null;
@@ -7508,8 +7515,21 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
         }
 
+        void OnPermissionChanged(object? sender, string permissionMode)
+        {
+            if (!_disposed && !string.IsNullOrWhiteSpace(permissionMode))
+            {
+                _projects.SetItemPermission(item.Id, permissionMode);
+                if (isBotProject)
+                {
+                    _botBridge?.BotService.UpdateChatLaunch(item.Id, chat => chat.Permission = permissionMode);
+                }
+            }
+        }
+
         controller.SessionStarted += OnSessionStarted;
         controller.SessionTitleUpdated += OnSessionTitleUpdated;
+        controller.PermissionChanged += OnPermissionChanged;
 
         _agentSessions[item.Id] = controller;
         _mentionPickerAppliedVersions[item.Id] = Volatile.Read(ref _mentionPickerVersion);
@@ -7700,6 +7720,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             {
                 controller.SessionStarted -= OnSessionStarted;
                 controller.SessionTitleUpdated -= OnSessionTitleUpdated;
+                controller.PermissionChanged -= OnPermissionChanged;
                 _previewedBackendsByTab.TryRemove(item.Id, out _);
                 _modelDiscoveryVersions.TryRemove(item.Id, out _);
                 _mentionPickerAppliedVersions.TryRemove(item.Id, out _);
@@ -9088,11 +9109,38 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             ?? agentSettings.DefaultPermission;
         if (!string.IsNullOrWhiteSpace(configuredPermission))
         {
-            var uiPerm = string.Equals(configuredPermission, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
-                ? "bypassPermissions"
-                : configuredPermission;
-            state.Composer.SelectPermission(uiPerm);
+            state.Composer.SelectPermission(AwAcpSessionController.ToUiPermissionId(configuredPermission));
         }
+    }
+
+    private static string? ResolveInitialConfiguredPermission(
+        string? teamPermission,
+        string? launchPermission,
+        string? profilePermission,
+        string? defaultPermission)
+    {
+        if (!string.IsNullOrWhiteSpace(teamPermission))
+        {
+            return AwAcpSessionController.NormalizePermissionMode(teamPermission);
+        }
+
+        if (!string.IsNullOrWhiteSpace(launchPermission))
+        {
+            return AwAcpSessionController.NormalizePermissionMode(launchPermission);
+        }
+
+        if (!string.IsNullOrWhiteSpace(profilePermission))
+        {
+            return AwAcpSessionController.NormalizePermissionMode(profilePermission);
+        }
+
+        if (!string.IsNullOrWhiteSpace(defaultPermission)
+            && !string.Equals(defaultPermission.Trim(), PermissionModes.Default, StringComparison.OrdinalIgnoreCase))
+        {
+            return AwAcpSessionController.NormalizePermissionMode(defaultPermission);
+        }
+
+        return null;
     }
 
     private List<AgentDefinition> SelectAvailableAcpEngines(AgentDefinition? activeDefinition, AgentSettings agentSettings)
@@ -9752,12 +9800,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             StartedAt = now,
         };
 
+        var persistedPermission = !string.IsNullOrWhiteSpace(projectItem?.Launch?.Permission)
+            ? AwAcpSessionController.NormalizePermissionMode(projectItem.Launch.Permission)
+            : null;
         var nextLaunch = projectItem?.Launch is { } existingLaunch
             ? new AgentLaunchOptions
             {
                 Model = !string.IsNullOrWhiteSpace(modelId) ? modelId : null,
                 Effort = existingLaunch.Effort,
-                Permission = existingLaunch.Permission,
+                Permission = persistedPermission,
                 BackendRef = persistedBackendRef,
                 Surface = existingLaunch.Surface,
             }
@@ -9769,6 +9820,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     Surface = AgentSurface.Gui,
                 }
                 : null);
+        var nextProfile = _settings.Current.Agents.ProfileOf(resolvedId);
+        var nextTeamDefaults = project is not null
+            ? ResolveTeamConfigService()?.ResolveEffectiveAgentDefaults(project, resolvedId, controller.State.WorkingDirectory, nextLaunch)
+            : null;
+        controller.ConfiguredInitialPermissionId = ResolveInitialConfiguredPermission(
+            nextTeamDefaults?.Permission,
+            nextLaunch?.Permission,
+            nextProfile.Permission,
+            _settings.Current.Agents.DefaultPermission);
 
         var previousAgentId = controller.AgentId;
         var previousAgentName = controller.DisplayTitle;
@@ -14958,6 +15018,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         {
             Surface = AgentSurface.Terminal,
             Model = string.IsNullOrWhiteSpace(state.Composer.SelectedModelId) ? null : state.Composer.SelectedModelId,
+            Permission = AwAcpSessionController.NormalizePermissionMode(state.Composer.SelectedPermissionId),
             BackendRef = controller.LaunchedBackendRef ?? controller.ConfiguredBackendRef ?? sourceItem.Launch?.BackendRef,
             Resume = !hasById && hasContinueLatest,
             SessionId = hasById ? sessionId : null,
@@ -15037,6 +15098,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             {
                 Surface = AgentSurface.Gui,
                 Model = string.IsNullOrWhiteSpace(sourceState.Composer.SelectedModelId) ? null : sourceState.Composer.SelectedModelId,
+                Permission = AwAcpSessionController.NormalizePermissionMode(sourceState.Composer.SelectedPermissionId),
                 BackendRef = NormalizePersistedBackendRef(
                     string.IsNullOrWhiteSpace(sourceState.Composer.EnginePicker.SelectedBackendRef) ? null : sourceState.Composer.EnginePicker.SelectedBackendRef,
                     sourceItem.Launch?.BackendRef),

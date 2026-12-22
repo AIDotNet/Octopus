@@ -4428,11 +4428,12 @@ public sealed partial class AwComposerState : ObservableObject
 
     public ObservableCollection<AwPermissionStop> PermissionStops { get; } =
     [
-        new("default", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermDefault), AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionLabel)),
-        new("acceptEdits", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermAcceptEdits), AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermAcceptEdits)),
-        new("plan", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermPlan), AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermPlan)),
-        new("auto", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermAuto), AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermAuto)),
-        new("bypassPermissions", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermFull), AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermFull), IsDanger: true),
+        new("default", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermDefault), AppLangResources.Get(AppLangResourceKind.PermissionDefaultDesc)),
+        new("acceptEdits", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermAcceptEdits), AppLangResources.Get(AppLangResourceKind.PermissionAcceptEditsDesc)),
+        new("plan", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermPlan), AppLangResources.Get(AppLangResourceKind.PermissionPlanDesc)),
+        new("auto", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermAuto), AppLangResources.Get(AppLangResourceKind.PermissionAutoDesc)),
+        new("dontAsk", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermDontAsk), AppLangResources.Get(AppLangResourceKind.PermissionDontAskDesc)),
+        new("bypassPermissions", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermFull), AppLangResources.Get(AppLangResourceKind.PermissionFullDesc), IsDanger: true),
     ];
 
     public ObservableCollection<string> EffortLabels { get; } = ["Low", "Medium", "High", "Max"];

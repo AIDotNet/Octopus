@@ -634,6 +634,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     /// <summary>Raised when the live ACP session reports an updated conversation title.</summary>
     public event EventHandler<string>? SessionTitleUpdated;
 
+    /// <summary>Raised when the user selects a permission mode in the composer so the host can persist it across restarts (#443).</summary>
+    public event EventHandler<string>? PermissionChanged;
+
     /// <summary>
     /// Ensures the underlying ACP transport is connected, coalescing concurrent startup and send callers onto a
     /// single in-flight connect task so a tab never tears down and double-starts while initial connect is running.
@@ -1146,7 +1149,11 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         ConfiguredInitialModelId = null;
         ConfiguredInitialEffortId = null;
         ConfiguredInitialFastMode = null;
-        ConfiguredInitialPermissionId = null;
+        if (!string.IsNullOrWhiteSpace(explicitInitialPermissionId))
+        {
+            // Keep the configured/user-selected permission across reconnects and idle resumes (#443).
+            ConfiguredInitialPermissionId = NormalizePermissionMode(explicitInitialPermissionId);
+        }
 
         SyncPromptSuggestionSettingsToComposer();
         RunOnUi(() =>
@@ -2287,12 +2294,15 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(permissionId);
 
+        var normalized = NormalizePermissionMode(permissionId);
+        ConfiguredInitialPermissionId = normalized;
+        var uiPerm = ToUiPermissionId(normalized);
         RunOnUi(() =>
         {
             _syncingComposerFromController = true;
             try
             {
-                State.Composer.SelectPermission(permissionId);
+                State.Composer.SelectPermission(uiPerm);
             }
             finally
             {
@@ -2300,7 +2310,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             }
         });
 
-        await ForwardPermissionToTransportAsync(permissionId, cancellationToken).ConfigureAwait(false);
+        PermissionChanged?.Invoke(this, normalized);
+        await ForwardPermissionToTransportAsync(uiPerm, cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Selects or clears a custom agent file so the next prompt injects activation/deactivation instructions.</summary>
@@ -2779,6 +2790,23 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             return;
         }
 
+        if (e.PropertyName == nameof(AwComposerState.SelectedPermissionId))
+        {
+            var permId = State.Composer.SelectedPermissionId;
+            if (!string.IsNullOrWhiteSpace(permId))
+            {
+                var normalized = NormalizePermissionMode(permId);
+                ConfiguredInitialPermissionId = normalized;
+                PermissionChanged?.Invoke(this, normalized);
+                if (IsConnected)
+                {
+                    _ = ForwardSafelyAsync(() => ForwardPermissionToTransportAsync(permId, _lifetimeCts.Token));
+                }
+            }
+
+            return;
+        }
+
         if (!IsConnected)
         {
             return;
@@ -2803,15 +2831,6 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                             ? transport.SetConfigOptionAsync(Bridge.ModeConfigId, modeId, _lifetimeCts.Token)
                             : transport.SetModeAsync(modeId, _lifetimeCts.Token);
                     });
-                }
-
-                break;
-
-            case nameof(AwComposerState.SelectedPermissionId):
-                var permId = State.Composer.SelectedPermissionId;
-                if (!string.IsNullOrWhiteSpace(permId))
-                {
-                    _ = ForwardSafelyAsync(() => ForwardPermissionToTransportAsync(permId, _lifetimeCts.Token));
                 }
 
                 break;
@@ -2872,12 +2891,31 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
 
         var normalized = NormalizePermissionMode(permissionId);
-        var mappedWireValue = permissionId;
-        if (_catalog?.Find(State.AgentId)?.Acp?.PermissionModes is { Count: > 0 } permMap
+        var def = _catalog?.Find(State.AgentId);
+        var permMap = def?.Acp?.PermissionModes;
+        string? mappedWireValue = null;
+        if (permMap is { Count: > 0 }
             && permMap.TryGetValue(normalized, out var wire)
             && !string.IsNullOrWhiteSpace(wire))
         {
             mappedWireValue = wire;
+        }
+        else if (permMap is null || permMap.Count == 0)
+        {
+            mappedWireValue = permissionId;
+        }
+        else if (string.Equals(normalized, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
+            && def?.Acp?.FullAccessArgs is { Count: > 0 }
+            && permMap.TryGetValue(PermissionModes.Default, out var nativeDefault)
+            && !string.IsNullOrWhiteSpace(nativeDefault))
+        {
+            // Client-side Full approves prompts in Octopus while keeping the adapter on its default native mode.
+            mappedWireValue = nativeDefault;
+        }
+
+        if (string.IsNullOrWhiteSpace(mappedWireValue))
+        {
+            return;
         }
 
         if (!string.IsNullOrWhiteSpace(Bridge.PermissionConfigId))
@@ -3262,31 +3300,17 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             }
         }
 
-        // 4. Permission: apply explicit launch permission mode if the adapter started on a different mode.
+        // 4. Permission: apply explicit launch/profile/default permission mode if the adapter started on a different mode.
         if (!string.IsNullOrWhiteSpace(explicitInitialPermissionId))
         {
             var targetPerm = NormalizePermissionMode(explicitInitialPermissionId);
             var currentPerm = NormalizePermissionMode(State.Composer.SelectedPermissionId);
             if (!string.Equals(targetPerm, currentPerm, StringComparison.OrdinalIgnoreCase))
             {
-                var uiPerm = string.Equals(targetPerm, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
-                    ? "bypassPermissions"
-                    : targetPerm;
+                var uiPerm = ToUiPermissionId(targetPerm);
                 try
                 {
                     await ForwardPermissionToTransportAsync(uiPerm, cancellationToken).ConfigureAwait(false);
-                    RunOnUi(() =>
-                    {
-                        _syncingComposerFromController = true;
-                        try
-                        {
-                            State.Composer.SelectPermission(uiPerm);
-                        }
-                        finally
-                        {
-                            _syncingComposerFromController = false;
-                        }
-                    });
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -3295,6 +3319,19 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 catch (Exception ex) when (ex is AcpRpcException or ObjectDisposedException or InvalidOperationException or IOException)
                 {
                 }
+
+                RunOnUi(() =>
+                {
+                    _syncingComposerFromController = true;
+                    try
+                    {
+                        State.Composer.SelectPermission(uiPerm);
+                    }
+                    finally
+                    {
+                        _syncingComposerFromController = false;
+                    }
+                });
             }
         }
     }
@@ -3614,7 +3651,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         return null;
     }
 
-    private static string NormalizePermissionMode(string? permissionId) =>
+    internal static string NormalizePermissionMode(string? permissionId) =>
         permissionId?.Trim() switch
         {
             "bypassPermissions" or "full" => PermissionModes.Full,
@@ -3623,6 +3660,13 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             "plan" => PermissionModes.Plan,
             "auto" => PermissionModes.Auto,
             _ => PermissionModes.Default,
+        };
+
+    internal static string ToUiPermissionId(string? permissionMode) =>
+        NormalizePermissionMode(permissionMode) switch
+        {
+            PermissionModes.Full => "bypassPermissions",
+            var mode => mode,
         };
 
     private bool WasManuallyCancelled()

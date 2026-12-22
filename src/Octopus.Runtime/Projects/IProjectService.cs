@@ -98,6 +98,9 @@ public interface IProjectService
     /// <summary>Persists the backend binding (<c>account:*</c>, <c>provider:*</c>, or <c>tunnel:*</c>) on one session item.</summary>
     void SetItemBackendRef(string itemId, string? backendRef) { }
 
+    /// <summary>Persists the chosen permission mode (<see cref="Octopus.Core.Agents.PermissionModes"/>) on an agent item.</summary>
+    void SetItemPermission(string itemId, string? permission) { }
+
     /// <summary>Sets or clears a per-session MCP server allowlist override on an agent item and persists it.</summary>
     void SetItemMcpServers(string itemId, IReadOnlyList<string>? mcpServers) { }
     /// <summary>Sets or clears a project's sandbox execution configuration.</summary>

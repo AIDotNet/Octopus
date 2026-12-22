@@ -1728,6 +1728,10 @@ public sealed class LiveAcpSessionTests
 
         public string? LastSetModeId { get; private set; }
 
+        public (string ConfigId, string Value)? LastSetConfigOption { get; private set; }
+
+        public Func<AcpSessionModeState>? BuildModes { get; set; }
+
         public int CancelCalledCount { get; private set; }
 
         public Func<string, IReadOnlyList<AcpPromptAttachment>?, Action?, CancellationToken, Task<AcpPromptResult>>? OnPrompt { get; set; }
@@ -1763,7 +1767,7 @@ public sealed class LiveAcpSessionTests
             SessionId = request.ResumeSessionId ?? "fake-sess-" + Guid.NewGuid().ToString("N")[..6];
             IsConnected = true;
 
-            Modes = new AcpSessionModeState
+            Modes = BuildModes?.Invoke() ?? new AcpSessionModeState
             {
                 CurrentModeId = "default",
                 AvailableModes =
@@ -1825,8 +1829,11 @@ public sealed class LiveAcpSessionTests
             return Task.CompletedTask;
         }
 
-        public Task SetConfigOptionAsync(string configId, string value, CancellationToken cancellationToken = default) =>
-            Task.CompletedTask;
+        public Task SetConfigOptionAsync(string configId, string value, CancellationToken cancellationToken = default)
+        {
+            LastSetConfigOption = (configId, value);
+            return Task.CompletedTask;
+        }
 
         public Task SetBooleanConfigOptionAsync(string configId, bool value, CancellationToken cancellationToken = default) =>
             Task.CompletedTask;

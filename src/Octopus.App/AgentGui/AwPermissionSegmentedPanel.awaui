@@ -625,7 +625,7 @@
         return stop.Id.ToLowerInvariant() switch
         {
             "acceptedits" or "plan" => (0x3B, 0x82, 0xF6),
-            "auto" => (0xF5, 0x9E, 0x0B),
+            "auto" or "dontask" => (0xF5, 0x9E, 0x0B),
             _ => (0x10, 0xB9, 0x81),
         };
     }
@@ -642,6 +642,7 @@
             "plan" => ArcIcons.ListChecks,
             "acceptedits" => ArcIcons.Pencil,
             "auto" => ArcIcons.Zap,
+            "dontask" => ArcIcons.Shield,
             _ => ArcIcons.Lock,
         };
     }
