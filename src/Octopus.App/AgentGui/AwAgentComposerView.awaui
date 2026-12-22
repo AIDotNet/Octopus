@@ -1109,10 +1109,33 @@
 
     protected override void OnUnmount()
     {
+        BlurComposerIfFocused();
         UnsubscribeState();
         UnsubscribePluginHost();
         CloseActivePluginActionPopover();
         DisposeComposerSlotSurfaces();
+        OnSend = null;
+        OnEnqueue = null;
+        OnStop = null;
+        OnCancelEditTurn = null;
+        OnNavigateHistory = null;
+        ReadClipboardImageAsync = null;
+        ReadClipboardFilesAsync = null;
+        OnPickAttachment = null;
+        OnPreviewImage = null;
+        OnOpenFanOutDispatch = null;
+        OnEditCustomAgent = null;
+        OnCreateCustomAgent = null;
+        OnConfigureCustomAgents = null;
+        OnVoiceRecordingChanged = null;
+        OnOpenSettings = null;
+        OnRefreshModels = null;
+        OnEngineTabSelected = null;
+        OnBackendSelected = null;
+        OnSwitchAgent = null;
+        OnComposerRowsChanged = null;
+        OnPromptSuggestionsGlobalChanged = null;
+        OnPromptSuggestionsAgentModeChanged = null;
     }
 
     protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
@@ -1174,9 +1197,13 @@
 
                 TryFulfillPendingFocusRequest();
             }
-            else if (wasEffectiveVisible && !nowEffectiveVisible && (State.ShowComposerLoading || State.IsTurnActive))
+            else if (wasEffectiveVisible && !nowEffectiveVisible)
             {
-                Invalidate();
+                BlurComposerIfFocused();
+                if (State.ShowComposerLoading || State.IsTurnActive)
+                {
+                    Invalidate();
+                }
             }
         }
     }
@@ -1624,6 +1651,7 @@
 
         if (!EffectiveHostVisible)
         {
+            BlurComposerIfFocused();
             if (State.ShowComposerLoading || State.IsTurnActive)
             {
                 Invalidate();
@@ -1649,6 +1677,14 @@
         }
 
         TryFulfillPendingFocusRequest();
+    }
+
+    private void BlurComposerIfFocused()
+    {
+        if (_composerInputRef.Current is { IsFocused: true } input)
+        {
+            input.Blur();
+        }
     }
 
     private void TryFulfillPendingFocusRequest()

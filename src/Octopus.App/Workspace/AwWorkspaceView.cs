@@ -187,10 +187,30 @@ public sealed class AwWorkspaceView : Component
         }
 
         _lastDockVisible = visible;
-        if (visible && _dirtyWhileHidden)
+        if (!visible)
+        {
+            ClearFocusIfInsideWorkspace();
+            return;
+        }
+
+        if (_dirtyWhileHidden)
         {
             _dirtyWhileHidden = false;
             Invalidate();
+        }
+    }
+
+    private void ClearFocusIfInsideWorkspace()
+    {
+        if (Root is not { FocusManager.FocusedElement: { } focused } root
+            || _motionHostRef.Current is not { } host)
+        {
+            return;
+        }
+
+        if (host.IsInclusiveAncestorOf(focused))
+        {
+            root.FocusManager.ClearFocus();
         }
     }
 
@@ -626,11 +646,16 @@ public sealed class AwWorkspaceView : Component
         OnActivePaneChanged = o.OnActivePaneChanged;
         OnDetachTabRequested = o.OnDetachTabRequested;
 
+        var wasDockVisible = _lastDockVisible;
         var activeVisible = IsActiveDockVisible;
         _lastDockVisible = activeVisible;
         if (activeVisible)
         {
             _dirtyWhileHidden = false;
+        }
+        else if (wasDockVisible)
+        {
+            ClearFocusIfInsideWorkspace();
         }
 
         var nextContextKey = ResolveContextKey();
