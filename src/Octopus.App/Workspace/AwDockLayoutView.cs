@@ -571,30 +571,61 @@ public sealed class AwDockLayoutView : Component
             }
 
             var tabContent = new NodeList();
-            if (pane.Icon is { } paneIcon)
-            {
-                tabContent.Add(new Div
-                {
-                    Class = "octopus-dock-tab-icon",
-                    Style = "display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; opacity: 0.85;",
-                    Attributes = { ["data-slot"] = "dock-tab-icon" },
-                    Children = [new Icon { Document = paneIcon, Size = "13px" }],
-                });
-            }
-
             var activityIndicator = ResolveActivityIndicator(pane);
-            if (activityIndicator is { } activity)
+            if (activityIndicator is { Slug: "running" })
             {
                 tabContent.Add(new Div
                 {
                     Class = "octopus-dock-tab-activity",
-                    Style = $"width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background-color: {activity.Color};",
+                    Style = "display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; flex-shrink: 0;",
                     Attributes =
                     {
                         ["data-slot"] = "dock-tab-activity",
-                        ["data-activity"] = activity.Slug,
+                        ["data-activity"] = "running",
                     },
+                    Children = [Octopus.App.Sidebar.AwSidebarStyles.BuildCalmRing(12)],
                 });
+            }
+            else if (activityIndicator is { Slug: "done" } doneActivity)
+            {
+                tabContent.Add(new Div
+                {
+                    Class = "octopus-dock-tab-activity",
+                    Style = $"display: inline-flex; align-items: center; justify-content: center; width: 13px; height: 13px; flex-shrink: 0; color: {doneActivity.Color};",
+                    Attributes =
+                    {
+                        ["data-slot"] = "dock-tab-activity",
+                        ["data-activity"] = "done",
+                    },
+                    Children = [new Icon { Document = ArcIcons.Check, Size = "13px" }],
+                });
+            }
+            else
+            {
+                if (pane.Icon is { } paneIcon)
+                {
+                    tabContent.Add(new Div
+                    {
+                        Class = "octopus-dock-tab-icon",
+                        Style = "display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0; opacity: 0.85;",
+                        Attributes = { ["data-slot"] = "dock-tab-icon" },
+                        Children = [new Icon { Document = paneIcon, Size = "13px" }],
+                    });
+                }
+
+                if (activityIndicator is { } activity)
+                {
+                    tabContent.Add(new Div
+                    {
+                        Class = "octopus-dock-tab-activity",
+                        Style = $"width: 6px; height: 6px; border-radius: 50%; flex-shrink: 0; background-color: {activity.Color};",
+                        Attributes =
+                        {
+                            ["data-slot"] = "dock-tab-activity",
+                            ["data-activity"] = activity.Slug,
+                        },
+                    });
+                }
             }
 
             var isRenaming = string.Equals(_renamingPaneId, pane.Id, StringComparison.Ordinal);
@@ -1157,12 +1188,23 @@ public sealed class AwDockLayoutView : Component
                 return ("attention", "var(--arc-warning, #f59e0b)");
             }
 
-            if (activity.Equals("running", StringComparison.OrdinalIgnoreCase)
+            if (activity.Equals("working", StringComparison.OrdinalIgnoreCase)
+                || activity.Equals("running", StringComparison.OrdinalIgnoreCase)
                 || activity.Equals("busy", StringComparison.OrdinalIgnoreCase)
                 || activity.Equals("active", StringComparison.OrdinalIgnoreCase)
                 || activity.Equals("true", StringComparison.OrdinalIgnoreCase))
             {
                 return ("running", "var(--arc-accent, #3b82f6)");
+            }
+
+            if (activity.Equals("done", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("done", "var(--arc-success, #22c55e)");
+            }
+
+            if (activity.Equals("error", StringComparison.OrdinalIgnoreCase))
+            {
+                return ("error", "var(--arc-danger, #ef4444)");
             }
         }
 

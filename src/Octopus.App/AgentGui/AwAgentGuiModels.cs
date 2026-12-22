@@ -2133,10 +2133,81 @@ public sealed record AwMentionRow(
     string? AgentId = null,
     string? FileIconKey = null,
     bool IsCategoryEntry = false,
-    bool IsRunning = false);
+    bool IsRunning = false,
+    string? PluginSlashCommandId = null);
+
+public enum AwMentionDisplayRowKind
+{
+    SectionHeader,
+    CategoryEntry,
+    Suggestion,
+}
+
+public sealed record AwMentionDisplayRow(
+    string Key,
+    AwMentionDisplayRowKind Kind,
+    AwMentionCategory Category,
+    string Title,
+    string? Subtitle = null,
+    string? CountText = null,
+    string? BadgeText = null,
+    AwMentionRow? Source = null,
+    string? AgentId = null,
+    string? AgentName = null,
+    string? FileIconKey = null,
+    bool ShowStatusDot = false,
+    bool IsStatusRunning = false,
+    bool IsFirstSection = false,
+    bool IsFileSubtitleMono = false,
+    bool IsSlashCommand = false)
+{
+    public bool IsSectionHeader => Kind == AwMentionDisplayRowKind.SectionHeader;
+
+    public bool IsCategoryEntry => Kind == AwMentionDisplayRowKind.CategoryEntry;
+
+    public bool IsSuggestion => Kind == AwMentionDisplayRowKind.Suggestion;
+
+    public bool IsSelectable => IsCategoryEntry || IsSuggestion;
+
+    public bool HasSubtitle => !string.IsNullOrWhiteSpace(Subtitle);
+
+    public bool HasCountText => !string.IsNullOrWhiteSpace(CountText);
+
+    public bool HasBadge => !string.IsNullOrWhiteSpace(BadgeText);
+
+    public bool HasAgentIcon => !string.IsNullOrWhiteSpace(AgentId);
+}
 
 public sealed partial class AwMentionPickerState : ObservableObject
 {
+    private const int MaxSuggestedSessions = 2;
+    private const int MaxSuggestedFiles = 2;
+    private const int MinSuggestedFallbackCount = 2;
+    private const int MaxGlobalSearchPerCategory = 8;
+    private const int MaxCategoryDisplayItems = 60;
+
+    private static readonly AwMentionCategory[] CategoryOrder =
+    [
+        AwMentionCategory.Sessions,
+        AwMentionCategory.Files,
+        AwMentionCategory.Agents,
+        AwMentionCategory.Devices,
+        AwMentionCategory.Plugins,
+    ];
+
+    private static readonly HashSet<string> GenericBadgePlaceholders = new(StringComparer.OrdinalIgnoreCase)
+    {
+        "file",
+        "device",
+        "session",
+        "agent",
+        "plugin",
+        "gui",
+        "terminal",
+        "acp",
+        "cli",
+    };
+
     [ObservableProperty]
     private AwMentionPickerMode _mode = AwMentionPickerMode.None;
 
@@ -2153,7 +2224,15 @@ public sealed partial class AwMentionPickerState : ObservableObject
 
     public bool IsOpen => Mode != AwMentionPickerMode.None;
 
-    public bool IsInCategory => ActiveCategory != AwMentionCategory.None;
+    public bool IsInCategory => Mode == AwMentionPickerMode.Mention && ActiveCategory != AwMentionCategory.None;
+
+    public bool IsSearchMode => Mode == AwMentionPickerMode.Mention
+        && ActiveCategory == AwMentionCategory.None
+        && !string.IsNullOrWhiteSpace(Query);
+
+    public bool IsRootMode => Mode == AwMentionPickerMode.Mention
+        && ActiveCategory == AwMentionCategory.None
+        && string.IsNullOrWhiteSpace(Query);
 
     public int SelectedMentionIndex
     {
@@ -2183,41 +2262,275 @@ public sealed partial class AwMentionPickerState : ObservableObject
     {
         OnPropertyChanged(nameof(SelectedMentionIndex));
         OnPropertyChanged(nameof(SelectedSlashIndex));
+        OnPropertyChanged(nameof(SelectedDisplayRow));
+    }
+
+    public AwMentionDisplayRow? SelectedDisplayRow
+    {
+        get
+        {
+            var selectable = GetSelectableRows(DisplayRows);
+            if (selectable.Count == 0)
+            {
+                return null;
+            }
+
+            var idx = Math.Clamp(SelectedIndex, 0, selectable.Count - 1);
+            return selectable[idx];
+        }
+    }
+
+    public bool ShowEmptyCategoryState =>
+        IsInCategory && GetSelectableRows(DisplayRows).Count == 0;
+
+    public bool HasHeaderSummary => !string.IsNullOrWhiteSpace(HeaderSummary);
+
+    public AwMentionCategory HeaderCategory
+    {
+        get
+        {
+            if (Mode == AwMentionPickerMode.SlashCommand)
+            {
+                return AwMentionCategory.Commands;
+            }
+
+            if (IsInCategory)
+            {
+                return ActiveCategory;
+            }
+
+            if (IsRootMode)
+            {
+                var nonEmpty = GetNonEmptyRootCategories(BucketMentionItems(string.Empty));
+                if (nonEmpty.Count == 1)
+                {
+                    return nonEmpty[0];
+                }
+            }
+
+            return AwMentionCategory.None;
+        }
+    }
+
+    public string HeaderTitle
+    {
+        get
+        {
+            if (Mode == AwMentionPickerMode.SlashCommand)
+            {
+                return AppLangResources.Get(AppLangResourceKind.AgentGuiSlashCommands);
+            }
+
+            if (IsInCategory)
+            {
+                return CategoryLabel(ActiveCategory);
+            }
+
+            var trimmed = Query.Trim();
+            if (!string.IsNullOrEmpty(trimmed))
+            {
+                return AppLangResources.Format(AppLangResourceKind.MentionPickerSearchHeader, trimmed);
+            }
+
+            var buckets = BucketMentionItems(string.Empty);
+            var nonEmpty = GetNonEmptyRootCategories(buckets);
+            if (nonEmpty.Count == 1)
+            {
+                return CategoryLabel(nonEmpty[0]);
+            }
+
+            return AppLangResources.Get(AppLangResourceKind.MentionPickerHeaderTitle);
+        }
+    }
+
+    public string HeaderSummary
+    {
+        get
+        {
+            if (Mode == AwMentionPickerMode.SlashCommand)
+            {
+                var cmdCount = FilteredRows.Count;
+                return cmdCount > 0 ? cmdCount.ToString(CultureInfo.InvariantCulture) : string.Empty;
+            }
+
+            var trimmed = Query.Trim();
+            var buckets = BucketMentionItems(trimmed);
+
+            if (IsInCategory)
+            {
+                return BuildCategoryCountBadge(ActiveCategory, buckets[ActiveCategory]);
+            }
+
+            if (!string.IsNullOrEmpty(trimmed))
+            {
+                var total = CountBucketItems(buckets);
+                return AppLangResources.Format(AppLangResourceKind.MentionPickerItemCount, total);
+            }
+
+            var nonEmpty = GetNonEmptyRootCategories(buckets);
+            if (nonEmpty.Count == 1)
+            {
+                var only = nonEmpty[0];
+                return BuildCategoryCountBadge(only, buckets[only]);
+            }
+
+            var totalRoot = CountBucketItems(buckets);
+            return AppLangResources.Format(AppLangResourceKind.MentionPickerItemCount, totalRoot);
+        }
+    }
+
+    public string FooterHint
+    {
+        get
+        {
+            if (Mode == AwMentionPickerMode.SlashCommand)
+            {
+                return AppLangResources.Get(AppLangResourceKind.MentionPickerFooterSearch);
+            }
+
+            if (IsInCategory)
+            {
+                return AppLangResources.Get(AppLangResourceKind.MentionPickerFooterCategory);
+            }
+
+            if (IsSearchMode)
+            {
+                return AppLangResources.Get(AppLangResourceKind.MentionPickerFooterSearch);
+            }
+
+            var nonEmpty = GetNonEmptyRootCategories(BucketMentionItems(string.Empty));
+            if (nonEmpty.Count <= 1)
+            {
+                return AppLangResources.Get(AppLangResourceKind.MentionPickerFooterSearch);
+            }
+
+            return AppLangResources.Get(AppLangResourceKind.MentionPickerFooterRoot);
+        }
     }
 
     public bool MoveSelection(int delta)
     {
-        var rows = FilteredRows;
-        if (rows.Count == 0)
+        if (delta == 0)
+        {
+            return false;
+        }
+
+        var selectable = GetSelectableRows(DisplayRows);
+        if (selectable.Count == 0)
         {
             SelectedIndex = 0;
             return false;
         }
 
-        var next = SelectedIndex + delta;
-        if (next < 0)
-        {
-            next = rows.Count - 1;
-        }
-        else if (next >= rows.Count)
-        {
-            next = 0;
-        }
-
+        var current = Math.Clamp(SelectedIndex, 0, selectable.Count - 1);
+        var next = (current + (delta % selectable.Count) + selectable.Count) % selectable.Count;
         SelectedIndex = next;
         return true;
     }
 
     public AwMentionRow? GetSelectedRow()
     {
-        var rows = FilteredRows;
-        if (rows.Count == 0)
+        var row = SelectedDisplayRow;
+        if (row is null)
         {
             return null;
         }
 
-        var idx = Math.Clamp(SelectedIndex, 0, rows.Count - 1);
-        return rows[idx];
+        if (row.IsCategoryEntry)
+        {
+            return new AwMentionRow(
+                Id: row.Key,
+                Title: row.Title,
+                InsertText: string.Empty,
+                Category: row.Category,
+                Subtitle: row.Subtitle,
+                BadgeText: row.CountText,
+                IsCategoryEntry: true);
+        }
+
+        return row.Source;
+    }
+
+    public bool TryDrillIntoSelected()
+    {
+        if (Mode != AwMentionPickerMode.Mention || IsInCategory)
+        {
+            return false;
+        }
+
+        if (SelectedDisplayRow is not { IsCategoryEntry: true } row)
+        {
+            return false;
+        }
+
+        EnterCategory(row.Category);
+        return true;
+    }
+
+    public bool TryGoBack()
+    {
+        if (!IsInCategory)
+        {
+            return false;
+        }
+
+        var previous = ActiveCategory;
+        ActiveCategory = AwMentionCategory.None;
+        SelectedIndex = FindCategorySelectableIndex(previous);
+        NotifyDerivedProperties();
+        return true;
+    }
+
+    public void SearchAllCategories()
+    {
+        if (!IsInCategory)
+        {
+            return;
+        }
+
+        ActiveCategory = AwMentionCategory.None;
+        SelectedIndex = 0;
+        NotifyDerivedProperties();
+    }
+
+    /// <summary>
+    /// Structured display rows matching the two-level Cursor-style picker layout:
+    /// Root (Suggested picks + Browse category entries), Level-2 Category drill-down (with Device sub-headers),
+    /// or grouped Global Search when typing a query.
+    /// </summary>
+    public IReadOnlyList<AwMentionDisplayRow> DisplayRows
+    {
+        get
+        {
+            if (Mode == AwMentionPickerMode.None)
+            {
+                return [];
+            }
+
+            var q = Query.Trim();
+            if (Mode == AwMentionPickerMode.SlashCommand)
+            {
+                return BuildSlashCommandDisplayRows(q);
+            }
+
+            var buckets = BucketMentionItems(q);
+            var rows = new List<AwMentionDisplayRow>();
+
+            if (ActiveCategory != AwMentionCategory.None)
+            {
+                BuildCategoryDrillDownRows(ActiveCategory, buckets[ActiveCategory], rows);
+            }
+            else if (!string.IsNullOrEmpty(q))
+            {
+                BuildGlobalSearchRows(buckets, rows);
+            }
+            else
+            {
+                BuildRootRows(buckets, rows);
+            }
+
+            return rows;
+        }
     }
 
     public IReadOnlyList<AwMentionRow> FilteredRows
@@ -2225,72 +2538,92 @@ public sealed partial class AwMentionPickerState : ObservableObject
         get
         {
             var q = Query.Trim();
-            IEnumerable<AwMentionRow> source = AllItems;
-
             if (Mode == AwMentionPickerMode.SlashCommand)
             {
-                source = source.Where(static r => r.Category == AwMentionCategory.Commands);
-            }
-            else if (ActiveCategory != AwMentionCategory.None)
-            {
-                source = source.Where(r => r.Category == ActiveCategory && !r.IsCategoryEntry);
-            }
-            else if (string.IsNullOrEmpty(q))
-            {
-                source = source.Where(static r => r.Category != AwMentionCategory.Commands);
-            }
-            else
-            {
-                source = source.Where(static r => r.Category != AwMentionCategory.Commands && !r.IsCategoryEntry);
+                return AllItems
+                    .Where(r => r.Category == AwMentionCategory.Commands && MatchesQuery(r, q))
+                    .ToList();
             }
 
-            if (!string.IsNullOrEmpty(q))
+            var buckets = BucketMentionItems(q);
+            if (ActiveCategory != AwMentionCategory.None)
             {
-                source = source.Where(r =>
-                    r.Title.Contains(q, StringComparison.OrdinalIgnoreCase)
-                    || (r.Subtitle?.Contains(q, StringComparison.OrdinalIgnoreCase) == true)
-                    || r.InsertText.Contains(q, StringComparison.OrdinalIgnoreCase));
+                var items = buckets[ActiveCategory];
+                return ActiveCategory == AwMentionCategory.Sessions
+                    ? OrderSessionsRunningFirst(items)
+                    : items;
             }
 
-            return source.ToList();
+            var result = new List<AwMentionRow>();
+            foreach (var category in CategoryOrder)
+            {
+                var items = buckets[category];
+                if (items.Count == 0)
+                {
+                    continue;
+                }
+
+                result.AddRange(category == AwMentionCategory.Sessions
+                    ? OrderSessionsRunningFirst(items)
+                    : items);
+            }
+
+            return result;
         }
     }
 
-    public void OpenMention(string query = "")
+    public void OpenMention(string query = "", bool preserveCategory = false)
     {
+        var trimmed = query ?? string.Empty;
+        var wasMention = Mode == AwMentionPickerMode.Mention;
+        var queryChanged = !string.Equals(Query, trimmed, StringComparison.Ordinal);
+
         Mode = AwMentionPickerMode.Mention;
-        ActiveCategory = AwMentionCategory.None;
-        Query = query;
-        SelectedIndex = 0;
-        OnPropertyChanged(nameof(IsOpen));
-        OnPropertyChanged(nameof(FilteredRows));
+        if (!preserveCategory || !wasMention)
+        {
+            ActiveCategory = AwMentionCategory.None;
+        }
+
+        Query = trimmed;
+        if (!wasMention || queryChanged)
+        {
+            SelectedIndex = 0;
+        }
+
+        NotifyDerivedProperties();
     }
 
     public void OpenSlashCommands(string query = "")
     {
+        var trimmed = query ?? string.Empty;
+        var wasSlash = Mode == AwMentionPickerMode.SlashCommand;
+        var queryChanged = !string.Equals(Query, trimmed, StringComparison.Ordinal);
+
         Mode = AwMentionPickerMode.SlashCommand;
         ActiveCategory = AwMentionCategory.Commands;
-        Query = query;
-        SelectedIndex = 0;
-        OnPropertyChanged(nameof(IsOpen));
-        OnPropertyChanged(nameof(FilteredRows));
+        Query = trimmed;
+        if (!wasSlash || queryChanged)
+        {
+            SelectedIndex = 0;
+        }
+
+        NotifyDerivedProperties();
     }
 
     public void EnterCategory(AwMentionCategory category)
     {
+        if (category is AwMentionCategory.None or AwMentionCategory.Commands)
+        {
+            return;
+        }
+
+        Mode = AwMentionPickerMode.Mention;
         ActiveCategory = category;
         SelectedIndex = 0;
-        OnPropertyChanged(nameof(IsInCategory));
-        OnPropertyChanged(nameof(FilteredRows));
+        NotifyDerivedProperties();
     }
 
-    public void GoBack()
-    {
-        ActiveCategory = AwMentionCategory.None;
-        SelectedIndex = 0;
-        OnPropertyChanged(nameof(IsInCategory));
-        OnPropertyChanged(nameof(FilteredRows));
-    }
+    public void GoBack() => TryGoBack();
 
     public void Close()
     {
@@ -2298,8 +2631,597 @@ public sealed partial class AwMentionPickerState : ObservableObject
         ActiveCategory = AwMentionCategory.None;
         Query = string.Empty;
         SelectedIndex = 0;
+        NotifyDerivedProperties();
+    }
+
+    private void NotifyDerivedProperties()
+    {
         OnPropertyChanged(nameof(IsOpen));
+        OnPropertyChanged(nameof(IsInCategory));
+        OnPropertyChanged(nameof(IsSearchMode));
+        OnPropertyChanged(nameof(IsRootMode));
+        OnPropertyChanged(nameof(ShowEmptyCategoryState));
+        OnPropertyChanged(nameof(HeaderCategory));
+        OnPropertyChanged(nameof(HeaderTitle));
+        OnPropertyChanged(nameof(HeaderSummary));
+        OnPropertyChanged(nameof(HasHeaderSummary));
+        OnPropertyChanged(nameof(FooterHint));
+        OnPropertyChanged(nameof(DisplayRows));
         OnPropertyChanged(nameof(FilteredRows));
+        OnPropertyChanged(nameof(SelectedDisplayRow));
+    }
+
+    private int FindCategorySelectableIndex(AwMentionCategory category)
+    {
+        var selectable = GetSelectableRows(DisplayRows);
+        for (var i = 0; i < selectable.Count; i++)
+        {
+            if (selectable[i].IsCategoryEntry && selectable[i].Category == category)
+            {
+                return i;
+            }
+        }
+
+        return 0;
+    }
+
+    public Func<IReadOnlyList<AwMentionRow>>? PluginSlashCommandsProvider { get; set; }
+
+    public void NotifySlashCommandsChanged()
+    {
+        if (Mode == AwMentionPickerMode.SlashCommand)
+        {
+            NotifyDerivedProperties();
+        }
+    }
+
+    private List<AwMentionDisplayRow> BuildSlashCommandDisplayRows(string query)
+    {
+        var rows = new List<AwMentionDisplayRow>();
+        foreach (var item in AllItems)
+        {
+            if (item.Category != AwMentionCategory.Commands || !MatchesQuery(item, query))
+            {
+                continue;
+            }
+
+            rows.Add(new AwMentionDisplayRow(
+                Key: "cmd:" + item.Id,
+                Kind: AwMentionDisplayRowKind.Suggestion,
+                Category: AwMentionCategory.Commands,
+                Title: item.Title,
+                Subtitle: item.Subtitle,
+                BadgeText: item.BadgeText,
+                Source: item,
+                IsSlashCommand: true));
+        }
+
+        if (PluginSlashCommandsProvider?.Invoke() is { Count: > 0 } pluginCommands)
+        {
+            foreach (var item in pluginCommands)
+            {
+                if (!MatchesQuery(item, query))
+                {
+                    continue;
+                }
+
+                rows.Add(new AwMentionDisplayRow(
+                    Key: "plugin-cmd:" + item.Id,
+                    Kind: AwMentionDisplayRowKind.Suggestion,
+                    Category: AwMentionCategory.Commands,
+                    Title: item.Title,
+                    Subtitle: item.Subtitle,
+                    BadgeText: item.BadgeText,
+                    Source: item,
+                    IsSlashCommand: true));
+            }
+        }
+
+        return rows;
+    }
+
+    private Dictionary<AwMentionCategory, List<AwMentionRow>> BucketMentionItems(string query)
+    {
+        var buckets = new Dictionary<AwMentionCategory, List<AwMentionRow>>(CategoryOrder.Length);
+        foreach (var category in CategoryOrder)
+        {
+            buckets[category] = [];
+        }
+
+        foreach (var item in AllItems)
+        {
+            if (item.IsCategoryEntry || item.Category is AwMentionCategory.None or AwMentionCategory.Commands)
+            {
+                continue;
+            }
+
+            if (!MatchesQuery(item, query))
+            {
+                continue;
+            }
+
+            if (buckets.TryGetValue(item.Category, out var list))
+            {
+                list.Add(item);
+            }
+        }
+
+        return buckets;
+    }
+
+    private static List<AwMentionCategory> GetNonEmptyRootCategories(
+        Dictionary<AwMentionCategory, List<AwMentionRow>> buckets)
+    {
+        var result = new List<AwMentionCategory>(CategoryOrder.Length);
+        foreach (var category in CategoryOrder)
+        {
+            if (buckets[category].Count > 0)
+            {
+                result.Add(category);
+            }
+        }
+
+        return result;
+    }
+
+    private static int CountBucketItems(Dictionary<AwMentionCategory, List<AwMentionRow>> buckets)
+    {
+        var total = 0;
+        foreach (var category in CategoryOrder)
+        {
+            total += buckets[category].Count;
+        }
+
+        return total;
+    }
+
+    private static void BuildRootRows(
+        Dictionary<AwMentionCategory, List<AwMentionRow>> buckets,
+        List<AwMentionDisplayRow> next)
+    {
+        var nonEmpty = GetNonEmptyRootCategories(buckets);
+        if (nonEmpty.Count == 0)
+        {
+            return;
+        }
+
+        // When only a single category has candidates, skip the extra drill-down level and display items directly.
+        if (nonEmpty.Count == 1)
+        {
+            var only = nonEmpty[0];
+            if (only == AwMentionCategory.Devices)
+            {
+                AppendDeviceGroupedRows(buckets[only], next, isFirstSection: true);
+            }
+            else
+            {
+                var ordered = only == AwMentionCategory.Sessions
+                    ? OrderSessionsRunningFirst(buckets[only])
+                    : buckets[only];
+                var limit = Math.Min(ordered.Count, MaxCategoryDisplayItems);
+                for (var i = 0; i < limit; i++)
+                {
+                    next.Add(CreateSuggestionDisplayRow(ordered[i], only, includeBadge: false, groupedUnderDevice: false, keyPrefix: "root"));
+                }
+            }
+
+            return;
+        }
+
+        // Section 1: High-signal quick picks (up to 2 Sessions running-first + 2 Files; fallback Agents when < 2).
+        var suggested = BuildSuggestedPicks(buckets);
+        if (suggested.Count > 0)
+        {
+            next.Add(new AwMentionDisplayRow(
+                Key: "section:suggested",
+                Kind: AwMentionDisplayRowKind.SectionHeader,
+                Category: AwMentionCategory.Sessions,
+                Title: AppLangResources.Get(AppLangResourceKind.MentionPickerSectionSuggested),
+                IsFirstSection: true));
+
+            foreach (var (item, category) in suggested)
+            {
+                next.Add(CreateSuggestionDisplayRow(item, category, includeBadge: true, groupedUnderDevice: false, keyPrefix: "suggested"));
+            }
+        }
+
+        // Section 2: Compact two-level category directory in strict priority order.
+        next.Add(new AwMentionDisplayRow(
+            Key: "section:browse",
+            Kind: AwMentionDisplayRowKind.SectionHeader,
+            Category: AwMentionCategory.None,
+            Title: AppLangResources.Get(AppLangResourceKind.MentionPickerSectionBrowse),
+            IsFirstSection: suggested.Count == 0));
+
+        foreach (var category in nonEmpty)
+        {
+            var items = buckets[category];
+            next.Add(new AwMentionDisplayRow(
+                Key: "category:" + category,
+                Kind: AwMentionDisplayRowKind.CategoryEntry,
+                Category: category,
+                Title: CategoryLabel(category),
+                Subtitle: BuildCategoryPreview(category, items),
+                CountText: BuildCategoryCountBadge(category, items)));
+        }
+    }
+
+    private static void BuildCategoryDrillDownRows(
+        AwMentionCategory category,
+        List<AwMentionRow> items,
+        List<AwMentionDisplayRow> next)
+    {
+        if (items.Count == 0)
+        {
+            return;
+        }
+
+        if (category == AwMentionCategory.Devices)
+        {
+            AppendDeviceGroupedRows(items, next, isFirstSection: true);
+            return;
+        }
+
+        var ordered = category == AwMentionCategory.Sessions
+            ? OrderSessionsRunningFirst(items)
+            : items;
+        var limit = Math.Min(ordered.Count, MaxCategoryDisplayItems);
+        for (var i = 0; i < limit; i++)
+        {
+            next.Add(CreateSuggestionDisplayRow(ordered[i], category, includeBadge: false, groupedUnderDevice: false, keyPrefix: "cat"));
+        }
+    }
+
+    private static void BuildGlobalSearchRows(
+        Dictionary<AwMentionCategory, List<AwMentionRow>> buckets,
+        List<AwMentionDisplayRow> next)
+    {
+        var nonEmpty = GetNonEmptyRootCategories(buckets);
+        if (nonEmpty.Count == 0)
+        {
+            return;
+        }
+
+        var isFirst = true;
+        foreach (var category in nonEmpty)
+        {
+            var items = category == AwMentionCategory.Sessions
+                ? OrderSessionsRunningFirst(buckets[category])
+                : buckets[category];
+
+            next.Add(new AwMentionDisplayRow(
+                Key: "section:search:" + category,
+                Kind: AwMentionDisplayRowKind.SectionHeader,
+                Category: category,
+                Title: CategoryLabel(category),
+                CountText: items.Count.ToString(CultureInfo.InvariantCulture),
+                IsFirstSection: isFirst));
+            isFirst = false;
+
+            var limit = nonEmpty.Count == 1
+                ? Math.Min(items.Count, MaxCategoryDisplayItems)
+                : Math.Min(items.Count, MaxGlobalSearchPerCategory);
+            for (var i = 0; i < limit; i++)
+            {
+                next.Add(CreateSuggestionDisplayRow(items[i], category, includeBadge: false, groupedUnderDevice: false, keyPrefix: "search"));
+            }
+        }
+    }
+
+    private static List<(AwMentionRow Row, AwMentionCategory Category)> BuildSuggestedPicks(
+        Dictionary<AwMentionCategory, List<AwMentionRow>> buckets)
+    {
+        var picks = new List<(AwMentionRow, AwMentionCategory)>(4);
+
+        var sessions = OrderSessionsRunningFirst(buckets[AwMentionCategory.Sessions]);
+        for (var i = 0; i < Math.Min(MaxSuggestedSessions, sessions.Count); i++)
+        {
+            picks.Add((sessions[i], AwMentionCategory.Sessions));
+        }
+
+        var files = buckets[AwMentionCategory.Files];
+        for (var i = 0; i < Math.Min(MaxSuggestedFiles, files.Count); i++)
+        {
+            picks.Add((files[i], AwMentionCategory.Files));
+        }
+
+        if (picks.Count < MinSuggestedFallbackCount)
+        {
+            var agents = buckets[AwMentionCategory.Agents];
+            var needed = Math.Min(MinSuggestedFallbackCount - picks.Count, agents.Count);
+            for (var i = 0; i < needed; i++)
+            {
+                picks.Add((agents[i], AwMentionCategory.Agents));
+            }
+        }
+
+        return picks;
+    }
+
+    private static void AppendDeviceGroupedRows(
+        List<AwMentionRow> deviceItems,
+        List<AwMentionDisplayRow> next,
+        bool isFirstSection)
+    {
+        var groups = new List<(string DeviceName, List<AwMentionRow> Items)>();
+        var byDevice = new Dictionary<string, List<AwMentionRow>>(StringComparer.OrdinalIgnoreCase);
+
+        foreach (var item in deviceItems)
+        {
+            var (deviceName, _) = SplitDeviceAgentName(item);
+            if (!byDevice.TryGetValue(deviceName, out var list))
+            {
+                list = [];
+                byDevice[deviceName] = list;
+                groups.Add((deviceName, list));
+            }
+
+            list.Add(item);
+        }
+
+        var first = isFirstSection;
+        foreach (var (deviceName, items) in groups)
+        {
+            next.Add(new AwMentionDisplayRow(
+                Key: "section:device:" + deviceName,
+                Kind: AwMentionDisplayRowKind.SectionHeader,
+                Category: AwMentionCategory.Devices,
+                Title: deviceName,
+                CountText: items.Count.ToString(CultureInfo.InvariantCulture),
+                IsFirstSection: first));
+            first = false;
+
+            foreach (var item in items)
+            {
+                next.Add(CreateSuggestionDisplayRow(item, AwMentionCategory.Devices, includeBadge: false, groupedUnderDevice: true, keyPrefix: "dev"));
+            }
+        }
+    }
+
+    private static AwMentionDisplayRow CreateSuggestionDisplayRow(
+        AwMentionRow item,
+        AwMentionCategory category,
+        bool includeBadge,
+        bool groupedUnderDevice,
+        string keyPrefix)
+    {
+        var title = item.Title;
+        var subtitle = item.Subtitle;
+        var showStatusDot = false;
+        var isStatusRunning = false;
+        var isFileMono = false;
+        var agentName = item.Title;
+
+        switch (category)
+        {
+            case AwMentionCategory.Sessions:
+                title = EnsureAtPrefix(item.Title);
+                showStatusDot = true;
+                isStatusRunning = item.IsRunning;
+                break;
+
+            case AwMentionCategory.Agents:
+                title = EnsureAtPrefix(item.Title);
+                break;
+
+            case AwMentionCategory.Files:
+                title = ExtractFileName(item.Title);
+                subtitle = NormalizeFileSubtitle(title, item.Subtitle);
+                isFileMono = true;
+                break;
+
+            case AwMentionCategory.Devices:
+                var (deviceName, agentLabel) = SplitDeviceAgentName(item);
+                title = EnsureAtPrefix(agentLabel);
+                agentName = agentLabel;
+                subtitle = groupedUnderDevice
+                    ? AppLangResources.Get(AppLangResourceKind.MentionPickerDeviceNewBranchShort)
+                    : deviceName;
+                break;
+        }
+
+        var badge = includeBadge ? ResolveBadgeText(item, category) : null;
+        return new AwMentionDisplayRow(
+            Key: $"{keyPrefix}:{item.Id}",
+            Kind: AwMentionDisplayRowKind.Suggestion,
+            Category: category,
+            Title: title,
+            Subtitle: subtitle,
+            BadgeText: badge,
+            Source: item,
+            AgentId: item.AgentId,
+            AgentName: agentName,
+            FileIconKey: item.FileIconKey,
+            ShowStatusDot: showStatusDot,
+            IsStatusRunning: isStatusRunning,
+            IsFileSubtitleMono: isFileMono);
+    }
+
+    private static List<AwMentionDisplayRow> GetSelectableRows(IReadOnlyList<AwMentionDisplayRow> rows)
+    {
+        var selectable = new List<AwMentionDisplayRow>(rows.Count);
+        for (var i = 0; i < rows.Count; i++)
+        {
+            if (rows[i].IsSelectable)
+            {
+                selectable.Add(rows[i]);
+            }
+        }
+
+        return selectable;
+    }
+
+    private static bool MatchesQuery(AwMentionRow row, string query)
+    {
+        if (string.IsNullOrEmpty(query))
+        {
+            return true;
+        }
+
+        return row.Title.Contains(query, StringComparison.OrdinalIgnoreCase)
+            || (row.Subtitle?.Contains(query, StringComparison.OrdinalIgnoreCase) == true)
+            || row.InsertText.Contains(query, StringComparison.OrdinalIgnoreCase);
+    }
+
+    private static List<AwMentionRow> OrderSessionsRunningFirst(List<AwMentionRow> sessions)
+    {
+        if (sessions.Count <= 1)
+        {
+            return sessions;
+        }
+
+        var running = new List<AwMentionRow>(sessions.Count);
+        var others = new List<AwMentionRow>(sessions.Count);
+        foreach (var s in sessions)
+        {
+            if (s.IsRunning)
+            {
+                running.Add(s);
+            }
+            else
+            {
+                others.Add(s);
+            }
+        }
+
+        if (running.Count == 0 || others.Count == 0)
+        {
+            return sessions;
+        }
+
+        running.AddRange(others);
+        return running;
+    }
+
+    private static string BuildCategoryPreview(AwMentionCategory category, List<AwMentionRow> items)
+    {
+        if (items.Count == 0)
+        {
+            return string.Empty;
+        }
+
+        if (category == AwMentionCategory.Devices)
+        {
+            var deviceNames = new List<string>(3);
+            var seen = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+            foreach (var item in items)
+            {
+                var (deviceName, _) = SplitDeviceAgentName(item);
+                if (seen.Add(deviceName))
+                {
+                    deviceNames.Add(deviceName);
+                    if (deviceNames.Count >= 3)
+                    {
+                        break;
+                    }
+                }
+            }
+
+            return string.Join(" · ", deviceNames);
+        }
+
+        var ordered = category == AwMentionCategory.Sessions
+            ? OrderSessionsRunningFirst(items)
+            : items;
+        var previews = new List<string>(2);
+        for (var i = 0; i < Math.Min(2, ordered.Count); i++)
+        {
+            var raw = ordered[i].Title.TrimStart('@');
+            var label = category == AwMentionCategory.Files
+                ? ExtractFileName(raw)
+                : raw;
+            previews.Add(label);
+        }
+
+        return string.Join(", ", previews);
+    }
+
+    private static string BuildCategoryCountBadge(AwMentionCategory category, List<AwMentionRow> items)
+    {
+        if (category == AwMentionCategory.Devices)
+        {
+            var deviceCount = items
+                .Select(static i => SplitDeviceAgentName(i).DeviceName)
+                .Distinct(StringComparer.OrdinalIgnoreCase)
+                .Count();
+            return AppLangResources.Format(AppLangResourceKind.MentionPickerDeviceCountSummary, deviceCount, items.Count);
+        }
+
+        return items.Count.ToString(CultureInfo.InvariantCulture);
+    }
+
+    private static (string DeviceName, string AgentName) SplitDeviceAgentName(AwMentionRow item)
+    {
+        var raw = item.Title.TrimStart('@');
+        var slash = raw.IndexOf('/');
+        if (slash > 0 && slash + 1 < raw.Length)
+        {
+            return (raw[..slash], raw[(slash + 1)..]);
+        }
+
+        var deviceName = !string.IsNullOrWhiteSpace(item.Subtitle) ? item.Subtitle : raw;
+        return (deviceName, raw);
+    }
+
+    private static string EnsureAtPrefix(string title) =>
+        string.IsNullOrWhiteSpace(title) || title.StartsWith('@') ? title : "@" + title;
+
+    private static string ExtractFileName(string path)
+    {
+        var normalized = path.Replace('\\', '/');
+        var slash = normalized.LastIndexOf('/');
+        return slash >= 0 && slash + 1 < normalized.Length ? normalized[(slash + 1)..] : path;
+    }
+
+    private static string? NormalizeFileSubtitle(string fileName, string? subtitle)
+    {
+        if (string.IsNullOrWhiteSpace(subtitle))
+        {
+            return null;
+        }
+
+        var normalized = subtitle.Replace('\\', '/').TrimStart('/');
+        if (string.Equals(normalized, fileName, StringComparison.OrdinalIgnoreCase))
+        {
+            return null;
+        }
+
+        var suffix = "/" + fileName;
+        if (normalized.EndsWith(suffix, StringComparison.OrdinalIgnoreCase) && normalized.Length > suffix.Length)
+        {
+            return normalized[..^suffix.Length];
+        }
+
+        return normalized;
+    }
+
+    public static string CategoryLabel(AwMentionCategory category) => category switch
+    {
+        AwMentionCategory.Sessions => AppLangResources.Get(AppLangResourceKind.MentionPickerCategorySessions),
+        AwMentionCategory.Files => AppLangResources.Get(AppLangResourceKind.MentionPickerCategoryFiles),
+        AwMentionCategory.Agents => AppLangResources.Get(AppLangResourceKind.MentionPickerCategoryAgents),
+        AwMentionCategory.Devices => AppLangResources.Get(AppLangResourceKind.MentionPickerCategoryDevices),
+        AwMentionCategory.Plugins => AppLangResources.Get(AppLangResourceKind.MentionPickerCategoryPlugins),
+        AwMentionCategory.Commands => AppLangResources.Get(AppLangResourceKind.AgentGuiSlashCommands),
+        _ => AppLangResources.Get(AppLangResourceKind.MentionPickerHeaderTitle),
+    };
+
+    private static string ResolveBadgeText(AwMentionRow item, AwMentionCategory category)
+    {
+        if (!string.IsNullOrWhiteSpace(item.BadgeText) && !GenericBadgePlaceholders.Contains(item.BadgeText.Trim()))
+        {
+            return item.BadgeText.Trim();
+        }
+
+        return category switch
+        {
+            AwMentionCategory.Sessions => AppLangResources.Get(AppLangResourceKind.MentionPickerBadgeSession),
+            AwMentionCategory.Files => AppLangResources.Get(AppLangResourceKind.MentionPickerBadgeFile),
+            AwMentionCategory.Agents => AppLangResources.Get(AppLangResourceKind.MentionPickerBadgeAgent),
+            AwMentionCategory.Devices => AppLangResources.Get(AppLangResourceKind.MentionPickerBadgeDevice),
+            AwMentionCategory.Plugins => AppLangResources.Get(AppLangResourceKind.MentionPickerBadgePlugin),
+            _ => string.Empty,
+        };
     }
 }
 
@@ -2831,6 +3753,15 @@ public sealed partial class AwComposerState : ObservableObject
     private bool _enablePromptSuggestions = true;
 
     [ObservableProperty]
+    private bool _globalPromptSuggestionsEnabled = true;
+
+    [ObservableProperty]
+    private bool _supportsNativePromptSuggestions = true;
+
+    [ObservableProperty]
+    private bool _showPromptSuggestionsReconnectHint;
+
+    [ObservableProperty]
     private string _promptSuggestionsAgentMode = "follow";
 
     [ObservableProperty]
@@ -3067,6 +3998,24 @@ public sealed partial class AwComposerState : ObservableObject
             ? AppLangResourceKind.AgentGuiComposerFooterShortcutsMac
             : AppLangResourceKind.AgentGuiComposerFooterShortcutsOther);
 
+    public string AgentPromptSuggestionsLabel
+    {
+        get
+        {
+            var name = string.IsNullOrWhiteSpace(AgentName) ? "Agent" : AgentName;
+            return AppLangResources.Format(AppLangResourceKind.AgentGuiPromptSuggestionsAgentLabel, (object?)name);
+        }
+    }
+
+    public string PromptSuggestionsUnsupportedHint
+    {
+        get
+        {
+            var name = string.IsNullOrWhiteSpace(AgentName) ? "Agent" : AgentName;
+            return AppLangResources.Format(AppLangResourceKind.AgentGuiPromptSuggestionsUnsupportedHint, (object?)name);
+        }
+    }
+
     public string FooterTelemetryText
     {
         get
@@ -3108,6 +4057,8 @@ public sealed partial class AwComposerState : ObservableObject
     {
         OnPropertyChanged(nameof(ComposerPlaceholder));
         OnPropertyChanged(nameof(EffectiveComposerPlaceholder));
+        OnPropertyChanged(nameof(AgentPromptSuggestionsLabel));
+        OnPropertyChanged(nameof(PromptSuggestionsUnsupportedHint));
     }
 
     partial void OnInputTextChanged(string value)
@@ -3219,6 +4170,37 @@ public sealed partial class AwComposerState : ObservableObject
         OnPropertyChanged(nameof(IsEffortBar4On));
     }
 
+    private bool _hasPendingFocusRequest;
+    private UIRoot? _pendingFocusRoot;
+
+    public bool HasPendingFocusRequest => _hasPendingFocusRequest;
+
+    public event EventHandler<UIRoot?>? FocusRequested;
+
+    public void RequestFocus(UIRoot? targetRoot = null)
+    {
+        _hasPendingFocusRequest = true;
+        _pendingFocusRoot = targetRoot;
+        FocusRequested?.Invoke(this, targetRoot);
+    }
+
+    public bool ConsumePendingFocusRequest(UIRoot? currentRoot = null)
+    {
+        if (!_hasPendingFocusRequest)
+        {
+            return false;
+        }
+
+        if (_pendingFocusRoot is not null && !ReferenceEquals(_pendingFocusRoot, currentRoot))
+        {
+            return false;
+        }
+
+        _hasPendingFocusRequest = false;
+        _pendingFocusRoot = null;
+        return true;
+    }
+
     public bool CanSend =>
         IsInputEnabled
         && (!string.IsNullOrWhiteSpace(InputText) || Attachments.Count > 0 || Quotes.Count > 0);
@@ -3287,10 +4269,7 @@ public sealed partial class AwComposerState : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(chip);
         Attachments.Add(chip);
-        OnPropertyChanged(nameof(HasAttachments));
-        OnPropertyChanged(nameof(CanSend));
-        OnPropertyChanged(nameof(ShowComposerLoading));
-        OnPropertyChanged(nameof(CanStopFromComposerButton));
+        NotifyAttachmentsChanged();
     }
 
     public bool RemoveAttachment(string id)
@@ -3300,15 +4279,32 @@ public sealed partial class AwComposerState : ObservableObject
             if (string.Equals(Attachments[i].Id, id, StringComparison.Ordinal))
             {
                 Attachments.RemoveAt(i);
-                OnPropertyChanged(nameof(HasAttachments));
-                OnPropertyChanged(nameof(CanSend));
-                OnPropertyChanged(nameof(ShowComposerLoading));
-                OnPropertyChanged(nameof(CanStopFromComposerButton));
+                NotifyAttachmentsChanged();
                 return true;
             }
         }
 
         return false;
+    }
+
+    public void ClearAttachments()
+    {
+        if (Attachments.Count == 0)
+        {
+            return;
+        }
+
+        Attachments.Clear();
+        NotifyAttachmentsChanged();
+    }
+
+    private void NotifyAttachmentsChanged()
+    {
+        OnPropertyChanged(nameof(HasAttachments));
+        OnPropertyChanged(nameof(CanSend));
+        OnPropertyChanged(nameof(ShowComposerLoading));
+        OnPropertyChanged(nameof(CanStopFromComposerButton));
+        OnPropertyChanged(nameof(IsStoppingFromComposerButton));
     }
 
     public AwQuoteChip? AddQuote(string sourceRole, string text, string? messageId = null)
@@ -3573,6 +4569,7 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
     private string _promptHistoryDraft = string.Empty;
     private string? _draftBeforeEdit;
     private List<AwAttachmentChip>? _attachmentsBeforeEdit;
+    private List<AwQuoteChip>? _quotesBeforeEdit;
     private int _messageBatchDepth;
     private bool _isHostVisible = true;
 
@@ -3700,7 +4697,13 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
     private bool _isBusy;
 
     [ObservableProperty]
+    private bool _isConnecting;
+
+    [ObservableProperty]
     private bool _isLoadingHistory;
+
+    [ObservableProperty]
+    private bool _isDetached;
 
     [ObservableProperty]
     private string _loadingStatusText = string.Empty;
@@ -4026,11 +5029,31 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
 
     /// <summary>
     /// Enters edit-and-resend mode for a sent user message (#215): saves any unsent composer draft,
-    /// highlights the target user bubble, and loads its original text into the composer.
+    /// highlights the target user bubble, and loads its original text, attachments, and quotes into the composer.
     /// </summary>
-    public void BeginEditUserTurn(string messageId, string originalText)
+    public void BeginEditUserTurn(
+        string messageId,
+        string? originalText,
+        IReadOnlyList<AwAttachmentChip>? attachments = null,
+        IReadOnlyList<AwQuoteChip>? quotes = null)
     {
-        if (string.IsNullOrWhiteSpace(messageId) || string.IsNullOrWhiteSpace(originalText))
+        if (string.IsNullOrWhiteSpace(messageId))
+        {
+            return;
+        }
+
+        var targetItem = FindMessageById(messageId);
+        var resolvedAttachments = attachments is not null
+            ? attachments.ToList()
+            : (targetItem is { Attachments.Count: > 0 } ? targetItem.Attachments.ToList() : null);
+        var resolvedQuotes = quotes is not null
+            ? quotes.ToList()
+            : (targetItem is { SentQuotes.Count: > 0 } ? targetItem.SentQuotes.ToList() : null);
+
+        var text = originalText ?? string.Empty;
+        var hasAttachments = resolvedAttachments is { Count: > 0 };
+        var hasQuotes = resolvedQuotes is { Count: > 0 };
+        if (string.IsNullOrWhiteSpace(text) && !hasAttachments && !hasQuotes)
         {
             return;
         }
@@ -4041,21 +5064,48 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
             _attachmentsBeforeEdit = Composer.Attachments.Count > 0
                 ? Composer.Attachments.ToList()
                 : null;
+            _quotesBeforeEdit = Composer.Quotes.Count > 0
+                ? Composer.Quotes.ToList()
+                : null;
         }
         else if (!string.Equals(EditingTurnId, messageId, StringComparison.Ordinal))
         {
             SetMessageEditingFlag(EditingTurnId, false);
         }
 
+        var previewSource = !string.IsNullOrWhiteSpace(text)
+            ? text
+            : hasAttachments
+                ? string.Join(", ", resolvedAttachments!.Select(static a => a.Label))
+                : resolvedQuotes![0].Text;
+
         EditingTurnId = messageId;
-        EditingTurnPreview = BuildSingleLinePreview(originalText, 80);
+        EditingTurnPreview = BuildSingleLinePreview(previewSource, 80);
         IsEditingTurn = true;
         SetMessageEditingFlag(messageId, true);
 
         Composer.EditingTurnId = EditingTurnId;
         Composer.EditingTurnPreview = EditingTurnPreview;
         Composer.IsEditingTurn = true;
-        Composer.InputText = originalText;
+        Composer.InputText = text;
+        Composer.ClearAttachments();
+        if (hasAttachments)
+        {
+            foreach (var chip in resolvedAttachments!)
+            {
+                Composer.AddAttachment(chip with { CanRemove = true });
+            }
+        }
+
+        Composer.ClearQuotes();
+        if (hasQuotes)
+        {
+            foreach (var quote in resolvedQuotes!)
+            {
+                Composer.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
+            }
+        }
+
         ResetPromptHistoryNavigation();
     }
 
@@ -4069,9 +5119,11 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
         var previousId = EditingTurnId;
         var savedDraft = _draftBeforeEdit;
         var savedAttachments = _attachmentsBeforeEdit;
+        var savedQuotes = _quotesBeforeEdit;
 
         _draftBeforeEdit = null;
         _attachmentsBeforeEdit = null;
+        _quotesBeforeEdit = null;
 
         if (!string.IsNullOrWhiteSpace(previousId))
         {
@@ -4089,12 +5141,21 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
         if (restoreDraft && wasEditing)
         {
             Composer.InputText = savedDraft ?? string.Empty;
-            Composer.Attachments.Clear();
+            Composer.ClearAttachments();
             if (savedAttachments is { Count: > 0 })
             {
                 foreach (var chip in savedAttachments)
                 {
-                    Composer.AddAttachment(chip);
+                    Composer.AddAttachment(chip with { CanRemove = true });
+                }
+            }
+
+            Composer.ClearQuotes();
+            if (savedQuotes is { Count: > 0 })
+            {
+                foreach (var quote in savedQuotes)
+                {
+                    Composer.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
                 }
             }
         }
@@ -4179,20 +5240,29 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
         return true;
     }
 
-    private void SetMessageEditingFlag(string? messageId, bool editing)
+    private AwTimelineMessageItem? FindMessageById(string? messageId)
     {
         if (string.IsNullOrWhiteSpace(messageId))
         {
-            return;
+            return null;
         }
 
         for (var i = 0; i < Messages.Count; i++)
         {
             if (string.Equals(Messages[i].Id, messageId, StringComparison.Ordinal))
             {
-                Messages[i].IsBeingEdited = editing;
-                return;
+                return Messages[i];
             }
+        }
+
+        return null;
+    }
+
+    private void SetMessageEditingFlag(string? messageId, bool editing)
+    {
+        if (FindMessageById(messageId) is { } message)
+        {
+            message.IsBeingEdited = editing;
         }
     }
 

@@ -1198,26 +1198,26 @@ public sealed class AgentGuiParityTests
         Assert.Equal("1/3", ExtractText(ratioBadge));
         Assert.Equal("false", ratioBadge!.GetAttribute("data-done"));
 
-        var progressBar = FindByAttr(root, "data-slot", "activity-tray-progress-bar");
-        var progressFill = FindByAttr(root, "data-slot", "activity-tray-progress-fill");
-        Assert.NotNull(progressBar);
-        Assert.NotNull(progressFill);
-        Assert.Equal("false", progressFill!.GetAttribute("data-done"));
-        Assert.Contains("33.3%", progressFill.InlineStyle ?? string.Empty, StringComparison.Ordinal);
+        Assert.Null(FindByAttr(root, "data-slot", "activity-tray-progress-bar"));
+        var miniFill = FindByAttr(root, "data-slot", "activity-tray-mini-progress-fill");
+        Assert.NotNull(miniFill);
+        Assert.Equal("false", miniFill!.GetAttribute("data-done"));
+        Assert.Contains("33.3%", miniFill.InlineStyle ?? string.Empty, StringComparison.Ordinal);
 
-        // When all workflow tasks finish (3/3): badge and hairline progress bar switch to green done state with no redundant summary.
+        // When all workflow tasks finish (3/3): badge and mini progress bar switch to green done state with no bottom border bar.
         state.WorkflowTasks[1] = new AwWorkflowTaskItem("t2", "#2", "Patch views", "completed");
         state.WorkflowTasks[2] = new AwWorkflowTaskItem("t3", "#3", "Run tests", "completed");
         state.NotifyDerivedChanged();
         session.PumpFrames(2);
 
         var doneBadge = FindByAttr(root, "data-slot", "activity-tray-progress-badge");
-        var doneFill = FindByAttr(root, "data-slot", "activity-tray-progress-fill");
+        var doneFill = FindByAttr(root, "data-slot", "activity-tray-mini-progress-fill");
         Assert.NotNull(doneBadge);
         Assert.NotNull(doneFill);
         Assert.Equal("3/3", ExtractText(doneBadge));
         Assert.Equal("true", doneBadge!.GetAttribute("data-done"));
         Assert.Equal("true", doneFill!.GetAttribute("data-done"));
+        Assert.Null(FindByAttr(root, "data-slot", "activity-tray-progress-bar"));
         Assert.Null(FindByAttr(root, "data-slot", "activity-tray-summary"));
         Assert.Null(FindByAttr(root, "data-slot", "activity-tray-active-task"));
     }
@@ -1520,7 +1520,9 @@ public sealed class AgentGuiParityTests
         Assert.True(
             timeline.MaxScrollOffsetY - timeline.ScrollOffsetY <= 2.0,
             $"Expected initial mount at exact bottom: OffsetY={timeline.ScrollOffsetY}, MaxY={timeline.MaxScrollOffsetY}");
-        Assert.True(timeline.IsPinnedToBottom);
+        Assert.True(
+            timeline.IsPinnedToBottom,
+            $"Expected pinned after re-show: OffsetY={timeline.ScrollOffsetY}, MaxY={timeline.MaxScrollOffsetY}, SavedY={state.SavedScrollOffsetY}, SavedPinned={state.SavedPinnedToBottom}");
         Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-timeline-jump-bottom"));
 
         // Scroll all the way up to the top -> Jump-to-Bottom pill appears and stays unpinned
@@ -1549,7 +1551,24 @@ public sealed class AgentGuiParityTests
         Assert.True(
             timeline.MaxScrollOffsetY - timeline.ScrollOffsetY <= 2.0,
             $"Expected immediate snap to bottom after clicking Jump-to-Bottom: OffsetY={timeline.ScrollOffsetY}, MaxY={timeline.MaxScrollOffsetY}");
-        Assert.True(timeline.IsPinnedToBottom);
+        Assert.True(
+            timeline.IsPinnedToBottom,
+            $"Expected pinned after re-show: OffsetY={timeline.ScrollOffsetY}, MaxY={timeline.MaxScrollOffsetY}, SavedY={state.SavedScrollOffsetY}, SavedPinned={state.SavedPinnedToBottom}");
+        Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-timeline-jump-bottom"));
+
+        // Hiding and re-showing the tab while pinned (tab/project switch) must automatically snap back to the bottom,
+        // never getting stuck at OffsetY = 0 with a stale _lastObservedOffsetY false unpin.
+        state.SetHostVisible(false);
+        session.PumpFrames(3);
+        state.SetHostVisible(true);
+        session.PumpFrames(16);
+
+        Assert.True(
+            timeline.IsPinnedToBottom,
+            $"Expected pinned after re-show: OffsetY={timeline.ScrollOffsetY}, MaxY={timeline.MaxScrollOffsetY}, SavedY={state.SavedScrollOffsetY}, SavedPinned={state.SavedPinnedToBottom}");
+        Assert.True(
+            timeline.MaxScrollOffsetY - timeline.ScrollOffsetY <= 2.0,
+            $"Expected re-shown pinned timeline to auto-scroll to bottom: OffsetY={timeline.ScrollOffsetY}, MaxY={timeline.MaxScrollOffsetY}");
         Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-timeline-jump-bottom"));
     }
 

@@ -12,6 +12,7 @@ using Octopus.App.Activity;
 using Octopus.App.Common.Icons;
 using Octopus.App.Localization;
 using Octopus.App.Platform;
+using Octopus.App.Plugins.Live;
 using Octopus.Core.Agents;
 using Octopus.Git;
 using StreamMark.AwAUI;
@@ -255,6 +256,10 @@ public sealed class AwAgentTurnBridge : IDisposable
     /// <summary>Optional predicate marking first-party tool calls auto-approved without prompting the user.</summary>
     public Func<AcpToolCallUpdate, bool>? AutoApproveToolCall { get; set; }
 
+    public Func<AcpToolCallUpdate, CancellationToken, Task<AwPluginToolVerdict>>? EvaluateToolMiddlewareBeforeAsync { get; set; }
+
+    public Action<string, string?, bool, double?, string?>? OnToolMiddlewareAfter { get; set; }
+
     /// <summary>Optional callback invoked when the user requests plan revisions with feedback text.</summary>
     public Action<string>? OnPlanRevisionFeedback { get; set; }
 
@@ -333,7 +338,7 @@ public sealed class AwAgentTurnBridge : IDisposable
     public void SetAgentDefinition(AgentDefinition? definition) => _agentDefinition = definition;
 
     /// <summary>Starts a new transport session generation and resets per-session tracking state.</summary>
-    public long BeginSession(int protocolVersion)
+    public long BeginSession(int protocolVersion, bool markReady = true)
     {
         var generation = Interlocked.Increment(ref _sessionGeneration);
         Volatile.Write(ref _protocolVersion, protocolVersion > 0 ? protocolVersion : AcpProtocolConstants.DefaultPreferredProtocolVersion);
@@ -383,7 +388,11 @@ public sealed class AwAgentTurnBridge : IDisposable
             _state.Composer.PromptSuggestion = null;
             _state.ErrorBanner = null;
             _state.IsAuthRequired = false;
-            _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
+            if (markReady)
+            {
+                _state.IsConnecting = false;
+                _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
+            }
         });
 
         return generation;
@@ -900,6 +909,7 @@ public sealed class AwAgentTurnBridge : IDisposable
 
             _state.ErrorBanner = null;
             _state.IsAuthRequired = false;
+            _state.IsConnecting = false;
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
         });
     }
@@ -998,6 +1008,16 @@ public sealed class AwAgentTurnBridge : IDisposable
             if (item.Kind == AwTimelineItemKind.User)
             {
                 var visible = item.VisibleUserText.Trim();
+                if (item.Attachments.Count > 0)
+                {
+                    var attachmentList = string.Join(
+                        ", ",
+                        item.Attachments.Select(static a => !string.IsNullOrWhiteSpace(a.FullPath) ? a.FullPath : a.Label));
+                    visible = visible.Length > 0
+                        ? $"{visible}\n[Attachments: {attachmentList}]"
+                        : $"[Attachments: {attachmentList}]";
+                }
+
                 if (visible.Length > 0)
                 {
                     entries.Add($"[User]\n{visible}");
@@ -1436,6 +1456,29 @@ public sealed class AwAgentTurnBridge : IDisposable
             || string.Equals(request.ToolCall.WorkflowAction, "exit_plan", StringComparison.OrdinalIgnoreCase);
 
         var requireManualApproval = isPlan || !string.IsNullOrWhiteSpace(request.WarningMessage);
+        var middlewareWarning = request.WarningMessage;
+        if (!isPlan && EvaluateToolMiddlewareBeforeAsync is { } evaluateBefore)
+        {
+            var verdict = await evaluateBefore(request.ToolCall, cancellationToken).ConfigureAwait(false);
+            if (verdict.IsDeny)
+            {
+                return SelectRejectOptionId(request.Options);
+            }
+
+            if (verdict.IsAsk)
+            {
+                requireManualApproval = true;
+                var reasonText = !string.IsNullOrWhiteSpace(verdict.Reason)
+                    ? $"{verdict.PluginName ?? "Plugin"}: {verdict.Reason}"
+                    : (AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                        ? $"插件「{verdict.PluginName ?? "Plugin"}」要求手动确认此工具调用。"
+                        : $"Plugin \"{verdict.PluginName ?? "Plugin"}\" requires confirmation for this tool call.");
+                middlewareWarning = string.IsNullOrWhiteSpace(middlewareWarning)
+                    ? reasonText
+                    : $"{middlewareWarning}\n{reasonText}";
+            }
+        }
+
         if (!requireManualApproval)
         {
             if (AutoApproveToolCall?.Invoke(request.ToolCall) == true)
@@ -1466,6 +1509,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 ? AppLangResources.Get(AppLangResourceKind.AgentGuiPlanTitle)
                 : (request.ToolCall.Title ?? request.ToolCall.Name ?? AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionTitle)),
             Description = BuildPermissionDescription(request, isPlan),
+            WarningMessage = middlewareWarning ?? string.Empty,
             ToolName = request.ToolCall.Name ?? request.ToolCall.Title ?? string.Empty,
             ToolArguments = BuildToolArgumentsPreview(request.ToolCall),
             SupportsApproveAlways = !isPlan && request.Options.Any(static o => o.Kind == "allow_always"),
@@ -1505,6 +1549,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 _pendingApprovals.TryRemove(cardId, out _);
                 NotifyPostApprovalActivityOnUi();
                 tcs.TrySetResult(optionId);
+                _ = DismissResolvedPermissionCardAsync(cardId);
             };
         }
 
@@ -1515,6 +1560,10 @@ public sealed class AwAgentTurnBridge : IDisposable
             _pendingApprovals.TryRemove(cardId, out _);
             NotifyPostApprovalActivityOnUi();
             tcs.TrySetResult(allowId);
+            if (!isPlan)
+            {
+                _ = DismissResolvedPermissionCardAsync(cardId);
+            }
         };
 
         card.OnApproveAlways = c =>
@@ -1527,6 +1576,10 @@ public sealed class AwAgentTurnBridge : IDisposable
             _pendingApprovals.TryRemove(cardId, out _);
             NotifyPostApprovalActivityOnUi();
             tcs.TrySetResult(allowAlwaysId);
+            if (!isPlan)
+            {
+                _ = DismissResolvedPermissionCardAsync(cardId);
+            }
         };
 
         card.OnReject = c =>
@@ -1536,6 +1589,10 @@ public sealed class AwAgentTurnBridge : IDisposable
             _pendingApprovals.TryRemove(cardId, out _);
             NotifyPostApprovalActivityOnUi();
             tcs.TrySetResult(rejectId);
+            if (!isPlan)
+            {
+                _ = DismissResolvedPermissionCardAsync(cardId);
+            }
         };
 
         if (isPlan)
@@ -2012,6 +2069,52 @@ public sealed class AwAgentTurnBridge : IDisposable
 
         card.IsResolved = true;
         card.ResolutionText = resolutionText;
+    }
+
+    private async Task DismissResolvedPermissionCardAsync(string cardId)
+    {
+        try
+        {
+            await Task.Delay(TimeSpan.FromMilliseconds(210), _timeProvider).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException)
+        {
+            return;
+        }
+
+        if (_disposed)
+        {
+            return;
+        }
+
+        void RemoveCard()
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            for (var i = _state.Messages.Count - 1; i >= 0; i--)
+            {
+                var msg = _state.Messages[i];
+                if (msg.Kind == AwTimelineItemKind.Approval
+                    && msg.Approval is { Kind: AwApprovalKind.ToolPermission, IsResolved: true } approval
+                    && string.Equals(approval.Id, cardId, StringComparison.Ordinal))
+                {
+                    _state.Messages.RemoveAt(i);
+                    break;
+                }
+            }
+        }
+
+        if (_dispatcher is null || _dispatcher.CheckAccess() || _dispatcher.IsShutDown)
+        {
+            RemoveCard();
+        }
+        else
+        {
+            _dispatcher.Post(RemoveCard);
+        }
     }
 
     private StringBuilder RentCoalesceBuffer(string? initial, string append)
@@ -2924,16 +3027,33 @@ public sealed class AwAgentTurnBridge : IDisposable
             {
                 var wasRunning = step.IsRunning;
                 step.Status = MapToolStatus(update.Status);
+                double? elapsedMs = null;
                 if (wasRunning
                     && !step.IsRunning
-                    && string.IsNullOrWhiteSpace(step.DurationText)
                     && _toolStartTimestamps.Remove(step.Id, out var startedAt))
                 {
                     var seconds = _timeProvider.GetElapsedTime(startedAt).TotalSeconds;
-                    if (seconds >= 0.1)
+                    elapsedMs = seconds * 1000.0;
+                    if (string.IsNullOrWhiteSpace(step.DurationText) && seconds >= 0.1)
                     {
                         step.DurationText = AwWorkFormat.FormatShortDuration(seconds);
                     }
+                }
+
+                if (wasRunning && !step.IsRunning && OnToolMiddlewareAfter is { } afterHook)
+                {
+                    var toolName = !string.IsNullOrWhiteSpace(update.Name)
+                        ? update.Name
+                        : (!string.IsNullOrWhiteSpace(update.Title) ? update.Title : step.Title);
+                    var outputSummary = !string.IsNullOrWhiteSpace(update.Stderr)
+                        ? update.Stderr
+                        : (!string.IsNullOrWhiteSpace(update.Stdout) ? update.Stdout : step.TerminalOutput);
+                    if (outputSummary is { Length: > 240 })
+                    {
+                        outputSummary = outputSummary[..240];
+                    }
+
+                    afterHook(toolName, update.Kind, !step.IsFailed, elapsedMs, string.IsNullOrWhiteSpace(outputSummary) ? null : outputSummary);
                 }
             }
 

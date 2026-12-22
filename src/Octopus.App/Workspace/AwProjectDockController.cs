@@ -2,6 +2,7 @@ using AwA.Arc;
 using AwA.Arc.Dock;
 using AwAUI.Svg;
 using AwAUI.UI;
+using Octopus.App.Activity;
 using Octopus.App.Services;
 using Octopus.Core.Common;
 using Octopus.Core.Projects;
@@ -20,6 +21,7 @@ public sealed class AwProjectDockController : IDisposable
 
     private readonly Project _project;
     private readonly IProjectService? _projects;
+    private readonly IItemActivityService? _activityService;
     private readonly IAwTabContentRegistry _registry;
     private readonly AwCloseConfirmation _confirmation;
     private readonly Func<ProjectItem?>? _newTerminalFactory;
@@ -44,7 +46,8 @@ public sealed class AwProjectDockController : IDisposable
         Func<ProjectItem?>? newTerminalFactory = null,
         AwWarmAgentDocking? warmDocking = null,
         IProjectService? projects = null,
-        Action<string?>? onLayoutSaved = null)
+        Action<string?>? onLayoutSaved = null,
+        IItemActivityService? activityService = null)
     {
         _project = project ?? throw new ArgumentNullException(nameof(project));
         _registry = registry ?? throw new ArgumentNullException(nameof(registry));
@@ -52,6 +55,7 @@ public sealed class AwProjectDockController : IDisposable
         _newTerminalFactory = newTerminalFactory;
         _projects = projects;
         _onLayoutSaved = onLayoutSaved;
+        _activityService = activityService;
         WarmDocking = warmDocking ?? new AwWarmAgentDocking();
 
         Workspace = new DockWorkspace
@@ -126,6 +130,7 @@ public sealed class AwProjectDockController : IDisposable
         Workspace.PaneClosing += OnWorkspacePaneClosing;
         Workspace.PaneClosed += OnWorkspacePaneClosed;
         Workspace.Changed += OnWorkspaceChanged;
+        _activityService?.Changed += OnActivityChanged;
     }
 
     public Project Project => _project;
@@ -638,8 +643,52 @@ public sealed class AwProjectDockController : IDisposable
             CanDockAsDocument = true,
         };
 
+        ApplyPaneActivity(pane, item.Id);
         _panes[item.Id] = pane;
         return pane;
+    }
+
+    private void OnActivityChanged(object? sender, string itemId)
+    {
+        if (_disposed || !_panes.TryGetValue(itemId, out var pane))
+        {
+            return;
+        }
+
+        if (ApplyPaneActivity(pane, itemId))
+        {
+            Changed?.Invoke(this, EventArgs.Empty);
+        }
+    }
+
+    private bool ApplyPaneActivity(DockPane pane, string itemId)
+    {
+        var activity = _activityService?.Of(itemId) ?? ItemActivity.Idle;
+        var next = activity switch
+        {
+            ItemActivity.Working => "working",
+            ItemActivity.Waiting => "waiting",
+            ItemActivity.Done => "done",
+            ItemActivity.Error => "error",
+            _ => null,
+        };
+
+        pane.Metadata.TryGetValue("activity", out var current);
+        if (string.Equals(current, next, StringComparison.Ordinal))
+        {
+            return false;
+        }
+
+        if (next is null)
+        {
+            pane.Metadata.Remove("activity");
+        }
+        else
+        {
+            pane.Metadata["activity"] = next;
+        }
+
+        return true;
     }
 
     private static Div CreateDeferredPlaceholder(string itemId) => new()
@@ -1001,6 +1050,8 @@ public sealed class AwProjectDockController : IDisposable
         }
 
         _disposed = true;
+        _activityService?.Changed -= OnActivityChanged;
+
         Workspace.ActivePaneChanged -= OnWorkspaceActivePaneChanged;
         Workspace.PaneClosing -= OnWorkspacePaneClosing;
         Workspace.PaneClosed -= OnWorkspacePaneClosed;

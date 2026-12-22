@@ -1,6 +1,7 @@
 using System.ComponentModel;
 using System.Globalization;
 using System.Text;
+using System.Text.Json.Nodes;
 using AwA.Arc;
 using AwA.Arc.Editor;
 using AwAUI;
@@ -11,6 +12,8 @@ using AwAUI.UI;
 using Octopus.App.AgentGui;
 using Octopus.App.Files.Documents;
 using Octopus.App.Localization;
+using Octopus.App.Plugins;
+using Octopus.App.Plugins.Live;
 using ArcButton = AwA.Arc.Button;
 using ArcInput = AwA.Arc.Input;
 using Component = AwAUI.UI.Component;
@@ -48,8 +51,15 @@ public sealed class AwFileTabView : Component
     private Point _panStartPoint;
     private float _panStartX;
     private float _panStartY;
+    private AwPluginRuntimeHost? _subscribedPluginHost;
+    private readonly List<AwPluginLiveSurface> _headerSlotSurfaces = [];
+    private int _headerSlotRequestVersion;
 
     public AwFileTabState State { get; set; } = new(AwFileLocation.Of("untitled.txt"));
+
+    public AwPluginRuntimeHost? PluginHost { get; set; }
+
+    public string? EditorId { get; set; }
 
     public IReadOnlyList<Node>? PluginHeaderActions { get; set; }
 
@@ -70,6 +80,9 @@ public sealed class AwFileTabView : Component
 
     /// <summary>Optional clipboard writer used by <see cref="AwEditorChatPanel"/> copy buttons.</summary>
     public Action<string>? OnCopyText { get; set; }
+
+    /// <summary>Optional cross-file LSP Go-to-Definition / Peek navigation handler.</summary>
+    public Func<CodeEditorLocationLink, Task<bool>>? OnNavigateLocation { get; set; }
 
     public float VideoViewportWidth { get; set; } = 720f;
 
@@ -113,6 +126,7 @@ public sealed class AwFileTabView : Component
         _markdownScrollController.Scrolled += HandleMarkdownScrolled;
         _markdownScrollController.ScrollEnd += HandleMarkdownScrollEnd;
         SubscribeState(State);
+        SubscribePluginHost(PluginHost);
         AttachStateDispatcherAndWatch(State);
         RestoreMarkdownScrollPosition();
     }
@@ -122,6 +136,7 @@ public sealed class AwFileTabView : Component
         CaptureScrollState(State);
         _markdownScrollController.Scrolled -= HandleMarkdownScrolled;
         _markdownScrollController.ScrollEnd -= HandleMarkdownScrollEnd;
+        UnsubscribePluginHost();
         UnsubscribeState();
         _codeEditor = null;
         _videoPlayer = null;
@@ -301,7 +316,7 @@ public sealed class AwFileTabView : Component
             DiskConflictMessage = State.DiskConflictMessage,
             SaveError = State.SaveError,
             TrailingNodes = trailing,
-            PluginHeaderActions = PluginHeaderActions,
+            PluginHeaderActions = BuildEffectivePluginHeaderActions(),
             OnRefreshRemote = () => _ = State.RefreshRemoteAsync(),
             OnSave = () => _ = State.SaveAsync(),
             OnToggleInlineAi = ToggleInlineAi,
@@ -319,6 +334,7 @@ public sealed class AwFileTabView : Component
             OnReloadFromRemoteConflict = HandleReloadFromRemoteConflict,
             OnReloadFromDiskConflict = HandleReloadFromDiskConflict,
             OnKeepMineOnConflict = () => State.KeepMineOnConflict(),
+            Key = "file-header",
         };
 
         var root = new Div
@@ -332,7 +348,7 @@ public sealed class AwFileTabView : Component
             },
             Style = "display: flex; flex-direction: column; width: 100%; height: 100%; "
                 + "background-color: var(--arc-background); min-height: 0; outline: none;",
-            OnKeyDown = HandleRootKeyDown,
+            OnKeyDownCapture = HandleRootKeyDownCapture,
             Children = { header },
         };
 
@@ -340,6 +356,7 @@ public sealed class AwFileTabView : Component
         {
             var bannerSlot = new Div
             {
+                Key = "plugin-banners",
                 Attributes = { ["data-slot"] = "editor.banner" },
                 Style = "display: flex; flex-direction: column; gap: 4px; padding: 6px 12px 0 12px;",
             };
@@ -351,20 +368,41 @@ public sealed class AwFileTabView : Component
             root.Children.Add(bannerSlot);
         }
 
+        if (BuildPluginViewZoneNodes() is { Count: > 0 } viewZoneNodes)
+        {
+            var zoneContainer = new Div
+            {
+                Key = "plugin-view-zones",
+                Attributes = { ["data-slot"] = "editor.view-zones" },
+                Style = "display: flex; flex-direction: column; gap: 6px; padding: 6px 12px 0 12px; flex-shrink: 0;",
+            };
+            foreach (var zoneNode in viewZoneNodes)
+            {
+                zoneContainer.Children.Add(zoneNode);
+            }
+
+            root.Children.Add(zoneContainer);
+        }
+
         if (hasEncodingBanner)
         {
-            root.Children.Add(BuildEncodingBanner());
+            var encodingBanner = BuildEncodingBanner();
+            encodingBanner.Key = "encoding-banner";
+            root.Children.Add(encodingBanner);
         }
 
         if (State.IsGoToLineOpen && State.IsCodeEditorActive)
         {
-            root.Children.Add(BuildGoToLineBar());
+            var goToLineBar = BuildGoToLineBar();
+            goToLineBar.Key = "goto-line-bar";
+            root.Children.Add(goToLineBar);
         }
 
         if (State.IsInlineAiOpen && isCodeMode)
         {
             root.Children.Add(new AwInlineAiBar
             {
+                Key = "inline-ai-bar",
                 State = State,
                 ResolveSelectionText = TryGetSelectedEditorText,
                 OnAcceptEdit = HandleAcceptInlineAiEdit,
@@ -372,9 +410,12 @@ public sealed class AwFileTabView : Component
             });
         }
 
-        if (isCodeMode && (State.HasGhostCompletion || State.IsGhostCompletionLoading))
+        // Only show the ghost completion bar when a suggestion is actually ready, avoiding layout jitter on every typing pause.
+        if (isCodeMode && State.HasGhostCompletion)
         {
-            root.Children.Add(BuildGhostCompletionBar());
+            var ghostBar = BuildGhostCompletionBar();
+            ghostBar.Key = "ghost-completion-bar";
+            root.Children.Add(ghostBar);
         }
 
         var body = State.HasNotice
@@ -390,39 +431,39 @@ public sealed class AwFileTabView : Component
                 _ => BuildCodeBody(),
             };
 
-        if (isCodeMode && State.IsEditorChatOpen)
+        var splitOpen = isCodeMode && State.IsEditorChatOpen;
+        var bodyContainer = new Div
         {
-            root.Children.Add(new Div
+            Key = "file-tab-body",
+            Class = splitOpen ? "octo-file-editor-split" : null,
+            Attributes = { ["data-slot"] = "file-tab-body" },
+            Style = splitOpen
+                ? null
+                : "display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%;",
+            Children =
             {
-                Class = "octo-file-editor-split",
-                Attributes = { ["data-slot"] = "file-tab-body" },
-                Children =
+                new Div
                 {
-                    new Div
-                    {
-                        Style = "display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0;",
-                        Children = { body },
-                    },
-                    new AwEditorChatPanel
-                    {
-                        State = State,
-                        ResolveSelectionText = TryGetSelectedEditorText,
-                        OnCopyText = HandleCopyText,
-                        OnInsertText = HandleInsertTextIntoEditor,
-                        OnClose = () => State.IsEditorChatOpen = false,
-                    },
+                    Key = "file-tab-primary",
+                    Style = "display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; width: 100%;",
+                    Children = { body },
                 },
-            });
-        }
-        else
+            },
+        };
+        if (splitOpen)
         {
-            root.Children.Add(new Div
+            bodyContainer.Children.Add(new AwEditorChatPanel
             {
-                Attributes = { ["data-slot"] = "file-tab-body" },
-                Style = "display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%;",
-                Children = { body },
+                Key = "editor-chat-panel",
+                State = State,
+                ResolveSelectionText = TryGetSelectedEditorText,
+                OnCopyText = HandleCopyText,
+                OnInsertText = HandleInsertTextIntoEditor,
+                OnClose = () => State.IsEditorChatOpen = false,
             });
         }
+
+        root.Children.Add(bodyContainer);
 
         return root;
     }
@@ -430,6 +471,8 @@ public sealed class AwFileTabView : Component
     protected override bool PropsEqual(Component other) =>
         other is AwFileTabView o
         && ReferenceEquals(State, o.State)
+        && ReferenceEquals(PluginHost, o.PluginHost)
+        && string.Equals(EditorId, o.EditorId, StringComparison.Ordinal)
         && ReferenceEquals(PluginHeaderActions, o.PluginHeaderActions)
         && ReferenceEquals(PluginBannerNodes, o.PluginBannerNodes)
         && VideoViewportWidth.Equals(o.VideoViewportWidth)
@@ -439,12 +482,16 @@ public sealed class AwFileTabView : Component
     {
         var o = (AwFileTabView)other;
         var stateChanged = !ReferenceEquals(State, o.State);
+        var pluginHostChanged = !ReferenceEquals(PluginHost, o.PluginHost)
+            || !string.Equals(EditorId, o.EditorId, StringComparison.Ordinal);
         if (stateChanged && IsMounted)
         {
             CaptureScrollState(State);
         }
 
         State = o.State;
+        PluginHost = o.PluginHost;
+        EditorId = o.EditorId;
         PluginHeaderActions = o.PluginHeaderActions;
         PluginBannerNodes = o.PluginBannerNodes;
         OnCodeEditorReady = o.OnCodeEditorReady;
@@ -454,6 +501,7 @@ public sealed class AwFileTabView : Component
         OnReveal = o.OnReveal;
         OnSendSelectionToAgent = o.OnSendSelectionToAgent;
         OnCopyText = o.OnCopyText;
+        OnNavigateLocation = o.OnNavigateLocation;
         VideoViewportWidth = o.VideoViewportWidth;
         VideoViewportHeight = o.VideoViewportHeight;
         if (stateChanged)
@@ -470,6 +518,213 @@ public sealed class AwFileTabView : Component
             AttachStateDispatcherAndWatch(State);
             RestoreCodeEditorScrollState(_codeEditor);
             RestoreMarkdownScrollPosition();
+        }
+
+        if ((pluginHostChanged || stateChanged) && IsMounted)
+        {
+            SubscribePluginHost(PluginHost);
+        }
+    }
+
+    private void SubscribePluginHost(AwPluginRuntimeHost? host)
+    {
+        if (ReferenceEquals(_subscribedPluginHost, host))
+        {
+            if (host is not null)
+            {
+                _ = RefreshPluginHeaderSlotAsync(host);
+            }
+
+            return;
+        }
+
+        UnsubscribePluginHost();
+        if (host is null)
+        {
+            return;
+        }
+
+        _subscribedPluginHost = host;
+        host.Slots.Changed += OnPluginSlotsChanged;
+        host.TextEditors.ViewZoneChanged += OnPluginViewZoneChanged;
+        _ = RefreshPluginHeaderSlotAsync(host);
+    }
+
+    private void UnsubscribePluginHost()
+    {
+        Interlocked.Increment(ref _headerSlotRequestVersion);
+        if (_subscribedPluginHost is { } host)
+        {
+            host.Slots.Changed -= OnPluginSlotsChanged;
+            host.TextEditors.ViewZoneChanged -= OnPluginViewZoneChanged;
+            _subscribedPluginHost = null;
+        }
+
+        DisposeHeaderSlotSurfaces();
+    }
+
+    private void DisposeHeaderSlotSurfaces()
+    {
+        foreach (var surface in _headerSlotSurfaces)
+        {
+            surface.Updated -= OnPluginHeaderSlotSurfaceUpdated;
+            _ = surface.DisposeAsync().AsTask();
+        }
+
+        _headerSlotSurfaces.Clear();
+    }
+
+    private void OnPluginSlotsChanged(object? sender, string? slotId)
+    {
+        if (!IsMounted || _subscribedPluginHost is not { } host)
+        {
+            return;
+        }
+
+        if (slotId is null || string.Equals(slotId, "file.header.actions", StringComparison.Ordinal))
+        {
+            _ = RefreshPluginHeaderSlotAsync(host);
+        }
+    }
+
+    private void OnPluginHeaderSlotSurfaceUpdated(object? sender, EventArgs e)
+    {
+        if (!IsMounted)
+        {
+            return;
+        }
+
+        DispatchToUi(Invalidate);
+    }
+
+    private void OnPluginViewZoneChanged(object? sender, AwPluginEditorViewZone zone)
+    {
+        if (!IsMounted || string.IsNullOrWhiteSpace(EditorId))
+        {
+            return;
+        }
+
+        if (string.Equals(zone.EditorId, EditorId, StringComparison.Ordinal))
+        {
+            DispatchToUi(Invalidate);
+        }
+    }
+
+    private async Task RefreshPluginHeaderSlotAsync(AwPluginRuntimeHost host)
+    {
+        var version = Interlocked.Increment(ref _headerSlotRequestVersion);
+        var filePath = State.Location.FilePath;
+        if (string.IsNullOrWhiteSpace(filePath))
+        {
+            return;
+        }
+
+        IReadOnlyList<AwPluginLiveSurface> rendered;
+        try
+        {
+            rendered = await host.Slots.RenderSlotAsync(
+                "file.header.actions",
+                new JsonObject { ["filePath"] = filePath }).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or ObjectDisposedException or TimeoutException or OperationCanceledException)
+        {
+            return;
+        }
+
+        if (!IsMounted || version != Volatile.Read(ref _headerSlotRequestVersion))
+        {
+            foreach (var stale in rendered)
+            {
+                await stale.DisposeAsync().ConfigureAwait(false);
+            }
+
+            return;
+        }
+
+        DispatchToUi(() =>
+        {
+            if (!IsMounted || version != Volatile.Read(ref _headerSlotRequestVersion))
+            {
+                foreach (var stale in rendered)
+                {
+                    _ = stale.DisposeAsync().AsTask();
+                }
+
+                return;
+            }
+
+            DisposeHeaderSlotSurfaces();
+            foreach (var surface in rendered)
+            {
+                surface.Updated += OnPluginHeaderSlotSurfaceUpdated;
+                _headerSlotSurfaces.Add(surface);
+            }
+
+            Invalidate();
+        });
+    }
+
+    private IReadOnlyList<Node>? BuildEffectivePluginHeaderActions()
+    {
+        if ((PluginHeaderActions is null || PluginHeaderActions.Count == 0) && _headerSlotSurfaces.Count == 0)
+        {
+            return null;
+        }
+
+        var list = new List<Node>();
+        if (PluginHeaderActions is { Count: > 0 })
+        {
+            list.AddRange(PluginHeaderActions);
+        }
+
+        foreach (var surface in _headerSlotSurfaces)
+        {
+            if (!surface.IsDisposed && surface.Tree is not null)
+            {
+                list.Add(surface.RenderNode());
+            }
+        }
+
+        return list.Count > 0 ? list : null;
+    }
+
+    private IReadOnlyList<Node>? BuildPluginViewZoneNodes()
+    {
+        if (PluginHost is not { } host || string.IsNullOrWhiteSpace(EditorId))
+        {
+            return null;
+        }
+
+        var zones = host.TextEditors.GetViewZones(EditorId);
+        if (zones.Count == 0)
+        {
+            return null;
+        }
+
+        var list = new List<Node>(zones.Count);
+        foreach (var zone in zones)
+        {
+            if (zone.Tree is null)
+            {
+                continue;
+            }
+
+            var renderer = new AwPluginUiRenderer(zone.EventSink);
+            list.Add(renderer.Render(zone.Tree));
+        }
+
+        return list.Count > 0 ? list : null;
+    }
+
+    private void DispatchToUi(Action action)
+    {
+        if (Root?.Host?.Dispatcher is { } dispatcher)
+        {
+            dispatcher.Post(action);
+        }
+        else
+        {
+            action();
         }
     }
 
@@ -850,7 +1105,7 @@ public sealed class AwFileTabView : Component
                             Disabled = State.IsGhostCompletionLoading,
                             OnClick = ev => { _ = State.CycleGhostCompletionAsync(); },
                             Rest = new AttributeDictionary { ["data-slot"] = "file-ghost-completion-next" },
-                            Children = new NodeList { new Text("Next") },
+                            Children = new NodeList { new Text(AppLangResources.Get(AppLangResourceKind.InlineCompletionNext)) },
                         },
                         new ArcButton
                         {
@@ -886,6 +1141,7 @@ public sealed class AwFileTabView : Component
     {
         return new CodeEditor
         {
+            Key = "code-editor",
             Text = State.Text,
             LanguageId = State.LanguageId,
             IsReadOnly = State.IsReadOnly,
@@ -902,6 +1158,7 @@ public sealed class AwFileTabView : Component
             OnReady = HandleCodeEditorReady,
             OnTextChanged = HandleEditorTextChanged,
             OnCursorPositionChanged = HandleCursorPositionChanged,
+            OnNavigateLocation = OnNavigateLocation,
         };
     }
 
@@ -1538,17 +1795,58 @@ public sealed class AwFileTabView : Component
 
     private void HandleAcceptGhostCompletion()
     {
+        if (_codeEditor is { Document: { } doc } editor)
+        {
+            if (!State.TryConsumeGhostCompletionForEdit(out var completion, out var anchorLine, out var anchorCol, out _))
+            {
+                return;
+            }
+
+            var safeLine = Math.Max(1, anchorLine);
+            var safeCol = Math.Max(1, anchorCol);
+            var batch = new EditorDocumentEditBatch(
+                doc.Version,
+                [new EditorDocumentEdit(safeLine, safeCol, safeLine, safeCol, completion)])
+            {
+                Source = "octopus.ghostCompletion",
+            };
+
+            var editResult = doc.ApplyEdits(batch);
+            if (editResult.Applied)
+            {
+                var updatedText = doc.GetText();
+                _syncingEditorText = true;
+                try
+                {
+                    State.ApplyEditorText(updatedText);
+                }
+                finally
+                {
+                    _syncingEditorText = false;
+                }
+
+                var (nextLine, nextCol) = State.AdvanceCursorForInsertedText(safeLine, safeCol, completion);
+                editor.SetPosition(new TextPosition(Math.Max(1, nextLine), Math.Max(1, nextCol)), "octopus.ghostCompletion");
+                return;
+            }
+
+            // Fallback if the document version raced ahead of the anchor snapshot.
+            var fallbackUpdated = State.Text.Insert(
+                Math.Clamp(ComputeOffsetFromLineColumn(State.Text, safeLine, safeCol), 0, State.Text.Length),
+                completion);
+            State.ApplyEditorText(fallbackUpdated);
+            SyncCodeEditorTextFromState();
+            var (fallbackLine, fallbackCol) = State.AdvanceCursorForInsertedText(safeLine, safeCol, completion);
+            editor.SetPosition(new TextPosition(Math.Max(1, fallbackLine), Math.Max(1, fallbackCol)), "octopus.ghostCompletion");
+            return;
+        }
+
         if (!State.AcceptGhostCompletion())
         {
             return;
         }
 
         SyncCodeEditorTextFromState();
-        if (_codeEditor is not null)
-        {
-            var targetPos = new TextPosition(Math.Max(1, State.CursorLine), Math.Max(1, State.CursorColumn));
-            _codeEditor.SetPosition(targetPos, "octopus.ghostCompletion");
-        }
     }
 
     private void HandleCopyText(string text)
@@ -1613,17 +1911,19 @@ public sealed class AwFileTabView : Component
         OnSendSelectionToAgent?.Invoke(State.Location.DisplayPath, content);
     }
 
-    private void HandleRootKeyDown(KeyEvent e)
+    private void HandleRootKeyDownCapture(KeyEvent e)
     {
         if (!State.IsCodeEditorActive || State.HasNotice)
         {
             return;
         }
 
+        var isSuggestOpen = _codeEditor?.IsSuggestOpen == true;
+
         if (State.HasGhostCompletion)
         {
             var isTab = e.PhysicalKey == PhysicalKey.Tab || string.Equals(e.Key, "Tab", StringComparison.OrdinalIgnoreCase);
-            if (isTab && e.Modifiers == KeyModifiers.None)
+            if (isTab && e.Modifiers == KeyModifiers.None && !isSuggestOpen)
             {
                 HandleAcceptGhostCompletion();
                 e.PreventDefault();
@@ -1632,7 +1932,7 @@ public sealed class AwFileTabView : Component
             }
 
             var isEscape = e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.OrdinalIgnoreCase);
-            if (isEscape)
+            if (isEscape && !isSuggestOpen)
             {
                 State.DismissGhostCompletion();
                 e.PreventDefault();
@@ -1648,6 +1948,21 @@ public sealed class AwFileTabView : Component
                 e.StopPropagation();
                 return;
             }
+        }
+
+        // Manual inline completion trigger (Alt+\) so users can request a suggestion on demand.
+        var isBackslash = e.PhysicalKey == PhysicalKey.Backslash || string.Equals(e.Key, "\\", StringComparison.Ordinal);
+        if (isBackslash
+            && e.Modifiers == KeyModifiers.Alt
+            && !State.IsReadOnly
+            && State.InlineCompletionHandler is not null)
+        {
+            var currentText = _codeEditor?.GetText() ?? State.Text ?? string.Empty;
+            var (line, col, offset) = ResolveCursorPositionAndOffset(currentText);
+            _ = State.TriggerInlineCompletionAsync(line, col, offset);
+            e.PreventDefault();
+            e.StopPropagation();
+            return;
         }
 
         var isK = e.PhysicalKey == PhysicalKey.KeyK || string.Equals(e.Key, "k", StringComparison.OrdinalIgnoreCase);

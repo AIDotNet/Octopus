@@ -9,6 +9,7 @@ using AwA.Arc;
 using AwA.Arc.Fonts;
 using AwAUI.Android;
 using AwAUI.Graphics;
+using AwAUI.Graphics.Text;
 using AwAUI.Platform;
 using AwAUI.Rhi.Gles;
 using AwAUI.Text;
@@ -274,7 +275,8 @@ public sealed class MainActivity : AwAUIAndroidActivity
         _window = window;
         Log.Info("OctopusApp", $"Android GL_RENDERER='{glRenderer ?? "(unknown)"}' -> selected AwAUI renderer='{renderer.Name}'");
 
-        var fonts = ArcFonts.CreateFontCollection(includeSystemFonts: true);
+        var fonts = ArcFonts.CreateFontCollection(includeSystemFonts: false);
+        fonts.SystemFonts = platform.GetService<SystemFontProvider>() ?? SystemFonts.Default;
         var textEngine = new DefaultTextEngine(fonts);
 
         var application = new MobileAwApplication(platform: platform);

@@ -4,12 +4,15 @@ using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
 using CommunityToolkit.Mvvm.ComponentModel;
+using Octopus.App.AgentGui;
 using Octopus.App.Appearance;
 using Octopus.App.Appearance.Overlays;
 using Octopus.App.Common.Icons;
 using Octopus.App.Composition;
-using Octopus.App.Shell;
 using Octopus.App.Localization;
+using Octopus.App.Shell;
+using Octopus.App.Sidebar;
+using Octopus.App.Terminals;
 using ArcButton = AwA.Arc.Button;
 
 namespace Octopus.App.Windows;
@@ -290,6 +293,9 @@ public sealed class DetachedSessionWindowHost : Component
 
     private Size _savedNormalSize = NormalDefaultSize;
     private AwThemeService? _subscribedThemeService;
+    private Window? _subscribedWindow;
+    private bool _pendingFocusOnActivate;
+    private readonly Ref<Element> _sessionContentRef = new();
 
     public DetachedSessionWindowModel? Model { get; set; }
 
@@ -305,6 +311,8 @@ public sealed class DetachedSessionWindowHost : Component
     {
         AwShellStyles.EnsureRegistered();
         AttachThemeToRoot();
+        SyncSessionDetachedFlag(SessionContent, detached: true);
+
         if (Model is not null)
         {
             Model.Changed += OnModelChanged;
@@ -314,10 +322,20 @@ public sealed class DetachedSessionWindowHost : Component
         }
 
         Chrome?.Changed += OnChromeChanged;
+        SubscribeWindowActivation();
+
+        if (Model is not { IsMiniCapsule: true })
+        {
+            _pendingFocusOnActivate = true;
+            RequestFocusHostedContent();
+        }
     }
 
     protected override void OnUnmount()
     {
+        SyncSessionDetachedFlag(SessionContent, detached: false);
+        UnsubscribeWindowActivation();
+
         _subscribedThemeService?.ThemeApplied -= OnThemeApplied;
         _subscribedThemeService = null;
 
@@ -330,6 +348,30 @@ public sealed class DetachedSessionWindowHost : Component
         }
 
         Chrome?.Changed -= OnChromeChanged;
+    }
+
+    public void RequestFocusHostedContent()
+    {
+        if (Model is { IsMiniCapsule: true })
+        {
+            return;
+        }
+
+        switch (SessionContent)
+        {
+            case AwAgentGuiTabView agentView:
+                agentView.FocusComposer(Root);
+                return;
+            case AwRemoteAgentGuiTabView remoteAgentView:
+                remoteAgentView.FocusComposer(Root);
+                return;
+            case AwTerminalTabView terminalView:
+                terminalView.FocusContent();
+                return;
+        }
+
+        FocusFallbackInputElement();
+        Root?.RequestAfterLayout(FocusFallbackInputElement);
     }
 
     public static Window CreateDetachedWindow(
@@ -359,7 +401,10 @@ public sealed class DetachedSessionWindowHost : Component
 
         var resolvedThemeService = themeService
             ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwThemeService>() : null);
-        var chrome = new AwWindowChromeController();
+        var chrome = new AwWindowChromeController
+        {
+            TopRowHeight = resolvedThemeService?.Metrics.TopRowHeight ?? AwWindowChromeController.DefaultTopRowHeight,
+        };
         chrome.Attach(window, decorations);
         window.Content = new DetachedSessionWindowHost
         {
@@ -384,6 +429,7 @@ public sealed class DetachedSessionWindowHost : Component
         if (themeService is not null)
         {
             themeService.Attach(Root);
+            SyncChromeTopRowHeight(themeService);
             if (!ReferenceEquals(_subscribedThemeService, themeService))
             {
                 _subscribedThemeService?.ThemeApplied -= OnThemeApplied;
@@ -398,9 +444,141 @@ public sealed class DetachedSessionWindowHost : Component
         }
     }
 
-    private void OnThemeApplied(object? sender, ArcThemeState state) => Invalidate();
+    private void SyncChromeTopRowHeight(AwThemeService? themeService)
+    {
+        if (Chrome is not null && themeService is not null)
+        {
+            Chrome.TopRowHeight = themeService.Metrics.TopRowHeight;
+        }
+    }
 
-    private void OnModelChanged(object? sender, EventArgs e) => Invalidate();
+    private void SubscribeWindowActivation()
+    {
+        var window = Chrome?.Window ?? HostWindow;
+        if (ReferenceEquals(_subscribedWindow, window))
+        {
+            return;
+        }
+
+        UnsubscribeWindowActivation();
+        if (window is null)
+        {
+            return;
+        }
+
+        _subscribedWindow = window;
+        _subscribedWindow.Activated += OnWindowActivated;
+    }
+
+    private void UnsubscribeWindowActivation()
+    {
+        if (_subscribedWindow is null)
+        {
+            return;
+        }
+
+        _subscribedWindow.Activated -= OnWindowActivated;
+        _subscribedWindow = null;
+    }
+
+    private void OnWindowActivated(Window window)
+    {
+        if (!_pendingFocusOnActivate || Model is { IsMiniCapsule: true })
+        {
+            return;
+        }
+
+        _pendingFocusOnActivate = false;
+        RequestFocusHostedContent();
+        window.Host?.Dispatcher?.Post(RequestFocusHostedContent);
+    }
+
+    private static void SyncSessionDetachedFlag(Node? content, bool detached)
+    {
+        if (content is AwAgentGuiTabView agentView)
+        {
+            agentView.State.IsDetached = detached;
+        }
+    }
+
+    private void FocusFallbackInputElement()
+    {
+        if (!IsMounted || Model is { IsMiniCapsule: true })
+        {
+            return;
+        }
+
+        if (_sessionContentRef.Current is not { } root)
+        {
+            return;
+        }
+
+        var input = FindPreferredInputElement(root);
+        if (input is { IsAttached: true, IsDisabled: false } && !input.IsFocused)
+        {
+            input.Focus();
+        }
+    }
+
+    private static InputElement? FindPreferredInputElement(Element root)
+    {
+        InputElement? preferredComposer = null;
+        InputElement? firstTextArea = null;
+        InputElement? firstInput = null;
+
+        void Walk(Element element, bool inComposer)
+        {
+            var slot = element.GetAttribute("data-slot");
+            var nextInComposer = inComposer
+                || string.Equals(slot, "agent-composer-view", StringComparison.Ordinal)
+                || string.Equals(slot, "remote-bot-composer", StringComparison.Ordinal)
+                || element.HasClass("octo-group-composer-card");
+
+            if (element is InputElement { IsAttached: true, IsDisabled: false } input)
+            {
+                if (nextInComposer && preferredComposer is null)
+                {
+                    preferredComposer = input;
+                }
+
+                if (string.Equals(input.Tag, "textarea", StringComparison.OrdinalIgnoreCase) && firstTextArea is null)
+                {
+                    firstTextArea = input;
+                }
+
+                firstInput ??= input;
+            }
+
+            foreach (var child in element.Children)
+            {
+                Walk(child, nextInComposer);
+                if (preferredComposer is not null)
+                {
+                    return;
+                }
+            }
+        }
+
+        Walk(root, inComposer: false);
+        return preferredComposer ?? firstTextArea ?? firstInput;
+    }
+
+    private void OnThemeApplied(object? sender, ArcThemeState state)
+    {
+        SyncChromeTopRowHeight(_subscribedThemeService);
+        Invalidate();
+    }
+
+    private void OnModelChanged(object? sender, EventArgs e)
+    {
+        var window = Chrome?.Window ?? HostWindow;
+        if (window is not null && !window.IsClosed && Model is not null && !string.Equals(window.Title, Model.Title, StringComparison.Ordinal))
+        {
+            window.Title = Model.Title;
+        }
+
+        Invalidate();
+    }
 
     private void OnChromeChanged(object? sender, EventArgs e) => Invalidate();
 
@@ -416,29 +594,33 @@ public sealed class DetachedSessionWindowHost : Component
     private void OnMiniCapsuleChanged(object? sender, bool isCapsule)
     {
         var window = Chrome?.Window ?? HostWindow;
-        if (window is null || window.IsClosed)
+        if (window is not null && !window.IsClosed)
         {
-            return;
-        }
-
-        if (isCapsule)
-        {
-            if (window.ClientSize.Width > 360 && window.ClientSize.Height > 120)
+            if (isCapsule)
             {
-                _savedNormalSize = window.ClientSize;
-            }
+                if (window.ClientSize.Width > 360 && window.ClientSize.Height > 120)
+                {
+                    _savedNormalSize = window.ClientSize;
+                }
 
-            window.MinWidth = 260;
-            window.MinHeight = 48;
-            window.Topmost = true;
-            window.Resize(CapsuleDefaultSize);
+                window.MinWidth = 260;
+                window.MinHeight = 48;
+                window.Topmost = true;
+                window.Resize(CapsuleDefaultSize);
+            }
+            else
+            {
+                window.MinWidth = 460;
+                window.MinHeight = 340;
+                window.Topmost = Model?.IsPinned ?? false;
+                window.Resize(_savedNormalSize);
+            }
         }
-        else
+
+        if (!isCapsule)
         {
-            window.MinWidth = 460;
-            window.MinHeight = 340;
-            window.Topmost = Model?.IsPinned ?? false;
-            window.Resize(_savedNormalSize);
+            _pendingFocusOnActivate = true;
+            RequestFocusHostedContent();
         }
     }
 
@@ -475,16 +657,23 @@ public sealed class DetachedSessionWindowHost : Component
 
         var identityChildren = new NodeList
         {
-            model.ShowAgentIcon
-                ? new AgentIcon { AgentId = model.AgentId, AgentName = model.Title, Size = 16 }
-                : new Svg(DetachedSessionWindowModel.DefaultIconFor(model.Kind)) { Style = "width:14px;height:14px;color:var(--arc-text-secondary);" },
-            new Text(model.Title) { Style = "font-size:12.5px;font-weight:600;color:var(--arc-foreground);" },
+            new Div
+            {
+                Class = "octopus-detached-identity-icon",
+                Children =
+                [
+                    model.ShowAgentIcon
+                        ? new AgentIcon { AgentId = model.AgentId, AgentName = model.Title, Size = 15 }
+                        : new Svg(DetachedSessionWindowModel.DefaultIconFor(model.Kind)) { Style = "width:13px;height:13px;color:var(--arc-text-secondary);" },
+                ],
+            },
+            new Text(model.Title) { Class = "octopus-detached-identity-title" },
         };
 
         if (!string.IsNullOrWhiteSpace(model.Subtitle))
         {
-            identityChildren.Add(new Text("·") { Style = "font-size:11px;color:var(--arc-text-muted);" });
-            identityChildren.Add(new Text(model.Subtitle) { Style = "font-size:11.5px;color:var(--arc-text-muted);" });
+            identityChildren.Add(new Text("·") { Class = "octopus-detached-identity-sep" });
+            identityChildren.Add(new Text(model.Subtitle) { Class = "octopus-detached-identity-subtitle" });
         }
 
         AppendStatusDot(identityChildren, model);
@@ -514,43 +703,40 @@ public sealed class DetachedSessionWindowHost : Component
 
         var identityCapsule = new Div
         {
-            Class = "octopus-collapsed-capsule",
-            OnPointerDown = static e => e.StopPropagation(),
+            Class = "octopus-detached-identity",
             Children = identityChildren,
         };
-        identityCapsule.Attributes["data-window-region"] = "client";
+        identityCapsule.Attributes["data-slot"] = "detached-identity-capsule";
         leftChromeChildren.Add(identityCapsule);
 
+        var pinTooltip = AppLangResources.Get(model.IsPinned
+            ? AppLangResourceKind.DetachedUnpinWindowTip
+            : AppLangResourceKind.DetachedPinWindowTip);
+        var miniCapsuleTooltip = AppLangResources.Get(AppLangResourceKind.DetachedMiniCapsuleTip);
         var rightTools = new NodeList
         {
-            new ArcButton
-            {
-                Variant = model.IsPinned ? ButtonVariant.Secondary : ButtonVariant.Ghost,
-                Size = ControlSize.Small,
-                OnClick = _ => model.TogglePin(),
-                Rest = new AttributeDictionary { ["data-window-region"] = "client" },
-                Children = [new Svg(ArcIcons.Pin) { Style = "width:13px;height:13px;" }],
-            },
-            new ArcButton
-            {
-                Variant = ButtonVariant.Ghost,
-                Size = ControlSize.Small,
-                OnClick = _ => model.ToggleMiniCapsule(),
-                Rest = new AttributeDictionary { ["data-window-region"] = "client" },
-                Children = [new Svg(ArcIcons.Minimize2) { Style = "width:13px;height:13px;" }],
-            },
+            BuildToolbarIconButton(
+                icon: model.IsPinned ? AwSidebarStyles.PinOffIcon : ArcIcons.Pin,
+                tooltip: pinTooltip,
+                actionId: "detached-toggle-pin",
+                isActive: model.IsPinned,
+                onClick: model.TogglePin),
+            BuildToolbarIconButton(
+                icon: ArcIcons.Minimize2,
+                tooltip: miniCapsuleTooltip,
+                actionId: "detached-toggle-capsule",
+                isActive: false,
+                onClick: model.ToggleMiniCapsule),
         };
 
         if (model.HasRightPanel)
         {
-            rightTools.Add(new ArcButton
-            {
-                Variant = model.IsRightPanelOpen ? ButtonVariant.Secondary : ButtonVariant.Ghost,
-                Size = ControlSize.Small,
-                OnClick = _ => model.ToggleRightPanel(),
-                Rest = new AttributeDictionary { ["data-window-region"] = "client" },
-                Children = [new Svg(ArcIcons.PanelRight) { Style = "width:13px;height:13px;" }],
-            });
+            rightTools.Add(BuildToolbarIconButton(
+                icon: ArcIcons.PanelRight,
+                tooltip: AppLangResources.Get(AppLangResourceKind.ToggleRightPanel),
+                actionId: "detached-toggle-right-panel",
+                isActive: model.IsRightPanelOpen,
+                onClick: model.ToggleRightPanel));
         }
 
         if (showCustomCaptions && captionStyle != WindowCaptionStyle.MacOS)
@@ -597,6 +783,15 @@ public sealed class DetachedSessionWindowHost : Component
         };
         dragStrip.Attributes["data-window-region"] = "caption";
 
+        var actionsBar = new Div
+        {
+            Class = "octopus-titlebar-actions",
+            OnPointerDown = static e => e.StopPropagation(),
+            Children = rightTools,
+        };
+        actionsBar.Attributes["data-slot"] = "detached-titlebar-actions";
+        actionsBar.Attributes["data-window-region"] = "client";
+
         var topChrome = new Div
         {
             Key = "detached-normal-chrome",
@@ -604,7 +799,7 @@ public sealed class DetachedSessionWindowHost : Component
             Children =
             [
                 dragStrip,
-                new Div { Class = "octopus-titlebar-actions", Children = rightTools },
+                actionsBar,
             ],
         };
         topChrome.Attributes["data-slot"] = "detached-normal-chrome";
@@ -620,14 +815,18 @@ public sealed class DetachedSessionWindowHost : Component
             }
         }
 
+        var sessionContentContainer = new Div
+        {
+            Key = "detached-session-content",
+            Ref = _sessionContentRef,
+            Style = "display:flex;flex-direction:column;flex:1;min-width:0;min-height:0;overflow:hidden;background-color:var(--octopus-theme-workspace-background,var(--arc-background));",
+            Children = resolvedSessionContent is not null ? [resolvedSessionContent] : [],
+        };
+        sessionContentContainer.Attributes["data-slot"] = "detached-session-content";
+
         var bodyChildren = new NodeList
         {
-            new Div
-            {
-                Key = "detached-session-content",
-                Style = "flex:1;min-width:0;min-height:0;background-color:var(--octopus-theme-workspace-background,var(--arc-background));",
-                Children = resolvedSessionContent is not null ? [resolvedSessionContent] : [],
-            },
+            sessionContentContainer,
         };
 
         if (model.HasRightPanel && model.IsRightPanelOpen && RightDrawerContent is not null)
@@ -638,7 +837,7 @@ public sealed class DetachedSessionWindowHost : Component
                 bodyChildren.Add(new Div
                 {
                     Key = "detached-right-drawer",
-                    Style = "width:280px;flex-shrink:0;border-left:1px solid var(--arc-border-subtle);background-color:var(--octopus-theme-panel-background,var(--arc-surface-muted));",
+                    Style = "display:flex;flex-direction:column;width:280px;flex-shrink:0;min-height:0;overflow:hidden;border-left:1px solid var(--arc-border-subtle);background-color:var(--octopus-theme-panel-background,var(--arc-surface-muted));",
                     Children = [RightDrawerContent],
                 });
             }
@@ -651,7 +850,7 @@ public sealed class DetachedSessionWindowHost : Component
             new Div
             {
                 Key = "detached-normal-body",
-                Style = "display:flex;flex-direction:row;flex:1;min-height:0;",
+                Style = "display:flex;flex-direction:row;flex:1;min-width:0;min-height:0;overflow:hidden;",
                 Children = bodyChildren,
             },
         };
@@ -707,6 +906,36 @@ public sealed class DetachedSessionWindowHost : Component
             OnClose = () => model.RequestClose(),
         };
 
+    private static Div BuildToolbarIconButton(
+        SvgDocument icon,
+        string tooltip,
+        string actionId,
+        bool isActive,
+        Action onClick,
+        string? extraClass = null)
+    {
+        var cssClass = isActive
+            ? "octopus-titlebar-icon-btn octopus-detached-tool active"
+            : "octopus-titlebar-icon-btn octopus-detached-tool";
+        if (!string.IsNullOrEmpty(extraClass))
+        {
+            cssClass = $"{cssClass} {extraClass}";
+        }
+
+        var btn = new Div
+        {
+            Class = cssClass,
+            OnPointerDown = static e => e.StopPropagation(),
+            OnClick = _ => onClick(),
+            Children = [new Svg(icon) { Style = "width:13px;height:13px;" }],
+        };
+        btn.Attributes["data-action"] = actionId;
+        btn.Attributes["data-window-region"] = "client";
+        btn.Attributes["title"] = tooltip;
+        btn.Attributes["aria-label"] = tooltip;
+        return btn;
+    }
+
     private Div BuildMiniCapsule(DetachedSessionWindowModel model)
     {
         var window = Chrome?.Window ?? HostWindow;
@@ -722,7 +951,10 @@ public sealed class DetachedSessionWindowHost : Component
 
         var titleRow = new NodeList
         {
-            new Text(model.Title) { Style = "font-size:12.5px;font-weight:600;color:var(--arc-foreground);" },
+            new Text(model.Title)
+            {
+                Style = "font-size:12.5px;font-weight:600;color:var(--arc-foreground);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0;",
+            },
         };
         AppendStatusDot(titleRow, model);
 
@@ -741,11 +973,14 @@ public sealed class DetachedSessionWindowHost : Component
             },
             new Div
             {
-                Style = "display:flex;flex-direction:column;flex:1;min-width:0;",
+                Style = "display:flex;flex-direction:column;flex:1;min-width:0;overflow:hidden;",
                 Children =
                 [
-                    new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:6px;", Children = titleRow },
-                    new Text(model.CapsuleStatusLine) { Style = "font-size:11px;color:var(--arc-text-secondary);" },
+                    new Div { Style = "display:flex;flex-direction:row;align-items:center;gap:6px;min-width:0;", Children = titleRow },
+                    new Text(model.CapsuleStatusLine)
+                    {
+                        Style = "font-size:11px;color:var(--arc-text-secondary);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;",
+                    },
                 ],
             },
         };
@@ -757,6 +992,7 @@ public sealed class DetachedSessionWindowHost : Component
                 Variant = ButtonVariant.Primary,
                 Size = ControlSize.Small,
                 OnClick = _ => model.RequestQuickApprove(),
+                Rest = new AttributeDictionary { ["data-window-region"] = "client" },
                 Children =
                 [
                     new Svg(ArcIcons.Check) { Style = "width:12px;height:12px;margin-right:4px;" },
@@ -768,22 +1004,22 @@ public sealed class DetachedSessionWindowHost : Component
         children.Add(new Div
         {
             Style = "display:flex;flex-direction:row;align-items:center;gap:2px;flex-shrink:0;",
+            OnPointerDown = static e => e.StopPropagation(),
             Children =
             [
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    OnClick = _ => model.ExpandFromCapsule(),
-                    Children = [new Svg(ArcIcons.Maximize2) { Style = "width:13px;height:13px;" }],
-                },
-                new ArcButton
-                {
-                    Variant = ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    OnClick = _ => model.RequestClose(),
-                    Children = [new Svg(ArcIcons.X) { Style = "width:13px;height:13px;" }],
-                },
+                BuildToolbarIconButton(
+                    icon: ArcIcons.Maximize2,
+                    tooltip: AppLangResources.Get(AppLangResourceKind.DetachedExpandCapsuleTip),
+                    actionId: "detached-expand-capsule",
+                    isActive: false,
+                    onClick: model.ExpandFromCapsule),
+                BuildToolbarIconButton(
+                    icon: ArcIcons.X,
+                    tooltip: AppLangResources.Get(AppLangResourceKind.DetachedCloseWindowTip),
+                    actionId: "detached-close-window",
+                    isActive: false,
+                    onClick: model.RequestClose,
+                    extraClass: "octopus-detached-close"),
             ],
         });
 
@@ -800,6 +1036,7 @@ public sealed class DetachedSessionWindowHost : Component
                     window?.BeginDragMove();
                 }
             },
+            OnDoubleTap = _ => model.ExpandFromCapsule(),
             Children = children,
         };
         capsule.Attributes["data-slot"] = "detached-capsule";
@@ -905,6 +1142,11 @@ public sealed class DetachedSessionWindowHost : Component
             {
                 Chrome.Changed += OnChromeChanged;
             }
+
+            if (IsMounted)
+            {
+                SubscribeWindowActivation();
+            }
         }
 
         if (!ReferenceEquals(ThemeService, o.ThemeService))
@@ -916,7 +1158,20 @@ public sealed class DetachedSessionWindowHost : Component
             }
         }
 
-        SessionContent = o.SessionContent;
+        if (!ReferenceEquals(SessionContent, o.SessionContent))
+        {
+            if (IsMounted)
+            {
+                SyncSessionDetachedFlag(SessionContent, detached: false);
+            }
+
+            SessionContent = o.SessionContent;
+            if (IsMounted)
+            {
+                SyncSessionDetachedFlag(SessionContent, detached: true);
+            }
+        }
+
         RightDrawerContent = o.RightDrawerContent;
     }
 }

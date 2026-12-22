@@ -81,8 +81,9 @@ namespace Octopus.App.Runtime;
 /// </summary>
 public sealed class AwWorkbenchRuntime : IDisposable
 {
-    private const int InitialFileTreeDepth = 3;
+    private const int InitialFileTreeDepth = 1;
     private const int MaxFileTreeEntriesPerDirectory = 200;
+    private long _explorerRefreshGeneration;
     private const int MaxSearchMatches = 120;
     private const int MaxQuickJumpIndexedFiles = 1000;
     private const int MaxQuickJumpHistoricalSessions = 25;
@@ -142,6 +143,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
     private readonly ConcurrentDictionary<string, AwPluginPanelHost> _explorerPluginPanels = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, (string ProjectId, string ItemId)> _runConfigTabs = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AwLspAttachmentHandle> _lspAttachments = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, Task> _lspAttachInFlight = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, (string WorkspaceRoot, string HostKey)> _fileTabLspContext = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, IDisposable> _fileWatchHandles = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, AwFileTabState> _fileTabStates = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, ConcurrentDictionary<string, string>> _previewedBackendsByTab = new(StringComparer.Ordinal);
@@ -153,6 +156,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
     private readonly List<AwTerminalTabState> _terminalStates = [];
     private readonly Lock _projectWatcherGate = new();
     private readonly Lock _remoteBridgesGate = new();
+    private readonly Lock _firedPluginAgentsGate = new();
+    private readonly HashSet<string> _firedPluginAgents = new(StringComparer.OrdinalIgnoreCase);
     private readonly Stack<ReplaceUndoEntry> _replaceUndoStack = new();
     private AwRemoteProjectsBridge? _remoteProjectsBridge;
     private AwCloudAutoStartService? _cloudAutoStartService;
@@ -639,8 +644,23 @@ public sealed class AwWorkbenchRuntime : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
-        var project = _projects.AddProject(path, name, sshHost: null, activate: activate);
-        SyncFromProjectService();
+        Project project;
+        var previousSyncing = _syncingSidebar;
+        _syncingSidebar = true;
+        try
+        {
+            project = _projects.AddProject(path, name, sshHost: null, activate: activate);
+        }
+        finally
+        {
+            _syncingSidebar = previousSyncing;
+        }
+
+        ApplyOnUiOrInline(() =>
+        {
+            SyncFromProjectService();
+            NotifyStateChanged();
+        });
         await _projects.FlushAsync().ConfigureAwait(false);
 
         if (activate)
@@ -649,8 +669,11 @@ public sealed class AwWorkbenchRuntime : IDisposable
             await NotifyPluginProjectOpenedSafelyAsync(project.Path, cancellationToken).ConfigureAwait(false);
         }
 
-        RefreshQuickJumpSources();
-        NotifyStateChanged();
+        ApplyOnUiOrInline(() =>
+        {
+            RefreshQuickJumpSources();
+            NotifyStateChanged();
+        });
         return project;
     }
 
@@ -665,7 +688,17 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         var previousProjectId = _projects.Current?.Id;
         var previousDock = ActiveProjectDock;
-        _projects.SetCurrent(projectId);
+        var previousSyncing = _syncingSidebar;
+        _syncingSidebar = true;
+        try
+        {
+            _projects.SetCurrent(projectId);
+        }
+        finally
+        {
+            _syncingSidebar = previousSyncing;
+        }
+
         if (!string.Equals(previousProjectId, projectId, StringComparison.Ordinal))
         {
             previousDock?.SetProjectVisible(false);
@@ -673,6 +706,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         SyncFromProjectService();
+        NotifyStateChanged();
 
         if (_projects.Current is { } current)
         {
@@ -681,12 +715,18 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
         else
         {
-            RefreshExplorerCollab();
-            RefreshExplorerSchedules();
+            ApplyOnUiOrInline(() =>
+            {
+                RefreshExplorerCollab();
+                RefreshExplorerSchedules();
+            });
         }
 
-        RefreshQuickJumpSources();
-        NotifyStateChanged();
+        ApplyOnUiOrInline(() =>
+        {
+            RefreshQuickJumpSources();
+            NotifyStateChanged();
+        });
     }
 
     /// <summary>Removes a project from <see cref="IProjectService"/> and releases its dock controller.</summary>
@@ -1647,10 +1687,24 @@ public sealed class AwWorkbenchRuntime : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(viewId);
-        var project = _projects.Current;
+        var project = _projects.Current ?? _projects.Projects.FirstOrDefault();
         if (project is null)
         {
             return null;
+        }
+
+        if (_projects.Current is null || !string.Equals(_projects.Current.Id, project.Id, StringComparison.Ordinal))
+        {
+            _projects.SetCurrent(project.Id);
+        }
+
+        var existing = project.Items.FirstOrDefault(i =>
+            i.Kind == ProjectItemKind.Plugin
+            && string.Equals(i.ViewId, viewId, StringComparison.Ordinal));
+        if (existing is not null)
+        {
+            _projects.ActivateItem(existing.Id);
+            return GetOrCreateProjectDock(project).Panes.GetValueOrDefault(existing.Id);
         }
 
         var resolvedTitle = !string.IsNullOrWhiteSpace(title)
@@ -1801,116 +1855,172 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         var effectiveRoot = string.IsNullOrWhiteSpace(rootPath) ? _projects.Current?.Path : rootPath;
-        if (string.IsNullOrWhiteSpace(effectiveRoot) || !Directory.Exists(effectiveRoot))
+        if (string.IsNullOrWhiteSpace(effectiveRoot))
         {
-            ClearExplorer();
+            ApplyOnUiOrInline(ClearExplorer);
             return;
         }
 
+        var refreshGen = Interlocked.Increment(ref _explorerRefreshGeneration);
         var fullRoot = Path.GetFullPath(effectiveRoot);
+        var currentProjectName = _projects.Current?.Name
+            ?? Path.GetFileName(fullRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+        var expandedPaths = CollectExpandedDirectoryPaths(ExplorerState.RootFiles);
         _quickJumpFileIndexCache.TryRemove(fullRoot, out _);
-        ExplorerState.ProjectPath = fullRoot;
-        ExplorerState.ProjectName = _projects.Current?.Name ?? Path.GetFileName(fullRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-        ExplorerState.IsLoadingFiles = true;
-        ExplorerState.IsLoadingGit = true;
-        NotifyStateChanged();
+
+        ApplyOnUiOrInline(() =>
+        {
+            if (_disposed || Volatile.Read(ref _explorerRefreshGeneration) != refreshGen)
+            {
+                return;
+            }
+
+            ExplorerState.ProjectPath = fullRoot;
+            ExplorerState.ProjectName = currentProjectName;
+            ExplorerState.IsLoadingFiles = true;
+            ExplorerState.IsLoadingGit = true;
+            NotifyStateChanged();
+        });
 
         try
         {
-            // 1. Discover Git repositories (root repo + immediate nested child repos for multi-repo support #362).
-            var repoRoots = await DiscoverGitRepositoryRootsAsync(fullRoot, cancellationToken).ConfigureAwait(false);
-            var statusByFullPath = new Dictionary<string, string>(
-                OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
-            var groups = new List<AwGitRepositoryGroup>(repoRoots.Count);
-
-            foreach (var repoRoot in repoRoots)
-            {
-                var status = await _git.GetStatusAsync(repoRoot, cancellationToken).ConfigureAwait(false);
-                var commits = await _git.GetLogAsync(repoRoot, count: 10, cancellationToken).ConfigureAwait(false);
-                var stashCount = await _git.GetStashCountAsync(repoRoot, cancellationToken).ConfigureAwait(false);
-                var conflictedPaths = status?.Changes
-                    .Where(static c => c.Kind == GitChangeKind.Conflicted)
-                    .Select(static c => c.Path)
-                    .Distinct(StringComparer.Ordinal)
-                    .ToList();
-                var opState = await _git.GetOperationStateAsync(repoRoot, conflictedPaths, cancellationToken).ConfigureAwait(false);
-                var repoName = Path.GetFileName(repoRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
-                var group = new AwGitRepositoryGroup(
-                    repoId: repoRoot,
-                    displayName: string.IsNullOrWhiteSpace(repoName) ? repoRoot : repoName,
-                    rootPath: repoRoot,
-                    branch: status?.Branch ?? "HEAD")
+            var scanResult = await Task.Run(
+                async () =>
                 {
-                    Ahead = status?.Ahead ?? 0,
-                    Behind = status?.Behind ?? 0,
-                    StashCount = stashCount,
-                    OperationState = opState.Kind == GitOperationKind.None ? null : opState.Kind.ToString(),
-                    OperationDetail = opState.TargetRef,
-                    CanLoadMoreCommits = commits.Count >= 10,
-                };
-
-                if (status is not null)
-                {
-                    foreach (var change in status.Changes)
+                    if (!Directory.Exists(fullRoot))
                     {
-                        if (change.IsStaged)
-                        {
-                            group.StagedChanges.Add(change);
-                        }
-                        else
-                        {
-                            group.UnstagedChanges.Add(change);
-                        }
-
-                        statusByFullPath[Path.GetFullPath(change.FullPath)] = GitChangeLetter(change.Kind);
+                        return (Exists: false, Groups: new List<AwGitRepositoryGroup>(), Nodes: new List<AwFileTreeNode>());
                     }
-                }
 
-                foreach (var commit in commits)
+                    // 1. Discover Git repositories (root repo + immediate nested child repos for multi-repo support #362).
+                    var repoRoots = await DiscoverGitRepositoryRootsAsync(fullRoot, cancellationToken).ConfigureAwait(false);
+                    var statusByFullPath = new Dictionary<string, string>(
+                        OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase);
+                    var groups = new List<AwGitRepositoryGroup>(repoRoots.Count);
+
+                    foreach (var repoRoot in repoRoots)
+                    {
+                        var statusTask = _git.GetStatusAsync(repoRoot, cancellationToken);
+                        var commitsTask = _git.GetLogAsync(repoRoot, count: 10, cancellationToken);
+                        var stashTask = _git.GetStashCountAsync(repoRoot, cancellationToken);
+                        await Task.WhenAll(statusTask, commitsTask, stashTask).ConfigureAwait(false);
+
+                        var status = await statusTask.ConfigureAwait(false);
+                        var commits = await commitsTask.ConfigureAwait(false);
+                        var stashCount = await stashTask.ConfigureAwait(false);
+                        var conflictedPaths = status?.Changes
+                            .Where(static c => c.Kind == GitChangeKind.Conflicted)
+                            .Select(static c => c.Path)
+                            .Distinct(StringComparer.Ordinal)
+                            .ToList();
+                        var opState = await _git.GetOperationStateAsync(repoRoot, conflictedPaths, cancellationToken).ConfigureAwait(false);
+                        var repoName = Path.GetFileName(repoRoot.TrimEnd(Path.DirectorySeparatorChar, Path.AltDirectorySeparatorChar));
+                        var group = new AwGitRepositoryGroup(
+                            repoId: repoRoot,
+                            displayName: string.IsNullOrWhiteSpace(repoName) ? repoRoot : repoName,
+                            rootPath: repoRoot,
+                            branch: status?.Branch ?? "HEAD")
+                        {
+                            Ahead = status?.Ahead ?? 0,
+                            Behind = status?.Behind ?? 0,
+                            StashCount = stashCount,
+                            OperationState = opState.Kind == GitOperationKind.None ? null : opState.Kind.ToString(),
+                            OperationDetail = opState.TargetRef,
+                            CanLoadMoreCommits = commits.Count >= 10,
+                        };
+
+                        if (status is not null)
+                        {
+                            foreach (var change in status.Changes)
+                            {
+                                if (change.IsStaged)
+                                {
+                                    group.StagedChanges.Add(change);
+                                }
+                                else
+                                {
+                                    group.UnstagedChanges.Add(change);
+                                }
+
+                                statusByFullPath[Path.GetFullPath(change.FullPath)] = GitChangeLetter(change.Kind);
+                            }
+                        }
+
+                        foreach (var commit in commits)
+                        {
+                            group.RecentCommits.Add(commit);
+                        }
+
+                        groups.Add(group);
+                    }
+
+                    // 2. Scan real local file tree via IFileTreeService off the UI thread.
+                    var nodes = BuildFileTreeNodes(fullRoot, fullRoot, depth: 0, statusByFullPath, expandedPaths);
+                    return (Exists: true, Groups: groups, Nodes: nodes);
+                },
+                cancellationToken).ConfigureAwait(false);
+
+            if (_disposed || Volatile.Read(ref _explorerRefreshGeneration) != refreshGen)
+            {
+                return;
+            }
+
+            if (!scanResult.Exists)
+            {
+                ApplyOnUiOrInline(ClearExplorer);
+                return;
+            }
+
+            ApplyOnUiOrInline(() =>
+            {
+                if (_disposed || Volatile.Read(ref _explorerRefreshGeneration) != refreshGen)
                 {
-                    group.RecentCommits.Add(commit);
+                    return;
                 }
 
-                groups.Add(group);
-            }
+                ExplorerState.GitRepositories.Clear();
+                foreach (var group in scanResult.Groups)
+                {
+                    ExplorerState.GitRepositories.Add(group);
+                }
 
-            ExplorerState.GitRepositories.Clear();
-            foreach (var group in groups)
-            {
-                ExplorerState.GitRepositories.Add(group);
-            }
+                ExplorerState.WorkspaceBranchBanner = scanResult.Groups.FirstOrDefault()?.Branch;
+                ExplorerState.IsLoadingGit = false;
 
-            ExplorerState.WorkspaceBranchBanner = groups.FirstOrDefault()?.Branch;
-            ExplorerState.IsLoadingGit = false;
+                ExplorerState.RootFiles.Clear();
+                foreach (var node in scanResult.Nodes)
+                {
+                    ExplorerState.RootFiles.Add(node);
+                }
 
-            // 2. Scan real local file tree via IFileTreeService.
-            var expandedPaths = CollectExpandedDirectoryPaths(ExplorerState.RootFiles);
-            var nodes = BuildFileTreeNodes(fullRoot, fullRoot, depth: 0, statusByFullPath, expandedPaths);
-            ExplorerState.RootFiles.Clear();
-            foreach (var node in nodes)
-            {
-                ExplorerState.RootFiles.Add(node);
-            }
+                UpdateProjectFileWatcher(fullRoot);
 
-            UpdateProjectFileWatcher(fullRoot);
+                SyncRunConfigsForCurrentProject();
+                SyncTunnelsForCurrentProject();
+                ExplorerState.Sessions.SelectedAgentId = null;
+                RefreshExplorerCollab();
+                RefreshExplorerSchedules();
+                if (ExplorerState.ActiveTab == AwExplorerTabKind.Sessions)
+                {
+                    _ = RefreshExplorerSessionsSafelyAsync();
+                }
 
-            SyncRunConfigsForCurrentProject();
-            SyncTunnelsForCurrentProject();
-            ExplorerState.Sessions.SelectedAgentId = null;
-            RefreshExplorerCollab();
-            RefreshExplorerSchedules();
-            if (ExplorerState.ActiveTab == AwExplorerTabKind.Sessions)
-            {
-                _ = RefreshExplorerSessionsSafelyAsync();
-            }
-
-            RefreshQuickJumpSources();
+                RefreshQuickJumpSources();
+            });
         }
         finally
         {
-            ExplorerState.IsLoadingFiles = false;
-            ExplorerState.IsLoadingGit = false;
-            NotifyStateChanged();
+            ApplyOnUiOrInline(() =>
+            {
+                if (_disposed || Volatile.Read(ref _explorerRefreshGeneration) != refreshGen)
+                {
+                    return;
+                }
+
+                ExplorerState.IsLoadingFiles = false;
+                ExplorerState.IsLoadingGit = false;
+                NotifyStateChanged();
+            });
         }
     }
 
@@ -6527,7 +6637,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 WorkingDirectory = project.Path,
             },
             warmDocking: WarmDocking,
-            projects: _projects);
+            projects: _projects,
+            activityService: ActivityService);
 
         dock.ActivePaneChanged += (_, pane) =>
         {
@@ -6879,7 +6990,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     plannedLaunch?.Dispose();
                 }
             },
-            viewFactory: CreateTerminalView);
+            viewFactory: CreateTerminalView,
+            onFocus: () => (latestView ?? view).FocusContent());
     }
 
     private IAwTabContent CreateAgentTabContent(Project project, ProjectItem item)
@@ -6989,6 +7101,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
             activityService: ActivityService)
         {
             ConfiguredResumeSessionId = resumeSessionId,
+            PluginHost = _pluginHost,
+            ProjectId = project.Id,
             AccountEnvironment = accountEnv,
             UnsetEnvironment = unsetEnv,
             AppDataDirectory = _paths.DataDirectory,
@@ -7042,6 +7156,9 @@ public sealed class AwWorkbenchRuntime : IDisposable
             var created = new AwAgentGuiTabView
             {
                 State = state,
+                PluginHost = _pluginHost,
+                ItemId = item.Id,
+                ProjectId = project.Id,
                 MarkdownServices = AwMarkdownServicesFactory.Shared,
                 PathExistsCheck = rawPath => CheckAgentPathExists(rawPath, workingDir),
                 OnActivateCollabParent = () =>
@@ -7179,6 +7296,9 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         if (_agentTransportFactory is not null && definition?.SupportsAcp != false)
         {
+            state.IsConnecting = true;
+            state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting);
+            ActivityService?.ReportStatus(item.Id, ItemActivity.Working);
             _ = AutoConnectAgentSessionAsync(controller, item, resumeSessionId);
         }
 
@@ -7213,7 +7333,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 {
                     _ = controller.ResumeFromIdleAsync();
                 }
-            });
+            },
+            onFocus: () => state.Composer.RequestFocus());
     }
 
     /// <summary>
@@ -7348,6 +7469,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     lspHandle.NotifyDidSave(content);
                 }
 
+                _pluginHost?.NotifyGitChanged(project.Path, [filePath], "workingTree");
                 return Task.CompletedTask;
             },
             RemoteRefreshHandler = ct =>
@@ -7373,9 +7495,12 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         var hostKey = string.IsNullOrWhiteSpace(project.RemoteHost) ? "local" : project.RemoteHost;
+        _fileTabLspContext[item.Id] = (project.Path, hostKey);
         AwFileTabView CreateFileView() => new()
         {
             State = fileState,
+            PluginHost = _pluginHost,
+            EditorId = item.Id,
             OnCopyPath = () => _ = _platformServices.Clipboard.SetTextAsync(filePath),
             OnCopyText = text =>
             {
@@ -7384,6 +7509,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     _ = _platformServices.Clipboard.SetTextAsync(text);
                 }
             },
+            OnNavigateLocation = location => HandleLspNavigateLocationAsync(filePath, location),
             OnPreviewHtml = () => OpenWebPreviewTab(localFilePath: filePath),
             OnOpenExternal = () =>
             {
@@ -7427,6 +7553,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     watch.Dispose();
                 }
 
+                _lspAttachInFlight.TryRemove(item.Id, out _);
+                _fileTabLspContext.TryRemove(item.Id, out _);
                 if (_lspAttachments.TryRemove(item.Id, out var lsp))
                 {
                     lsp.Dispose();
@@ -9068,34 +9196,65 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         var cacheKey = $"{workingDirectory}|{string.Join(';', enabledLocations)}";
         var now = Environment.TickCount64;
-        IReadOnlyList<AwChoiceItem> choices;
         if (_customAgentsCache.TryGetValue(cacheKey, out var cached) && (now - cached.TickMs) < 10_000)
         {
-            choices = cached.Choices;
+            ApplyCustomAgentChoices(state, cached.Choices);
+            return;
         }
-        else
+
+        if (IsLiveDesktopPlatform)
         {
-            var discovered = _customizations.Discover(CustomizationKind.AgentFile, enabledLocations, workingDirectory);
-            var list = new List<AwChoiceItem>(discovered.Count);
-            foreach (var item in discovered)
+            _ = Task.Run(() =>
             {
-                list.Add(new AwChoiceItem(
-                    Id: item.Name,
-                    Label: item.DisplayName,
-                    Description: item.Description,
-                    Meta: item.Scope.ToString(),
-                    IsCustomAgent: true));
-            }
+                if (_disposed)
+                {
+                    return;
+                }
 
-            choices = list;
-            if (_customAgentsCache.Count > 64)
-            {
-                _customAgentsCache.Clear();
-            }
-
-            _customAgentsCache[cacheKey] = (choices, now);
+                var choices = DiscoverAndCacheCustomAgents(cacheKey, enabledLocations, workingDirectory);
+                RunOnUi(() =>
+                {
+                    if (!_disposed)
+                    {
+                        ApplyCustomAgentChoices(state, choices);
+                    }
+                });
+            });
+            return;
         }
 
+        var syncChoices = DiscoverAndCacheCustomAgents(cacheKey, enabledLocations, workingDirectory);
+        ApplyCustomAgentChoices(state, syncChoices);
+    }
+
+    private IReadOnlyList<AwChoiceItem> DiscoverAndCacheCustomAgents(
+        string cacheKey,
+        IReadOnlyList<string> enabledLocations,
+        string workingDirectory)
+    {
+        var discovered = _customizations.Discover(CustomizationKind.AgentFile, enabledLocations, workingDirectory);
+        var list = new List<AwChoiceItem>(discovered.Count);
+        foreach (var item in discovered)
+        {
+            list.Add(new AwChoiceItem(
+                Id: item.Name,
+                Label: item.DisplayName,
+                Description: item.Description,
+                Meta: item.Scope.ToString(),
+                IsCustomAgent: true));
+        }
+
+        if (_customAgentsCache.Count > 64)
+        {
+            _customAgentsCache.Clear();
+        }
+
+        _customAgentsCache[cacheKey] = (list, Environment.TickCount64);
+        return list;
+    }
+
+    private static void ApplyCustomAgentChoices(AwAgentGuiTabState state, IReadOnlyList<AwChoiceItem> choices)
+    {
         state.Composer.CustomAgentChoices.Clear();
         foreach (var choice in choices)
         {
@@ -9241,9 +9400,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 Title: node.Name,
                 InsertText: "@" + rel,
                 Category: AwMentionCategory.Files,
-                Subtitle: rel,
-                BadgeText: "File",
-                FileIconKey: Path.GetExtension(node.Name)));
+                Subtitle: ExtractMentionFileDirectory(rel),
+                FileIconKey: FileIcons.KeyFor(node.Name, isDirectory: false)));
             added++;
         }
     }
@@ -9314,9 +9472,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 Title: name,
                 InsertText: "@" + rel,
                 Category: AwMentionCategory.Files,
-                Subtitle: rel,
-                BadgeText: "File",
-                FileIconKey: Path.GetExtension(name)));
+                Subtitle: ExtractMentionFileDirectory(rel),
+                FileIconKey: FileIcons.KeyFor(name, isDirectory: false)));
             added++;
         }
 
@@ -9329,6 +9486,12 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
             ScanMentionFilesFromDisk(rootPath, subdir, depth + 1, picker, seen, ref added);
         }
+    }
+
+    private static string? ExtractMentionFileDirectory(string relativePath)
+    {
+        var slash = relativePath.LastIndexOf('/');
+        return slash > 0 ? relativePath[..slash] : null;
     }
 
     private void PopulateMentionSkills(AwMentionPickerState picker, string? workingDir)
@@ -9750,6 +9913,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     var ws = _projects.FindWorkspace(project, item.WorkspaceId);
                     var itemActivity = MapSessionActivity(activityService?.Of(item.Id) ?? ItemActivity.Idle);
                     projectActivity = MergeProjectActivity(projectActivity, itemActivity);
+                    var itemDecoration = ResolvePluginItemDecoration(item.Id);
                     sessions.Add(new AwSessionRowItem(
                         Id: item.Id,
                         ProjectId: project.Id,
@@ -9759,7 +9923,10 @@ public sealed class AwWorkbenchRuntime : IDisposable
                         WorkspaceId: item.WorkspaceId,
                         Activity: itemActivity,
                         IsPinned: project.PinnedItemIds.Contains(item.Id),
-                        BranchLabel: ws?.ShortBranchName));
+                        BranchLabel: ws?.ShortBranchName,
+                        DecorationBadge: itemDecoration?.Badge,
+                        DecorationColor: itemDecoration?.Color,
+                        DecorationTooltip: itemDecoration?.Tooltip));
                 }
 
                 var sandboxBadge = project.Sandbox is { Enabled: true }
@@ -9776,6 +9943,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     GroupId: project.GroupId,
                     IsHidden: project.IsHidden,
                     Activity: projectActivity,
+                    UnreadCount: ResolvePluginProjectBadgeCount(project.Id),
                     IconImagePath: ResolveProjectIconPath(project.Image),
                     RunConfigCount: project.RunConfigurations.Count,
                     SandboxBadge: sandboxBadge,
@@ -9928,12 +10096,16 @@ public sealed class AwWorkbenchRuntime : IDisposable
             _pluginHost.Panels.Changed += OnPluginHostSurfaceChanged;
             _pluginHost.Panels.OpenRequested += OnPluginPanelOpenRequested;
             _pluginHost.Views.Changed += OnPluginHostSurfaceChanged;
+            _pluginHost.Views.ViewOpened += OnPluginViewOpened;
             _pluginHost.Sidebar.Changed += OnPluginHostSurfaceChanged;
             _pluginHost.StatusBar.Changed += OnPluginHostSurfaceChanged;
             _pluginHost.StatusBar.IndicatorsChanged += OnPluginHostSurfaceChanged;
             _pluginHost.Themes.Changed += OnPluginHostSurfaceChanged;
             _pluginHost.Overlays.Changed += OnPluginHostSurfaceChanged;
             _pluginHost.WorkbenchModule.FileDecorationsChanged += OnPluginFileDecorationsChanged;
+            _pluginHost.WorkbenchModule.DecorationsChanged += OnPluginDecorationsChanged;
+            SidebarState.ResolvePluginProjectMenuItems = BuildPluginProjectContextMenuItems;
+            SidebarState.ResolvePluginItemMenuItems = BuildPluginItemContextMenuItems;
         }
     }
 
@@ -10017,12 +10189,16 @@ public sealed class AwWorkbenchRuntime : IDisposable
             _pluginHost.Panels.Changed -= OnPluginHostSurfaceChanged;
             _pluginHost.Panels.OpenRequested -= OnPluginPanelOpenRequested;
             _pluginHost.Views.Changed -= OnPluginHostSurfaceChanged;
+            _pluginHost.Views.ViewOpened -= OnPluginViewOpened;
             _pluginHost.Sidebar.Changed -= OnPluginHostSurfaceChanged;
             _pluginHost.StatusBar.Changed -= OnPluginHostSurfaceChanged;
             _pluginHost.StatusBar.IndicatorsChanged -= OnPluginHostSurfaceChanged;
             _pluginHost.Themes.Changed -= OnPluginHostSurfaceChanged;
             _pluginHost.Overlays.Changed -= OnPluginHostSurfaceChanged;
             _pluginHost.WorkbenchModule.FileDecorationsChanged -= OnPluginFileDecorationsChanged;
+            _pluginHost.WorkbenchModule.DecorationsChanged -= OnPluginDecorationsChanged;
+            SidebarState.ResolvePluginProjectMenuItems = null;
+            SidebarState.ResolvePluginItemMenuItems = null;
         }
     }
 
@@ -10041,11 +10217,18 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 SidebarState.ActiveSessionId = nextActiveId;
             }
 
+            PublishPluginWorkspaceState(broadcastActiveItem: true);
             NotifyStateChanged();
             return;
         }
 
+        if (e.Kind == ProjectChangeKind.Items && e.Item is { } changedItem && e.Project is { } changedProject)
+        {
+            PublishPluginWorkspaceItemLifecycle(changedProject, changedItem);
+        }
+
         SyncFromProjectService();
+        PublishPluginWorkspaceState(broadcastActiveItem: true, broadcastCurrentProject: e.Kind == ProjectChangeKind.CurrentProject);
         RefreshQuickJumpSources();
         NotifyStateChanged();
     }
@@ -10067,8 +10250,67 @@ public sealed class AwWorkbenchRuntime : IDisposable
         SidebarState.IsPluginMarketplacePinned = _settings.Current.Sidebar.IsPluginMarketplacePinned;
         SyncTerminalTheme();
         SyncOpenFileTabsInlineAiSettings();
+        SyncOpenFileTabsLspSettings();
         SyncAccountState();
         NotifyStateChanged();
+    }
+
+    private void SyncOpenFileTabsLspSettings()
+    {
+        if (_lspHost is null || _fileTabStates.IsEmpty)
+        {
+            return;
+        }
+
+        var exp = _settings.Current.Experiments;
+        if (!exp.CodeEditor || !exp.LanguageServer)
+        {
+            foreach (var itemId in _lspAttachments.Keys.ToList())
+            {
+                if (_lspAttachments.TryRemove(itemId, out var handle))
+                {
+                    handle.Dispose();
+                }
+            }
+
+            RunOnUi(() =>
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                foreach (var state in _fileTabStates.Values)
+                {
+                    state.DetachLanguageClient();
+                    state.LanguageClient = null;
+                }
+            });
+            return;
+        }
+
+        foreach (var (itemId, state) in _fileTabStates)
+        {
+            if (state.Kind is not (AwFileKind.Code or AwFileKind.Markdown))
+            {
+                continue;
+            }
+
+            if (_lspAttachments.TryGetValue(itemId, out var existing) && existing.Client.IsRunning)
+            {
+                continue;
+            }
+
+            if (existing is not null && _lspAttachments.TryRemove(new KeyValuePair<string, AwLspAttachmentHandle>(itemId, existing)))
+            {
+                existing.Dispose();
+            }
+
+            if (_fileTabLspContext.TryGetValue(itemId, out var ctx))
+            {
+                _ = AttachLspToFileTabAsync(itemId, state, editor: null, ctx.WorkspaceRoot, ctx.HostKey);
+            }
+        }
     }
 
     private void SyncOpenFileTabsInlineAiSettings()
@@ -14346,6 +14588,22 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         _backgroundCoreServicesStarted = true;
 
+        // Pre-warm cold stylesheets and Markdown/Mermaid/RaTeX services right after startup so opening the first
+        // New Project dialog or switching to the first project/tab never stalls the UI thread.
+        RunOnUi(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            AwDialogStyles.EnsureRegistered();
+            AwAgentGuiStyles.EnsureRegistered();
+            AwTerminalStyles.EnsureRegistered();
+            AwExplorerStyles.EnsureRegistered();
+        });
+        _ = Task.Run(static () => _ = AwMarkdownServicesFactory.Shared);
+
         if (AwAppHost.IsInitialized)
         {
             if (AwAppHost.TryGetExisting<ISignalHub>() is { } signalHub)
@@ -14353,6 +14611,17 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 try
                 {
                     signalHub.Start();
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ObjectDisposedException)
+                {
+                }
+            }
+
+            if (AwAppHost.TryGetExisting<ClaudeStatusLineWatcher>() is { } claudeStatusLine)
+            {
+                try
+                {
+                    claudeStatusLine.Start();
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ObjectDisposedException)
                 {
@@ -14504,6 +14773,11 @@ public sealed class AwWorkbenchRuntime : IDisposable
         if (_disposed)
         {
             return;
+        }
+
+        if (_pluginHostStarted && _agentScanner is { IsScanning: false })
+        {
+            _ = FireInstalledAgentsToPluginsAsync();
         }
 
         RunOnUi(() =>
@@ -14701,6 +14975,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
         {
             await _pluginHost.StartAsync(cancellationToken).ConfigureAwait(false);
             _pluginHostStarted = true;
+            PublishPluginWorkspaceState(broadcastActiveItem: true, broadcastCurrentProject: true);
+            _ = FireInstalledAgentsToPluginsAsync();
         }
         catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
@@ -14710,6 +14986,319 @@ public sealed class AwWorkbenchRuntime : IDisposable
         {
             // Missing BuiltinPlugins/ directory or non-fatal plugin load errors must not abort desktop startup.
         }
+    }
+
+    private void OnPluginDecorationsChanged(object? sender, EventArgs e)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        RunOnUi(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            SyncFromProjectService();
+            NotifyStateChanged();
+        });
+    }
+
+    private AwPluginItemDecoration? ResolvePluginItemDecoration(string itemId)
+    {
+        if (_pluginHost is null || string.IsNullOrWhiteSpace(itemId))
+        {
+            return null;
+        }
+
+        foreach (var dec in _pluginHost.WorkbenchModule.ItemDecorations)
+        {
+            if (string.Equals(dec.ItemId, itemId, StringComparison.Ordinal) && !string.IsNullOrWhiteSpace(dec.Badge))
+            {
+                return dec;
+            }
+        }
+
+        return null;
+    }
+
+    private int ResolvePluginProjectBadgeCount(string projectId)
+    {
+        if (_pluginHost is null || string.IsNullOrWhiteSpace(projectId))
+        {
+            return 0;
+        }
+
+        var total = 0;
+        foreach (var (key, count) in _pluginHost.WorkbenchModule.ProjectBadges)
+        {
+            if (string.Equals(key.ProjectId, projectId, StringComparison.Ordinal) && count > 0)
+            {
+                total += count;
+            }
+        }
+
+        return Math.Min(total, 999);
+    }
+
+    private IReadOnlyList<ArcMenuItem> BuildPluginProjectContextMenuItems(AwProjectChipItem project)
+    {
+        if (_pluginHost is null)
+        {
+            return [];
+        }
+
+        var entries = _pluginHost.Menus.GetEntries(AwPluginMenusHost.SidebarProjectContext);
+        if (entries.Count == 0)
+        {
+            return [];
+        }
+
+        var list = new List<ArcMenuItem>(entries.Count);
+        foreach (var entry in entries)
+        {
+            var captured = entry;
+            list.Add(new ArcMenuItem(
+                Id: captured.FullId,
+                Label: captured.Title,
+                Icon: !string.IsNullOrWhiteSpace(captured.NormalizedIcon) ? AwPluginIconCatalog.Resolve(captured.NormalizedIcon) : null,
+                OnClick: () =>
+                {
+                    var payload = new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["projectId"] = project.Id,
+                        ["name"] = project.Name,
+                        ["path"] = project.Path,
+                    };
+                    _ = _pluginHost.Menus.ExecuteAsync(captured, payload);
+                }));
+        }
+
+        return list;
+    }
+
+    private IReadOnlyList<ArcMenuItem> BuildPluginItemContextMenuItems(AwSessionRowItem item)
+    {
+        if (_pluginHost is null)
+        {
+            return [];
+        }
+
+        var entries = _pluginHost.Menus.GetEntries(AwPluginMenusHost.SidebarItemContext);
+        if (entries.Count == 0)
+        {
+            return [];
+        }
+
+        var list = new List<ArcMenuItem>(entries.Count);
+        foreach (var entry in entries)
+        {
+            var captured = entry;
+            list.Add(new ArcMenuItem(
+                Id: captured.FullId,
+                Label: captured.Title,
+                Icon: !string.IsNullOrWhiteSpace(captured.NormalizedIcon) ? AwPluginIconCatalog.Resolve(captured.NormalizedIcon) : null,
+                OnClick: () =>
+                {
+                    var payload = new System.Text.Json.Nodes.JsonObject
+                    {
+                        ["itemId"] = item.Id,
+                        ["projectId"] = item.ProjectId,
+                        ["kind"] = item.Kind.ToString().ToLowerInvariant(),
+                        ["title"] = item.Title,
+                        ["agentId"] = item.AgentId,
+                    };
+                    _ = _pluginHost.Menus.ExecuteAsync(captured, payload);
+                }));
+        }
+
+        return list;
+    }
+
+    private void OnPluginViewOpened(object? sender, AwPluginLiveSurface surface)
+    {
+        if (_disposed || surface.IsDisposed)
+        {
+            return;
+        }
+
+        RunOnUi(() =>
+        {
+            if (_disposed || surface.IsDisposed)
+            {
+                return;
+            }
+
+            foreach (var proj in _projects.Projects)
+            {
+                var existing = proj.Items.FirstOrDefault(i =>
+                    i.Kind == ProjectItemKind.Plugin
+                    && string.Equals(i.ViewId, surface.ViewId, StringComparison.Ordinal));
+                if (existing is not null)
+                {
+                    if (_projects.Current is null || !string.Equals(_projects.Current.Id, proj.Id, StringComparison.Ordinal))
+                    {
+                        _projects.SetCurrent(proj.Id);
+                    }
+
+                    _projects.ActivateItem(existing.Id);
+                    return;
+                }
+            }
+
+            _ = OpenPluginViewTab(surface.ViewId, surface.Title);
+        });
+    }
+
+    private Task FireInstalledAgentsToPluginsAsync()
+    {
+        if (_disposed || _pluginHost is null || !_pluginHostStarted || _agentScanner is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        var installations = _agentScanner.Current.Installations;
+        if (installations.Count == 0)
+        {
+            lock (_firedPluginAgentsGate)
+            {
+                _firedPluginAgents.Clear();
+            }
+
+            return Task.CompletedTask;
+        }
+
+        List<string>? newlyInstalled = null;
+        lock (_firedPluginAgentsGate)
+        {
+            var currentIds = new HashSet<string>(installations.Count, StringComparer.OrdinalIgnoreCase);
+            for (var i = 0; i < installations.Count; i++)
+            {
+                var id = installations[i].AgentId;
+                currentIds.Add(id);
+                if (_firedPluginAgents.Add(id))
+                {
+                    newlyInstalled ??= [];
+                    newlyInstalled.Add(id);
+                }
+            }
+
+            _firedPluginAgents.IntersectWith(currentIds);
+        }
+
+        if (newlyInstalled is null)
+        {
+            return Task.CompletedTask;
+        }
+
+        return Task.WhenAll(newlyInstalled.Select(id => _pluginHost.FireActivationEventAsync($"onAgentInstalled:{id}")));
+    }
+
+    private void PublishPluginWorkspaceState(bool broadcastActiveItem = false, bool broadcastCurrentProject = false)
+    {
+        if (_disposed || _pluginHost is null || !_pluginHostStarted)
+        {
+            return;
+        }
+
+        var current = _projects.Current;
+        var activeJson = DescribeActiveWorkspaceItem(current);
+        _pluginHost.WorkbenchModule.SetActiveWorkspaceItem(activeJson);
+
+        var appState = new System.Text.Json.Nodes.JsonObject
+        {
+            ["focused"] = true,
+            ["visible"] = true,
+            ["idleSeconds"] = 0,
+            ["appearance"] = _themeService.IsDark ? "dark" : "light",
+            ["language"] = AppLangResources.CurrentLanguage,
+            ["activeItem"] = activeJson?.DeepClone(),
+            ["projectId"] = current?.Id,
+        };
+        _pluginHost.WorkbenchModule.SetAppState(appState);
+
+        var activeItem = current?.ActiveItemId is { } aid
+            ? current.Items.FirstOrDefault(i => string.Equals(i.Id, aid, StringComparison.Ordinal))
+            : null;
+        _pluginHost.Context.SetHost("project.hasOpen", System.Text.Json.Nodes.JsonValue.Create(current is not null));
+        _pluginHost.Context.SetHost("project.id", current is not null ? System.Text.Json.Nodes.JsonValue.Create(current.Id) : null);
+        _pluginHost.Context.SetHost("terminal.active", System.Text.Json.Nodes.JsonValue.Create(activeItem?.Kind == ProjectItemKind.Terminal));
+        _pluginHost.Context.SetHost("app.appearance", System.Text.Json.Nodes.JsonValue.Create(_themeService.IsDark ? "dark" : "light"));
+
+        if (broadcastActiveItem)
+        {
+            _pluginHost.Manager.Broadcast("workspace.activeItem", activeJson?.DeepClone());
+        }
+
+        if (broadcastCurrentProject)
+        {
+            var projPayload = current is null
+                ? null
+                : new System.Text.Json.Nodes.JsonObject
+                {
+                    ["id"] = current.Id,
+                    ["name"] = current.Name,
+                    ["path"] = current.Path,
+                };
+            _pluginHost.Manager.Broadcast("projects.current", projPayload);
+        }
+    }
+
+    private void PublishPluginWorkspaceItemLifecycle(Project project, ProjectItem item)
+    {
+        if (_disposed || _pluginHost is null || !_pluginHostStarted)
+        {
+            return;
+        }
+
+        var isOpen = project.Items.Contains(item);
+        var payload = new System.Text.Json.Nodes.JsonObject
+        {
+            ["id"] = item.Id,
+            ["kind"] = item.Kind.ToString().ToLowerInvariant(),
+            ["title"] = item.DisplayTitle,
+        };
+        if (!string.IsNullOrWhiteSpace(item.AgentId))
+        {
+            payload["agentId"] = item.AgentId;
+        }
+
+        _pluginHost.Manager.Broadcast(isOpen ? "workspace.opened" : "workspace.closed", payload);
+    }
+
+    private static System.Text.Json.Nodes.JsonObject? DescribeActiveWorkspaceItem(Project? project)
+    {
+        if (project?.ActiveItemId is not { Length: > 0 } activeId)
+        {
+            return null;
+        }
+
+        var item = project.Items.FirstOrDefault(i => string.Equals(i.Id, activeId, StringComparison.Ordinal));
+        if (item is null)
+        {
+            return null;
+        }
+
+        var obj = new System.Text.Json.Nodes.JsonObject
+        {
+            ["id"] = item.Id,
+            ["kind"] = item.Kind.ToString().ToLowerInvariant(),
+            ["title"] = item.DisplayTitle,
+        };
+        if (!string.IsNullOrWhiteSpace(item.AgentId))
+        {
+            obj["agentId"] = item.AgentId;
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.FilePath))
+        {
+            obj["filePath"] = item.FilePath;
+        }
+
+        return obj;
     }
 
     private void WirePluginWorkbenchApiHandlers(AwPluginWorkbenchApiModule api)
@@ -14797,6 +15386,72 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 }
 
                 return arr;
+            };
+        }
+
+        if (api.AppendDraftHandler is null)
+        {
+            api.AppendDraftHandler = async (sessionId, text) =>
+            {
+                if (string.IsNullOrWhiteSpace(text))
+                {
+                    return false;
+                }
+
+                var appended = false;
+                await _platformServices.Dispatcher.InvokeAsync(() =>
+                {
+                    AwAgentGuiTabState? targetState = null;
+                    string? targetItemId = null;
+
+                    if (!string.IsNullOrWhiteSpace(sessionId) && _agentSessions.TryGetValue(sessionId, out var direct))
+                    {
+                        targetState = direct.State;
+                        targetItemId = sessionId;
+                    }
+                    else if (ActiveProjectDock?.ActivePane is { } ap && _agentSessions.TryGetValue(ap.Id, out var active))
+                    {
+                        targetState = active.State;
+                        targetItemId = ap.Id;
+                    }
+                    else if (ActiveProjectDock is { } dock)
+                    {
+                        foreach (var group in dock.Workspace.AllGroups())
+                        {
+                            foreach (var pane in group.Panes)
+                            {
+                                if (_agentSessions.TryGetValue(pane.Id, out var openCtrl))
+                                {
+                                    targetState = openCtrl.State;
+                                    targetItemId = pane.Id;
+                                    break;
+                                }
+                            }
+
+                            if (targetState is not null)
+                            {
+                                break;
+                            }
+                        }
+                    }
+
+                    if (targetState is null)
+                    {
+                        return;
+                    }
+
+                    var existing = targetState.Composer.InputText;
+                    targetState.Composer.InputText = string.IsNullOrWhiteSpace(existing)
+                        ? text
+                        : existing.TrimEnd() + "\n\n" + text;
+                    if (!string.IsNullOrWhiteSpace(targetItemId))
+                    {
+                        _projects.ActivateItem(targetItemId);
+                    }
+
+                    appended = true;
+                }).ConfigureAwait(false);
+                return appended;
             };
         }
 
@@ -15043,7 +15698,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         try
         {
             var surface = isView
-                ? await _pluginHost.Views.OpenViewAsync(viewId).ConfigureAwait(false)
+                ? await _pluginHost.Views.OpenViewAsync(viewId, notifyOpened: false).ConfigureAwait(false)
                 : await _pluginHost.Panels.OpenPanelAsync(viewId).ConfigureAwait(false);
 
             if (_disposed || isReleased())
@@ -15094,6 +15749,42 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
     }
 
+    private Task<bool> HandleLspNavigateLocationAsync(string currentFilePath, CodeEditorLocationLink location)
+    {
+        if (_disposed || location.Uri is not { IsFile: true } targetUri)
+        {
+            return Task.FromResult(false);
+        }
+
+        string targetPath;
+        try
+        {
+            targetPath = Path.GetFullPath(targetUri.LocalPath);
+        }
+        catch (Exception e) when (e is ArgumentException or NotSupportedException or PathTooLongException)
+        {
+            return Task.FromResult(false);
+        }
+
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        if (!string.IsNullOrWhiteSpace(currentFilePath)
+            && string.Equals(Path.GetFullPath(currentFilePath), targetPath, comparison))
+        {
+            // Same-file jump: let CodeEditor handle local reveal & selection directly.
+            return Task.FromResult(false);
+        }
+
+        if (!File.Exists(targetPath))
+        {
+            return Task.FromResult(false);
+        }
+
+        var targetRange = location.TargetSelectionRange ?? location.Range;
+        var targetLine = Math.Max(1, targetRange.StartLineNumber);
+        RunOnUi(() => OpenFileTab(targetPath, line: targetLine));
+        return Task.FromResult(true);
+    }
+
     private async Task AttachLspToFileTabAsync(
         string itemId,
         AwFileTabState fileState,
@@ -15106,9 +15797,59 @@ public sealed class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        if (_lspAttachments.ContainsKey(itemId))
+        if (_lspAttachments.TryGetValue(itemId, out var existing))
         {
-            if (editor is not null && fileState.LanguageClient is not null)
+            if (existing.Client.IsRunning)
+            {
+                if (editor is not null && fileState.LanguageClient is not null)
+                {
+                    RunOnUi(() => fileState.AttachLanguageClientTo(editor));
+                }
+
+                return;
+            }
+
+            if (_lspAttachments.TryRemove(new KeyValuePair<string, AwLspAttachmentHandle>(itemId, existing)))
+            {
+                existing.Dispose();
+            }
+        }
+
+        // Deduplicate concurrent eager + OnCodeEditorReady attachment attempts for the same tab
+        // so a losing attempt never disposes and clears the winning tabState.LanguageClient.
+        if (_lspAttachInFlight.TryGetValue(itemId, out var pendingAttach))
+        {
+            try
+            {
+                await pendingAttach.ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is IOException or InvalidOperationException or OperationCanceledException or ObjectDisposedException or Win32Exception)
+            {
+            }
+
+            if (!_disposed && editor is not null && fileState.LanguageClient is not null)
+            {
+                RunOnUi(() => fileState.AttachLanguageClientTo(editor));
+            }
+
+            return;
+        }
+
+        var attachTcs = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        if (!_lspAttachInFlight.TryAdd(itemId, attachTcs.Task))
+        {
+            if (_lspAttachInFlight.TryGetValue(itemId, out var concurrentAttach))
+            {
+                try
+                {
+                    await concurrentAttach.ConfigureAwait(false);
+                }
+                catch (Exception e) when (e is IOException or InvalidOperationException or OperationCanceledException or ObjectDisposedException or Win32Exception)
+                {
+                }
+            }
+
+            if (!_disposed && editor is not null && fileState.LanguageClient is not null)
             {
                 RunOnUi(() => fileState.AttachLanguageClientTo(editor));
             }
@@ -15129,7 +15870,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 return;
             }
 
-            if (_disposed || !_lspAttachments.TryAdd(itemId, handle))
+            if (_disposed || !_fileTabStates.ContainsKey(itemId) || !_lspAttachments.TryAdd(itemId, handle))
             {
                 handle.Dispose();
             }
@@ -15137,6 +15878,11 @@ public sealed class AwWorkbenchRuntime : IDisposable
         catch (Exception e) when (e is IOException or InvalidOperationException or OperationCanceledException or ObjectDisposedException or Win32Exception)
         {
             // LSP attachment is best-effort; file editing must keep working if no language server is available.
+        }
+        finally
+        {
+            _lspAttachInFlight.TryRemove(new KeyValuePair<string, Task>(itemId, attachTcs.Task));
+            attachTcs.TrySetResult();
         }
     }
 
@@ -16326,6 +17072,17 @@ public sealed class AwWorkbenchRuntime : IDisposable
             {
             }
         });
+
+    private void ApplyOnUiOrInline(Action action)
+    {
+        if (IsLiveDesktopPlatform)
+        {
+            RunOnUi(action);
+            return;
+        }
+
+        action();
+    }
 
     private void RunOnUi(Action action)
     {

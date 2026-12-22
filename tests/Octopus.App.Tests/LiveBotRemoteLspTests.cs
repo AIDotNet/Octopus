@@ -635,6 +635,102 @@ public sealed class LiveBotRemoteLspTests
         }
     }
 
+    [Fact]
+    public void Lsp_file_tab_attachment_is_idempotent_delivers_didSave_and_maps_react_and_shell_languages()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        session.Settings.Update(s =>
+        {
+            s.Experiments.CodeEditor = true;
+            s.Experiments.LanguageServer = true;
+        });
+
+        Assert.Equal("typescriptreact", AwFileKinds.LanguageIdFor("Component.tsx"));
+        Assert.Equal("javascriptreact", AwFileKinds.LanguageIdFor("App.jsx"));
+        Assert.Equal("shellscript", AwFileKinds.LanguageIdFor("deploy.sh"));
+        Assert.Equal("shellscript", AwFileKinds.LanguageIdFor("init.zsh"));
+
+        var workspaceRoot = Path.Combine(session.Paths.Root, "lsp-save-ws");
+        Directory.CreateDirectory(workspaceRoot);
+        var filePath = Path.Combine(workspaceRoot, "Program.cs");
+        File.WriteAllText(filePath, "class C {}\n");
+
+        var didOpenCount = 0;
+        var didSaveTcs = new TaskCompletionSource<(string Uri, string? Text)>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var activeServers = new List<InProcessLspServer>();
+
+        var lspBridge = new AwLspHostBridge(
+            settings: session.Settings,
+            dispatcher: session.PlatformServices.Dispatcher,
+            transportFactory: (req, _) =>
+            {
+                var srv = new InProcessLspServer(
+                    onDidOpen: _ => Interlocked.Increment(ref didOpenCount),
+                    onDidSave: (uri, savedText) => didSaveTcs.TrySetResult((uri, savedText)));
+                activeServers.Add(srv);
+                srv.Start();
+                return Task.FromResult<AwLspTransportSession?>(srv.CreateClientTransport());
+            },
+            idleShutdownDelay: TimeSpan.FromMilliseconds(150));
+
+        // Catalog matches new TSX/JSX/shellscript language ids.
+        Assert.Contains(lspBridge.FindSpecsForLanguage("typescriptreact"), s => s.Id == "typescript-language-server");
+        Assert.Contains(lspBridge.FindSpecsForLanguage("javascriptreact"), s => s.Id == "typescript-language-server");
+        Assert.Contains(lspBridge.FindSpecsForLanguage("shellscript"), s => s.Id == "bash-language-server");
+
+        // Remote attachment without a custom transportFactory safely short-circuits instead of launching a local binary.
+        using var noTransportBridge = new AwLspHostBridge(
+            settings: session.Settings,
+            dispatcher: session.PlatformServices.Dispatcher);
+        using var remoteTabState = new AwFileTabState(AwFileLocation.Of(filePath, workspaceRoot));
+        var remoteHandle = WaitFor(
+            noTransportBridge.AttachFileTabAsync(remoteTabState, editor: null, workspaceRoot: "/remote/ws", hostKey: "ssh:prod", cancellationToken: ct),
+            session,
+            TimeSpan.FromSeconds(5),
+            ct);
+        Assert.Null(remoteHandle);
+
+        try
+        {
+            using var tabState = new AwFileTabState(AwFileLocation.Of(filePath, workspaceRoot));
+            tabState.LoadCleanText("class C {}\n");
+            var tabView = new AwFileTabView { State = tabState };
+            using var mounted = session.MountNode(tabView, new Size(920, 620));
+            session.PumpFrames(3);
+            Assert.NotNull(tabView.ActiveCodeEditor);
+
+            using var handle = WaitFor(
+                lspBridge.AttachFileTabAsync(tabState, tabView.ActiveCodeEditor, workspaceRoot, cancellationToken: ct),
+                session,
+                TimeSpan.FromSeconds(5),
+                ct);
+            Assert.NotNull(handle);
+            Assert.True(tabState.IsLspAttached);
+            Assert.NotNull(tabState.ActiveLspDocumentBinding);
+
+            // Re-attaching the exact same (editor, client, uri, languageId) must be idempotent (no duplicate didOpen).
+            var firstBinding = tabState.ActiveLspDocumentBinding;
+            var secondBinding = tabState.AttachLanguageClientTo(tabView.ActiveCodeEditor!);
+            Assert.Same(firstBinding, secondBinding);
+
+            // NotifyDidSave on the handle must deliver textDocument/didSave to the LSP server.
+            handle!.NotifyDidSave("class C { int X; }\n");
+            var (savedUri, savedText) = WaitFor(didSaveTcs.Task, session, TimeSpan.FromSeconds(5), ct);
+            Assert.Equal(AwLspHostBridge.BuildDocumentUri(filePath).AbsoluteUri, savedUri);
+            Assert.Equal("class C { int X; }\n", savedText);
+            Assert.Equal(1, Volatile.Read(ref didOpenCount));
+        }
+        finally
+        {
+            WaitFor(lspBridge.DisposeAsync().AsTask(), session, TimeSpan.FromSeconds(5), ct);
+            foreach (var srv in activeServers)
+            {
+                WaitFor(srv.DisposeAsync().AsTask(), session, TimeSpan.FromSeconds(5), ct);
+            }
+        }
+    }
+
     private static T WaitFor<T>(
         Task<T> task,
         AwTestSession session,
@@ -780,13 +876,15 @@ public sealed class LiveBotRemoteLspTests
         private readonly Pipe _clientToServer = new();
         private readonly Pipe _serverToClient = new();
         private readonly Action<string> _onDidOpen;
+        private readonly Action<string, string?>? _onDidSave;
         private readonly CancellationTokenSource _cts = new();
         private Task? _loop;
         private int _disposed;
 
-        public InProcessLspServer(Action<string> onDidOpen)
+        public InProcessLspServer(Action<string> onDidOpen, Action<string, string?>? onDidSave = null)
         {
             _onDidOpen = onDidOpen;
+            _onDidSave = onDidSave;
         }
 
         public AwLspTransportSession CreateClientTransport() => new(
@@ -818,8 +916,19 @@ public sealed class LiveBotRemoteLspTests
                     if (string.Equals(method, "initialize", StringComparison.Ordinal) && hasId)
                     {
                         var idJson = idProp.GetRawText();
-                        var reply = $$$$"""{"jsonrpc":"2.0","id":{{{{idJson}}}},"result":{"capabilities":{"textDocumentSync":1,"hoverProvider":true,"definitionProvider":true},"serverInfo":{"name":"inproc-lsp","version":"1.0"}}}""";
+                        var reply = $$$$"""{"jsonrpc":"2.0","id":{{{{idJson}}}},"result":{"capabilities":{"textDocumentSync":{"openClose":true,"change":1,"save":{"includeText":true}},"hoverProvider":true,"definitionProvider":true},"serverInfo":{"name":"inproc-lsp","version":"1.0"}}}""";
                         await WriteMessageAsync(writerStream, reply, ct).ConfigureAwait(false);
+                    }
+                    else if (string.Equals(method, "textDocument/didSave", StringComparison.Ordinal))
+                    {
+                        if (root.TryGetProperty("params", out var p)
+                            && p.TryGetProperty("textDocument", out var td)
+                            && td.TryGetProperty("uri", out var uriProp)
+                            && uriProp.GetString() is { } savedUri)
+                        {
+                            var savedText = p.TryGetProperty("text", out var textProp) ? textProp.GetString() : null;
+                            _onDidSave?.Invoke(savedUri, savedText);
+                        }
                     }
                     else if (string.Equals(method, "textDocument/didOpen", StringComparison.Ordinal))
                     {

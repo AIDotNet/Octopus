@@ -3003,6 +3003,7 @@ public enum AppLangResourceKind
     SettingsExpInlineCompletionRemote,
     SettingsExpInlineCompletionRemoteHint,
     InlineCompletionHintBadge,
+    InlineCompletionNext,
     EditorChatTooltip,
     EditorChatTitle,
     EditorChatClear,

@@ -223,8 +223,7 @@ public sealed partial class AwTerminalTabState : ObservableObject
         || HasWorkspaceContext
         || SandboxPorts.Count > 0
         || HasTask
-        || HasAttachedMcpServers
-        || !string.IsNullOrWhiteSpace(Title);
+        || HasAttachedMcpServers;
 
     public string AttachedMcpBadgeText => $"MCP {AttachedMcpServers.Count}";
 

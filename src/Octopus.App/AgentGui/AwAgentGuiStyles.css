@@ -1444,6 +1444,8 @@
     display: flex;
     flex-direction: column;
     gap: 0;
+    width: 100%;
+    box-sizing: border-box;
     margin: 2px 0 6px 0;
     padding: 3px 0 3px 10px;
     border-left: 2px solid var(--arc-accent-strong);
@@ -1786,31 +1788,6 @@
     color: var(--arc-success);
 }
 
-.aw-activity-progress-track {
-    position: absolute;
-    left: 0;
-    right: 0;
-    bottom: 0;
-    height: 2px;
-    background-color: transparent;
-    overflow: hidden;
-    pointer-events: none;
-}
-
-.aw-activity-progress-fill {
-    height: 100%;
-    background-color: var(--arc-accent-strong);
-    transition: width 220ms ease-out, background-color 180ms ease;
-}
-
-.aw-activity-progress-fill.done {
-    background-color: var(--arc-success);
-}
-
-.aw-activity-progress-fill.failed {
-    background-color: var(--arc-danger);
-}
-
 .aw-activity-tray-header .aw-disclosure-chevron {
     color: var(--arc-text-secondary);
     opacity: 0.82;
@@ -1955,6 +1932,24 @@
 .aw-queue-items-list {
     border-top: 1px solid var(--arc-border-subtle);
     padding: 4px 5px;
+}
+
+.aw-queue-items-scroll {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+    max-height: 168px;
+    overflow-y: auto;
+}
+
+.aw-queue-item-preview {
+    flex: 1;
+    min-width: 0;
+    font-size: var(--arc-type-xs);
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 .aw-queue-item {
@@ -2683,7 +2678,8 @@
     transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
 }
 
-.aw-composer-footer-gear:hover {
+.aw-composer-footer-gear:hover,
+.aw-composer-footer-gear.open {
     background-color: var(--arc-surface-muted);
     color: var(--arc-foreground);
     opacity: 1;
@@ -2867,13 +2863,15 @@
     border-radius: 4px;
 }
 
-/* Mention Picker */
+/* Mention Picker (1:1 Avalonia two-level Cursor-style card) */
 .aw-mention-card {
     display: flex;
     flex-direction: column;
+    margin-bottom: 2px;
     background-color: var(--arc-surface);
     border: 1px solid var(--arc-border);
     border-radius: 10px;
+    box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14);
     overflow: hidden;
 }
 
@@ -2887,17 +2885,132 @@
     border-bottom: 1px solid var(--arc-border-subtle);
 }
 
+.aw-mention-back-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 22px;
+    height: 22px;
+    border-radius: 6px;
+    border: 1px solid transparent;
+    background-color: transparent;
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+    flex-shrink: 0;
+    transition: background-color 110ms ease, border-color 110ms ease, color 110ms ease;
+}
+
+.aw-mention-back-btn:hover {
+    background-color: var(--arc-surface);
+    border-color: var(--arc-border-subtle);
+    color: var(--arc-foreground);
+}
+
+.aw-mention-header-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--arc-text-secondary);
+    flex-shrink: 0;
+}
+
+.aw-mention-header-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 11.5px;
+    font-weight: 600;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-mention-header-summary {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-subtle);
+    font-size: 10px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.aw-mention-scroll {
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
+    padding: 4px;
+    max-height: 264px;
+    overflow-y: auto;
+}
+
+.aw-mention-scroll.slash {
+    max-height: 196px;
+}
+
+.aw-mention-section {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    margin: 6px 0 2px 0;
+    padding: 2px 8px;
+}
+
+.aw-mention-section.first {
+    margin-top: 2px;
+}
+
+.aw-mention-section-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--arc-text-muted);
+    flex-shrink: 0;
+}
+
+.aw-mention-section-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-mention-section-count {
+    font-size: 10px;
+    color: var(--arc-text-muted);
+    opacity: 0.8;
+    flex-shrink: 0;
+}
+
 .aw-mention-row {
     display: flex;
     flex-direction: row;
     align-items: center;
     justify-content: space-between;
     gap: 8px;
-    padding: 6px 8px;
+    padding: 5px 8px;
     border-radius: 7px;
     border: 1px solid transparent;
+    color: var(--arc-foreground);
     cursor: pointer;
-    transition: background-color 100ms ease;
+    transition: background-color 100ms ease, border-color 100ms ease;
+}
+
+.aw-mention-row.suggestion {
+    gap: 7px;
+}
+
+.aw-mention-row.slash {
+    padding: 5px 8px;
+    gap: 8px;
 }
 
 .aw-mention-row:hover {
@@ -2906,20 +3019,190 @@
 
 .aw-mention-row.selected {
     background-color: var(--arc-accent-subtle);
-    border-color: var(--arc-accent);
+    border-color: var(--arc-border-subtle);
     color: var(--arc-foreground);
+}
+
+.aw-mention-cat-title {
+    font-size: 12px;
+    font-weight: 500;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.aw-mention-cat-preview {
+    flex: 1;
+    min-width: 0;
+    font-size: 10.5px;
+    color: var(--arc-text-muted);
+    opacity: 0.82;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-mention-count-pill {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 6px;
+    border-radius: 999px;
+    background-color: var(--arc-surface-muted);
+    font-size: 10px;
+    font-weight: 500;
+    color: var(--arc-text-secondary);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.aw-mention-chevron {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--arc-text-muted);
+    flex-shrink: 0;
+}
+
+.aw-mention-item-icon {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+}
+
+.aw-mention-item-glyph {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    color: var(--arc-text-muted);
+}
+
+.aw-mention-status-dot {
+    position: absolute;
+    right: -2px;
+    bottom: -2px;
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    background-color: var(--arc-text-muted);
+    opacity: 0.55;
+    border: 1px solid var(--arc-surface);
+    box-sizing: border-box;
+}
+
+.aw-mention-status-dot.running {
+    background-color: var(--arc-success);
+    opacity: 1;
+}
+
+.aw-mention-item-title {
+    flex: 1;
+    min-width: 0;
+    font-size: 12px;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-mention-subtitle {
+    max-width: 280px;
+    font-size: 10.5px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    flex-shrink: 1;
+}
+
+.aw-mention-subtitle.mono {
+    font-family: var(--arc-font-mono);
+    font-size: 10px;
+}
+
+.aw-mention-badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 1px 5px;
+    border-radius: 4px;
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-text-secondary);
+    font-size: 10px;
+    font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.aw-mention-badge.session {
+    background-color: var(--arc-success-subtle, rgba(76, 214, 118, 0.16));
+    color: var(--arc-success);
+}
+
+.aw-mention-badge.agent,
+.aw-mention-badge.plugin {
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+}
+
+.aw-mention-badge.device {
+    background-color: var(--arc-warning-subtle, rgba(245, 158, 11, 0.16));
+    color: var(--arc-warning);
+}
+
+.aw-mention-slash-name {
+    font-family: var(--arc-font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--arc-accent-strong);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.aw-mention-slash-desc {
+    flex: 1;
+    min-width: 0;
+    font-size: 11px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.aw-mention-empty {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    justify-content: center;
+    gap: 8px;
+    padding: 20px 16px;
+}
+
+.aw-mention-empty-text {
+    font-size: 11.5px;
+    color: var(--arc-text-muted);
 }
 
 .aw-mention-footer {
     display: flex;
     flex-direction: row;
     align-items: center;
-    justify-content: space-between;
     padding: 4px 10px;
     background-color: var(--arc-surface-muted);
     border-top: 1px solid var(--arc-border-subtle);
+}
+
+.aw-mention-footer-text {
+    flex: 1;
+    min-width: 0;
     font-size: 10px;
     color: var(--arc-text-muted);
+    opacity: 0.85;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
 }
 
 /* Permission Segmented Panel (gliding spring thumb + interpolated gradient track fill) */
@@ -3809,6 +4092,22 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     flex-shrink: 0;
 }
 
+.aw-mention-cat-tile.session {
+    background-color: var(--arc-success-subtle, rgba(76, 214, 118, 0.16));
+    color: var(--arc-success);
+}
+
+.aw-mention-cat-tile.agent,
+.aw-mention-cat-tile.plugin {
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+}
+
+.aw-mention-cat-tile.device {
+    background-color: var(--arc-warning-subtle, rgba(245, 158, 11, 0.16));
+    color: var(--arc-warning);
+}
+
 .aw-composer-drop-overlay {
     position: absolute;
     top: 0;
@@ -3904,11 +4203,104 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
 }
 
 .aw-composer-settings-popover {
-    width: 264px;
-    padding: 10px 12px;
+    width: 288px;
+    padding: 12px 14px;
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+}
+
+.aw-composer-settings-header {
+    display: flex;
+    flex-direction: column;
+    gap: 3px;
+}
+
+.aw-composer-settings-title {
+    font-size: var(--arc-type-sm);
+    font-weight: 600;
+    color: var(--arc-foreground);
+}
+
+.aw-composer-settings-desc {
+    font-size: 11px;
+    line-height: 1.45;
+    color: var(--arc-text-muted);
+    white-space: normal;
+}
+
+.aw-composer-settings-divider {
+    height: 1px;
+    background-color: var(--arc-border-subtle);
+}
+
+.aw-composer-settings-section {
     display: flex;
     flex-direction: column;
     gap: 8px;
+}
+
+.aw-composer-settings-section-title {
+    font-size: var(--arc-type-xs);
+    font-weight: 600;
+    color: var(--arc-foreground);
+}
+
+.aw-composer-settings-row {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 10px;
+    min-height: 24px;
+}
+
+.aw-composer-settings-label {
+    font-size: var(--arc-type-xs);
+    color: var(--arc-text-secondary);
+}
+
+.aw-composer-settings-label.ellipsis {
+    flex: 1;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.aw-composer-settings-segmented {
+    flex-shrink: 0;
+}
+
+.aw-composer-settings-hint {
+    font-size: 11px;
+    line-height: 1.4;
+    color: var(--arc-text-muted);
+    white-space: normal;
+}
+
+.aw-composer-settings-link {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: flex-start;
+    gap: 6px;
+    padding: 6px 8px;
+    margin: -2px -4px;
+    border-radius: 6px;
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+    transition: background-color 120ms ease, color 120ms ease;
+}
+
+.aw-composer-settings-link:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+.aw-composer-settings-link-text {
+    font-size: var(--arc-type-xs);
+    font-weight: 500;
 }
 
 .aw-shell-log-viewer {

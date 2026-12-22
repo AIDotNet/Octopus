@@ -133,7 +133,7 @@ public sealed class TerminalCommandBlockLayer : ITerminalRenderLayer
                         SeparatorColor,
                         SeparatorStroke);
 
-                    // Compact status badge on right edge of prompt row.
+                    // Compact status badge on right edge of prompt row with a subtle backdrop so wrapped text stays readable.
                     if (textEngine is not null && block.State is CommandState.Finished or CommandState.Running)
                     {
                         var badgeText = block.State == CommandState.Running
@@ -142,6 +142,11 @@ public sealed class TerminalCommandBlockLayer : ITerminalRenderLayer
                         var layout = GetCachedBadgeLayout(textEngine, badgeText, color, badgeFontSize);
                         var bx = MathF.Max(originX, originX + viewportWidth - layout.Width - 8f);
                         var by = promptY + MathF.Max(0f, (cellH - layout.Height) * 0.5f);
+                        var bgRgb = frame.Palette.Background;
+                        var badgeBackdrop = Color.FromRgba(bgRgb.R, bgRgb.G, bgRgb.B, 235);
+                        var pillRect = new Rect(bx - 4f, promptY + 1f, layout.Width + 8f, MathF.Max(layout.Height + 2f, cellH - 2f));
+                        var pillRr = new RoundRect(pillRect, 4f);
+                        drawingContext.FillRoundRect(in pillRr, badgeBackdrop);
                         layout.Paint(drawingContext, new Point(bx, by));
                     }
                 }

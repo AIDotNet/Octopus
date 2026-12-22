@@ -2948,6 +2948,7 @@
     <unit id="SettingsExpInlineCompletionRemote"><segment><source>Allow inline completion on remote / SSH files</source><target state="translated">允许在远程 / SSH 文件上触发内联补全</target></segment></unit>
     <unit id="SettingsExpInlineCompletionRemoteHint"><segment><source>When enabled, code snippets from remote or SSH files may be sent to your configured model provider for inline suggestions.</source><target state="translated">开启后，远程或 SSH 文件中的代码片段在打字停顿时将发送至已配置的模型提供商。</target></segment></unit>
     <unit id="InlineCompletionHintBadge"><segment><source>Tab accept · Alt+] next</source><target state="translated">Tab 接受 · Alt+] 下一候选</target></segment></unit>
+    <unit id="InlineCompletionNext"><segment><source>Next</source><target state="translated">下一个</target></segment></unit>
     <unit id="EditorChatTooltip"><segment><source>Current-file AI chat</source><target state="translated">当前文件 AI 对话</target></segment></unit>
     <unit id="EditorChatTitle"><segment><source>File AI Chat</source><target state="translated">当前文件对话</target></segment></unit>
     <unit id="EditorChatClear"><segment><source>Clear chat</source><target state="translated">清空对话</target></segment></unit>

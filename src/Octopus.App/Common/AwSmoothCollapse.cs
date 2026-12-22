@@ -25,6 +25,7 @@ public sealed class AwSmoothCollapse : Component
     private double _progress;
     private double _measuredHeight;
     private bool _lastExpanded;
+    private bool _initialized;
     private bool _pendingExpandAfterMount;
     private int _generation;
 
@@ -87,13 +88,25 @@ public sealed class AwSmoothCollapse : Component
         return 1.0 - (inv * inv * inv);
     }
 
-    protected override void OnMount()
+    private void EnsureInitialized()
     {
-        // Snap on initial mount so mounting never plays an entrance animation.
+        if (_initialized)
+        {
+            return;
+        }
+
+        // Snap on initial mount/build so mounting never plays an entrance animation
+        // and never renders an initially-expanded section at opacity 0 before OnMount runs.
+        _initialized = true;
         _lastExpanded = IsExpanded;
         _progress = IsExpanded ? 1.0 : 0.0;
         IsAnimating = false;
         _pendingExpandAfterMount = false;
+    }
+
+    protected override void OnMount()
+    {
+        EnsureInitialized();
     }
 
     protected override void OnUnmount()
@@ -110,6 +123,7 @@ public sealed class AwSmoothCollapse : Component
 
     protected override Node Build()
     {
+        EnsureInitialized();
         var p = Math.Clamp(_progress, 0.0, 1.0);
         var opacity = ComputeOpacity(p);
         var heightStyle = IsAnimating
@@ -191,6 +205,7 @@ public sealed class AwSmoothCollapse : Component
 
         if (!IsMounted)
         {
+            _initialized = true;
             _lastExpanded = IsExpanded;
             _progress = IsExpanded ? 1.0 : 0.0;
             IsAnimating = false;
@@ -317,6 +332,10 @@ public sealed class AwSmoothCollapse : Component
         _progress = target;
         IsAnimating = false;
         ApplyCurrentStyles();
+        if (IsMounted)
+        {
+            Invalidate();
+        }
     }
 
     private void ApplyCurrentStyles()

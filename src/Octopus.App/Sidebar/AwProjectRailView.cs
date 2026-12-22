@@ -2,6 +2,7 @@ using System.Globalization;
 using AwA.Arc;
 using AwA.Arc.Motion;
 using AwAUI;
+using AwAUI.Controls.Primitives;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.App.Common.Icons;
@@ -177,6 +178,7 @@ public sealed class AwProjectRailView : Component
 
                 projectEntries.Add(new AwProjectGroupView
                 {
+                    Key = $"rail-group-{group.Id}",
                     Group = group,
                     Members = members,
                     State = state,
@@ -186,6 +188,7 @@ public sealed class AwProjectRailView : Component
                     DraggingProjectId = _isDragging ? _draggingProjectId : null,
                     DropPlan = _isDragging ? _currentDropPlan : null,
                     OnProjectPointerDown = BeginProjectPress,
+                    OnLayoutHeightChanged = SchedulePillSync,
                 });
             }
         }
@@ -200,7 +203,7 @@ public sealed class AwProjectRailView : Component
         newProjectBtn.Attributes["data-slot"] = "rail-new-project-btn";
         newProjectBtn.Attributes["title"] = newProjectLabel;
         newProjectBtn.Attributes["aria-label"] = newProjectLabel;
-        projectEntries.Add(newProjectBtn);
+        projectEntries.Add(WrapRailTooltip(newProjectBtn, newProjectLabel, "rail-new-project-tip"));
 
         var importLabel = AppLangResources.Get(AppLangResourceKind.ExternalImportTooltip);
         var importBtn = new Div
@@ -212,7 +215,7 @@ public sealed class AwProjectRailView : Component
         importBtn.Attributes["data-slot"] = "rail-import-external-btn";
         importBtn.Attributes["title"] = importLabel;
         importBtn.Attributes["aria-label"] = importLabel;
-        projectEntries.Add(importBtn);
+        projectEntries.Add(WrapRailTooltip(importBtn, importLabel, "rail-import-external-tip"));
 
         // Single gliding spring active pill inside RailEntriesHost
         var currentPillY = _activePillY?.Peek() ?? 0.0;
@@ -293,7 +296,7 @@ public sealed class AwProjectRailView : Component
         return rail;
     }
 
-    private Div BuildBotEntrySlot(AwSidebarState? state)
+    private Node BuildBotEntrySlot(AwSidebarState? state)
     {
         var botActive = state is not null && state.IsBotMode && !state.IsPluginMarketplaceActive;
         var effectiveBotCount = Math.Max(state?.BotCount ?? 0, state?.BotAvatars.Count ?? 0);
@@ -376,11 +379,12 @@ public sealed class AwProjectRailView : Component
             });
         }
 
-        return new Div
+        var slot = new Div
         {
             Class = "octopus-rail-slot",
             Children = slotChildren,
         };
+        return WrapRailTooltip(slot, botTooltip, "rail-bot-tip");
     }
 
     private static Node BuildSingleBotAvatar(AwBotRailAvatar bot)
@@ -543,7 +547,7 @@ public sealed class AwProjectRailView : Component
                 OnPointerLeave = _ => ScheduleOverflowClose(state),
                 Children =
                 [
-                    handleBtn,
+                    WrapRailTooltip(handleBtn, overflowTip, "rail-overflow-tip"),
                     new Div
                     {
                         Class = "octopus-rail-overflow-tray",
@@ -570,7 +574,7 @@ public sealed class AwProjectRailView : Component
         settingsBtn.Attributes["data-slot"] = "rail-settings-btn";
         settingsBtn.Attributes["title"] = settingsLabel;
         settingsBtn.Attributes["aria-label"] = settingsLabel;
-        bottomChildren.Add(settingsBtn);
+        bottomChildren.Add(WrapRailTooltip(settingsBtn, settingsLabel, "rail-settings-tip"));
 
         return bottomChildren;
     }
@@ -617,7 +621,10 @@ public sealed class AwProjectRailView : Component
             slotChildren.Add(new Div { Class = "octopus-rail-pinned-active-bar" });
         }
 
-        slotChildren.Add(marketplaceBtn);
+        slotChildren.Add(WrapRailTooltip(
+            marketplaceBtn,
+            marketplaceTooltip,
+            isPinnedSlot ? "rail-marketplace-pinned-tip" : "rail-marketplace-overflow-tip"));
 
         if (upgradeCount > 0)
         {
@@ -714,16 +721,39 @@ public sealed class AwProjectRailView : Component
             slot.Attributes["data-rail-pill-target"] = "chip:" + project.Id;
         }
 
+        var tip = string.IsNullOrWhiteSpace(project.Path) ? project.Name : $"{project.Name}\n{project.Path}";
+        var slotted = isDragging
+            ? slot
+            : WrapRailTooltip(slot, tip, $"rail-project-tip-{project.Id}");
+
         if (state is null)
         {
-            return slot;
+            return slotted;
         }
 
         return new ContextMenu
         {
             Key = $"rail-project-ctx-{project.Id}",
             Items = BuildProjectContextMenuItems(state, project),
-            Children = [slot],
+            Children = [slotted],
+        };
+    }
+
+    internal static Node WrapRailTooltip(Node child, string? content, string key)
+    {
+        if (string.IsNullOrWhiteSpace(content))
+        {
+            return child;
+        }
+
+        return new Tooltip
+        {
+            Key = key,
+            Content = content,
+            Side = Side.Right,
+            SideOffset = 8f,
+            Class = "octopus-rail-tooltip",
+            Children = [child],
         };
     }
 
@@ -739,61 +769,69 @@ public sealed class AwProjectRailView : Component
         var canMoveUp = siblingIndex > 0;
         var canMoveDown = siblingIndex >= 0 && siblingIndex < siblings.Count - 1;
 
-        return
-        [
-            new ArcMenuItem(
+        var items = new List<ArcMenuItem>
+        {
+            new(
                 Id: "project-rename",
                 Label: AppLangResources.Get(AppLangResourceKind.RenameProject),
                 Icon: ArcIcons.Pencil,
                 OnClick: () => state.RequestRenameProject(project)),
-            new ArcMenuItem(
+            new(
                 Id: "project-appearance",
                 Label: AppLangResources.Get(AppLangResourceKind.ChangeProjectIcon),
                 Icon: ArcIcons.Image,
                 OnClick: () => state.RequestProjectAppearance(project)),
-            new ArcMenuItem(
+            new(
                 Id: "project-relocate",
                 Label: AppLangResources.Get(AppLangResourceKind.RelocateProject),
                 Icon: ArcIcons.FolderOpen,
                 OnClick: () => state.RequestRelocateProject(project)),
             ArcMenuItem.Separator("project-ctx-sep-order"),
-            new ArcMenuItem(
+            new(
                 Id: "project-move-up",
                 Label: isZh ? "上移" : "Move Up",
                 Icon: ArcIcons.ArrowUp,
                 IsEnabled: canMoveUp,
                 OnClick: () => state.RequestMoveProject(project.Id, moveUp: true)),
-            new ArcMenuItem(
+            new(
                 Id: "project-move-down",
                 Label: isZh ? "下移" : "Move Down",
                 Icon: ArcIcons.ArrowDown,
                 IsEnabled: canMoveDown,
                 OnClick: () => state.RequestMoveProject(project.Id, moveUp: false)),
             ArcMenuItem.Separator("project-ctx-sep-tools"),
-            new ArcMenuItem(
+            new(
                 Id: "project-sandbox",
                 Label: isZh ? "配置沙盒" : "Configure Sandbox",
                 Icon: ArcIcons.Box,
                 OnClick: () => state.RequestProjectSandbox(project)),
-            new ArcMenuItem(
+            new(
                 Id: "project-reveal",
                 Label: AppLangResources.Get(AppLangResourceKind.RevealInFileManager),
                 Icon: ArcIcons.FolderOpen,
                 IsEnabled: !string.IsNullOrWhiteSpace(project.Path),
                 OnClick: () => state.RequestRevealProject(project)),
-            new ArcMenuItem(
+            new(
                 Id: "project-toggle-hidden",
                 Label: AppLangResources.Get(project.IsHidden ? AppLangResourceKind.UnhideProject : AppLangResourceKind.HideProject),
                 Icon: project.IsHidden ? ArcIcons.Eye : ArcIcons.EyeOff,
                 OnClick: () => state.RequestSetProjectHidden(project.Id, !project.IsHidden)),
             ArcMenuItem.Separator("project-ctx-sep-danger"),
-            new ArcMenuItem(
+            new(
                 Id: "project-remove",
                 Label: AppLangResources.Get(AppLangResourceKind.RemoveProject),
                 Icon: ArcIcons.Trash2,
                 Danger: true,
                 OnClick: () => state.RequestRemoveProject(project)),
-        ];
+        };
+
+        if (state.ResolvePluginProjectMenuItems?.Invoke(project) is { Count: > 0 } pluginItems)
+        {
+            items.Add(ArcMenuItem.Separator("project-ctx-sep-plugins"));
+            items.AddRange(pluginItems);
+        }
+
+        return items;
     }
 
     internal static Div BuildProjectChip(

@@ -547,6 +547,38 @@ public sealed class ExplorerAnimationsTests
         Assert.Equal(0, clock.PendingCount);
     }
 
+    [Fact]
+    public void AwSmoothCollapse_mounted_expanded_starts_fully_visible_without_opacity_zero()
+    {
+        using var session = AwTestApp.Fresh();
+        var clock = new ManualUIClock();
+
+        AwSmoothCollapse? collapse = null;
+        var harness = new CollapseHarnessComponent
+        {
+            IsExpanded = true,
+            LazyMount = true,
+            ClockOverride = clock,
+            MotionLevelOverride = static () => ArcMotionLevel.Full,
+            OnCollapseCreated = c => collapse = c,
+        };
+
+        using var handle = session.MountNode(harness, new Size(320, 240));
+        session.PumpFrames(1);
+
+        Assert.NotNull(collapse);
+        Assert.False(collapse!.IsAnimating);
+        Assert.Equal(1.0, collapse.Progress);
+        Assert.True(collapse.IsContentMounted);
+        Assert.NotNull(FindByAttribute(handle.Root.RootElement, "data-slot", "lazy-collapse-body"));
+
+        var outer = Assert.IsType<Element>(FindByAttribute(handle.Root.RootElement, "data-slot", "collapse-harness-outer"));
+        Assert.Equal("true", outer.GetAttribute("data-expanded"));
+        Assert.Equal("1", outer.GetAttribute("data-collapse-progress"));
+        Assert.Contains("opacity:1;", outer.GetAttribute("style") ?? string.Empty, StringComparison.Ordinal);
+        Assert.Equal(0, clock.PendingCount);
+    }
+
     private static void AdvanceClock(ManualUIClock clock, int steps, double stepMs)
     {
         var delta = TimeSpan.FromMilliseconds(stepMs);
@@ -726,6 +758,7 @@ public sealed class ExplorerAnimationsTests
             {
                 IsExpanded = IsExpanded,
                 LazyMount = LazyMount,
+                DataSlot = "collapse-harness-outer",
                 ClockOverride = ClockOverride,
                 MotionLevelOverride = MotionLevelOverride,
                 LazyContent = static () => new Div

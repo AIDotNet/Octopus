@@ -50,11 +50,36 @@
     outline: none;
 }
 
+.octopus-titlebar {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    height: var(--octopus-top-row-height, 34px);
+    min-height: var(--octopus-top-row-height, 34px);
+    padding: 0 8px 0 0;
+    gap: 8px;
+    background-color: var(--octopus-theme-side-bar-background, var(--arc-surface-muted));
+    border-bottom: 1px solid var(--octopus-theme-side-bar-border, var(--arc-border-subtle));
+    flex-shrink: 0;
+}
+
+.octopus-titlebar-drag {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    flex: 1;
+    min-width: 0;
+    height: 100%;
+    gap: 6px;
+    overflow: hidden;
+}
+
 .octopus-titlebar-actions {
     display: flex;
     flex-direction: row;
     align-items: center;
-    gap: 2px;
+    gap: 3px;
     height: 100%;
     flex-shrink: 0;
 }
@@ -849,14 +874,34 @@
     display: flex;
     flex-direction: column;
     min-width: 260px;
-    max-width: 420px;
-    max-height: 480px;
+    max-width: 480px;
+    max-height: 560px;
     border-radius: 10px;
     background-color: var(--arc-surface-raised, var(--arc-surface));
     border: 1px solid var(--arc-border);
     box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.22);
     overflow: hidden;
     animation: octopus-popover-in 120ms ease-out;
+}
+
+.octopus-plugin-dialog {
+    display: flex;
+    flex-direction: column;
+    border-radius: 12px;
+    background-color: var(--arc-surface-raised, var(--arc-surface));
+    border: 1px solid var(--arc-border);
+    box-shadow: 0 20px 48px rgba(0, 0, 0, 0.48), 0 4px 12px rgba(0, 0, 0, 0.24);
+    overflow: hidden;
+}
+
+.octopus-plugin-dialog-body {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-height: 0;
+    padding: 12px 14px;
+    overflow-y: auto;
+    overflow-x: hidden;
 }
 
 .octopus-plugin-popover-header {
@@ -1656,6 +1701,7 @@
 }
 
 .octopus-status-dot.online { background-color: var(--arc-success); }
+.octopus-status-dot.working { background-color: var(--arc-accent); }
 .octopus-status-dot.waiting { background-color: var(--arc-warning); }
 .octopus-status-dot.danger { background-color: var(--arc-danger); }
 .octopus-status-dot.offline { background-color: var(--arc-text-muted); }
@@ -1805,18 +1851,89 @@
     color: var(--arc-accent-strong);
 }
 
+.octopus-detached-identity {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    height: 24px;
+    gap: 6px;
+    min-width: 0;
+    max-width: 100%;
+    margin: 0 4px 0 2px;
+    padding: 0 10px 0 7px;
+    border-radius: 999px;
+    background-color: var(--octopus-theme-capsule-background, var(--arc-surface));
+    border: 1px solid var(--octopus-theme-capsule-border, var(--arc-border-subtle));
+    box-shadow: 0 1px 2px rgba(15, 23, 42, 0.06);
+    overflow: hidden;
+}
+
+.octopus-detached-identity-icon {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 16px;
+    flex-shrink: 0;
+}
+
+.octopus-detached-identity-title {
+    font-size: var(--arc-type-sm, 12px);
+    font-weight: 600;
+    color: var(--arc-foreground);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    max-width: 280px;
+}
+
+.octopus-detached-identity-sep {
+    font-size: var(--arc-type-xs, 11px);
+    color: var(--arc-text-muted);
+    opacity: 0.6;
+    flex-shrink: 0;
+}
+
+.octopus-detached-identity-subtitle {
+    font-size: var(--arc-type-xs, 11.5px);
+    font-weight: 500;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    max-width: 160px;
+    flex-shrink: 0;
+}
+
+.octopus-detached-tool.active {
+    color: var(--arc-accent-strong);
+    background-color: var(--arc-accent-subtle);
+}
+
+.octopus-detached-tool.active:hover {
+    color: var(--arc-accent-strong);
+    background-color: var(--arc-accent-subtle);
+}
+
+.octopus-detached-close:hover {
+    color: var(--arc-danger);
+    background-color: var(--arc-danger-subtle);
+}
+
 .octopus-detached-capsule {
     position: relative;
     display: flex;
     flex-direction: row;
     align-items: center;
     gap: 8px;
-    padding: 6px 12px;
+    padding: 0 8px 0 10px;
     border-radius: 24px;
     background-color: var(--octopus-theme-side-bar-background, var(--arc-surface));
     border: 1px solid var(--arc-border);
     width: 100%;
     height: 100%;
+    overflow: hidden;
 }
 
 .octopus-detached-capsule.waiting {

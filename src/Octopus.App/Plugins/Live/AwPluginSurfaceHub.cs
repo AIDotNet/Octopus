@@ -26,15 +26,18 @@ public sealed class AwPluginSurfaceHub
 {
     private readonly Func<PluginManager> _managerAccessor;
     private readonly Func<bool, string?, Task<string?>> _pickPathAsync;
+    private readonly Func<string?, string?, Task<string?>> _pickSavePathAsync;
     private readonly ConcurrentDictionary<(string PluginId, string InstanceId), IAwPluginLiveSurfaceReceiver> _surfaces = new();
 
     public AwPluginSurfaceHub(
         Func<PluginManager> managerAccessor,
-        Func<bool, string?, Task<string?>>? pickPathAsync = null)
+        Func<bool, string?, Task<string?>>? pickPathAsync = null,
+        Func<string?, string?, Task<string?>>? pickSavePathAsync = null)
     {
         ArgumentNullException.ThrowIfNull(managerAccessor);
         _managerAccessor = managerAccessor;
         _pickPathAsync = pickPathAsync ?? (static (_, _) => Task.FromResult<string?>(null));
+        _pickSavePathAsync = pickSavePathAsync ?? ((title, _) => _pickPathAsync(false, title));
     }
 
     public int ActiveSurfaceCount => _surfaces.Count;
@@ -132,6 +135,8 @@ public sealed class AwPluginSurfaceHub
     }
 
     internal Task<string?> PickPathAsync(bool folder, string? title) => _pickPathAsync(folder, title);
+
+    internal Task<string?> PickSavePathAsync(string? title, string? defaultName) => _pickSavePathAsync(title, defaultName);
 
     private sealed class AwPluginLiveEventSink(AwPluginSurfaceHub hub, PluginHost host, string instanceId) : IAwPluginUiEventSink
     {
@@ -248,7 +253,14 @@ public sealed class AwPluginLiveSurface : IAwPluginLiveSurfaceReceiver, IAsyncDi
         get { lock (_gate) return _savedState?.DeepClone(); }
     }
 
+    public bool IsDisposed
+    {
+        get { lock (_gate) return _disposed; }
+    }
+
     public event EventHandler? Updated;
+
+    public event EventHandler? Disposed;
 
     public void OnTreeUpdated(JsonNode? tree)
     {
@@ -445,6 +457,7 @@ public sealed class AwPluginLiveSurface : IAwPluginLiveSurfaceReceiver, IAsyncDi
         }
 
         _hub.Detach(PluginId, InstanceId, this);
+        Disposed?.Invoke(this, EventArgs.Empty);
         if (Host.State != PluginHostState.Running)
         {
             return;

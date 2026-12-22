@@ -131,7 +131,11 @@ public sealed record AwPluginDialogRecord(
     string Title,
     string Size,
     JsonNode? Tree,
-    IAwPluginUiEventSink EventSink);
+    IAwPluginUiEventSink EventSink,
+    AwPluginLiveSurface? Surface = null,
+    double? Width = null,
+    double? Height = null,
+    double? MaxHeight = null);
 
 /// <summary>One progress reporter started by a plugin via <c>ui.withProgress</c>.</summary>
 public sealed record AwPluginProgressRecord(

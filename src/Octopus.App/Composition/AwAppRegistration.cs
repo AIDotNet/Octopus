@@ -163,7 +163,8 @@ internal static class AwAppRegistration
             sp.GetRequiredService<AwExplorerPanelState>(),
             sp.GetRequiredService<AwPlatformServices>(),
             sp.GetRequiredService<AwDeferredPluginWorkbenchModule>(),
-            sp.GetService<AwDeferredTextEditorBufferProvider>()));
+            sp.GetService<AwDeferredTextEditorBufferProvider>(),
+            gitService: sp.GetService<IGitService>()));
 
         services.TryAddSingleton(static sp => new BotScheduleMcpServer(
             sp.GetRequiredService<IBotService>(),

@@ -151,6 +151,16 @@ if [ -x "$METADATA_PROCESSOR" ]; then
 fi
 
 cp "$SCRIPT_DIR/ExtensionInfo.plist" "$APPEX_DIR/Info.plist"
-codesign --force --sign - "$APPEX_DIR" >/dev/null 2>&1 || true
+cat > "$OUT_DIR/Extension.entitlements" <<'ENTITLEMENTS'
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+  <key>com.apple.security.application-groups</key>
+  <array><string>group.com.aidotnet.octopus.mobile</string></array>
+</dict>
+</plist>
+ENTITLEMENTS
+codesign --force --sign - --entitlements "$OUT_DIR/Extension.entitlements" "$APPEX_DIR" >/dev/null 2>&1 || true
 
 echo "Built iOS Widgets & Control Center ($RID): $OUT_DIR/libOctopusLiveActivityBridge.a + $APPEX_DIR"

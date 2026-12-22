@@ -30,6 +30,18 @@ public sealed class AwItemRowView : Component
 
     public bool IsFinishedSubagentsExpanded { get; set; }
 
+    /// <summary>True for top-level session rows (false for nested spawned child rows).</summary>
+    public bool IsTopLevel { get; set; } = true;
+
+    /// <summary>True when this row participates in drag-and-drop reordering and should reveal a hover drag grip.</summary>
+    public bool CanReorder { get; set; }
+
+    /// <summary>True while this row is actively lifted and dragged.</summary>
+    public bool IsDragging { get; set; }
+
+    /// <summary>Optional guard invoked before activating the row on click (suppresses stray clicks after drag release).</summary>
+    public Func<bool>? ShouldSuppressClick { get; set; }
+
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
@@ -109,7 +121,41 @@ public sealed class AwItemRowView : Component
                     },
                 ],
             };
+            pill.Attributes["data-slot"] = "session-subagents-toggle";
             statusNodes.Add(pill);
+        }
+
+        if (!string.IsNullOrWhiteSpace(item.DecorationBadge))
+        {
+            var decColor = item.DecorationColor?.Trim().ToLowerInvariant() switch
+            {
+                "danger" or "error" => "var(--arc-danger)",
+                "warning" or "warn" => "var(--arc-warning)",
+                "success" => "var(--arc-success)",
+                "accent" or "info" => "var(--arc-accent)",
+                _ => "var(--arc-text-secondary)",
+            };
+            var decPill = new Span
+            {
+                Attributes =
+                {
+                    ["data-slot"] = "plugin-item-decoration",
+                },
+                Style = $"display:inline-flex;align-items:center;height:16px;padding:0 5px;border-radius:999px;background-color:var(--arc-surface-muted);border:1px solid {decColor};font-family:var(--arc-font-mono);font-size:10px;font-weight:600;color:{decColor};flex-shrink:0;",
+                Children = { new Text(item.DecorationBadge) },
+            };
+            if (!string.IsNullOrWhiteSpace(item.DecorationTooltip))
+            {
+                statusNodes.Add(new Tooltip
+                {
+                    Content = item.DecorationTooltip,
+                    Children = new NodeList { decPill },
+                });
+            }
+            else
+            {
+                statusNodes.Add(decPill);
+            }
         }
 
         if (!string.IsNullOrWhiteSpace(item.ModelName))
@@ -151,7 +197,26 @@ public sealed class AwItemRowView : Component
         var titleNode = new Text(item.Title) { Class = "octopus-session-row-title" };
         titleNode.Attributes["title"] = item.Title;
 
-        var line1Children = new NodeList { iconNode, titleNode };
+        var iconSlotChildren = new NodeList { iconNode };
+        if (IsTopLevel && CanReorder)
+        {
+            var dragHandle = new Div
+            {
+                Class = "octopus-item-drag-handle",
+                Children = [new Svg(AwSidebarStyles.GripVerticalIcon) { Style = "width:12px;height:12px;" }],
+            };
+            dragHandle.Attributes["data-slot"] = "session-drag-handle";
+            dragHandle.Attributes["title"] = AppLangResources.Get(AppLangResourceKind.DragToReorder);
+            iconSlotChildren.Add(dragHandle);
+        }
+
+        var iconSlot = new Div
+        {
+            Class = "octopus-session-icon-slot",
+            Children = iconSlotChildren,
+        };
+
+        var line1Children = new NodeList { iconSlot, titleNode };
         if (statusNodes.Count > 0)
         {
             line1Children.Add(new Div
@@ -263,7 +328,7 @@ public sealed class AwItemRowView : Component
             Class = rowClass,
             OnClick = e =>
             {
-                if (AwSidebarStyles.IsContextMenuGesture(e))
+                if (AwSidebarStyles.IsContextMenuGesture(e) || ShouldSuppressClick?.Invoke() == true)
                 {
                     return;
                 }
@@ -272,7 +337,7 @@ public sealed class AwItemRowView : Component
             },
             OnDoubleClick = e =>
             {
-                if (AwSidebarStyles.IsContextMenuGesture(e))
+                if (AwSidebarStyles.IsContextMenuGesture(e) || ShouldSuppressClick?.Invoke() == true)
                 {
                     return;
                 }
@@ -283,6 +348,10 @@ public sealed class AwItemRowView : Component
             Children = rowChildren,
         };
         row.Attributes["data-session-row"] = item.Id;
+        if (IsTopLevel)
+        {
+            row.Attributes["data-session-top-row"] = item.Id;
+        }
 
         Node rowNode = State is null
             ? row
@@ -339,11 +408,14 @@ public sealed class AwItemRowView : Component
                 {
                     childNodes.Add(new AwItemRowView
                     {
+                        Key = $"session-child-{child.Id}",
                         Item = child,
                         State = State,
                         IsActive = string.Equals(State?.ActiveSessionId, child.Id, StringComparison.Ordinal),
                         IsSubagentsExpanded = State?.AreSubagentsExpanded(child.Id) == true,
                         IsFinishedSubagentsExpanded = State?.AreFinishedSubagentsExpanded(child.Id) == true,
+                        IsTopLevel = false,
+                        CanReorder = false,
                     });
                 }
 
@@ -365,67 +437,101 @@ public sealed class AwItemRowView : Component
             });
         }
 
-        return new Div
+        if (!IsTopLevel)
         {
-            Style = "display:flex;flex-direction:column;gap:1px;",
+            return new Div
+            {
+                Style = "display:flex;flex-direction:column;gap:1px;",
+                Children = wrapperChildren,
+            };
+        }
+
+        var liftBackdrop = new Div { Class = "octopus-item-lift-backdrop" };
+        liftBackdrop.Attributes["data-slot"] = "session-lift-backdrop";
+
+        var content = new Div
+        {
+            Class = "octopus-session-row-content",
             Children = wrapperChildren,
         };
+
+        var root = new Div
+        {
+            Class = IsDragging ? "octopus-session-row-root dragging" : "octopus-session-row-root",
+            Children = [liftBackdrop, content],
+        };
+        root.Attributes["data-session-drag-slot"] = item.Id;
+        root.Attributes["data-draggable"] = CanReorder ? "true" : "false";
+        if (IsDragging)
+        {
+            root.Attributes["data-dragging"] = "true";
+        }
+
+        return root;
     }
 
     private static IReadOnlyList<ArcMenuItem> BuildSessionContextMenuItems(AwSidebarState state, AwSessionRowItem item)
     {
         var canRestart = item.Kind is ProjectItemKind.Agent or ProjectItemKind.Terminal;
-        return
-        [
-            new ArcMenuItem(
+        var items = new List<ArcMenuItem>
+        {
+            new(
                 Id: "session-rename",
                 Label: AppLangResources.Get(AppLangResourceKind.Rename),
                 Icon: ArcIcons.Pencil,
                 OnClick: () => state.RequestRenameSession(item)),
-            new ArcMenuItem(
+            new(
                 Id: "session-close",
                 Label: AppLangResources.Get(AppLangResourceKind.CloseItem),
                 Icon: ArcIcons.X,
                 OnClick: () => state.CloseSession(item)),
-            new ArcMenuItem(
+            new(
                 Id: "session-restart",
                 Label: AppLangResources.Get(AppLangResourceKind.Restart),
                 Icon: ArcIcons.RotateCw,
                 IsEnabled: canRestart,
                 OnClick: () => state.RequestRestartSession(item)),
-            new ArcMenuItem(
+            new(
                 Id: "session-popout",
                 Label: AppLangResources.Get(item.IsDetached ? AppLangResourceKind.FocusDetachedWindow : AppLangResourceKind.OpenInNewWindow),
                 Icon: ArcIcons.ExternalLink,
                 OnClick: () => state.RequestPopout(item)),
             ArcMenuItem.Separator("session-ctx-sep-dir"),
-            new ArcMenuItem(
+            new(
                 Id: "session-reveal-dir",
                 Label: AppLangResources.Get(AppLangResourceKind.RevealInFileManager),
                 Icon: ArcIcons.FolderOpen,
                 OnClick: () => state.RequestRevealSessionDirectory(item)),
-            new ArcMenuItem(
+            new(
                 Id: "session-copy-dir",
                 Label: AppLangResources.Get(AppLangResourceKind.ExplorerCopyPath),
                 Icon: ArcIcons.Copy,
                 OnClick: () => state.RequestCopySessionDirectory(item)),
             ArcMenuItem.Separator("session-ctx-sep-order"),
-            new ArcMenuItem(
+            new(
                 Id: "session-pin",
                 Label: AppLangResources.Get(item.IsPinned ? AppLangResourceKind.UnpinItem : AppLangResourceKind.PinItem),
                 Icon: item.IsPinned ? AwSidebarStyles.PinOffIcon : ArcIcons.Pin,
                 OnClick: () => state.RequestSetSessionPinned(item.Id, !item.IsPinned)),
-            new ArcMenuItem(
+            new(
                 Id: "session-move-top",
                 Label: AppLangResources.Get(AppLangResourceKind.MoveItemToTop),
                 Icon: ArcIcons.ArrowUp,
                 OnClick: () => state.RequestMoveSessionToEdge(item.Id, toTop: true)),
-            new ArcMenuItem(
+            new(
                 Id: "session-move-bottom",
                 Label: AppLangResources.Get(AppLangResourceKind.MoveItemToBottom),
                 Icon: ArcIcons.ArrowDown,
                 OnClick: () => state.RequestMoveSessionToEdge(item.Id, toTop: false)),
-        ];
+        };
+
+        if (state.ResolvePluginItemMenuItems?.Invoke(item) is { Count: > 0 } pluginItems)
+        {
+            items.Add(ArcMenuItem.Separator("session-ctx-sep-plugins"));
+            items.AddRange(pluginItems);
+        }
+
+        return items;
     }
 
     protected override bool PropsEqual(Component other) =>
@@ -434,7 +540,11 @@ public sealed class AwItemRowView : Component
         && ReferenceEquals(o.State, State)
         && o.IsActive == IsActive
         && o.IsSubagentsExpanded == IsSubagentsExpanded
-        && o.IsFinishedSubagentsExpanded == IsFinishedSubagentsExpanded;
+        && o.IsFinishedSubagentsExpanded == IsFinishedSubagentsExpanded
+        && o.IsTopLevel == IsTopLevel
+        && o.CanReorder == CanReorder
+        && o.IsDragging == IsDragging
+        && ReferenceEquals(o.ShouldSuppressClick, ShouldSuppressClick);
 
     protected override void AdoptProps(Component other)
     {
@@ -444,5 +554,9 @@ public sealed class AwItemRowView : Component
         IsActive = o.IsActive;
         IsSubagentsExpanded = o.IsSubagentsExpanded;
         IsFinishedSubagentsExpanded = o.IsFinishedSubagentsExpanded;
+        IsTopLevel = o.IsTopLevel;
+        CanReorder = o.CanReorder;
+        IsDragging = o.IsDragging;
+        ShouldSuppressClick = o.ShouldSuppressClick;
     }
 }

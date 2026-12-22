@@ -41,8 +41,8 @@ public sealed record ComposedTheme(
 
 public static class ThemeComposer
 {
-    /// <summary>Octopus's own corner scale when nothing else is said (ThemeService uses <c>ArcCornerStyle.Scale(0.4)</c>).</summary>
-    public const double DefaultCorners = 0.4;
+    /// <summary>Octopus's own corner scale when nothing else is said (ThemeService uses <c>ArcCornerStyle.Half</c>).</summary>
+    public const double DefaultCorners = 0.5;
     public const double BlockingContrast = 3.0;
     public const double RecommendedContrast = 4.5;
 

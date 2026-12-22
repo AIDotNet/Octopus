@@ -324,7 +324,8 @@ public sealed class AwPluginViewsHost : IDisposable
         string viewId,
         JsonNode? initialState = null,
         string? titleOverride = null,
-        CancellationToken cancellationToken = default)
+        CancellationToken cancellationToken = default,
+        bool notifyOpened = true)
     {
         var descriptor = Find(viewId)
             ?? throw new PluginApiException("NotFound", $"View \"{viewId}\" is not contributed by an enabled plugin.");
@@ -336,7 +337,17 @@ public sealed class AwPluginViewsHost : IDisposable
         if (descriptor.Contribution.Singleton != ViewSingleton.None
             && _openViews.TryGetValue(viewId, out var existing))
         {
-            return existing;
+            if (!existing.IsDisposed)
+            {
+                if (notifyOpened)
+                {
+                    ViewOpened?.Invoke(this, existing);
+                }
+
+                return existing;
+            }
+
+            _openViews.TryRemove(new KeyValuePair<string, AwPluginLiveSurface>(viewId, existing));
         }
 
         var seq = Interlocked.Increment(ref _nextInstance);
@@ -393,8 +404,13 @@ public sealed class AwPluginViewsHost : IDisposable
             titleOverride ?? descriptor.DisplayTitle,
             tree,
             canSave);
+        surface.Disposed += (_, _) => _openViews.TryRemove(new KeyValuePair<string, AwPluginLiveSurface>(viewId, surface));
         _openViews[viewId] = surface;
-        ViewOpened?.Invoke(this, surface);
+        if (notifyOpened)
+        {
+            ViewOpened?.Invoke(this, surface);
+        }
+
         return surface;
     }
 

@@ -1317,6 +1317,296 @@ public sealed class ShellWorkspaceTests
     }
 
     [Fact]
+    public void Detached_session_chrome_aligns_single_row_and_clears_macos_traffic_lights()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "devin",
+            AgentName = "Devin CLI",
+            WorkingDirectory = session.Paths.Root,
+        };
+        var agentView = new AwAgentGuiTabView
+        {
+            State = state,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+            OnDetachSession = static () => { },
+        };
+
+        var fakeWindow = new Window(new WindowOptions
+        {
+            Title = "单独打包 iOS 并通过 Edge 提交审核",
+            Size = new Size(960, 680),
+            Decorations = WindowDecorations.ExtendClientArea,
+        });
+        var chrome = new AwWindowChromeController(captionStyleOverride: WindowCaptionStyle.MacOS);
+        chrome.Attach(fakeWindow, WindowDecorations.ExtendClientArea);
+
+        var model = new DetachedSessionWindowModel(
+            "detached-chrome-test",
+            DetachedSessionKind.ProjectAgent,
+            "单独打包 iOS 并通过 Edge 提交审核",
+            "Octopus",
+            agentId: "devin",
+            hasRightPanel: true);
+
+        using var themeService = new AwThemeService(session.Settings);
+        var host = new DetachedSessionWindowHost
+        {
+            Model = model,
+            Chrome = chrome,
+            ThemeService = themeService,
+            SessionContent = agentView,
+            RightDrawerContent = new Div { Children = [new Text("Inspector")] },
+        };
+
+        using (var mounted = session.MountNode(host, new Size(960, 680)))
+        {
+            session.PumpFrames(2);
+
+            var chromeEl = FindByAttr(mounted.Root.RootElement, "data-slot", "detached-normal-chrome");
+            var insetEl = FindByAttr(mounted.Root.RootElement, "data-slot", "detached-traffic-inset");
+            var identityEl = FindByAttr(mounted.Root.RootElement, "data-slot", "detached-identity-capsule");
+            var actionsEl = FindByAttr(mounted.Root.RootElement, "data-slot", "detached-titlebar-actions");
+            var contentEl = FindByAttr(mounted.Root.RootElement, "data-slot", "detached-session-content");
+
+            Assert.NotNull(chromeEl);
+            Assert.NotNull(insetEl);
+            Assert.NotNull(identityEl);
+            Assert.NotNull(actionsEl);
+            Assert.NotNull(contentEl);
+
+            var chromeRect = chromeEl!.GetBoundingRect();
+            var insetRect = insetEl!.GetBoundingRect();
+            var identityRect = identityEl!.GetBoundingRect();
+            var actionsRect = actionsEl!.GetBoundingRect();
+            var contentRect = contentEl!.GetBoundingRect();
+
+            // Single horizontal top row, not stacked onto two rows.
+            Assert.InRange(chromeRect.Height, 28f, 44f);
+            Assert.True(insetRect.Width >= AwWindowChromeController.MacTrafficLightMinimumInset - 1f, $"Expected >=72px inset, got {insetRect.Width}");
+            Assert.True(identityRect.X >= insetRect.Right - 0.5f, $"Identity capsule X={identityRect.X} overlapped traffic inset Right={insetRect.Right}");
+            Assert.True(actionsRect.X > identityRect.Right, $"Actions X={actionsRect.X} should sit to the right of identity Right={identityRect.Right}");
+            Assert.True(actionsRect.Right > 900f && actionsRect.Right <= 961f, $"Actions should align to right edge, got Right={actionsRect.Right}");
+            Assert.True(MathF.Abs((identityRect.Y + (identityRect.Height / 2f)) - (actionsRect.Y + (actionsRect.Height / 2f))) < 4f, "Identity and right toolbar should share the same vertical center");
+            Assert.True(contentRect.Y >= chromeRect.Bottom - 0.5f);
+            Assert.True(contentRect.Height > 600f, $"Content should fill remaining height, got {contentRect.Height}");
+
+            // Redundant detach button in agent header is hidden while already detached.
+            Assert.True(state.IsDetached);
+            Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "agent-header-detach"));
+        }
+
+        Assert.False(state.IsDetached);
+    }
+
+    [Fact]
+    public void Detached_session_window_focuses_composer_input_on_open_and_capsule_expand()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+        var agentView = new AwAgentGuiTabView
+        {
+            State = state,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+        };
+        var model = new DetachedSessionWindowModel(
+            "detached-focus-agent",
+            DetachedSessionKind.ProjectAgent,
+            "Claude",
+            "Octopus",
+            agentId: "claude");
+
+        using var themeService = new AwThemeService(session.Settings);
+        var host = new DetachedSessionWindowHost
+        {
+            Model = model,
+            ThemeService = themeService,
+            SessionContent = agentView,
+        };
+
+        using (var mounted = session.MountNode(host, new Size(960, 680)))
+        {
+            session.PumpFrames(2);
+            var composerInput = FindFirstInputElement(mounted.Root.RootElement);
+            Assert.NotNull(composerInput);
+            Assert.True(composerInput!.IsFocused, "Composer textarea should be focused automatically when detached window opens");
+
+            // Collapse to mini capsule and expand back -> composer regains focus.
+            model.ToggleMiniCapsule();
+            session.PumpFrames(2);
+            Assert.NotNull(FindByAttr(mounted.Root.RootElement, "data-slot", "detached-capsule"));
+
+            model.ExpandFromCapsule();
+            session.PumpFrames(2);
+            var restoredInput = FindFirstInputElement(mounted.Root.RootElement);
+            Assert.NotNull(restoredInput);
+            Assert.True(restoredInput!.IsFocused, "Composer textarea should regain focus when expanding from mini capsule");
+        }
+
+        // Fallback generic input (e.g. Bot room / chat view with TextInput) also receives focus on open.
+        var genericModel = new DetachedSessionWindowModel(
+            "detached-focus-bot",
+            DetachedSessionKind.BotChat,
+            "Helper Bot");
+        var genericHost = new DetachedSessionWindowHost
+        {
+            Model = genericModel,
+            ThemeService = themeService,
+            SessionContent = new Div
+            {
+                Attributes = { ["data-slot"] = "remote-bot-composer" },
+                Children = [new AwA.Arc.Input { Placeholder = "Message..." }],
+            },
+        };
+
+        using var genericMounted = session.MountNode(genericHost, new Size(960, 680));
+        session.PumpFrames(2);
+        var genericInput = FindFirstInputElement(genericMounted.Root.RootElement);
+        Assert.NotNull(genericInput);
+        Assert.True(genericInput!.IsFocused, "Fallback composer input should be focused automatically in detached window");
+    }
+
+    [Fact]
+    public void DetachedSessionWindowManager_and_new_agent_tab_focus_composer_input_by_default()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        AwAgentGuiTabView CreateFactoryView() => new()
+        {
+            State = state,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+        };
+
+        var registry = new AwTabContentRegistry((_, item) =>
+            new AwTabContentHandle(
+                item.Id,
+                item.Kind,
+                CreateFactoryView(),
+                viewFactory: CreateFactoryView,
+                onFocus: () => state.Composer.RequestFocus()));
+
+        var project = new Project { Id = "proj-focus", Name = "Octopus", Path = session.Paths.Root };
+        using var dock = new AwProjectDockController(project, registry);
+        var agentItem = new ProjectItem { Id = "agent-focus-1", Kind = ProjectItemKind.Agent, Title = "Claude", AgentId = "claude" };
+        dock.OpenItem(agentItem, activate: true);
+
+        var application = new OctopusAwApplication(
+            settings: session.Settings,
+            platform: session.Platform,
+            shellFactory: _ => new AwWorkspaceView
+            {
+                ProjectDock = dock,
+                HasProject = true,
+            },
+            shutdownMode: ShutdownMode.OnExplicitShutdown);
+
+        Exception? captured = null;
+        var verified = false;
+        var started = false;
+
+        using var builder = AwAppBuilder.Create()
+            .UsePlatform(session.Platform)
+            .UseRenderer(session.Renderer)
+            .UseTextEngine(session.TextEngine)
+            .UseShutdownMode(ShutdownMode.OnExplicitShutdown)
+            .ConfigureHost(host =>
+            {
+                host.Root.UseArcFonts();
+                application.ThemeService?.Attach(host.Root);
+
+                if (started)
+                {
+                    return;
+                }
+
+                started = true;
+                session.Platform.Dispatcher.Post(() =>
+                {
+                    try
+                    {
+                        session.PumpFrames(3);
+                        var desktop = Assert.IsType<DesktopApplicationLifetime>(application.Lifetime);
+                        var mainWindow = desktop.MainWindow!;
+                        var manager = application.DetachedWindows!;
+
+                        // 1. Newly opened Agent tab in main window defaults focus to its composer input.
+                        var mainInput = FindFirstInputElement(mainWindow.Host!.Root.RootElement);
+                        Assert.NotNull(mainInput);
+                        Assert.True(mainInput!.IsFocused, "New Agent tab should default focus to composer input");
+
+                        // 2. Detaching into a standalone window defaults focus to the detached window's composer input.
+                        var model = new DetachedSessionWindowModel(agentItem.Id, DetachedSessionKind.ProjectAgent, "Claude", "Octopus", "claude");
+                        Assert.True(manager.Detach(
+                            model,
+                            placeholder => dock.DetachToWindow(agentItem.Id, placeholder),
+                            content => dock.ReattachFromWindow(agentItem.Id, content),
+                            owner: mainWindow));
+
+                        var detachedWin = manager.FindWindow(agentItem.Id);
+                        Assert.NotNull(detachedWin);
+                        session.PumpFrames(3);
+
+                        var detachedInput = FindFirstInputElement(detachedWin!.Host!.Root.RootElement);
+                        Assert.NotNull(detachedInput);
+                        Assert.True(detachedInput!.IsFocused, "Detached standalone window should default focus to composer input");
+
+                        verified = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        captured = ex;
+                    }
+                    finally
+                    {
+                        application.Lifetime?.Shutdown(0);
+                    }
+                });
+            });
+
+        var exitCode = builder.RunApplication(application);
+        if (captured is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(captured).Throw();
+        }
+
+        Assert.Equal(0, exitCode);
+        Assert.True(verified);
+    }
+
+    private static InputElement? FindFirstInputElement(Element root)
+    {
+        if (root is InputElement input)
+        {
+            return input;
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindFirstInputElement(child) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    [Fact]
     public void DetachedSessionWindowManager_guards_mounted_component_fallback_without_viewFactory()
     {
         using var session = AwTestApp.Fresh();

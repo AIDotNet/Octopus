@@ -1013,15 +1013,18 @@
              data-popover-key="@_activePluginPopoverKey"
              style="@PluginPopoverStyle"
              @onpointerdown="@(e => e.StopPropagation())">
-            <div class="octopus-plugin-popover-header">
-                <text class="octopus-plugin-popover-title">@_activePluginPopoverTitle</text>
-                <div class="octopus-plugin-popover-close"
-                     data-action="close-plugin-popover"
-                     aria-label="@AwSettingsText.Bi("关闭", "Close")"
-                     @onclick="@(() => ClosePluginPopover())">
-                    <Icon Document="@ArcIcons.X" Size="13px" />
+            @if (!string.IsNullOrWhiteSpace(popoverSurface.ErrorMessage) || popoverSurface.IsLoading)
+            {
+                <div class="octopus-plugin-popover-header">
+                    <text class="octopus-plugin-popover-title">@_activePluginPopoverTitle</text>
+                    <div class="octopus-plugin-popover-close"
+                         data-action="close-plugin-popover"
+                         aria-label="@AwSettingsText.Bi("关闭", "Close")"
+                         @onclick="@(() => ClosePluginPopover())">
+                        <Icon Document="@ArcIcons.X" Size="13px" />
+                    </div>
                 </div>
-            </div>
+            }
             <div class="octopus-plugin-popover-body">
                 @if (!string.IsNullOrWhiteSpace(popoverSurface.ErrorMessage))
                 {
@@ -1037,6 +1040,35 @@
                 {
                     @popoverSurface.RenderNode()
                 }
+            </div>
+        </div>
+    }
+
+    @if (_activePluginDialog is { } pluginDialog)
+    {
+        <div class="octopus-modal-scrim centered"
+             style="z-index: 54;"
+             data-slot="plugin-modal-dialog-scrim"
+             @onpointerdown="@(_ => CloseActivePluginDialog())">
+            <div class="octopus-plugin-dialog"
+                 data-slot="plugin-modal-dialog"
+                 data-plugin-id="@pluginDialog.PluginId"
+                 style="@PluginDialogStyle"
+                 @onpointerdown="@(e => e.StopPropagation())">
+                <div class="octopus-plugin-popover-header">
+                    <text class="octopus-plugin-popover-title">@pluginDialog.Title</text>
+                    <div class="octopus-plugin-popover-close"
+                         data-action="close-plugin-dialog"
+                         aria-label="@AwSettingsText.Bi("关闭", "Close")"
+                         @onclick="@(() => CloseActivePluginDialog())">
+                        <Icon Document="@ArcIcons.X" Size="13px" />
+                    </div>
+                </div>
+                <div class="octopus-plugin-dialog-body">
+                    @(pluginDialog.Surface is { } dlgSurface
+                        ? dlgSurface.RenderNode()
+                        : new AwPluginUiRenderer(pluginDialog.EventSink).Render(pluginDialog.Tree))
+                </div>
             </div>
         </div>
     }
@@ -1233,6 +1265,8 @@
     private string? _activePluginPopoverKey;
     private string _activePluginPopoverTitle = string.Empty;
     private bool _activePluginPopoverFromStatusBar;
+    private AwPluginDialogRecord? _activePluginDialog;
+    private AwPluginRuntimeHost? _subscribedPluginHost;
     private int _pluginPopoverVersion;
 
     private AwToastService? _toasts;
@@ -1827,6 +1861,28 @@
 
     private bool HasActivePluginPopover => _activePluginPopoverSurface is not null;
 
+    private string PluginDialogStyle
+    {
+        get
+        {
+            if (_activePluginDialog is not { } dlg)
+            {
+                return string.Empty;
+            }
+
+            var width = dlg.Width ?? dlg.Size switch
+            {
+                "sm" => 400.0,
+                "lg" => 680.0,
+                _ => 520.0,
+            };
+            var clampedWidth = Math.Clamp(width, 320.0, 900.0);
+            var maxHeight = Math.Clamp(dlg.MaxHeight ?? dlg.Height ?? 680.0, 240.0, 820.0);
+            return FormattableString.Invariant(
+                $"width: {clampedWidth:0}px; max-width: calc(100vw - 48px); max-height: min({maxHeight:0}px, calc(100vh - 64px));");
+        }
+    }
+
     private string PluginPopoverStyle
     {
         get
@@ -1893,6 +1949,19 @@
         Func<Task<AwPluginLiveSurface?>> openSurfaceAsync)
     {
         ClosePluginPopover(bumpRender: false);
+        if (_activePluginDialog?.Surface is { } activeDialogSurface)
+        {
+            activeDialogSurface.Updated -= OnActivePluginDialogSurfaceUpdated;
+        }
+
+        _activePluginDialog = null;
+        if (_subscribedPluginHost is { } subscribedPluginHost)
+        {
+            subscribedPluginHost.WorkbenchModule.DialogOpened -= OnPluginDialogOpened;
+            subscribedPluginHost.WorkbenchModule.DialogClosed -= OnPluginDialogClosed;
+            subscribedPluginHost.Views.ViewOpened -= OnPluginHostViewOpened;
+            _subscribedPluginHost = null;
+        }
         var requestVersion = Interlocked.Increment(ref _pluginPopoverVersion);
 
         AwPluginLiveSurface? surface;
@@ -1980,6 +2049,108 @@
         {
             BumpRender();
         }
+    }
+
+    private void OnPluginDialogOpened(object? sender, AwPluginDialogRecord record)
+    {
+        if (_isUnmounted)
+        {
+            return;
+        }
+
+        DispatchUi(() =>
+        {
+            if (_isUnmounted)
+            {
+                return;
+            }
+
+            if (_activePluginDialog?.Surface is { } prevSurface)
+            {
+                prevSurface.Updated -= OnActivePluginDialogSurfaceUpdated;
+            }
+
+            _activePluginDialog = record;
+            if (record.Surface is { } surface)
+            {
+                surface.Updated += OnActivePluginDialogSurfaceUpdated;
+            }
+
+            BumpRender();
+        });
+    }
+
+    private void OnPluginDialogClosed(object? sender, AwPluginDialogRecord record)
+    {
+        if (_isUnmounted)
+        {
+            return;
+        }
+
+        DispatchUi(() =>
+        {
+            if (_isUnmounted || _activePluginDialog is null)
+            {
+                return;
+            }
+
+            if (!string.Equals(_activePluginDialog.PluginId, record.PluginId, StringComparison.Ordinal)
+                || !string.Equals(_activePluginDialog.InstanceId, record.InstanceId, StringComparison.Ordinal))
+            {
+                return;
+            }
+
+            if (_activePluginDialog.Surface is { } surface)
+            {
+                surface.Updated -= OnActivePluginDialogSurfaceUpdated;
+            }
+
+            _activePluginDialog = null;
+            BumpRender();
+        });
+    }
+
+    private void OnActivePluginDialogSurfaceUpdated(object? sender, EventArgs e)
+    {
+        if (_isUnmounted || !ReferenceEquals(sender, _activePluginDialog?.Surface))
+        {
+            return;
+        }
+
+        DispatchUi(() =>
+        {
+            if (!_isUnmounted && ReferenceEquals(sender, _activePluginDialog?.Surface))
+            {
+                BumpRender();
+            }
+        });
+    }
+
+    private void CloseActivePluginDialog()
+    {
+        if (_activePluginDialog is not { } dlg)
+        {
+            return;
+        }
+
+        if (dlg.Surface is { } surface)
+        {
+            surface.Updated -= OnActivePluginDialogSurfaceUpdated;
+        }
+
+        _activePluginDialog = null;
+        Runtime?.PluginHost?.WorkbenchModule.CloseDialog(dlg.PluginId, dlg.InstanceId, result: null);
+        BumpRender();
+    }
+
+    private void OnPluginHostViewOpened(object? sender, AwPluginLiveSurface surface)
+    {
+        if (_isUnmounted || !HasActivePluginPopover)
+        {
+            return;
+        }
+
+        DispatchUi(() => ClosePluginPopover());
     }
 
     private void OnToastsChanged(object? sender, EventArgs e)
@@ -2726,6 +2897,13 @@
             Runtime.SessionDetachRequested += OnRuntimeSessionDetachRequested;
             Runtime.ExternalImportRequested += OnRuntimeExternalImportRequested;
             Runtime.NewSessionLauncherOverride = HandleSidebarNewSessionRequested;
+            if (Runtime.PluginHost is { } pluginHost)
+            {
+                _subscribedPluginHost = pluginHost;
+                pluginHost.WorkbenchModule.DialogOpened += OnPluginDialogOpened;
+                pluginHost.WorkbenchModule.DialogClosed += OnPluginDialogClosed;
+                pluginHost.Views.ViewOpened += OnPluginHostViewOpened;
+            }
         }
 
         if (HostWindow is { } window && ChromeController.Window is null)
@@ -2933,6 +3111,19 @@
         }
 
         ClosePluginPopover(bumpRender: false);
+        if (_activePluginDialog?.Surface is { } activeDialogSurface)
+        {
+            activeDialogSurface.Updated -= OnActivePluginDialogSurfaceUpdated;
+        }
+
+        _activePluginDialog = null;
+        if (_subscribedPluginHost is { } subscribedPluginHost)
+        {
+            subscribedPluginHost.WorkbenchModule.DialogOpened -= OnPluginDialogOpened;
+            subscribedPluginHost.WorkbenchModule.DialogClosed -= OnPluginDialogClosed;
+            subscribedPluginHost.Views.ViewOpened -= OnPluginHostViewOpened;
+            _subscribedPluginHost = null;
+        }
         EndPeekImmediate();
         _leftSlide?.Dispose();
         _leftSlide = null;
@@ -3543,6 +3734,19 @@
                 break;
             case AwShellOverlayKind.PluginPopover:
                 ClosePluginPopover(bumpRender: false);
+        if (_activePluginDialog?.Surface is { } activeDialogSurface)
+        {
+            activeDialogSurface.Updated -= OnActivePluginDialogSurfaceUpdated;
+        }
+
+        _activePluginDialog = null;
+        if (_subscribedPluginHost is { } subscribedPluginHost)
+        {
+            subscribedPluginHost.WorkbenchModule.DialogOpened -= OnPluginDialogOpened;
+            subscribedPluginHost.WorkbenchModule.DialogClosed -= OnPluginDialogClosed;
+            subscribedPluginHost.Views.ViewOpened -= OnPluginHostViewOpened;
+            _subscribedPluginHost = null;
+        }
                 break;
             case AwShellOverlayKind.AccountMenu:
                 CloseAccountMenu();
@@ -3580,6 +3784,11 @@
         var command = AwShellKeyboardDispatcher.ResolveCommand(e, overrides);
         if (command == AwShellShortcutCommand.None)
         {
+            if (!EffectiveDialogs.IsOpen)
+            {
+                _ = Runtime?.PluginHost?.Keybindings.TryHandleKeyDown(e);
+            }
+
             return;
         }
 
@@ -3590,6 +3799,14 @@
 
         if (command == AwShellShortcutCommand.Escape)
         {
+            if (_activePluginDialog is not null)
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+                CloseActivePluginDialog();
+                return;
+            }
+
             var hasFloatingPopover = HasActivePluginPopover
                 || IsAccountMenuOpen
                 || IsDeviceSwitcherOpen
@@ -3613,6 +3830,10 @@
         }
 
         AwShellKeyboardDispatcher.Dispatch(e, CreateShortcutActions(), EffectiveSettings?.Current.ShortcutOverrides);
+        if (!e.DefaultPrevented && !EffectiveDialogs.IsOpen)
+        {
+            _ = Runtime?.PluginHost?.Keybindings.TryHandleKeyDown(e);
+        }
     }
 
     private static bool IsShortcutRecorderFocused(global::AwAUI.UI.Element? target)

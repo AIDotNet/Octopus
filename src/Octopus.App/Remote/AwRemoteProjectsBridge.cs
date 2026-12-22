@@ -368,7 +368,8 @@ public sealed class AwRemoteProjectsBridge : IDisposable
                     }
                 }
             },
-            viewFactory: CreateRemoteView);
+            viewFactory: CreateRemoteView,
+            onFocus: () => remoteState.Session.Composer.RequestFocus());
     }
 
     public void Dispose()

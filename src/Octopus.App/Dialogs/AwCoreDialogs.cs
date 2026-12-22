@@ -485,21 +485,42 @@ public sealed class AwNameInputDialogView : Component
             _initialized = true;
         }
 
-        var input = new UiInput
+        Node input;
+        if (req.IsPassword)
         {
-            Value = _value,
-            Placeholder = req.Placeholder,
-            Class = "octo-dialog-input",
-            OnInput = e =>
+            input = new PasswordField
             {
-                _value = e.Value;
-                _error = req.Validate?.Invoke(_value);
-                Invalidate();
-            },
-            OnSubmit = _ => TrySubmit(),
-            OnKeyDown = HandleKeyDown,
-        };
-        input.Attributes["data-dialog-input"] = "name";
+                Value = _value,
+                Placeholder = req.Placeholder,
+                Size = ControlSize.Medium,
+                ValueChanged = v =>
+                {
+                    _value = v;
+                    _error = req.Validate?.Invoke(_value);
+                    Invalidate();
+                },
+                Rest = new AttributeDictionary { ["data-dialog-input"] = "name" },
+            };
+        }
+        else
+        {
+            var textInput = new UiInput
+            {
+                Value = _value,
+                Placeholder = req.Placeholder,
+                Class = "octo-dialog-input",
+                OnInput = e =>
+                {
+                    _value = e.Value;
+                    _error = req.Validate?.Invoke(_value);
+                    Invalidate();
+                },
+                OnSubmit = _ => TrySubmit(),
+                OnKeyDown = HandleKeyDown,
+            };
+            textInput.Attributes["data-dialog-input"] = "name";
+            input = textInput;
+        }
 
         var contentChildren = new NodeList
         {
@@ -508,7 +529,7 @@ public sealed class AwNameInputDialogView : Component
                 Class = "octo-dialog-field",
                 Children =
                 [
-                    new Text(AppLangResources.Get(AppLangResourceKind.NewProjectName)) { Class = "octo-dialog-label" },
+                    new Text(req.FieldLabel ?? AppLangResources.Get(AppLangResourceKind.NewProjectName)) { Class = "octo-dialog-label" },
                     input,
                 ],
             },
@@ -521,7 +542,7 @@ public sealed class AwNameInputDialogView : Component
 
         var children = new NodeList
         {
-            AwDialogUiHelper.BuildHeader(req.Title, description: null, OnCancel),
+            AwDialogUiHelper.BuildHeader(req.Title, description: req.Description, OnCancel),
             new Div
             {
                 Class = "octo-dialog-content",

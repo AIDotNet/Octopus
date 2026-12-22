@@ -1,6 +1,7 @@
 using AwA.Arc;
 using AwA.Arc.Fonts;
 using AwAUI.Graphics;
+using AwAUI.Graphics.Text;
 using AwAUI.iOS;
 using AwAUI.Platform;
 using AwAUI.Rhi.Metal;
@@ -86,7 +87,9 @@ internal static class IosHostBootstrap
             MaxGlyphCacheBytes = 4 * mib,
         });
         s_renderer = renderer;
-        var fonts = ArcFonts.CreateFontCollection(includeSystemFonts: true);
+
+        var fonts = ArcFonts.CreateFontCollection(includeSystemFonts: false);
+        fonts.SystemFonts = platform.GetService<SystemFontProvider>() ?? SystemFonts.Default;
         var textEngine = new DefaultTextEngine(fonts);
 
         var application = new MobileAwApplication(platform: platform);

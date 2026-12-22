@@ -1,5 +1,6 @@
 @using System.Collections.Specialized
 @using System.ComponentModel
+@using System.Text.Json.Nodes
 @using AwAUI.Graphics
 @using AwAUI.Imaging
 @using AwAUI.Platform
@@ -7,14 +8,19 @@
 @using NativeTextArea = global::AwAUI.UI.TextArea
 @using Octopus.App.Appearance.Overlays
 @using Octopus.App.Collab
+@using Octopus.App.Composition
 @using Octopus.App.Localization
+@using Octopus.App.Platform
+@using Octopus.App.Plugins
+@using Octopus.App.Plugins.Live
 @using Octopus.Core.Agents
 @using Octopus.Core.Settings
 
 <div class="aw-composer-wrap" data-slot="agent-composer-view">
     <AwMentionPickerView State="@State.MentionPicker"
                          OnItemSelected="HandleMentionSelected"
-                         OnClosed="HandleMentionClosed" />
+                         OnClosed="HandleMentionClosed"
+                         OnKeepFocus="HandleMentionKeepFocus" />
 
     <AwComposerDropTarget Class="@ComposerCardClass"
                           IsDragOver="@IsDragOver"
@@ -22,9 +28,10 @@
                           OnDragOver="HandleDragOver"
                           OnDragLeave="HandleDragLeave"
                           OnDrop="HandleDrop">
-        <AwThemeInputGlowOverlay EffectsState="@EffectsState" IsAgentWorking="@State.IsTurnActive" />
+        <AwThemeInputGlowOverlay @key="@("composer-glow")" EffectsState="@EffectsState" IsAgentWorking="@State.IsTurnActive" />
 
-        <div class="@(_isResizingComposer ? "aw-composer-resize-grip dragging" : "aw-composer-resize-grip")"
+        <div @key="@("composer-resize-grip")"
+             class="@(_isResizingComposer ? "aw-composer-resize-grip dragging" : "aw-composer-resize-grip")"
              data-slot="composer-resize-grip"
              data-rows="@State.ComposerRows"
              title="@ResizeGripTooltip"
@@ -38,15 +45,32 @@
 
         @if (IsDragOver)
         {
-            <div class="aw-composer-drop-overlay" data-slot="composer-drop-overlay">
+            <div @key="@("composer-drop-overlay")" class="aw-composer-drop-overlay" data-slot="composer-drop-overlay">
                 <Icon Document="@ArcIcons.Paperclip" Size="18px" />
                 <text style="font-size: 12.5px; font-weight: 500;">@AppLangResources.Get(AppLangResourceKind.AgentGuiDropFilesHint)</text>
             </div>
         }
 
+        @if (_composerHeaderSlotSurfaces.Count > 0)
+        {
+            <div @key="@("composer-plugin-header-slots")"
+                 style="display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px; padding: 2px 2px 4px 2px;"
+                 data-slot="composer-plugin-header-slots">
+                @foreach (var slotSurface in _composerHeaderSlotSurfaces)
+                {
+                    <div @key="@slotSurface.InstanceId" data-slot="composer-plugin-header-slot" data-plugin-id="@slotSurface.PluginId">
+                        <AwPluginPanelHost PanelId="@slotSurface.ViewId"
+                                           Title="@string.Empty"
+                                           Tree="@slotSurface.Tree"
+                                           EventSink="@slotSurface.EventSink" />
+                    </div>
+                }
+            </div>
+        }
+
         @if (State.IsEditingTurn)
         {
-            <div class="aw-composer-edit-banner" data-slot="composer-edit-banner">
+            <div @key="@("composer-edit-banner")" class="aw-composer-edit-banner" data-slot="composer-edit-banner">
                 <span class="aw-composer-edit-banner-icon">
                     <Icon Document="@ArcIcons.Pencil" Size="12px" />
                 </span>
@@ -72,7 +96,7 @@
 
         @if (State.HasQuotes)
         {
-            <div class="aw-composer-quotes-tray" data-slot="composer-quotes">
+            <div @key="@("composer-quotes")" class="aw-composer-quotes-tray" data-slot="composer-quotes">
                 @if (State.HasMultipleQuotes)
                 {
                     <div class="aw-composer-quotes-header" data-slot="composer-quotes-header">
@@ -136,7 +160,7 @@
 
         @if (State.HasAttachments)
         {
-            <div style="display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px;" data-slot="composer-attachments">
+            <div @key="@("composer-attachments")" style="display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px;" data-slot="composer-attachments">
                 @foreach (var chip in State.Attachments)
                 {
                     <div @key="@chip.Id">
@@ -168,7 +192,7 @@
 
         @if (State.IsVoiceRecording)
         {
-            <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px;" data-slot="composer-voice-recording">
+            <div @key="@("composer-voice-recording")" style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px;" data-slot="composer-voice-recording">
                 <span class="aw-voice-pill">
                     <Icon Document="@ArcIcons.Mic" Size="12px" />
                     <text>@(string.IsNullOrWhiteSpace(State.VoiceTranscriptPreview) ? AppLangResources.Get(AppLangResourceKind.AgentGuiStatusThinking) : State.VoiceTranscriptPreview)</text>
@@ -179,9 +203,10 @@
             </div>
         }
 
-        <div class="aw-composer-input-host" data-slot="composer-input-host" @onkeydown="HandleComposerKeyDown">
-            <div class="aw-composer-input-grow">
-                <NativeTextArea Ref="@_composerInputRef"
+        <div @key="@("composer-input-host")" class="aw-composer-input-host" data-slot="composer-input-host" @onkeydown="HandleComposerKeyDown">
+            <div @key="@("composer-input-grow")" class="aw-composer-input-grow">
+                <NativeTextArea @key="@("composer-textarea")"
+                                Ref="@_composerInputRef"
                                 Value="@State.InputText"
                                 Disabled="@(!State.IsInputEnabled)"
                                 Placeholder="@State.EffectiveComposerPlaceholder"
@@ -203,7 +228,7 @@
             }
         </div>
 
-        <div class="aw-composer-toolbar" data-slot="composer-toolbar">
+        <div @key="@("composer-toolbar")" class="aw-composer-toolbar" data-slot="composer-toolbar">
             <div class="aw-composer-toolbar-left">
                 @if (State.SupportsImageAttachments)
                 {
@@ -474,6 +499,59 @@
                         </PopoverContent>
                     </Popover>
                 }
+
+                @{
+                    var visiblePluginActions = GetVisiblePluginComposerActions();
+                }
+                @if (visiblePluginActions.Count > 0)
+                {
+                    <div style="display: inline-flex; flex-direction: row; align-items: center; gap: 3px;"
+                         data-slot="composer-plugin-actions">
+                        @foreach (var pluginAction in visiblePluginActions)
+                        {
+                            var capturedAction = pluginAction;
+                            var actionKey = $"{capturedAction.Plugin.Id}:{capturedAction.Id}";
+                            var isPopoverOpen = _activePluginActionPopover is not null
+                                && string.Equals(_activePluginActionKey, actionKey, StringComparison.Ordinal);
+                            <Popover @key="@actionKey"
+                                     Open="@isPopoverOpen"
+                                     OpenChanged="@(open => HandlePluginActionPopoverOpenChanged(actionKey, open))">
+                                <PopoverTrigger>
+                                    <span class="@(isPopoverOpen ? "aw-composer-chip open" : "aw-composer-icon-btn")"
+                                          data-slot="composer-plugin-action"
+                                          data-plugin-id="@capturedAction.Plugin.Id"
+                                          data-action-id="@capturedAction.Id"
+                                          title="@(capturedAction.Tooltip ?? capturedAction.Text ?? capturedAction.Id)"
+                                          @onclick="@(_ => HandlePluginActionClick(capturedAction))">
+                                        @if (!string.IsNullOrWhiteSpace(capturedAction.Icon))
+                                        {
+                                            <Icon Document="@AwPluginIconCatalog.Resolve(capturedAction.Icon)" Size="13px" />
+                                        }
+                                        @if (!string.IsNullOrWhiteSpace(capturedAction.Text))
+                                        {
+                                            <text style="font-size: 11.5px;">@capturedAction.Text</text>
+                                        }
+                                    </span>
+                                </PopoverTrigger>
+                                <PopoverContent Class="@("aw-composer-popover-content")"
+                                                Side="global::AwAUI.Controls.Primitives.Side.Top"
+                                                Align="global::AwAUI.Controls.Primitives.PopperAlign.Start"
+                                                SideOffset="6f">
+                                    @if (isPopoverOpen && _activePluginActionPopover is { } popoverSurface)
+                                    {
+                                        <div style="min-width: 240px; max-width: 400px; max-height: 460px; overflow-y: auto; padding: 10px;"
+                                             data-slot="composer-plugin-action-popover">
+                                            <AwPluginPanelHost PanelId="@popoverSurface.ViewId"
+                                                               Title="@string.Empty"
+                                                               Tree="@popoverSurface.Tree"
+                                                               EventSink="@popoverSurface.EventSink" />
+                                        </div>
+                                    }
+                                </PopoverContent>
+                            </Popover>
+                        }
+                    </div>
+                }
             </div>
 
             <div class="aw-composer-toolbar-right">
@@ -651,50 +729,86 @@
         }
 
         <div class="aw-composer-footer-right">
+            @if (_composerFooterSlotSurfaces.Count > 0)
+            {
+                <div style="display: inline-flex; flex-direction: row; align-items: center; gap: 6px;"
+                     data-slot="composer-plugin-footer-slots">
+                    @foreach (var slotSurface in _composerFooterSlotSurfaces)
+                    {
+                        <div @key="@slotSurface.InstanceId" data-slot="composer-plugin-footer-slot" data-plugin-id="@slotSurface.PluginId">
+                            <AwPluginPanelHost PanelId="@slotSurface.ViewId"
+                                               Title="@string.Empty"
+                                               Tree="@slotSurface.Tree"
+                                               EventSink="@slotSurface.EventSink" />
+                        </div>
+                    }
+                </div>
+            }
             <text class="aw-composer-footer-shortcut">@State.FooterShortcutHint</text>
             <Popover Open="@IsComposerSettingsOpen" OpenChanged="HandleComposerSettingsOpenChanged">
                 <PopoverTrigger>
-                    <span class="aw-composer-footer-gear"
+                    <span class="@(IsComposerSettingsOpen ? "aw-composer-footer-gear open" : "aw-composer-footer-gear")"
                           data-slot="composer-settings-btn"
                           title="@AppLangResources.Get(AppLangResourceKind.AgentGuiComposerSettingsTooltip)">
                         <Icon Document="@ArcIcons.Settings" Size="12px" />
                     </span>
                 </PopoverTrigger>
-                <PopoverContent Class="@("aw-composer-popover-content")">
+                <PopoverContent Class="@("aw-composer-popover-content")"
+                                Side="global::AwAUI.Controls.Primitives.Side.Top"
+                                Align="global::AwAUI.Controls.Primitives.PopperAlign.End"
+                                SideOffset="6f">
                     <div class="aw-composer-settings-popover" data-slot="composer-settings-popover">
-                        <div class="aw-telemetry-row">
-                            <text style="font-size: 11.5px; color: var(--arc-foreground);">@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptSuggestionsGlobalLabel)</text>
-                            <Switch Checked="@State.EnablePromptSuggestions" CheckedChanged="HandleGlobalPromptSuggestionsChanged" />
+                        <div class="aw-composer-settings-header">
+                            <text class="aw-composer-settings-title">@AppLangResources.Get(AppLangResourceKind.AgentGuiComposerSettingsTitle)</text>
+                            <text class="aw-composer-settings-desc">@AppLangResources.Get(AppLangResourceKind.SettingsAcpPromptSuggestionsHint)</text>
                         </div>
-                        <div style="display: flex; flex-direction: column; gap: 4px;">
-                            <text style="font-size: 11px; color: var(--arc-text-secondary);">@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptSuggestionsAgentLabel)</text>
-                            <div class="aw-history-segmented" data-slot="composer-prompt-suggestion-agent-mode">
-                                <span class="@(State.PromptSuggestionsAgentMode == "follow" ? "aw-history-seg-btn active" : "aw-history-seg-btn")"
-                                      @onclick="@(_ => HandleAgentPromptSuggestionsMode("follow"))">
-                                    <text>@(IsZh ? "跟随全局" : "Default")</text>
-                                </span>
-                                <span class="@(State.PromptSuggestionsAgentMode == "on" ? "aw-history-seg-btn active" : "aw-history-seg-btn")"
-                                      @onclick="@(_ => HandleAgentPromptSuggestionsMode("on"))">
-                                    <text>@(IsZh ? "开启" : "On")</text>
-                                </span>
-                                <span class="@(State.PromptSuggestionsAgentMode == "off" ? "aw-history-seg-btn active" : "aw-history-seg-btn")"
-                                      @onclick="@(_ => HandleAgentPromptSuggestionsMode("off"))">
-                                    <text>@(IsZh ? "关闭" : "Off")</text>
-                                </span>
+
+                        <div class="aw-composer-settings-divider"></div>
+
+                        <div class="aw-composer-settings-section">
+                            <text class="aw-composer-settings-section-title">@AppLangResources.Get(AppLangResourceKind.SettingsAcpPromptSuggestions)</text>
+
+                            <div class="aw-composer-settings-row">
+                                <text class="aw-composer-settings-label">@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptSuggestionsGlobalLabel)</text>
+                                <Switch Checked="@State.GlobalPromptSuggestionsEnabled" CheckedChanged="HandleGlobalPromptSuggestionsChanged" />
                             </div>
+
+                            @if (State.SupportsNativePromptSuggestions)
+                            {
+                                <div class="aw-composer-settings-row" data-slot="composer-prompt-suggestion-agent-row">
+                                    <text class="aw-composer-settings-label ellipsis" title="@State.AgentPromptSuggestionsLabel">@State.AgentPromptSuggestionsLabel</text>
+                                    <div class="aw-composer-settings-segmented" data-slot="composer-prompt-suggestion-agent-mode">
+                                        <AwA.Arc.SegmentedControl Value="@State.PromptSuggestionsAgentMode"
+                                                                  ValueChanged="HandleAgentPromptSuggestionsMode"
+                                                                  Options="@PromptSuggestionsOptions"
+                                                                  Size="ControlSize.Small" />
+                                    </div>
+                                </div>
+                            }
+                            else
+                            {
+                                <text class="aw-composer-settings-hint" data-slot="composer-prompt-suggestion-unsupported-hint">@State.PromptSuggestionsUnsupportedHint</text>
+                            }
+
+                            @if (State.ShowPromptSuggestionsReconnectHint)
+                            {
+                                <text class="aw-composer-settings-hint" data-slot="composer-prompt-suggestion-reconnect-hint">@AppLangResources.Get(AppLangResourceKind.AgentGuiPromptSuggestionsReconnectHint)</text>
+                            }
+
+                            @if (!string.IsNullOrWhiteSpace(State.PromptSuggestionsStatusHint))
+                            {
+                                <text class="aw-composer-settings-hint">@State.PromptSuggestionsStatusHint</text>
+                            }
                         </div>
-                        @if (!string.IsNullOrWhiteSpace(State.PromptSuggestionsStatusHint))
-                        {
-                            <text style="font-size: 10.5px; color: var(--arc-text-muted);">@State.PromptSuggestionsStatusHint</text>
-                        }
+
                         @if (OnOpenSettings is not null)
                         {
-                            <div style="height: 1px; background-color: var(--arc-border-subtle); margin: 2px 0;"></div>
-                            <div class="aw-mention-row"
+                            <div class="aw-composer-settings-divider"></div>
+                            <div class="aw-composer-settings-link"
                                  data-slot="composer-open-full-settings"
                                  @onclick="@(_ => { IsComposerSettingsOpen = false; OnOpenSettings?.Invoke(); })">
                                 <Icon Document="@ArcIcons.Settings" Size="12px" />
-                                <text style="font-size: var(--arc-type-xs); margin-left: 4px;">@AppLangResources.Get(AppLangResourceKind.AgentGuiComposerSettingsTooltip)</text>
+                                <text class="aw-composer-settings-link-text">@AppLangResources.Get(AppLangResourceKind.SettingsKeyOpenSettings)</text>
                             </div>
                         }
                     </div>
@@ -708,6 +822,14 @@
     public AwComposerState State { get; set; } = new();
 
     public AwThemeEffectsState? EffectsState { get; set; } = AwThemeEffectsState.Current;
+
+    public AwPluginRuntimeHost? PluginHost { get; set; }
+
+    public string? ItemId { get; set; }
+
+    public string? ProjectId { get; set; }
+
+    public string? ProjectPath { get; set; }
 
     public Action<AwComposerSendPayload>? OnSend { get; set; }
 
@@ -773,7 +895,16 @@
 
     private readonly HashSet<string> _expandedQuoteIds = new(StringComparer.Ordinal);
     private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _composerInputRef = new();
+    private readonly List<AwPluginLiveSurface> _composerHeaderSlotSurfaces = [];
+    private readonly List<AwPluginLiveSurface> _composerFooterSlotSurfaces = [];
+    private AwPluginRuntimeHost? _subscribedPluginHost;
+    private AwPluginLiveSurface? _activePluginActionPopover;
+    private string? _activePluginActionKey;
+    private int _composerSlotsEpoch;
     private bool _plainPasteRequested;
+    private bool _handledAsyncPasteFromKeyDown;
+    private bool _restoreFocusOnNextAttachmentAdd;
+    private int _composerCaretIndex;
 
     private static readonly HashSet<string> ImageExtensions = new(StringComparer.OrdinalIgnoreCase)
     {
@@ -904,23 +1035,35 @@
         var caret = inputEl is not null ? Math.Clamp(inputEl.SelectionEnd, 0, text.Length) : text.Length;
         var triggerChar = State.MentionPicker.Mode == AwMentionPickerMode.SlashCommand ? '/' : '@';
         var lastTrigger = FindActiveTriggerIndex(text, caret, triggerChar);
+        if (!string.IsNullOrWhiteSpace(row.PluginSlashCommandId) && PluginHost is not null)
+        {
+            State.MentionPicker.Close();
+            Invalidate();
+            _ = ExecutePluginSlashCommandAsync(row.PluginSlashCommandId, row.InsertText, text, lastTrigger, caret);
+            return;
+        }
+
         var inserted = row.InsertText + " ";
+        int nextCaret;
         if (lastTrigger >= 0)
         {
             if (inputEl is not null && inputEl.IsAttached)
             {
                 inputEl.ReplaceRange(lastTrigger, caret, inserted, preserveHistory: true);
                 State.InputText = inputEl.Value;
+                nextCaret = Math.Clamp(lastTrigger + inserted.Length, 0, State.InputText.Length);
             }
             else
             {
                 State.InputText = text[..lastTrigger] + inserted + text[caret..];
+                nextCaret = Math.Clamp(lastTrigger + inserted.Length, 0, State.InputText.Length);
             }
         }
         else
         {
             var sep = text.Length == 0 || char.IsWhiteSpace(text[^1]) ? string.Empty : " ";
             State.InputText = text + sep + inserted;
+            nextCaret = State.InputText.Length;
         }
 
         if (row.Category == AwMentionCategory.Sessions)
@@ -931,17 +1074,23 @@
         TrackPickedMention(row);
         State.MentionPicker.Close();
         Invalidate();
+        RestoreComposerFocus(nextCaret);
     }
 
     protected override void OnMount()
     {
         AwAgentGuiStyles.EnsureRegistered();
         SyncStateSubscription();
+        SyncPluginHostSubscription();
+        TryFulfillPendingFocusRequest();
     }
 
     protected override void OnUnmount()
     {
         UnsubscribeState();
+        UnsubscribePluginHost();
+        CloseActivePluginActionPopover();
+        DisposeComposerSlotSurfaces();
     }
 
     protected override void AdoptProps(global::AwAUI.UI.Component other)
@@ -949,6 +1098,10 @@
         var next = (AwAgentComposerView)other;
         State = next.State;
         EffectsState = next.EffectsState;
+        PluginHost = next.PluginHost;
+        ItemId = next.ItemId;
+        ProjectId = next.ProjectId;
+        ProjectPath = next.ProjectPath;
         OnSend = next.OnSend;
         OnEnqueue = next.OnEnqueue;
         OnStop = next.OnStop;
@@ -974,7 +1127,376 @@
         if (IsMounted)
         {
             SyncStateSubscription();
+            SyncPluginHostSubscription();
         }
+    }
+
+    private void SyncPluginHostSubscription()
+    {
+        if (ReferenceEquals(_subscribedPluginHost, PluginHost))
+        {
+            UpdatePluginSlashCommandsProvider();
+            return;
+        }
+
+        UnsubscribePluginHost();
+        _subscribedPluginHost = PluginHost;
+        if (_subscribedPluginHost is not null)
+        {
+            _subscribedPluginHost.Composer.ActionsChanged += HandlePluginComposerChanged;
+            _subscribedPluginHost.Composer.SlashCommandsChanged += HandlePluginSlashCommandsChanged;
+            _subscribedPluginHost.Slots.Changed += HandlePluginSlotsChanged;
+            _ = RefreshComposerSlotSurfacesAsync();
+        }
+        else
+        {
+            DisposeComposerSlotSurfaces();
+        }
+
+        UpdatePluginSlashCommandsProvider();
+    }
+
+    private void UnsubscribePluginHost()
+    {
+        if (_subscribedPluginHost is null)
+        {
+            return;
+        }
+
+        _subscribedPluginHost.Composer.ActionsChanged -= HandlePluginComposerChanged;
+        _subscribedPluginHost.Composer.SlashCommandsChanged -= HandlePluginSlashCommandsChanged;
+        _subscribedPluginHost.Slots.Changed -= HandlePluginSlotsChanged;
+        _subscribedPluginHost = null;
+        if (_subscribedState is not null)
+        {
+            _subscribedState.MentionPicker.PluginSlashCommandsProvider = null;
+        }
+    }
+
+    private void UpdatePluginSlashCommandsProvider()
+    {
+        if (_subscribedState is null)
+        {
+            return;
+        }
+
+        var host = _subscribedPluginHost;
+        _subscribedState.MentionPicker.PluginSlashCommandsProvider = host is null
+            ? null
+            : () => host.Composer.SlashCommands
+                .Select(static c => new AwMentionRow(
+                    Id: c.Id,
+                    Title: "/" + c.Name,
+                    InsertText: "/" + c.Name,
+                    Category: AwMentionCategory.Commands,
+                    Subtitle: c.Description,
+                    BadgeText: c.Plugin.Manifest.Name,
+                    PluginSlashCommandId: c.Id))
+                .ToArray();
+    }
+
+    private IReadOnlyList<AwPluginComposerAction> GetVisiblePluginComposerActions()
+    {
+        if (PluginHost is null)
+        {
+            return [];
+        }
+
+        var all = PluginHost.Composer.Actions;
+        if (all.Count == 0)
+        {
+            return [];
+        }
+
+        return all
+            .Where(static a => a.IsShown && (!string.IsNullOrWhiteSpace(a.Icon) || !string.IsNullOrWhiteSpace(a.Text)))
+            .ToArray();
+    }
+
+    private void HandlePluginComposerChanged(object? sender, EventArgs e) => PostInvalidate();
+
+    private void HandlePluginSlashCommandsChanged(object? sender, EventArgs e)
+    {
+        if (Root?.Host?.Dispatcher is { } dispatcher)
+        {
+            dispatcher.Post(() =>
+            {
+                State.MentionPicker.NotifySlashCommandsChanged();
+                Invalidate();
+            });
+            return;
+        }
+
+        State.MentionPicker.NotifySlashCommandsChanged();
+        Invalidate();
+    }
+
+    private void HandlePluginSlotsChanged(object? sender, string? slotName)
+    {
+        if (slotName is null
+            || string.Equals(slotName, "composer.header", StringComparison.Ordinal)
+            || string.Equals(slotName, "composer.footer", StringComparison.Ordinal))
+        {
+            _ = RefreshComposerSlotSurfacesAsync();
+        }
+    }
+
+    private void HandlePluginActionClick(AwPluginComposerAction action)
+    {
+        if (PluginHost is null)
+        {
+            return;
+        }
+
+        var key = $"{action.Plugin.Id}:{action.Id}";
+        if (_activePluginActionPopover is not null && string.Equals(_activePluginActionKey, key, StringComparison.Ordinal))
+        {
+            CloseActivePluginActionPopover();
+            Invalidate();
+            return;
+        }
+
+        _ = OpenPluginActionPopoverAsync(action, key);
+    }
+
+    private void HandlePluginActionPopoverOpenChanged(string actionKey, bool open)
+    {
+        if (!open && string.Equals(_activePluginActionKey, actionKey, StringComparison.Ordinal))
+        {
+            CloseActivePluginActionPopover();
+            Invalidate();
+        }
+    }
+
+    private async Task OpenPluginActionPopoverAsync(AwPluginComposerAction action, string actionKey)
+    {
+        if (PluginHost is null)
+        {
+            return;
+        }
+
+        var surface = await PluginHost.Composer.ClickActionAsync(action).ConfigureAwait(false);
+        if (surface is null)
+        {
+            return;
+        }
+
+        void Apply()
+        {
+            if (!IsMounted)
+            {
+                _ = surface.DisposeAsync().AsTask();
+                return;
+            }
+
+            CloseActivePluginActionPopover();
+            _activePluginActionKey = actionKey;
+            _activePluginActionPopover = surface;
+            surface.Updated += HandlePluginSurfaceUpdated;
+            Invalidate();
+        }
+
+        if (Root?.Host?.Dispatcher is { } dispatcher)
+        {
+            dispatcher.Post(Apply);
+        }
+        else
+        {
+            Apply();
+        }
+    }
+
+    private void CloseActivePluginActionPopover()
+    {
+        if (_activePluginActionPopover is { } existing)
+        {
+            existing.Updated -= HandlePluginSurfaceUpdated;
+            _activePluginActionPopover = null;
+            _activePluginActionKey = null;
+            _ = existing.DisposeAsync().AsTask();
+        }
+    }
+
+    private async Task ExecutePluginSlashCommandAsync(
+        string commandId,
+        string commandText,
+        string originalInput,
+        int triggerIndex,
+        int caret)
+    {
+        if (PluginHost is null)
+        {
+            return;
+        }
+
+        var ctx = new JsonObject
+        {
+            ["itemId"] = ItemId ?? string.Empty,
+            ["projectId"] = ProjectId ?? string.Empty,
+            ["projectPath"] = ProjectPath ?? string.Empty,
+            ["inputText"] = originalInput,
+            ["command"] = commandText,
+        };
+        var result = await PluginHost.Composer.ExecuteSlashCommandAsync(commandId, ctx).ConfigureAwait(false);
+        if (result is null)
+        {
+            return;
+        }
+
+        void ApplyResult()
+        {
+            if (!IsMounted)
+            {
+                return;
+            }
+
+            if (result.ClearInput)
+            {
+                State.InputText = string.Empty;
+            }
+            else if (result.ReplaceText is not null)
+            {
+                State.InputText = result.ReplaceText;
+            }
+            else if (result.InsertText is not null)
+            {
+                var current = State.InputText ?? string.Empty;
+                if (triggerIndex >= 0 && triggerIndex <= current.Length)
+                {
+                    var end = Math.Clamp(caret, triggerIndex, current.Length);
+                    State.InputText = current[..triggerIndex] + result.InsertText + current[end..];
+                }
+                else
+                {
+                    State.InputText = current + result.InsertText;
+                }
+            }
+
+            Invalidate();
+            RestoreComposerFocus(State.InputText.Length);
+        }
+
+        if (Root?.Host?.Dispatcher is { } dispatcher)
+        {
+            dispatcher.Post(ApplyResult);
+        }
+        else
+        {
+            ApplyResult();
+        }
+    }
+
+    private async Task RefreshComposerSlotSurfacesAsync()
+    {
+        var host = PluginHost;
+        var epoch = Interlocked.Increment(ref _composerSlotsEpoch);
+        if (host is null)
+        {
+            DisposeComposerSlotSurfaces();
+            PostInvalidate();
+            return;
+        }
+
+        var headerEntries = host.Slots.EntriesFor("composer.header");
+        var footerEntries = host.Slots.EntriesFor("composer.footer");
+        if (headerEntries.Count == 0 && footerEntries.Count == 0)
+        {
+            if (_composerHeaderSlotSurfaces.Count > 0 || _composerFooterSlotSurfaces.Count > 0)
+            {
+                DisposeComposerSlotSurfaces();
+                PostInvalidate();
+            }
+
+            return;
+        }
+
+        var slotCtx = new JsonObject
+        {
+            ["projectId"] = ProjectId,
+            ["projectPath"] = ProjectPath,
+            ["itemId"] = ItemId,
+        };
+
+        var headerNext = headerEntries.Count > 0
+            ? await host.Slots.RenderSlotAsync("composer.header", slotCtx).ConfigureAwait(false)
+            : [];
+        var footerNext = footerEntries.Count > 0
+            ? await host.Slots.RenderSlotAsync("composer.footer", slotCtx).ConfigureAwait(false)
+            : [];
+
+        void Apply()
+        {
+            if (!IsMounted || epoch != Volatile.Read(ref _composerSlotsEpoch))
+            {
+                foreach (var s in headerNext)
+                {
+                    _ = s.DisposeAsync().AsTask();
+                }
+
+                foreach (var s in footerNext)
+                {
+                    _ = s.DisposeAsync().AsTask();
+                }
+
+                return;
+            }
+
+            DisposeComposerSlotSurfaces();
+            foreach (var s in headerNext)
+            {
+                s.Updated += HandlePluginSurfaceUpdated;
+                _composerHeaderSlotSurfaces.Add(s);
+            }
+
+            foreach (var s in footerNext)
+            {
+                s.Updated += HandlePluginSurfaceUpdated;
+                _composerFooterSlotSurfaces.Add(s);
+            }
+
+            Invalidate();
+        }
+
+        if (Root?.Host?.Dispatcher is { } dispatcher)
+        {
+            dispatcher.Post(Apply);
+        }
+        else
+        {
+            Apply();
+        }
+    }
+
+    private void DisposeComposerSlotSurfaces()
+    {
+        foreach (var s in _composerHeaderSlotSurfaces)
+        {
+            s.Updated -= HandlePluginSurfaceUpdated;
+            _ = s.DisposeAsync().AsTask();
+        }
+
+        _composerHeaderSlotSurfaces.Clear();
+
+        foreach (var s in _composerFooterSlotSurfaces)
+        {
+            s.Updated -= HandlePluginSurfaceUpdated;
+            _ = s.DisposeAsync().AsTask();
+        }
+
+        _composerFooterSlotSurfaces.Clear();
+    }
+
+    private void HandlePluginSurfaceUpdated(object? sender, EventArgs e) => PostInvalidate();
+
+    private void PostInvalidate()
+    {
+        if (Root?.Host?.Dispatcher is { } dispatcher)
+        {
+            dispatcher.Post(Invalidate);
+            return;
+        }
+
+        Invalidate();
     }
 
     private void SyncStateSubscription()
@@ -987,6 +1509,7 @@
         UnsubscribeState();
         _subscribedState = State;
         _subscribedState.PropertyChanged += HandleStateChanged;
+        _subscribedState.FocusRequested += HandleFocusRequested;
         _subscribedState.MentionPicker.PropertyChanged += HandleMentionPickerChanged;
         _subscribedState.Attachments.CollectionChanged += HandleCollectionChanged;
         _subscribedState.Quotes.CollectionChanged += HandleCollectionChanged;
@@ -994,6 +1517,11 @@
         _subscribedState.CustomAgentChoices.CollectionChanged += HandleCollectionChanged;
         _subscribedState.CustomConfigOptions.CollectionChanged += HandleCollectionChanged;
         _subscribedState.EffortLabels.CollectionChanged += HandleCollectionChanged;
+
+        if (IsMounted)
+        {
+            TryFulfillPendingFocusRequest();
+        }
     }
 
     private void UnsubscribeState()
@@ -1004,6 +1532,7 @@
         }
 
         _subscribedState.PropertyChanged -= HandleStateChanged;
+        _subscribedState.FocusRequested -= HandleFocusRequested;
         _subscribedState.MentionPicker.PropertyChanged -= HandleMentionPickerChanged;
         _subscribedState.Attachments.CollectionChanged -= HandleCollectionChanged;
         _subscribedState.Quotes.CollectionChanged -= HandleCollectionChanged;
@@ -1014,9 +1543,34 @@
         _subscribedState = null;
     }
 
+    private void HandleFocusRequested(object? sender, global::AwAUI.UI.UIRoot? targetRoot)
+    {
+        if (!IsMounted || (targetRoot is not null && !ReferenceEquals(targetRoot, Root)))
+        {
+            return;
+        }
+
+        TryFulfillPendingFocusRequest();
+    }
+
+    private void TryFulfillPendingFocusRequest()
+    {
+        if (!IsMounted || !State.IsInputEnabled || !State.ConsumePendingFocusRequest(Root))
+        {
+            return;
+        }
+
+        RestoreComposerFocus(State.InputText.Length);
+    }
+
     private void HandleStateChanged(object? sender, PropertyChangedEventArgs e)
     {
         Invalidate();
+        if (string.Equals(e.PropertyName, nameof(AwComposerState.IsInputEnabled), StringComparison.Ordinal)
+            && State.IsInputEnabled)
+        {
+            TryFulfillPendingFocusRequest();
+        }
     }
 
     private void HandleMentionPickerChanged(object? sender, PropertyChangedEventArgs e)
@@ -1030,16 +1584,33 @@
 
     private void HandleCollectionChanged(object? sender, NotifyCollectionChangedEventArgs e)
     {
+        var shouldRestoreFocus = _restoreFocusOnNextAttachmentAdd
+            && ReferenceEquals(sender, _subscribedState?.Attachments)
+            && e.Action == NotifyCollectionChangedAction.Add;
+        if (shouldRestoreFocus)
+        {
+            _restoreFocusOnNextAttachmentAdd = false;
+        }
+
         Invalidate();
+        if (shouldRestoreFocus)
+        {
+            RestoreComposerFocus();
+        }
     }
 
     private void HandleNativeInputChanged(global::AwAUI.UI.InputEvent e)
     {
-        HandleInputChanged(e.Value);
+        var nextText = e.Value ?? string.Empty;
+        _composerCaretIndex = _composerInputRef.Current is global::AwAUI.UI.InputElement { IsAttached: true } inputEl
+            ? Math.Clamp(inputEl.SelectionEnd, 0, nextText.Length)
+            : nextText.Length;
+        HandleInputChanged(nextText);
     }
 
     private void HandleComposerSelectionChanged(global::AwAUI.UI.TextSelectionEvent e)
     {
+        _composerCaretIndex = Math.Clamp(e.SelectionEnd, 0, State.InputText.Length);
         if (!State.IsInputEnabled || string.IsNullOrEmpty(State.InputText))
         {
             return;
@@ -1057,19 +1628,56 @@
             return;
         }
 
-        if (!State.SupportsImageAttachments || (ReadClipboardImageAsync is null && ReadClipboardFilesAsync is null))
+        if (_handledAsyncPasteFromKeyDown)
+        {
+            _handledAsyncPasteFromKeyDown = false;
+            return;
+        }
+
+        if (!State.SupportsImageAttachments)
         {
             return;
         }
 
-        if (ReadClipboardImageAsync is { } readImage)
+        var clipboard = Root?.Input.Clipboard;
+        var imgTask = ReadClipboardImageAsync is not null
+            ? ReadClipboardImageAsync()
+            : clipboard?.GetImageAsync();
+
+        if (imgTask is not null)
         {
-            var imgTask = readImage();
-            if (imgTask.IsCompletedSuccessfully && imgTask.Result is { } bmp)
+            if (imgTask.IsCompletedSuccessfully)
             {
-                e.PreventDefault();
-                AttachPastedBitmap(bmp);
-                return;
+                if (imgTask.Result is { } bmp)
+                {
+                    e.PreventDefault();
+                    AttachPastedBitmap(bmp);
+                    return;
+                }
+            }
+            else
+            {
+                _ = HandleAsyncClipboardImagePasteAsync(imgTask);
+            }
+        }
+
+        var filesTask = ReadClipboardFilesAsync is not null
+            ? ReadClipboardFilesAsync()
+            : clipboard?.GetFilesAsync();
+
+        if (filesTask is not null)
+        {
+            if (filesTask.IsCompletedSuccessfully)
+            {
+                if (filesTask.Result is { Count: > 0 } syncFiles)
+                {
+                    e.PreventDefault();
+                    AttachStorageFiles(syncFiles);
+                }
+            }
+            else
+            {
+                _ = HandleAsyncClipboardFilesPasteAsync(filesTask);
             }
         }
     }
@@ -1077,25 +1685,69 @@
     private IReadOnlyList<global::AwAUI.UI.InputHighlightSpan>? BuildMentionHighlightSpans()
     {
         var text = State.InputText;
-        if (string.IsNullOrEmpty(text) || !text.Contains('@', StringComparison.Ordinal))
+        if (string.IsNullOrEmpty(text))
         {
             return null;
         }
 
-        var segments = AwMentionHighlighter.Parse(text);
-        List<global::AwAUI.UI.InputHighlightSpan>? spans = null;
-        var offset = 0;
-        var highlightBg = new global::AwAUI.Color(0.31f, 0.55f, 0.97f, 0.18f);
-        for (var i = 0; i < segments.Count; i++)
+        var hasAt = text.Contains('@', StringComparison.Ordinal);
+        var hasHash = text.Contains('#', StringComparison.Ordinal) && State.Attachments.Any(static a => a.IsImage);
+        if (!hasAt && !hasHash)
         {
-            var seg = segments[i];
-            if (seg.IsMention && seg.Text.Length > 0)
-            {
-                spans ??= [];
-                spans.Add(new global::AwAUI.UI.InputHighlightSpan(offset, offset + seg.Text.Length, Background: highlightBg));
-            }
+            return null;
+        }
 
-            offset += seg.Text.Length;
+        List<global::AwAUI.UI.InputHighlightSpan>? spans = null;
+        var highlightBg = new global::AwAUI.Color(0.31f, 0.55f, 0.97f, 0.18f);
+
+        if (hasAt)
+        {
+            var segments = AwMentionHighlighter.Parse(text);
+            var offset = 0;
+            for (var i = 0; i < segments.Count; i++)
+            {
+                var seg = segments[i];
+                if (seg.IsMention && seg.Text.Length > 0)
+                {
+                    spans ??= [];
+                    spans.Add(new global::AwAUI.UI.InputHighlightSpan(offset, offset + seg.Text.Length, Background: highlightBg));
+                }
+
+                offset += seg.Text.Length;
+            }
+        }
+
+        if (hasHash)
+        {
+            var imageHighlightBg = new global::AwAUI.Color(0.16f, 0.65f, 0.55f, 0.18f);
+            for (var i = 0; i < State.Attachments.Count; i++)
+            {
+                var chip = State.Attachments[i];
+                if (!chip.IsImage || string.IsNullOrWhiteSpace(chip.Label))
+                {
+                    continue;
+                }
+
+                var token = "#" + chip.Label;
+                var searchFrom = 0;
+                while (searchFrom < text.Length)
+                {
+                    var idx = FindImageTokenIndex(text, token, searchFrom);
+                    if (idx < 0)
+                    {
+                        break;
+                    }
+
+                    spans ??= [];
+                    spans.Add(new global::AwAUI.UI.InputHighlightSpan(idx, idx + token.Length, Background: imageHighlightBg));
+                    searchFrom = idx + token.Length;
+                }
+            }
+        }
+
+        if (spans is { Count: > 1 })
+        {
+            spans.Sort(static (a, b) => a.Start.CompareTo(b.Start));
         }
 
         return spans;
@@ -1144,7 +1796,8 @@
         var atIdx = FindActiveTriggerIndex(text, limit, '@');
         if (atIdx >= 0)
         {
-            State.MentionPicker.OpenMention(text[(atIdx + 1)..limit]);
+            var preserveCategory = State.MentionPicker.IsOpen && State.MentionPicker.Mode == AwMentionPickerMode.Mention;
+            State.MentionPicker.OpenMention(text[(atIdx + 1)..limit], preserveCategory: preserveCategory);
             return;
         }
 
@@ -1196,24 +1849,19 @@
 
         if (State.MentionPicker.IsOpen)
         {
-            if (isRight && !State.MentionPicker.IsInCategory && State.MentionPicker.Mode == AwMentionPickerMode.Mention)
+            if (isRight
+                && string.IsNullOrEmpty(State.MentionPicker.Query)
+                && State.MentionPicker.TryDrillIntoSelected())
             {
-                var selected = State.MentionPicker.GetSelectedRow();
-                if (selected is { IsCategoryEntry: true })
-                {
-                    State.MentionPicker.EnterCategory(selected.Category);
-                    e.PreventDefault();
-                    e.StopPropagation();
-                    Invalidate();
-                    return;
-                }
+                e.PreventDefault();
+                e.StopPropagation();
+                Invalidate();
+                return;
             }
 
             if ((isLeft || (isBackspace && string.IsNullOrEmpty(State.MentionPicker.Query)))
-                && State.MentionPicker.IsInCategory
-                && State.MentionPicker.Mode == AwMentionPickerMode.Mention)
+                && State.MentionPicker.TryGoBack())
             {
-                State.MentionPicker.GoBack();
                 e.PreventDefault();
                 e.StopPropagation();
                 Invalidate();
@@ -1246,6 +1894,15 @@
 
             if (isEnter || isTab)
             {
+                if (State.MentionPicker.ShowEmptyCategoryState)
+                {
+                    e.PreventDefault();
+                    e.StopPropagation();
+                    State.MentionPicker.SearchAllCategories();
+                    Invalidate();
+                    return;
+                }
+
                 if (State.MentionPicker.GetSelectedRow() is { } selectedRow)
                 {
                     e.PreventDefault();
@@ -1468,6 +2125,7 @@
 
     private void TryHandleClipboardPaste(global::AwAUI.UI.KeyEvent e)
     {
+        _handledAsyncPasteFromKeyDown = false;
         if (!State.SupportsImageAttachments)
         {
             return;
@@ -1492,6 +2150,7 @@
             }
             else
             {
+                _handledAsyncPasteFromKeyDown = true;
                 _ = HandleAsyncClipboardImagePasteAsync(imageTask);
             }
         }
@@ -1513,6 +2172,7 @@
             }
             else
             {
+                _handledAsyncPasteFromKeyDown = true;
                 _ = HandleAsyncClipboardFilesPasteAsync(filesTask);
             }
         }
@@ -1522,15 +2182,23 @@
     {
         try
         {
-            var bitmap = await imageTask;
-            if (bitmap is not null && IsMounted)
+            var bitmap = await imageTask.ConfigureAwait(false);
+            if (bitmap is null)
             {
-                AttachPastedBitmap(bitmap);
+                return;
             }
-            else
+
+            RunOnUi(() =>
             {
-                bitmap?.Dispose();
-            }
+                if (IsMounted)
+                {
+                    AttachPastedBitmap(bitmap);
+                }
+                else
+                {
+                    bitmap.Dispose();
+                }
+            });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or InvalidOperationException)
         {
@@ -1541,15 +2209,72 @@
     {
         try
         {
-            var files = await filesTask;
-            if (files is { Count: > 0 } && IsMounted)
+            var files = await filesTask.ConfigureAwait(false);
+            if (files is not { Count: > 0 })
             {
-                AttachStorageFiles(files);
+                return;
             }
+
+            RunOnUi(() =>
+            {
+                if (IsMounted)
+                {
+                    AttachStorageFiles(files);
+                }
+            });
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException or InvalidOperationException)
         {
         }
+    }
+
+    private static void RunOnUi(Action action)
+    {
+        if (AwAppHost.IsInitialized
+            && AwAppHost.TryGetExisting<AwPlatformServices>() is { Dispatcher: { IsAttached: true } dispatcher }
+            && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(action);
+            return;
+        }
+
+        action();
+    }
+
+    private void RestoreComposerFocus(int? desiredCaret = null)
+    {
+        if (!IsMounted || !State.IsInputEnabled)
+        {
+            return;
+        }
+
+        void ApplyFocus()
+        {
+            if (!IsMounted || !State.IsInputEnabled)
+            {
+                return;
+            }
+
+            if (_composerInputRef.Current is not global::AwAUI.UI.InputElement inputEl || !inputEl.IsAttached)
+            {
+                return;
+            }
+
+            if (!inputEl.IsFocused)
+            {
+                inputEl.Focus();
+            }
+
+            if (desiredCaret is { } caret)
+            {
+                var clamped = Math.Clamp(caret, 0, inputEl.Value.Length);
+                inputEl.SetSelectionRange(clamped, clamped);
+                _composerCaretIndex = clamped;
+            }
+        }
+
+        ApplyFocus();
+        Root?.RequestAfterLayout(ApplyFocus);
     }
 
     private void AttachPastedBitmap(Bitmap bitmap)
@@ -1569,18 +2294,157 @@
                 var fileName = $"paste-{Guid.NewGuid():N}.png";
                 var fullPath = Path.Combine(dir, fileName);
                 File.WriteAllBytes(fullPath, pngBytes);
+                var label = AppLangResources.Format(
+                    AppLangResourceKind.AgentGuiPastedImageLabel,
+                    NextPastedImageNumber());
                 State.AddAttachment(new AwAttachmentChip(
                     Id: "att-" + Guid.NewGuid().ToString("N")[..8],
-                    Label: fileName,
+                    Label: label,
                     FullPath: fullPath,
                     IsImage: true));
+                InsertImageToken(label);
                 Invalidate();
+                RestoreComposerFocus(_composerCaretIndex);
             }
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
         {
         }
     }
+
+    private int NextPastedImageNumber()
+    {
+        var max = 0;
+        for (var i = 0; i < State.Attachments.Count; i++)
+        {
+            var chip = State.Attachments[i];
+            if (!chip.IsImage || string.IsNullOrWhiteSpace(chip.Label))
+            {
+                continue;
+            }
+
+            var end = chip.Label.Length;
+            var start = end;
+            while (start > 0 && char.IsAsciiDigit(chip.Label[start - 1]))
+            {
+                start--;
+            }
+
+            if (start < end && int.TryParse(chip.Label.AsSpan(start, end - start), out var n))
+            {
+                max = Math.Max(max, n);
+            }
+        }
+
+        return max + 1;
+    }
+
+    private void InsertImageToken(string label)
+    {
+        if (string.IsNullOrWhiteSpace(label))
+        {
+            return;
+        }
+
+        var token = "#" + label;
+        var inputEl = _composerInputRef.Current as global::AwAUI.UI.InputElement;
+        var text = inputEl is { IsAttached: true } ? inputEl.Value : (State.InputText ?? string.Empty);
+        var selStart = inputEl is { IsAttached: true }
+            ? Math.Clamp(inputEl.SelectionStart, 0, text.Length)
+            : Math.Clamp(_composerCaretIndex, 0, text.Length);
+        var selEnd = inputEl is { IsAttached: true }
+            ? Math.Clamp(inputEl.SelectionEnd, selStart, text.Length)
+            : selStart;
+        var lead = selStart > 0 && IsImageTokenWordChar(text[selStart - 1]) ? " " : string.Empty;
+        var trail = selEnd < text.Length && char.IsWhiteSpace(text[selEnd]) ? string.Empty : " ";
+        var insert = lead + token + trail;
+        if (inputEl is { IsAttached: true })
+        {
+            inputEl.ReplaceRange(selStart, selEnd, insert, preserveHistory: true);
+            State.InputText = inputEl.Value;
+            var nextCaret = Math.Clamp(selStart + lead.Length + token.Length + 1, 0, inputEl.Value.Length);
+            inputEl.SetSelectionRange(nextCaret, nextCaret);
+            _composerCaretIndex = nextCaret;
+        }
+        else
+        {
+            State.InputText = string.Concat(text.AsSpan(0, selStart), insert, text.AsSpan(selEnd));
+            _composerCaretIndex = Math.Clamp(selStart + lead.Length + token.Length + 1, 0, State.InputText.Length);
+        }
+    }
+
+    private void RemoveImageToken(string label)
+    {
+        if (string.IsNullOrWhiteSpace(label))
+        {
+            return;
+        }
+
+        var inputEl = _composerInputRef.Current as global::AwAUI.UI.InputElement;
+        var text = inputEl is { IsAttached: true } ? inputEl.Value : State.InputText;
+        if (string.IsNullOrEmpty(text))
+        {
+            return;
+        }
+
+        var token = "#" + label;
+        var start = FindImageTokenIndex(text, token, 0);
+        if (start < 0)
+        {
+            return;
+        }
+
+        var end = start + token.Length;
+        if (end < text.Length && text[end] == ' ')
+        {
+            end++;
+        }
+        else if (start > 0 && text[start - 1] == ' ' && end == text.Length)
+        {
+            start--;
+        }
+
+        if (inputEl is { IsAttached: true })
+        {
+            inputEl.ReplaceRange(start, end, string.Empty, preserveHistory: true);
+            State.InputText = inputEl.Value;
+            var nextCaret = Math.Clamp(start, 0, inputEl.Value.Length);
+            inputEl.SetSelectionRange(nextCaret, nextCaret);
+            _composerCaretIndex = nextCaret;
+        }
+        else
+        {
+            State.InputText = string.Concat(text.AsSpan(0, start), text.AsSpan(end));
+            _composerCaretIndex = Math.Clamp(start, 0, State.InputText.Length);
+        }
+    }
+
+    private static int FindImageTokenIndex(string text, string token, int startIndex)
+    {
+        var idx = startIndex;
+        while (idx < text.Length)
+        {
+            var found = text.IndexOf(token, idx, StringComparison.Ordinal);
+            if (found < 0)
+            {
+                return -1;
+            }
+
+            var beforeOk = found == 0 || !IsImageTokenWordChar(text[found - 1]);
+            var afterIdx = found + token.Length;
+            var afterOk = afterIdx >= text.Length || !IsImageTokenWordChar(text[afterIdx]);
+            if (beforeOk && afterOk)
+            {
+                return found;
+            }
+
+            idx = found + 1;
+        }
+
+        return -1;
+    }
+
+    private static bool IsImageTokenWordChar(char c) => char.IsLetterOrDigit(c) || c == '_';
 
     private void AttachStorageFiles(IReadOnlyList<StorageFile> files)
     {
@@ -1613,6 +2477,7 @@
         if (added)
         {
             Invalidate();
+            RestoreComposerFocus(_composerCaretIndex);
         }
     }
 
@@ -1705,6 +2570,7 @@
             e.PreventDefault();
             e.Effect = DragDropEffects.Copy;
             Invalidate();
+            RestoreComposerFocus(_composerCaretIndex);
         }
     }
 
@@ -1772,7 +2638,7 @@
     {
         State.InputText = string.Empty;
         State.DismissPromptSuggestion();
-        State.Attachments.Clear();
+        State.ClearAttachments();
         State.ClearQuotes();
         _pickedMentions.Clear();
         State.HasSessionMention = false;
@@ -1963,10 +2829,31 @@
         Invalidate();
     }
 
+    private void HandleMentionKeepFocus()
+    {
+        RestoreComposerFocus(_composerCaretIndex);
+    }
+
     private void HandleRemoveAttachment(string id)
     {
+        AwAttachmentChip? removed = null;
+        for (var i = 0; i < State.Attachments.Count; i++)
+        {
+            if (string.Equals(State.Attachments[i].Id, id, StringComparison.Ordinal))
+            {
+                removed = State.Attachments[i];
+                break;
+            }
+        }
+
         State.RemoveAttachment(id);
+        if (removed is { IsImage: true })
+        {
+            RemoveImageToken(removed.Label);
+        }
+
         Invalidate();
+        RestoreComposerFocus(_composerCaretIndex);
     }
 
     private void HandleToggleRouteMode(global::AwAUI.UI.PointerEvent e)
@@ -1977,6 +2864,7 @@
 
     private void HandlePickAttachment(global::AwAUI.UI.PointerEvent e)
     {
+        _restoreFocusOnNextAttachmentAdd = true;
         OnPickAttachment?.Invoke();
     }
 
@@ -2254,6 +3142,13 @@
         Invalidate();
     }
 
+    private IReadOnlyList<SegmentedOption> PromptSuggestionsOptions =>
+    [
+        new("follow", AppLangResources.Get(AppLangResourceKind.SettingsSurfaceFollow)),
+        new("on", AppLangResources.Get(AppLangResourceKind.SettingsPromptSuggestionsOn)),
+        new("off", AppLangResources.Get(AppLangResourceKind.SettingsPromptSuggestionsOff)),
+    ];
+
     private void HandleComposerSettingsOpenChanged(bool open)
     {
         IsComposerSettingsOpen = open;
@@ -2262,7 +3157,16 @@
 
     private void HandleGlobalPromptSuggestionsChanged(bool enabled)
     {
-        State.EnablePromptSuggestions = enabled;
+        State.GlobalPromptSuggestionsEnabled = enabled;
+        if (string.Equals(State.PromptSuggestionsAgentMode, "follow", StringComparison.Ordinal))
+        {
+            State.EnablePromptSuggestions = enabled;
+            if (!enabled)
+            {
+                State.PromptSuggestion = null;
+            }
+        }
+
         OnPromptSuggestionsGlobalChanged?.Invoke(enabled);
         Invalidate();
     }
@@ -2270,6 +3174,18 @@
     private void HandleAgentPromptSuggestionsMode(string mode)
     {
         State.PromptSuggestionsAgentMode = mode;
+        var effective = mode switch
+        {
+            "on" => true,
+            "off" => false,
+            _ => State.GlobalPromptSuggestionsEnabled,
+        };
+        State.EnablePromptSuggestions = effective;
+        if (!effective)
+        {
+            State.PromptSuggestion = null;
+        }
+
         OnPromptSuggestionsAgentModeChanged?.Invoke(mode);
         Invalidate();
     }

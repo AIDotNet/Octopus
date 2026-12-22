@@ -1457,6 +1457,85 @@ public sealed class LiveAcpSessionTests
         });
     }
 
+    [Fact]
+    public async Task Prompt_suggestions_settings_persist_to_store_and_track_reconnect_hint()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var settings = session.Settings;
+        settings.Update(s => s.Agents.AcpEnablePromptSuggestions = false);
+
+        var transport = new InMemoryFakeAgentTransport();
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude Code",
+            WorkingDirectory = session.Paths.Root,
+        };
+
+        await using var controller = new AwAcpSessionController(
+            state,
+            transport,
+            catalog: new AgentCatalog(session.Paths),
+            settings: settings,
+            dispatcher: null,
+            markdownServices: AwMarkdownServicesFactory.Shared);
+
+        var tabView = new AwAgentGuiTabView
+        {
+            State = state,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+        };
+        controller.BindToTabView(tabView);
+
+        Assert.True(state.Composer.SupportsNativePromptSuggestions);
+        Assert.False(state.Composer.GlobalPromptSuggestionsEnabled);
+        Assert.False(state.Composer.EnablePromptSuggestions);
+        Assert.Equal("follow", state.Composer.PromptSuggestionsAgentMode);
+
+        await controller.StartAsync(cancellationToken: ct);
+        Assert.False(state.Composer.ShowPromptSuggestionsReconnectHint);
+
+        // Enabling for this agent after the session started without suggestions should surface the reconnect hint.
+        tabView.OnPromptSuggestionsAgentModeChanged?.Invoke("on");
+        Assert.Equal(true, settings.Current.Agents.ProfileOf("claude").PromptSuggestions);
+        Assert.Equal("on", state.Composer.PromptSuggestionsAgentMode);
+        Assert.True(state.Composer.EnablePromptSuggestions);
+        Assert.True(state.Composer.ShowPromptSuggestionsReconnectHint);
+
+        // Switching back to follow (global is false) hides the reconnect hint and clears any active suggestion.
+        state.Composer.PromptSuggestion = "Try running tests";
+        tabView.OnPromptSuggestionsAgentModeChanged?.Invoke("follow");
+        Assert.Null(settings.Current.Agents.ProfileOf("claude").PromptSuggestions);
+        Assert.False(state.Composer.EnablePromptSuggestions);
+        Assert.False(state.Composer.ShowPromptSuggestionsReconnectHint);
+        Assert.Null(state.Composer.PromptSuggestion);
+
+        // Enabling global default persists and surfaces the reconnect hint again.
+        tabView.OnPromptSuggestionsGlobalChanged?.Invoke(true);
+        Assert.True(settings.Current.Agents.AcpEnablePromptSuggestions);
+        Assert.True(state.Composer.GlobalPromptSuggestionsEnabled);
+        Assert.True(state.Composer.EnablePromptSuggestions);
+        Assert.True(state.Composer.ShowPromptSuggestionsReconnectHint);
+
+        // Agents whose ACP dialect does not support native prompt suggestions report SupportsNativePromptSuggestions = false.
+        var unsupportedState = new AwAgentGuiTabState
+        {
+            AgentId = "opencode",
+            AgentName = "OpenCode",
+            WorkingDirectory = session.Paths.Root,
+        };
+        await using var unsupportedController = new AwAcpSessionController(
+            unsupportedState,
+            new InMemoryFakeAgentTransport(),
+            catalog: new AgentCatalog(session.Paths),
+            settings: settings,
+            dispatcher: null,
+            markdownServices: AwMarkdownServicesFactory.Shared);
+        Assert.False(unsupportedState.Composer.SupportsNativePromptSuggestions);
+    }
+
     private sealed class InMemoryFakeAgentTransport : IAwAgentTransport
     {
         public event Action<AcpRuntimeEvent>? EventReceived;

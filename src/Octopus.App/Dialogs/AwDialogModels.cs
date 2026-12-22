@@ -50,7 +50,10 @@ public sealed record AwNameInputDialogRequest(
     string Placeholder,
     string InitialValue = "",
     string? ConfirmLabel = null,
-    Func<string, string?>? Validate = null);
+    Func<string, string?>? Validate = null,
+    string? Description = null,
+    string? FieldLabel = null,
+    bool IsPassword = false);
 
 public sealed record AwNewProjectLocationOption(
     string Value,

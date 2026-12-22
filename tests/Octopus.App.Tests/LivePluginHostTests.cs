@@ -3,18 +3,24 @@ using System.Diagnostics;
 using System.Text.Json.Nodes;
 using AwA.Arc;
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 using AwAUI.WebView;
 using Octopus.Acp.Protocol;
 using Octopus.Agents;
 using Octopus.App.Activity;
+using Octopus.App.AgentGui;
+using Octopus.App.AgentGui.Live;
 using Octopus.App.Appearance.Overlays;
 using Octopus.App.Explorer;
 using Octopus.App.Files;
 using Octopus.App.Plugins;
 using Octopus.App.Plugins.Live;
+using Octopus.App.Shell;
+using Octopus.App.Sidebar;
 using Octopus.Core.Agents;
 using Octopus.Core.Plugins;
+using Octopus.Core.Projects;
 using Octopus.Plugins.Catalog;
 using Octopus.Plugins.Jaunt;
 using Octopus.Plugins.Runtime;
@@ -158,13 +164,15 @@ public sealed class LivePluginHostTests
 
         await host.StartAsync(ct);
 
-        // Mount a real AwFileTabView (CodeEditor) displaying the modified tracked file.
+        // Mount a real AwFileTabView (CodeEditor) bound to PluginHost & EditorId for slot + ViewZone rendering.
         using var fileState = new AwFileTabState(AwFileLocation.Of(repo.DemoFilePath));
         fileState.LoadCleanText(await File.ReadAllTextAsync(repo.DemoFilePath, ct));
         CodeEditor? liveEditor = null;
         var fileView = new AwFileTabView
         {
             State = fileState,
+            PluginHost = host,
+            EditorId = "ed-demo",
             OnCodeEditorReady = editor => liveEditor = editor,
         };
 
@@ -212,9 +220,12 @@ public sealed class LivePluginHostTests
             Assert.NotNull(FindByAttribute(slotHandle.Root.RootElement, "data-plugin-type", "Button"));
         }
 
-        // Trigger real `octopus.git-gutter.previewHunk` command -> opens a declarative inline ViewZone.
+        // Trigger real `octopus.git-gutter.previewHunk` command -> opens a declarative inline ViewZone directly inside AwFileTabView.
         await host.ExecuteCommandAsync("octopus.git-gutter.previewHunk", null, ct);
         await WaitUntilAsync(() => host.TextEditors.GetViewZones("ed-demo").Count > 0, timeoutMs: 5000, ct);
+        session.PumpFrames(3);
+        Assert.NotNull(FindByAttribute(editorHandle.Root.RootElement, "data-slot", "file.header.actions"));
+        Assert.NotNull(FindByAttribute(editorHandle.Root.RootElement, "data-slot", "editor.view-zones"));
         var zone = Assert.Single(host.TextEditors.GetViewZones("ed-demo"));
         Assert.Equal("git-hunk-preview", zone.ZoneId);
         Assert.NotNull(zone.Tree);
@@ -222,6 +233,24 @@ public sealed class LivePluginHostTests
         {
             Assert.NotNull(FindByAttribute(zoneHandle.Root.RootElement, "data-plugin-type", "Card"));
         }
+
+        // Verify real `octopus.git.stageHunk` stages the modified hunk on line 5 in Git (not a stub).
+        var stageResult = await host.ExecuteCommandAsync(
+            "octopus.git.stageHunk",
+            new JsonArray
+            {
+                new JsonObject
+                {
+                    ["path"] = repo.DemoFilePath,
+                    ["startLine"] = 5,
+                    ["endLine"] = 5,
+                    ["editorId"] = "ed-demo",
+                },
+            },
+            ct);
+        Assert.True(stageResult is JsonObject stageObj && stageObj["staged"]?.GetValue<bool>() == true);
+        var stagedDiff = RunGit(repo.RepoRoot, "diff --cached");
+        Assert.Contains("v2-modified", stagedDiff, StringComparison.Ordinal);
 
         // Trigger real `octopus.git-gutter.revertHunk` command -> applies range edit directly onto CodeEditor.
         var beforeRevert = liveEditor.GetText();
@@ -296,9 +325,12 @@ public sealed class LivePluginHostTests
         {
             Assert.NotNull(popover);
             Assert.NotNull(popover!.Tree);
-            using var popoverHandle = session.MountNode(popover.CreatePanelHost(), new Size(420, 520));
+            using var popoverHandle = session.MountNode(popover.CreatePanelHost(), new Size(440, 520));
             Assert.NotNull(FindByAttribute(popoverHandle.Root.RootElement, "data-slot", "plugin-panel-host"));
             Assert.NotNull(FindByAttribute(popoverHandle.Root.RootElement, "data-plugin-type", "Column"));
+            Assert.NotNull(FindByAttribute(popoverHandle.Root.RootElement, "data-plugin-type", "Tabs"));
+            var textContent = CollectText(popoverHandle.Root.RootElement);
+            Assert.Contains("Grok", textContent, StringComparison.Ordinal);
         }
 
         // Open real `octopus.agent-usage.history` view via `<viewId>.open` command and render in AwAUI.Headless.
@@ -311,6 +343,13 @@ public sealed class LivePluginHostTests
         }
 
         await historyView.DisposeAsync();
+        Assert.Empty(host.Views.OpenViews);
+
+        // Re-opening a closed singleton view creates a fresh live surface instead of returning the disposed one.
+        await host.ExecuteCommandAsync("octopus.agent-usage.history.open", null, ct);
+        var reopenedHistory = Assert.Single(host.Views.OpenViews, static v => v.ViewId == "octopus.agent-usage.history");
+        Assert.False(reopenedHistory.IsDisposed);
+        await reopenedHistory.DisposeAsync();
 
         // Unload agent-usage -> indicator and usage provider registration are released cleanly.
         await host.UnloadPluginAsync("octopus.agent-usage", ct);
@@ -585,7 +624,7 @@ public sealed class LivePluginHostTests
         return new TempGitRepo(temp, demoFile);
     }
 
-    private static void RunGit(string workingDir, string arguments)
+    private static string RunGit(string workingDir, string arguments)
     {
         var psi = new ProcessStartInfo("git", arguments)
         {
@@ -596,11 +635,14 @@ public sealed class LivePluginHostTests
             CreateNoWindow = true,
         };
         using var proc = Process.Start(psi) ?? throw new InvalidOperationException("Failed to start git process.");
+        var stdout = proc.StandardOutput.ReadToEnd();
         proc.WaitForExit(15_000);
         if (proc.ExitCode != 0)
         {
             throw new InvalidOperationException($"git {arguments} failed: {proc.StandardError.ReadToEnd()}");
         }
+
+        return stdout;
     }
 
     private static TempDir CreateComprehensiveFeaturePlugin()
@@ -747,6 +789,611 @@ public sealed class LivePluginHostTests
             """);
 
         return temp;
+    }
+
+    [Fact]
+    public void AwPluginIconCatalog_resolves_lucide_prefixed_icons_without_package_fallback()
+    {
+        Assert.Same(ArcIcons.ChartBar, AwPluginIconCatalog.Resolve("lucide:chart-column"));
+        Assert.Same(ArcIcons.RefreshCw, AwPluginIconCatalog.Resolve("lucide:refresh-cw"));
+        Assert.Same(ArcIcons.Gauge, AwPluginIconCatalog.Resolve("lucide:gauge"));
+        Assert.Same(ArcIcons.Ellipsis, AwPluginIconCatalog.Resolve("lucide:ellipsis"));
+        Assert.Same(ArcIcons.FileText, AwPluginIconCatalog.Resolve("lucide:receipt-text"));
+        Assert.Same(ArcIcons.Copy, AwPluginIconCatalog.Resolve("lucide:copy"));
+        Assert.Same(ArcIcons.ChevronUp, AwPluginIconCatalog.Resolve("lucide:chevron-up"));
+        Assert.Same(ArcIcons.ChevronDown, AwPluginIconCatalog.Resolve("lucide:chevron-down"));
+        Assert.Same(ArcIcons.Plus, AwPluginIconCatalog.Resolve("lucide:plus"));
+        Assert.Same(ArcIcons.Zap, AwPluginIconCatalog.Resolve("lucide:zap"));
+    }
+
+    [Fact]
+    public void AwPluginUiRenderer_renders_sdk_tabs_table_charts_card_title_relative_time_and_markdown()
+    {
+        using var session = AwTestApp.Fresh();
+        var fired = new List<(string Handler, string Args)>();
+        var sink = new DelegatePluginEventSink(
+            onFire: (h, a) => fired.Add((h, a.ToJsonString())),
+            onCommand: (_, _) => { });
+
+        var fiveMinutesAgoMs = DateTimeOffset.UtcNow.AddMinutes(-5).ToUnixTimeMilliseconds();
+        var tree = JsonNode.Parse($$"""
+        {
+          "t": "Column",
+          "p": { "gap": 2, "width": 440, "padding": [1, 2] },
+          "c": [
+            {
+              "t": "Tabs",
+              "p": {
+                "tabs": [
+                  { "id": "claude", "title": "Claude 42%" },
+                  { "id": "codex", "title": "Codex 10%" }
+                ],
+                "selected": "claude",
+                "onSelect": { "$h": "r:onSelect" }
+              },
+              "c": [
+                {
+                  "t": "Column",
+                  "p": { "gap": 1 },
+                  "c": [
+                    { "t": "Text", "p": { "value": "Claude Max", "variant": "heading" } },
+                    { "t": "Progress", "p": { "value": 0.42, "level": "warning", "grow": 1 } },
+                    { "t": "RelativeTime", "p": { "at": {{fiveMinutesAgoMs}} } }
+                  ]
+                }
+              ]
+            },
+            {
+              "t": "Card",
+              "p": { "title": "By model" },
+              "c": [
+                {
+                  "t": "BarChart",
+                  "p": {
+                    "categories": ["12-20", "12-21"],
+                    "series": [
+                      { "name": "Claude", "color": "#D97706", "values": [4.2, 8.3] }
+                    ],
+                    "mode": "stacked",
+                    "plotHeight": 180
+                  }
+                },
+                {
+                  "t": "LineChart",
+                  "p": {
+                    "categories": ["12-20", "12-21"],
+                    "series": [
+                      { "name": "Claude", "color": "#D97706", "values": [4.2, 8.3] }
+                    ],
+                    "plotHeight": 160
+                  }
+                },
+                {
+                  "t": "Table",
+                  "p": {
+                    "columns": [
+                      { "id": "model", "title": "Model", "width": "*" },
+                      { "id": "cost", "title": "Cost", "type": "number", "format": "usd", "sortable": true, "width": 80 },
+                      { "id": "tokens", "title": "Tokens", "type": "number", "format": "compact", "width": 80 }
+                    ],
+                    "rows": [
+                      { "id": "claude|sonnet", "cells": ["claude-sonnet-4", 12.5, 1500] }
+                    ],
+                    "onActivate": { "$h": "r:onActivate" }
+                  }
+                }
+              ]
+            },
+            {
+              "t": "Section",
+              "p": { "title": "Details", "badge": "2/4", "expanded": true },
+              "c": [
+                { "t": "Markdown", "p": { "source": "Hello markdown" } },
+                { "t": "Code", "p": { "source": "const x = 1;", "language": "js" } }
+              ]
+            }
+          ]
+        }
+        """);
+
+        var renderer = new AwPluginUiRenderer(sink);
+        using var handle = session.MountNode(renderer.Render(tree), new Size(560, 900));
+        var text = CollectText(handle.Root.RootElement);
+
+        Assert.Contains("Claude 42%", text, StringComparison.Ordinal);
+        Assert.Contains("Codex 10%", text, StringComparison.Ordinal);
+        Assert.Contains("Claude Max", text, StringComparison.Ordinal);
+        Assert.Contains("By model", text, StringComparison.Ordinal);
+        Assert.Contains("claude-sonnet-4", text, StringComparison.Ordinal);
+        Assert.Contains("$12.50", text, StringComparison.Ordinal);
+        Assert.Contains("1.5k", text, StringComparison.Ordinal);
+        Assert.Contains("Details", text, StringComparison.Ordinal);
+        Assert.Contains("2/4", text, StringComparison.Ordinal);
+        Assert.NotNull(FindByAttribute(handle.Root.RootElement, "data-plugin-type", "Tabs"));
+        Assert.NotNull(FindByAttribute(handle.Root.RootElement, "data-plugin-type", "BarChart"));
+        Assert.NotNull(FindByAttribute(handle.Root.RootElement, "data-plugin-type", "LineChart"));
+        Assert.NotNull(FindByAttribute(handle.Root.RootElement, "data-plugin-type", "Table"));
+        Assert.NotNull(FindByAttribute(handle.Root.RootElement, "data-plugin-type", "RelativeTime"));
+    }
+
+    [Fact]
+    public void Sidebar_renders_plugin_item_decoration_badge_and_appends_plugin_context_menus()
+    {
+        using var session = AwTestApp.Fresh();
+        var clicked = new List<string>();
+
+        var state = new AwSidebarState
+        {
+            ResolvePluginProjectMenuItems = proj =>
+            [
+                new ArcMenuItem("plugin:demo:proj", "Plugin Project Action", Icon: ArcIcons.Sparkles, OnClick: () => clicked.Add($"proj:{proj.Id}")),
+            ],
+            ResolvePluginItemMenuItems = row =>
+            [
+                new ArcMenuItem("plugin:demo:item", "Plugin Item Action", Icon: ArcIcons.Zap, OnClick: () => clicked.Add($"item:{row.Id}")),
+            ],
+        };
+
+        var project = new AwProjectChipItem("proj-1", "Demo", "/tmp/demo", UnreadCount: 3);
+        state.SetProjects([project]);
+
+        var projectMenu = AwProjectRailView.BuildProjectContextMenuItems(state, project);
+        var pluginProjectEntry = Assert.Single(projectMenu, static m => m.Id == "plugin:demo:proj");
+        pluginProjectEntry.OnClick?.Invoke();
+        Assert.Contains("proj:proj-1", clicked);
+
+        var rowItem = new AwSessionRowItem(
+            Id: "sess-1",
+            ProjectId: "proj-1",
+            Title: "Claude Code",
+            Kind: ProjectItemKind.Agent,
+            AgentId: "claude",
+            DecorationBadge: "92%",
+            DecorationColor: "warning",
+            DecorationTooltip: "Context window 92% full");
+
+        using var handle = session.MountNode(new AwItemRowView { Item = rowItem, State = state, IsActive = true }, new Size(260, 44));
+        var badge = FindByAttribute(handle.Root.RootElement, "data-slot", "plugin-item-decoration");
+        Assert.NotNull(badge);
+        Assert.Contains("92%", CollectText(badge!), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public Task Composer_actions_slots_slash_commands_and_willSendPrompt_work_end_to_end_with_live_plugin() =>
+        RunOnUiThreadAsync(async ct =>
+    {
+        using var session = AwTestApp.Fresh();
+        using var pluginRoot = CreateComposerEcosystemPlugin();
+
+        await using var host = new AwPluginRuntimeHost(new AwPluginRuntimeHostOptions
+        {
+            BuiltinPluginRoots = [pluginRoot.Path],
+        });
+        await host.StartAsync(ct);
+
+        Assert.Single(host.Composer.Actions);
+        Assert.Single(host.Composer.SlashCommands);
+
+        var composerState = new AwComposerState();
+        var composerView = new AwAgentComposerView
+        {
+            State = composerState,
+            PluginHost = host,
+            ItemId = "session-1",
+            ProjectId = "proj-1",
+            ProjectPath = "/tmp/demo",
+        };
+        using var handle = session.MountNode(composerView, new Size(760, 260));
+        await WaitUntilAsync(
+            () => FindByAttribute(handle.Root.RootElement, "data-slot", "composer-plugin-action") is not null
+                && FindByAttribute(handle.Root.RootElement, "data-slot", "composer-plugin-header-slots") is not null,
+            timeoutMs: 5000,
+            ct);
+
+        Assert.Contains("Header Slot Ready", CollectText(handle.Root.RootElement), StringComparison.Ordinal);
+        Assert.Contains("Lint", CollectText(handle.Root.RootElement), StringComparison.Ordinal);
+
+        await using var popoverSurface = await host.Composer.ClickActionAsync(host.Composer.Actions[0], ct);
+        Assert.NotNull(popoverSurface);
+        using var popHandle = session.MountNode(popoverSurface!.RenderNode(), new Size(320, 160));
+        Assert.Contains("Composer Popover Body", CollectText(popHandle.Root.RootElement), StringComparison.Ordinal);
+
+        // Plugin slash command appears in / picker and transforms composer draft.
+        composerState.InputText = "/tmpl";
+        composerState.MentionPicker.OpenSlashCommands("tmpl");
+        var slashRow = Assert.Single(composerState.MentionPicker.DisplayRows, r => r.Source?.PluginSlashCommandId == "demo.composer.template");
+        composerView.ApplyMentionSelection(slashRow.Source!);
+        await WaitUntilAsync(
+            () =>
+            {
+                session.PumpFrames(1);
+                return string.Equals(composerState.InputText, "Template for session-1", StringComparison.Ordinal);
+            },
+            timeoutMs: 5000,
+            ct);
+
+        // onWillSendPrompt rewrites normal prompts and cancels blocked ones.
+        var rewritten = await host.Composer.EvaluateWillSendPromptAsync("session-1", "claude", "proj-1", "/tmp/demo", "hello world", ct);
+        Assert.False(rewritten.Cancelled);
+        Assert.Contains("[ctx:proj-1]", rewritten.Prompt, StringComparison.Ordinal);
+
+        var cancelled = await host.Composer.EvaluateWillSendPromptAsync("session-1", "claude", "proj-1", "/tmp/demo", "leak SECRET_KEY", ct);
+        Assert.True(cancelled.Cancelled);
+        Assert.Equal("Contains secret", cancelled.CancelReason);
+    });
+
+    [Fact]
+    public Task Timeline_actions_and_cards_render_in_AwAgentTimelineMessageRow() =>
+        RunOnUiThreadAsync(async ct =>
+    {
+        using var session = AwTestApp.Fresh();
+        using var pluginRoot = CreateTimelineEcosystemPlugin();
+
+        await using var host = new AwPluginRuntimeHost(new AwPluginRuntimeHostOptions
+        {
+            BuiltinPluginRoots = [pluginRoot.Path],
+        });
+        await host.StartAsync(ct);
+
+        var msg = new AwTimelineMessageItem
+        {
+            Id = "msg-asst-1",
+            Kind = AwTimelineItemKind.Assistant,
+            AgentId = "claude",
+            AuthorName = "Claude",
+            MarkdownText = "Finished refactoring.",
+            IsStreaming = false,
+        };
+        var rowView = new AwAgentTimelineMessageRow
+        {
+            Item = msg,
+            PluginHost = host,
+        };
+        using var handle = session.MountNode(rowView, new Size(760, 320));
+
+        await WaitUntilAsync(
+            () => FindByAttribute(handle.Root.RootElement, "data-slot", "timeline-plugin-action") is not null
+                && FindByAttribute(handle.Root.RootElement, "data-slot", "timeline-plugin-card") is not null,
+            timeoutMs: 5000,
+            ct);
+
+        var renderedText = CollectText(handle.Root.RootElement);
+        Assert.Contains("Card for: Finished refactoring.", renderedText, StringComparison.Ordinal);
+
+        var actionEntry = Assert.Single(host.Timeline.GetActionsForRole(TimelineActionRole.Assistant));
+        await using var popSurface = await host.Timeline.InvokeActionAsync(actionEntry, "assistant", msg.MarkdownText, "claude", "Claude", ct);
+        Assert.NotNull(popSurface);
+        using var popHandle = session.MountNode(popSurface!.RenderNode(), new Size(320, 140));
+        Assert.Contains("Action Popover: claude", CollectText(popHandle.Root.RootElement), StringComparison.Ordinal);
+    });
+
+    [Fact]
+    public Task ToolMiddleware_integrates_with_AwAgentTurnBridge_and_Keybindings_dispatch_commands() =>
+        RunOnUiThreadAsync(async ct =>
+    {
+        using var session = AwTestApp.Fresh();
+        using var pluginRoot = CreateMiddlewareAndKeybindingPlugin();
+
+        await using var host = new AwPluginRuntimeHost(new AwPluginRuntimeHostOptions
+        {
+            BuiltinPluginRoots = [pluginRoot.Path],
+        });
+        await host.StartAsync(ct);
+
+        Assert.True(host.ToolMiddleware.HasMiddlewares);
+        Assert.True(host.Keybindings.BindingCount >= 1);
+
+        var tabState = new AwAgentGuiTabState { AgentId = "claude", WorkingDirectory = "/tmp/demo" };
+        var bridge = new AwAgentTurnBridge(tabState)
+        {
+            AutoApproveToolCall = _ => true,
+            EvaluateToolMiddlewareBeforeAsync = (toolCall, token) =>
+                host.ToolMiddleware.EvaluateBeforeAsync(
+                    "item-1",
+                    "claude",
+                    "/tmp/demo",
+                    toolCall.Name ?? toolCall.Title,
+                    toolCall.Kind,
+                    toolCall.RawInput?.GetRawText(),
+                    token),
+            OnToolMiddlewareAfter = (toolName, toolKind, succeeded, durationMs, summary) =>
+                _ = host.ToolMiddleware.NotifyAfterAsync("item-1", "claude", "/tmp/demo", toolName, toolKind, succeeded, durationMs, summary),
+        };
+
+        var options = new List<AcpPermissionOption>
+        {
+            new() { OptionId = "allow_once", Name = "Allow", Kind = "allow_once" },
+            new() { OptionId = "reject_once", Name = "Deny", Kind = "reject_once" },
+        };
+
+        // 1) Middleware deny short-circuits even when AutoApproveToolCall is true.
+        var denyDecision = await bridge.HandlePermissionRequestAsync(
+            new AcpPermissionRequest
+            {
+                RequestId = "req-deny",
+                ToolCall = new AcpToolCallUpdate { ToolCallId = "tc-1", Name = "rm_rf", Kind = "execute" },
+                Options = options,
+            },
+            ct);
+        Assert.Equal("reject_once", denyDecision);
+
+        // 2) Middleware ask forces manual approval card with warning despite AutoApproveToolCall=true.
+        var askTask = bridge.HandlePermissionRequestAsync(
+            new AcpPermissionRequest
+            {
+                RequestId = "req-ask",
+                ToolCall = new AcpToolCallUpdate { ToolCallId = "tc-2", Name = "deploy_prod", Kind = "execute" },
+                Options = options,
+            },
+            ct);
+        await WaitUntilAsync(() => bridge.PendingApprovals.Count == 1, timeoutMs: 5000, ct);
+        var pendingCard = Assert.Single(bridge.PendingApprovals);
+        Assert.Contains("Needs human review", pendingCard.WarningMessage ?? string.Empty, StringComparison.Ordinal);
+        pendingCard.OnApprove?.Invoke(pendingCard);
+        Assert.Equal("allow_once", await askTask);
+
+        // 3) After middleware receives completion event.
+        await host.ToolMiddleware.NotifyAfterAsync("item-1", "claude", "/tmp/demo", "deploy_prod", "execute", succeeded: true, durationMs: 42.5, outputSummary: "ok", ct);
+        var afterResult = await host.ExecuteCommandAsync("demo.mw.getState", null, ct);
+        Assert.Contains("after:deploy_prod:true", afterResult?.ToJsonString() ?? string.Empty, StringComparison.Ordinal);
+
+        // 4) Plugin keybinding honors `when` context expression.
+        var useMac = Shortcuts.UseMacConventions;
+        var gesture = new AwShellKeyGesture(
+            PhysicalKey.KeyK,
+            (useMac ? KeyModifiers.Meta : KeyModifiers.Control) | KeyModifiers.Shift);
+
+        Assert.False(host.Keybindings.TryMatchCommand(gesture, out _));
+
+        host.Context.SetHost("editorFocus", true);
+        Assert.True(host.Keybindings.TryMatchCommand(gesture, out var matchedCommand));
+        Assert.Equal("demo.mw.hotkey", matchedCommand);
+
+        Assert.True(host.Keybindings.TryHandleGesture(PhysicalKey.KeyK, "k", gesture.Modifiers));
+
+        await WaitUntilAsync(
+            () =>
+            {
+                var stateJson = host.ExecuteCommandAsync("demo.mw.getState", null, ct).GetAwaiter().GetResult()?.ToJsonString() ?? string.Empty;
+                return stateJson.Contains("hotkey:1", StringComparison.Ordinal);
+            },
+            timeoutMs: 5000,
+            ct);
+    });
+
+    private static TempDir CreateComposerEcosystemPlugin()
+    {
+        var temp = new TempDir("octopus-awaui-composer-plugin-");
+        var pluginDir = Path.Combine(temp.Path, "demo.composer");
+        Directory.CreateDirectory(pluginDir);
+
+        File.WriteAllText(
+            Path.Combine(pluginDir, "plugin.json"),
+            """
+            {
+              "schema": 1,
+              "id": "demo.composer",
+              "name": "Demo Composer Plugin",
+              "version": "1.0.0",
+              "description": "Tests composer actions, slots, slash commands, and onWillSendPrompt.",
+              "publisher": "Octopus",
+              "engines": { "api": 0, "engine": ">=2.7.0" },
+              "main": "main.js",
+              "builtin": true,
+              "activation": ["onStartup"],
+              "permissions": {
+                "agents": { "promptIntercept": true }
+              },
+              "contributes": {
+                "composerActions": [
+                  { "id": "demo.composer.lint", "title": "Lint", "icon": "lucide:sparkles", "tooltip": "Run lint", "order": 1 }
+                ],
+                "slashCommands": [
+                  { "id": "demo.composer.template", "name": "tmpl", "title": "Insert Template", "description": "Insert test template" }
+                ],
+                "slots": [
+                  { "id": "demo.composer.hdr", "slot": "composer.header", "order": 1 }
+                ]
+              }
+            }
+            """);
+
+        File.WriteAllText(
+            Path.Combine(pluginDir, "main.js"),
+            """
+            import { composer, slots, ui } from 'octopus';
+
+            export function activate(ctx) {
+              const action = composer.createAction('demo.composer.lint');
+              action.update({ text: 'Lint', icon: 'lucide:sparkles', visible: true });
+              action.popover = { render: () => ui.text('Composer Popover Body') };
+              ctx.subscriptions.push(action);
+
+              ctx.subscriptions.push(
+                slots.register('demo.composer.hdr', () => ui.text('Header Slot Ready'))
+              );
+
+              ctx.subscriptions.push(
+                composer.registerSlashCommand('demo.composer.template', c => ({
+                  replaceText: `Template for ${c.itemId}`
+                }))
+              );
+
+              ctx.subscriptions.push(
+                composer.onWillSendPrompt(ev => {
+                  if (ev.prompt.includes('SECRET_KEY')) {
+                    return { cancel: true, reason: 'Contains secret' };
+                  }
+                  return { appendContext: `[ctx:${ev.projectId}]` };
+                })
+              );
+            }
+            """);
+
+        return temp;
+    }
+
+    private static TempDir CreateTimelineEcosystemPlugin()
+    {
+        var temp = new TempDir("octopus-awaui-timeline-plugin-");
+        var pluginDir = Path.Combine(temp.Path, "demo.timeline");
+        Directory.CreateDirectory(pluginDir);
+
+        File.WriteAllText(
+            Path.Combine(pluginDir, "plugin.json"),
+            """
+            {
+              "schema": 1,
+              "id": "demo.timeline",
+              "name": "Demo Timeline Plugin",
+              "version": "1.0.0",
+              "description": "Tests timeline actions and inline cards.",
+              "publisher": "Octopus",
+              "engines": { "api": 0, "engine": ">=2.7.0" },
+              "main": "main.js",
+              "builtin": true,
+              "activation": ["onStartup"],
+              "contributes": {
+                "timelineActions": [
+                  { "id": "demo.timeline.inspect", "title": "Inspect", "icon": "lucide:sparkles", "role": "assistant", "order": 1 }
+                ],
+                "timelineCards": [
+                  { "id": "demo.timeline.summary", "title": "Summary", "role": "assistant", "order": 1 }
+                ]
+              }
+            }
+            """);
+
+        File.WriteAllText(
+            Path.Combine(pluginDir, "main.js"),
+            """
+            import { timeline, ui } from 'octopus';
+
+            export function activate(ctx) {
+              ctx.subscriptions.push(
+                timeline.registerAction('demo.timeline.inspect', {
+                  popover: c => ({ render: () => ui.text(`Action Popover: ${c.agentId}`) })
+                })
+              );
+
+              ctx.subscriptions.push(
+                timeline.registerCard('demo.timeline.summary', c => ui.text(`Card for: ${c.text}`))
+              );
+            }
+            """);
+
+        return temp;
+    }
+
+    private static TempDir CreateMiddlewareAndKeybindingPlugin()
+    {
+        var temp = new TempDir("octopus-awaui-mw-kb-plugin-");
+        var pluginDir = Path.Combine(temp.Path, "demo.mw");
+        Directory.CreateDirectory(pluginDir);
+
+        File.WriteAllText(
+            Path.Combine(pluginDir, "plugin.json"),
+            """
+            {
+              "schema": 1,
+              "id": "demo.mw",
+              "name": "Demo Middleware Plugin",
+              "version": "1.0.0",
+              "description": "Tests agents.registerToolMiddleware and contributes.keybindings.",
+              "publisher": "Octopus",
+              "engines": { "api": 0, "engine": ">=2.7.0" },
+              "main": "main.js",
+              "builtin": true,
+              "activation": ["onStartup"],
+              "permissions": {
+                "agents": { "toolMiddleware": true }
+              },
+              "contributes": {
+                "commands": [
+                  { "id": "demo.mw.hotkey", "title": "Trigger Hotkey" },
+                  { "id": "demo.mw.getState", "title": "Get State" }
+                ],
+                "keybindings": [
+                  { "command": "demo.mw.hotkey", "mac": "cmd+shift+k", "other": "ctrl+shift+k", "when": "editorFocus" }
+                ]
+              }
+            }
+            """);
+
+        File.WriteAllText(
+            Path.Combine(pluginDir, "main.js"),
+            """
+            import { agents, commands } from 'octopus';
+
+            export function activate(ctx) {
+              let hotkeyCount = 0;
+              const events = [];
+
+              ctx.subscriptions.push(
+                commands.register('demo.mw.hotkey', () => {
+                  hotkeyCount += 1;
+                  return hotkeyCount;
+                })
+              );
+
+              ctx.subscriptions.push(
+                commands.register('demo.mw.getState', () => ({
+                  hotkey: `hotkey:${hotkeyCount}`,
+                  events
+                }))
+              );
+
+              ctx.subscriptions.push(
+                agents.registerToolMiddleware('guard', {
+                  before(req) {
+                    if (req.toolName === 'rm_rf') return { decision: 'deny', reason: 'Forbidden command' };
+                    if (req.toolName === 'deploy_prod') return { decision: 'ask', reason: 'Needs human review' };
+                    return { decision: 'allow' };
+                  },
+                  after(ev) {
+                    events.push(`after:${ev.toolName}:${ev.succeeded}`);
+                  }
+                })
+              );
+            }
+            """);
+
+        return temp;
+    }
+
+    private static string CollectText(Element root)
+    {
+        var sb = new System.Text.StringBuilder();
+        CollectTextCore(root, sb);
+        return sb.ToString();
+    }
+
+    private static void CollectTextCore(Element node, System.Text.StringBuilder sb)
+    {
+        if (node is TextElement textEl && !string.IsNullOrEmpty(textEl.Content))
+        {
+            sb.Append(textEl.Content).Append(' ');
+        }
+        else if (node.Children.Count == 0 && !string.IsNullOrEmpty(node.TextContent))
+        {
+            sb.Append(node.TextContent).Append(' ');
+        }
+
+        foreach (var child in node.Children)
+        {
+            CollectTextCore(child, sb);
+        }
+    }
+
+    private sealed class DelegatePluginEventSink(
+        Action<string, JsonArray> onFire,
+        Action<string, JsonArray> onCommand) : IAwPluginUiEventSink
+    {
+        public void Fire(string handlerId, JsonArray args) => onFire(handlerId, args);
+
+        public void ExecuteCommand(string commandId, JsonArray args) => onCommand(commandId, args);
+
+        public Task<string?> PickPathAsync(bool folder, string? title) => Task.FromResult<string?>(null);
     }
 
     private static string? FindFirstHandlerId(JsonNode? node, string propName)

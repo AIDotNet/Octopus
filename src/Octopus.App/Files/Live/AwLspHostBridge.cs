@@ -88,6 +88,7 @@ public sealed class AwLspAttachmentHandle : IDisposable
 {
     private readonly IDisposable _innerBinding;
     private readonly Action _onDispose;
+    private readonly Func<ILspDocumentBinding?>? _documentBindingResolver;
     private int _disposed;
 
     internal AwLspAttachmentHandle(
@@ -97,7 +98,8 @@ public sealed class AwLspAttachmentHandle : IDisposable
         string languageId,
         IDisposable innerBinding,
         Action onDispose,
-        ILspDocumentBinding? documentBinding = null)
+        ILspDocumentBinding? documentBinding = null,
+        Func<ILspDocumentBinding?>? documentBindingResolver = null)
     {
         ServerKey = serverKey;
         Client = client;
@@ -106,6 +108,7 @@ public sealed class AwLspAttachmentHandle : IDisposable
         _innerBinding = innerBinding;
         _onDispose = onDispose;
         DocumentBinding = documentBinding;
+        _documentBindingResolver = documentBindingResolver;
     }
 
     public AwLspServerKey ServerKey { get; }
@@ -120,7 +123,8 @@ public sealed class AwLspAttachmentHandle : IDisposable
 
     public bool IsDisposed => Volatile.Read(ref _disposed) != 0;
 
-    public void NotifyDidSave(string? savedText = null) => DocumentBinding?.NotifyDidSave(savedText);
+    public void NotifyDidSave(string? savedText = null) =>
+        (DocumentBinding ?? _documentBindingResolver?.Invoke())?.NotifyDidSave(savedText);
 
     public void Dispose()
     {
@@ -189,7 +193,7 @@ public sealed class AwLspHostBridge : IAsyncDisposable, IDisposable
     public static IReadOnlyList<AwLspServerSpec> DefaultCatalog { get; } =
     [
         new("csharp-ls", "C# (csharp-ls)", ["csharp"], "csharp-ls", []),
-        new("typescript-language-server", "TypeScript / JavaScript", ["typescript", "javascript"], "typescript-language-server", ["--stdio"]),
+        new("typescript-language-server", "TypeScript / JavaScript", ["typescript", "typescriptreact", "javascript", "javascriptreact"], "typescript-language-server", ["--stdio"]),
         new("pyright", "Python (pyright)", ["python"], "pyright-langserver", ["--stdio"]),
         new("pylsp", "Python (pylsp)", ["python"], "pylsp", []),
         new("rust-analyzer", "Rust (rust-analyzer)", ["rust"], "rust-analyzer", []),
@@ -199,7 +203,7 @@ public sealed class AwLspHostBridge : IAsyncDisposable, IDisposable
         new("vscode-css-language-server", "CSS / SCSS / Less", ["css", "scss", "less"], "vscode-css-language-server", ["--stdio"]),
         new("vscode-html-language-server", "HTML", ["html"], "vscode-html-language-server", ["--stdio"]),
         new("yaml-language-server", "YAML", ["yaml"], "yaml-language-server", ["--stdio"]),
-        new("bash-language-server", "Shell (bash-language-server)", ["shell"], "bash-language-server", ["start"]),
+        new("bash-language-server", "Shell (bash-language-server)", ["shellscript", "shell"], "bash-language-server", ["start"]),
     ];
 
     private readonly ISettingsStore? _settings;
@@ -406,14 +410,32 @@ public sealed class AwLspHostBridge : IAsyncDisposable, IDisposable
 
         var cleanup = new CallbackDisposable(() =>
         {
-            editorBinding?.Dispose();
+            var bindingToDispose = editorBinding;
+            editorBinding = null;
+            if (bindingToDispose is not null && ReferenceEquals(tabState.ActiveLspDocumentBinding, bindingToDispose))
+            {
+                tabState.DetachLanguageClient();
+            }
+            else
+            {
+                bindingToDispose?.Dispose();
+            }
+
             if (ReferenceEquals(tabState.LanguageClient, server.Client))
             {
                 tabState.LanguageClient = null;
             }
         });
 
-        return new AwLspAttachmentHandle(server.Key, server.Client, docUri, tabState.LanguageId, cleanup, server.Release);
+        return new AwLspAttachmentHandle(
+            server.Key,
+            server.Client,
+            docUri,
+            tabState.LanguageId,
+            cleanup,
+            server.Release,
+            documentBinding: editorBinding as ILspDocumentBinding,
+            documentBindingResolver: () => tabState.ActiveLspDocumentBinding);
     }
 
     /// <summary>Stops and disposes all language servers scoped to <paramref name="workspaceRoot"/>.</summary>
@@ -610,12 +632,12 @@ public sealed class AwLspHostBridge : IAsyncDisposable, IDisposable
         bool isRemote,
         CancellationToken cancellationToken)
     {
-        if (_transportFactory is not null || isRemote)
+        if (_transportFactory is not null)
         {
             return (candidates[0], candidates[0].Executable);
         }
 
-        if (_locator is null)
+        if (isRemote || _locator is null)
         {
             return null;
         }
@@ -880,6 +902,10 @@ public sealed class AwLspHostBridge : IAsyncDisposable, IDisposable
             return null;
         }
 
+        // Continuously drain stderr so verbose language servers (csharp-ls, rust-analyzer, clangd)
+        // never block and deadlock once the OS stderr pipe buffer fills up.
+        _ = DrainStandardErrorAsync(process);
+
         return new AwLspTransportSession(
             process.StandardOutput.BaseStream,
             process.StandardInput.BaseStream,
@@ -902,6 +928,20 @@ public sealed class AwLspHostBridge : IAsyncDisposable, IDisposable
 
                 return ValueTask.CompletedTask;
             });
+    }
+
+    private static async Task DrainStandardErrorAsync(Process process)
+    {
+        try
+        {
+            var buffer = new char[4096];
+            while (await process.StandardError.ReadAsync(buffer.AsMemory()).ConfigureAwait(false) > 0)
+            {
+            }
+        }
+        catch (Exception e) when (e is IOException or InvalidOperationException or ObjectDisposedException)
+        {
+        }
     }
 
     private void HandleDiagnosticsPublished(ManagedServer server, LanguageClientDiagnosticsEventArgs args)

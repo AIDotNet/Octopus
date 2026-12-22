@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using System.Text;
 using System.Text.Json;
+using Octopus.Acp.Dialects;
 using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Acp.Transport;
@@ -14,6 +15,7 @@ using Octopus.App.Collab;
 using Octopus.App.Common.Icons;
 using Octopus.App.Localization;
 using Octopus.App.Platform;
+using Octopus.App.Plugins.Live;
 using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Settings;
@@ -63,6 +65,7 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
     private string? _pendingEditedContextPreamble;
     private int _queueDraining;
     private int _historyLoadDepth;
+    private volatile bool _sessionStartedWithPromptSuggestions;
     private bool _disposed;
 
     public AwAcpSessionController(
@@ -126,6 +129,32 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         ItemId = string.IsNullOrWhiteSpace(itemId) ? "aw-agent-" + Guid.NewGuid().ToString("N")[..8] : itemId;
         Bridge = new AwAgentTurnBridge(State, dispatcher, markdownServices, _timeProvider);
         Bridge.SetAgentDefinition(_catalog?.Find(State.AgentId));
+        Bridge.EvaluateToolMiddlewareBeforeAsync = (toolCall, ct) =>
+            PluginHost is { ToolMiddleware.HasMiddlewares: true } host
+                ? host.ToolMiddleware.EvaluateBeforeAsync(
+                    ItemId,
+                    State.AgentId,
+                    State.WorkingDirectory,
+                    toolCall.Name ?? toolCall.Title,
+                    toolCall.Kind,
+                    toolCall.RawInput?.GetRawText(),
+                    ct)
+                : Task.FromResult(AwPluginToolVerdict.None);
+        Bridge.OnToolMiddlewareAfter = (toolName, toolKind, succeeded, durationMs, outputSummary) =>
+        {
+            if (PluginHost is { ToolMiddleware.HasMiddlewares: true } host)
+            {
+                _ = host.ToolMiddleware.NotifyAfterAsync(
+                    ItemId,
+                    State.AgentId,
+                    State.WorkingDirectory,
+                    toolName,
+                    toolKind,
+                    succeeded,
+                    durationMs,
+                    outputSummary);
+            }
+        };
         Bridge.TitleUpdated += HandleBridgeTitleUpdated;
         Bridge.OnPlanRevisionFeedback = HandlePlanRevisionFeedback;
         Bridge.OnActivityChanged = activity =>
@@ -142,11 +171,8 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
             };
         }
 
-        if (_settings is not null)
-        {
-            SyncSettingsToComposer();
-            _settings.Changed += HandleSettingsChanged;
-        }
+        SyncSettingsToComposer();
+        _settings?.Changed += HandleSettingsChanged;
 
         State.Composer.PropertyChanged += HandleComposerPropertyChanged;
     }
@@ -154,6 +180,10 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
     public AwAgentGuiTabState State { get; }
 
     public AwAgentTurnBridge Bridge { get; }
+
+    public AwPluginRuntimeHost? PluginHost { get; init; }
+
+    public string? ProjectId { get; init; }
 
     public string ItemId { get; }
 
@@ -706,11 +736,13 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         {
             State.ErrorBanner = null;
             State.IsAuthRequired = false;
+            State.IsConnecting = true;
             State.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting);
+            _activityService?.ReportStatus(ItemId, ItemActivity.Working);
         });
 
         var transport = _transportFactory.Create(State.AgentId);
-        var generation = Bridge.BeginSession(transport.ProtocolVersion);
+        var generation = Bridge.BeginSession(transport.ProtocolVersion, markReady: false);
         var hasReplaceablePreHydration = !preserveExistingTimeline
             && State.Messages.Count > 0
             && (Bridge.HydrationSource == AwTimelineHydrationSource.LocalTranscript
@@ -725,14 +757,8 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
 
         var agentSettings = _settings?.Current.Agents;
         var enablePromptSuggestions = agentSettings?.IsPromptSuggestionsEnabled(State.AgentId) ?? true;
-        RunOnUi(() =>
-        {
-            State.Composer.EnablePromptSuggestions = enablePromptSuggestions;
-            if (!enablePromptSuggestions)
-            {
-                State.Composer.PromptSuggestion = null;
-            }
-        });
+        _sessionStartedWithPromptSuggestions = enablePromptSuggestions;
+        SyncPromptSuggestionSettingsToComposer(isConnectedOverride: false);
 
         var resolvedMcpServers = ResolveSessionMcpServers();
         var callbacks = new AcpSessionCallbacks
@@ -776,11 +802,26 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
             await DisposeTransportAsync().ConfigureAwait(false);
             RunOnUi(() =>
             {
+                State.IsConnecting = false;
                 State.IsAuthRequired = true;
                 State.AppendDiagnosticLine(ex.Message);
                 State.ErrorBanner = FormatErrorBannerSummary(ex.Message);
                 State.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiAuthRequiredTitle);
                 _activityService?.ReportStatus(ItemId, ItemActivity.Waiting);
+            });
+            throw;
+        }
+        catch (OperationCanceledException)
+        {
+            Bridge.FinishHistoryReplay(generation, discard: true);
+            await DisposeTransportAsync().ConfigureAwait(false);
+            RunOnUi(() =>
+            {
+                State.IsConnecting = false;
+                if (!State.IsBusy)
+                {
+                    _activityService?.ReportStatus(ItemId, ItemActivity.Idle);
+                }
             });
             throw;
         }
@@ -791,6 +832,7 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
             var message = FormatControllerError(ex.Message);
             RunOnUi(() =>
             {
+                State.IsConnecting = false;
                 State.AppendDiagnosticLine(message);
                 var summary = FormatErrorBannerSummary(message);
                 State.ErrorBanner = summary;
@@ -804,6 +846,14 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
             && string.Equals(started.Kind, "new", StringComparison.OrdinalIgnoreCase);
         Bridge.FinishHistoryReplay(generation, discard: fellBackToNew);
         Bridge.ApplySessionStart(started, transport.SourceLabel, transport.ProtocolVersion, transport.Initialized);
+        SyncPromptSuggestionSettingsToComposer();
+        RunOnUi(() =>
+        {
+            if (!State.IsBusy && !State.IsAuthRequired)
+            {
+                _activityService?.ReportStatus(ItemId, ItemActivity.Idle);
+            }
+        });
 
         if (!string.IsNullOrWhiteSpace(started.SessionId))
         {
@@ -1353,6 +1403,37 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
             wirePrompt = pendingAgentPrompt.Text + "\n\n" + wirePrompt;
         }
 
+        if (PluginHost is { } pluginHost)
+        {
+            var intercept = await pluginHost.Composer.EvaluateWillSendPromptAsync(
+                ItemId,
+                State.AgentId,
+                ProjectId,
+                State.WorkingDirectory,
+                wirePrompt,
+                cancellationToken).ConfigureAwait(false);
+            if (intercept.Cancelled)
+            {
+                var reason = string.IsNullOrWhiteSpace(intercept.CancelReason)
+                    ? (AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                        ? $"已被插件「{intercept.CancelledByPlugin ?? "Plugin"}」拦截发送。"
+                        : $"Prompt send blocked by plugin \"{intercept.CancelledByPlugin ?? "Plugin"}\".")
+                    : $"{intercept.CancelledByPlugin ?? "Plugin"}: {intercept.CancelReason}";
+                RunOnUi(() =>
+                {
+                    State.Messages.Add(new AwTimelineMessageItem
+                    {
+                        Id = "msg-plugin-blocked-" + Guid.NewGuid().ToString("N")[..8],
+                        Kind = AwTimelineItemKind.Interrupted,
+                        Text = reason,
+                    });
+                });
+                return new AcpPromptResult { StopReason = "cancelled" };
+            }
+
+            wirePrompt = intercept.Prompt;
+        }
+
         var acpAttachments = ConvertAttachments(attachments);
         var epoch = Bridge.BeginUserTurn(visibleText, attachments);
 
@@ -1599,6 +1680,8 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
                 _syncingComposerFromController = false;
             }
         });
+
+        SyncPromptSuggestionSettingsToComposer();
     }
 
     /// <summary>Switches the active ACP session mode on the live transport and updates <see cref="AwComposerState"/>.</summary>
@@ -1631,6 +1714,8 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
                 _syncingComposerFromController = false;
             }
         });
+
+        SyncPromptSuggestionSettingsToComposer();
     }
 
     /// <summary>Updates the active permission level and forwards supported mode/config changes to the transport.</summary>
@@ -1815,6 +1900,8 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         tabView.OnDismissBackgroundActivity = id => DismissBackgroundActivity(id);
         tabView.OnClearBackgroundActivities = ClearBackgroundActivities;
         tabView.OnReconnect = () => _ = RefreshModelsAsync();
+        tabView.OnPromptSuggestionsGlobalChanged = SetGlobalPromptSuggestions;
+        tabView.OnPromptSuggestionsAgentModeChanged = SetAgentPromptSuggestionsMode;
     }
 
     Task<bool> ICollabSessionBridge.DeliverCollabPromptAsync(
@@ -2017,6 +2104,8 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
                 _syncingComposerFromController = false;
             }
         });
+
+        SyncPromptSuggestionSettingsToComposer();
     }
 
     private void HandleBridgeTitleUpdated(object? sender, string title) =>
@@ -2623,20 +2712,140 @@ public sealed class AwAcpSessionController : ICollabSessionBridge, IAsyncDisposa
         SyncSettingsToComposer();
     }
 
-    private void SyncSettingsToComposer()
+    public void SetGlobalPromptSuggestions(bool enabled)
     {
-        if (_settings is null)
+        if (_disposed)
         {
             return;
         }
 
-        var normalizedShortcut = ComposerSendShortcuts.Normalize(_settings.Current.ComposerSendShortcut);
-        var enablePromptSuggestions = _settings.Current.Agents.IsPromptSuggestionsEnabled(State.AgentId);
+        if (_settings is not null)
+        {
+            if (_settings.Current.Agents.AcpEnablePromptSuggestions != enabled)
+            {
+                _settings.Update(s => s.Agents.AcpEnablePromptSuggestions = enabled);
+            }
+
+            SyncPromptSuggestionSettingsToComposer();
+            return;
+        }
+
         RunOnUi(() =>
         {
-            State.Composer.SendShortcut = normalizedShortcut;
-            State.Composer.EnablePromptSuggestions = enablePromptSuggestions;
-            if (!enablePromptSuggestions)
+            State.Composer.GlobalPromptSuggestionsEnabled = enabled;
+            if (string.Equals(State.Composer.PromptSuggestionsAgentMode, "follow", StringComparison.Ordinal))
+            {
+                State.Composer.EnablePromptSuggestions = enabled;
+                if (!enabled)
+                {
+                    State.Composer.PromptSuggestion = null;
+                }
+            }
+        });
+    }
+
+    public void SetAgentPromptSuggestionsMode(string mode)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        var normalizedMode = mode switch
+        {
+            "on" => "on",
+            "off" => "off",
+            _ => "follow",
+        };
+        bool? next = normalizedMode switch
+        {
+            "on" => true,
+            "off" => false,
+            _ => null,
+        };
+
+        if (_settings is not null)
+        {
+            var agentId = State.AgentId;
+            if (!string.IsNullOrWhiteSpace(agentId))
+            {
+                var current = _settings.Current.Agents.ProfileOf(agentId).PromptSuggestions;
+                if (current != next)
+                {
+                    _settings.Update(s =>
+                    {
+                        var profile = s.Agents.ProfileOf(agentId);
+                        s.Agents.Profiles[agentId] = profile;
+                        profile.PromptSuggestions = next;
+                    });
+                }
+            }
+
+            SyncPromptSuggestionSettingsToComposer();
+            return;
+        }
+
+        RunOnUi(() =>
+        {
+            State.Composer.PromptSuggestionsAgentMode = normalizedMode;
+            var effective = next ?? State.Composer.GlobalPromptSuggestionsEnabled;
+            State.Composer.EnablePromptSuggestions = effective;
+            if (!effective)
+            {
+                State.Composer.PromptSuggestion = null;
+            }
+        });
+    }
+
+    private void SyncSettingsToComposer()
+    {
+        if (_settings is null)
+        {
+            SyncPromptSuggestionSettingsToComposer();
+            return;
+        }
+
+        var normalizedShortcut = ComposerSendShortcuts.Normalize(_settings.Current.ComposerSendShortcut);
+        RunOnUi(() => State.Composer.SendShortcut = normalizedShortcut);
+        SyncPromptSuggestionSettingsToComposer();
+    }
+
+    private void SyncPromptSuggestionSettingsToComposer(bool? isConnectedOverride = null)
+    {
+        var definition = _catalog?.Find(State.AgentId);
+        var supportsNative = definition is null
+            || AcpDialectRegistry.Shared.Resolve(definition.Acp?.Dialect).SupportsPromptSuggestions;
+        var agentSettings = _settings?.Current.Agents;
+        var globalEnabled = agentSettings?.AcpEnablePromptSuggestions ?? State.Composer.GlobalPromptSuggestionsEnabled;
+        var agentMode = agentSettings is not null
+            ? agentSettings.ProfileOf(State.AgentId).PromptSuggestions switch
+            {
+                true => "on",
+                false => "off",
+                null => "follow",
+            }
+            : State.Composer.PromptSuggestionsAgentMode;
+        var effectiveEnabled = agentSettings?.IsPromptSuggestionsEnabled(State.AgentId)
+            ?? (agentMode switch
+            {
+                "on" => true,
+                "off" => false,
+                _ => globalEnabled,
+            });
+        var isConnected = isConnectedOverride ?? IsConnected;
+        var showReconnectHint = supportsNative
+            && effectiveEnabled
+            && isConnected
+            && !_sessionStartedWithPromptSuggestions;
+
+        RunOnUi(() =>
+        {
+            State.Composer.SupportsNativePromptSuggestions = supportsNative;
+            State.Composer.GlobalPromptSuggestionsEnabled = globalEnabled;
+            State.Composer.PromptSuggestionsAgentMode = agentMode;
+            State.Composer.EnablePromptSuggestions = effectiveEnabled;
+            State.Composer.ShowPromptSuggestionsReconnectHint = showReconnectHint;
+            if (!effectiveEnabled)
             {
                 State.Composer.PromptSuggestion = null;
             }

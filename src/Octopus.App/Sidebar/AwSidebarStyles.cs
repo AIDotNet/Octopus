@@ -129,6 +129,19 @@ public static partial class AwSidebarStyles
         </svg>
         """);
 
+    /// <summary>Lucide <c>grip-vertical</c> vector icon matching Avalonia's <c>ItemRowView</c> drag handle.</summary>
+    public static SvgDocument GripVerticalIcon { get; } = SvgDocument.Parse(
+        """
+        <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+          <circle cx="9" cy="12" r="1" />
+          <circle cx="9" cy="5" r="1" />
+          <circle cx="9" cy="19" r="1" />
+          <circle cx="15" cy="12" r="1" />
+          <circle cx="15" cy="5" r="1" />
+          <circle cx="15" cy="19" r="1" />
+        </svg>
+        """);
+
     private static SvgDocument RocketIcon { get; } = SvgDocument.Parse(
         """
         <svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">

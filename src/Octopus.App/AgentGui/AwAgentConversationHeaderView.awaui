@@ -43,11 +43,11 @@
             </text>
         }
 
-        @if (State.IsBusy || !string.IsNullOrWhiteSpace(State.StatusText))
+        @if (State.IsBusy || State.IsConnecting || !string.IsNullOrWhiteSpace(State.StatusText))
         {
             <text class="aw-agent-header-dot">·</text>
             <div style="display: inline-flex; flex-direction: row; align-items: center; gap: 5px; min-width: 0; flex-shrink: 1;">
-                @if (State.IsBusy)
+                @if (State.IsBusy || State.IsConnecting)
                 {
                     <ProgressRing Indeterminate="true" Size="10f" />
                 }
@@ -233,7 +233,7 @@
                             <Icon Document="@ArcIcons.SquarePen" Size="12px" />
                         </span>
                     }
-                    @if (OnDetachSession is not null)
+                    @if (OnDetachSession is not null && !State.IsDetached)
                     {
                         <span class="aw-header-icon-btn icon-only"
                               data-slot="agent-header-detach"
@@ -270,6 +270,7 @@
     @if (_openPopover == "impacted")
     {
         <div class="aw-header-popover impacted"
+             style="@ComputePopoverAnchorStyle("impacted")"
              data-slot="agent-impacted-files-popover"
              @onclick="@(e => e.StopPropagation())">
             <div class="aw-header-popover-head">
@@ -347,6 +348,7 @@
     else if (_openPopover == "usage")
     {
         <div class="aw-header-popover usage"
+             style="@ComputePopoverAnchorStyle("usage")"
              data-slot="agent-usage-details-popover"
              @onclick="@(e => e.StopPropagation())">
             <div class="aw-header-popover-head">
@@ -420,6 +422,7 @@
     else if (_openPopover == "history")
     {
         <div class="aw-header-popover history"
+             style="@ComputePopoverAnchorStyle("history")"
              data-slot="agent-session-history-popover"
              @onclick="@(e => e.StopPropagation())">
             <div class="aw-header-popover-head">
@@ -575,6 +578,7 @@
     else if (_openPopover == "mcp")
     {
         <div class="aw-header-popover mcp"
+             style="@ComputePopoverAnchorStyle("mcp")"
              data-slot="agent-session-mcp-popover"
              @onclick="@(e => e.StopPropagation())">
             <div class="aw-header-popover-head">
@@ -630,7 +634,10 @@
     }
     @if (_openPopover == "export")
     {
-        <div class="aw-header-popover" data-slot="agent-header-export-popover">
+        <div class="aw-header-popover"
+             style="@ComputePopoverAnchorStyle("export")"
+             data-slot="agent-header-export-popover"
+             @onclick="@(e => e.StopPropagation())">
             <div class="aw-header-popover-header">
                 <text style="font-size: 12px; font-weight: 600;">@(IsZh ? "导出对话" : "Export conversation")</text>
             </div>
@@ -728,7 +735,9 @@
     private void HandleExportClick(global::AwAUI.UI.PointerEvent e)
     {
         e.StopPropagation();
-        _openPopover = _openPopover == "export" ? null : "export";
+        var opening = _openPopover != "export";
+        _openPopover = opening ? "export" : null;
+        _popoverAnchorStyle = opening ? ComputePopoverAnchorStyle(e.CurrentTarget, "export") : null;
         Invalidate();
     }
 
@@ -783,6 +792,56 @@
     private static string LoadMoreHistoryText => IsZh ? "加载更多" : "Load More";
 
     private static string LoadingMoreHistoryText => IsZh ? "正在加载…" : "Loading…";
+
+    private string? _popoverAnchorStyle;
+
+    private string? ComputePopoverAnchorStyle(string popoverKey) => _popoverAnchorStyle;
+
+    private static string? ComputePopoverAnchorStyle(global::AwAUI.UI.Element? triggerEl, string popoverKey)
+    {
+        if (triggerEl is null)
+        {
+            return null;
+        }
+
+        global::AwAUI.UI.Element? headerEl = null;
+        for (var cur = triggerEl.Parent; cur is not null; cur = cur.Parent)
+        {
+            if (string.Equals(cur.GetAttribute("data-slot"), "agent-conversation-header", StringComparison.Ordinal))
+            {
+                headerEl = cur;
+                break;
+            }
+        }
+
+        if (headerEl is null)
+        {
+            return null;
+        }
+
+        var popoverWidth = popoverKey switch
+        {
+            "impacted" => 420.0,
+            "usage" => 320.0,
+            "history" => 440.0,
+            "mcp" => 380.0,
+            "export" => 320.0,
+            _ => 320.0,
+        };
+
+        var headerRect = headerEl.GetBoundingRect();
+        var triggerRect = triggerEl.GetBoundingRect();
+        if (headerRect.Width <= 0.0 || triggerRect.Width <= 0.0)
+        {
+            return null;
+        }
+
+        const double margin = 8.0;
+        var triggerCenterX = (triggerRect.X - headerRect.X) + (triggerRect.Width * 0.5);
+        var maxLeft = Math.Max(margin, headerRect.Width - popoverWidth - margin);
+        var clampedLeft = Math.Clamp(triggerCenterX - (popoverWidth * 0.5), margin, maxLeft);
+        return FormattableString.Invariant($"left: {clampedLeft:0.##}px; right: auto;");
+    }
 
     private string ContextPercentText =>
         string.Create(CultureInfo.InvariantCulture, $"{Math.Round(State.ContextUsagePercent):0}%");
@@ -903,14 +962,18 @@
     private void ToggleImpactedFilesPopover(global::AwAUI.UI.PointerEvent e)
     {
         e.StopPropagation();
-        _openPopover = _openPopover == "impacted" ? null : "impacted";
+        var opening = _openPopover != "impacted";
+        _openPopover = opening ? "impacted" : null;
+        _popoverAnchorStyle = opening ? ComputePopoverAnchorStyle(e.CurrentTarget, "impacted") : null;
         Invalidate();
     }
 
     private void ToggleUsagePopover(global::AwAUI.UI.PointerEvent e)
     {
         e.StopPropagation();
-        _openPopover = _openPopover == "usage" ? null : "usage";
+        var opening = _openPopover != "usage";
+        _openPopover = opening ? "usage" : null;
+        _popoverAnchorStyle = opening ? ComputePopoverAnchorStyle(e.CurrentTarget, "usage") : null;
         Invalidate();
     }
 
@@ -921,6 +984,7 @@
         {
             var opening = _openPopover != "history";
             _openPopover = opening ? "history" : null;
+            _popoverAnchorStyle = opening ? ComputePopoverAnchorStyle(e.CurrentTarget, "history") : null;
             if (opening)
             {
                 _historySearch = string.Empty;
@@ -940,7 +1004,9 @@
         e.StopPropagation();
         if (State.SessionMcpServers.Count > 0 || OnOpenMcpSettings is not null)
         {
-            _openPopover = _openPopover == "mcp" ? null : "mcp";
+            var opening = _openPopover != "mcp";
+            _openPopover = opening ? "mcp" : null;
+            _popoverAnchorStyle = opening ? ComputePopoverAnchorStyle(e.CurrentTarget, "mcp") : null;
             OnOpenMcp?.Invoke();
             Invalidate();
             return;
@@ -1000,6 +1066,7 @@
         }
 
         _openPopover = null;
+        _popoverAnchorStyle = null;
         Invalidate();
     }
 

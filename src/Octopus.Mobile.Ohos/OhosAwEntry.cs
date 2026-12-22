@@ -5,6 +5,7 @@ using System.Text;
 using AwA.Arc;
 using AwA.Arc.Fonts;
 using AwAUI.Graphics;
+using AwAUI.Graphics.Text;
 using AwAUI.HarmonyOS;
 using AwAUI.HarmonyOS.Interop;
 using AwAUI.Platform;
@@ -189,7 +190,8 @@ public sealed class OhosAwHost : IDisposable
             MaxRasterImageCacheBytes = 12 * mib,
             MaxGlyphCacheBytes = 4 * mib,
         });
-        var fonts = ArcFonts.CreateFontCollection(includeSystemFonts: true);
+        var fonts = ArcFonts.CreateFontCollection(includeSystemFonts: false);
+        fonts.SystemFonts = platform.GetService<SystemFontProvider>() ?? SystemFonts.Default;
         var textEngine = new DefaultTextEngine(fonts);
 
         var application = new MobileAwApplication(platform: platform);

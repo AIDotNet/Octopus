@@ -148,6 +148,10 @@
     opacity: 0;
 }
 
+.octopus-rail-tooltip {
+    white-space: pre-line;
+}
+
 /* Drag-and-drop feedback on project rail */
 .octopus-rail-drop-line {
     position: absolute;
@@ -316,6 +320,46 @@
 }
 
 /* Group folder & expanded capsule (higher specificity than AwShellStyles) */
+.octopus-rail-group-root {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: var(--octopus-group-capsule-width, 40px);
+    flex-shrink: 0;
+    box-sizing: border-box;
+}
+
+.octopus-rail-group-frame {
+    position: relative;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    flex-shrink: 0;
+    box-sizing: border-box;
+}
+
+.octopus-rail-group-frame.animating {
+    overflow: hidden;
+}
+
+.octopus-rail-group-layer {
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    width: 100%;
+    flex-shrink: 0;
+    box-sizing: border-box;
+}
+
+.octopus-rail-group-frame.animating .octopus-rail-group-layer {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 0;
+}
+
 .octopus-rail-column .octopus-rail-group-capsule {
     position: relative;
     display: flex;
@@ -1009,6 +1053,7 @@
     flex-direction: column;
     gap: 1px;
     margin: var(--octopus-panel-list-margin, 0 4px 6px 4px);
+    padding-bottom: 4px;
     outline: none;
 }
 
@@ -1022,41 +1067,113 @@
     user-select: none;
 }
 
-.octopus-session-drag-slot {
+.octopus-panel-list-inner.dragging .octopus-row-hover-actions {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.octopus-panel-list-inner.dragging .octopus-session-row-compact:hover {
+    background-color: transparent;
+}
+
+.octopus-panel-list-inner.dragging .octopus-session-row-compact.selected:hover {
+    background-color: var(--octopus-list-active-bg, var(--octopus-theme-list-active-background, var(--arc-border)));
+}
+
+.octopus-panel-list-inner.dragging .octopus-session-row-root:not(.dragging) .octopus-item-drag-handle {
+    opacity: 0;
+    pointer-events: none;
+}
+
+.octopus-session-row-root {
     position: relative;
     display: flex;
     flex-direction: column;
-    transition: opacity 120ms ease, transform 120ms ease;
+    transform-origin: center center;
 }
 
-.octopus-session-drag-slot.dragging {
-    opacity: 0.55;
-    transform: scale(0.985);
+.octopus-session-row-root.dragging {
     cursor: grabbing;
 }
 
-.octopus-session-drop-line {
-    position: absolute;
-    left: 4px;
-    right: 4px;
-    height: 2px;
-    border-radius: 1px;
-    background-color: var(--arc-accent-strong, var(--arc-accent));
+.octopus-session-row-root.dragging .octopus-session-row-compact,
+.octopus-session-row-root.dragging .octopus-session-row-compact:hover {
+    cursor: grabbing;
+}
+
+.octopus-session-row-root.dragging .octopus-session-row-compact:not(.selected):hover {
+    background-color: transparent;
+}
+
+.octopus-session-row-root.dragging .octopus-row-hover-actions {
+    opacity: 0;
     pointer-events: none;
-    z-index: 15;
 }
 
-.octopus-session-drop-line.before {
-    top: -1px;
+.octopus-session-row-content {
+    position: relative;
+    z-index: 1;
+    display: flex;
+    flex-direction: column;
+    gap: 1px;
 }
 
-.octopus-session-drop-line.after {
-    bottom: -1px;
+.octopus-item-lift-backdrop {
+    position: absolute;
+    inset: 0;
+    border-radius: var(--octopus-theme-row-corner-radius, 6px);
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border);
+    box-shadow: 0 8px 20px rgba(0, 0, 0, 0.24), 0 2px 6px rgba(0, 0, 0, 0.12);
+    opacity: 0;
+    pointer-events: none;
+    transition: opacity 140ms cubic-bezier(0.22, 1, 0.36, 1);
+    z-index: 0;
+    box-sizing: border-box;
 }
 
-.octopus-session-drop-line.overlay {
-    left: 6px;
-    right: 6px;
+.octopus-session-row-root.dragging > .octopus-item-lift-backdrop {
+    opacity: 1;
+}
+
+.octopus-session-icon-slot {
+    position: relative;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 16px;
+    height: 18px;
+    flex-shrink: 0;
+}
+
+.octopus-item-drag-handle {
+    position: absolute;
+    inset: 0;
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 4px;
+    background-color: var(--arc-surface);
+    color: var(--arc-text-muted);
+    opacity: 0;
+    pointer-events: none;
+    cursor: grab;
+    transition: opacity 120ms ease;
+    z-index: 2;
+}
+
+.octopus-session-row:hover .octopus-item-drag-handle {
+    opacity: 0.72;
+    pointer-events: auto;
+}
+
+.octopus-session-row:hover .octopus-item-drag-handle:hover {
+    opacity: 1;
+}
+
+.octopus-session-row-root.dragging .octopus-item-drag-handle {
+    opacity: 1;
+    cursor: grabbing;
 }
 
 .octopus-panel-section-header {

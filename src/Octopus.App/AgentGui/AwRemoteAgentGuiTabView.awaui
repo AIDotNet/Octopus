@@ -204,7 +204,8 @@
         <AwAgentQueuedPromptsTrayView State="@State.Session.QueuedPrompts"
                                       CanResume="@(!State.Session.Composer.IsTurnActive)" />
 
-        <AwAgentComposerView State="@State.Session.Composer"
+        <AwAgentComposerView @key="@("agent-composer")"
+                             State="@State.Session.Composer"
                              OnSend="@OnSend"
                              OnEnqueue="@OnEnqueue"
                              OnStop="@OnStop"
@@ -272,6 +273,9 @@
 
     [State]
     private bool _isHostPopoverOpen;
+
+    public void FocusComposer(global::AwAUI.UI.UIRoot? targetRoot = null) =>
+        State.Session.Composer.RequestFocus(targetRoot ?? Root);
 
     protected override void OnMount()
     {

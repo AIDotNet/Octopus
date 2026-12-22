@@ -3,6 +3,7 @@
 @using System.ComponentModel
 @using ArcButton = global::AwA.Arc.Button
 @using Octopus.App.Localization
+@using Octopus.App.Plugins.Live
 @using Octopus.Core.Common
 @using StreamMark.AwAUI.Extensions
 
@@ -221,6 +222,7 @@
         {
             <AwAgentTimelineView State="@State"
                                  MarkdownServices="@MarkdownServices"
+                                 PluginHost="@PluginHost"
                                  PathExistsCheck="@PathExistsCheck"
                                  OnLinkClicked="@OnLinkClicked"
                                  OnEditTurn="HandleBeginEditTurn"
@@ -375,7 +377,12 @@
             </div>
         }
 
-        <AwAgentComposerView State="@State.Composer"
+        <AwAgentComposerView @key="@("agent-composer")"
+                             State="@State.Composer"
+                             PluginHost="@PluginHost"
+                             ItemId="@ItemId"
+                             ProjectId="@ProjectId"
+                             ProjectPath="@State.WorkingDirectory"
                              OnSend="HandleComposerSend"
                              OnEnqueue="HandleComposerEnqueue"
                              OnStop="@OnStop"
@@ -460,6 +467,12 @@
     public AwAgentGuiTabState State { get; set; } = new();
 
     public MarkdownServices? MarkdownServices { get; set; }
+
+    public AwPluginRuntimeHost? PluginHost { get; set; }
+
+    public string? ItemId { get; set; }
+
+    public string? ProjectId { get; set; }
 
     public global::AwAUI.UI.Node? HeaderActions { get; set; }
 
@@ -621,6 +634,9 @@
 
     public bool IsImageLightboxOpen => _previewImageChip is not null;
 
+    public void FocusComposer(global::AwAUI.UI.UIRoot? targetRoot = null) =>
+        State.Composer.RequestFocus(targetRoot ?? Root);
+
     public void OpenImagePreview(AwAttachmentChip chip)
     {
         if (chip is null || !chip.HasThumbnail)
@@ -659,6 +675,9 @@
         other is AwAgentGuiTabView next
         && ReferenceEquals(State, next.State)
         && ReferenceEquals(MarkdownServices, next.MarkdownServices)
+        && ReferenceEquals(PluginHost, next.PluginHost)
+        && string.Equals(ItemId, next.ItemId, StringComparison.Ordinal)
+        && string.Equals(ProjectId, next.ProjectId, StringComparison.Ordinal)
         && ReferenceEquals(HeaderActions, next.HeaderActions)
         && ReferenceEquals(PathExistsCheck, next.PathExistsCheck);
 
@@ -667,6 +686,9 @@
         var next = (AwAgentGuiTabView)other;
         State = next.State;
         MarkdownServices = next.MarkdownServices;
+        PluginHost = next.PluginHost;
+        ItemId = next.ItemId;
+        ProjectId = next.ProjectId;
         HeaderActions = next.HeaderActions;
         PathExistsCheck = next.PathExistsCheck;
         OnActivateCollabParent = next.OnActivateCollabParent;
@@ -938,7 +960,11 @@
             return;
         }
 
-        State.BeginEditUserTurn(item.Id, item.VisibleUserText);
+        State.BeginEditUserTurn(
+            item.Id,
+            item.VisibleUserText,
+            item.Attachments.Count > 0 ? item.Attachments.ToList() : null,
+            item.SentQuotes.Count > 0 ? item.SentQuotes.ToList() : null);
         OnEditTurn?.Invoke(item);
         Invalidate();
     }
@@ -993,8 +1019,31 @@
 
     private void HandleReusePrompt(AwTimelineMessageItem item)
     {
+        if (item is null)
+        {
+            return;
+        }
+
         State.ClearEditingTurnState(restoreDraft: false);
         State.Composer.InputText = item.VisibleUserText;
+        State.Composer.ClearAttachments();
+        if (item.Attachments.Count > 0)
+        {
+            foreach (var chip in item.Attachments)
+            {
+                State.Composer.AddAttachment(chip with { CanRemove = true });
+            }
+        }
+
+        State.Composer.ClearQuotes();
+        if (item.SentQuotes.Count > 0)
+        {
+            foreach (var quote in item.SentQuotes)
+            {
+                State.Composer.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
+            }
+        }
+
         Invalidate();
     }
 
@@ -1017,10 +1066,10 @@
         if (item.Payload is { } queuedPayload)
         {
             State.Composer.InputText = queuedPayload.RawText ?? queuedPayload.Text;
-            State.Composer.Attachments.Clear();
+            State.Composer.ClearAttachments();
             foreach (var chip in queuedPayload.Attachments)
             {
-                State.Composer.AddAttachment(chip);
+                State.Composer.AddAttachment(chip with { CanRemove = true });
             }
 
             State.Composer.ClearQuotes();

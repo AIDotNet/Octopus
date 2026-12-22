@@ -2947,6 +2947,7 @@
     <unit id="SettingsExpInlineCompletionRemote"><segment><source>Allow inline completion on remote / SSH files</source></segment></unit>
     <unit id="SettingsExpInlineCompletionRemoteHint"><segment><source>When enabled, code snippets from remote or SSH files may be sent to your configured model provider for inline suggestions.</source></segment></unit>
     <unit id="InlineCompletionHintBadge"><segment><source>Tab accept · Alt+] next</source></segment></unit>
+    <unit id="InlineCompletionNext"><segment><source>Next</source></segment></unit>
     <unit id="EditorChatTooltip"><segment><source>Current-file AI chat</source></segment></unit>
     <unit id="EditorChatTitle"><segment><source>File AI Chat</source></segment></unit>
     <unit id="EditorChatClear"><segment><source>Clear chat</source></segment></unit>

@@ -1,4 +1,7 @@
 using AwA.Arc;
+using AwAUI;
+using AwAUI.Platform;
+using AwAUI.UI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.App.Composition;
@@ -151,6 +154,511 @@ public sealed class SidebarDragAndParityTests
             AwAppHost.PlatformBackend = null;
             AppLangResources.SetLanguage("zh-CN");
             ArcThemeManager.Apply(ArcThemeState.Default);
+        }
+    }
+
+    [Fact]
+    public void ProjectGroupView_springs_height_and_crossfades_on_expand_collapse_reversal_and_respects_reduced_motion()
+    {
+        using var session = AwTestApp.Fresh();
+        var clock = new ManualUIClock();
+        var motionLevel = ArcMotionLevel.Full;
+
+        var group = new AwProjectGroupItem("grp-1", "Workspace", "#0EA5E9", IsExpanded: false);
+        var members = new List<AwProjectChipItem>
+        {
+            new("p1", "Alpha", "/tmp/a", GroupId: "grp-1"),
+            new("p2", "Beta", "/tmp/b", GroupId: "grp-1"),
+            new("p3", "Gamma", "/tmp/c", GroupId: "grp-1"),
+        };
+
+        AwProjectGroupView? groupView = null;
+        var layoutNotifications = 0;
+        var harness = new ProjectGroupHarnessComponent
+        {
+            Group = group,
+            Members = members,
+            ClockOverride = clock,
+            MotionLevelOverride = () => motionLevel,
+            OnLayoutHeightChanged = () => layoutNotifications++,
+            OnGroupViewCreated = v => groupView = v,
+        };
+
+        using var mounted = session.MountNode(harness, new Size(200, 420));
+        session.PumpFrames(2);
+        Assert.NotNull(groupView);
+
+        var root = mounted.Root.RootElement;
+        var frameEl = Assert.IsType<Element>(FindByAttr(root, "data-slot", "rail-group-frame"));
+        var collapsedHeight = frameEl.GetBoundingRect().Height;
+
+        // 1. Initial mount snaps cleanly at rest: folder only, not animating.
+        Assert.False(groupView!.IsAnimating);
+        Assert.Equal(0.0, groupView.Openness, precision: 3);
+        Assert.InRange(collapsedHeight, 30.0, 46.0);
+        Assert.NotNull(FindByAttr(root, "data-rail-group-folder", "grp-1"));
+        Assert.Null(FindByAttr(root, "data-rail-group-header", "grp-1"));
+
+        // 2. Expand under ArcMotionLevel.Full: starts ArcSpring.Settle, mounts both layers, smoothly interpolates height.
+        harness.SetExpanded(true);
+        session.PumpFrames(2);
+        Assert.True(groupView.IsAnimating);
+        Assert.NotNull(FindByAttr(root, "data-rail-group-folder", "grp-1"));
+        Assert.NotNull(FindByAttr(root, "data-rail-group-header", "grp-1"));
+
+        AdvanceClock(clock, steps: 6, stepMs: 16); // ~96ms mid-flight
+        session.PumpFrames(1);
+        var midExpandOpenness = groupView.Openness;
+        var midExpandHeight = frameEl.GetBoundingRect().Height;
+        Assert.True(groupView.IsAnimating);
+        Assert.InRange(midExpandOpenness, 0.10, 0.92);
+        Assert.True(midExpandHeight > collapsedHeight + 4.0, $"Expected mid-expand height ({midExpandHeight}) > collapsed height ({collapsedHeight}).");
+        Assert.True(layoutNotifications > 0);
+
+        // Settle full spring (~0.33s settle + tail)
+        AdvanceClock(clock, steps: 60, stepMs: 16);
+        session.PumpFrames(2);
+        var expandedHeight = frameEl.GetBoundingRect().Height;
+        Assert.False(groupView.IsAnimating);
+        Assert.Equal(1.0, groupView.Openness, precision: 3);
+        Assert.True(expandedHeight > midExpandHeight + 4.0, $"Expected expanded height ({expandedHeight}) > mid height ({midExpandHeight}).");
+        Assert.Null(FindByAttr(root, "data-rail-group-folder", "grp-1"));
+        Assert.NotNull(FindByAttr(root, "data-rail-group-header", "grp-1"));
+
+        // 3. Collapse under ArcMotionLevel.Full: springs smoothly from expandedHeight back to collapsedHeight.
+        harness.SetExpanded(false);
+        session.PumpFrames(2);
+        Assert.True(groupView.IsAnimating);
+        Assert.NotNull(FindByAttr(root, "data-rail-group-folder", "grp-1"));
+        Assert.NotNull(FindByAttr(root, "data-rail-group-header", "grp-1"));
+
+        AdvanceClock(clock, steps: 6, stepMs: 16);
+        session.PumpFrames(1);
+        var midCollapseOpenness = groupView.Openness;
+        var midCollapseHeight = frameEl.GetBoundingRect().Height;
+        Assert.True(groupView.IsAnimating);
+        Assert.InRange(midCollapseOpenness, 0.08, 0.90);
+        Assert.InRange(midCollapseHeight, collapsedHeight + 2.0, expandedHeight - 2.0);
+
+        // 4. Mid-flight reversal: click expand again while collapsing turns around cleanly from current openness.
+        harness.SetExpanded(true);
+        session.PumpFrames(1);
+        Assert.True(groupView.IsAnimating);
+        Assert.InRange(groupView.Openness, 0.05, 0.95);
+
+        AdvanceClock(clock, steps: 60, stepMs: 16);
+        session.PumpFrames(2);
+        Assert.False(groupView.IsAnimating);
+        Assert.Equal(1.0, groupView.Openness, precision: 3);
+        Assert.Equal(expandedHeight, frameEl.GetBoundingRect().Height, precision: 1);
+
+        // 5. Reduced motion snaps immediately without animating.
+        motionLevel = ArcMotionLevel.Reduced;
+        harness.SetExpanded(false);
+        session.PumpFrames(2);
+        Assert.False(groupView.IsAnimating);
+        Assert.Equal(0.0, groupView.Openness, precision: 3);
+        Assert.Equal(collapsedHeight, frameEl.GetBoundingRect().Height, precision: 1);
+        Assert.NotNull(FindByAttr(root, "data-rail-group-folder", "grp-1"));
+        Assert.Null(FindByAttr(root, "data-rail-group-header", "grp-1"));
+    }
+
+    [Fact]
+    public async Task ProjectRail_hovering_project_chip_shows_project_name_tooltip_on_right()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwSidebarState();
+        state.SetProjects(
+            [
+                new AwProjectChipItem("p1", "Octopus Core", "/tmp/octopus-core"),
+                new AwProjectChipItem("p2", "Relay Server", "/tmp/relay-server"),
+            ],
+            []);
+        state.SelectProject("p1");
+
+        using var mounted = session.MountNode(new AwProjectRailView { State = state }, new Size(320, 480));
+        session.PumpFrames(3);
+
+        var root = mounted.Root.RootElement;
+        var chip = Assert.IsType<Element>(FindByAttr(root, "data-project-chip", "p2"));
+        var rect = chip.GetBoundingRect();
+        var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
+
+        // Move pointer over project chip p2 and wait past Tooltip.DelayMs (250ms)
+        var enterMove = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 1,
+            center,
+            PointerButtons.None,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(10));
+        mounted.Window.SendPointer(in enterMove);
+        session.PumpFrames(2);
+
+        await Task.Delay(350, ct);
+        session.PumpFrames(4);
+
+        var tooltipContent = FindByAttr(root, "data-slot", "arc-tooltip-content");
+        Assert.NotNull(tooltipContent);
+        Assert.Equal("right", tooltipContent!.GetAttribute("data-side"));
+        Assert.Equal("open", tooltipContent.GetAttribute("data-state"));
+        var tooltipText = CollectText(tooltipContent);
+        Assert.Contains("Relay Server", tooltipText, StringComparison.Ordinal);
+        Assert.Contains("/tmp/relay-server", tooltipText, StringComparison.Ordinal);
+
+        // Clicking the chip while wrapped in Tooltip + ContextMenu still selects the project
+        var down = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 1,
+            center,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(400));
+        var up = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 1,
+            center,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(420));
+        mounted.Window.SendPointer(in down);
+        mounted.Window.SendPointer(in up);
+        session.PumpFrames(2);
+
+        Assert.Equal("p2", state.CurrentProject?.Id);
+    }
+
+    [Fact]
+    public void ProjectPanelView_session_drag_lifts_displaces_neighbors_with_spring_and_settles_smoothly()
+    {
+        using var session = AwTestApp.Fresh();
+        var clock = new ManualUIClock();
+        var motionLevel = ArcMotionLevel.Full;
+
+        var state = new AwSidebarState();
+        state.SetProjects([new AwProjectChipItem("p1", "Alpha", "/tmp/a")]);
+        state.SetProjectSessions(
+            "p1",
+            [
+                new AwSessionRowItem("s1", "p1", "First", ProjectItemKind.Agent, AgentId: "claude"),
+                new AwSessionRowItem("s2", "p1", "Second", ProjectItemKind.Agent, AgentId: "codex"),
+                new AwSessionRowItem("s3", "p1", "Third", ProjectItemKind.Terminal),
+            ]);
+
+        var panel = new AwProjectPanelView
+        {
+            State = state,
+            ClockOverride = clock,
+            MotionLevelOverride = () => motionLevel,
+        };
+
+        using var mounted = session.MountNode(panel, new Size(280, 520));
+        session.PumpFrames(2);
+
+        var root = mounted.Root.RootElement;
+        var slot1 = Assert.IsType<Element>(FindByAttr(root, "data-session-drag-slot", "s1"));
+        var slot2 = Assert.IsType<Element>(FindByAttr(root, "data-session-drag-slot", "s2"));
+        var row1 = Assert.IsType<Element>(FindByAttr(root, "data-session-top-row", "s1"));
+        Assert.NotNull(FindByAttr(slot1, "data-slot", "session-lift-backdrop"));
+        Assert.NotNull(FindByAttr(slot1, "data-slot", "session-drag-handle"));
+
+        var r1 = row1.GetBoundingRect();
+        var r2 = slot2.GetBoundingRect();
+        var startPt = new Point(r1.X + (r1.Width * 0.5f), r1.Y + (r1.Height * 0.5f));
+        // Drag s1 down past s2's center so s2 swaps upward into slot 0, stopping mid-slot so landing must animate.
+        var dragPt = new Point(startPt.X, r2.Y + (r2.Height * 0.85f));
+
+        DispatchMouse(mounted.Root, RawPointerEventType.Down, startPt, PointerButtons.Left, PointerButtons.Left, row1);
+        DispatchMouse(mounted.Root, RawPointerEventType.Move, dragPt, PointerButtons.None, PointerButtons.Left, row1);
+        session.PumpFrames(1);
+
+        Assert.True(panel.IsDraggingSession);
+        Assert.Equal("s1", panel.DraggingSessionId);
+        Assert.Equal("true", slot1.GetAttribute("data-dragging"));
+        Assert.True(panel.GetActiveDragOffsetY("s1") > 10.0);
+        Assert.NotNull(panel.CurrentSessionDropTarget);
+        Assert.Equal("s2", panel.CurrentSessionDropTarget!.TargetSessionId);
+        Assert.True(panel.CurrentSessionDropTarget.InsertAfter);
+
+        // Advance mid-flight: lifted scale springs above 1.0 and displaced neighbor s2 springs upward.
+        AdvanceClock(clock, steps: 4, stepMs: 16);
+        session.PumpFrames(1);
+        Assert.InRange(panel.GetActiveDragScale("s1"), 1.002, 1.025);
+        Assert.True(panel.GetActiveDragOffsetY("s2") < -2.0, $"Expected s2 to displace upward, got {panel.GetActiveDragOffsetY("s2")}");
+        Assert.Equal(0.0, panel.GetActiveDragOffsetY("s3"), precision: 2);
+
+        // Release pointer: .dragging clears immediately for backdrop fade-out while row springs to landing slot.
+        DispatchMouse(mounted.Root, RawPointerEventType.Up, dragPt, PointerButtons.Left, PointerButtons.None, row1);
+        session.PumpFrames(1);
+
+        Assert.False(panel.IsDraggingSession);
+        Assert.True(panel.IsSettlingSessionDrag);
+
+        // Advance clock to let ArcSpring.Snappy settle cleanly and commit reorder.
+        AdvanceClock(clock, steps: 50, stepMs: 16);
+        session.PumpFrames(2);
+
+        Assert.False(panel.IsSettlingSessionDrag);
+        Assert.Equal(["s2", "s1", "s3"], state.GetFilteredSessions("p1").Select(static s => s.Id).ToArray());
+        Assert.Equal(0.0, panel.GetActiveDragOffsetY("s1"), precision: 2);
+        Assert.Equal(1.0, panel.GetActiveDragScale("s1"), precision: 3);
+    }
+
+    [Fact]
+    public void ProjectPanelView_session_drag_escape_cancels_and_springs_back_without_reordering()
+    {
+        using var session = AwTestApp.Fresh();
+        var clock = new ManualUIClock();
+
+        var state = new AwSidebarState();
+        state.SetProjects([new AwProjectChipItem("p1", "Alpha", "/tmp/a")]);
+        state.SetProjectSessions(
+            "p1",
+            [
+                new AwSessionRowItem("s1", "p1", "First", ProjectItemKind.Agent, AgentId: "claude"),
+                new AwSessionRowItem("s2", "p1", "Second", ProjectItemKind.Agent, AgentId: "codex"),
+                new AwSessionRowItem("s3", "p1", "Third", ProjectItemKind.Terminal),
+            ]);
+
+        var panel = new AwProjectPanelView
+        {
+            State = state,
+            ClockOverride = clock,
+            MotionLevelOverride = () => ArcMotionLevel.Full,
+        };
+
+        using var mounted = session.MountNode(panel, new Size(280, 520));
+        session.PumpFrames(2);
+
+        var root = mounted.Root.RootElement;
+        var row1 = Assert.IsType<Element>(FindByAttr(root, "data-session-top-row", "s1"));
+        var slot2 = Assert.IsType<Element>(FindByAttr(root, "data-session-drag-slot", "s2"));
+        var r1 = row1.GetBoundingRect();
+        var r2 = slot2.GetBoundingRect();
+        var startPt = new Point(r1.X + (r1.Width * 0.5f), r1.Y + (r1.Height * 0.5f));
+        var dragPt = new Point(startPt.X, r2.Y + (r2.Height * 0.8f));
+
+        DispatchMouse(mounted.Root, RawPointerEventType.Down, startPt, PointerButtons.Left, PointerButtons.Left, row1);
+        DispatchMouse(mounted.Root, RawPointerEventType.Move, dragPt, PointerButtons.None, PointerButtons.Left, row1);
+        AdvanceClock(clock, steps: 6, stepMs: 16);
+        session.PumpFrames(1);
+
+        Assert.True(panel.IsDraggingSession);
+        Assert.True(panel.GetActiveDragOffsetY("s2") < -2.0);
+
+        // Cancel via Escape key.
+        mounted.Window.TypeKey(PhysicalKey.Escape, KeyModifiers.None);
+        session.PumpFrames(1);
+
+        Assert.False(panel.IsDraggingSession);
+        Assert.True(panel.IsSettlingSessionDrag);
+
+        AdvanceClock(clock, steps: 50, stepMs: 16);
+        session.PumpFrames(2);
+
+        Assert.False(panel.IsSettlingSessionDrag);
+        Assert.Equal(["s1", "s2", "s3"], state.GetFilteredSessions("p1").Select(static s => s.Id).ToArray());
+        Assert.Equal(0.0, panel.GetActiveDragOffsetY("s1"), precision: 2);
+        Assert.Equal(0.0, panel.GetActiveDragOffsetY("s2"), precision: 2);
+    }
+
+    [Fact]
+    public void ProjectPanelView_session_drag_works_in_workspace_groups_isolates_pinned_tier_and_respects_reduced_motion()
+    {
+        using var session = AwTestApp.Fresh();
+        var clock = new ManualUIClock();
+
+        var state = new AwSidebarState();
+        state.SetProjects([new AwProjectChipItem("p1", "Alpha", "/tmp/a")]);
+        state.SetProjectWorkspaces(
+            "p1",
+            [
+                new AwWorkspaceGroupItem("ws-main", "main", IsDefault: true),
+            ]);
+        state.SetProjectSessions(
+            "p1",
+            [
+                new AwSessionRowItem("s-pin", "p1", "Pinned", ProjectItemKind.Agent, AgentId: "claude", WorkspaceId: "ws-main", IsPinned: true),
+                new AwSessionRowItem("s-a", "p1", "Work A", ProjectItemKind.Agent, AgentId: "codex", WorkspaceId: "ws-main", IsPinned: false),
+                new AwSessionRowItem("s-b", "p1", "Work B", ProjectItemKind.Terminal, WorkspaceId: "ws-main", IsPinned: false),
+            ]);
+
+        // Cross-pin-tier reorder must be rejected at the state layer too.
+        Assert.False(state.ReorderSession("p1", "s-a", "s-pin", insertAfter: false));
+
+        var panel = new AwProjectPanelView
+        {
+            State = state,
+            ClockOverride = clock,
+            MotionLevelOverride = () => ArcMotionLevel.Reduced,
+        };
+
+        using var mounted = session.MountNode(panel, new Size(280, 520));
+        session.PumpFrames(2);
+
+        var root = mounted.Root.RootElement;
+        // Single pinned item cannot reorder against unpinned items, so its drag handle is not shown.
+        var pinnedSlot = Assert.IsType<Element>(FindByAttr(root, "data-session-drag-slot", "s-pin"));
+        Assert.Equal("false", pinnedSlot.GetAttribute("data-draggable"));
+
+        var rowA = Assert.IsType<Element>(FindByAttr(root, "data-session-top-row", "s-a"));
+        var slotB = Assert.IsType<Element>(FindByAttr(root, "data-session-drag-slot", "s-b"));
+        var rA = rowA.GetBoundingRect();
+        var rB = slotB.GetBoundingRect();
+        var startPt = new Point(rA.X + (rA.Width * 0.5f), rA.Y + (rA.Height * 0.5f));
+        var dragPt = new Point(startPt.X, rB.Y + (rB.Height * 0.8f));
+
+        // Under Reduced motion, displacement and drop settle snap immediately without pending spring.
+        DispatchMouse(mounted.Root, RawPointerEventType.Down, startPt, PointerButtons.Left, PointerButtons.Left, rowA);
+        DispatchMouse(mounted.Root, RawPointerEventType.Move, dragPt, PointerButtons.None, PointerButtons.Left, rowA);
+        session.PumpFrames(1);
+
+        Assert.True(panel.IsDraggingSession);
+        Assert.True(panel.GetActiveDragOffsetY("s-b") < -10.0);
+
+        DispatchMouse(mounted.Root, RawPointerEventType.Up, dragPt, PointerButtons.Left, PointerButtons.None, rowA);
+        session.PumpFrames(1);
+
+        Assert.False(panel.IsDraggingSession);
+        Assert.False(panel.IsSettlingSessionDrag);
+        Assert.Equal(["s-pin", "s-b", "s-a"], state.GetFilteredSessions("p1").Select(static s => s.Id).ToArray());
+
+        // Dragging from a close action button must not start a session drag.
+        var closeBtn = Assert.IsType<Element>(FindByAttr(root, "data-slot", "session-row-close"));
+        var closeRect = closeBtn.GetBoundingRect();
+        var closePt = new Point(closeRect.X + (closeRect.Width * 0.5f), closeRect.Y + (closeRect.Height * 0.5f));
+        DispatchMouse(mounted.Root, RawPointerEventType.Down, closePt, PointerButtons.Left, PointerButtons.Left, closeBtn);
+        DispatchMouse(mounted.Root, RawPointerEventType.Move, new Point(closePt.X, closePt.Y + 40f), PointerButtons.None, PointerButtons.Left, closeBtn);
+        Assert.False(panel.IsDraggingSession);
+        DispatchMouse(mounted.Root, RawPointerEventType.Up, new Point(closePt.X, closePt.Y + 40f), PointerButtons.Left, PointerButtons.None, closeBtn);
+    }
+
+    private static void DispatchMouse(
+        UIRoot root,
+        RawPointerEventType type,
+        Point position,
+        PointerButtons button,
+        PointerButtons buttons,
+        Element? target) =>
+        root.Input.DispatchPointer(
+            new RawPointerEvent(type, PointerType.Mouse, 0, position, button, buttons, KeyModifiers.None, TimeSpan.Zero),
+            target);
+
+    private static string CollectText(Element element)
+    {
+        var sb = new System.Text.StringBuilder();
+        CollectTextCore(element, sb);
+        return sb.ToString();
+    }
+
+    private static void CollectTextCore(Element element, System.Text.StringBuilder sb)
+    {
+        if (element is TextElement text && !string.IsNullOrEmpty(text.Content))
+        {
+            sb.Append(text.Content);
+        }
+        else if (element.Children.Count == 0 && !string.IsNullOrEmpty(element.TextContent))
+        {
+            sb.Append(element.TextContent);
+        }
+
+        foreach (var child in element.Children)
+        {
+            if (child is Element childEl)
+            {
+                CollectTextCore(childEl, sb);
+            }
+        }
+    }
+
+    private static void AdvanceClock(ManualUIClock clock, int steps, double stepMs)
+    {
+        var delta = TimeSpan.FromMilliseconds(stepMs);
+        for (var i = 0; i < steps; i++)
+        {
+            clock.Advance(delta);
+        }
+    }
+
+    private static Element? FindByAttr(Element root, string attr, string value)
+    {
+        if (string.Equals(root.GetAttribute(attr), value, StringComparison.Ordinal))
+        {
+            return root;
+        }
+
+        foreach (var child in root.ElementChildren)
+        {
+            var found = FindByAttr(child, attr, value);
+            if (found is not null)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private sealed class ProjectGroupHarnessComponent : Component
+    {
+        private AwProjectGroupView? _groupView;
+
+        public required AwProjectGroupItem Group { get; set; }
+
+        public required IReadOnlyList<AwProjectChipItem> Members { get; set; }
+
+        public UIClock? ClockOverride { get; set; }
+
+        public Func<ArcMotionLevel>? MotionLevelOverride { get; set; }
+
+        public Action? OnLayoutHeightChanged { get; set; }
+
+        public Action<AwProjectGroupView>? OnGroupViewCreated { get; set; }
+
+        public void SetExpanded(bool expanded)
+        {
+            Group = Group with { IsExpanded = expanded };
+            Invalidate();
+        }
+
+        protected override Node Build()
+        {
+            var next = new AwProjectGroupView
+            {
+                Key = $"rail-group-{Group.Id}",
+                Group = Group,
+                Members = Members,
+                ClockOverride = ClockOverride,
+                MotionLevelOverride = MotionLevelOverride,
+                OnLayoutHeightChanged = OnLayoutHeightChanged,
+            };
+
+            if (_groupView is null)
+            {
+                _groupView = next;
+                OnGroupViewCreated?.Invoke(next);
+            }
+
+            return new Div
+            {
+                Class = "octopus-rail-column",
+                Children =
+                [
+                    new Div
+                    {
+                        Class = "octopus-rail-entries-stack",
+                        Children = [next],
+                    },
+                ],
+            };
         }
     }
 }

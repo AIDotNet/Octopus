@@ -1,14 +1,19 @@
 @using System.Collections.Concurrent
 @using System.Globalization
+@using System.Text.Json
 @using System.Text.Json.Nodes
 @using global::AwAUI.Platform
+@using global::Octopus.Agents.Signals
 @using global::Octopus.App.Platform
+@using global::Octopus.App.Plugins
 @using global::Octopus.App.Plugins.Live
 @using global::Octopus.App.Plugins.Marketplace
 @using global::Octopus.Core.Plugins
+@using global::Octopus.Platform
 @using global::Octopus.Plugins.Catalog
 @using global::Octopus.Plugins.Runtime
 @using global::Octopus.Plugins.Runtime.Modules
+@using global::Octopus.Plugins.Security
 @using global::Octopus.Plugins.Themes
 @using global::Octopus.Storage
 
@@ -170,7 +175,7 @@
                             <div class="octo-settings-row" style="border-bottom-width: 0;">
                                 <div class="octo-row-inline" style="gap: 10px; flex: 1; min-width: 0; cursor: pointer;" @onclick="@(() => ToggleExpand(captured.Id))">
                                     <div style="width: 28px; height: 28px; border-radius: 7px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle); display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
-                                        <Icon Document="@ArcIcons.Package" Size="15px" />
+                                        <Icon Document="@AwPluginIconCatalog.Resolve(captured.IconName)" Size="15px" />
                                     </div>
                                     <div class="octo-settings-row-info">
                                         <div class="octo-row-inline" style="flex-wrap: wrap;">
@@ -197,15 +202,87 @@
                             </div>
                             @if (expanded)
                             {
+                                var hostInfo = EffectivePluginManager?.Find(captured.Id);
+                                var hostLogs = ShowPluginLogs && hostInfo is not null ? hostInfo.Log.TakeLast(20).ToList() : [];
                                 <div class="octo-col" style="padding: 0 14px 12px 52px; gap: 8px;">
-                                    <div class="octo-row-inline" style="gap: 12px;">
+                                    <div class="octo-row-inline" style="gap: 12px; flex-wrap: wrap;">
                                         <text class="octo-settings-row-desc">ID:</text>
                                         <text class="octo-settings-mono">@captured.Id</text>
+                                        @if (hostInfo is not null)
+                                        {
+                                            <AwA.Arc.Badge Variant="@HostStateVariant(hostInfo.State)">@FormatHostState(hostInfo.State)</AwA.Arc.Badge>
+                                        }
                                         @if (!string.IsNullOrWhiteSpace(captured.Author))
                                         {
                                             <text class="octo-settings-row-desc">@AwSettingsText.Bi($"作者: {captured.Author}", $"Author: {captured.Author}")</text>
                                         }
                                     </div>
+                                    @if (!string.IsNullOrWhiteSpace(hostInfo?.LastError))
+                                    {
+                                        <AwA.Arc.Alert Tone="AlertTone.Danger"
+                                                       Title="@AwSettingsText.Bi("插件运行错误", "Plugin Runtime Error")"
+                                                       Description="@hostInfo!.LastError" />
+                                    }
+                                    @if (string.Equals(captured.Id, "octopus.agent-usage", StringComparison.Ordinal) && CanManageClaudeConnections)
+                                    {
+                                        <div class="octo-col" style="gap: 6px; padding: 8px 10px; border-radius: 8px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle);" data-slot="claude-connections-section">
+                                            <div class="octo-row-between" style="gap: 8px;">
+                                                <div class="octo-col" style="gap: 2px; min-width: 0; flex: 1;">
+                                                    <text style="font-size: var(--arc-type-xs); font-weight: 600; color: var(--arc-text-secondary);">@AwSettingsText.Bi("Claude Code 状态行接入", "Claude Code Status Line")</text>
+                                                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("接入本机 Claude Code 配置目录，通过官方状态行实时获取订阅窗口用量。", "Connect local Claude Code config directories to read subscription usage via the official status line.")</text>
+                                                </div>
+                                                <div class="octo-row-inline" style="gap: 6px;">
+                                                    @if (_claudeConnections.Any(static c => !c.IsInstalled))
+                                                    {
+                                                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(ev => _ = InstallAllClaudeConnectionsAsync())">
+                                                            <span>@AwSettingsText.Bi("全部接入", "Connect All")</span>
+                                                        </AwA.Arc.Button>
+                                                    }
+                                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" IsLoading="@_claudeScanning" OnClick="@(ev => _ = RefreshClaudeConnectionsAsync())">
+                                                        <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                                                    </AwA.Arc.Button>
+                                                </div>
+                                            </div>
+                                            @if (!string.IsNullOrWhiteSpace(_claudeMessage))
+                                            {
+                                                <text class="octo-settings-row-desc" style="color: var(--arc-accent);">@_claudeMessage</text>
+                                            }
+                                            @if (_claudeConnections.Count == 0 && !_claudeScanning)
+                                            {
+                                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("未检测到本机 Claude Code 配置目录。", "No local Claude Code configuration directories found.")</text>
+                                            }
+                                            else
+                                            {
+                                                @foreach (var conn in _claudeConnections)
+                                                {
+                                                    var capturedConn = conn;
+                                                    <div @key="@capturedConn.Directory" class="octo-row-between" style="gap: 10px; padding: 4px 0; border-top: 1px solid var(--arc-border-subtle);">
+                                                        <div class="octo-col" style="gap: 2px; min-width: 0; flex: 1;">
+                                                            <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                                                                <text style="font-size: var(--arc-type-sm); font-weight: 500;">@capturedConn.Title</text>
+                                                                <AwA.Arc.Badge Variant="@capturedConn.StateVariant">@capturedConn.StateText</AwA.Arc.Badge>
+                                                            </div>
+                                                            <text class="octo-settings-mono">@capturedConn.DisplayPath</text>
+                                                        </div>
+                                                        <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
+                                                            @if (capturedConn.IsInstalled)
+                                                            {
+                                                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(ev => _ = RestoreClaudeConnectionAsync(capturedConn))">
+                                                                    <span>@AwSettingsText.Bi("恢复", "Disconnect")</span>
+                                                                </AwA.Arc.Button>
+                                                            }
+                                                            else
+                                                            {
+                                                                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(ev => _ = InstallClaudeConnectionAsync(capturedConn))">
+                                                                    <span>@AwSettingsText.Bi("接入", "Connect")</span>
+                                                                </AwA.Arc.Button>
+                                                            }
+                                                        </div>
+                                                    </div>
+                                                }
+                                            }
+                                        </div>
+                                    }
                                     @if (configFields.Count > 0)
                                     {
                                         <div class="octo-col" style="gap: 6px; padding: 8px 10px; border-radius: 8px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle);" data-slot="plugin-config-section">
@@ -262,12 +339,36 @@
                                             }
                                         </div>
                                     }
-                                    <div class="octo-row-inline">
+                                    <div class="octo-row-inline" style="gap: 8px;">
                                         <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => ReloadSinglePlugin(captured.Id))">
                                             <Icon Document="@ArcIcons.RotateCw" Size="13px" />
                                             <span>@AwSettingsText.Bi("重载", "Reload")</span>
                                         </AwA.Arc.Button>
+                                        @if (hostInfo is not null)
+                                        {
+                                            <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { ShowPluginLogs = !ShowPluginLogs; Revision++; })">
+                                                <Icon Document="@ArcIcons.Terminal" Size="13px" />
+                                                <span>@(ShowPluginLogs ? AwSettingsText.Bi("隐藏日志", "Hide Logs") : AwSettingsText.Bi($"查看日志 ({hostInfo.Log.Count})", $"Logs ({hostInfo.Log.Count})"))</span>
+                                            </AwA.Arc.Button>
+                                        }
                                     </div>
+                                    @if (ShowPluginLogs && hostInfo is not null)
+                                    {
+                                        <div class="octo-col" style="gap: 3px; padding: 8px 10px; border-radius: 6px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle); max-height: 180px; overflow-y: auto;" data-slot="plugin-log-box">
+                                            @if (hostLogs.Count == 0)
+                                            {
+                                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("暂无日志记录。", "No log entries yet.")</text>
+                                            }
+                                            else
+                                            {
+                                                @for (var logIdx = 0; logIdx < hostLogs.Count; logIdx++)
+                                                {
+                                                    var entry = hostLogs[logIdx];
+                                                    <text @key="@($"log:{captured.Id}:{logIdx}")" class="octo-settings-mono" style="@PluginLogLineStyle(entry.Level)">@FormatLogEntry(entry)</text>
+                                                }
+                                            }
+                                        </div>
+                                    }
                                 </div>
                             }
                         </div>
@@ -287,7 +388,7 @@
                             <div class="octo-settings-row" style="border-bottom-width: 0;">
                                 <div class="octo-row-inline" style="gap: 10px; flex: 1; min-width: 0; cursor: pointer;" @onclick="@(() => ToggleExpand(captured.Id))">
                                     <div style="width: 28px; height: 28px; border-radius: 7px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle); display: flex; align-items: center; justify-content: center; flex-shrink: 0;">
-                                        <Icon Document="@ArcIcons.Package" Size="15px" />
+                                        <Icon Document="@AwPluginIconCatalog.Resolve(captured.IconName)" Size="15px" />
                                     </div>
                                     <div class="octo-settings-row-info">
                                         <div class="octo-row-inline" style="flex-wrap: wrap;">
@@ -314,15 +415,87 @@
                             </div>
                             @if (expanded)
                             {
+                                var hostInfo = EffectivePluginManager?.Find(captured.Id);
+                                var hostLogs = ShowPluginLogs && hostInfo is not null ? hostInfo.Log.TakeLast(20).ToList() : [];
                                 <div class="octo-col" style="padding: 0 14px 12px 52px; gap: 8px;">
-                                    <div class="octo-row-inline" style="gap: 12px;">
+                                    <div class="octo-row-inline" style="gap: 12px; flex-wrap: wrap;">
                                         <text class="octo-settings-row-desc">ID:</text>
                                         <text class="octo-settings-mono">@captured.Id</text>
+                                        @if (hostInfo is not null)
+                                        {
+                                            <AwA.Arc.Badge Variant="@HostStateVariant(hostInfo.State)">@FormatHostState(hostInfo.State)</AwA.Arc.Badge>
+                                        }
                                         @if (!string.IsNullOrWhiteSpace(captured.Author))
                                         {
                                             <text class="octo-settings-row-desc">@AwSettingsText.Bi($"作者: {captured.Author}", $"Author: {captured.Author}")</text>
                                         }
                                     </div>
+                                    @if (!string.IsNullOrWhiteSpace(hostInfo?.LastError))
+                                    {
+                                        <AwA.Arc.Alert Tone="AlertTone.Danger"
+                                                       Title="@AwSettingsText.Bi("插件运行错误", "Plugin Runtime Error")"
+                                                       Description="@hostInfo!.LastError" />
+                                    }
+                                    @if (string.Equals(captured.Id, "octopus.agent-usage", StringComparison.Ordinal) && CanManageClaudeConnections)
+                                    {
+                                        <div class="octo-col" style="gap: 6px; padding: 8px 10px; border-radius: 8px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle);" data-slot="claude-connections-section">
+                                            <div class="octo-row-between" style="gap: 8px;">
+                                                <div class="octo-col" style="gap: 2px; min-width: 0; flex: 1;">
+                                                    <text style="font-size: var(--arc-type-xs); font-weight: 600; color: var(--arc-text-secondary);">@AwSettingsText.Bi("Claude Code 状态行接入", "Claude Code Status Line")</text>
+                                                    <text class="octo-settings-row-desc">@AwSettingsText.Bi("接入本机 Claude Code 配置目录，通过官方状态行实时获取订阅窗口用量。", "Connect local Claude Code config directories to read subscription usage via the official status line.")</text>
+                                                </div>
+                                                <div class="octo-row-inline" style="gap: 6px;">
+                                                    @if (_claudeConnections.Any(static c => !c.IsInstalled))
+                                                    {
+                                                        <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(ev => _ = InstallAllClaudeConnectionsAsync())">
+                                                            <span>@AwSettingsText.Bi("全部接入", "Connect All")</span>
+                                                        </AwA.Arc.Button>
+                                                    }
+                                                    <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" IsLoading="@_claudeScanning" OnClick="@(ev => _ = RefreshClaudeConnectionsAsync())">
+                                                        <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
+                                                    </AwA.Arc.Button>
+                                                </div>
+                                            </div>
+                                            @if (!string.IsNullOrWhiteSpace(_claudeMessage))
+                                            {
+                                                <text class="octo-settings-row-desc" style="color: var(--arc-accent);">@_claudeMessage</text>
+                                            }
+                                            @if (_claudeConnections.Count == 0 && !_claudeScanning)
+                                            {
+                                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("未检测到本机 Claude Code 配置目录。", "No local Claude Code configuration directories found.")</text>
+                                            }
+                                            else
+                                            {
+                                                @foreach (var conn in _claudeConnections)
+                                                {
+                                                    var capturedConn = conn;
+                                                    <div @key="@capturedConn.Directory" class="octo-row-between" style="gap: 10px; padding: 4px 0; border-top: 1px solid var(--arc-border-subtle);">
+                                                        <div class="octo-col" style="gap: 2px; min-width: 0; flex: 1;">
+                                                            <div class="octo-row-inline" style="gap: 6px; flex-wrap: wrap;">
+                                                                <text style="font-size: var(--arc-type-sm); font-weight: 500;">@capturedConn.Title</text>
+                                                                <AwA.Arc.Badge Variant="@capturedConn.StateVariant">@capturedConn.StateText</AwA.Arc.Badge>
+                                                            </div>
+                                                            <text class="octo-settings-mono">@capturedConn.DisplayPath</text>
+                                                        </div>
+                                                        <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
+                                                            @if (capturedConn.IsInstalled)
+                                                            {
+                                                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(ev => _ = RestoreClaudeConnectionAsync(capturedConn))">
+                                                                    <span>@AwSettingsText.Bi("恢复", "Disconnect")</span>
+                                                                </AwA.Arc.Button>
+                                                            }
+                                                            else
+                                                            {
+                                                                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(ev => _ = InstallClaudeConnectionAsync(capturedConn))">
+                                                                    <span>@AwSettingsText.Bi("接入", "Connect")</span>
+                                                                </AwA.Arc.Button>
+                                                            }
+                                                        </div>
+                                                    </div>
+                                                }
+                                            }
+                                        </div>
+                                    }
                                     @if (configFields.Count > 0)
                                     {
                                         <div class="octo-col" style="gap: 6px; padding: 8px 10px; border-radius: 8px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle);" data-slot="plugin-config-section">
@@ -380,15 +553,41 @@
                                         </div>
                                     }
                                     <div class="octo-row-between">
-                                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => ReloadSinglePlugin(captured.Id))">
-                                            <Icon Document="@ArcIcons.RotateCw" Size="13px" />
-                                            <span>@AwSettingsText.Bi("重载", "Reload")</span>
-                                        </AwA.Arc.Button>
+                                        <div class="octo-row-inline" style="gap: 8px;">
+                                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => ReloadSinglePlugin(captured.Id))">
+                                                <Icon Document="@ArcIcons.RotateCw" Size="13px" />
+                                                <span>@AwSettingsText.Bi("重载", "Reload")</span>
+                                            </AwA.Arc.Button>
+                                            @if (hostInfo is not null)
+                                            {
+                                                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => { ShowPluginLogs = !ShowPluginLogs; Revision++; })">
+                                                    <Icon Document="@ArcIcons.Terminal" Size="13px" />
+                                                    <span>@(ShowPluginLogs ? AwSettingsText.Bi("隐藏日志", "Hide Logs") : AwSettingsText.Bi($"查看日志 ({hostInfo.Log.Count})", $"Logs ({hostInfo.Log.Count})"))</span>
+                                                </AwA.Arc.Button>
+                                            }
+                                        </div>
                                         <AwA.Arc.Button Variant="ButtonVariant.Danger" Size="ControlSize.Small" OnClick="@(_ => UninstallPlugin(captured.Id))">
                                             <Icon Document="@ArcIcons.Trash2" Size="13px" />
                                             <span>@AwSettingsText.Bi("卸载", "Uninstall")</span>
                                         </AwA.Arc.Button>
                                     </div>
+                                    @if (ShowPluginLogs && hostInfo is not null)
+                                    {
+                                        <div class="octo-col" style="gap: 3px; padding: 8px 10px; border-radius: 6px; background-color: var(--arc-surface-muted); border: 1px solid var(--arc-border-subtle); max-height: 180px; overflow-y: auto;" data-slot="plugin-log-box">
+                                            @if (hostLogs.Count == 0)
+                                            {
+                                                <text class="octo-settings-row-desc">@AwSettingsText.Bi("暂无日志记录。", "No log entries yet.")</text>
+                                            }
+                                            else
+                                            {
+                                                @for (var logIdx = 0; logIdx < hostLogs.Count; logIdx++)
+                                                {
+                                                    var entry = hostLogs[logIdx];
+                                                    <text @key="@($"log:{captured.Id}:{logIdx}")" class="octo-settings-mono" style="@PluginLogLineStyle(entry.Level)">@FormatLogEntry(entry)</text>
+                                                }
+                                            }
+                                        </div>
+                                    }
                                 </div>
                             }
                         </div>
@@ -672,7 +871,8 @@
         PluginSource Source,
         string PermissionsSummary,
         bool Enabled,
-        string Author = "");
+        string Author = "",
+        string IconName = "");
 
     public sealed record PluginPermissionEntry(
         string PluginId,
@@ -749,6 +949,24 @@
 
     private readonly List<PluginRow> _plugins = [];
     private readonly List<PluginPermissionEntry> _permissionEntries = [];
+    private readonly List<ClaudeConnectionItem> _claudeConnections = [];
+    private bool _claudeScanning;
+    private bool _claudeLoaded;
+    private string? _claudeMessage;
+
+    [State]
+    private bool ShowPluginLogs { get; set; }
+
+    private sealed record ClaudeConnectionItem(
+        string Directory,
+        string DisplayPath,
+        string Title,
+        bool IsInstalled,
+        string StateText,
+        BadgeVariant StateVariant);
+
+    private bool CanManageClaudeConnections =>
+        AwSettingsServices.Resolve<ClaudeStatusLineBridge>(null) is not null;
     private readonly ConcurrentDictionary<string, string> _configErrors = new(StringComparer.OrdinalIgnoreCase);
 
     private IReadOnlyList<SelectOption> _lightThemeOptions = [];
@@ -951,7 +1169,7 @@
                     ? ""
                     : string.Join(", ", permKeys.Take(3));
 
-                _plugins.Add(new PluginRow(pkg.Id, name, version, description, pkg.Source, permSummary, enabled, author));
+                _plugins.Add(new PluginRow(pkg.Id, name, version, description, pkg.Source, permSummary, enabled, author, manifest?.Icon ?? ""));
             }
         }
 
@@ -1450,8 +1668,273 @@
         Revision++;
     }
 
-    private void ToggleExpand(string id) =>
-        ExpandedPluginId = string.Equals(ExpandedPluginId, id, StringComparison.Ordinal) ? "" : id;
+    private void ToggleExpand(string id)
+    {
+        var expanding = !string.Equals(ExpandedPluginId, id, StringComparison.Ordinal);
+        ExpandedPluginId = expanding ? id : "";
+        ShowPluginLogs = false;
+        if (expanding && string.Equals(id, "octopus.agent-usage", StringComparison.Ordinal) && !_claudeLoaded && CanManageClaudeConnections)
+        {
+            _ = RefreshClaudeConnectionsAsync();
+        }
+    }
+
+    private async Task RefreshClaudeConnectionsAsync()
+    {
+        var bridge = AwSettingsServices.Resolve<ClaudeStatusLineBridge>(null);
+        if (bridge is null || _claudeScanning)
+        {
+            return;
+        }
+
+        _claudeScanning = true;
+        _claudeLoaded = true;
+        Revision++;
+        try
+        {
+            var login = AwSettingsServices.Resolve<ILoginEnvironment>(null);
+            var userHome = AwSettingsServices.Resolve<UserHome>(null) ?? UserHome.Current;
+            var home = userHome.Path;
+            string? configDirVar = null;
+            if (login is not null && string.Equals(home, UserHome.Current.Path, StringComparison.Ordinal))
+            {
+                var env = await login.GetAsync().ConfigureAwait(false);
+                env.TryGetValue("CLAUDE_CONFIG_DIR", out configDirVar);
+            }
+
+            var rows = await Task.Run(() =>
+            {
+                var dirs = ClaudeConfigDirectories.Find(home, configDirVar)
+                    .Concat(bridge.InstalledDirectories())
+                    .Distinct(StringComparer.Ordinal)
+                    .ToList();
+                return dirs
+                    .Select(d =>
+                    {
+                        var installed = bridge.IsInstalled(d);
+                        var account = ClaudeConfigDirectories.AccountOf(d, home);
+                        var reportedAt = bridge.Read(d)?.At;
+                        var displayPath = d.StartsWith(home + Path.DirectorySeparatorChar, StringComparison.Ordinal)
+                            ? "~" + d[home.Length..]
+                            : d;
+                        var title = account ?? AwSettingsText.Bi("未登录的配置", "Not signed in");
+                        var (stateText, stateVariant) = FormatClaudeConnectionState(installed, reportedAt);
+                        return new ClaudeConnectionItem(d, displayPath, title, installed, stateText, stateVariant);
+                    })
+                    .OrderByDescending(static r => r.IsInstalled)
+                    .ThenBy(static r => r.Directory, StringComparer.Ordinal)
+                    .ToList();
+            }).ConfigureAwait(false);
+
+            if (_mounted)
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (!_mounted)
+                    {
+                        return;
+                    }
+
+                    _claudeConnections.Clear();
+                    _claudeConnections.AddRange(rows);
+                    _claudeScanning = false;
+                    Revision++;
+                });
+            }
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or InvalidOperationException)
+        {
+            if (_mounted)
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (!_mounted)
+                    {
+                        return;
+                    }
+
+                    _claudeScanning = false;
+                    _claudeMessage = ex.Message;
+                    Revision++;
+                });
+            }
+        }
+    }
+
+    private async Task InstallAllClaudeConnectionsAsync()
+    {
+        foreach (var item in _claudeConnections.Where(static c => !c.IsInstalled).ToList())
+        {
+            await InstallClaudeConnectionAsync(item).ConfigureAwait(false);
+        }
+    }
+
+    private async Task InstallClaudeConnectionAsync(ClaudeConnectionItem item)
+    {
+        var bridge = AwSettingsServices.Resolve<ClaudeStatusLineBridge>(null);
+        if (bridge is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.Run(() => bridge.Install(item.Directory)).ConfigureAwait(false);
+            var watcher = AwSettingsServices.Resolve<ClaudeStatusLineWatcher>(null);
+            watcher?.Start();
+            watcher?.Publish(item.Directory);
+            var reportedAt = bridge.Read(item.Directory)?.At;
+            var (stateText, stateVariant) = FormatClaudeConnectionState(installed: true, reportedAt);
+
+            if (_mounted)
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (!_mounted)
+                    {
+                        return;
+                    }
+
+                    var idx = _claudeConnections.FindIndex(c => string.Equals(c.Directory, item.Directory, StringComparison.Ordinal));
+                    if (idx >= 0)
+                    {
+                        _claudeConnections[idx] = _claudeConnections[idx] with
+                        {
+                            IsInstalled = true,
+                            StateText = stateText,
+                            StateVariant = stateVariant,
+                        };
+                    }
+
+                    _claudeMessage = AwSettingsText.Bi(
+                        "已接入。在这个配置的 Claude Code 里发一条消息后，用量就会出现。",
+                        "Connected. Usage appears after the next message in Claude Code with this configuration.");
+                    Revision++;
+                });
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException)
+        {
+            if (_mounted)
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (!_mounted)
+                    {
+                        return;
+                    }
+
+                    _claudeMessage = ex.Message;
+                    Revision++;
+                });
+            }
+        }
+    }
+
+    private async Task RestoreClaudeConnectionAsync(ClaudeConnectionItem item)
+    {
+        var bridge = AwSettingsServices.Resolve<ClaudeStatusLineBridge>(null);
+        if (bridge is null)
+        {
+            return;
+        }
+
+        try
+        {
+            await Task.Run(() => bridge.Restore(item.Directory)).ConfigureAwait(false);
+            var (stateText, stateVariant) = FormatClaudeConnectionState(installed: false, reportedAt: null);
+
+            if (_mounted)
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (!_mounted)
+                    {
+                        return;
+                    }
+
+                    var idx = _claudeConnections.FindIndex(c => string.Equals(c.Directory, item.Directory, StringComparison.Ordinal));
+                    if (idx >= 0)
+                    {
+                        _claudeConnections[idx] = _claudeConnections[idx] with
+                        {
+                            IsInstalled = false,
+                            StateText = stateText,
+                            StateVariant = stateVariant,
+                        };
+                    }
+
+                    _claudeMessage = AwSettingsText.Bi("已恢复原来的状态行。", "The previous status line is back.");
+                    Revision++;
+                });
+            }
+        }
+        catch (Exception ex) when (ex is InvalidOperationException or IOException or UnauthorizedAccessException or JsonException)
+        {
+            if (_mounted)
+            {
+                AwSettingsUiThread.Post(() =>
+                {
+                    if (!_mounted)
+                    {
+                        return;
+                    }
+
+                    _claudeMessage = ex.Message;
+                    Revision++;
+                });
+            }
+        }
+    }
+
+    private static (string Text, BadgeVariant Variant) FormatClaudeConnectionState(bool installed, DateTimeOffset? reportedAt)
+    {
+        if (!installed)
+        {
+            return (AwSettingsText.Bi("未接入", "Not connected"), BadgeVariant.Secondary);
+        }
+
+        if (reportedAt is null)
+        {
+            return (AwSettingsText.Bi("已接入，等待数据", "Connected, waiting"), BadgeVariant.Accent);
+        }
+
+        var diffMin = Math.Max(0, (int)Math.Round((DateTimeOffset.Now - reportedAt.Value.ToLocalTime()).TotalMinutes));
+        var age = diffMin < 1
+            ? AwSettingsText.Bi("刚刚", "just now")
+            : diffMin < 60
+                ? AwSettingsText.Bi($"{diffMin} 分钟前", $"{diffMin}m ago")
+                : AwSettingsText.Bi($"{diffMin / 60} 小时前", $"{diffMin / 60}h ago");
+        return (AwSettingsText.Bi($"已接入 · {age}", $"Connected · {age}"), BadgeVariant.Success);
+    }
+
+    private static string FormatHostState(PluginHostState state) => state switch
+    {
+        PluginHostState.Running => AwSettingsText.Bi("运行中", "Running"),
+        PluginHostState.Activating => AwSettingsText.Bi("启动中", "Activating"),
+        PluginHostState.Crashed => AwSettingsText.Bi("已崩溃", "Crashed"),
+        PluginHostState.Failed => AwSettingsText.Bi("异常", "Failed"),
+        PluginHostState.Stopped => AwSettingsText.Bi("已停止", "Stopped"),
+        _ => AwSettingsText.Bi("待激活", "Inactive"),
+    };
+
+    private static BadgeVariant HostStateVariant(PluginHostState state) => state switch
+    {
+        PluginHostState.Running => BadgeVariant.Success,
+        PluginHostState.Activating => BadgeVariant.Accent,
+        PluginHostState.Crashed or PluginHostState.Failed => BadgeVariant.Danger,
+        _ => BadgeVariant.Secondary,
+    };
+
+    private static string FormatLogEntry(PluginLogEntry entry) =>
+        string.Create(CultureInfo.InvariantCulture, $"[{entry.Time.ToLocalTime():HH:mm:ss}] [{entry.Level}] {entry.Text}");
+
+    private static string PluginLogLineStyle(PluginLogLevel level) => level switch
+    {
+        PluginLogLevel.Error => "color: var(--arc-danger); font-size: 11px;",
+        PluginLogLevel.Warn => "color: var(--arc-warning); font-size: 11px;",
+        _ => "color: var(--arc-text-secondary); font-size: 11px;",
+    };
 
     private void ReloadSinglePlugin(string id)
     {

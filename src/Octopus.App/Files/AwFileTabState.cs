@@ -73,6 +73,10 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
     private readonly Lock _watchGate = new();
     private readonly List<string> _ghostCandidates = [];
     private IDisposable? _lspBinding;
+    private CodeEditor? _lspBoundEditor;
+    private LanguageClient? _lspBoundClient;
+    private Uri? _lspBoundUri;
+    private string? _lspBoundLanguageId;
     private FileSystemWatcher? _localWatcher;
     private Timer? _localWatchDebounceTimer;
     private string? _watchedFileName;
@@ -390,6 +394,8 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
     public string CursorStatusText => $"Ln {CursorLine}, Col {CursorColumn}";
 
     public string FormattedFileSize => AwCodeFileText.FormatByteSize(FileSizeBytes);
+
+    public ILspDocumentBinding? ActiveLspDocumentBinding => _lspBinding as ILspDocumentBinding;
 
     public bool HasGhostCompletion => !string.IsNullOrEmpty(GhostCompletionText);
 
@@ -1186,29 +1192,55 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
     }
 
     /// <summary>
+    /// Consumes the active <see cref="GhostCompletionText"/> and anchor coordinates so a live
+    /// <see cref="CodeEditor"/> can apply an incremental document edit without replacing the entire buffer.
+    /// </summary>
+    public bool TryConsumeGhostCompletionForEdit(
+        out string completion,
+        out int anchorLine,
+        out int anchorColumn,
+        out int anchorOffset)
+    {
+        if (_disposed || IsReadOnly || !HasGhostCompletion)
+        {
+            completion = string.Empty;
+            anchorLine = 1;
+            anchorColumn = 1;
+            anchorOffset = 0;
+            return false;
+        }
+
+        completion = GhostCompletionText!;
+        anchorLine = _ghostAnchorLine;
+        anchorColumn = _ghostAnchorColumn;
+        anchorOffset = Math.Clamp(_ghostAnchorOffset, 0, Text.Length);
+        DismissGhostCompletion();
+        return true;
+    }
+
+    /// <summary>Updates <see cref="CursorLine"/> and <see cref="CursorColumn"/> after an incremental ghost insertion.</summary>
+    public (int Line, int Column) AdvanceCursorForInsertedText(int anchorLine, int anchorColumn, string inserted)
+    {
+        var (nextLine, nextCol) = AdvanceCursor(anchorLine, anchorColumn, inserted);
+        CursorLine = nextLine;
+        CursorColumn = nextCol;
+        return (nextLine, nextCol);
+    }
+
+    /// <summary>
     /// Inserts the active <see cref="GhostCompletionText"/> at the completion anchor offset, advances cursor
     /// coordinates, and clears the ghost suggestion.
     /// </summary>
     public bool AcceptGhostCompletion()
     {
-        if (_disposed || IsReadOnly || !HasGhostCompletion)
+        if (!TryConsumeGhostCompletionForEdit(out var completion, out var anchorLine, out var anchorCol, out var anchorOffset))
         {
             return false;
         }
 
-        var completion = GhostCompletionText!;
-        var anchorOffset = Math.Clamp(_ghostAnchorOffset, 0, Text.Length);
-        var anchorLine = _ghostAnchorLine;
-        var anchorCol = _ghostAnchorColumn;
-
-        DismissGhostCompletion();
-
         var updated = Text.Insert(anchorOffset, completion);
         ApplyEditorText(updated);
-
-        var (nextLine, nextCol) = AdvanceCursor(anchorLine, anchorCol, completion);
-        CursorLine = nextLine;
-        CursorColumn = nextCol;
+        AdvanceCursorForInsertedText(anchorLine, anchorCol, completion);
         return true;
     }
 
@@ -1532,19 +1564,46 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
     public IDisposable? AttachLanguageClientTo(CodeEditor editor)
     {
         ArgumentNullException.ThrowIfNull(editor);
-        _lspBinding?.Dispose();
-        _lspBinding = null;
-        IsLspAttached = false;
 
         if (LanguageClient is null)
         {
+            DetachLanguageClient();
             return null;
         }
 
         var uri = LspDocumentUri ?? BuildDefaultDocumentUri(Location.FilePath);
+        if (_lspBinding is not null
+            && ReferenceEquals(_lspBoundEditor, editor)
+            && ReferenceEquals(_lspBoundClient, LanguageClient)
+            && Equals(_lspBoundUri, uri)
+            && string.Equals(_lspBoundLanguageId, LanguageId, StringComparison.Ordinal))
+        {
+            IsLspAttached = true;
+            return _lspBinding;
+        }
+
+        DetachLanguageClient();
+
         _lspBinding = editor.AttachLanguageClient(LanguageClient, uri, LanguageId);
+        _lspBoundEditor = editor;
+        _lspBoundClient = LanguageClient;
+        _lspBoundUri = uri;
+        _lspBoundLanguageId = LanguageId;
         IsLspAttached = true;
         return _lspBinding;
+    }
+
+    /// <summary>Detaches any active LSP document binding from the editor.</summary>
+    public void DetachLanguageClient()
+    {
+        var binding = _lspBinding;
+        _lspBinding = null;
+        _lspBoundEditor = null;
+        _lspBoundClient = null;
+        _lspBoundUri = null;
+        _lspBoundLanguageId = null;
+        IsLspAttached = false;
+        binding?.Dispose();
     }
 
     /// <summary>Computes the aspect-ratio-preserving pixel box inside <paramref name="maxWidth"/> x <paramref name="maxHeight"/>.</summary>
@@ -1586,9 +1645,7 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
         DismissGhostCompletion();
         CancelEditorChat();
         StopLocalWatch();
-        _lspBinding?.Dispose();
-        _lspBinding = null;
-        IsLspAttached = false;
+        DetachLanguageClient();
         ImageBytes = null;
         _rawNonUtf8Bytes = null;
         _pendingDiskRawBytes = null;
@@ -1931,6 +1988,45 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
         action();
     }
 
+    private Task<T> InvokeOnUiAsync<T>(Func<T> work)
+    {
+        if (UiThreadDispatcher is { } dispatcher)
+        {
+            var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            dispatcher(() =>
+            {
+                try
+                {
+                    tcs.TrySetResult(work());
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+            });
+            return tcs.Task;
+        }
+
+        if (_watchSyncContext is { } syncContext && !ReferenceEquals(SynchronizationContext.Current, syncContext))
+        {
+            var tcs = new TaskCompletionSource<T>(TaskCreationOptions.RunContinuationsAsynchronously);
+            syncContext.Post(_ =>
+            {
+                try
+                {
+                    tcs.TrySetResult(work());
+                }
+                catch (Exception ex)
+                {
+                    tcs.TrySetException(ex);
+                }
+            }, null);
+            return tcs.Task;
+        }
+
+        return Task.FromResult(work());
+    }
+
     private static Uri BuildDefaultDocumentUri(string path)
     {
         if (!string.IsNullOrWhiteSpace(path))
@@ -1975,27 +2071,37 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
         {
             if (debounceMs > 0)
             {
-                await Task.Delay(debounceMs, cts.Token);
+                await Task.Delay(debounceMs, cts.Token).ConfigureAwait(false);
             }
 
-            if (_disposed
-                || cts.IsCancellationRequested
-                || requestId != Volatile.Read(ref _ghostCompletionRequestId)
-                || !IsGhostCompletionAllowed
-                || InlineCompletionHandler is not { } handler)
+            var snapshot = await InvokeOnUiAsync(() =>
+            {
+                if (_disposed
+                    || cts.IsCancellationRequested
+                    || requestId != Volatile.Read(ref _ghostCompletionRequestId)
+                    || !IsGhostCompletionAllowed
+                    || InlineCompletionHandler is not { } activeHandler)
+                {
+                    return ((Func<AwInlineCompletionRequest, CancellationToken, Task<string?>>?)null, 0, string.Empty, string.Empty);
+                }
+
+                var text = Text ?? string.Empty;
+                var clamped = Math.Clamp(cursorOffset, 0, text.Length);
+                var pre = ExtractCompletionPrefix(text, clamped);
+                if (string.IsNullOrWhiteSpace(pre))
+                {
+                    return ((Func<AwInlineCompletionRequest, CancellationToken, Task<string?>>?)null, 0, string.Empty, string.Empty);
+                }
+
+                return (activeHandler, clamped, pre, ExtractCompletionSuffix(text, clamped));
+            }).ConfigureAwait(false);
+
+            var (handler, clampedOffset, prefix, suffix) = snapshot;
+            if (handler is null)
             {
                 return;
             }
 
-            var text = Text ?? string.Empty;
-            var clampedOffset = Math.Clamp(cursorOffset, 0, text.Length);
-            var prefix = ExtractCompletionPrefix(text, clampedOffset);
-            if (string.IsNullOrWhiteSpace(prefix))
-            {
-                return;
-            }
-
-            var suffix = ExtractCompletionSuffix(text, clampedOffset);
             await ExecuteInlineCompletionCoreAsync(
                 handler,
                 requestId,
@@ -2006,7 +2112,7 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
                 suffix,
                 candidateIndex: 0,
                 previousCandidates: null,
-                cts.Token);
+                cts.Token).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {
@@ -2045,7 +2151,22 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
         IReadOnlyList<string>? previousCandidates,
         CancellationToken ct)
     {
-        IsGhostCompletionLoading = true;
+        var shouldRun = await InvokeOnUiAsync(() =>
+        {
+            if (_disposed || ct.IsCancellationRequested || requestId != Volatile.Read(ref _ghostCompletionRequestId))
+            {
+                return false;
+            }
+
+            IsGhostCompletionLoading = true;
+            return true;
+        }).ConfigureAwait(false);
+
+        if (!shouldRun)
+        {
+            return null;
+        }
+
         var request = new AwInlineCompletionRequest(
             FilePath: Location.DisplayPath,
             LanguageId: LanguageId,
@@ -2058,51 +2179,54 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
 
         try
         {
-            var completion = await handler(request, ct);
-            if (_disposed
-                || ct.IsCancellationRequested
-                || requestId != Volatile.Read(ref _ghostCompletionRequestId))
-            {
-                return null;
-            }
-
+            var completion = await handler(request, ct).ConfigureAwait(false);
             if (string.IsNullOrEmpty(completion))
             {
                 return null;
             }
 
-            _ghostAnchorOffset = Math.Clamp(cursorOffset, 0, Text.Length);
-            _ghostAnchorLine = cursorLine;
-            _ghostAnchorColumn = cursorColumn;
-
-            if (candidateIndex <= 0 || previousCandidates is not { Count: > 0 })
+            return await InvokeOnUiAsync<string?>(() =>
             {
-                _ghostCandidates.Clear();
-                _ghostCandidates.Add(completion);
-                _ghostCandidateIndex = 0;
-            }
-            else
-            {
-                _ghostCandidates.Clear();
-                _ghostCandidates.AddRange(previousCandidates);
-                var existingIdx = _ghostCandidates.FindIndex(c => string.Equals(c, completion, StringComparison.Ordinal));
-                if (existingIdx >= 0)
+                if (_disposed
+                    || ct.IsCancellationRequested
+                    || requestId != Volatile.Read(ref _ghostCompletionRequestId))
                 {
-                    _ghostCandidateIndex = existingIdx;
+                    return null;
+                }
+
+                _ghostAnchorOffset = Math.Clamp(cursorOffset, 0, Text.Length);
+                _ghostAnchorLine = cursorLine;
+                _ghostAnchorColumn = cursorColumn;
+
+                if (candidateIndex <= 0 || previousCandidates is not { Count: > 0 })
+                {
+                    _ghostCandidates.Clear();
+                    _ghostCandidates.Add(completion);
+                    _ghostCandidateIndex = 0;
                 }
                 else
                 {
-                    _ghostCandidates.Add(completion);
-                    _ghostCandidateIndex = _ghostCandidates.Count - 1;
+                    _ghostCandidates.Clear();
+                    _ghostCandidates.AddRange(previousCandidates);
+                    var existingIdx = _ghostCandidates.FindIndex(c => string.Equals(c, completion, StringComparison.Ordinal));
+                    if (existingIdx >= 0)
+                    {
+                        _ghostCandidateIndex = existingIdx;
+                    }
+                    else
+                    {
+                        _ghostCandidates.Add(completion);
+                        _ghostCandidateIndex = _ghostCandidates.Count - 1;
+                    }
                 }
-            }
 
-            var applied = _ghostCandidates[_ghostCandidateIndex];
-            GhostCompletionText = applied;
-            OnPropertyChanged(nameof(GhostCompletionCandidateCount));
-            OnPropertyChanged(nameof(GhostCompletionCandidateIndex));
-            OnPropertyChanged(nameof(GhostCompletionHintText));
-            return applied;
+                var applied = _ghostCandidates[_ghostCandidateIndex];
+                GhostCompletionText = applied;
+                OnPropertyChanged(nameof(GhostCompletionCandidateCount));
+                OnPropertyChanged(nameof(GhostCompletionCandidateIndex));
+                OnPropertyChanged(nameof(GhostCompletionHintText));
+                return applied;
+            }).ConfigureAwait(false);
         }
         catch (OperationCanceledException)
         {

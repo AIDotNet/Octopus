@@ -107,6 +107,8 @@ public sealed class DetachedSessionWindowManager : IDisposable
             {
                 WindowsMinimizeRestoreGuard.EnsureRestoredAndForeground(entry.Window);
             }
+
+            FocusHostedContent(entry.Window);
         }
 
         return true;
@@ -141,7 +143,7 @@ public sealed class DetachedSessionWindowManager : IDisposable
         var mountedRoot = DetachedSessionWindowHost.FindMountedRoot(entry.SessionContent);
         if (mountedRoot is null)
         {
-            entry.Window.Show();
+            ShowAndFocusWindow(entry.Window);
             return;
         }
 
@@ -164,7 +166,7 @@ public sealed class DetachedSessionWindowManager : IDisposable
 
         if (mountedRoot is null)
         {
-            entry.Window.Show();
+            ShowAndFocusWindow(entry.Window);
             return;
         }
 
@@ -206,7 +208,7 @@ public sealed class DetachedSessionWindowManager : IDisposable
 
             if (stillMountedRoot is null)
             {
-                entry.Window.Show();
+                ShowAndFocusWindow(entry.Window);
                 return;
             }
 
@@ -222,6 +224,29 @@ public sealed class DetachedSessionWindowManager : IDisposable
         }
 
         dispatcher.Post(() => TryShowDeferred(remainingAttempts: 3));
+    }
+
+    private static void ShowAndFocusWindow(Window window)
+    {
+        window.Show();
+        FocusHostedContent(window);
+    }
+
+    private static void FocusHostedContent(Window window)
+    {
+        if (window.IsClosed || window.Content is not DetachedSessionWindowHost host)
+        {
+            return;
+        }
+
+        host.RequestFocusHostedContent();
+        window.Host?.Dispatcher?.Post(() =>
+        {
+            if (!window.IsClosed && ReferenceEquals(window.Content, host))
+            {
+                host.RequestFocusHostedContent();
+            }
+        });
     }
 
     private bool CompleteReattach(string key, bool closeWindow)

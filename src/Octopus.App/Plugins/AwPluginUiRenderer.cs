@@ -2,13 +2,17 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using AwA.Arc;
 using AwA.Arc.QrCode;
+using AwAUI;
 using AwAUI.Charts;
 using AwAUI.UI;
+using Octopus.App.Localization;
+using Octopus.Plugins.Themes;
 using static Octopus.App.Plugins.AwPluginUiProps;
 using ArcButton = AwA.Arc.Button;
 using ArcInput = AwA.Arc.Input;
 using ChartsBarChart = AwAUI.Charts.BarChart;
 using ChartsLineChart = AwAUI.Charts.LineChart;
+using Component = AwAUI.UI.Component;
 
 namespace Octopus.App.Plugins;
 
@@ -121,7 +125,8 @@ public sealed class AwPluginUiRenderer
         "Tooltip" => RenderTooltip(p, childrenArray),
         "Meter" => RenderMeter(p),
         "Ring" => RenderRing(p),
-        "Countdown" or "RelativeTime" => RenderTimeText(p),
+        "Countdown" => RenderCountdown(p),
+        "RelativeTime" => RenderRelativeTime(p),
         "Stat" => RenderStat(p),
         "BarChart" => RenderBarChart(p),
         "LineChart" => RenderLineChart(p, sparkline: false),
@@ -147,7 +152,7 @@ public sealed class AwPluginUiRenderer
         "List" => RenderList(p, childrenArray),
         "Tree" => RenderTree(p),
         "Table" => RenderTable(p),
-        "Menu" => RenderMenu(p),
+        "Menu" => RenderMenu(p, childrenArray),
         "Popover" => RenderPopover(p, childrenArray),
         _ => Placeholder($"This version of Octopus has no \"{type}\" component."),
     };
@@ -174,15 +179,14 @@ public sealed class AwPluginUiRenderer
     private Node RenderFlex(JsonObject p, JsonArray? childrenArray, bool vertical, double defaultGap)
     {
         var gapPx = SpacePx(Num(p, "gap") ?? defaultGap);
-        var padPx = SpacePx(Num(p, "padding") ?? 0);
         var align = MapAlign(Str(p, "align"));
         var justify = MapJustify(Str(p, "justify"));
         var wrap = Bool(p, "wrap") == true ? "wrap" : "nowrap";
         var dir = vertical ? "column" : "row";
         var style = string.Create(
             CultureInfo.InvariantCulture,
-            $"display: flex; flex-direction: {dir}; gap: {gapPx}px; padding: {padPx}px; align-items: {align}; justify-content: {justify}; flex-wrap: {wrap};")
-            + BuildCommonStyle(p);
+            $"display: flex; flex-direction: {dir}; gap: {gapPx}px; align-items: {align}; justify-content: {justify}; flex-wrap: {wrap};")
+            + BuildCommonStyle(p, includeBoxStyle: true);
 
         return new Div
         {
@@ -194,12 +198,14 @@ public sealed class AwPluginUiRenderer
 
     private Node RenderGrid(JsonObject p, JsonArray? childrenArray)
     {
-        var cols = Math.Clamp((int)(Num(p, "columns") ?? 2), 1, 12);
+        var cols = Num(p, "columns") is { } n
+            ? Math.Clamp((int)n, 1, 12)
+            : (Arr(p, "columns") is { Count: > 0 } arr ? Math.Clamp(arr.Count, 1, 12) : 2);
         var gapPx = SpacePx(Num(p, "gap") ?? 2);
         var style = string.Create(
             CultureInfo.InvariantCulture,
             $"display: grid; grid-template-columns: repeat({cols}, minmax(0, 1fr)); gap: {gapPx}px;")
-            + BuildCommonStyle(p);
+            + BuildCommonStyle(p, includeBoxStyle: true);
 
         return new Div
         {
@@ -209,24 +215,25 @@ public sealed class AwPluginUiRenderer
         };
     }
 
-    private Node RenderStack(JsonObject p, JsonArray? childrenArray)
+    private Node RenderStack(JsonObject p, JsonArray? childrenArray) => new Div
     {
-        return new Div
-        {
-            Attributes = { ["data-plugin-type"] = "Stack" },
-            Style = "position: relative; display: flex; flex-direction: column;" + BuildCommonStyle(p),
-            Children = RenderChildren(childrenArray),
-        };
-    }
+        Attributes = { ["data-plugin-type"] = "Stack" },
+        Style = "position: relative; display: flex; flex-direction: column;" + BuildCommonStyle(p, includeBoxStyle: true),
+        Children = RenderChildren(childrenArray),
+    };
 
     private Node RenderScroll(JsonObject p, JsonArray? childrenArray)
     {
-        var maxH = Num(p, "height") is { } h ? string.Create(CultureInfo.InvariantCulture, $"{Math.Clamp(h, 40, 4000):0}px") : null;
+        var maxHeightNum = Num(p, "maxHeight") ?? Num(p, "height");
+        var maxH = maxHeightNum is { } h
+            ? string.Create(CultureInfo.InvariantCulture, $"{Math.Clamp(h, 40, 4000):0}px")
+            : null;
         return new ScrollArea
         {
             Orientation = ScrollOrientation.Vertical,
             MaxHeight = maxH,
             ShowFadeMask = false,
+            Class = "w-full",
             Rest = new AttributeDictionary { ["data-plugin-type"] = "Scroll" },
             Children = RenderChildren(childrenArray),
         };
@@ -234,11 +241,30 @@ public sealed class AwPluginUiRenderer
 
     private Node RenderCard(JsonObject p, JsonArray? childrenArray)
     {
-        var padPx = SpacePx(Num(p, "padding") ?? 3);
+        var padCss = SpacingCss(p, "padding") ?? string.Create(CultureInfo.InvariantCulture, $"{SpacePx(3)}px");
+        var title = Str(p, "title");
         var hasClick = Handler(p, "onClick") is not null || Str(p, "command") is not null;
+
+        var innerChildren = new NodeList();
+        if (!string.IsNullOrWhiteSpace(title))
+        {
+            innerChildren.Add(new Span
+            {
+                Style = "font-size: var(--arc-type-sm, 13px); font-weight: 600; color: var(--arc-foreground); margin-bottom: 2px;",
+                Children = { new Text(title) },
+            });
+        }
+
+        foreach (var child in RenderChildren(childrenArray))
+        {
+            innerChildren.Add(child);
+        }
+
+        var common = BuildCommonStyle(p, includeBoxStyle: false);
         return new Div
         {
             Attributes = { ["data-plugin-type"] = "Card" },
+            Style = string.IsNullOrEmpty(common) ? "width: 100%;" : $"width: 100%;{common}",
             Children =
             {
                 new Card
@@ -250,8 +276,8 @@ public sealed class AwPluginUiRenderer
                     {
                         new Div
                         {
-                            Style = string.Create(CultureInfo.InvariantCulture, $"display: flex; flex-direction: column; gap: 6px; padding: {padPx}px;"),
-                            Children = RenderChildren(childrenArray),
+                            Style = $"display: flex; flex-direction: column; gap: 8px; padding: {padCss}; width: 100%;",
+                            Children = innerChildren,
                         },
                     },
                 },
@@ -262,22 +288,58 @@ public sealed class AwPluginUiRenderer
     private Node RenderSection(JsonObject p, JsonArray? childrenArray)
     {
         var title = Str(p, "title") ?? string.Empty;
+        var badge = Str(p, "badge");
+        var expanded = Bool(p, "expanded");
+        var hasToggle = expanded.HasValue || Handler(p, "onToggle") is not null;
+        var renderedChildren = RenderChildren(childrenArray);
+
+        if (hasToggle)
+        {
+            return new AwPluginCollapsibleSection
+            {
+                Title = title,
+                Badge = badge,
+                Expanded = expanded ?? true,
+                CommonStyle = BuildCommonStyle(p, includeBoxStyle: true),
+                ContentChildren = renderedChildren,
+                OnToggle = open => FireEvent(p, "onToggle", JsonValue.Create(open)),
+            };
+        }
+
         var content = new Div
         {
             Attributes = { ["data-plugin-type"] = "Section" },
-            Style = "display: flex; flex-direction: column; gap: 6px;" + BuildCommonStyle(p),
+            Style = "display: flex; flex-direction: column; gap: 6px;" + BuildCommonStyle(p, includeBoxStyle: true),
         };
 
-        if (title.Length > 0)
+        if (title.Length > 0 || !string.IsNullOrWhiteSpace(badge))
         {
-            content.Children.Add(new Span
+            var header = new Div
             {
-                Style = "font-size: var(--arc-type-sm); font-weight: 600; color: var(--arc-foreground);",
-                Children = { new Text(title) },
-            });
+                Style = "display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px;",
+            };
+            if (title.Length > 0)
+            {
+                header.Children.Add(new Span
+                {
+                    Style = "font-size: var(--arc-type-sm, 12.5px); font-weight: 600; color: var(--arc-foreground);",
+                    Children = { new Text(title) },
+                });
+            }
+
+            if (!string.IsNullOrWhiteSpace(badge))
+            {
+                header.Children.Add(new Badge
+                {
+                    Variant = BadgeVariant.Secondary,
+                    Children = new NodeList { new Text(badge) },
+                });
+            }
+
+            content.Children.Add(header);
         }
 
-        foreach (var child in RenderChildren(childrenArray))
+        foreach (var child in renderedChildren)
         {
             content.Children.Add(child);
         }
@@ -287,10 +349,9 @@ public sealed class AwPluginUiRenderer
 
     private Node RenderTabs(JsonObject p, JsonArray? childrenArray)
     {
-        var items = Arr(p, "items");
-        var active = Str(p, "value") ?? Str(p, "defaultValue");
-        var list = new TabsList { Children = new NodeList() };
-        var contents = new NodeList();
+        var items = Arr(p, "tabs") ?? Arr(p, "items");
+        var requestedActive = Str(p, "selected") ?? Str(p, "value") ?? Str(p, "defaultValue");
+        var tabSpecs = new List<(string Id, string Label, string? Icon)>();
 
         if (items is not null)
         {
@@ -302,17 +363,52 @@ public sealed class AwPluginUiRenderer
                 }
 
                 var id = Str(item, "id") ?? Str(item, "value") ?? i.ToString(CultureInfo.InvariantCulture);
-                active ??= id;
-                var label = Str(item, "label") ?? id;
-                list.Children.Add(new TabsTrigger { Value = id, Children = new NodeList { new Text(label) } });
-                var tabContent = new TabsContent { Value = id, Children = new NodeList() };
-                if (childrenArray is not null && i < childrenArray.Count && childrenArray[i] is JsonObject childObj)
-                {
-                    tabContent.Children.Add(RenderObject(childObj));
-                }
-
-                contents.Add(tabContent);
+                var label = Str(item, "title") ?? Str(item, "label") ?? id;
+                var icon = Str(item, "icon");
+                tabSpecs.Add((id, label, icon));
             }
+        }
+
+        var active = tabSpecs.Any(t => string.Equals(t.Id, requestedActive, StringComparison.Ordinal))
+            ? requestedActive
+            : tabSpecs.FirstOrDefault().Id;
+
+        var list = new TabsList
+        {
+            Rest = new AttributeDictionary { ["style"] = "flex-wrap: wrap; width: 100%; height: auto; gap: 2px;" },
+            Children = new NodeList(),
+        };
+        var contents = new NodeList();
+
+        // Canonical SDK ui.tabs(props, activeContent) passes a single child for the currently selected tab,
+        // while legacy multi-panel callers may pass one child per tab entry.
+        var singleActiveChild = childrenArray is { Count: 1 } && tabSpecs.Count > 1;
+
+        for (var i = 0; i < tabSpecs.Count; i++)
+        {
+            var (id, label, icon) = tabSpecs[i];
+            var trigger = new TabsTrigger
+            {
+                Value = id,
+                Icon = !string.IsNullOrWhiteSpace(icon) ? AwPluginIconCatalog.Resolve(icon) : null,
+                Children = new NodeList { new Text(label) },
+            };
+            list.Children.Add(trigger);
+
+            var tabContent = new TabsContent { Value = id, Children = new NodeList() };
+            if (singleActiveChild)
+            {
+                if (string.Equals(id, active, StringComparison.Ordinal) && childrenArray![0] is JsonObject activeChildObj)
+                {
+                    tabContent.Children.Add(RenderObject(activeChildObj));
+                }
+            }
+            else if (childrenArray is not null && i < childrenArray.Count && childrenArray[i] is JsonObject childObj)
+            {
+                tabContent.Children.Add(RenderObject(childObj));
+            }
+
+            contents.Add(tabContent);
         }
 
         var tabChildren = new NodeList { list };
@@ -321,15 +417,24 @@ public sealed class AwPluginUiRenderer
             tabChildren.Add(content);
         }
 
+        var eventName = Handler(p, "onSelect") is not null ? "onSelect" : "onChange";
         var tabs = new Tabs
         {
             Value = active,
-            ValueChanged = v => FireEvent(p, "onChange", JsonValue.Create(v)),
+            ValueChanged = v => FireEvent(p, eventName, JsonValue.Create(v)),
+            Class = "w-full",
             Rest = new AttributeDictionary { ["data-plugin-type"] = "Tabs" },
             Children = tabChildren,
         };
 
-        return tabs;
+        var common = BuildCommonStyle(p, includeBoxStyle: false);
+        return string.IsNullOrEmpty(common)
+            ? tabs
+            : new Div
+            {
+                Style = $"display: flex; flex-direction: column; width: 100%;{common}",
+                Children = { tabs },
+            };
     }
 
     private Node RenderSplit(JsonObject p, JsonArray? childrenArray)
@@ -338,7 +443,7 @@ public sealed class AwPluginUiRenderer
         return new Div
         {
             Attributes = { ["data-plugin-type"] = "Split" },
-            Style = $"display: flex; flex-direction: {(vertical ? "column" : "row")}; gap: 8px; width: 100%;" + BuildCommonStyle(p),
+            Style = $"display: flex; flex-direction: {(vertical ? "column" : "row")}; gap: 8px; width: 100%;" + BuildCommonStyle(p, includeBoxStyle: true),
             Children = RenderChildren(childrenArray),
         };
     }
@@ -350,8 +455,8 @@ public sealed class AwPluginUiRenderer
         {
             Attributes = { ["data-plugin-type"] = "Divider" },
             Style = vertical
-                ? "width: 1px; align-self: stretch; background-color: var(--arc-border-subtle);"
-                : "height: 1px; width: 100%; background-color: var(--arc-border-subtle);",
+                ? "width: 1px; align-self: stretch; background-color: var(--arc-border-subtle); flex-shrink: 0;"
+                : "height: 1px; width: 100%; background-color: var(--arc-border-subtle); flex-shrink: 0;",
         };
     }
 
@@ -369,41 +474,80 @@ public sealed class AwPluginUiRenderer
 
     private static Node RenderText(JsonObject p)
     {
-        var text = Str(p, "text") ?? Str(p, "value") ?? string.Empty;
+        var text = Str(p, "value") ?? Str(p, "text") ?? string.Empty;
+        var variant = Str(p, "variant");
+
+        var defaultSize = variant switch
+        {
+            "title" => "17px",
+            "heading" => "var(--arc-type-sm, 13px)",
+            "caption" => "var(--arc-type-xs, 11.5px)",
+            "mono" => "var(--arc-type-xs, 11.5px)",
+            _ => "var(--arc-type-sm, 12.5px)",
+        };
         var size = Str(p, "size") switch
         {
-            "xs" => "var(--arc-type-xs)",
-            "sm" => "var(--arc-type-sm)",
-            "lg" => "var(--arc-type-lg)",
+            "xs" => "var(--arc-type-xs, 11.5px)",
+            "sm" => "var(--arc-type-sm, 12.5px)",
+            "lg" => "var(--arc-type-lg, 15px)",
             "xl" => "20px",
-            _ => "var(--arc-type-base)",
+            _ => defaultSize,
+        };
+
+        var defaultWeight = variant switch
+        {
+            "title" => "600",
+            "heading" => "600",
+            _ => "400",
         };
         var weight = Str(p, "weight") switch
         {
             "bold" => "700",
             "semibold" => "600",
             "medium" => "500",
-            _ => "400",
+            _ => defaultWeight,
         };
+
         var color = MapColorCss(Str(p, "color") ?? Str(p, "tone"));
-        var font = Bool(p, "mono") == true ? "font-family: var(--arc-font-mono);" : string.Empty;
+        var font = (Bool(p, "mono") == true || string.Equals(variant, "mono", StringComparison.Ordinal))
+            ? "font-family: var(--arc-font-mono);"
+            : string.Empty;
+        var truncate = Bool(p, "truncate") == true
+            ? "overflow: hidden; text-overflow: ellipsis; white-space: nowrap; min-width: 0;"
+            : string.Empty;
+        var align = Str(p, "align") switch
+        {
+            "center" => "text-align: center;",
+            "end" or "right" => "text-align: right;",
+            "start" or "left" => "text-align: left;",
+            _ => string.Empty,
+        };
+
+        var common = BuildCommonStyle(p, includeBoxStyle: false);
+        var needsBlock = !string.IsNullOrEmpty(align)
+            || !string.IsNullOrEmpty(truncate)
+            || Num(p, "width") is not null
+            || Num(p, "grow") is not null;
+        var display = needsBlock ? "display: block;" : string.Empty;
+        var flexShrink = Num(p, "width") is not null && Num(p, "grow") is null ? "flex-shrink: 0;" : string.Empty;
+
         return new Span
         {
             Attributes = { ["data-plugin-type"] = "Text" },
-            Style = $"font-size: {size}; font-weight: {weight}; color: {color}; {font}" + BuildCommonStyle(p),
+            Style = $"{display} font-size: {size}; font-weight: {weight}; color: {color}; {font} {truncate} {align} {flexShrink}{common}",
             Children = { new Text(text) },
         };
     }
 
     private static Node RenderMarkdown(JsonObject p) => new Markdown
     {
-        Text = Str(p, "text") ?? Str(p, "markdown") ?? string.Empty,
+        Text = Str(p, "source") ?? Str(p, "text") ?? Str(p, "markdown") ?? string.Empty,
         Class = "w-full",
     };
 
     private static Node RenderCode(JsonObject p) => new CodeBlock
     {
-        Code = Str(p, "code") ?? Str(p, "text") ?? string.Empty,
+        Code = Str(p, "source") ?? Str(p, "code") ?? Str(p, "text") ?? string.Empty,
         Language = Str(p, "language") ?? "plaintext",
         ShowLineNumbers = Bool(p, "lineNumbers") ?? false,
         ShowCopyButton = Bool(p, "copyable") ?? true,
@@ -415,7 +559,7 @@ public sealed class AwPluginUiRenderer
         var size = Math.Clamp((int)(Num(p, "size") ?? 16), 8, 96);
         return new Icon
         {
-            Document = AwPluginIconCatalog.Resolve(Str(p, "name")),
+            Document = AwPluginIconCatalog.Resolve(Str(p, "icon") ?? Str(p, "name")),
             Size = string.Create(CultureInfo.InvariantCulture, $"{size}px"),
         };
     }
@@ -456,12 +600,12 @@ public sealed class AwPluginUiRenderer
 
     private static Node RenderBadge(JsonObject p) => new Badge
     {
-        Variant = Str(p, "tone") switch
+        Variant = (Str(p, "color") ?? Str(p, "tone")) switch
         {
             "accent" or "info" => BadgeVariant.Accent,
             "success" => BadgeVariant.Success,
             "warning" => BadgeVariant.Warning,
-            "danger" => BadgeVariant.Danger,
+            "danger" or "error" => BadgeVariant.Danger,
             "outline" => BadgeVariant.Outline,
             "secondary" => BadgeVariant.Secondary,
             _ => BadgeVariant.Default,
@@ -478,27 +622,65 @@ public sealed class AwPluginUiRenderer
         Rest = new AttributeDictionary { ["data-plugin-type"] = "Kbd" },
     };
 
-    private static Node RenderProgress(JsonObject p) => new Progress
+    private static Node RenderProgress(JsonObject p)
     {
-        Value = Num(p, "value") ?? 0,
-        Max = Num(p, "max") ?? 100,
-        Indeterminate = Bool(p, "indeterminate") ?? false,
-        Label = Str(p, "label"),
-        ShowLabel = !string.IsNullOrWhiteSpace(Str(p, "label")),
-        Tone = Str(p, "tone") switch
+        var rawValue = Num(p, "value") ?? 0;
+        var explicitMax = Num(p, "max");
+        double value;
+        double max;
+        if (explicitMax is { } m && m > 0)
         {
-            "success" => ProgressTone.Success,
-            "warning" => ProgressTone.Warning,
-            "danger" => ProgressTone.Danger,
-            _ => ProgressTone.Accent,
-        },
-        Rest = new AttributeDictionary { ["data-plugin-type"] = "Progress" },
-    };
+            value = rawValue;
+            max = m;
+        }
+        else if (rawValue is >= 0 and <= 1.0)
+        {
+            // Canonical Octopus plugin SDK passes 0..1 fractions when max is omitted.
+            value = rawValue * 100.0;
+            max = 100.0;
+        }
+        else
+        {
+            value = rawValue;
+            max = 100.0;
+        }
+
+        var label = Str(p, "label");
+        var progress = new Progress
+        {
+            Value = value,
+            Max = max,
+            Indeterminate = Bool(p, "indeterminate") ?? false,
+            Label = label,
+            ShowLabel = !string.IsNullOrWhiteSpace(label),
+            Size = Num(p, "height") is <= 5 ? ControlSize.Small : ControlSize.Medium,
+            Tone = (Str(p, "level") ?? Str(p, "tone")) switch
+            {
+                "success" => ProgressTone.Success,
+                "warning" => ProgressTone.Warning,
+                "danger" or "error" => ProgressTone.Danger,
+                _ => ProgressTone.Accent,
+            },
+            Class = "w-full",
+            Rest = new AttributeDictionary { ["data-plugin-type"] = "Progress" },
+        };
+
+        var common = BuildCommonStyle(p, includeBoxStyle: false, skipHeight: true);
+        var containerStyle = Num(p, "grow") is not null
+            ? $"display: flex; flex-direction: column; justify-content: center;{common}"
+            : $"display: flex; flex-direction: column; justify-content: center; width: 100%;{common}";
+
+        return new Div
+        {
+            Style = containerStyle,
+            Children = { progress },
+        };
+    }
 
     private static Node RenderSpinner(JsonObject p) => new ProgressRing
     {
         Indeterminate = true,
-        Size = (float)Math.Clamp(Num(p, "size") ?? 20, 12, 96),
+        Size = (float)Math.Clamp(Num(p, "size") ?? 16, 12, 96),
         Rest = new AttributeDictionary { ["data-plugin-type"] = "Spinner" },
     };
 
@@ -510,7 +692,7 @@ public sealed class AwPluginUiRenderer
 
     private Node RenderAlert(JsonObject p, JsonArray? childrenArray) => new Alert
     {
-        Tone = Str(p, "tone") switch
+        Tone = (Str(p, "kind") ?? Str(p, "tone")) switch
         {
             "info" => AlertTone.Info,
             "success" => AlertTone.Success,
@@ -560,90 +742,118 @@ public sealed class AwPluginUiRenderer
         Unit = Str(p, "unit"),
     };
 
-    private static Node RenderRing(JsonObject p) => new ProgressRing
+    private static Node RenderRing(JsonObject p)
     {
-        Value = Num(p, "value") ?? 0,
-        Max = Num(p, "max") ?? 100,
-        Size = (float)Math.Clamp(Num(p, "size") ?? 48, 16, 240),
-        Label = Str(p, "label"),
-        ShowValue = Bool(p, "showValue") ?? true,
-        Tone = Str(p, "tone") switch
+        var label = Str(p, "label");
+        var detail = Str(p, "detail");
+        Node? centerContent = null;
+        if (!string.IsNullOrWhiteSpace(label) && !string.IsNullOrWhiteSpace(detail))
         {
-            "success" => ProgressRingTone.Success,
-            "warning" => ProgressRingTone.Warning,
-            "danger" => ProgressRingTone.Danger,
-            "neutral" => ProgressRingTone.Neutral,
-            _ => ProgressRingTone.Accent,
-        },
-        Rest = new AttributeDictionary { ["data-plugin-type"] = "Ring" },
-    };
+            centerContent = new Div
+            {
+                Style = "display: flex; flex-direction: column; align-items: center; justify-content: center; line-height: 1.1;",
+                Children =
+                {
+                    new Span
+                    {
+                        Style = "font-size: var(--arc-type-xs, 11.5px); font-weight: 600; color: var(--arc-foreground);",
+                        Children = { new Text(label) },
+                    },
+                    new Span
+                    {
+                        Style = "font-size: 9.5px; color: var(--arc-text-muted);",
+                        Children = { new Text(detail) },
+                    },
+                },
+            };
+        }
 
-    private static Node RenderTimeText(JsonObject p) => new Span
-    {
-        Attributes = { ["data-plugin-type"] = "Time" },
-        Style = "font-family: var(--arc-font-mono); font-size: var(--arc-type-xs); color: var(--arc-text-secondary);",
-        Children = { new Text(Str(p, "label") ?? Str(p, "timestamp") ?? Str(p, "target") ?? string.Empty) },
-    };
+        return new ProgressRing
+        {
+            Value = Num(p, "value") ?? 0,
+            Max = Num(p, "max") ?? 100,
+            Size = (float)Math.Clamp(Num(p, "size") ?? 48, 16, 240),
+            Label = centerContent is null ? label : null,
+            CenterContent = centerContent,
+            ShowValue = centerContent is null && (Bool(p, "showValue") ?? true),
+            Tone = (Str(p, "level") ?? Str(p, "tone")) switch
+            {
+                "success" => ProgressRingTone.Success,
+                "warning" => ProgressRingTone.Warning,
+                "danger" or "error" => ProgressRingTone.Danger,
+                "neutral" or "default" => ProgressRingTone.Neutral,
+                _ => ProgressRingTone.Accent,
+            },
+            Rest = new AttributeDictionary { ["data-plugin-type"] = "Ring" },
+        };
+    }
 
-    private static Node RenderStat(JsonObject p) => new MetricCard
+    private static Node RenderRelativeTime(JsonObject p)
     {
-        Label = Str(p, "label") ?? string.Empty,
-        Value = Str(p, "value") ?? (Num(p, "value")?.ToString("0.##", CultureInfo.InvariantCulture) ?? "0"),
-        Delta = Str(p, "delta"),
-        DeltaPositive = Bool(p, "deltaPositive"),
-        Subtext = Str(p, "subtext") ?? Str(p, "hint"),
-        Icon = Str(p, "icon") is { Length: > 0 } icon ? AwPluginIconCatalog.Resolve(icon) : null,
-    };
+        var text = Num(p, "at") is { } atMs
+            ? FormatRelativeTime(atMs)
+            : (Str(p, "label") ?? Str(p, "timestamp") ?? Str(p, "target") ?? string.Empty);
+
+        return new Span
+        {
+            Attributes = { ["data-plugin-type"] = "RelativeTime" },
+            Style = "font-size: var(--arc-type-xs, 11.5px); color: var(--arc-text-muted); white-space: nowrap; flex-shrink: 0;",
+            Children = { new Text(text) },
+        };
+    }
+
+    private static Node RenderCountdown(JsonObject p)
+    {
+        var text = (Num(p, "until") ?? Num(p, "at")) is { } targetMs
+            ? FormatCountdown(targetMs)
+            : (Str(p, "label") ?? Str(p, "target") ?? string.Empty);
+
+        return new Span
+        {
+            Attributes = { ["data-plugin-type"] = "Countdown" },
+            Style = "font-family: var(--arc-font-mono); font-size: var(--arc-type-xs, 11.5px); color: var(--arc-text-secondary); white-space: nowrap; flex-shrink: 0;",
+            Children = { new Text(text) },
+        };
+    }
+
+    private static Node RenderStat(JsonObject p)
+    {
+        var value = Str(p, "value") ?? (Num(p, "value")?.ToString("0.##", CultureInfo.InvariantCulture) ?? "0");
+        var color = Str(p, "color");
+        var deltaPositive = Bool(p, "deltaPositive");
+        if (!deltaPositive.HasValue)
+        {
+            deltaPositive = color switch
+            {
+                "success" => true,
+                "danger" or "warning" => false,
+                _ => null,
+            };
+        }
+
+        return new MetricCard
+        {
+            Label = Str(p, "label") ?? string.Empty,
+            Value = value,
+            Delta = Str(p, "delta"),
+            DeltaPositive = deltaPositive,
+            Subtext = Str(p, "detail") ?? Str(p, "subtext") ?? Str(p, "hint"),
+            Icon = Str(p, "icon") is { Length: > 0 } icon ? AwPluginIconCatalog.Resolve(icon) : null,
+        };
+    }
 
     private static Node RenderBarChart(JsonObject p)
     {
         var categories = new List<string>();
-        var points = new List<ChartPoint>();
-        var data = Arr(p, "data") ?? Arr(p, "bars");
-        if (data is not null)
+        var seriesList = new List<ChartSeries>();
+
+        if (Arr(p, "categories") is { Count: > 0 } rawCategories)
         {
-            for (var i = 0; i < data.Count; i++)
+            foreach (var c in rawCategories)
             {
-                if (data[i] is JsonObject entry)
-                {
-                    var label = Str(entry, "label") ?? Str(entry, "x") ?? i.ToString(CultureInfo.InvariantCulture);
-                    var value = Num(entry, "value") ?? Num(entry, "y") ?? 0;
-                    categories.Add(label);
-                    points.Add(new ChartPoint(i, value, label));
-                }
+                categories.Add(c?.ToString() ?? string.Empty);
             }
         }
-
-        return new Div
-        {
-            Attributes = { ["data-plugin-type"] = "BarChart" },
-            Children =
-            {
-                new ChartsBarChart
-                {
-                    Title = Str(p, "title"),
-                    Categories = categories,
-                    Series =
-                    [
-                        new ChartSeries
-                        {
-                            Name = Str(p, "seriesName") ?? Str(p, "title") ?? "Value",
-                            Points = points,
-                        },
-                    ],
-                    Width = (float)Math.Clamp(Num(p, "width") ?? 320, 120, 1600),
-                    Height = (float)Math.Clamp(Num(p, "height") ?? 180, 60, 800),
-                    ShowGridLines = Bool(p, "showGrid") ?? true,
-                    ShowAxes = Bool(p, "showAxes") ?? true,
-                },
-            },
-        };
-    }
-
-    private static Node RenderLineChart(JsonObject p, bool sparkline)
-    {
-        var seriesList = new List<ChartSeries>();
-        var xLabels = new List<string>();
 
         if (Arr(p, "series") is { Count: > 0 } rawSeries)
         {
@@ -654,29 +864,131 @@ public sealed class AwPluginUiRenderer
                     continue;
                 }
 
-                var pts = ReadChartPoints(Arr(sObj, "points") ?? Arr(sObj, "data"), s == 0 ? xLabels : null);
+                var rawValues = Arr(sObj, "values") ?? Arr(sObj, "points") ?? Arr(sObj, "data");
+                var pts = ReadChartPoints(rawValues, categories.Count == 0 && s == 0 ? categories : null);
                 seriesList.Add(new ChartSeries
                 {
                     Name = Str(sObj, "name") ?? $"Series {s + 1}",
+                    Color = TryParseChartColor(Str(sObj, "color")),
                     Points = pts,
-                    ShowArea = Bool(sObj, "area") ?? sparkline,
+                });
+            }
+        }
+        else if ((Arr(p, "data") ?? Arr(p, "bars")) is { Count: > 0 } data)
+        {
+            var points = new List<ChartPoint>();
+            for (var i = 0; i < data.Count; i++)
+            {
+                if (data[i] is JsonObject entry)
+                {
+                    var label = Str(entry, "label") ?? Str(entry, "x") ?? i.ToString(CultureInfo.InvariantCulture);
+                    var value = Num(entry, "value") ?? Num(entry, "y") ?? 0;
+                    categories.Add(label);
+                    points.Add(new ChartPoint(i, value, label));
+                }
+            }
+
+            seriesList.Add(new ChartSeries
+            {
+                Name = Str(p, "seriesName") ?? Str(p, "label") ?? Str(p, "title") ?? "Value",
+                Points = points,
+            });
+        }
+        else if (Arr(p, "values") is { Count: > 0 } singleValues)
+        {
+            var pts = ReadChartPoints(singleValues, categories.Count == 0 ? categories : null);
+            seriesList.Add(new ChartSeries
+            {
+                Name = Str(p, "label") ?? Str(p, "title") ?? "Value",
+                Points = pts,
+            });
+        }
+
+        var mode = string.Equals(Str(p, "mode"), "grouped", StringComparison.OrdinalIgnoreCase)
+            ? AwAUI.Charts.BarChartMode.Grouped
+            : AwAUI.Charts.BarChartMode.Stacked;
+        var explicitWidth = Num(p, "width");
+        var height = (float)Math.Clamp(Num(p, "plotHeight") ?? Num(p, "height") ?? 200, 60, 800);
+
+        return new Div
+        {
+            Attributes = { ["data-plugin-type"] = "BarChart" },
+            Style = explicitWidth is null ? "width: 100%;" : string.Empty,
+            Children =
+            {
+                new ChartsBarChart
+                {
+                    Title = Str(p, "title"),
+                    Categories = categories,
+                    Series = seriesList,
+                    Mode = mode,
+                    Width = explicitWidth is { } w ? (float)Math.Clamp(w, 120, 1600) : 520f,
+                    Height = height,
+                    Responsive = explicitWidth is null,
+                    ShowGridLines = Bool(p, "showGrid") ?? true,
+                    ShowAxes = Bool(p, "showAxes") ?? true,
+                    ShowLegend = Bool(p, "showLegend") ?? seriesList.Count > 1,
+                    ShowTooltip = Bool(p, "interactive") ?? true,
+                },
+            },
+        };
+    }
+
+    private static Node RenderLineChart(JsonObject p, bool sparkline)
+    {
+        var seriesList = new List<ChartSeries>();
+        var xLabels = new List<string>();
+
+        if ((Arr(p, "categories") ?? Arr(p, "labels")) is { Count: > 0 } rawLabels)
+        {
+            foreach (var lbl in rawLabels)
+            {
+                xLabels.Add(lbl?.ToString() ?? string.Empty);
+            }
+        }
+
+        var defaultArea = Bool(p, "area") ?? sparkline;
+        var topColor = TryParseChartColor(Str(p, "color") ?? Str(p, "level"));
+
+        if (Arr(p, "series") is { Count: > 0 } rawSeries)
+        {
+            for (var s = 0; s < rawSeries.Count; s++)
+            {
+                if (rawSeries[s] is not JsonObject sObj)
+                {
+                    continue;
+                }
+
+                var rawPts = Arr(sObj, "values") ?? Arr(sObj, "points") ?? Arr(sObj, "data");
+                var pts = ReadChartPoints(rawPts, xLabels.Count == 0 && s == 0 ? xLabels : null);
+                seriesList.Add(new ChartSeries
+                {
+                    Name = Str(sObj, "name") ?? $"Series {s + 1}",
+                    Color = TryParseChartColor(Str(sObj, "color")) ?? topColor,
+                    Points = pts,
+                    ShowArea = Bool(sObj, "area") ?? defaultArea,
                 });
             }
         }
         else
         {
-            var pts = ReadChartPoints(Arr(p, "points") ?? Arr(p, "data") ?? Arr(p, "values"), xLabels);
+            var pts = ReadChartPoints(Arr(p, "values") ?? Arr(p, "points") ?? Arr(p, "data"), xLabels.Count == 0 ? xLabels : null);
             seriesList.Add(new ChartSeries
             {
-                Name = Str(p, "title") ?? "Series",
+                Name = Str(p, "label") ?? Str(p, "title") ?? "Series",
+                Color = topColor,
                 Points = pts,
-                ShowArea = sparkline,
+                ShowArea = defaultArea,
             });
         }
+
+        var explicitWidth = Num(p, "width");
+        var height = (float)Math.Clamp(Num(p, "plotHeight") ?? Num(p, "height") ?? (sparkline ? 36 : 200), 20, 800);
 
         return new Div
         {
             Attributes = { ["data-plugin-type"] = sparkline ? "Sparkline" : "LineChart" },
+            Style = explicitWidth is null ? "width: 100%;" : string.Empty,
             Children =
             {
                 new ChartsLineChart
@@ -687,9 +999,11 @@ public sealed class AwPluginUiRenderer
                     Smooth = Bool(p, "smooth") ?? true,
                     ShowAxes = !sparkline && (Bool(p, "showAxes") ?? true),
                     ShowGridLines = !sparkline && (Bool(p, "showGrid") ?? true),
-                    ShowLegend = !sparkline && seriesList.Count > 1,
-                    Width = (float)Math.Clamp(Num(p, "width") ?? (sparkline ? 160 : 320), 60, 1600),
-                    Height = (float)Math.Clamp(Num(p, "height") ?? (sparkline ? 44 : 180), 24, 800),
+                    ShowLegend = !sparkline && (Bool(p, "showLegend") ?? seriesList.Count > 1),
+                    ShowTooltip = Bool(p, "interactive") ?? !sparkline,
+                    Width = explicitWidth is { } w ? (float)Math.Clamp(w, 60, 1600) : (sparkline ? 180f : 520f),
+                    Height = height,
+                    Responsive = explicitWidth is null,
                 },
             },
         };
@@ -717,6 +1031,7 @@ public sealed class AwPluginUiRenderer
             "primary" => ButtonVariant.Primary,
             "secondary" => ButtonVariant.Secondary,
             "danger" => ButtonVariant.Danger,
+            "ghost" => ButtonVariant.Ghost,
             "text" => ButtonVariant.Text,
             _ => isIcon ? ButtonVariant.Ghost : ButtonVariant.Secondary,
         };
@@ -739,7 +1054,7 @@ public sealed class AwPluginUiRenderer
         return new ArcButton
         {
             Variant = variant,
-            Size = MapSize(Str(p, "size")),
+            Size = MapSize(Str(p, "size") ?? (isIcon ? "sm" : null)),
             Disabled = Bool(p, "disabled") ?? false,
             IsLoading = Bool(p, "loading") ?? false,
             OnClick = _ => FireEvent(p, "onClick"),
@@ -907,7 +1222,7 @@ public sealed class AwPluginUiRenderer
         {
             Options = options,
             Value = Str(p, "value"),
-            Size = MapSize(Str(p, "size")),
+            Size = MapSize(Str(p, "size") ?? "sm"),
             Disabled = Bool(p, "disabled") ?? false,
             ValueChanged = v => FireEvent(p, "onChange", JsonValue.Create(v)),
             Rest = new AttributeDictionary { ["data-plugin-type"] = "Segmented" },
@@ -1010,7 +1325,7 @@ public sealed class AwPluginUiRenderer
         var container = new Div
         {
             Attributes = { ["data-plugin-type"] = "List" },
-            Style = "display: flex; flex-direction: column; gap: 4px;" + BuildCommonStyle(p),
+            Style = "display: flex; flex-direction: column; gap: 4px;" + BuildCommonStyle(p, includeBoxStyle: true),
         };
 
         if (childrenArray is { Count: > 0 })
@@ -1048,7 +1363,7 @@ public sealed class AwPluginUiRenderer
         var container = new Div
         {
             Attributes = { ["data-plugin-type"] = "Tree" },
-            Style = "display: flex; flex-direction: column; gap: 2px;" + BuildCommonStyle(p),
+            Style = "display: flex; flex-direction: column; gap: 2px;" + BuildCommonStyle(p, includeBoxStyle: true),
         };
 
         if (Arr(p, "nodes") is { } nodes)
@@ -1086,9 +1401,9 @@ public sealed class AwPluginUiRenderer
         }
     }
 
-    private static Node RenderTable(JsonObject p)
+    private Node RenderTable(JsonObject p)
     {
-        var columns = new List<(string Key, string Title)>();
+        var columns = new List<AwPluginTableColumn>();
         if (Arr(p, "columns") is { } cols)
         {
             foreach (var c in cols)
@@ -1096,59 +1411,69 @@ public sealed class AwPluginUiRenderer
                 if (c is JsonObject co)
                 {
                     var key = Str(co, "key") ?? Str(co, "id") ?? string.Empty;
-                    columns.Add((key, Str(co, "title") ?? Str(co, "label") ?? key));
+                    var title = Str(co, "title") ?? Str(co, "label") ?? key;
+                    var type = Str(co, "type");
+                    var format = Str(co, "format");
+                    var align = Str(co, "align") ?? (string.Equals(type, "number", StringComparison.OrdinalIgnoreCase) ? "end" : "start");
+                    var sortable = Bool(co, "sortable") ?? false;
+                    var widthPx = Num(co, "width");
+                    columns.Add(new AwPluginTableColumn(key, title, align, format, sortable, widthPx));
                 }
             }
         }
 
-        var table = new Div
+        var rows = new List<AwPluginTableRow>();
+        if (Arr(p, "rows") is { } rawRows)
         {
-            Attributes = { ["data-plugin-type"] = "Table" },
-            Style = "display: flex; flex-direction: column; width: 100%; border: 1px solid var(--arc-border-subtle); border-radius: var(--arc-radius-control);",
-        };
-
-        if (columns.Count > 0)
-        {
-            var headerRow = new Div
+            for (var i = 0; i < rawRows.Count; i++)
             {
-                Style = "display: flex; flex-direction: row; padding: 6px 8px; background-color: var(--arc-surface-muted); font-weight: 600; font-size: var(--arc-type-xs);",
-            };
-            foreach (var (_, title) in columns)
-            {
-                headerRow.Children.Add(new Span { Style = "flex: 1;", Children = { new Text(title) } });
-            }
-
-            table.Children.Add(headerRow);
-        }
-
-        if (Arr(p, "rows") is { } rows)
-        {
-            for (var i = 0; i < rows.Count; i++)
-            {
-                if (rows[i] is not JsonObject rowObj)
+                if (rawRows[i] is not JsonObject rowObj)
                 {
                     continue;
                 }
 
-                var rowDiv = new Div
+                var rowId = Str(rowObj, "id") ?? $"row-{i}";
+                var cells = new List<AwPluginTableCell>(columns.Count);
+                var rawCells = Arr(rowObj, "cells");
+
+                for (var c = 0; c < columns.Count; c++)
                 {
-                    Key = $"row-{i}",
-                    Style = "display: flex; flex-direction: row; padding: 5px 8px; border-top: 1px solid var(--arc-border-subtle); font-size: var(--arc-type-xs);",
-                };
-                foreach (var (colKey, _) in columns)
-                {
-                    var cellText = rowObj[colKey]?.ToString() ?? string.Empty;
-                    rowDiv.Children.Add(new Span { Style = "flex: 1;", Children = { new Text(cellText) } });
+                    var rawValue = rawCells is not null
+                        ? (c < rawCells.Count ? rawCells[c] : null)
+                        : rowObj[columns[c].Key];
+                    var num = TryExtractNumber(rawValue);
+                    var display = FormatTableCell(rawValue, num, columns[c].Format);
+                    cells.Add(new AwPluginTableCell(display, num));
                 }
 
-                table.Children.Add(rowDiv);
+                rows.Add(new AwPluginTableRow(rowId, cells));
             }
         }
 
-        return table;
+        var hasActivate = Handler(p, "onActivate") is not null;
+        var hasSelect = Handler(p, "onSelect") is not null;
+        Action<string>? onRowClick = null;
+        if (hasActivate)
+        {
+            onRowClick = id => FireEvent(p, "onActivate", JsonValue.Create(id));
+        }
+        else if (hasSelect)
+        {
+            onRowClick = id => FireEvent(p, "onSelect", JsonValue.Create(id));
+        }
+
+        return new AwPluginTableComponent
+        {
+            Columns = columns,
+            Rows = rows,
+            CellPaddingPx = (int)Math.Clamp(Num(p, "cellPadding") ?? 7, 3, 20),
+            MinWidthPx = Num(p, "minWidth"),
+            InteractiveRows = onRowClick is not null || (Bool(p, "activateOnClick") ?? false),
+            OnRowActivated = onRowClick,
+        };
     }
 
-    private Node RenderMenu(JsonObject p)
+    private Node RenderMenu(JsonObject p, JsonArray? childrenArray)
     {
         var menuItems = new List<ArcMenuItem>();
         if (Arr(p, "items") is { } rawItems)
@@ -1163,7 +1488,7 @@ public sealed class AwPluginUiRenderer
                 var id = Str(item, "id") ?? i.ToString(CultureInfo.InvariantCulture);
                 var label = Str(item, "label") ?? id;
                 var cmd = Str(item, "command");
-                var handler = Handler(item, "onClick");
+                var handler = Handler(item, "onSelect") ?? Handler(item, "onClick");
                 menuItems.Add(new ArcMenuItem(
                     Id: id,
                     Label: label,
@@ -1187,40 +1512,57 @@ public sealed class AwPluginUiRenderer
             }
         }
 
-        return new DropdownMenu
-        {
-            Trigger = new ArcButton
+        var trigger = childrenArray is { Count: > 0 } && childrenArray[0] is JsonObject triggerObj
+            ? RenderObject(triggerObj)
+            : new ArcButton
             {
                 Variant = ButtonVariant.Secondary,
                 Size = ControlSize.Small,
                 Children = new NodeList { new Text(Str(p, "label") ?? "Menu") },
-            },
+            };
+
+        return new DropdownMenu
+        {
+            Trigger = trigger,
             Items = menuItems,
         };
     }
 
-    private Node RenderPopover(JsonObject p, JsonArray? childrenArray) => new Popover
+    private Node RenderPopover(JsonObject p, JsonArray? childrenArray)
     {
-        Children = new NodeList
+        Node trigger;
+        var contentChildren = new NodeList();
+        if (childrenArray is { Count: >= 2 } && childrenArray[0] is JsonObject triggerObj)
         {
-            new PopoverTrigger
+            trigger = RenderObject(triggerObj);
+            for (var i = 1; i < childrenArray.Count; i++)
             {
-                Children = new NodeList
+                if (childrenArray[i] is JsonObject childObj)
                 {
-                    new ArcButton
-                    {
-                        Variant = ButtonVariant.Secondary,
-                        Size = ControlSize.Small,
-                        Children = new NodeList { new Text(Str(p, "label") ?? "Open") },
-                    },
-                },
-            },
-            new PopoverContent
+                    contentChildren.Add(RenderObject(childObj));
+                }
+            }
+        }
+        else
+        {
+            trigger = new ArcButton
             {
-                Children = RenderChildren(childrenArray),
+                Variant = ButtonVariant.Secondary,
+                Size = ControlSize.Small,
+                Children = new NodeList { new Text(Str(p, "label") ?? "Open") },
+            };
+            contentChildren = RenderChildren(childrenArray);
+        }
+
+        return new Popover
+        {
+            Children = new NodeList
+            {
+                new PopoverTrigger { Children = new NodeList { trigger } },
+                new PopoverContent { Children = contentChildren },
             },
-        },
-    };
+        };
+    }
 
     private void FireEvent(JsonObject props, string eventName, params JsonNode?[] args)
     {
@@ -1288,6 +1630,161 @@ public sealed class AwPluginUiRenderer
         return pts;
     }
 
+    private static Color? TryParseChartColor(string? spec)
+    {
+        if (string.IsNullOrWhiteSpace(spec))
+        {
+            return null;
+        }
+
+        var trimmed = spec.Trim();
+        if (ThemeColor.TryParse(trimmed, out var tc))
+        {
+            return Color.FromRgb(tc.R, tc.G, tc.B);
+        }
+
+        return trimmed.ToLowerInvariant() switch
+        {
+            "accent" or "info" => Color.FromRgb(0x3B, 0x82, 0xF6),
+            "success" => Color.FromRgb(0x10, 0xB9, 0x81),
+            "warning" => Color.FromRgb(0xF5, 0x9E, 0x0B),
+            "danger" or "error" => Color.FromRgb(0xEF, 0x44, 0x44),
+            "muted" or "secondary" => Color.FromRgb(0x94, 0xA3, 0xB8),
+            _ => null,
+        };
+    }
+
+    private static double? TryExtractNumber(JsonNode? node)
+    {
+        if (node is not JsonValue v)
+        {
+            return null;
+        }
+
+        if (v.TryGetValue<double>(out var d) && double.IsFinite(d))
+        {
+            return d;
+        }
+
+        if (v.TryGetValue<long>(out var l))
+        {
+            return l;
+        }
+
+        if (v.TryGetValue<int>(out var i))
+        {
+            return i;
+        }
+
+        return null;
+    }
+
+    private static string FormatTableCell(JsonNode? raw, double? number, string? format)
+    {
+        if (raw is null)
+        {
+            return string.Empty;
+        }
+
+        if (number is { } n && !string.IsNullOrWhiteSpace(format))
+        {
+            return format.ToLowerInvariant() switch
+            {
+                "usd" => string.Create(CultureInfo.InvariantCulture, $"${n:N2}"),
+                "compact" => FormatCompactNumber(n),
+                "percent" => string.Create(CultureInfo.InvariantCulture, $"{Math.Round(n):0}%"),
+                _ => n.ToString("0.##", CultureInfo.InvariantCulture),
+            };
+        }
+
+        return raw is JsonValue v && v.TryGetValue<string>(out var s) ? s : raw.ToString();
+    }
+
+    private static string FormatCompactNumber(double value)
+    {
+        var abs = Math.Abs(value);
+        if (abs >= 1_000_000_000)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{value / 1_000_000_000.0:0.##}B");
+        }
+
+        if (abs >= 1_000_000)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{value / 1_000_000.0:0.##}M");
+        }
+
+        if (abs >= 10_000)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{value / 1_000.0:0.#}k");
+        }
+
+        if (abs >= 1_000)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{value / 1_000.0:0.##}k");
+        }
+
+        return string.Create(CultureInfo.InvariantCulture, $"{Math.Round(value):0}");
+    }
+
+    private static string FormatRelativeTime(double epochMs)
+    {
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var diffSeconds = Math.Max(0, (long)Math.Round((nowMs - epochMs) / 1000.0));
+        if (diffSeconds < 45)
+        {
+            return isZh ? "刚刚" : "just now";
+        }
+
+        var minutes = diffSeconds / 60;
+        if (minutes < 60)
+        {
+            return isZh
+                ? string.Create(CultureInfo.InvariantCulture, $"{minutes} 分钟前")
+                : string.Create(CultureInfo.InvariantCulture, $"{minutes}m ago");
+        }
+
+        var hours = minutes / 60;
+        if (hours < 24)
+        {
+            return isZh
+                ? string.Create(CultureInfo.InvariantCulture, $"{hours} 小时前")
+                : string.Create(CultureInfo.InvariantCulture, $"{hours}h ago");
+        }
+
+        var days = hours / 24;
+        return isZh
+            ? string.Create(CultureInfo.InvariantCulture, $"{days} 天前")
+            : string.Create(CultureInfo.InvariantCulture, $"{days}d ago");
+    }
+
+    private static string FormatCountdown(double targetMs)
+    {
+        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
+        var nowMs = DateTimeOffset.UtcNow.ToUnixTimeMilliseconds();
+        var remainingMinutes = Math.Max(0, (long)Math.Round((targetMs - nowMs) / 60_000.0));
+        if (remainingMinutes == 0)
+        {
+            return isZh ? "已到期" : "0m";
+        }
+
+        if (remainingMinutes < 60)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{remainingMinutes}m");
+        }
+
+        var hours = remainingMinutes / 60;
+        var mins = remainingMinutes % 60;
+        if (hours < 24)
+        {
+            return string.Create(CultureInfo.InvariantCulture, $"{hours}h{mins:00}");
+        }
+
+        var days = hours / 24;
+        var remHours = hours % 24;
+        return string.Create(CultureInfo.InvariantCulture, $"{days}d {remHours}h");
+    }
+
     private static Node Placeholder(string message) => new Div
     {
         Attributes = { ["data-slot"] = "plugin-ui-placeholder" },
@@ -1326,27 +1823,390 @@ public sealed class AwPluginUiRenderer
         "accent" => "var(--arc-accent)",
         "success" => "var(--arc-success)",
         "warning" => "var(--arc-warning)",
-        "danger" => "var(--arc-danger)",
+        "danger" or "error" => "var(--arc-danger)",
         _ => !string.IsNullOrWhiteSpace(color) && color[0] == '#' ? color : "var(--arc-foreground)",
     };
 
-    private static string BuildCommonStyle(JsonObject p)
+    private static string? MapSurfaceColorCss(string? spec) => spec switch
+    {
+        "surface" => "var(--arc-surface)",
+        "surfaceMuted" => "var(--arc-surface-muted)",
+        "surfaceRaised" => "var(--arc-surface-raised, var(--arc-surface))",
+        _ => !string.IsNullOrWhiteSpace(spec) && spec[0] == '#' ? spec : null,
+    };
+
+    private static string? MapBorderColorCss(string? spec) => spec switch
+    {
+        "subtle" => "var(--arc-border-subtle)",
+        "default" => "var(--arc-border)",
+        "strong" => "var(--arc-border-strong, var(--arc-border))",
+        _ => !string.IsNullOrWhiteSpace(spec) && spec[0] == '#' ? spec : null,
+    };
+
+    private static string BuildCommonStyle(JsonObject p, bool includeBoxStyle, bool skipHeight = false)
     {
         var style = string.Empty;
         if (Num(p, "width") is { } w)
         {
-            style += string.Create(CultureInfo.InvariantCulture, $" width: {Math.Clamp(w, 0, 4000):0}px;");
+            style += string.Create(CultureInfo.InvariantCulture, $" width: {Math.Clamp(w, 0, 4000):0}px; max-width: 100%;");
         }
         else if (string.Equals(Str(p, "width"), "fill", StringComparison.Ordinal))
         {
             style += " width: 100%;";
         }
 
-        if (Num(p, "height") is { } h)
+        if (Num(p, "minWidth") is { } minW)
         {
-            style += string.Create(CultureInfo.InvariantCulture, $" height: {Math.Clamp(h, 0, 4000):0}px;");
+            style += string.Create(CultureInfo.InvariantCulture, $" min-width: {Math.Clamp(minW, 0, 4000):0}px;");
+        }
+
+        if (Num(p, "maxWidth") is { } maxW)
+        {
+            style += string.Create(CultureInfo.InvariantCulture, $" max-width: {Math.Clamp(maxW, 0, 4000):0}px;");
+        }
+
+        if (!skipHeight)
+        {
+            if (Num(p, "height") is { } h)
+            {
+                style += string.Create(CultureInfo.InvariantCulture, $" height: {Math.Clamp(h, 0, 4000):0}px;");
+            }
+            else if (string.Equals(Str(p, "height"), "fill", StringComparison.Ordinal))
+            {
+                style += " height: 100%;";
+            }
+        }
+
+        if (Num(p, "grow") is { } grow && grow > 0)
+        {
+            style += string.Create(CultureInfo.InvariantCulture, $" flex-grow: {grow:0.##}; flex-shrink: 1; min-width: 0;");
+        }
+
+        if (Num(p, "shrink") is { } shrink)
+        {
+            style += string.Create(CultureInfo.InvariantCulture, $" flex-shrink: {Math.Max(0, shrink):0.##};");
+        }
+
+        if (SpacingCss(p, "margin") is { } marginCss)
+        {
+            style += $" margin: {marginCss};";
+        }
+
+        if (includeBoxStyle)
+        {
+            if (SpacingCss(p, "padding") is { } paddingCss)
+            {
+                style += $" padding: {paddingCss};";
+            }
+
+            if (MapSurfaceColorCss(Str(p, "background")) is { } bg)
+            {
+                style += $" background-color: {bg};";
+            }
+
+            if (MapBorderColorCss(Str(p, "border")) is { } borderColor)
+            {
+                style += $" border: 1px solid {borderColor};";
+            }
+
+            if (Num(p, "radius") is { } radius)
+            {
+                style += string.Create(CultureInfo.InvariantCulture, $" border-radius: {Math.Clamp(radius, 0, 64):0}px;");
+            }
         }
 
         return style;
+    }
+
+    private sealed record AwPluginTableColumn(
+        string Key,
+        string Title,
+        string Align,
+        string? Format,
+        bool Sortable,
+        double? WidthPx);
+
+    private sealed record AwPluginTableCell(string Display, double? NumericValue);
+
+    private sealed record AwPluginTableRow(string Id, IReadOnlyList<AwPluginTableCell> Cells);
+
+    private sealed class AwPluginCollapsibleSection : Component
+    {
+        private bool _expanded = true;
+        private bool _initialized;
+
+        public string Title { get; set; } = string.Empty;
+
+        public string? Badge { get; set; }
+
+        public bool Expanded { get; set; } = true;
+
+        public string CommonStyle { get; set; } = string.Empty;
+
+        public NodeList ContentChildren { get; set; } = [];
+
+        public Action<bool>? OnToggle { get; set; }
+
+        protected override Node Build()
+        {
+            if (!_initialized)
+            {
+                _expanded = Expanded;
+                _initialized = true;
+            }
+
+            var header = new Div
+            {
+                Style = "display: flex; flex-direction: row; align-items: center; gap: 6px; padding: 4px 2px; cursor: pointer; user-select: none;",
+                OnClick = _ =>
+                {
+                    _expanded = !_expanded;
+                    OnToggle?.Invoke(_expanded);
+                    Invalidate();
+                },
+                Children =
+                {
+                    new Icon
+                    {
+                        Document = _expanded ? ArcIcons.ChevronDown : ArcIcons.ChevronRight,
+                        Size = "13px",
+                    },
+                    new Span
+                    {
+                        Style = "font-size: var(--arc-type-sm, 12.5px); font-weight: 600; color: var(--arc-foreground); flex: 1; min-width: 0;",
+                        Children = { new Text(Title) },
+                    },
+                },
+            };
+
+            if (!string.IsNullOrWhiteSpace(Badge))
+            {
+                header.Children.Add(new Badge
+                {
+                    Variant = BadgeVariant.Secondary,
+                    Children = new NodeList { new Text(Badge) },
+                });
+            }
+
+            var root = new Div
+            {
+                Attributes = { ["data-plugin-type"] = "Section" },
+                Style = "display: flex; flex-direction: column; gap: 6px;" + CommonStyle,
+                Children = { header },
+            };
+
+            if (_expanded && ContentChildren.Count > 0)
+            {
+                root.Children.Add(new Div
+                {
+                    Style = "display: flex; flex-direction: column; gap: 6px; padding-left: 4px;",
+                    Children = ContentChildren,
+                });
+            }
+
+            return root;
+        }
+
+        protected override bool PropsEqual(Component other) => false;
+
+        protected override void AdoptProps(Component other)
+        {
+            var o = (AwPluginCollapsibleSection)other;
+            Title = o.Title;
+            Badge = o.Badge;
+            if (Expanded != o.Expanded)
+            {
+                Expanded = o.Expanded;
+                _expanded = o.Expanded;
+            }
+
+            CommonStyle = o.CommonStyle;
+            ContentChildren = o.ContentChildren;
+            OnToggle = o.OnToggle;
+        }
+    }
+
+    private sealed class AwPluginTableComponent : Component
+    {
+        private int _sortColumnIndex = -1;
+        private bool _sortDescending = true;
+
+        public IReadOnlyList<AwPluginTableColumn> Columns { get; set; } = [];
+
+        public IReadOnlyList<AwPluginTableRow> Rows { get; set; } = [];
+
+        public int CellPaddingPx { get; set; } = 7;
+
+        public double? MinWidthPx { get; set; }
+
+        public bool InteractiveRows { get; set; }
+
+        public Action<string>? OnRowActivated { get; set; }
+
+        protected override Node Build()
+        {
+            var sortedRows = GetOrderedRows();
+            var pad = CellPaddingPx;
+            var minWStyle = MinWidthPx is { } mw
+                ? string.Create(CultureInfo.InvariantCulture, $"min-width: {Math.Clamp(mw, 120, 4000):0}px;")
+                : string.Empty;
+
+            var table = new Div
+            {
+                Attributes = { ["data-plugin-type"] = "Table" },
+                Style = $"display: flex; flex-direction: column; width: 100%; {minWStyle} border: 1px solid var(--arc-border-subtle); border-radius: var(--arc-radius-control, 6px); overflow: hidden;",
+            };
+
+            if (Columns.Count > 0)
+            {
+                var headerRow = new Div
+                {
+                    Style = string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"display: flex; flex-direction: row; align-items: center; gap: 8px; padding: {pad}px 10px; background-color: var(--arc-surface-muted); font-weight: 600; font-size: var(--arc-type-xs, 11.5px); color: var(--arc-text-secondary);"),
+                };
+
+                for (var i = 0; i < Columns.Count; i++)
+                {
+                    var colIndex = i;
+                    var col = Columns[i];
+                    var colStyle = BuildColumnStyle(col) + (col.Sortable ? " cursor: pointer; user-select: none;" : string.Empty);
+                    var titleText = col.Title;
+                    if (_sortColumnIndex == colIndex)
+                    {
+                        titleText += _sortDescending ? " ↓" : " ↑";
+                    }
+
+                    var headerCell = new Span
+                    {
+                        Style = colStyle,
+                        Children = { new Text(titleText) },
+                    };
+
+                    if (col.Sortable)
+                    {
+                        headerCell.OnClick = _ =>
+                        {
+                            if (_sortColumnIndex == colIndex)
+                            {
+                                _sortDescending = !_sortDescending;
+                            }
+                            else
+                            {
+                                _sortColumnIndex = colIndex;
+                                _sortDescending = true;
+                            }
+
+                            Invalidate();
+                        };
+                    }
+
+                    headerRow.Children.Add(headerCell);
+                }
+
+                table.Children.Add(headerRow);
+            }
+
+            for (var r = 0; r < sortedRows.Count; r++)
+            {
+                var row = sortedRows[r];
+                var capturedId = row.Id;
+                var rowDiv = new Div
+                {
+                    Key = capturedId,
+                    Class = InteractiveRows ? "octopus-row" : string.Empty,
+                    Style = string.Create(
+                        CultureInfo.InvariantCulture,
+                        $"display: flex; flex-direction: row; align-items: center; gap: 8px; padding: {pad}px 10px; border-top: 1px solid var(--arc-border-subtle); font-size: var(--arc-type-xs, 12px); {(InteractiveRows ? "cursor: pointer;" : string.Empty)}"),
+                };
+
+                if (OnRowActivated is { } onActivate)
+                {
+                    rowDiv.OnClick = _ => onActivate(capturedId);
+                }
+
+                for (var c = 0; c < Columns.Count; c++)
+                {
+                    var cellText = c < row.Cells.Count ? row.Cells[c].Display : string.Empty;
+                    rowDiv.Children.Add(new Span
+                    {
+                        Style = BuildColumnStyle(Columns[c]),
+                        Children = { new Text(cellText) },
+                    });
+                }
+
+                table.Children.Add(rowDiv);
+            }
+
+            if (MinWidthPx is not null)
+            {
+                return new Div
+                {
+                    Style = "width: 100%; overflow-x: auto;",
+                    Children = { table },
+                };
+            }
+
+            return table;
+        }
+
+        protected override bool PropsEqual(Component other) => false;
+
+        protected override void AdoptProps(Component other)
+        {
+            var o = (AwPluginTableComponent)other;
+            Columns = o.Columns;
+            Rows = o.Rows;
+            CellPaddingPx = o.CellPaddingPx;
+            MinWidthPx = o.MinWidthPx;
+            InteractiveRows = o.InteractiveRows;
+            OnRowActivated = o.OnRowActivated;
+            if (_sortColumnIndex >= Columns.Count)
+            {
+                _sortColumnIndex = -1;
+            }
+        }
+
+        private IReadOnlyList<AwPluginTableRow> GetOrderedRows()
+        {
+            if (_sortColumnIndex < 0 || _sortColumnIndex >= Columns.Count || Rows.Count <= 1)
+            {
+                return Rows;
+            }
+
+            var idx = _sortColumnIndex;
+            var ordered = new List<AwPluginTableRow>(Rows);
+            ordered.Sort((a, b) =>
+            {
+                var cellA = idx < a.Cells.Count ? a.Cells[idx] : new AwPluginTableCell(string.Empty, null);
+                var cellB = idx < b.Cells.Count ? b.Cells[idx] : new AwPluginTableCell(string.Empty, null);
+                int cmp;
+                if (cellA.NumericValue is { } na && cellB.NumericValue is { } nb)
+                {
+                    cmp = na.CompareTo(nb);
+                }
+                else
+                {
+                    cmp = string.Compare(cellA.Display, cellB.Display, StringComparison.OrdinalIgnoreCase);
+                }
+
+                return _sortDescending ? -cmp : cmp;
+            });
+            return ordered;
+        }
+
+        private static string BuildColumnStyle(AwPluginTableColumn col)
+        {
+            var widthStyle = col.WidthPx is { } w
+                ? string.Create(CultureInfo.InvariantCulture, $"width: {Math.Clamp(w, 24, 600):0}px; flex-shrink: 0;")
+                : "flex: 1 1 0%; min-width: 80px;";
+            var alignStyle = col.Align switch
+            {
+                "end" or "right" => "text-align: right;",
+                "center" => "text-align: center;",
+                _ => "text-align: left;",
+            };
+            return $"{widthStyle} {alignStyle} overflow: hidden; text-overflow: ellipsis; white-space: nowrap;";
+        }
     }
 }

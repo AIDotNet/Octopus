@@ -80,7 +80,8 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
         AwDeferredTextEditorBufferProvider? deferredEditorBuffers = null,
         GitModule? gitModule = null,
         AwPluginTextEditorBridge? textEditorBridge = null,
-        Func<bool, string?, Task<string?>>? pathPicker = null)
+        Func<bool, string?, Task<string?>>? pathPicker = null,
+        IGitService? gitService = null)
     {
         ArgumentNullException.ThrowIfNull(projectContext);
         ArgumentNullException.ThrowIfNull(deferredWorkbench);
@@ -114,7 +115,8 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
         _ownedDisposables.Add(Overlays);
 
         var effectivePathPicker = pathPicker ?? CreateDefaultPathPicker(platformServices);
-        Surfaces = new AwPluginSurfaceHub(() => Manager, effectivePathPicker);
+        var effectiveSavePathPicker = CreateDefaultSavePathPicker(platformServices);
+        Surfaces = new AwPluginSurfaceHub(() => Manager, effectivePathPicker, effectiveSavePathPicker);
         StatusBar = new AwPluginStatusBarHost(Surfaces, _settings);
         Themes = new AwPluginThemesHost(Catalog, _stateStore, _settings, ThemeService, EffectsState, () => Manager);
         _ownedDisposables.Add(Themes);
@@ -131,12 +133,17 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
         Menus = new AwPluginMenusHost(Manager, Context, _settings);
         Slots = new AwPluginSlotsHost(Manager, Surfaces);
         CustomEditors = new AwPluginCustomEditorHost(Manager, Surfaces, Webviews, _settings, projectContext);
+        Composer = new AwPluginComposerHost(Surfaces, _settings);
+        Timeline = new AwPluginTimelineHost(() => Manager, Surfaces, _settings);
+        ToolMiddleware = new AwPluginToolMiddlewareHost(_settings);
+        Keybindings = new AwPluginKeybindingsHost(Manager, Context);
         _ownedDisposables.Add(Panels);
         _ownedDisposables.Add(Views);
         _ownedDisposables.Add(Sidebar);
         _ownedDisposables.Add(Menus);
         _ownedDisposables.Add(Slots);
         _ownedDisposables.Add(CustomEditors);
+        _ownedDisposables.Add(Keybindings);
 
         WorkbenchModule = new AwPluginWorkbenchApiModule(
             _settings,
@@ -154,18 +161,22 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
             TextEditors,
             CustomEditors,
             Webviews,
-            Context);
+            Context,
+            _stateStore,
+            Composer,
+            Timeline,
+            ToolMiddleware);
         _ownedDisposables.Add(WorkbenchModule);
 
         // Bind the live AwAUI workbench module onto the shared manager's router now that every bridge exists.
         deferredWorkbench.Attach(WorkbenchModule, Manager.Router);
 
-        // Register default built-in host command for git-gutter single-hunk staging.
+        // Register real built-in host command for git-gutter single-hunk staging.
         _appCommands.Register(
             "octopus.git.stageHunk",
             "Stage Git Hunk",
             "Git",
-            (_, _) => Task.FromResult<JsonNode?>(new JsonObject { ["staged"] = true }));
+            (args, ct) => ExecuteStageGitHunkAsync(gitService, projectContext, args, ct));
     }
 
     public AwPluginRuntimeHost(AwPluginRuntimeHostOptions? options = null)
@@ -248,9 +259,11 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
 
         PluginManager? managerRef = null;
         var pathPicker = options.PathPicker ?? CreateDefaultPathPicker(options);
+        var savePathPicker = CreateDefaultSavePathPicker(options.PlatformServices);
         Surfaces = new AwPluginSurfaceHub(
             () => managerRef ?? throw new InvalidOperationException("PluginManager is not initialized yet."),
-            pathPicker);
+            pathPicker,
+            savePathPicker);
         StatusBar = new AwPluginStatusBarHost(Surfaces, _settings);
         Themes = new AwPluginThemesHost(Catalog, _stateStore, _settings, ThemeService, EffectsState, () => managerRef);
         _ownedDisposables.Add(Themes);
@@ -329,12 +342,17 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
         Menus = new AwPluginMenusHost(Manager, Context, _settings);
         Slots = new AwPluginSlotsHost(Manager, Surfaces);
         CustomEditors = new AwPluginCustomEditorHost(Manager, Surfaces, Webviews, _settings, projectContext);
+        Composer = new AwPluginComposerHost(Surfaces, _settings);
+        Timeline = new AwPluginTimelineHost(() => managerRef, Surfaces, _settings);
+        ToolMiddleware = new AwPluginToolMiddlewareHost(_settings);
+        Keybindings = new AwPluginKeybindingsHost(Manager, Context);
         _ownedDisposables.Add(Panels);
         _ownedDisposables.Add(Views);
         _ownedDisposables.Add(Sidebar);
         _ownedDisposables.Add(Menus);
         _ownedDisposables.Add(Slots);
         _ownedDisposables.Add(CustomEditors);
+        _ownedDisposables.Add(Keybindings);
 
         WorkbenchModule = new AwPluginWorkbenchApiModule(
             _settings,
@@ -352,18 +370,22 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
             TextEditors,
             CustomEditors,
             Webviews,
-            Context);
+            Context,
+            _stateStore,
+            Composer,
+            Timeline,
+            ToolMiddleware);
         _ownedDisposables.Add(WorkbenchModule);
 
         // Bind the live AwAUI workbench module onto the manager's router now that every bridge exists.
         deferredModule.Attach(WorkbenchModule, Manager.Router);
 
-        // Register default built-in host command for git-gutter single-hunk staging.
+        // Register real built-in host command for git-gutter single-hunk staging.
         _appCommands.Register(
             "octopus.git.stageHunk",
             "Stage Git Hunk",
             "Git",
-            (_, _) => Task.FromResult<JsonNode?>(new JsonObject { ["staged"] = true }));
+            (args, ct) => ExecuteStageGitHunkAsync(gitService, projectContext, args, ct));
     }
 
     public PluginPaths Paths { get; }
@@ -420,6 +442,14 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
 
     public AwPluginCustomEditorHost CustomEditors { get; }
 
+    public AwPluginComposerHost Composer { get; }
+
+    public AwPluginTimelineHost Timeline { get; }
+
+    public AwPluginToolMiddlewareHost ToolMiddleware { get; }
+
+    public AwPluginKeybindingsHost Keybindings { get; }
+
     public AwPluginWebviewBridge Webviews { get; }
 
     public AwPluginWorkbenchApiModule WorkbenchModule { get; }
@@ -442,6 +472,7 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
         Sidebar.Rebuild();
         Menus.Rebuild();
         CustomEditors.Rebuild();
+        Keybindings.Rebuild();
     }
 
     /// <summary>Activates a specific enabled plugin by id and waits for its <c>activate()</c> lifecycle to finish.</summary>
@@ -456,6 +487,7 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
         Sidebar.Rebuild();
         Menus.Rebuild();
         CustomEditors.Rebuild();
+        Keybindings.Rebuild();
         return host;
     }
 
@@ -648,6 +680,181 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
         }
     }
 
+    private async Task<JsonNode?> ExecuteStageGitHunkAsync(
+        IGitService? gitService,
+        IPluginProjectContext projectContext,
+        JsonArray args,
+        CancellationToken cancellationToken)
+    {
+        var payload = args.Count > 0 ? args[0] as JsonObject : null;
+        var rawPath = AwPluginLiveHelpers.Str(payload, "path")?.Trim();
+        if (string.IsNullOrWhiteSpace(rawPath))
+        {
+            throw PluginApiException.Invalid("\"path\" is required.");
+        }
+
+        var startLine = AwPluginLiveHelpers.Int(payload, "startLine") ?? -1;
+        var endLine = AwPluginLiveHelpers.Int(payload, "endLine") ?? startLine;
+        var editorId = AwPluginLiveHelpers.Str(payload, "editorId");
+        if (startLine < 0 || endLine < startLine)
+        {
+            throw PluginApiException.Invalid("Valid startLine/endLine is required.");
+        }
+
+        if (gitService is null)
+        {
+            return new JsonObject { ["staged"] = false, ["reason"] = "gitUnavailable" };
+        }
+
+        var openBuffer = !string.IsNullOrWhiteSpace(editorId) ? TextEditors.TryReadBuffer(editorId) : null;
+        if (openBuffer is { IsDirty: true })
+        {
+            return new JsonObject { ["staged"] = false, ["reason"] = "unsavedChanges" };
+        }
+
+        var fullPath = ResolveRealPath(rawPath);
+        var dir = Path.GetDirectoryName(fullPath);
+        if (string.IsNullOrWhiteSpace(dir) || !File.Exists(fullPath))
+        {
+            return new JsonObject { ["staged"] = false, ["reason"] = "notFound" };
+        }
+
+        if (!IsWithinLocalProject(projectContext, fullPath))
+        {
+            throw PluginApiException.Invalid("Path is outside any open local project.");
+        }
+
+        var repoRoot = await gitService.FindRepositoryRootAsync(dir, cancellationToken).ConfigureAwait(false);
+        if (string.IsNullOrWhiteSpace(repoRoot))
+        {
+            return new JsonObject { ["staged"] = false, ["reason"] = "notGitRepository" };
+        }
+
+        var fullRoot = ResolveRealPath(repoRoot);
+        var relPath = Path.GetRelativePath(fullRoot, fullPath).Replace('\\', '/');
+        if (relPath.StartsWith("..", StringComparison.Ordinal))
+        {
+            throw PluginApiException.Invalid("Path is outside the git repository.");
+        }
+
+        var indexObj = await gitService.ReadObjectTextAsync(fullRoot, "INDEX", relPath, cancellationToken: cancellationToken).ConfigureAwait(false);
+        if (indexObj.Status == GitObjectReadStatus.NotFound)
+        {
+            var stageNew = await gitService.StageAsync(fullRoot, [relPath], cancellationToken).ConfigureAwait(false);
+            if (!stageNew.Succeeded)
+            {
+                return new JsonObject { ["staged"] = false, ["reason"] = stageNew.Error ?? "stageFailed" };
+            }
+
+            NotifyGitChanged(fullRoot, [relPath], "index");
+            return new JsonObject { ["staged"] = true };
+        }
+
+        if (indexObj.Status != GitObjectReadStatus.Found)
+        {
+            return new JsonObject { ["staged"] = false, ["reason"] = indexObj.Status.ToString() };
+        }
+
+        var currentText = await File.ReadAllTextAsync(fullPath, cancellationToken).ConfigureAwait(false);
+        var patch = GitLineDiff.BuildSingleHunkPatch(relPath, indexObj.Text ?? string.Empty, currentText, startLine, endLine);
+        if (patch is null)
+        {
+            return new JsonObject { ["staged"] = false, ["reason"] = "hunkNotFound" };
+        }
+
+        var applyResult = await gitService.StagePatchAsync(fullRoot, patch, cancellationToken).ConfigureAwait(false);
+        if (!applyResult.Succeeded)
+        {
+            return new JsonObject { ["staged"] = false, ["reason"] = applyResult.Error ?? "applyFailed" };
+        }
+
+        NotifyGitChanged(fullRoot, [relPath], "index");
+        return new JsonObject { ["staged"] = true };
+    }
+
+    private static bool IsWithinLocalProject(IPluginProjectContext projectContext, string canonicalFilePath)
+    {
+        var comparison = OperatingSystem.IsLinux() ? StringComparison.Ordinal : StringComparison.OrdinalIgnoreCase;
+        bool CheckRoot(string? rootPath)
+        {
+            if (string.IsNullOrWhiteSpace(rootPath))
+            {
+                return false;
+            }
+
+            var root = Path.TrimEndingDirectorySeparator(ResolveRealPath(rootPath));
+            return canonicalFilePath.StartsWith(root + Path.DirectorySeparatorChar, comparison);
+        }
+
+        if (projectContext.Current is { } current && CheckRoot(current.Path))
+        {
+            return true;
+        }
+
+        if (projectContext.Current?.WorkspacePaths is { } currentWorkspaces && currentWorkspaces.Any(CheckRoot))
+        {
+            return true;
+        }
+
+        foreach (var proj in projectContext.All)
+        {
+            if (CheckRoot(proj.Path))
+            {
+                return true;
+            }
+
+            if (proj.WorkspacePaths is { } ws && ws.Any(CheckRoot))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    private static string ResolveRealPath(string path)
+    {
+        var full = Path.GetFullPath(path);
+        var current = full;
+        var suffix = new Stack<string>();
+        while (!string.IsNullOrEmpty(current))
+        {
+            try
+            {
+                FileSystemInfo? info = Directory.Exists(current)
+                    ? new DirectoryInfo(current)
+                    : File.Exists(current)
+                        ? new FileInfo(current)
+                        : null;
+                if (info is not null && info.ResolveLinkTarget(returnFinalTarget: true) is { } target)
+                {
+                    var resolved = target.FullName;
+                    while (suffix.Count > 0)
+                    {
+                        resolved = Path.Combine(resolved, suffix.Pop());
+                    }
+
+                    return Path.GetFullPath(resolved);
+                }
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                break;
+            }
+
+            var parent = Path.GetDirectoryName(current);
+            if (string.IsNullOrEmpty(parent) || string.Equals(parent, current, StringComparison.Ordinal))
+            {
+                break;
+            }
+
+            suffix.Push(Path.GetFileName(current));
+            current = parent;
+        }
+
+        return full;
+    }
+
     private static async Task WaitForRetiredAsync(PluginHost host, CancellationToken cancellationToken)
     {
         for (var i = 0; i < 200; i++)
@@ -698,6 +905,25 @@ public sealed class AwPluginRuntimeHost : IAsyncDisposable, IDisposable
 
                 var pickedFile = await platform.StoragePicker.OpenFileAsync(pickerOptions).ConfigureAwait(false);
                 return pickedFile?.Path;
+            };
+        }
+
+        return static (_, _) => Task.FromResult<string?>(null);
+    }
+
+    private static Func<string?, string?, Task<string?>> CreateDefaultSavePathPicker(AwPlatformServices? platformServices)
+    {
+        if (platformServices is { } platform)
+        {
+            return async (title, defaultName) =>
+            {
+                var pickerOptions = new FilePickerOptions
+                {
+                    Title = title ?? "Save file",
+                    SuggestedFileName = defaultName,
+                };
+                var saved = await platform.StoragePicker.SaveFileAsync(pickerOptions).ConfigureAwait(false);
+                return saved?.Path;
             };
         }
 

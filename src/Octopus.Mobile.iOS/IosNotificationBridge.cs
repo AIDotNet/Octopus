@@ -2,6 +2,7 @@ using System.Diagnostics;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Serialization;
+using CoreFoundation;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Notifications;
 using UserNotifications;
@@ -25,7 +26,7 @@ internal sealed class IosNotificationBridge
     {
         if (Interlocked.Exchange(ref _delegateInstalled, 1) != 0) return;
 
-        UIApplication.SharedApplication.BeginInvokeOnMainThread(() =>
+        DispatchQueue.MainQueue.DispatchAsync(() =>
         {
             try
             {

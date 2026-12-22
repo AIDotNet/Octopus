@@ -1,3 +1,4 @@
+using AwA.Arc;
 using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.App.Common.Icons;
 using Octopus.App.Localization;
@@ -190,7 +191,10 @@ public sealed record AwSessionRowItem(
     string? SyncStatusText = null,
     string? ModelName = null,
     IReadOnlyList<AwSubagentItem>? Subagents = null,
-    IReadOnlyList<AwSessionRowItem>? SpawnedChildren = null);
+    IReadOnlyList<AwSessionRowItem>? SpawnedChildren = null,
+    string? DecorationBadge = null,
+    string? DecorationColor = null,
+    string? DecorationTooltip = null);
 
 public sealed record AwWorkspaceGroupItem(
     string Id,
@@ -382,6 +386,12 @@ public sealed partial class AwSidebarState : ObservableObject
     public IReadOnlyList<AwTeamSpaceOption> TeamSpaces => _teamSpaces;
 
     public IReadOnlyList<AwTeamCloudMachine> TeamMachines => _teamMachines;
+
+    /// <summary>Optional provider returning plugin-contributed context menu items for a project chip.</summary>
+    public Func<AwProjectChipItem, IReadOnlyList<ArcMenuItem>>? ResolvePluginProjectMenuItems { get; set; }
+
+    /// <summary>Optional provider returning plugin-contributed context menu items for a sidebar session row.</summary>
+    public Func<AwSessionRowItem, IReadOnlyList<ArcMenuItem>>? ResolvePluginItemMenuItems { get; set; }
 
     public AwDeviceEntry? CurrentDevice =>
         _devices.FirstOrDefault(d => string.Equals(d.Id, ActiveDeviceId, StringComparison.Ordinal))
@@ -1018,7 +1028,8 @@ public sealed partial class AwSidebarState : ObservableObject
 
         var source = list[sourceIndex];
         var target = list[targetIndex];
-        if (!string.Equals(source.WorkspaceId ?? string.Empty, target.WorkspaceId ?? string.Empty, StringComparison.Ordinal))
+        if (!string.Equals(source.WorkspaceId ?? string.Empty, target.WorkspaceId ?? string.Empty, StringComparison.Ordinal)
+            || source.IsPinned != target.IsPinned)
         {
             return false;
         }

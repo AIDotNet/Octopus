@@ -104,20 +104,28 @@ public sealed class ThemeSystemTests
         theme.SetDensity(UiDensityValues.Compact);
         session.PumpFrames();
         Assert.Equal("compact", rootEl.GetAttribute("data-arc-density"));
+        Assert.Equal(0.5, theme.BuildThemeState().CornerFactor);
         var compactVars = theme.BuildCurrentCssVariables();
         Assert.Equal("34px", compactVars["--octopus-top-row-height"]);
         Assert.Equal("46px", compactVars["--octopus-rail-width"]);
         Assert.Equal("24px", compactVars["--octopus-item-row-height"]);
-        Assert.Equal("3.2px", compactVars["--arc-radius-control"]);
+        Assert.Equal("5px", compactVars["--arc-radius-control"]);
+        Assert.Equal("8px", compactVars["--arc-radius-panel"]);
+        Assert.Equal("10px", compactVars["--arc-radius-surface"]);
+        Assert.Equal("9999px", compactVars["--arc-radius-pill"]);
 
         theme.SetDensity(UiDensityValues.Comfortable);
         session.PumpFrames();
         Assert.Equal("comfortable", rootEl.GetAttribute("data-arc-density"));
+        Assert.Equal(0.5, theme.BuildThemeState().CornerFactor);
         var comfortableVars = theme.BuildCurrentCssVariables();
         Assert.Equal("40px", comfortableVars["--octopus-top-row-height"]);
         Assert.Equal("54px", comfortableVars["--octopus-rail-width"]);
         Assert.Equal("30px", comfortableVars["--octopus-item-row-height"]);
-        Assert.Equal("8.1px", comfortableVars["--arc-radius-control"]);
+        Assert.Equal("9px", comfortableVars["--arc-radius-control"]);
+        Assert.Equal("13px", comfortableVars["--arc-radius-panel"]);
+        Assert.Equal("17px", comfortableVars["--arc-radius-surface"]);
+        Assert.Equal("9999px", comfortableVars["--arc-radius-pill"]);
     }
 
     [Fact]

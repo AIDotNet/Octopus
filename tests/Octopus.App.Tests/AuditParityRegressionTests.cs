@@ -313,6 +313,127 @@ public sealed class AuditParityRegressionTests
     }
 
     [Fact]
+    public void AwAgentGuiTabState_BeginEditUserTurn_preserves_file_attachments_and_restores_draft_on_cancel()
+    {
+        var state = new AwAgentGuiTabState();
+        var sentFile = new AwAttachmentChip("att-sent-1", "Program.cs", "/repo/Program.cs", IsImage: false, CanRemove: false);
+        var sentImage = new AwAttachmentChip("att-sent-2", "图片1", "/tmp/paste-1.png", IsImage: true, CanRemove: false);
+        var userItem = new AwTimelineMessageItem
+        {
+            Id = "user-msg-att",
+            Kind = AwTimelineItemKind.User,
+            Text = "Check this file #图片1",
+        };
+        userItem.Attachments.Add(sentFile);
+        userItem.Attachments.Add(sentImage);
+        state.Messages.Add(userItem);
+
+        var draftFile = new AwAttachmentChip("att-draft-1", "Draft.md", "/repo/Draft.md", IsImage: false, CanRemove: true);
+        state.Composer.InputText = "Unsent draft";
+        state.Composer.AddAttachment(draftFile);
+
+        state.BeginEditUserTurn(userItem.Id, userItem.VisibleUserText);
+
+        Assert.True(state.IsEditingTurn);
+        Assert.Equal("Check this file #图片1", state.Composer.InputText);
+        Assert.Equal(2, state.Composer.Attachments.Count);
+        Assert.Equal("/repo/Program.cs", state.Composer.Attachments[0].FullPath);
+        Assert.True(state.Composer.Attachments[0].CanRemove);
+        Assert.Equal("/tmp/paste-1.png", state.Composer.Attachments[1].FullPath);
+        Assert.True(state.Composer.Attachments[1].CanRemove);
+        Assert.True(state.Composer.HasAttachments);
+
+        state.CancelEditTurn();
+
+        Assert.False(state.IsEditingTurn);
+        Assert.Equal("Unsent draft", state.Composer.InputText);
+        Assert.Single(state.Composer.Attachments);
+        Assert.Equal("/repo/Draft.md", state.Composer.Attachments[0].FullPath);
+        Assert.True(state.Composer.Attachments[0].CanRemove);
+    }
+
+    [Fact]
+    public void AwAgentGuiTabState_BeginEditUserTurn_allows_attachment_only_message_and_switching_edit_target()
+    {
+        var state = new AwAgentGuiTabState();
+        var fileOnly = new AwAttachmentChip("att-only", "Spec.md", "/repo/Spec.md", IsImage: false, CanRemove: false);
+        var msg1 = new AwTimelineMessageItem
+        {
+            Id = "user-msg-file-only",
+            Kind = AwTimelineItemKind.User,
+            Text = string.Empty,
+        };
+        msg1.Attachments.Add(fileOnly);
+
+        var msg2 = new AwTimelineMessageItem
+        {
+            Id = "user-msg-text-only",
+            Kind = AwTimelineItemKind.User,
+            Text = "Plain follow-up",
+        };
+
+        state.Messages.Add(msg1);
+        state.Messages.Add(msg2);
+
+        var draftFile = new AwAttachmentChip("att-draft", "Notes.txt", "/repo/Notes.txt", IsImage: false, CanRemove: true);
+        state.Composer.InputText = "Draft text";
+        state.Composer.AddAttachment(draftFile);
+
+        state.BeginEditUserTurn(msg1.Id, msg1.VisibleUserText);
+
+        Assert.True(state.IsEditingTurn);
+        Assert.Equal(msg1.Id, state.EditingTurnId);
+        Assert.Equal("Spec.md", state.EditingTurnPreview);
+        Assert.Equal(string.Empty, state.Composer.InputText);
+        Assert.Single(state.Composer.Attachments);
+        Assert.Equal("Spec.md", state.Composer.Attachments[0].Label);
+        Assert.True(state.Composer.Attachments[0].CanRemove);
+        Assert.True(state.Composer.CanSend);
+
+        state.BeginEditUserTurn(msg2.Id, msg2.VisibleUserText);
+
+        Assert.Equal(msg2.Id, state.EditingTurnId);
+        Assert.False(msg1.IsBeingEdited);
+        Assert.True(msg2.IsBeingEdited);
+        Assert.Equal("Plain follow-up", state.Composer.InputText);
+        Assert.Empty(state.Composer.Attachments);
+        Assert.False(state.Composer.HasAttachments);
+
+        state.CancelEditTurn();
+
+        Assert.Equal("Draft text", state.Composer.InputText);
+        Assert.Single(state.Composer.Attachments);
+        Assert.Equal("Notes.txt", state.Composer.Attachments[0].Label);
+    }
+
+    [Fact]
+    public void AwAgentTurnBridge_BuildEditedContextPreamble_preserves_prior_user_attachments()
+    {
+        var userWithFile = new AwTimelineMessageItem
+        {
+            Id = "u-file-1",
+            Kind = AwTimelineItemKind.User,
+            Text = "Review this spec",
+        };
+        userWithFile.Attachments.Add(new AwAttachmentChip("att-1", "SPEC.md", "/repo/SPEC.md", IsImage: false, CanRemove: false));
+
+        var userOnlyFile = new AwTimelineMessageItem
+        {
+            Id = "u-file-2",
+            Kind = AwTimelineItemKind.User,
+            Text = string.Empty,
+        };
+        userOnlyFile.Attachments.Add(new AwAttachmentChip("att-2", "diagram.png", "/repo/diagram.png", IsImage: true, CanRemove: false));
+
+        var preamble = AwAgentTurnBridge.BuildEditedContextPreamble([userWithFile, userOnlyFile], exclusiveEndIndex: 2);
+
+        Assert.NotNull(preamble);
+        Assert.Contains("Review this spec", preamble, StringComparison.Ordinal);
+        Assert.Contains("/repo/SPEC.md", preamble, StringComparison.Ordinal);
+        Assert.Contains("/repo/diagram.png", preamble, StringComparison.Ordinal);
+    }
+
+    [Fact]
     public void AwAgentTurnBridge_TruncateTimelineAtMessage_and_BuildEditedContextPreamble_rewind_cleanly()
     {
         var state = new AwAgentGuiTabState();

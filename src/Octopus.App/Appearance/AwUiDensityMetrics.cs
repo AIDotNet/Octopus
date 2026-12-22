@@ -185,7 +185,7 @@ public sealed record AwUiDensityMetrics
     public static AwUiDensityMetrics Compact { get; } = new()
     {
         Key = UiDensityValues.Compact,
-        CornerScale = 0.32,
+        CornerScale = ArcCornerStyle.Half.Factor,
 
         TopRowHeight = 34,
         IconButtonSize = 24,
@@ -348,7 +348,7 @@ public sealed record AwUiDensityMetrics
     public static AwUiDensityMetrics Comfortable { get; } = new()
     {
         Key = UiDensityValues.Comfortable,
-        CornerScale = 0.45,
+        CornerScale = ArcCornerStyle.Half.Factor,
 
         TopRowHeight = 40,
         IconButtonSize = 28,
@@ -523,7 +523,11 @@ public sealed record AwUiDensityMetrics
         ArgumentNullException.ThrowIfNull(theme);
         var isCompact = string.Equals(Key, UiDensityValues.Compact, StringComparison.Ordinal);
         theme.Density(isCompact ? ArcDensity.Compact : ArcDensity.Comfortable)
-            .Corners(ArcCornerStyle.Scale(explicitCornerScale ?? CornerScale));
+            .Corners(explicitCornerScale is { } explicitScale
+                ? ArcCornerStyle.Scale(explicitScale)
+                : CornerScale == ArcCornerStyle.Half.Factor
+                    ? ArcCornerStyle.Half
+                    : ArcCornerStyle.Scale(CornerScale));
     }
 
     /// <summary>Writes all Arc control/type density tokens and Octopus structural metrics as CSS custom properties.</summary>

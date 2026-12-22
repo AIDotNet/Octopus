@@ -101,6 +101,72 @@ public sealed class Phase7ParityTests
     }
 
     [Fact]
+    public async Task Ghost_completion_view_avoids_loading_jitter_localizes_next_and_accepts_incrementally()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        using var state = new AwFileTabState(AwFileLocation.Of("/repo/Program.cs", "/repo"))
+        {
+            AutoCompleteEnabled = true,
+        };
+        state.LoadCleanText("var answer = ");
+
+        var gate = new TaskCompletionSource<string?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        state.InlineCompletionHandler = (_, _) => gate.Task;
+
+        var fileView = new AwFileTabView { State = state };
+        using var mounted = session.MountNode(fileView, new Size(960, 600));
+        session.PumpFrames(2);
+        var editorBefore = fileView.ActiveCodeEditor;
+        Assert.NotNull(editorBefore);
+
+        // Start a pending completion request: while only loading (no candidate yet), the top bar must stay hidden.
+        var triggerTask = state.TriggerInlineCompletionAsync(
+            cursorLine: 1,
+            cursorColumn: 14,
+            cursorOffset: state.Text.Length,
+            ct: ct);
+        session.PumpFrames(2);
+        Assert.True(state.IsGhostCompletionLoading);
+        Assert.False(state.HasGhostCompletion);
+        Assert.Null(FindBySlot(mounted.Root.RootElement, "file-ghost-completion-bar"));
+
+        // Deliver the suggestion from a background thread and verify UI marshaling + localized Next button.
+        gate.SetResult("42;");
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(5);
+        while (!triggerTask.IsCompleted && DateTime.UtcNow < deadline)
+        {
+            session.PumpFrames(1);
+            await Task.Delay(10, ct);
+        }
+
+        Assert.Equal("42;", await triggerTask);
+        session.PumpFrames(2);
+
+        // Showing the ghost completion bar must NOT unmount/remount the live CodeEditor.
+        Assert.Same(editorBefore, fileView.ActiveCodeEditor);
+
+        var bar = FindBySlot(mounted.Root.RootElement, "file-ghost-completion-bar");
+        Assert.NotNull(bar);
+        var nextBtn = FindBySlot(bar!, "file-ghost-completion-next");
+        Assert.NotNull(nextBtn);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.InlineCompletionNext), nextBtn!.TextContent?.Trim());
+
+        // Clicking Accept applies an incremental edit to the live CodeEditor document and advances the cursor.
+        var acceptBtn = FindBySlot(bar!, "file-ghost-completion-accept");
+        Assert.NotNull(acceptBtn);
+        var docVersionBefore = fileView.ActiveCodeEditor!.Document!.Version;
+        ClickElement(mounted, acceptBtn!);
+        session.PumpFrames(2);
+
+        Assert.Equal("var answer = 42;", state.Text);
+        Assert.Equal("var answer = 42;", fileView.ActiveCodeEditor.GetText());
+        Assert.True(fileView.ActiveCodeEditor.Document!.Version > docVersionBefore);
+        Assert.False(state.HasGhostCompletion);
+        Assert.Null(FindBySlot(mounted.Root.RootElement, "file-ghost-completion-bar"));
+    }
+
+    [Fact]
     public async Task Current_file_editor_chat_streams_turns_renders_panel_and_inserts_into_editor()
     {
         var ct = TestContext.Current.CancellationToken;

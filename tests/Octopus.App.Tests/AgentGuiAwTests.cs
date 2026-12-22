@@ -1,12 +1,19 @@
 using AwA.Arc;
 using AwAUI;
+using AwAUI.Graphics;
+using AwAUI.Imaging;
 using AwAUI.Platform;
 using AwAUI.UI;
+using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
+using Octopus.App.Activity;
 using Octopus.App.AgentGui;
+using Octopus.App.AgentGui.Live;
 using Octopus.App.Localization;
 using Octopus.App.Terminals;
+using Octopus.App.Workspace;
 using Octopus.Core.Common;
+using Octopus.Core.Projects;
 using StreamMark.AwAUI.Rendering;
 using StreamMark.Core.Pacing;
 using StreamMark.Mermaid;
@@ -431,6 +438,107 @@ public sealed class AgentGuiAwTests
     }
 
     [Fact]
+    public void Composer_settings_popover_formats_agent_label_and_renders_native_and_unsupported_states()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwComposerState
+        {
+            AgentId = "claude",
+            AgentName = "Claude Code",
+            GlobalPromptSuggestionsEnabled = true,
+            SupportsNativePromptSuggestions = true,
+            PromptSuggestionsAgentMode = "follow",
+        };
+        Assert.Contains("Claude Code", state.AgentPromptSuggestionsLabel, StringComparison.Ordinal);
+        Assert.DoesNotContain("{0}", state.AgentPromptSuggestionsLabel, StringComparison.Ordinal);
+        Assert.Contains("Claude Code", state.PromptSuggestionsUnsupportedHint, StringComparison.Ordinal);
+        Assert.DoesNotContain("{0}", state.PromptSuggestionsUnsupportedHint, StringComparison.Ordinal);
+
+        var openSettingsCount = 0;
+        var view = new AwAgentComposerView
+        {
+            State = state,
+            OnOpenSettings = () => openSettingsCount++,
+        };
+        using var mounted = session.MountNode(view, new Size(760, 420));
+        session.PumpFrames(2);
+
+        var gearBtn = FindBySlot(mounted.Root.RootElement, "composer-settings-btn");
+        Assert.NotNull(gearBtn);
+        ClickElement(mounted, gearBtn!);
+        session.PumpFrames(3);
+
+        var popover = FindBySlot(mounted.Root.RootElement, "composer-settings-popover");
+        Assert.NotNull(popover);
+        Assert.NotNull(FindBySlot(popover!, "composer-prompt-suggestion-agent-row"));
+        Assert.NotNull(FindBySlot(popover!, "composer-prompt-suggestion-agent-mode"));
+        Assert.Null(FindBySlot(popover!, "composer-prompt-suggestion-unsupported-hint"));
+        Assert.Null(FindBySlot(popover!, "composer-prompt-suggestion-reconnect-hint"));
+
+        var allText = CollectAllText(popover!);
+        Assert.Contains("Claude Code", allText, StringComparison.Ordinal);
+        Assert.DoesNotContain("{0}", allText, StringComparison.Ordinal);
+
+        var openSettingsLink = FindBySlot(popover!, "composer-open-full-settings");
+        Assert.NotNull(openSettingsLink);
+        Assert.Contains("aw-composer-settings-link", openSettingsLink!.Classes);
+        Assert.DoesNotContain("aw-mention-row", openSettingsLink.Classes);
+
+        // Verify layout geometry: popover is cleanly sized, segmented control fits within the row,
+        // and the footer link icon + text stay tightly grouped on the left rather than stretched apart.
+        var popoverBounds = popover!.GetBoundingRect();
+        var segBounds = FindBySlot(popover!, "composer-prompt-suggestion-agent-mode")!.GetBoundingRect();
+        Assert.InRange(popoverBounds.Width, 270f, 320f);
+        Assert.True(segBounds.Width > 0f && segBounds.X + segBounds.Width <= popoverBounds.X + popoverBounds.Width + 1f);
+        Assert.Equal(2, openSettingsLink.Children.Count);
+        var iconBounds = openSettingsLink.Children[0].GetBoundingRect();
+        var textBounds = openSettingsLink.Children[1].GetBoundingRect();
+        var linkGap = textBounds.X - (iconBounds.X + iconBounds.Width);
+        Assert.InRange(linkGap, 0f, 20f);
+
+        state.ShowPromptSuggestionsReconnectHint = true;
+        session.PumpFrames(2);
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "composer-prompt-suggestion-reconnect-hint"));
+
+        state.SupportsNativePromptSuggestions = false;
+        state.ShowPromptSuggestionsReconnectHint = false;
+        session.PumpFrames(2);
+        Assert.Null(FindBySlot(mounted.Root.RootElement, "composer-prompt-suggestion-agent-row"));
+        var unsupportedHint = FindBySlot(mounted.Root.RootElement, "composer-prompt-suggestion-unsupported-hint");
+        Assert.NotNull(unsupportedHint);
+        Assert.Contains("Claude Code", CollectAllText(unsupportedHint!), StringComparison.Ordinal);
+
+        ClickElement(mounted, openSettingsLink);
+        session.PumpFrames(2);
+        Assert.Equal(1, openSettingsCount);
+    }
+
+    private static string CollectAllText(Element root)
+    {
+        var sb = new System.Text.StringBuilder();
+        Walk(root, sb);
+        return sb.ToString();
+
+        static void Walk(Element el, System.Text.StringBuilder builder)
+        {
+            if (el is TextElement textEl && !string.IsNullOrEmpty(textEl.Content))
+            {
+                builder.Append(textEl.Content).Append(' ');
+            }
+            else if (el.Children.Count == 0 && !string.IsNullOrEmpty(el.TextContent))
+            {
+                builder.Append(el.TextContent).Append(' ');
+            }
+
+            foreach (var child in el.Children)
+            {
+                Walk(child, builder);
+            }
+        }
+    }
+
+    [Fact]
     public void Composer_send_button_queues_during_active_turn_with_draft_and_handles_stopping_state()
     {
         using var session = AwTestApp.Fresh();
@@ -620,18 +728,33 @@ public sealed class AgentGuiAwTests
             Title = "Run command",
             WarningMessage = "Modifies git history",
             ForwardedChannelNotice = "Sent from Slack",
-            OnSelectActionOption = (_, id) => pickedOption = id,
+            OnSelectActionOption = (c, id) =>
+            {
+                pickedOption = id;
+                c.IsResolved = true;
+                c.ResolutionText = "Allow once";
+            },
         };
         permApproval.ActionOptions.Add(new AwApprovalActionOption("allow_once", "Allow once", "primary"));
         var permItem = new AwTimelineMessageItem { Id = "ap-perm", Kind = AwTimelineItemKind.Approval, Approval = permApproval };
         using var mountedPerm = session.MountNode(new AwAgentTimelineMessageRow { Item = permItem }, new Size(760, 260));
         session.PumpFrames(2);
+        var permCollapse = Assert.IsType<Element>(FindBySlot(mountedPerm.Root.RootElement, "approval-body-collapse"));
+        Assert.Equal("true", permCollapse.GetAttribute("data-expanded"));
+        Assert.Equal("1", permCollapse.GetAttribute("data-collapse-progress"));
         Assert.NotNull(FindBySlot(mountedPerm.Root.RootElement, "approval-warning-message"));
         Assert.NotNull(FindBySlot(mountedPerm.Root.RootElement, "approval-forwarded-notice"));
         var dynOpt = FindBySlot(mountedPerm.Root.RootElement, "approval-dynamic-option");
         Assert.NotNull(dynOpt);
         ClickElement(mountedPerm, dynOpt!);
+        session.PumpFrames(2);
         Assert.Equal("allow_once", pickedOption);
+        Assert.True(permApproval.IsResolved);
+        // Once resolved, the entire ToolPermission strip collapses away (no leftover header bar).
+        permCollapse = Assert.IsType<Element>(FindBySlot(mountedPerm.Root.RootElement, "approval-body-collapse"));
+        Assert.Equal("false", permCollapse.GetAttribute("data-expanded"));
+        Assert.Equal("0", permCollapse.GetAttribute("data-collapse-progress"));
+        Assert.Null(FindBySlot(mountedPerm.Root.RootElement, "timeline-approval-card"));
 
         var qApproval = new AwApprovalCardState
         {
@@ -945,5 +1068,533 @@ public sealed class AgentGuiAwTests
         {
             CollectBySlot(child, slotName, results);
         }
+    }
+
+    [Fact]
+    public void Dock_tab_shows_loading_done_and_attention_activity_from_ItemActivityService()
+    {
+        using var session = AwTestApp.Fresh();
+        var activity = new StubActivityService();
+        var project = new Project { Id = "proj-1", Name = "Octopus", Path = "/tmp/octopus" };
+        var item = new ProjectItem { Id = "agent-1", Kind = ProjectItemKind.Agent, Title = "Antigravity CLI", AgentId = "antigravity" };
+        project.Items.Add(item);
+
+        var registry = new AwTabContentRegistry((_, i) => new AwTabContentHandle(i.Id, i.Kind, new Div()));
+        using var dock = new AwProjectDockController(project, registry, activityService: activity);
+        dock.OpenItem(item, activate: true);
+
+        var workspaceView = new AwWorkspaceView { ProjectDock = dock, HasProject = true };
+        using var mounted = session.MountNode(workspaceView, new Size(920, 480));
+        session.PumpFrames(2);
+        Assert.Null(FindBySlot(mounted.Root.RootElement, "dock-tab-activity"));
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "dock-tab-icon"));
+
+        activity.ReportStatus(item.Id, ItemActivity.Working);
+        session.PumpFrames(2);
+        var workingEl = FindBySlot(mounted.Root.RootElement, "dock-tab-activity");
+        Assert.NotNull(workingEl);
+        Assert.Equal("running", workingEl!.GetAttribute("data-activity"));
+
+        activity.ReportStatus(item.Id, ItemActivity.Done);
+        session.PumpFrames(2);
+        var doneEl = FindBySlot(mounted.Root.RootElement, "dock-tab-activity");
+        Assert.NotNull(doneEl);
+        Assert.Equal("done", doneEl!.GetAttribute("data-activity"));
+
+        activity.ReportStatus(item.Id, ItemActivity.Waiting);
+        session.PumpFrames(2);
+        var waitingEl = FindBySlot(mounted.Root.RootElement, "dock-tab-activity");
+        Assert.NotNull(waitingEl);
+        Assert.Equal("attention", waitingEl!.GetAttribute("data-activity"));
+
+        activity.ReportStatus(item.Id, ItemActivity.Idle);
+        session.PumpFrames(2);
+        Assert.Null(FindBySlot(mounted.Root.RootElement, "dock-tab-activity"));
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "dock-tab-icon"));
+    }
+
+    [Fact]
+    public void Usage_popover_anchors_beneath_context_meter_and_queue_tray_renders_visible_rows()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var tabState = new AwAgentGuiTabState
+        {
+            AgentId = "antigravity",
+            AgentName = "Antigravity CLI",
+            StatusText = "运行中…",
+            IsBusy = true,
+            ContextUsedTokens = 99_000,
+            ContextWindowTokens = 1_050_000,
+        };
+        tabState.ContextUsageLabel = "9%";
+        tabState.ContextUsagePercent = 9.0;
+
+        var headerView = new AwAgentConversationHeaderView
+        {
+            State = tabState,
+            OnOpenHistory = () => { },
+            OnExportConversation = () => { },
+            OnClearTimeline = () => { },
+            OnCopyConversation = () => { },
+            OnOpenCollab = () => { },
+            OnForkSession = () => { },
+            OnOpenPlan = () => { },
+            OnNewSession = () => { },
+            OnDetachSession = () => { },
+            OnContinueInTerminal = () => { },
+        };
+
+        using var mountedHeader = session.MountNode(headerView, new Size(920, 420));
+        session.PumpFrames(2);
+
+        var headerEl = Assert.IsType<Element>(FindBySlot(mountedHeader.Root.RootElement, "agent-conversation-header"));
+        var meterEl = Assert.IsType<Element>(FindBySlot(mountedHeader.Root.RootElement, "agent-header-context-meter"));
+        ClickElement(mountedHeader, meterEl);
+        session.PumpFrames(2);
+
+        var popoverEl = Assert.IsType<Element>(FindBySlot(mountedHeader.Root.RootElement, "agent-usage-details-popover"));
+        var headerRect = headerEl.GetBoundingRect();
+        var meterRect = meterEl.GetBoundingRect();
+        var popoverRect = popoverEl.GetBoundingRect();
+        var meterCenterX = meterRect.X + (meterRect.Width * 0.5f);
+        var popoverCenterX = popoverRect.X + (popoverRect.Width * 0.5f);
+        Assert.True(
+            Math.Abs(popoverCenterX - meterCenterX) < 120f,
+            $"Expected usage popover center ({popoverCenterX}) near meter center ({meterCenterX}) within header width {headerRect.Width}.");
+
+        // Queued prompts tray renders visible non-collapsed row items (no blank white box).
+        var queueState = new AwQueuedPromptsState();
+        queueState.Enqueue(new AwComposerSendPayload("Follow-up prompt", [], "default", null, "m", "default", 1, false, false));
+        var trayView = new AwAgentQueuedPromptsTrayView { State = queueState };
+        using var mountedTray = session.MountNode(trayView, new Size(760, 240));
+        session.PumpFrames(2);
+
+        var rowEl = Assert.IsType<Element>(FindBySlot(mountedTray.Root.RootElement, "queue-item-row"));
+        var rowRect = rowEl.GetBoundingRect();
+        Assert.True(rowRect.Height >= 18f, $"Expected queued prompt row height >= 18px, got {rowRect.Height}.");
+    }
+
+    [Fact]
+    public void Pasted_image_inserts_localized_hash_placeholder_and_removes_on_chip_delete()
+    {
+        using var session = AwTestApp.Fresh();
+        AppLangResources.SetLanguage("zh-CN");
+
+        // Valid 1x1 transparent PNG
+        byte[] tinyPng =
+        [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+            0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+            0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+            0x42, 0x60, 0x82,
+        ];
+
+        var composerState = new AwComposerState
+        {
+            SupportsImageAttachments = true,
+            InputText = "看看",
+        };
+        var composer = new AwAgentComposerView
+        {
+            State = composerState,
+            ReadClipboardImageAsync = () => Task.FromResult<Bitmap?>(PngCodec.Decode(tinyPng)),
+        };
+
+        using var mounted = session.MountNode(composer, new Size(720, 260));
+        session.PumpFrames(2);
+
+        var inputHost = Assert.IsType<Element>(FindBySlot(mounted.Root.RootElement, "composer-input-host"));
+        ClickElement(mounted, inputHost);
+        session.PumpFrames(1);
+
+        var pasteMod = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        mounted.Window.TypeKey(PhysicalKey.KeyV, pasteMod);
+        session.PumpFrames(2);
+
+        Assert.Single(composerState.Attachments);
+        var firstChip = composerState.Attachments[0];
+        Assert.Equal("图1", firstChip.Label);
+        Assert.Contains("#图1", composerState.InputText, StringComparison.Ordinal);
+
+        // Focus must stay on the composer textarea immediately after pasting an image,
+        // and typing should continue right after the inserted #图1 token without re-clicking.
+        var inputEl = Assert.IsType<InputElement>(mounted.Root.FocusManager.FocusedElement);
+        Assert.True(inputEl.IsFocused);
+        mounted.Window.TypeText("说明");
+        session.PumpFrames(1);
+        Assert.Contains("#图1 说明", composerState.InputText, StringComparison.Ordinal);
+
+        // Paste a second image -> #图2
+        mounted.Window.TypeKey(PhysicalKey.KeyV, pasteMod);
+        session.PumpFrames(2);
+
+        Assert.Equal(2, composerState.Attachments.Count);
+        Assert.Equal("图2", composerState.Attachments[1].Label);
+        Assert.Contains("#图2", composerState.InputText, StringComparison.Ordinal);
+        Assert.Same(inputEl, mounted.Root.FocusManager.FocusedElement);
+        Assert.True(inputEl.IsFocused);
+
+        // Removing the first image chip removes #图1 from InputText while preserving #图2
+        // and restores focus back to the composer textarea.
+        var removeButtons = FindAllBySlot(mounted.Root.RootElement, "attachment-thumb-remove");
+        Assert.Equal(2, removeButtons.Count);
+        ClickElement(mounted, removeButtons[0]);
+        session.PumpFrames(2);
+
+        Assert.Single(composerState.Attachments);
+        Assert.DoesNotContain("#图1", composerState.InputText, StringComparison.Ordinal);
+        Assert.Contains("#图2", composerState.InputText, StringComparison.Ordinal);
+        Assert.Same(inputEl, mounted.Root.FocusManager.FocusedElement);
+        Assert.True(inputEl.IsFocused);
+    }
+
+    [Fact]
+    public async Task Pasted_image_async_clipboard_preserves_composer_focus_and_does_not_double_paste()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        AppLangResources.SetLanguage("zh-CN");
+
+        byte[] tinyPng =
+        [
+            0x89, 0x50, 0x4E, 0x47, 0x0D, 0x0A, 0x1A, 0x0A, 0x00, 0x00, 0x00, 0x0D, 0x49, 0x48, 0x44, 0x52,
+            0x00, 0x00, 0x00, 0x01, 0x00, 0x00, 0x00, 0x01, 0x08, 0x06, 0x00, 0x00, 0x00, 0x1F, 0x15, 0xC4,
+            0x89, 0x00, 0x00, 0x00, 0x0A, 0x49, 0x44, 0x41, 0x54, 0x78, 0x9C, 0x63, 0x00, 0x01, 0x00, 0x00,
+            0x05, 0x00, 0x01, 0x0D, 0x0A, 0x2D, 0xB4, 0x00, 0x00, 0x00, 0x00, 0x49, 0x45, 0x4E, 0x44, 0xAE,
+            0x42, 0x60, 0x82,
+        ];
+
+        var pendingBitmap = new TaskCompletionSource<Bitmap?>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var readCount = 0;
+        var composerState = new AwComposerState
+        {
+            SupportsImageAttachments = true,
+            InputText = "看看",
+        };
+        var composer = new AwAgentComposerView
+        {
+            State = composerState,
+            ReadClipboardImageAsync = () =>
+            {
+                readCount++;
+                return pendingBitmap.Task;
+            },
+        };
+
+        using var mounted = session.MountNode(composer, new Size(720, 260));
+        session.PumpFrames(2);
+
+        var inputHost = Assert.IsType<Element>(FindBySlot(mounted.Root.RootElement, "composer-input-host"));
+        ClickElement(mounted, inputHost);
+        session.PumpFrames(1);
+        var inputEl = Assert.IsType<InputElement>(mounted.Root.FocusManager.FocusedElement);
+
+        var pasteMod = OperatingSystem.IsMacOS() ? KeyModifiers.Meta : KeyModifiers.Control;
+        mounted.Window.TypeKey(PhysicalKey.KeyV, pasteMod);
+        session.PumpFrames(1);
+
+        Assert.Equal(1, readCount);
+        pendingBitmap.SetResult(PngCodec.Decode(tinyPng));
+        await Task.Delay(30, ct);
+        session.PumpFrames(3);
+
+        Assert.Single(composerState.Attachments);
+        Assert.Contains("#图1", composerState.InputText, StringComparison.Ordinal);
+        Assert.Same(inputEl, mounted.Root.FocusManager.FocusedElement);
+        Assert.True(inputEl.IsFocused);
+
+        mounted.Window.TypeText("后续");
+        session.PumpFrames(1);
+        Assert.Contains("#图1 后续", composerState.InputText, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Normal_local_terminal_hides_context_header_bar()
+    {
+        using var session = AwTestApp.Fresh();
+        var localState = new AwTerminalTabState { Title = "终端" };
+        Assert.False(localState.HasContextBar);
+
+        var view = new AwTerminalTabView { State = localState };
+        using var mounted = session.MountNode(view, new Size(800, 480));
+        session.PumpFrames(2);
+
+        Assert.Null(FindBySlot(mounted.Root.RootElement, "terminal-header"));
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "terminal-body-host"));
+    }
+
+    [Fact]
+    public async Task AcpSessionController_keeps_connecting_status_until_transport_start_completes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var activity = new StubActivityService();
+        var startGate = new TaskCompletionSource<AcpSessionStartResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transportFactory = new GatedTransportFactory(startGate.Task);
+
+        var state = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude Code",
+            WorkingDirectory = "/tmp/demo",
+        };
+        await using var controller = new AwAcpSessionController(
+            state,
+            transportFactory,
+            itemId: "agent-start-1",
+            activityService: activity);
+
+        var startTask = controller.EnsureStartedAsync(cancellationToken: ct);
+        await transportFactory.StartedCalling.Task.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        Assert.True(state.IsConnecting);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting), state.StatusText);
+        Assert.Equal(ItemActivity.Working, activity.Of("agent-start-1"));
+
+        startGate.SetResult(new AcpSessionStartResult
+        {
+            SessionId = "sess-1",
+            Kind = "new",
+        });
+
+        await startTask.WaitAsync(TimeSpan.FromSeconds(5), ct);
+
+        Assert.False(state.IsConnecting);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady), state.StatusText);
+        Assert.Equal(ItemActivity.Idle, activity.Of("agent-start-1"));
+    }
+
+    [Fact]
+    public void Mention_picker_two_level_root_drilldown_device_grouping_and_global_search_match_reference()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var picker = new AwMentionPickerState();
+        picker.AllItems.Add(new AwMentionRow("s-idle", "Idle Task", "@Idle Task", AwMentionCategory.Sessions, Subtitle: "gui · idle", AgentId: "codex", IsRunning: false));
+        picker.AllItems.Add(new AwMentionRow("s-run", "Active Build", "@Active Build", AwMentionCategory.Sessions, Subtitle: "main · running", AgentId: "claude", IsRunning: true));
+        picker.AllItems.Add(new AwMentionRow("s-third", "Third Session", "@Third Session", AwMentionCategory.Sessions, Subtitle: "gui · idle", AgentId: "claude", IsRunning: false));
+        picker.AllItems.Add(new AwMentionRow("agent:claude", "Claude Code", "@claude", AwMentionCategory.Agents, Subtitle: "ACP", AgentId: "claude"));
+        picker.AllItems.Add(new AwMentionRow("agent:codex", "Codex", "@codex", AwMentionCategory.Agents, Subtitle: "ACP", AgentId: "codex"));
+        picker.AllItems.Add(new AwMentionRow("dev1:claude", "MacMini/Claude Code", "@dev1:claude", AwMentionCategory.Devices, Subtitle: "MacMini", AgentId: "claude"));
+        picker.AllItems.Add(new AwMentionRow("dev1:codex", "MacMini/Codex", "@dev1:codex", AwMentionCategory.Devices, Subtitle: "MacMini", AgentId: "codex"));
+        picker.AllItems.Add(new AwMentionRow("dev2:agy", "LinuxBox/Antigravity CLI", "@dev2:agy", AwMentionCategory.Devices, Subtitle: "LinuxBox", AgentId: "agy"));
+        picker.AllItems.Add(new AwMentionRow("file:src/App.cs", "App.cs", "@src/App.cs", AwMentionCategory.Files, Subtitle: "src", FileIconKey: "csharp"));
+        picker.AllItems.Add(new AwMentionRow("file:src/Program.cs", "Program.cs", "@src/Program.cs", AwMentionCategory.Files, Subtitle: "src", FileIconKey: "csharp"));
+        picker.AllItems.Add(new AwMentionRow("file:docs/README.md", "README.md", "@docs/README.md", AwMentionCategory.Files, Subtitle: "docs", FileIconKey: "markdown"));
+        picker.AllItems.Add(new AwMentionRow("skill:review", "PR Review", "@review", AwMentionCategory.Plugins, Subtitle: "Code review skill", BadgeText: "Skill"));
+
+        picker.OpenMention(string.Empty);
+
+        // 1. Root mode: Suggested (up to 2 sessions running-first + 2 files, with semantic badges) + 5 Browse categories.
+        Assert.True(picker.IsRootMode);
+        var rootRows = picker.DisplayRows;
+        var suggestedRows = rootRows.Where(static r => r.IsSuggestion).ToList();
+        Assert.Equal(4, suggestedRows.Count);
+        Assert.Equal("s-run", suggestedRows[0].Source?.Id);
+        Assert.True(suggestedRows[0].ShowStatusDot);
+        Assert.True(suggestedRows[0].IsStatusRunning);
+        Assert.True(suggestedRows[0].HasBadge);
+        Assert.Equal("s-idle", suggestedRows[1].Source?.Id);
+        Assert.Equal("file:src/App.cs", suggestedRows[2].Source?.Id);
+        Assert.True(suggestedRows[2].IsFileSubtitleMono);
+        Assert.Equal("file:src/Program.cs", suggestedRows[3].Source?.Id);
+
+        var categoryEntries = rootRows.Where(static r => r.IsCategoryEntry).ToList();
+        Assert.Equal(
+            [
+                AwMentionCategory.Sessions,
+                AwMentionCategory.Files,
+                AwMentionCategory.Agents,
+                AwMentionCategory.Devices,
+                AwMentionCategory.Plugins,
+            ],
+            categoryEntries.Select(static c => c.Category).ToArray());
+
+        // 2. Navigate across selectable rows (skipping section headers) onto Devices and drill in.
+        Assert.Equal("s-run", picker.SelectedDisplayRow?.Source?.Id);
+        for (var i = 0; i < 7; i++)
+        {
+            Assert.True(picker.MoveSelection(1));
+        }
+
+        Assert.True(picker.SelectedDisplayRow?.IsCategoryEntry);
+        Assert.Equal(AwMentionCategory.Devices, picker.SelectedDisplayRow?.Category);
+        Assert.True(picker.TryDrillIntoSelected());
+        Assert.True(picker.IsInCategory);
+        Assert.Equal(AwMentionCategory.Devices, picker.ActiveCategory);
+
+        // 3. Devices Level 2 groups agents under device headers with "@Agent" titles and "New branch" subtitles.
+        var deviceRows = picker.DisplayRows;
+        var deviceHeaders = deviceRows.Where(static r => r.IsSectionHeader).Select(static r => r.Title).ToList();
+        Assert.Equal(["MacMini", "LinuxBox"], deviceHeaders);
+        var deviceSuggestions = deviceRows.Where(static r => r.IsSuggestion).ToList();
+        Assert.Equal(3, deviceSuggestions.Count);
+        Assert.Equal("@Claude Code", deviceSuggestions[0].Title);
+        Assert.Equal(AppLangResources.Get(AppLangResourceKind.MentionPickerDeviceNewBranchShort), deviceSuggestions[0].Subtitle);
+        Assert.False(deviceSuggestions[0].HasBadge);
+
+        // 4. Going back restores Root mode and places selection back on the Devices category entry.
+        Assert.True(picker.TryGoBack());
+        Assert.True(picker.IsRootMode);
+        Assert.True(picker.SelectedDisplayRow?.IsCategoryEntry);
+        Assert.Equal(AwMentionCategory.Devices, picker.SelectedDisplayRow?.Category);
+
+        // 5. Typing a query in Root switches to grouped Global Search in priority order without per-row badges.
+        picker.OpenMention("a", preserveCategory: true);
+        Assert.True(picker.IsSearchMode);
+        var searchSections = picker.DisplayRows.Where(static r => r.IsSectionHeader).Select(static r => r.Category).ToList();
+        Assert.Equal(
+            [
+                AwMentionCategory.Sessions,
+                AwMentionCategory.Files,
+                AwMentionCategory.Agents,
+                AwMentionCategory.Devices,
+            ],
+            searchSections);
+        Assert.All(picker.DisplayRows.Where(static r => r.IsSuggestion), static r => Assert.False(r.HasBadge));
+    }
+
+    [Fact]
+    public void Mention_picker_empty_category_fallback_and_view_rendering()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var picker = new AwMentionPickerState();
+        picker.AllItems.Add(new AwMentionRow("agent:codex", "Codex", "@codex", AwMentionCategory.Agents, Subtitle: "ACP", AgentId: "codex"));
+        picker.AllItems.Add(new AwMentionRow("file:src/App.cs", "App.cs", "@src/App.cs", AwMentionCategory.Files, Subtitle: "src/App.cs", FileIconKey: ".cs"));
+
+        var view = new AwMentionPickerView { State = picker };
+        using var mounted = session.MountNode(view, new Size(720, 420));
+
+        picker.OpenMention(string.Empty);
+        session.PumpFrames(2);
+
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "mention-picker-view"));
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "mention-picker-header"));
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "mention-picker-summary"));
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "mention-picker-section"));
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "mention-picker-footer"));
+        Assert.Null(FindBySlot(mounted.Root.RootElement, "mention-picker-back"));
+
+        // Drill into Files, then type "codex" while preserving category -> empty category state with Search All action.
+        picker.EnterCategory(AwMentionCategory.Files);
+        picker.OpenMention("codex", preserveCategory: true);
+        session.PumpFrames(2);
+
+        Assert.True(picker.IsInCategory);
+        Assert.True(picker.ShowEmptyCategoryState);
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "mention-picker-back"));
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "mention-picker-empty"));
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "mention-picker-search-all"));
+
+        // Selecting highlighted in empty-category state searches all categories and reveals Codex.
+        Assert.True(view.SelectHighlighted());
+        session.PumpFrames(2);
+
+        Assert.False(picker.IsInCategory);
+        Assert.False(picker.ShowEmptyCategoryState);
+        var match = Assert.Single(picker.DisplayRows, static r => r.IsSuggestion);
+        Assert.Equal("agent:codex", match.Source?.Id);
+    }
+
+    private sealed class StubActivityService : IItemActivityService
+    {
+        private readonly Dictionary<string, ItemActivity> _states = new(StringComparer.Ordinal);
+
+        public event EventHandler<string>? Changed;
+
+        public event EventHandler<string>? TurnCancelled
+        {
+            add { }
+            remove { }
+        }
+
+        public ItemActivity Of(string itemId) =>
+            _states.TryGetValue(itemId, out var a) ? a : ItemActivity.Idle;
+
+        public void ReportTitle(string itemId, string? title) { }
+
+        public void ReportRemote(string itemId, ItemActivity activity) => ReportStatus(itemId, activity);
+
+        public void ReportStatus(string itemId, ItemActivity activity)
+        {
+            _states[itemId] = activity;
+            Changed?.Invoke(this, itemId);
+        }
+
+        public void MarkSeen(string itemId)
+        {
+            if (_states.TryGetValue(itemId, out var current) && current == ItemActivity.Done)
+            {
+                _states[itemId] = ItemActivity.Idle;
+                Changed?.Invoke(this, itemId);
+            }
+        }
+
+        public void ReportExit(string itemId) => ReportStatus(itemId, ItemActivity.Idle);
+    }
+
+    private sealed class GatedTransportFactory(Task<AcpSessionStartResult> startTask) : IAwAgentTransportFactory
+    {
+        public TaskCompletionSource<bool> StartedCalling { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public IAwAgentTransport Create(string agentId) => new GatedTransport(startTask, StartedCalling);
+    }
+
+    private sealed class GatedTransport(
+        Task<AcpSessionStartResult> startTask,
+        TaskCompletionSource<bool> startedCalling) : IAwAgentTransport
+    {
+        public string SourceLabel => "test";
+
+        public int ProtocolVersion => 2;
+
+        public bool IsConnected => startTask.IsCompletedSuccessfully;
+
+        public string? SessionId => startTask.IsCompletedSuccessfully ? startTask.Result.SessionId : null;
+
+        public AcpSessionModeState? Modes => null;
+
+        public AcpSessionModelState? Models => null;
+
+        public IReadOnlyList<AcpSessionConfigOption> ConfigOptions => [];
+
+        public IReadOnlyList<AcpAvailableCommand> AvailableCommands => [];
+
+        public event Action<AcpRuntimeEvent>? EventReceived
+        {
+            add { }
+            remove { }
+        }
+
+        public Task<AcpSessionStartResult> StartAsync(
+            AwAgentTransportStartRequest request,
+            AcpSessionCallbacks callbacks,
+            CancellationToken cancellationToken = default)
+        {
+            startedCalling.TrySetResult(true);
+            return startTask;
+        }
+
+        public Task<AcpPromptResult> PromptAsync(
+            string text,
+            IReadOnlyList<AcpPromptAttachment>? attachments = null,
+            Action? onPromptWritten = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(new AcpPromptResult { StopReason = "end_turn" });
+
+        public Task CancelAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task SetModeAsync(string modeId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task SetModelAsync(string modelId, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task SetConfigOptionAsync(string configId, string value, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public Task SetBooleanConfigOptionAsync(string configId, bool value, CancellationToken cancellationToken = default) => Task.CompletedTask;
+
+        public ValueTask DisposeAsync() => ValueTask.CompletedTask;
     }
 }

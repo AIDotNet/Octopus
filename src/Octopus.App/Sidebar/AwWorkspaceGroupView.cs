@@ -22,6 +22,10 @@ public sealed class AwWorkspaceGroupView : Component
 
     public bool IsExpanded { get; set; } = true;
 
+    public string? DraggingSessionId { get; set; }
+
+    public Func<bool>? ShouldSuppressClick { get; set; }
+
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
@@ -203,15 +207,28 @@ public sealed class AwWorkspaceGroupView : Component
             }
             else
             {
+                var tierCounts = new Dictionary<(string WorkspaceId, bool IsPinned), int>();
+                for (var i = 0; i < Sessions.Count; i++)
+                {
+                    var tierKey = (Sessions[i].WorkspaceId ?? string.Empty, Sessions[i].IsPinned);
+                    tierCounts[tierKey] = tierCounts.TryGetValue(tierKey, out var count) ? count + 1 : 1;
+                }
+
                 foreach (var session in Sessions)
                 {
+                    var canReorder = tierCounts[(session.WorkspaceId ?? string.Empty, session.IsPinned)] >= 2;
                     itemsList.Add(new AwItemRowView
                     {
+                        Key = $"session-{session.Id}",
                         Item = session,
                         State = State,
                         IsActive = string.Equals(State?.ActiveSessionId, session.Id, StringComparison.Ordinal),
                         IsSubagentsExpanded = State?.AreSubagentsExpanded(session.Id) == true,
                         IsFinishedSubagentsExpanded = State?.AreFinishedSubagentsExpanded(session.Id) == true,
+                        IsTopLevel = true,
+                        CanReorder = canReorder,
+                        IsDragging = string.Equals(DraggingSessionId, session.Id, StringComparison.Ordinal),
+                        ShouldSuppressClick = ShouldSuppressClick,
                     });
                 }
             }
@@ -279,7 +296,9 @@ public sealed class AwWorkspaceGroupView : Component
         && Equals(o.Workspace, Workspace)
         && ReferenceEquals(o.Sessions, Sessions)
         && ReferenceEquals(o.State, State)
-        && o.IsExpanded == IsExpanded;
+        && o.IsExpanded == IsExpanded
+        && string.Equals(o.DraggingSessionId, DraggingSessionId, StringComparison.Ordinal)
+        && ReferenceEquals(o.ShouldSuppressClick, ShouldSuppressClick);
 
     protected override void AdoptProps(Component other)
     {
@@ -288,5 +307,7 @@ public sealed class AwWorkspaceGroupView : Component
         Sessions = o.Sessions;
         State = o.State;
         IsExpanded = o.IsExpanded;
+        DraggingSessionId = o.DraggingSessionId;
+        ShouldSuppressClick = o.ShouldSuppressClick;
     }
 }

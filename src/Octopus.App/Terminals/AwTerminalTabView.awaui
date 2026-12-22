@@ -8,109 +8,96 @@
 @using Octopus.Terminal.AwAUI.CommandBlocks
 
 <div class="aw-terminal-tab" data-slot="terminal-tab-view">
-    <div class="aw-terminal-header" data-slot="terminal-header">
-        <div class="aw-terminal-header-left">
-            <span class="@StatusDotClass" data-slot="terminal-status-dot"></span>
+    @if (State.HasContextBar)
+    {
+        <div class="aw-terminal-header" data-slot="terminal-header">
+            <div class="aw-terminal-header-left">
+                @if (State.IsTeamReadOnlyViewer)
+                {
+                    <span class="aw-terminal-pill warning" data-slot="terminal-readonly-badge">
+                        <Icon Document="@ArcIcons.Eye" Size="12px" />
+                        <text>@State.TeamReadOnlyBadgeText</text>
+                    </span>
+                }
 
-            @if (!string.IsNullOrWhiteSpace(EffectiveTitle))
-            {
-                <text style="font-size: var(--arc-type-xs); font-weight: 600;">@EffectiveTitle</text>
-            }
+                @if (State.IsSandboxed)
+                {
+                    <span class="aw-terminal-pill" data-slot="terminal-sandbox-badge">
+                        <Icon Document="@ArcIcons.Box" Size="12px" />
+                        <text>@State.SandboxBadgeText</text>
+                    </span>
+                }
 
-            @if (!State.HasError && State.HasStatusText && !State.IsRunning)
-            {
-                <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted);" data-slot="terminal-status-text">
-                    @State.StatusText
-                </text>
-            }
+                @if (State.HasWorkspaceContext && !string.IsNullOrWhiteSpace(State.WorkspaceBranch))
+                {
+                    <span class="aw-terminal-pill accent" data-slot="terminal-branch-badge">
+                        <Icon Document="@ArcIcons.GitBranch" Size="12px" />
+                        <text>@State.WorkspaceBranch</text>
+                    </span>
+                }
 
-            @if (State.IsTeamReadOnlyViewer)
-            {
-                <span class="aw-terminal-pill warning" data-slot="terminal-readonly-badge">
-                    <Icon Document="@ArcIcons.Eye" Size="12px" />
-                    <text>@State.TeamReadOnlyBadgeText</text>
-                </span>
-            }
-
-            @if (State.IsSandboxed)
-            {
-                <span class="aw-terminal-pill" data-slot="terminal-sandbox-badge">
-                    <Icon Document="@ArcIcons.Box" Size="12px" />
-                    <text>@State.SandboxBadgeText</text>
-                </span>
-            }
-
-            @if (State.HasWorkspaceContext && !string.IsNullOrWhiteSpace(State.WorkspaceBranch))
-            {
-                <span class="aw-terminal-pill accent" data-slot="terminal-branch-badge">
-                    <Icon Document="@ArcIcons.GitBranch" Size="12px" />
-                    <text>@State.WorkspaceBranch</text>
-                </span>
-            }
-
-            @if (State.HasWorkspaceContext && !string.IsNullOrWhiteSpace(State.WorkspaceShortPath))
-            {
-                <ArcButton Variant="ButtonVariant.Ghost"
-                        Size="ControlSize.Small"
-                        OnClick="HandleRevealWorkspaceClick">
-                    <text style="font-family: var(--arc-font-mono); font-size: var(--arc-type-xs); color: var(--arc-text-muted);">
-                        @State.WorkspaceShortPath
-                    </text>
-                </ArcButton>
-            }
-
-            @foreach (var port in State.SandboxPorts)
-            {
-                <div @key="@port.Url" data-slot="terminal-port-pill">
+                @if (State.HasWorkspaceContext && !string.IsNullOrWhiteSpace(State.WorkspaceShortPath))
+                {
                     <ArcButton Variant="ButtonVariant.Ghost"
                             Size="ControlSize.Small"
-                            OnClick="@(_ => OnOpenSandboxPort?.Invoke(port.Url))">
-                        <Icon Document="@ArcIcons.Globe" Size="11px" />
-                        <text style="margin-left: 3px; font-family: var(--arc-font-mono); font-size: var(--arc-type-xs);">
-                            @port.Label
+                            OnClick="HandleRevealWorkspaceClick">
+                        <text style="font-family: var(--arc-font-mono); font-size: var(--arc-type-xs); color: var(--arc-text-muted);">
+                            @State.WorkspaceShortPath
                         </text>
                     </ArcButton>
-                </div>
-            }
+                }
 
-            @if (State.HasTask)
-            {
-                <span class="aw-terminal-pill" data-slot="terminal-task-badge">
-                    @if (!string.IsNullOrWhiteSpace(State.TaskKey))
-                    {
-                        <text style="font-family: var(--arc-font-mono);">@State.TaskKey</text>
-                    }
-                    @if (!string.IsNullOrWhiteSpace(State.TaskTitle))
-                    {
-                        <text style="color: var(--arc-text-secondary); font-weight: 400;">@State.TaskTitle</text>
-                    }
-                </span>
-            }
-
-            @if (State.HasAttachedMcpServers)
-            {
-                <Popover Open="@IsMcpOpen" OpenChanged="HandleMcpOpenChanged">
-                    <PopoverTrigger>
-                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small">
-                            <Icon Document="@ArcIcons.Package" Size="11px" />
-                            <text style="margin-left: 4px; font-size: var(--arc-type-xs); font-weight: 600;">
-                                @State.AttachedMcpBadgeText
+                @foreach (var port in State.SandboxPorts)
+                {
+                    <div @key="@port.Url" data-slot="terminal-port-pill">
+                        <ArcButton Variant="ButtonVariant.Ghost"
+                                Size="ControlSize.Small"
+                                OnClick="@(_ => OnOpenSandboxPort?.Invoke(port.Url))">
+                            <Icon Document="@ArcIcons.Globe" Size="11px" />
+                            <text style="margin-left: 3px; font-family: var(--arc-font-mono); font-size: var(--arc-type-xs);">
+                                @port.Label
                             </text>
                         </ArcButton>
-                    </PopoverTrigger>
-                    <PopoverContent>
-                        <div style="width: 320px; display: flex; flex-direction: column; gap: 6px; padding: 8px;">
-                            <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
-                                <text style="font-size: var(--arc-type-sm); font-weight: 600;">
-                                    @AppLangResources.Get(AppLangResourceKind.SessionMcpTitle)
+                    </div>
+                }
+
+                @if (State.HasTask)
+                {
+                    <span class="aw-terminal-pill" data-slot="terminal-task-badge">
+                        @if (!string.IsNullOrWhiteSpace(State.TaskKey))
+                        {
+                            <text style="font-family: var(--arc-font-mono);">@State.TaskKey</text>
+                        }
+                        @if (!string.IsNullOrWhiteSpace(State.TaskTitle))
+                        {
+                            <text style="color: var(--arc-text-secondary); font-weight: 400;">@State.TaskTitle</text>
+                        }
+                    </span>
+                }
+
+                @if (State.HasAttachedMcpServers)
+                {
+                    <Popover Open="@IsMcpOpen" OpenChanged="HandleMcpOpenChanged">
+                        <PopoverTrigger>
+                            <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small">
+                                <Icon Document="@ArcIcons.Package" Size="11px" />
+                                <text style="margin-left: 4px; font-size: var(--arc-type-xs); font-weight: 600;">
+                                    @State.AttachedMcpBadgeText
                                 </text>
-                                @if (!string.IsNullOrWhiteSpace(State.SessionMcpOverrideBadgeText))
-                                {
-                                    <Badge Variant="BadgeVariant.Secondary">@State.SessionMcpOverrideBadgeText</Badge>
-                                }
-                            </div>
-                            <ScrollArea MaxHeight="@("200px")">
-                                <div style="display: flex; flex-direction: column; gap: 4px;">
+                            </ArcButton>
+                        </PopoverTrigger>
+                        <PopoverContent>
+                            <div style="width: 320px; display: flex; flex-direction: column; gap: 6px; padding: 8px;">
+                                <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between;">
+                                    <text style="font-size: var(--arc-type-sm); font-weight: 600;">
+                                        @AppLangResources.Get(AppLangResourceKind.SessionMcpTitle)
+                                    </text>
+                                    @if (!string.IsNullOrWhiteSpace(State.SessionMcpOverrideBadgeText))
+                                    {
+                                        <Badge Variant="BadgeVariant.Secondary">@State.SessionMcpOverrideBadgeText</Badge>
+                                    }
+                                </div>
+                                <div style="max-height: 200px; overflow-y: auto; display: flex; flex-direction: column; gap: 4px;">
                                     @foreach (var server in State.AttachedMcpServers)
                                     {
                                         <div @key="@server.Id"
@@ -132,63 +119,25 @@
                                         </div>
                                     }
                                 </div>
-                            </ScrollArea>
-                            <text style="font-size: 11px; color: var(--arc-text-muted);">
-                                @AppLangResources.Get(AppLangResourceKind.SessionMcpTerminalReadOnlyHint)
-                            </text>
-                        </div>
-                    </PopoverContent>
-                </Popover>
-            }
+                                <text style="font-size: 11px; color: var(--arc-text-muted);">
+                                    @AppLangResources.Get(AppLangResourceKind.SessionMcpTerminalReadOnlyHint)
+                                </text>
+                            </div>
+                        </PopoverContent>
+                    </Popover>
+                }
 
-            @if (State.HasTaskUrl)
-            {
-                <ArcButton Variant="ButtonVariant.Ghost"
-                        Size="ControlSize.Small"
-                        OnClick="@(_ => OnOpenTaskUrl?.Invoke(State.TaskUrl))">
-                    <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
-                </ArcButton>
-            }
-        </div>
-
-        <div class="aw-terminal-header-actions" data-slot="terminal-toolbar-actions">
-            <div data-slot="terminal-find-btn">
-                <ArcButton Variant="ButtonVariant.Ghost"
-                        Size="ControlSize.Small"
-                        OnClick="HandleToggleSearchClick">
-                    <Icon Document="@ArcIcons.Search" Size="13px" />
-                </ArcButton>
-            </div>
-            <div data-slot="terminal-paste-btn">
-                <ArcButton Variant="ButtonVariant.Ghost"
-                        Size="ControlSize.Small"
-                        OnClick="HandlePasteClick">
-                    <Icon Document="@ArcIcons.ClipboardPaste" Size="13px" />
-                </ArcButton>
-            </div>
-            <div data-slot="terminal-clear-btn">
-                <ArcButton Variant="ButtonVariant.Ghost"
-                        Size="ControlSize.Small"
-                        OnClick="HandleClearClick">
-                    <Icon Document="@ArcIcons.Eraser" Size="13px" />
-                </ArcButton>
-            </div>
-            <div data-slot="terminal-split-btn">
-                <ArcButton Variant="ButtonVariant.Ghost"
-                        Size="ControlSize.Small"
-                        OnClick="HandleSplitRightClick">
-                    <Icon Document="@ArcIcons.Columns2" Size="13px" />
-                </ArcButton>
-            </div>
-            <div data-slot="terminal-restart-btn">
-                <ArcButton Variant="ButtonVariant.Ghost"
-                        Size="ControlSize.Small"
-                        OnClick="HandleRestartClick">
-                    <Icon Document="@ArcIcons.RotateCw" Size="13px" />
-                </ArcButton>
+                @if (State.HasTaskUrl)
+                {
+                    <ArcButton Variant="ButtonVariant.Ghost"
+                            Size="ControlSize.Small"
+                            OnClick="@(_ => OnOpenTaskUrl?.Invoke(State.TaskUrl))">
+                        <Icon Document="@ArcIcons.ExternalLink" Size="12px" />
+                    </ArcButton>
+                }
             </div>
         </div>
-    </div>
+    }
 
     @if (State.PendingPaste is { } pendingPaste)
     {
@@ -382,35 +331,10 @@
     private Func<IReadOnlyList<string>, Task>? EffectiveExternalFilesDropped =>
         OnExternalFilesDropped ?? State.OnExternalFilesDropped;
 
-    private string EffectiveTitle =>
-        !string.IsNullOrWhiteSpace(State.Title)
-            ? State.Title
-            : (_terminal.Title ?? AppLangResources.Get(AppLangResourceKind.Terminals));
-
     private string CommandBlockContextMenuStyle =>
         string.Create(
             CultureInfo.InvariantCulture,
             $"left: {_contextMenuX:0.##}px; top: {_contextMenuY:0.##}px;");
-
-    private string StatusDotClass
-    {
-        get
-        {
-            if (State.HasError)
-            {
-                return "aw-terminal-status-dot error";
-            }
-
-            if (State.IsRunning || _terminal.IsRunning)
-            {
-                return "aw-terminal-status-dot running";
-            }
-
-            return State.ExitCode.HasValue
-                ? "aw-terminal-status-dot exited"
-                : "aw-terminal-status-dot";
-        }
-    }
 
     public void OpenSearch()
     {
@@ -1040,71 +964,6 @@
     private void HandleRevealWorkspaceClick(global::AwAUI.UI.PointerEvent e)
     {
         OnRevealWorkspace?.Invoke();
-    }
-
-    private void HandleToggleSearchClick(global::AwAUI.UI.PointerEvent e)
-    {
-        if (State.IsSearchOpen || _terminal.IsSearchOpen)
-        {
-            CloseSearch();
-        }
-        else
-        {
-            OpenSearch();
-        }
-    }
-
-    private void HandlePasteClick(global::AwAUI.UI.PointerEvent e)
-    {
-        if (ReadClipboardTextAsync is null)
-        {
-            OnPasteRequested?.Invoke(string.Empty);
-            return;
-        }
-
-        _ = PasteFromClipboardAsync();
-    }
-
-    private async Task PasteFromClipboardAsync()
-    {
-        if (ReadClipboardTextAsync is null)
-        {
-            return;
-        }
-
-        var text = await ReadClipboardTextAsync().ConfigureAwait(true);
-        if (string.IsNullOrEmpty(text) || !IsMounted)
-        {
-            return;
-        }
-
-        if (TerminalPasteGuard.NeedsConfirmation(text, bracketedPaste: false, State.ConfirmMultilinePaste))
-        {
-            var allowed = await ConfirmMultilinePasteAsync(text, TerminalPasteGuard.Preview(text)).ConfigureAwait(true);
-            if (!allowed || !IsMounted)
-            {
-                return;
-            }
-        }
-
-        PasteText(text);
-    }
-
-    private void HandleClearClick(global::AwAUI.UI.PointerEvent e)
-    {
-        ClearScreen();
-    }
-
-    private void HandleSplitRightClick(global::AwAUI.UI.PointerEvent e)
-    {
-        OnSplitRightRequested?.Invoke();
-    }
-
-    private void HandleRestartClick(global::AwAUI.UI.PointerEvent e)
-    {
-        _ = RestartAsync();
-        OnRestartRequested?.Invoke();
-        Invalidate();
     }
 
     private void HandleSearchQueryChanged(string query)

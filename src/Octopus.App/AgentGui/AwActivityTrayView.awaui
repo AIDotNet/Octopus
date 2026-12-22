@@ -66,6 +66,8 @@
                 {
                     <div class="aw-activity-mini-progress" data-slot="activity-tray-mini-progress">
                         <div class="@(State.HasFailed ? "aw-activity-mini-progress-fill failed" : State.IsAllWorkflowTasksCompleted ? "aw-activity-mini-progress-fill done" : "aw-activity-mini-progress-fill")"
+                             data-slot="activity-tray-mini-progress-fill"
+                             data-done="@(State.IsAllWorkflowTasksCompleted ? "true" : "false")"
                              style="@($"width: {WorkflowProgressPercentStyle};")"></div>
                     </div>
                     <span class="@(State.IsAllWorkflowTasksCompleted ? "aw-activity-ratio-badge done" : "aw-activity-ratio-badge")"
@@ -96,16 +98,6 @@
                     </span>
                 </div>
             </div>
-
-            @if (State.HasWorkflowTasks)
-            {
-                <div class="aw-activity-progress-track" data-slot="activity-tray-progress-bar">
-                    <div class="@(State.HasFailed ? "aw-activity-progress-fill failed" : State.IsAllWorkflowTasksCompleted ? "aw-activity-progress-fill done" : "aw-activity-progress-fill")"
-                         data-slot="activity-tray-progress-fill"
-                         data-done="@(State.IsAllWorkflowTasksCompleted ? "true" : "false")"
-                         style="@($"width: {WorkflowProgressPercentStyle};")"></div>
-                </div>
-            }
         </div>
 
         <!-- Expanded unified list (smoothly glides open/closed and stays bounded above Composer) -->

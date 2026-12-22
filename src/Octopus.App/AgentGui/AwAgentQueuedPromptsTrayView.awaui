@@ -55,22 +55,21 @@
                               LazyMount="true"
                               DataSlot="queue-tray-collapse">
             <div class="aw-queue-items-list" data-slot="queue-items-list">
-                <ScrollArea MaxHeight="@("168px")">
-                    <div style="display: flex; flex-direction: column; gap: 2px;">
-                        @for (var i = 0; i < State.QueuedPrompts.Count; i++)
-                        {
-                            var item = State.QueuedPrompts[i];
-                            var index = i;
-                            var canMoveUp = index > 0;
-                            var canMoveDown = index < State.QueuedPrompts.Count - 1;
-                            <div @key="@item.Id" class="aw-queue-item" data-slot="queue-item-row">
-                                <span class="@(index == 0 ? "aw-queue-index next" : "aw-queue-index")">
-                                    @(index + 1)
-                                </span>
+                <div class="aw-queue-items-scroll">
+                    @for (var i = 0; i < State.QueuedPrompts.Count; i++)
+                    {
+                        var item = State.QueuedPrompts[i];
+                        var index = i;
+                        var canMoveUp = index > 0;
+                        var canMoveDown = index < State.QueuedPrompts.Count - 1;
+                        <div @key="@item.Id" class="aw-queue-item" data-slot="queue-item-row">
+                            <span class="@(index == 0 ? "aw-queue-index next" : "aw-queue-index")">
+                                @(index + 1)
+                            </span>
 
-                                <text style="flex: 1; font-size: var(--arc-type-xs); color: var(--arc-foreground);">
-                                    @item.PreviewText
-                                </text>
+                            <text class="aw-queue-item-preview">
+                                @item.PreviewText
+                            </text>
 
                                 @if (item.HasQuotes)
                                 {
@@ -134,9 +133,8 @@
                                     </span>
                                 </div>
                             </div>
-                        }
-                    </div>
-                </ScrollArea>
+                    }
+                </div>
             </div>
         </AwCollapsibleSection>
     </div>
