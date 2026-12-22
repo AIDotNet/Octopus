@@ -47,6 +47,50 @@ public static class FilePathDetector
         return null;
     }
 
+    /// <summary>
+    /// Resolves a single explicit link target (e.g. a hovered Markdown link URL or <c>file://</c> URI) to a local
+    /// file path reference when it is not an external web/mail/anchor URL and passes <paramref name="exists"/>.
+    /// </summary>
+    public static FilePathReference? ResolveTarget(string? rawTarget, string? workingDirectory, Func<string, bool>? exists = null)
+    {
+        if (string.IsNullOrWhiteSpace(rawTarget))
+        {
+            return null;
+        }
+
+        var target = rawTarget.Trim();
+        // Strip optional markdown title: `(path "title")` or `<path>`
+        if (target.StartsWith('<') && target.EndsWith('>') && target.Length > 2)
+        {
+            target = target[1..^1].Trim();
+        }
+        else if (target.IndexOf(" \"", StringComparison.Ordinal) is > 0 and var titleIdx)
+        {
+            target = target[..titleIdx].Trim();
+        }
+
+        if (target.Length == 0
+            || target.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
+            || target.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
+            || target.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)
+            || target.StartsWith('#'))
+        {
+            return null;
+        }
+
+        if (TryResolve(target, workingDirectory, out var resolvedPath, out var line)
+            && (exists is null || exists(resolvedPath)))
+        {
+            var displayToken = Path.GetFileName(resolvedPath);
+            return new FilePathReference(
+                string.IsNullOrEmpty(displayToken) ? target : displayToken,
+                resolvedPath,
+                line);
+        }
+
+        return null;
+    }
+
     private static FilePathReference? FindFirstMarkdownLinkPath(string text, string? workingDirectory, Func<string, bool>? exists)
     {
         var search = 0;
@@ -66,38 +110,10 @@ public static class FilePathDetector
             }
 
             search = targetEnd + 1;
-            var rawTarget = text[targetStart..targetEnd].Trim();
-            if (rawTarget.Length == 0)
+            var rawTarget = text[targetStart..targetEnd];
+            if (ResolveTarget(rawTarget, workingDirectory, exists) is { } matched)
             {
-                continue;
-            }
-
-            // Strip optional markdown title: `(path "title")`
-            if (rawTarget.StartsWith('<') && rawTarget.EndsWith('>'))
-            {
-                rawTarget = rawTarget[1..^1].Trim();
-            }
-            else if (rawTarget.IndexOf(" \"", StringComparison.Ordinal) is > 0 and var titleIdx)
-            {
-                rawTarget = rawTarget[..titleIdx].Trim();
-            }
-
-            if (rawTarget.StartsWith("http://", StringComparison.OrdinalIgnoreCase)
-                || rawTarget.StartsWith("https://", StringComparison.OrdinalIgnoreCase)
-                || rawTarget.StartsWith("mailto:", StringComparison.OrdinalIgnoreCase)
-                || rawTarget.StartsWith('#'))
-            {
-                continue;
-            }
-
-            if (TryResolve(rawTarget, workingDirectory, out var resolvedPath, out var line)
-                && (exists is null || exists(resolvedPath)))
-            {
-                var displayToken = Path.GetFileName(resolvedPath);
-                return new FilePathReference(
-                    string.IsNullOrEmpty(displayToken) ? rawTarget : displayToken,
-                    resolvedPath,
-                    line);
+                return matched;
             }
         }
 

@@ -1137,14 +1137,20 @@
 
     private bool IsHostCurrentlyVisible => HostState?.IsHostVisible ?? true;
     private bool _contextMenuOpened;
+    private bool _isContextMenuOpen;
+    private string? _hoveredLinkUrl;
+    private string? _contextMenuHoveredLinkUrl;
+    private readonly HashSet<StreamMark.AwAUI.MarkdownView> _subscribedHoverViews = [];
     private IReadOnlyList<ArcMenuItem>? _cachedContextMenuItems;
     private AwTimelineMessageItem? _cachedMenuItemRef;
     private string? _cachedMenuText;
     private string? _cachedMenuWorkingDir;
     private bool _cachedMenuLocalEnabled;
     private bool _cachedMenuWasStreaming;
+    private string? _cachedMenuHoveredLinkUrl;
+    private string? _cachedMenuSelectedText;
 
-    private MarkdownServices EffectiveServices => Services ?? AwMarkdownServicesFactory.Shared;
+    private MarkdownServices EffectiveServices => Services ?? AwMarkdownServicesFactory.SharedTimeline;
 
     private StreamRevealOptions EffectiveReveal => StreamReveal ?? AwMarkdownServicesFactory.CreateStreamRevealOptions();
 
@@ -1157,11 +1163,39 @@
         {
             _mountedMarkdowns[segmentId] = markdown;
         }
+
+        SubscribeMarkdownLinkHover(markdown);
     }
 
     private void RegisterPlanMarkdown(global::AwA.Arc.Markdown markdown)
     {
         _mountedPlanMarkdown = markdown;
+        SubscribeMarkdownLinkHover(markdown);
+    }
+
+    private void SubscribeMarkdownLinkHover(global::AwA.Arc.Markdown markdown)
+    {
+        if (markdown.View is { } view && _subscribedHoverViews.Add(view))
+        {
+            view.LinkHovered += HandleMarkdownLinkHovered;
+        }
+    }
+
+    private void UnsubscribeAllMarkdownLinkHovers()
+    {
+        foreach (var view in _subscribedHoverViews)
+        {
+            view.LinkHovered -= HandleMarkdownLinkHovered;
+        }
+
+        _subscribedHoverViews.Clear();
+        _hoveredLinkUrl = null;
+        _contextMenuHoveredLinkUrl = null;
+    }
+
+    private void HandleMarkdownLinkHovered(object? sender, LinkHoveredEventArgs e)
+    {
+        _hoveredLinkUrl = string.IsNullOrWhiteSpace(e.Url) ? null : e.Url;
     }
 
     private string? GetMarkdownHostStyle(AwMarkdownSegment markdown)
@@ -1468,10 +1502,17 @@
 
     private void HandleContextMenuOpenChanged(bool open)
     {
-        if (open && !_contextMenuOpened)
+        _isContextMenuOpen = open;
+        if (open)
         {
+            _contextMenuHoveredLinkUrl = _hoveredLinkUrl;
             _contextMenuOpened = true;
+            _cachedContextMenuItems = null;
             Invalidate();
+        }
+        else
+        {
+            _contextMenuHoveredLinkUrl = null;
         }
     }
 
@@ -1488,35 +1529,46 @@
 
             var searchableText = Item.EffectiveSearchableText;
             var isStreaming = Item.IsStreaming;
+            var effectiveHoveredLink = _isContextMenuOpen ? _contextMenuHoveredLinkUrl : _hoveredLinkUrl;
+            var selectedText = TryGetAnyMarkdownSelectedText()
+                ?? (Root?.Selection is { HasSelection: true } sel && !string.IsNullOrWhiteSpace(sel.SelectedText)
+                    ? sel.SelectedText
+                    : null);
             if (_cachedContextMenuItems is not null
                 && ReferenceEquals(_cachedMenuItemRef, Item)
                 && string.Equals(_cachedMenuText, searchableText, StringComparison.Ordinal)
                 && string.Equals(_cachedMenuWorkingDir, WorkingDirectory, StringComparison.Ordinal)
                 && _cachedMenuLocalEnabled == LocalPathActionsEnabled
-                && _cachedMenuWasStreaming == isStreaming)
+                && _cachedMenuWasStreaming == isStreaming
+                && string.Equals(_cachedMenuHoveredLinkUrl, effectiveHoveredLink, StringComparison.Ordinal)
+                && string.Equals(_cachedMenuSelectedText, selectedText, StringComparison.Ordinal))
             {
                 return _cachedContextMenuItems;
             }
 
-            // While streaming, only enable path lookup when explicit Markdown links or file:// URLs are present (#409),
-            // avoiding broad token scanning on every streaming chunk while still letting users reveal linked files immediately.
+            // While streaming, always resolve an explicitly hovered link and allow message scan only when explicit
+            // Markdown links or file:// URLs are present (#409), avoiding broad token scanning on every chunk.
             var hasExplicitLink = searchableText.Contains("](", StringComparison.Ordinal)
                 || searchableText.Contains("file://", StringComparison.OrdinalIgnoreCase);
-            var enablePathLookup = LocalPathActionsEnabled && (!isStreaming || hasExplicitLink);
             _cachedMenuItemRef = Item;
             _cachedMenuText = searchableText;
             _cachedMenuWorkingDir = WorkingDirectory;
             _cachedMenuLocalEnabled = LocalPathActionsEnabled;
             _cachedMenuWasStreaming = isStreaming;
+            _cachedMenuHoveredLinkUrl = effectiveHoveredLink;
+            _cachedMenuSelectedText = selectedText;
             _cachedContextMenuItems = AwTimelinePathContextHelper.BuildContextMenuItems(
                 searchableText,
                 WorkingDirectory,
-                enablePathLookup,
+                LocalPathActionsEnabled,
                 OnCopyMessageText,
                 OnCopyFilePath,
                 OnRevealFilePath,
                 OnOpenFilePath,
-                PathExistsCheck);
+                PathExistsCheck,
+                hoveredLinkUrl: effectiveHoveredLink,
+                selectedText: selectedText,
+                allowTextScan: !isStreaming || hasExplicitLink);
             return _cachedContextMenuItems;
         }
     }
@@ -1555,7 +1607,9 @@
         SnapshotMarkdownHeights();
         UnsubscribeRootLayout();
         _contextMenuOpened = false;
+        _isContextMenuOpen = false;
         _cachedContextMenuItems = null;
+        UnsubscribeAllMarkdownLinkHovers();
         StopElapsedTicker();
         UnsubscribePluginHost();
         CloseActiveTimelinePopover();
@@ -1580,7 +1634,9 @@
             _planMarkdownRendered = false;
             _layoutPassesSinceMount = 0;
             _contextMenuOpened = false;
+            _isContextMenuOpen = false;
             _cachedContextMenuItems = null;
+            UnsubscribeAllMarkdownLinkHovers();
             if (_mountedMarkdowns.Count > 0)
             {
                 var liveIds = new HashSet<string>(StringComparer.Ordinal);

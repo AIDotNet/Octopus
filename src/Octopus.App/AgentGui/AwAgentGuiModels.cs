@@ -1350,17 +1350,21 @@ public static class AwTimelinePathContextHelper
         Action<FilePathReference>? onCopyPath = null,
         Action<FilePathReference>? onRevealPath = null,
         Action<FilePathReference>? onOpenPath = null,
-        Func<string, bool>? pathExists = null)
+        Func<string, bool>? pathExists = null,
+        string? hoveredLinkUrl = null,
+        string? selectedText = null,
+        bool allowTextScan = true)
     {
         var items = new List<ArcMenuItem>(5);
 
-        if (!string.IsNullOrEmpty(messageText))
+        var copyPayload = !string.IsNullOrEmpty(selectedText) ? selectedText : messageText;
+        if (!string.IsNullOrEmpty(copyPayload))
         {
             items.Add(new ArcMenuItem(
                 Id: "copy-message",
                 Label: AppLangResources.Get(AppLangResourceKind.TextMenuCopy),
                 Icon: ArcIcons.Copy,
-                OnClick: () => onCopyText?.Invoke(messageText)));
+                OnClick: () => onCopyText?.Invoke(copyPayload)));
         }
 
         if (!localPathActionsEnabled)
@@ -1368,10 +1372,11 @@ public static class AwTimelinePathContextHelper
             return items;
         }
 
-        var detected = FilePathDetector.FindFirst(
-            messageText,
-            workingDirectory,
-            pathExists ?? (static p => File.Exists(p) || Directory.Exists(p)));
+        var exists = pathExists ?? (static p => File.Exists(p) || Directory.Exists(p));
+        // Prefer the exact link currently under the pointer (works while streaming and across multi-link messages, #409)
+        // before falling back to scanning the message text.
+        var detected = FilePathDetector.ResolveTarget(hoveredLinkUrl, workingDirectory, exists)
+            ?? (allowTextScan ? FilePathDetector.FindFirst(messageText, workingDirectory, exists) : null);
 
         if (detected is null)
         {

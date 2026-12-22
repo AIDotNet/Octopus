@@ -697,6 +697,76 @@ public sealed class AgentGuiIssueFixesTests
         Assert.False(stream.State.ShowCaret);
     }
 
+    [Fact]
+    public void Streaming_markdown_file_link_context_menu_prefers_hovered_link_and_disables_inner_markdown_menu()
+    {
+        using var session = AwTestApp.Fresh();
+        var workspace = Path.Combine(session.Paths.Root, "ws-409");
+        Directory.CreateDirectory(workspace);
+        var firstFile = Path.Combine(workspace, "readme.md");
+        var secondFile = Path.Combine(workspace, "status.html");
+        File.WriteAllText(firstFile, "# readme");
+        File.WriteAllText(secondFile, "<html></html>");
+
+        var secondFileUri = new Uri(secondFile).AbsoluteUri;
+        using var stream = AwMarkdownServicesFactory.CreateStream(AwMarkdownServicesFactory.SharedTimeline, smooth: false);
+        var markdownText = $"先看 [readme.md](readme.md)，再 [查看切换状态]({secondFileUri})";
+        stream.Push(markdownText);
+
+        var message = new AwTimelineMessageItem
+        {
+            Id = "msg-409",
+            Kind = AwTimelineItemKind.Assistant,
+            AuthorName = "Codex",
+            MarkdownText = markdownText,
+            MarkdownStream = stream,
+            IsStreaming = true,
+        };
+
+        var row = new AwAgentTimelineMessageRow
+        {
+            Item = message,
+            WorkingDirectory = workspace,
+            LocalPathActionsEnabled = true,
+        };
+        using var mounted = session.MountNode(row, new Size(760, 260));
+        session.PumpFrames(3);
+
+        // Timeline rows disable StreamMark's built-in generic ContextMenu so the outer Octopus ContextMenu
+        // surfaces file actions ("Reveal in folder" / "Copy path" / "Open file") when right-clicking a link (#409).
+        var body = FindBySlot(mounted.Root.RootElement, "timeline-markdown-body");
+        Assert.NotNull(body);
+        var markdownView = FindDescendantOwner<MarkdownView>(body);
+        Assert.NotNull(markdownView);
+        var markdown = Assert.IsType<Markdown>(markdownView.ParentComponent);
+        Assert.False(markdown.Services?.ContextMenu ?? true);
+
+        // When hovering the second file link during streaming, context menu actions target that exact file,
+        // and any active selection takes precedence for the Copy action.
+        Octopus.Core.Common.FilePathReference? revealed = null;
+        string? copied = null;
+        var items = AwTimelinePathContextHelper.BuildContextMenuItems(
+            messageText: markdownText,
+            workingDirectory: workspace,
+            localPathActionsEnabled: true,
+            onCopyText: t => copied = t,
+            onRevealPath: r => revealed = r,
+            hoveredLinkUrl: secondFileUri,
+            selectedText: "查看切换状态",
+            allowTextScan: false);
+
+        var copyItem = Assert.Single(items, static i => i.Id == "copy-message");
+        copyItem.OnClick?.Invoke();
+        Assert.Equal("查看切换状态", copied);
+
+        var revealItem = Assert.Single(items, static i => i.Id == "reveal-path");
+        revealItem.OnClick?.Invoke();
+        Assert.NotNull(revealed);
+        Assert.Equal(Path.GetFullPath(secondFile), Path.GetFullPath(revealed.Path));
+        Assert.Contains(items, static i => i.Id == "copy-path" && i.Label.Contains("status.html", StringComparison.Ordinal));
+        Assert.Contains(items, static i => i.Id == "open-path");
+    }
+
     private static T? FindDescendantOwner<T>(Element root) where T : Component
     {
         for (var component = root.Owner; component is not null; component = component.ParentComponent)
