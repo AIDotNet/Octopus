@@ -937,6 +937,7 @@
 
     private bool EffectiveHostVisible => IsHostVisible && State.IsHostVisible;
     private bool _backendChangedDuringPicker;
+    private bool _committedPickerSelection;
     private readonly List<CollabMentionReference> _pickedMentions = [];
     private readonly List<string> _localPromptHistory = [];
     private int _localHistoryIndex = -1;
@@ -3120,9 +3121,37 @@
                 ? State.RunningBackendRef
                 : State.EnginePicker.SelectedBackendRef;
             _backendChangedDuringPicker = false;
+            _committedPickerSelection = false;
             if (string.IsNullOrWhiteSpace(State.EnginePicker.SelectedEngineId) && !string.IsNullOrWhiteSpace(State.AgentId))
             {
                 State.EnginePicker.SelectedEngineId = State.AgentId;
+            }
+
+            return;
+        }
+
+        // If the user previewed another engine or backend and dismissed the popover without confirming a model,
+        // revert the picker preview back to the actually running engine/backend so reopening never misleads the user
+        // about which provider will be billed (#450).
+        if (!_committedPickerSelection && !string.IsNullOrWhiteSpace(State.AgentId))
+        {
+            var previewedDifferentEngine = !string.IsNullOrWhiteSpace(State.EnginePicker.SelectedEngineId)
+                && !string.Equals(State.EnginePicker.SelectedEngineId, State.AgentId, StringComparison.OrdinalIgnoreCase);
+            var previewedDifferentBackend = _backendChangedDuringPicker
+                || (!string.IsNullOrEmpty(State.RunningBackendRef)
+                    && !SameBackendRef(State.RunningBackendRef, State.EnginePicker.SelectedBackendRef));
+
+            _backendChangedDuringPicker = false;
+            if (previewedDifferentBackend && !string.IsNullOrEmpty(State.RunningBackendRef))
+            {
+                State.EnginePicker.SelectedEngineId = State.AgentId;
+                State.EnginePicker.SelectedBackendRef = State.RunningBackendRef;
+                OnBackendSelected?.Invoke(State.AgentId, State.RunningBackendRef);
+            }
+            else if (previewedDifferentEngine)
+            {
+                State.EnginePicker.SelectedEngineId = State.AgentId;
+                OnEngineTabSelected?.Invoke(State.AgentId);
             }
         }
     }
@@ -3209,6 +3238,7 @@
             model.Label,
             model.ModelIconKey ?? ModelIcons.KeyFor(model.Id) ?? string.Empty,
             suppressTransportSync: willSwitchAgentOrBackend);
+        _committedPickerSelection = true;
         IsEnginePickerOpen = false;
         _backendChangedDuringPicker = false;
         _initialBackendRefOnOpen = !string.IsNullOrEmpty(State.RunningBackendRef)
@@ -3240,6 +3270,7 @@
             customId,
             ModelIcons.KeyFor(customId) ?? string.Empty,
             suppressTransportSync: willSwitchAgentOrBackend);
+        _committedPickerSelection = true;
         IsEnginePickerOpen = false;
         _backendChangedDuringPicker = false;
         _initialBackendRefOnOpen = !string.IsNullOrEmpty(State.RunningBackendRef)

@@ -435,6 +435,57 @@ public sealed class AgentGuiParityTests
     }
 
     [Fact]
+    public void Composer_SetSelectedModel_updates_effort_preview_label_and_dismissing_picker_reverts_uncommitted_backend_preview()
+    {
+        var composer = new AwComposerState
+        {
+            AgentId = "codex",
+            RunningBackendRef = "provider:cowork-openai-responses",
+        };
+        composer.EnginePicker.SelectedEngineId = "codex";
+        composer.EnginePicker.SelectedBackendRef = "provider:cowork-openai-responses";
+        composer.EnginePicker.PreviewEffortModelLabel = "GPT-5.4 Mini";
+
+        composer.SetSelectedModel("gpt-5.6-sol", "5.6 Sol", "openai");
+        Assert.Equal("5.6 Sol", composer.EnginePicker.PreviewEffortModelLabel);
+        Assert.Equal("openai", composer.EnginePicker.PreviewEffortModelIconKey);
+
+        using var session = AwTestApp.Fresh();
+        var backendCalls = new List<(string EngineId, string BackendRef)>();
+        var switched = new List<(string EngineId, string? ModelId)>();
+        var view = new AwAgentComposerView
+        {
+            State = composer,
+            OnBackendSelected = (engineId, backendRef) =>
+            {
+                backendCalls.Add((engineId, backendRef));
+                composer.EnginePicker.SelectedBackendRef = backendRef;
+            },
+            OnSwitchAgent = (engineId, modelId) => switched.Add((engineId, modelId)),
+        };
+
+        using var mounted = session.MountNode(view, new Size(920, 320));
+        var openMethod = typeof(AwAgentComposerView).GetMethod(
+            "HandleEnginePickerOpenChanged",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        var backendMethod = typeof(AwAgentComposerView).GetMethod(
+            "HandleBackendSelected",
+            System.Reflection.BindingFlags.Instance | System.Reflection.BindingFlags.NonPublic);
+        Assert.NotNull(openMethod);
+        Assert.NotNull(backendMethod);
+
+        // Open picker, preview custom proxy backend, then dismiss without clicking a model -> must revert to running backend.
+        openMethod.Invoke(view, [true]);
+        backendMethod.Invoke(view, ["codex", "provider:hd2y-sub2api"]);
+        Assert.Equal("provider:hd2y-sub2api", composer.EnginePicker.SelectedBackendRef);
+
+        openMethod.Invoke(view, [false]);
+        Assert.Empty(switched);
+        Assert.Equal("provider:cowork-openai-responses", composer.EnginePicker.SelectedBackendRef);
+        Assert.Equal(("codex", "provider:cowork-openai-responses"), backendCalls[^1]);
+    }
+
+    [Fact]
     public void EnginePicker_renders_pinned_and_provider_group_headers_when_search_spans_engines()
     {
         using var session = AwTestApp.Fresh();

@@ -4169,6 +4169,12 @@ public sealed partial class AwComposerState : ObservableObject
             SelectedModelId = modelId;
             SelectedModelLabel = label;
             SelectedModelIconKey = iconKey;
+            if (string.IsNullOrWhiteSpace(EnginePicker.SelectedEngineId)
+                || string.Equals(EnginePicker.SelectedEngineId, AgentId, StringComparison.OrdinalIgnoreCase))
+            {
+                EnginePicker.PreviewEffortModelLabel = string.IsNullOrWhiteSpace(label) ? modelId : label;
+                EnginePicker.PreviewEffortModelIconKey = !string.IsNullOrWhiteSpace(iconKey) ? iconKey : AgentId;
+            }
         }
         finally
         {
