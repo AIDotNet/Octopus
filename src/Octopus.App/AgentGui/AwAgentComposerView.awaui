@@ -866,6 +866,8 @@
 
     public Action? OnOpenSettings { get; set; }
 
+    public Action? OnOpenSessionHistory { get; set; }
+
     public Action? OnRefreshModels { get; set; }
 
     public Action<string>? OnEngineTabSelected { get; set; }
@@ -996,6 +998,11 @@
 
     public bool Submit()
     {
+        if (TryExecuteBuiltInSlashCommand())
+        {
+            return true;
+        }
+
         if (State.IsTurnActive && !State.IsEditingTurn)
         {
             if (State.CanSend && OnEnqueue is not null)
@@ -1049,6 +1056,21 @@
         State.IsEditingTurn = false;
     }
 
+    private bool TryExecuteBuiltInSlashCommand()
+    {
+        var trimmed = (State.InputText ?? string.Empty).Trim();
+        if (!string.Equals(trimmed, "/sessions", StringComparison.OrdinalIgnoreCase))
+        {
+            return false;
+        }
+
+        State.InputText = string.Empty;
+        State.MentionPicker.Close();
+        Invalidate();
+        OnOpenSessionHistory?.Invoke();
+        return true;
+    }
+
     public void ApplyMentionSelection(AwMentionRow row)
     {
         ArgumentNullException.ThrowIfNull(row);
@@ -1057,6 +1079,23 @@
         var caret = inputEl is not null ? Math.Clamp(inputEl.SelectionEnd, 0, text.Length) : text.Length;
         var triggerChar = State.MentionPicker.Mode == AwMentionPickerMode.SlashCommand ? '/' : '@';
         var lastTrigger = FindActiveTriggerIndex(text, caret, triggerChar);
+        if (row.IsBuiltIn)
+        {
+            if (lastTrigger == 0)
+            {
+                State.InputText = caret < text.Length ? text[caret..].TrimStart() : string.Empty;
+            }
+
+            State.MentionPicker.Close();
+            Invalidate();
+            if (string.Equals(row.Id, "builtin-sessions", StringComparison.Ordinal))
+            {
+                OnOpenSessionHistory?.Invoke();
+            }
+
+            return;
+        }
+
         if (!string.IsNullOrWhiteSpace(row.PluginSlashCommandId) && PluginHost is not null)
         {
             State.MentionPicker.Close();
@@ -1129,6 +1168,7 @@
         OnConfigureCustomAgents = null;
         OnVoiceRecordingChanged = null;
         OnOpenSettings = null;
+        OnOpenSessionHistory = null;
         OnRefreshModels = null;
         OnEngineTabSelected = null;
         OnBackendSelected = null;
@@ -1175,6 +1215,7 @@
         OnConfigureCustomAgents = next.OnConfigureCustomAgents;
         OnVoiceRecordingChanged = next.OnVoiceRecordingChanged;
         OnOpenSettings = next.OnOpenSettings;
+        OnOpenSessionHistory = next.OnOpenSessionHistory;
         OnRefreshModels = next.OnRefreshModels;
         OnEngineTabSelected = next.OnEngineTabSelected;
         OnBackendSelected = next.OnBackendSelected;
