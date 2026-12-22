@@ -2,6 +2,7 @@
 @using System.Globalization
 @using ArcButton = global::AwA.Arc.Button
 @using Octopus.App.Activity
+@using Octopus.App.Common
 @using Octopus.App.Localization
 @using Octopus.App.Settings
 @using Octopus.Terminal.AwAUI
@@ -179,14 +180,14 @@
             </div>
         }
 
-        @if (_contextMenuBlock is { } contextBlock)
+        @if (_contextMenuBlock is not null)
         {
             <div class="aw-terminal-context-backdrop"
                  data-slot="terminal-block-context-backdrop"
                  @onclick="@(_ => CloseCommandBlockContextMenu())"
                  @onpointerdown="HandleContextBackdropPointerDown"></div>
-            @BuildCommandBlockContextMenu(contextBlock)
         }
+        @BuildCommandBlockContextMenu(_contextMenuBlock)
 
         @if (State.Connect.IsVisible)
         {
@@ -569,8 +570,21 @@
             Children = new global::AwAUI.UI.NodeList { _terminal },
         };
 
-    private global::AwAUI.UI.Node BuildCommandBlockContextMenu(TerminalCommandBlock block)
+    private global::AwAUI.UI.Node BuildCommandBlockContextMenu(TerminalCommandBlock? block)
     {
+        if (block is null)
+        {
+            return new AwArcPopupSurface
+            {
+                Key = "terminal-block-context-menu",
+                Present = false,
+                Class = "aw-terminal-context-menu",
+                Side = "bottom",
+                Origin = "top left",
+                Slot = "terminal-block-context-menu",
+            };
+        }
+
         var items = new global::AwAUI.UI.NodeList
         {
             BuildContextMenuItem(
@@ -616,17 +630,20 @@
             AwSettingsText.Bi("跳到上一条失败命令", "Jump to previous failed command"),
             HandleJumpToPreviousFailedClick));
 
-        var menu = new global::AwAUI.UI.Div
+        return new AwArcPopupSurface
         {
-            Ref = _contextMenuRef,
+            Key = "terminal-block-context-menu",
+            Present = true,
+            ElementRef = _contextMenuRef,
             Class = "aw-terminal-context-menu",
+            Side = "bottom",
+            Origin = "top left",
             Style = CommandBlockContextMenuStyle,
+            Slot = "terminal-block-context-menu",
             TabIndex = 0,
             OnKeyDown = HandleCommandBlockMenuKeyDown,
             Children = items,
         };
-        menu.Attributes["data-slot"] = "terminal-block-context-menu";
-        return menu;
     }
 
     private static global::AwAUI.UI.Div BuildContextMenuItem(
@@ -1004,6 +1021,55 @@
         State.PendingPaste = null;
         pending?.Confirm();
         Invalidate();
+    }
+
+    protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
+        other is AwTerminalTabView next
+        && ReferenceEquals(State, next.State)
+        && ReferenceEquals(SessionRegistry, next.SessionRegistry)
+        && string.Equals(SessionKey, next.SessionKey, StringComparison.Ordinal)
+        && ReferenceEquals(ActivityService, next.ActivityService);
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwTerminalTabView)other;
+        var stateChanged = !ReferenceEquals(State, next.State);
+        if (stateChanged && IsMounted)
+        {
+            State.PropertyChanged -= HandleStatePropertyChanged;
+            State.Connect.PropertyChanged -= HandleStatePropertyChanged;
+        }
+
+        State = next.State;
+        ReadClipboardTextAsync = next.ReadClipboardTextAsync;
+        SessionRegistry = next.SessionRegistry;
+        SessionKey = next.SessionKey;
+        ActivityService = next.ActivityService;
+        OnRevealWorkspace = next.OnRevealWorkspace;
+        OnOpenSandboxPort = next.OnOpenSandboxPort;
+        OnOpenTaskUrl = next.OnOpenTaskUrl;
+        OnOpenUrl = next.OnOpenUrl;
+        OnOpenFilePath = next.OnOpenFilePath;
+        OnExternalFilesDropped = next.OnExternalFilesDropped;
+        OnPasteRequested = next.OnPasteRequested;
+        OnClearRequested = next.OnClearRequested;
+        OnSplitRightRequested = next.OnSplitRightRequested;
+        OnRestartRequested = next.OnRestartRequested;
+        OnStartFailed = next.OnStartFailed;
+        OnLinkExited = next.OnLinkExited;
+        OnBell = next.OnBell;
+
+        if (IsMounted)
+        {
+            if (stateChanged)
+            {
+                State.PropertyChanged += HandleStatePropertyChanged;
+                State.Connect.PropertyChanged += HandleStatePropertyChanged;
+            }
+
+            SyncTerminalOptions();
+            TryStartTerminal();
+        }
     }
 
     private void CancelPendingPaste()

@@ -1,6 +1,7 @@
 @using global::AwAUI.Platform
 @using global::Octopus.Core.Settings
 @using global::Octopus.Storage
+@using Octopus.App.Common
 
 @if (IsOpen)
 {
@@ -9,17 +10,22 @@
          data-lang="@LangVersion"
          tabindex="0"
          @onkeydown="HandleKeyDown">
-        @if (IsCloseMenuOpen && !ShowThanks)
-        {
-            <div class="octo-prompt-menu" data-slot="star-prompt-close-menu">
+        <AwArcPopupSurface @key="@("star-prompt-close-menu")"
+                           Present="@(IsCloseMenuOpen && !ShowThanks)"
+                           Class="octo-prompt-menu"
+                           Side="top"
+                           Origin="bottom right"
+                           Slot="star-prompt-close-menu">
+            @if (IsCloseMenuOpen && !ShowThanks)
+            {
                 <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnSnooze">
                     @AppLangResources.Format(AppLangResourceKind.StarPromptSnoozeDays, StarPromptSettings.DefaultFirstSnoozeDays)
                 </AwA.Arc.Button>
                 <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnDismissForever">
                     @AppLangResources.Get(AppLangResourceKind.StarPromptDismissForever)
                 </AwA.Arc.Button>
-            </div>
-        }
+            }
+        </AwArcPopupSurface>
 
         @if (!ShowThanks)
         {

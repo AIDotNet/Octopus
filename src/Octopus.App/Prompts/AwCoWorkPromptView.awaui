@@ -1,6 +1,7 @@
 @using global::AwAUI.Platform
 @using global::Octopus.Core.Settings
 @using global::Octopus.Storage
+@using Octopus.App.Common
 
 @if (IsOpen)
 {
@@ -9,17 +10,22 @@
          data-lang="@LangVersion"
          tabindex="0"
          @onkeydown="HandleKeyDown">
-        @if (IsCloseMenuOpen && !ShowOpenedNotice)
-        {
-            <div class="octo-prompt-menu" data-slot="cowork-prompt-close-menu">
+        <AwArcPopupSurface @key="@("cowork-prompt-close-menu")"
+                           Present="@(IsCloseMenuOpen && !ShowOpenedNotice)"
+                           Class="octo-prompt-menu"
+                           Side="top"
+                           Origin="bottom right"
+                           Slot="cowork-prompt-close-menu">
+            @if (IsCloseMenuOpen && !ShowOpenedNotice)
+            {
                 <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnSnooze">
                     @AppLangResources.Format(AppLangResourceKind.CoWorkPromptSnoozeDays, CoWorkPromptSettings.DefaultFirstSnoozeDays)
                 </AwA.Arc.Button>
                 <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="OnDismissForever">
                     @AppLangResources.Get(AppLangResourceKind.CoWorkPromptDismissForever)
                 </AwA.Arc.Button>
-            </div>
-        }
+            }
+        </AwArcPopupSurface>
 
         @if (!ShowOpenedNotice)
         {

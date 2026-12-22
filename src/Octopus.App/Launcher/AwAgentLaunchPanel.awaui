@@ -5,6 +5,7 @@
 @using Octopus.Agents.Mcp
 @using Octopus.Agents.Providers
 @using Octopus.App.AgentGui
+@using Octopus.App.Common
 @using Octopus.App.Services
 @using Octopus.App.Shell
 @using Octopus.Core.Agents
@@ -286,9 +287,14 @@
 
     <!-- Compact Footer Row (matches AgentLaunchPanel.axaml:284-312) -->
     <div class="octo-col" style="gap: 6px; padding-top: 2px;" data-slot="launcher-footer">
-        @if (IsPermissionMenuOpen && HasPermission)
-        {
-            <div class="octopus-launcher-perm-menu" data-slot="launcher-permission-menu">
+        <AwArcPopupSurface @key="@("launcher-permission-menu")"
+                           Present="@(IsPermissionMenuOpen && HasPermission)"
+                           Class="octopus-launcher-perm-menu"
+                           Side="top"
+                           Origin="bottom left"
+                           Slot="launcher-permission-menu">
+            @if (IsPermissionMenuOpen && HasPermission)
+            {
                 @foreach (var perm in _permissionOptions)
                 {
                     var capturedPerm = perm;
@@ -305,8 +311,8 @@
                         }
                     </div>
                 }
-            </div>
-        }
+            }
+        </AwArcPopupSurface>
 
         <div class="octopus-launcher-footer-row">
             @if (HasPermission)
@@ -1989,7 +1995,9 @@
             Id = Guid.NewGuid().ToString("N")[..12],
             CustomLabel = string.Join(" · ", parts),
             AgentId = _selectedAgentId,
-            BackendRef = string.IsNullOrWhiteSpace(SelectedBackend) ? "" : SelectedBackend,
+            BackendRef = string.IsNullOrWhiteSpace(SelectedBackend)
+                ? AgentBackendRefs.Account(AgentAccountRecord.DefaultId)
+                : SelectedBackend,
             ModelId = HasModel && !string.IsNullOrWhiteSpace(SelectedModelId) ? SelectedModelId : null,
             Effort = HasEffort && !string.IsNullOrWhiteSpace(SelectedEffort) ? SelectedEffort : null,
         };
@@ -2000,7 +2008,11 @@
     {
         EnsureSynced();
         var effectiveSurface = SupportsAcp ? requestedSurface : AgentSurface.Terminal;
-        var backendRef = string.IsNullOrWhiteSpace(SelectedBackend) ? null : SelectedBackend;
+        // Preserve explicit "Official Default" selection as account:default so it does not silently
+        // fall back to a default CoWork / managed provider at launch time.
+        var backendRef = string.IsNullOrWhiteSpace(SelectedBackend)
+            ? AgentBackendRefs.Account(AgentAccountRecord.DefaultId)
+            : SelectedBackend;
         string? accountId = null;
         if (backendRef is not null && AgentBackendRefs.TryParseAccount(backendRef, out var parsedAccountId))
         {

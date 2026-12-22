@@ -626,10 +626,22 @@ public sealed class TerminalControl : Component
         return sb.ToString();
     }
 
+    public bool IsHostVisible => _hostVisible;
+
     public void SetHostVisible(bool visible)
     {
+        if (_hostVisible == visible)
+        {
+            return;
+        }
+
         _hostVisible = visible;
-        _session?.SetVisible(IsOnScreen());
+        var onScreen = IsOnScreen();
+        _session?.SetVisible(onScreen);
+        if (onScreen && _frame is not null)
+        {
+            InvalidateSurface();
+        }
     }
 
     public void TrimVisualCaches()
@@ -1490,7 +1502,7 @@ public sealed class TerminalControl : Component
     {
         _frame = frame;
         _overlay.Update(frame);
-        InvalidateSurface();
+        InvalidateSurfaceIfOnScreen();
 
         if (_hoverLink is not null)
         {

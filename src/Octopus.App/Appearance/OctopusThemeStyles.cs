@@ -207,6 +207,26 @@ public static class OctopusThemeStyles
             justify-content: center;
             flex-shrink: 0;
         }
+
+        .octopus-arc-popup[data-side="bottom"] {
+            --arc-popup-x: 0px;
+            --arc-popup-y: -5px;
+        }
+
+        .octopus-arc-popup[data-side="top"] {
+            --arc-popup-x: 0px;
+            --arc-popup-y: 5px;
+        }
+
+        .octopus-arc-popup[data-side="left"] {
+            --arc-popup-x: 5px;
+            --arc-popup-y: 0px;
+        }
+
+        .octopus-arc-popup[data-side="right"] {
+            --arc-popup-x: -5px;
+            --arc-popup-y: 0px;
+        }
         """;
 
     /// <summary>Registers the Octopus static token stylesheet once with AwAUI's global <see cref="AppStyleSheets"/>.</summary>
