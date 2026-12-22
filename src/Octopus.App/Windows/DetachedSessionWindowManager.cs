@@ -97,6 +97,11 @@ public sealed class DetachedSessionWindowManager : IDisposable
             return false;
         }
 
+        if (entry.Model.IsMiniCapsule)
+        {
+            entry.Model.ExpandFromCapsule();
+        }
+
         if (entry.Window.IsShown && !entry.Window.IsClosed)
         {
             if (entry.Chrome is not null)

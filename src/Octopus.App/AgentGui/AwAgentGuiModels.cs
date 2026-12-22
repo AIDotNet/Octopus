@@ -2329,7 +2329,7 @@ public sealed partial class AwMentionPickerState : ObservableObject
             var trimmed = Query.Trim();
             if (!string.IsNullOrEmpty(trimmed))
             {
-                return AppLangResources.Format(AppLangResourceKind.MentionPickerSearchHeader, trimmed);
+                return AppLangResources.Format(AppLangResourceKind.MentionPickerSearchHeader, (object?)trimmed);
             }
 
             var buckets = BucketMentionItems(string.Empty);

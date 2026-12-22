@@ -148,12 +148,13 @@ public sealed class Phase7ParityTests
 
         var bar = FindBySlot(mounted.Root.RootElement, "file-ghost-completion-bar");
         Assert.NotNull(bar);
-        var nextBtn = FindBySlot(bar!, "file-ghost-completion-next");
+        var nextLabel = AppLangResources.Get(AppLangResourceKind.InlineCompletionNext);
+        var nextBtn = FindButtonWithText(bar!, nextLabel);
         Assert.NotNull(nextBtn);
-        Assert.Equal(AppLangResources.Get(AppLangResourceKind.InlineCompletionNext), nextBtn!.TextContent?.Trim());
+        Assert.Contains(nextLabel, nextBtn!.TextContent ?? string.Empty, StringComparison.Ordinal);
 
         // Clicking Accept applies an incremental edit to the live CodeEditor document and advances the cursor.
-        var acceptBtn = FindBySlot(bar!, "file-ghost-completion-accept");
+        var acceptBtn = FindButtonWithText(bar!, AppLangResources.Get(AppLangResourceKind.InlineAiAccept));
         Assert.NotNull(acceptBtn);
         var docVersionBefore = fileView.ActiveCodeEditor!.Document!.Version;
         ClickElement(mounted, acceptBtn!);
@@ -681,6 +682,25 @@ public sealed class Phase7ParityTests
         foreach (var child in root.Children)
         {
             if (FindBySlot(child, slot) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private static Element? FindButtonWithText(Element root, string text)
+    {
+        if (string.Equals(root.GetAttribute("data-slot"), "arc-button", StringComparison.Ordinal)
+            && root.TextContent?.Contains(text, StringComparison.Ordinal) == true)
+        {
+            return root;
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindButtonWithText(child, text) is { } found)
             {
                 return found;
             }

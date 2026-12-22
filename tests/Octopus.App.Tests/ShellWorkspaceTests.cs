@@ -1588,6 +1588,165 @@ public sealed class ShellWorkspaceTests
         Assert.True(verified);
     }
 
+    [Fact]
+    public void Clicking_detached_session_in_sidebar_focuses_standalone_window_without_switching_main_dock()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var stateA = new AwAgentGuiTabState { AgentId = "claude", AgentName = "Claude A", WorkingDirectory = session.Paths.Root };
+        var stateB = new AwAgentGuiTabState { AgentId = "codex", AgentName = "Codex B", WorkingDirectory = session.Paths.Root };
+
+        AwAgentGuiTabView CreateViewFor(AwAgentGuiTabState s) => new()
+        {
+            State = s,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+        };
+
+        var registry = new AwTabContentRegistry((_, item) =>
+        {
+            var s = string.Equals(item.Id, "sess-b", StringComparison.Ordinal) ? stateB : stateA;
+            return new AwTabContentHandle(
+                item.Id,
+                item.Kind,
+                CreateViewFor(s),
+                viewFactory: () => CreateViewFor(s),
+                onFocus: () => s.Composer.RequestFocus());
+        });
+
+        var project = new Project { Id = "proj-sidebar-detach", Name = "Octopus", Path = session.Paths.Root };
+        using var dock = new AwProjectDockController(project, registry);
+        var itemA = new ProjectItem { Id = "sess-a", Kind = ProjectItemKind.Agent, Title = "Session A", AgentId = "claude" };
+        var itemB = new ProjectItem { Id = "sess-b", Kind = ProjectItemKind.Agent, Title = "Session B", AgentId = "codex" };
+        dock.OpenItem(itemA, activate: true);
+        dock.OpenItem(itemB, activate: true);
+
+        var sidebar = new AwSidebarState();
+        sidebar.SetProjects([new AwProjectChipItem(project.Id, project.Name, project.Path)]);
+        sidebar.SetSessions(project.Id,
+        [
+            new AwSessionRowItem("sess-a", project.Id, "Session A", ProjectItemKind.Agent, AgentId: "claude"),
+            new AwSessionRowItem("sess-b", project.Id, "Session B", ProjectItemKind.Agent, AgentId: "codex"),
+        ]);
+        sidebar.ActiveProjectId = project.Id;
+        sidebar.ActiveSessionId = "sess-b";
+
+        OctopusAwShell? shellRef = null;
+        var application = new OctopusAwApplication(
+            settings: session.Settings,
+            platform: session.Platform,
+            shellFactory: detachedWindows =>
+            {
+                shellRef = new OctopusAwShell
+                {
+                    SidebarState = sidebar,
+                    ProjectDock = dock,
+                    DetachedWindows = detachedWindows,
+                };
+                return shellRef;
+            },
+            shutdownMode: ShutdownMode.OnExplicitShutdown);
+
+        Exception? captured = null;
+        var verified = false;
+        var started = false;
+
+        using var builder = AwAppBuilder.Create()
+            .UsePlatform(session.Platform)
+            .UseRenderer(session.Renderer)
+            .UseTextEngine(session.TextEngine)
+            .UseShutdownMode(ShutdownMode.OnExplicitShutdown)
+            .ConfigureHost(host =>
+            {
+                host.Root.UseArcFonts();
+                application.ThemeService?.Attach(host.Root);
+
+                if (started)
+                {
+                    return;
+                }
+
+                started = true;
+                session.Platform.Dispatcher.Post(() =>
+                {
+                    try
+                    {
+                        session.PumpFrames(3);
+                        var desktop = Assert.IsType<DesktopApplicationLifetime>(application.Lifetime);
+                        var mainWindow = desktop.MainWindow!;
+                        var manager = application.DetachedWindows!;
+                        var shell = shellRef!;
+
+                        // 1. Detach Session B into a standalone window.
+                        var rowB = sidebar.GetAllSessions(project.Id).Single(s => s.Id == "sess-b");
+                        Assert.True(shell.DetachSession(rowB));
+                        session.PumpFrames(3);
+
+                        Assert.Equal(1, manager.ActiveCount);
+                        var detachedWin = manager.FindWindow("sess-b");
+                        var detachedModel = manager.FindModel("sess-b");
+                        Assert.NotNull(detachedWin);
+                        Assert.NotNull(detachedModel);
+
+                        // Sidebar row immediately reflects IsDetached = true.
+                        var detachedRowB = sidebar.GetAllSessions(project.Id).Single(s => s.Id == "sess-b");
+                        Assert.True(detachedRowB.IsDetached);
+
+                        // 2. Switch main window to Session A.
+                        var rowA = sidebar.GetAllSessions(project.Id).Single(s => s.Id == "sess-a");
+                        sidebar.ActivateSession(rowA);
+                        session.PumpFrames(2);
+                        Assert.Equal("sess-a", dock.Workspace.ActivePane?.Id);
+                        Assert.Equal("sess-a", sidebar.ActiveSessionId);
+
+                        // 3. Collapse detached Session B into Mini Capsule, then click Session B in left sidebar.
+                        detachedModel!.ToggleMiniCapsule();
+                        session.PumpFrames(2);
+                        Assert.True(detachedModel.IsMiniCapsule);
+
+                        sidebar.ActivateSession(detachedRowB);
+                        session.PumpFrames(3);
+
+                        // Must focus & expand the EXISTING standalone window (no extra window created),
+                        // focus its composer input, and keep main window on Session A (no placeholder switch).
+                        Assert.Equal(1, manager.ActiveCount);
+                        Assert.Same(detachedWin, manager.FindWindow("sess-b"));
+                        Assert.False(detachedModel.IsMiniCapsule);
+                        Assert.Equal("sess-a", dock.Workspace.ActivePane?.Id);
+                        Assert.Equal("sess-a", sidebar.ActiveSessionId);
+                        Assert.Null(FindByAttr(mainWindow.Host!.Root.RootElement, "data-slot", "detached-placeholder"));
+
+                        var detachedInput = FindFirstInputElement(detachedWin!.Host!.Root.RootElement);
+                        Assert.NotNull(detachedInput);
+                        Assert.True(detachedInput!.IsFocused, "Clicking detached session in sidebar should focus the detached window's composer input");
+
+                        // 4. Reattach -> sidebar row IsDetached resets to false.
+                        Assert.True(shell.ReattachSession("sess-b"));
+                        session.PumpFrames(2);
+                        Assert.False(sidebar.GetAllSessions(project.Id).Single(s => s.Id == "sess-b").IsDetached);
+
+                        verified = true;
+                    }
+                    catch (Exception ex)
+                    {
+                        captured = ex;
+                    }
+                    finally
+                    {
+                        application.Lifetime?.Shutdown(0);
+                    }
+                });
+            });
+
+        var exitCode = builder.RunApplication(application);
+        if (captured is not null)
+        {
+            System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(captured).Throw();
+        }
+
+        Assert.Equal(0, exitCode);
+        Assert.True(verified);
+    }
+
     private static InputElement? FindFirstInputElement(Element root)
     {
         if (root is InputElement input)

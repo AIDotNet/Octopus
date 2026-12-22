@@ -321,6 +321,10 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
     public event EventHandler<string>? SessionDetachRequested;
 
+    public Func<string, bool>? IsSessionDetachedCheck { get; set; }
+
+    public Func<string, bool>? TryFocusDetachedSession { get; set; }
+
     public event EventHandler? ExternalImportRequested;
 
     public IItemActivityService? ActivityService =>
@@ -9923,6 +9927,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                         WorkspaceId: item.WorkspaceId,
                         Activity: itemActivity,
                         IsPinned: project.PinnedItemIds.Contains(item.Id),
+                        IsDetached: IsSessionDetachedCheck?.Invoke(item.Id) == true,
                         BranchLabel: ws?.ShortBranchName,
                         DecorationBadge: itemDecoration?.Badge,
                         DecorationColor: itemDecoration?.Color,
@@ -10434,6 +10439,19 @@ public sealed class AwWorkbenchRuntime : IDisposable
     {
         if (_disposed)
         {
+            return;
+        }
+
+        if (TryFocusDetachedSession?.Invoke(session.Id) == true)
+        {
+            var mainActiveId = ActiveProjectDock?.Workspace.ActivePane?.Id;
+            if (!string.IsNullOrEmpty(mainActiveId)
+                && !string.Equals(mainActiveId, session.Id, StringComparison.Ordinal)
+                && string.Equals(SidebarState.ActiveSessionId, session.Id, StringComparison.Ordinal))
+            {
+                SidebarState.ActiveSessionId = mainActiveId;
+            }
+
             return;
         }
 
@@ -13845,6 +13863,11 @@ public sealed class AwWorkbenchRuntime : IDisposable
             return;
         }
 
+        if (TryFocusDetachedSession?.Invoke(ownerId) == true)
+        {
+            return;
+        }
+
         if (ActiveProjectDock?.ActivateTab(ownerId) == true)
         {
             NotifyStateChanged();
@@ -13863,6 +13886,11 @@ public sealed class AwWorkbenchRuntime : IDisposable
             || string.Equals(i.AgentId, ownerId, StringComparison.OrdinalIgnoreCase));
         if (match is not null)
         {
+            if (TryFocusDetachedSession?.Invoke(match.Id) == true)
+            {
+                return;
+            }
+
             OpenProjectItem(project, match);
         }
     }

@@ -2895,6 +2895,8 @@
         {
             Runtime.StateChanged += OnShellChildStateChanged;
             Runtime.SessionDetachRequested += OnRuntimeSessionDetachRequested;
+            Runtime.IsSessionDetachedCheck = DetachedWindows.IsDetached;
+            Runtime.TryFocusDetachedSession = DetachedWindows.Focus;
             Runtime.ExternalImportRequested += OnRuntimeExternalImportRequested;
             Runtime.NewSessionLauncherOverride = HandleSidebarNewSessionRequested;
             if (Runtime.PluginHost is { } pluginHost)
@@ -2912,7 +2914,8 @@
         }
 
         ChromeController.Changed += OnShellChildStateChanged;
-        DetachedWindows.Changed += OnShellChildStateChanged;
+        DetachedWindows.Changed += OnDetachedWindowsChanged;
+        EffectiveSidebarState.SetDetachedSessionIds(DetachedWindows.DetachedKeys);
 
         if (Root?.Input is { } inputManager)
         {
@@ -2990,9 +2993,9 @@
 
         sidebar.Changed += OnShellChildStateChanged;
         sidebar.PluginMarketplaceRequested += OnPluginMarketplaceRequested;
-        sidebar.SessionPopoutRequested += OnSessionPopoutRequested;
         if (Runtime is null)
         {
+            sidebar.SessionPopoutRequested += OnSessionPopoutRequested;
             sidebar.SessionActivated += OnSessionActivated;
             sidebar.SessionClosed += OnSessionClosed;
             sidebar.NewProjectRequested += OnNewProjectRequested;
@@ -3159,12 +3162,14 @@
         }
 
         ChromeController.Changed -= OnShellChildStateChanged;
-        DetachedWindows.Changed -= OnShellChildStateChanged;
+        DetachedWindows.Changed -= OnDetachedWindowsChanged;
 
         if (Runtime is not null)
         {
             Runtime.StateChanged -= OnShellChildStateChanged;
             Runtime.SessionDetachRequested -= OnRuntimeSessionDetachRequested;
+            Runtime.IsSessionDetachedCheck = null;
+            Runtime.TryFocusDetachedSession = null;
             Runtime.ExternalImportRequested -= OnRuntimeExternalImportRequested;
             Runtime.NewSessionLauncherOverride = null;
         }
@@ -3173,9 +3178,9 @@
         var sidebar = EffectiveSidebarState;
         sidebar.Changed -= OnShellChildStateChanged;
         sidebar.PluginMarketplaceRequested -= OnPluginMarketplaceRequested;
-        sidebar.SessionPopoutRequested -= OnSessionPopoutRequested;
         if (Runtime is null)
         {
+            sidebar.SessionPopoutRequested -= OnSessionPopoutRequested;
             sidebar.SessionActivated -= OnSessionActivated;
             sidebar.SessionClosed -= OnSessionClosed;
             sidebar.NewProjectRequested -= OnNewProjectRequested;
@@ -3410,6 +3415,12 @@
             Kind: ProjectItemKind.Agent));
     }
 
+    private void OnDetachedWindowsChanged(object? sender, EventArgs e)
+    {
+        EffectiveSidebarState.SetDetachedSessionIds(DetachedWindows.DetachedKeys);
+        OnShellChildStateChanged(sender, e);
+    }
+
     private void OnShellChildStateChanged(object? sender, EventArgs e)
     {
         _ = _collapsedAdapter?.State.Value;
@@ -3422,6 +3433,21 @@
 
     private void OnSessionActivated(object? sender, AwSessionRowItem session)
     {
+        if (DetachedWindows.IsDetached(session.Id))
+        {
+            DetachedWindows.Focus(session.Id);
+            var mainActiveId = ProjectDock?.Workspace.ActivePane?.Id;
+            if (!string.IsNullOrEmpty(mainActiveId)
+                && !string.Equals(mainActiveId, session.Id, StringComparison.Ordinal)
+                && string.Equals(EffectiveSidebarState.ActiveSessionId, session.Id, StringComparison.Ordinal))
+            {
+                EffectiveSidebarState.ActiveSessionId = mainActiveId;
+            }
+
+            BumpRender();
+            return;
+        }
+
         ProjectDock?.OpenItem(new ProjectItem
         {
             Id = session.Id,
@@ -3539,6 +3565,11 @@
     public bool DetachSession(AwSessionRowItem session)
     {
         ArgumentNullException.ThrowIfNull(session);
+        if (DetachedWindows.IsDetached(session.Id))
+        {
+            return DetachedWindows.Focus(session.Id);
+        }
+
         var dock = EffectiveProjectDock;
         if (dock is null)
         {
@@ -4959,6 +4990,13 @@
 
     private void HandleSelectBotChat(string botId, string chatId)
     {
+        if (DetachedWindows.IsDetached(chatId))
+        {
+            DetachedWindows.Focus(chatId);
+            BumpRender();
+            return;
+        }
+
         SelectedBotId = botId;
         BotSubMode = "bot";
         Runtime?.BotBridge?.OpenChatExplicitly(botId, chatId);

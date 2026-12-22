@@ -1194,14 +1194,69 @@ public sealed partial class AwSidebarState : ObservableObject
         NotifyChanged();
     }
 
+    public void SetDetachedSessionIds(IReadOnlyCollection<string> detachedIds)
+    {
+        ArgumentNullException.ThrowIfNull(detachedIds);
+        var detachedSet = detachedIds.Count == 0
+            ? null
+            : new HashSet<string>(detachedIds, StringComparer.Ordinal);
+        var changed = false;
+
+        foreach (var list in _sessionsByProject.Values)
+        {
+            for (var i = 0; i < list.Count; i++)
+            {
+                var item = list[i];
+                var isDetached = detachedSet is not null && detachedSet.Contains(item.Id);
+                if (item.IsDetached != isDetached)
+                {
+                    list[i] = item with { IsDetached = isDetached };
+                    changed = true;
+                }
+            }
+        }
+
+        if (changed)
+        {
+            NotifyChanged();
+        }
+    }
+
     public void ActivateSession(AwSessionRowItem session)
     {
         ArgumentNullException.ThrowIfNull(session);
+        if (IsSessionMarkedDetached(session))
+        {
+            SessionActivated?.Invoke(this, session);
+            return;
+        }
+
         ActiveProjectId = session.ProjectId;
         ActiveSessionId = session.Id;
         IsBotMode = false;
         NotifyChanged();
         SessionActivated?.Invoke(this, session);
+    }
+
+    private bool IsSessionMarkedDetached(AwSessionRowItem session)
+    {
+        if (session.IsDetached)
+        {
+            return true;
+        }
+
+        if (_sessionsByProject.TryGetValue(session.ProjectId, out var list))
+        {
+            for (var i = 0; i < list.Count; i++)
+            {
+                if (string.Equals(list[i].Id, session.Id, StringComparison.Ordinal))
+                {
+                    return list[i].IsDetached;
+                }
+            }
+        }
+
+        return false;
     }
 
     public void CloseSession(AwSessionRowItem session)
