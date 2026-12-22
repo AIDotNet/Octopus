@@ -4814,7 +4814,7 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
 }
 
 /* The mask stops at the panel column (340px, keep in sync with .aw-prompt-toc-panel width) so
-   the area behind the glass panel stays undimmed and readable through it. */
+   the area behind the panel stays undimmed and readable through it. */
 .aw-prompt-toc-mask {
     position: absolute;
     top: 0;
@@ -4825,9 +4825,10 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     z-index: 90;
 }
 
-/* Glass material per AwA.Arc convention (arc-blocks-marketing / arc-special-glass):
-   translucent --arc-surface via color-mix plus backdrop blur. Z-index must stay above the
-   conversation header (25) and its actions (65), otherwise the header covers the panel title. */
+/* Flat translucent surface, deliberately no backdrop blur: Arc's frosted-glass recipe works for
+   small dialog scrims but turns dense text under a full-height side panel into an illegible smear
+   and clashes with the app's flat surfaces. Z-index must stay above the conversation header (25)
+   and its actions (65), otherwise the header covers the panel title. */
 .aw-prompt-toc-panel {
     position: absolute;
     top: 0;
@@ -4837,10 +4838,7 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     display: flex;
     flex-direction: column;
     background-color: color-mix(in srgb, var(--arc-surface) 55%, transparent);
-    backdrop-filter: blur(16px) saturate(1.25);
-    -webkit-backdrop-filter: blur(16px) saturate(1.25);
     border-left: 1px solid var(--arc-border-subtle);
-    box-shadow: -2px 0 6px -2px color-mix(in srgb, var(--arc-foreground) 25%, transparent);
     padding: 10px 12px 12px 12px;
     z-index: 91;
     outline: none;
