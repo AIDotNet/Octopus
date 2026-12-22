@@ -158,7 +158,7 @@ public sealed partial class AwWorkbenchRuntime
 
         if (!string.Equals(project.Id, _projects.Current?.Id, StringComparison.Ordinal))
         {
-            _projects.SetCurrent(project.Id);
+            SwitchCurrentProjectAndSyncExpandedGroup(project);
             SyncFromProjectService();
         }
 

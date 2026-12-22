@@ -1,5 +1,6 @@
 using AwA.Arc;
 using AwAUI;
+using AwAUI.Headless;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Microsoft.Extensions.DependencyInjection;
@@ -334,6 +335,260 @@ public sealed class SidebarDragAndParityTests
             AppLangResources.SetLanguage("zh-CN");
             ArcThemeManager.Apply(ArcThemeState.Default);
         }
+    }
+
+    [Fact]
+    public async Task WorkbenchRuntime_group_expansion_persists_across_background_updates_focus_session_and_external_SetCurrent()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        Directory.CreateDirectory(session.Paths.DataDirectory);
+        Directory.CreateDirectory(session.Paths.CacheDirectory);
+        Directory.CreateDirectory(session.Paths.Home);
+
+        try
+        {
+            AwAppHost.Reset();
+            AwAppHost.PlatformBackend = session.Platform;
+            AwAppHost.ConfigureOverrides = services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAppPaths>(session.Paths));
+                services.Replace(ServiceDescriptor.Singleton<IAutoStartService, NoAutoStartService>());
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new FileSecretStore(session.Paths)));
+                services.Replace(ServiceDescriptor.Singleton(new UserHome(session.Paths.Home)));
+                services.Replace(ServiceDescriptor.Singleton(new AgentCustomizationService(session.Paths.Home)));
+            };
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            var projectService = AwAppHost.Get<IProjectService>();
+            await runtime.InitializeAsync(ct);
+
+            var dirA1 = Path.Combine(session.Paths.Root, "grp-a1");
+            var dirA2 = Path.Combine(session.Paths.Root, "grp-a2");
+            var dirB1 = Path.Combine(session.Paths.Root, "grp-b1");
+            var dirB2 = Path.Combine(session.Paths.Root, "grp-b2");
+            var dirB3 = Path.Combine(session.Paths.Root, "grp-b3");
+            Directory.CreateDirectory(dirA1);
+            Directory.CreateDirectory(dirA2);
+            Directory.CreateDirectory(dirB1);
+            Directory.CreateDirectory(dirB2);
+            Directory.CreateDirectory(dirB3);
+
+            var pA1 = await runtime.AddProjectAsync(dirA1, "Alpha 1", activate: true, ct);
+            var pA2 = await runtime.AddProjectAsync(dirA2, "Alpha 2", activate: false, ct);
+            var pB1 = await runtime.AddProjectAsync(dirB1, "Beta 1", activate: false, ct);
+            var pB2 = await runtime.AddProjectAsync(dirB2, "Beta 2", activate: false, ct);
+            var pB3 = await runtime.AddProjectAsync(dirB3, "Beta 3", activate: false, ct);
+
+            var grpA = projectService.AddGroup("Group A", [pA1.Id, pA2.Id]);
+            var grpB = projectService.AddGroup("Group B", [pB1.Id, pB2.Id, pB3.Id]);
+
+            var sessionA1 = new ProjectItem { Id = "sess-a1", Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "BG A1" };
+            var sessionB1 = new ProjectItem { Id = "sess-b1", Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "BG B1" };
+            var sessionB3 = new ProjectItem { Id = "sess-b3", Kind = ProjectItemKind.Terminal, Title = "Term B3" };
+            var sessionB3Alt = new ProjectItem { Id = "sess-b3-alt", Kind = ProjectItemKind.Terminal, Title = "Term B3 Alt" };
+            projectService.AddItem(pA1, sessionA1, activate: false);
+            projectService.AddItem(pB1, sessionB1, activate: false);
+            projectService.AddItem(pB3, sessionB3, activate: false);
+            projectService.AddItem(pB3, sessionB3Alt, activate: false);
+
+            // Start with Group A active and expanded.
+            await runtime.SelectProjectAsync(pA1.Id, ct);
+            Assert.Equal(grpA.Id, projectService.ExpandedGroupId);
+            Assert.True(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
+            Assert.False(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
+
+            // User expands Group B via rail toggle -> Group A collapses and Group B expansion persists.
+            runtime.SidebarState.ToggleGroupExpanded(grpB.Id);
+            Assert.Equal(grpB.Id, projectService.ExpandedGroupId);
+            Assert.False(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
+            Assert.True(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
+
+            // Background session updates in Group A and Group B must not snap Group A back open.
+            projectService.SetItemTitle(sessionA1.Id, "BG A1 Updated");
+            projectService.AddItem(
+                pA2,
+                new ProjectItem { Id = "sess-a2-bg", Kind = ProjectItemKind.Terminal, Title = "BG A2" },
+                activate: false);
+            Assert.Equal(grpB.Id, projectService.ExpandedGroupId);
+            Assert.False(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
+            Assert.True(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
+
+            // Selecting a project inside Group B keeps Group B expanded and Group A collapsed.
+            await runtime.SelectProjectAsync(pB2.Id, ct);
+            Assert.Equal(pB2.Id, projectService.Current?.Id);
+            Assert.Equal(grpB.Id, projectService.ExpandedGroupId);
+            Assert.False(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
+            Assert.True(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
+
+            // Switching to a session in Group A via FocusSession must expand Group A and collapse Group B.
+            runtime.FocusSession(sessionA1.Id);
+            Assert.Equal(pA1.Id, projectService.Current?.Id);
+            Assert.Equal(grpA.Id, projectService.ExpandedGroupId);
+            Assert.True(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
+            Assert.False(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
+
+            // External IProjectService.SetCurrent to a project in Group B must expand Group B and collapse Group A.
+            projectService.SetCurrent(pB3.Id);
+            Assert.Equal(pB3.Id, projectService.Current?.Id);
+            Assert.Equal(grpB.Id, projectService.ExpandedGroupId);
+            Assert.False(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
+            Assert.True(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
+
+            // Manual collapse of the active group persists across same-project session switches and background updates.
+            runtime.SidebarState.ToggleGroupExpanded(grpB.Id);
+            Assert.Null(projectService.ExpandedGroupId);
+            Assert.False(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
+            Assert.False(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
+
+            runtime.FocusSession(sessionB3Alt.Id);
+            projectService.SetItemTitle(sessionA1.Id, "BG A1 Updated Again");
+            Assert.Equal(pB3.Id, projectService.Current?.Id);
+            Assert.Null(projectService.ExpandedGroupId);
+            Assert.False(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
+            Assert.False(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
+        }
+        finally
+        {
+            AwAppHost.Reset();
+            AwAppHost.ConfigureOverrides = null;
+            AwAppHost.PlatformBackend = null;
+            AppLangResources.SetLanguage("zh-CN");
+            ArcThemeManager.Apply(ArcThemeState.Default);
+        }
+    }
+
+    [Fact]
+    public void ProjectRail_clicking_group_b_project_after_hover_background_activity_and_drag_keeps_group_b_expanded()
+    {
+        using var session = AwTestApp.Fresh();
+        ArcThemeManager.Apply(ArcThemeState.Default with { MotionLevel = ArcMotionLevel.Reduced });
+
+        try
+        {
+            var state = new AwSidebarState();
+            state.SetProjects(
+                [
+                    new AwProjectChipItem("p-a1", "Alpha 1", "/tmp/a1", GroupId: "grp-a"),
+                    new AwProjectChipItem("p-a2", "Alpha 2", "/tmp/a2", GroupId: "grp-a"),
+                    new AwProjectChipItem("p-b1", "Beta 1", "/tmp/b1", GroupId: "grp-b"),
+                    new AwProjectChipItem("p-b2", "Beta 2", "/tmp/b2", GroupId: "grp-b"),
+                    new AwProjectChipItem("p-b3", "Beta 3", "/tmp/b3", GroupId: "grp-b"),
+                ],
+                [
+                    new AwProjectGroupItem("grp-a", "Group A", "#0EA5E9", IsExpanded: true),
+                    new AwProjectGroupItem("grp-b", "Group B", "#10B981", IsExpanded: false),
+                ]);
+            state.SetProjectSessions("p-a1", [new AwSessionRowItem("s-a1", "p-a1", "Alpha Session", ProjectItemKind.Agent, AgentId: "claude")]);
+            state.SetProjectSessions("p-b1", [new AwSessionRowItem("s-b1", "p-b1", "Beta Session", ProjectItemKind.Agent, AgentId: "codex")]);
+            state.SelectProject("p-a1");
+
+            var persistedExpandedGroupId = "grp-a";
+            state.GroupExpandedChanged += (_, nextId) => persistedExpandedGroupId = nextId;
+
+            using var mounted = session.MountNode(new AwProjectRailView { State = state }, new Size(280, 520));
+            session.PumpFrames(3);
+
+            var root = mounted.Root.RootElement;
+            var folderB = Assert.IsType<Element>(FindByAttr(root, "data-rail-group-folder", "grp-b"));
+            var folderBRect = folderB.GetBoundingRect();
+            var folderBCenter = new Point(folderBRect.X + (folderBRect.Width * 0.5f), folderBRect.Y + (folderBRect.Height * 0.5f));
+
+            // Click Group B collapsed folder -> Group B expands, Group A collapses, persisted id updates to grp-b.
+            SendClick(mounted.Window, folderBCenter, timestampMs: 20);
+            session.PumpFrames(3);
+
+            Assert.Equal("grp-b", persistedExpandedGroupId);
+            Assert.False(state.GetProjectGroup("grp-a")!.IsExpanded);
+            Assert.True(state.GetProjectGroup("grp-b")!.IsExpanded);
+            Assert.NotNull(FindByAttr(root, "data-rail-group-folder", "grp-a"));
+            Assert.NotNull(FindByAttr(root, "data-rail-group-header", "grp-b"));
+
+            // Hover over p-b2 inside Group B past tooltip delay and fire background session updates.
+            var chipB2 = Assert.IsType<Element>(FindByAttr(root, "data-project-chip", "p-b2"));
+            var chipB2Rect = chipB2.GetBoundingRect();
+            var chipB2Center = new Point(chipB2Rect.X + (chipB2Rect.Width * 0.5f), chipB2Rect.Y + (chipB2Rect.Height * 0.5f));
+
+            var hoverMove = new RawPointerEvent(
+                RawPointerEventType.Move,
+                PointerType.Mouse,
+                pointerId: 1,
+                chipB2Center,
+                PointerButtons.None,
+                PointerButtons.None,
+                KeyModifiers.None,
+                TimeSpan.FromMilliseconds(50));
+            mounted.Window.SendPointer(in hoverMove);
+            session.PumpFrames(2);
+            Thread.Sleep(350);
+            session.PumpFrames(3);
+
+            Assert.True(state.TryUpdateSessionActivity("p-a1", "s-a1", AwSessionActivity.Working, AwSessionActivity.Working));
+            Assert.True(state.TryUpdateSessionTitle("p-b1", "s-b1", "Beta Session Running"));
+            session.PumpFrames(2);
+
+            Assert.Equal("grp-b", persistedExpandedGroupId);
+            Assert.False(state.GetProjectGroup("grp-a")!.IsExpanded);
+            Assert.True(state.GetProjectGroup("grp-b")!.IsExpanded);
+
+            // Click p-b2 inside Group B -> selection moves to p-b2 while Group B remains expanded and Group A collapsed.
+            SendClick(mounted.Window, chipB2Center, timestampMs: 450);
+            session.PumpFrames(3);
+
+            Assert.Equal("p-b2", state.ActiveProjectId);
+            Assert.Equal("grp-b", persistedExpandedGroupId);
+            Assert.False(state.GetProjectGroup("grp-a")!.IsExpanded);
+            Assert.True(state.GetProjectGroup("grp-b")!.IsExpanded);
+
+            // Drag a chip slightly past threshold and release over empty space without firing a click on it;
+            // the very next click on Group A's folder must not be swallowed by stale click suppression.
+            var chipB1 = Assert.IsType<Element>(FindByAttr(root, "data-project-chip", "p-b1"));
+            var chipB1Rect = chipB1.GetBoundingRect();
+            var dragStart = new Point(chipB1Rect.X + (chipB1Rect.Width * 0.5f), chipB1Rect.Y + (chipB1Rect.Height * 0.5f));
+            var dragMid = new Point(dragStart.X, dragStart.Y + 18f);
+            DispatchMouse(mounted.Root, RawPointerEventType.Down, dragStart, PointerButtons.Left, PointerButtons.Left, chipB1);
+            DispatchMouse(mounted.Root, RawPointerEventType.Move, dragMid, PointerButtons.None, PointerButtons.Left, chipB1);
+            DispatchMouse(mounted.Root, RawPointerEventType.Up, dragMid, PointerButtons.Left, PointerButtons.None, chipB1);
+            session.PumpFrames(2);
+
+            var folderA = Assert.IsType<Element>(FindByAttr(root, "data-rail-group-folder", "grp-a"));
+            var folderARect = folderA.GetBoundingRect();
+            var folderACenter = new Point(folderARect.X + (folderARect.Width * 0.5f), folderARect.Y + (folderARect.Height * 0.5f));
+            SendClick(mounted.Window, folderACenter, timestampMs: 600);
+            session.PumpFrames(3);
+
+            Assert.Equal("grp-a", persistedExpandedGroupId);
+            Assert.True(state.GetProjectGroup("grp-a")!.IsExpanded);
+            Assert.False(state.GetProjectGroup("grp-b")!.IsExpanded);
+        }
+        finally
+        {
+            ArcThemeManager.Apply(ArcThemeState.Default);
+        }
+    }
+
+    private static void SendClick(HeadlessWindow window, Point point, double timestampMs)
+    {
+        var down = new RawPointerEvent(
+            RawPointerEventType.Down,
+            PointerType.Mouse,
+            pointerId: 1,
+            point,
+            PointerButtons.Left,
+            PointerButtons.Left,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(timestampMs));
+        var up = new RawPointerEvent(
+            RawPointerEventType.Up,
+            PointerType.Mouse,
+            pointerId: 1,
+            point,
+            PointerButtons.Left,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(timestampMs + 15));
+        window.SendPointer(in down);
+        window.SendPointer(in up);
     }
 
     [Fact]

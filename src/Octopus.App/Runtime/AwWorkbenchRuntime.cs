@@ -183,7 +183,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     private bool _initialized;
     private bool _backgroundCoreServicesStarted;
     private bool _pluginHostStarted;
-    private bool _syncingSidebar;
+    private int _syncingSidebarDepth;
+    private bool IsSyncingSidebar => _syncingSidebarDepth > 0;
     private bool _syncingRunConfigs;
     private bool _lastSidebarBotMode;
     private bool _windowHostVisible = true;
@@ -754,15 +755,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
 
         Project project;
-        var previousSyncing = _syncingSidebar;
-        _syncingSidebar = true;
-        try
+        using (EnterSidebarSync())
         {
             project = _projects.AddProject(path, name, sshHost: null, activate: activate);
-        }
-        finally
-        {
-            _syncingSidebar = previousSyncing;
         }
 
         ApplyOnUiOrInline(() =>
@@ -813,9 +808,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         {
             var previousProjectId = _projects.Current?.Id;
             var previousDock = ActiveProjectDock;
-            var previousSyncing = _syncingSidebar;
-            _syncingSidebar = true;
-            try
+            using (EnterSidebarSync())
             {
                 _projects.SetCurrent(projectId);
                 if (_projects.Current is { } selected
@@ -823,10 +816,6 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 {
                     _projects.SetExpandedGroup(string.IsNullOrWhiteSpace(selected.GroupId) ? null : selected.GroupId);
                 }
-            }
-            finally
-            {
-                _syncingSidebar = previousSyncing;
             }
 
             if (!string.Equals(previousProjectId, projectId, StringComparison.Ordinal))
@@ -1757,7 +1746,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (_projects.Current is null || !string.Equals(_projects.Current.Id, project.Id, StringComparison.Ordinal))
         {
-            _projects.SetCurrent(project.Id);
+            SwitchCurrentProjectAndSyncExpandedGroup(project);
         }
 
         var existing = project.Items.FirstOrDefault(i =>
@@ -3710,7 +3699,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         {
             if (!string.Equals(ownerProject.Id, _projects.Current?.Id, StringComparison.Ordinal))
             {
-                _projects.SetCurrent(ownerProject.Id);
+                SwitchCurrentProjectAndSyncExpandedGroup(ownerProject);
                 SyncFromProjectService();
             }
 
@@ -6687,8 +6676,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var wasExisting = _projects.FindItem(item.Id) is not null;
         var isCurrentProject = ReferenceEquals(_projects.Current, project);
 
-        _syncingSidebar = true;
-        try
+        using (EnterSidebarSync())
         {
             if (!wasExisting)
             {
@@ -6703,10 +6691,6 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             {
                 _projects.SetExpandedGroup(string.IsNullOrWhiteSpace(project.GroupId) ? null : project.GroupId);
             }
-        }
-        finally
-        {
-            _syncingSidebar = false;
         }
 
         var pane = dock.OpenItem(item, activate: true, targetGroup: targetGroup);
@@ -10401,6 +10385,38 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         RefreshQuickJumpSources();
     }
 
+    private SidebarSyncScope EnterSidebarSync()
+    {
+        _syncingSidebarDepth++;
+        return new SidebarSyncScope(this);
+    }
+
+    private readonly struct SidebarSyncScope(AwWorkbenchRuntime owner) : IDisposable
+    {
+        public void Dispose() => owner._syncingSidebarDepth = Math.Max(0, owner._syncingSidebarDepth - 1);
+    }
+
+    private void SwitchCurrentProjectAndSyncExpandedGroup(Project project)
+    {
+        using (EnterSidebarSync())
+        {
+            _projects.SetCurrent(project.Id);
+            if (_projects.Current is { } selected
+                && string.Equals(selected.Id, project.Id, StringComparison.Ordinal))
+            {
+                _projects.SetExpandedGroup(string.IsNullOrWhiteSpace(selected.GroupId) ? null : selected.GroupId);
+            }
+        }
+    }
+
+    private void SyncExpandedGroupForProject(Project? project)
+    {
+        using (EnterSidebarSync())
+        {
+            _projects.SetExpandedGroup(string.IsNullOrWhiteSpace(project?.GroupId) ? null : project.GroupId);
+        }
+    }
+
     private void SyncFromProjectService()
     {
         if (_disposed)
@@ -10408,8 +10424,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        _syncingSidebar = true;
-        try
+        using (EnterSidebarSync())
         {
             var localProjectCount = _projects.Projects.Count(static p =>
                 string.IsNullOrWhiteSpace(p.RemoteHost) && string.IsNullOrWhiteSpace(p.SshHost));
@@ -10640,10 +10655,6 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 UpdateHasWorkingProjectActivity();
             }
         }
-        finally
-        {
-            _syncingSidebar = false;
-        }
 
         SyncRunConfigsForCurrentProject();
         SyncTunnelsForCurrentProject();
@@ -10849,7 +10860,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
     {
-        if (_disposed || _syncingSidebar || e.Kind == ProjectChangeKind.Layout)
+        if (_disposed || IsSyncingSidebar || e.Kind == ProjectChangeKind.Layout)
         {
             return;
         }
@@ -10872,8 +10883,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         {
             if (titleItem.Kind != ProjectItemKind.File)
             {
-                _syncingSidebar = true;
-                try
+                using (EnterSidebarSync())
                 {
                     if (!SidebarState.TryUpdateSessionTitle(titleProject.Id, titleItem.Id, titleItem.DisplayTitle))
                     {
@@ -10882,10 +10892,6 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                             SyncSingleProjectSessions(titleProject);
                         }
                     }
-                }
-                finally
-                {
-                    _syncingSidebar = false;
                 }
             }
 
@@ -10898,17 +10904,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (e.Kind == ProjectChangeKind.Order && e.Project is { } reorderedProject)
         {
-            _syncingSidebar = true;
-            try
+            using (EnterSidebarSync())
             {
                 using (SidebarState.DeferNotifications())
                 {
                     SyncSingleProjectSessions(reorderedProject);
                 }
-            }
-            finally
-            {
-                _syncingSidebar = false;
             }
 
             MarkMentionPickersDirty(refreshActiveTab: false);
@@ -10928,6 +10929,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
 
             PublishPluginWorkspaceItemLifecycle(changedProject, changedItem);
+        }
+
+        if (e.Kind == ProjectChangeKind.CurrentProject && e.Project is { } currentProject)
+        {
+            SyncExpandedGroupForProject(currentProject);
         }
 
         SyncFromProjectService();
@@ -11240,7 +11246,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSidebarChanged(object? sender, EventArgs e)
     {
-        if (_disposed || _syncingSidebar)
+        if (_disposed || IsSyncingSidebar)
         {
             return;
         }
@@ -11277,7 +11283,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSidebarProjectSelected(object? sender, AwProjectChipItem chip)
     {
-        if (_syncingSidebar || _disposed)
+        if (IsSyncingSidebar || _disposed)
         {
             return;
         }
@@ -11293,26 +11299,20 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSidebarGroupExpandedChanged(object? sender, string? expandedGroupId)
     {
-        if (_disposed || _syncingSidebar)
+        if (_disposed || IsSyncingSidebar)
         {
             return;
         }
 
-        var previousSyncing = _syncingSidebar;
-        _syncingSidebar = true;
-        try
+        using (EnterSidebarSync())
         {
             _projects.SetExpandedGroup(string.IsNullOrWhiteSpace(expandedGroupId) ? null : expandedGroupId);
-        }
-        finally
-        {
-            _syncingSidebar = previousSyncing;
         }
     }
 
     private void OnSidebarDeviceSelected(object? sender, AwDeviceEntry device)
     {
-        if (_syncingSidebar || _disposed)
+        if (IsSyncingSidebar || _disposed)
         {
             return;
         }
@@ -12068,7 +12068,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSidebarPluginMarketplacePinnedChanged(object? sender, EventArgs e)
     {
-        if (_disposed || _syncingSidebar)
+        if (_disposed || IsSyncingSidebar)
         {
             return;
         }
@@ -12094,7 +12094,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSidebarProjectReordered(object? sender, (string SourceProjectId, string TargetProjectId, bool InsertAfter) e)
     {
-        if (_disposed || _syncingSidebar)
+        if (_disposed || IsSyncingSidebar)
         {
             return;
         }
@@ -12106,7 +12106,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSidebarProjectGrouped(object? sender, (string SourceProjectId, string TargetProjectId) e)
     {
-        if (_disposed || _syncingSidebar)
+        if (_disposed || IsSyncingSidebar)
         {
             return;
         }
@@ -12122,7 +12122,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSidebarProjectMovedToGroup(object? sender, (string ProjectId, string GroupId, int? InsertIndex) e)
     {
-        if (_disposed || _syncingSidebar)
+        if (_disposed || IsSyncingSidebar)
         {
             return;
         }
@@ -12134,7 +12134,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSidebarProjectUngrouped(object? sender, (string ProjectId, string? BeforeProjectId) e)
     {
-        if (_disposed || _syncingSidebar)
+        if (_disposed || IsSyncingSidebar)
         {
             return;
         }
@@ -12151,7 +12151,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSidebarSessionReordered(object? sender, (string ProjectId, string SourceSessionId, string TargetSessionId, bool InsertAfter) e)
     {
-        if (_disposed || _syncingSidebar)
+        if (_disposed || IsSyncingSidebar)
         {
             return;
         }
@@ -12334,7 +12334,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSidebarProjectMoveRequested(object? sender, (string ProjectId, bool MoveUp) e)
     {
-        if (_disposed || _syncingSidebar)
+        if (_disposed || IsSyncingSidebar)
         {
             return;
         }
@@ -12389,7 +12389,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSidebarProjectHiddenToggled(object? sender, (string ProjectId, bool Hidden) e)
     {
-        if (_disposed || _syncingSidebar)
+        if (_disposed || IsSyncingSidebar)
         {
             return;
         }
@@ -12486,7 +12486,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSidebarGroupMoveRequested(object? sender, (string GroupId, bool MoveUp) e)
     {
-        if (_disposed || _syncingSidebar)
+        if (_disposed || IsSyncingSidebar)
         {
             return;
         }
@@ -12526,7 +12526,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSidebarGroupMergeWorkspacesToggled(object? sender, (string GroupId, bool MergeWorkspaces) e)
     {
-        if (_disposed || _syncingSidebar)
+        if (_disposed || IsSyncingSidebar)
         {
             return;
         }
@@ -12608,7 +12608,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSidebarWorkspacePinToggled(object? sender, (string WorkspaceId, bool Pinned) e)
     {
-        if (_disposed || _syncingSidebar || _projects.Current is not { } project)
+        if (_disposed || IsSyncingSidebar || _projects.Current is not { } project)
         {
             return;
         }
@@ -12797,7 +12797,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSidebarSessionPinToggled(object? sender, (string SessionId, bool Pinned) e)
     {
-        if (_disposed || _syncingSidebar)
+        if (_disposed || IsSyncingSidebar)
         {
             return;
         }
@@ -12809,7 +12809,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSidebarSessionMoveEdgeRequested(object? sender, (string SessionId, bool ToTop) e)
     {
-        if (_disposed || _syncingSidebar)
+        if (_disposed || IsSyncingSidebar)
         {
             return;
         }
@@ -14971,7 +14971,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnRemoteHostChanged(object? sender, EventArgs e)
     {
-        if (_disposed || _syncingSidebar)
+        if (_disposed || IsSyncingSidebar)
         {
             return;
         }
@@ -15079,7 +15079,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSshHostCatalogChanged(object? sender, EventArgs e)
     {
-        if (_disposed || _syncingSidebar)
+        if (_disposed || IsSyncingSidebar)
         {
             return;
         }
@@ -16170,7 +16170,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 {
                     if (_projects.Current is null || !string.Equals(_projects.Current.Id, proj.Id, StringComparison.Ordinal))
                     {
-                        _projects.SetCurrent(proj.Id);
+                        SwitchCurrentProjectAndSyncExpandedGroup(proj);
+                        SyncFromProjectService();
                     }
 
                     _projects.ActivateItem(existing.Id);

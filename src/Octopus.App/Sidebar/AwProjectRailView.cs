@@ -67,7 +67,7 @@ public sealed class AwProjectRailView : Component
     private bool _isDragging;
     private string? _draggingProjectId;
     private AwRailDropPlan? _currentDropPlan;
-    private bool _suppressNextClick;
+    private string? _suppressNextClickProjectId;
 
     public AwSidebarState? State { get; set; }
 
@@ -1095,23 +1095,19 @@ public sealed class AwProjectRailView : Component
 
     private void HandleProjectClick(string projectId)
     {
-        if (_suppressNextClick)
+        if (string.Equals(_suppressNextClickProjectId, projectId, StringComparison.Ordinal))
         {
-            _suppressNextClick = false;
+            _suppressNextClickProjectId = null;
             return;
         }
 
+        _suppressNextClickProjectId = null;
         State?.SelectProject(projectId);
     }
 
     private void HandleGroupToggleClick(string groupId)
     {
-        if (_suppressNextClick)
-        {
-            _suppressNextClick = false;
-            return;
-        }
-
+        _suppressNextClickProjectId = null;
         State?.ToggleGroupExpanded(groupId);
     }
 
@@ -1137,7 +1133,7 @@ public sealed class AwProjectRailView : Component
         _isDragging = false;
         _draggingProjectId = null;
         _currentDropPlan = null;
-        _suppressNextClick = false;
+        _suppressNextClickProjectId = null;
     }
 
     private void HandleRailPointerMove(PointerEvent e)
@@ -1164,7 +1160,7 @@ public sealed class AwProjectRailView : Component
 
             _isDragging = true;
             _draggingProjectId = _pressedProjectId;
-            _suppressNextClick = true;
+            _suppressNextClickProjectId = _pressedProjectId;
             _railRootRef.Current?.SetPointerCapture(e.PointerId);
             _railRootRef.Current?.Focus();
         }
@@ -1232,7 +1228,7 @@ public sealed class AwProjectRailView : Component
         _draggingProjectId = null;
         _pressedProjectId = null;
         _currentDropPlan = null;
-        _suppressNextClick = false;
+        _suppressNextClickProjectId = null;
     }
 
     private AwRailDropPlan ComputeDropPlan(double pointerY)
