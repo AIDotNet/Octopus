@@ -1,8 +1,11 @@
 using AwAUI.Platform;
+using Octopus.Agents.Sessions;
 using Octopus.App.Common.Abstractions;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
 using Octopus.App.Platform;
+using Octopus.Core.Agents;
+using Octopus.Core.Projects;
 using Octopus.Core.Terminals;
 using Octopus.FileSystem;
 using Octopus.Terminal;
@@ -25,6 +28,7 @@ public enum AwDialogKind
     ProjectSandbox,
     TunnelForm,
     InspectWorkspaces,
+    SessionMigration,
     Choice,
     FileConflict,
     AccessPassword,
@@ -195,49 +199,35 @@ public sealed record AwProjectSandboxResult(
     string NetworkPolicy,
     bool ReadOnlyMount);
 
+/// <param name="Initial">The tunnel to edit, or what was typed before the form was shown again; null for a new one.</param>
+/// <param name="PickPort">Gives a port on this computer that is free now, or 0 when there is none.</param>
 public sealed record AwTunnelFormRequest(
     bool IsEdit = false,
     string? HostAlias = null,
-    string InitialName = "",
-    int? InitialLocalPort = null,
-    string InitialRemoteHost = "127.0.0.1",
-    int? InitialRemotePort = null,
-    bool InitialAutoStart = false);
+    TunnelSpec? Initial = null,
+    Func<int>? PickPort = null);
 
-public sealed record AwTunnelFormResult(
-    string Name,
-    int LocalPort,
-    string RemoteHost,
-    int RemotePort,
-    bool AutoStart);
+/// <summary>An agent a session can move to, the ways it can get there, and the accounts it can land in.</summary>
+public sealed record AwSessionMigrationTarget(
+    AgentDefinition Agent,
+    IReadOnlyList<SessionMigrationKind> Kinds,
+    IReadOnlyList<AgentSessionAccount> Accounts);
 
-public enum AwWorkspaceInspectStatus
-{
-    Clean,
-    Dirty,
-    Orphaned,
-    Missing,
-}
+/// <summary>Input to the session migration dialog.</summary>
+public sealed record AwSessionMigrationRequest(
+    AgentSessionInfo Session,
+    string SourceName,
+    string SourceAccount,
+    IReadOnlyList<AwSessionMigrationTarget> Targets);
 
-public sealed record AwInspectWorkspaceItem(
-    string WorkspaceId,
-    string ProjectName,
-    string BranchName,
-    string FolderPath,
-    AwWorkspaceInspectStatus Status = AwWorkspaceInspectStatus.Clean,
-    string? DiskUsageHint = null,
-    string? AgeHint = null,
-    bool IsPinned = false,
-    bool CanOpenFolder = true,
-    bool CanRemove = true);
-
-public sealed record AwInspectWorkspacesRequest(
-    IReadOnlyList<AwInspectWorkspaceItem> Workspaces,
-    bool IsLoading = false,
-    Action<AwInspectWorkspaceItem>? OnOpenFolder = null,
-    Func<AwInspectWorkspaceItem, Task<bool>>? OnRemoveWorkspaceAsync = null,
-    Action<AwInspectWorkspaceItem>? OnRemoveWorkspace = null,
-    Func<CancellationToken, Task<IReadOnlyList<AwInspectWorkspaceItem>>>? OnRefreshAsync = null);
+/// <summary>What the person chose in the session migration dialog.</summary>
+/// <param name="AccountDirectory">The target account's folder; null when the agent has no accounts to choose from.</param>
+public sealed record AwSessionMigrationChoice(
+    AgentDefinition Target,
+    SessionMigrationKind Kind,
+    string? AccountDirectory,
+    bool IncludeToolOutput,
+    bool RecentOnly);
 
 public sealed record AwChoiceOption(
     string Id,
@@ -434,11 +424,14 @@ public interface IAwDialogService
     Task<AwProjectSandboxResult?> ShowProjectSandboxAsync(AwProjectSandboxRequest request, CancellationToken ct = default) =>
         Task.FromResult<AwProjectSandboxResult?>(null);
 
-    Task<AwTunnelFormResult?> ShowTunnelFormAsync(AwTunnelFormRequest request, CancellationToken ct = default) =>
-        Task.FromResult<AwTunnelFormResult?>(null);
+    Task<TunnelSpec?> ShowTunnelFormAsync(AwTunnelFormRequest request, CancellationToken ct = default) =>
+        Task.FromResult<TunnelSpec?>(null);
 
     Task ShowInspectWorkspacesAsync(AwInspectWorkspacesRequest request, CancellationToken ct = default) =>
         Task.CompletedTask;
+
+    Task<AwSessionMigrationChoice?> ShowSessionMigrationAsync(AwSessionMigrationRequest request, CancellationToken ct = default) =>
+        Task.FromResult<AwSessionMigrationChoice?>(null);
 
     Task<string?> AskChoiceAsync(
         string title,
@@ -578,16 +571,22 @@ public sealed class AwDialogCoordinator : IAwDialogService
         return EnqueueAsync<AwProjectSandboxResult?>(AwDialogKind.ProjectSandbox, request, fallbackOnCancel: null, ct);
     }
 
-    public Task<AwTunnelFormResult?> ShowTunnelFormAsync(AwTunnelFormRequest request, CancellationToken ct = default)
+    public Task<TunnelSpec?> ShowTunnelFormAsync(AwTunnelFormRequest request, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
-        return EnqueueAsync<AwTunnelFormResult?>(AwDialogKind.TunnelForm, request, fallbackOnCancel: null, ct);
+        return EnqueueAsync<TunnelSpec?>(AwDialogKind.TunnelForm, request, fallbackOnCancel: null, ct);
     }
 
     public Task ShowInspectWorkspacesAsync(AwInspectWorkspacesRequest request, CancellationToken ct = default)
     {
         ArgumentNullException.ThrowIfNull(request);
         return EnqueueAsync<bool>(AwDialogKind.InspectWorkspaces, request, fallbackOnCancel: false, ct);
+    }
+
+    public Task<AwSessionMigrationChoice?> ShowSessionMigrationAsync(AwSessionMigrationRequest request, CancellationToken ct = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        return EnqueueAsync<AwSessionMigrationChoice?>(AwDialogKind.SessionMigration, request, fallbackOnCancel: null, ct);
     }
 
     public Task<string?> AskChoiceAsync(

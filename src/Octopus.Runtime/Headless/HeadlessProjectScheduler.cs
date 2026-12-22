@@ -41,6 +41,8 @@ public sealed class HeadlessProjectScheduler : IDisposable
         _store.Changed += OnStoreChanged;
     }
 
+    public bool IsStarted => _started;
+
     public void Start()
     {
         if (_disposed || _started) return;

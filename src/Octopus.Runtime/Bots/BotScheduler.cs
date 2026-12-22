@@ -108,6 +108,8 @@ public sealed class BotScheduler : IDisposable
     /// <summary>Replaces delivery in tests: (bot, chat id, prompt text) → delivered.</summary>
     internal Func<BotDefinition, string, string, Task<bool>>? DeliverOverride { get; set; }
 
+    public bool IsStarted => _started;
+
     public void Start()
     {
         lock (_timerGate)

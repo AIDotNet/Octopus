@@ -204,11 +204,14 @@ public sealed class AwModalDialogHost : Component
                 new AwInspectWorkspacesDialogView
                 {
                     Request = req,
-                    OnOpenFolder = req.OnOpenFolder,
-                    OnRemoveWorkspace = req.OnRemoveWorkspace,
-                    OnRemoveWorkspaceAsync = req.OnRemoveWorkspaceAsync,
-                    OnRefreshAsync = req.OnRefreshAsync,
                     OnClose = () => coordinator.Complete(true),
+                },
+            AwDialogKind.SessionMigration when coordinator.ActivePayload is AwSessionMigrationRequest req =>
+                new AwSessionMigrationDialogView
+                {
+                    Request = req,
+                    OnSubmit = choice => coordinator.Complete(choice),
+                    OnCancel = coordinator.Cancel,
                 },
             AwDialogKind.Choice when coordinator.ActivePayload is AwChoiceDialogRequest req =>
                 new AwChoiceDialogView
@@ -1447,7 +1450,7 @@ public sealed class AwCreateWorkspaceDialogView : Component
         {
             AwDialogUiHelper.BuildHeader(
                 AppLangResources.Get(AppLangResourceKind.WorkspaceNewBranch),
-                AppLangResources.Format(AppLangResourceKind.WorkspaceDialogDescription, (object)projectLabel),
+                AppLangResources.Format(AppLangResourceKind.WorkspaceDialogDescription, projectLabel),
                 OnCancel),
             new Div
             {

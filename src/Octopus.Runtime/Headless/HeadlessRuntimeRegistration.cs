@@ -290,7 +290,8 @@ public static class HeadlessRuntimeRegistration
             sp.GetRequiredService<IAgentCatalog>(),
             sp.GetRequiredService<IAgentScanner>(),
             sp.GetRequiredService<ISettingsStore>(),
-            () => sp.GetService<IRuntimeSessionHost>()));
+            () => sp.GetService<IRuntimeSessionHost>(),
+            budgetGuard: sp.GetService<IUsageBudgetGuard>()));
 
         // Bots, Bot Groups (local + cross-host), Bot Scheduler, IM Channels, and Bot Schedule MCP server
         services.AddSingleton<BotHomeManager>();

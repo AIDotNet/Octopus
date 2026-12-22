@@ -239,7 +239,7 @@ public sealed class UsagePage : Component
                 Class = "mob-stat-tile",
                 Children =
                 [
-                    new Text(MobileLangResources.Format(MobileLangResourceKind.UsageCreditsLabel, (object)creditsValue)) { Class = "mob-card-title" },
+                    new Text(MobileLangResources.Format(MobileLangResourceKind.UsageCreditsLabel, creditsValue)) { Class = "mob-card-title" },
                 ],
             });
         }

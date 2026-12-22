@@ -1,5 +1,6 @@
 using AwA.Arc;
 using AwAUI.UI;
+using Octopus.App.Localization;
 using Octopus.App.Shell;
 
 namespace Octopus.App.Sidebar;
@@ -52,7 +53,7 @@ public sealed class AwSubagentListView : Component
                 Children =
                 [
                     new Svg(ArcIcons.Check) { Style = "width:11px;height:11px;color:var(--arc-success);" },
-                    new Text($"{finished.Count} completed") { Style = "flex:1;" },
+                    new Text(AppLangResources.Format(AppLangResourceKind.SubagentsFinished, finished.Count)) { Style = "flex:1;" },
                     new Div
                     {
                         Class = IsFinishedExpanded ? "octopus-disclosure-chevron expanded" : "octopus-disclosure-chevron",
@@ -114,7 +115,7 @@ public sealed class AwSubagentListView : Component
                     Children =
                     [
                         new Text(item.Detail) { Style = "font-family:var(--arc-font-mono);flex:1;" },
-                        new Text($"{item.ToolCalls} tools"),
+                        new Text(item.ToolCalls > 0 ? AppLangResources.Format(AppLangResourceKind.SubagentToolCount, item.ToolCalls) : string.Empty),
                         new Text(item.Elapsed),
                     ],
                 },

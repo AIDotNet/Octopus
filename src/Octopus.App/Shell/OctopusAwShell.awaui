@@ -35,6 +35,7 @@
 @using Octopus.App.Localization
 @using Octopus.Core.Projects
 @using Octopus.Core.Settings
+@using Octopus.Core.Usage
 @using Octopus.Git
 @using Octopus.Remote.Client
 @using Octopus.Storage
@@ -484,6 +485,8 @@
                                                      OnLocateActiveFile="@(() => explorerRuntime.LocateActiveFileInExplorer())"
                                                      OnRevealProject="@(() => explorerRuntime.RevealPathInFileManager(explorerRuntime.ExplorerState.ProjectPath))"
                                                      OnOpenGitDiff="HandleExplorerOpenGitDiff"
+                                                     OnShowGitDiffRequested="@(node => _ = explorerRuntime.OpenFileNodeDiffAsync(node))"
+                                                     OnOpenGitPullRequest="@((_, pullRequest) => explorerRuntime.OpenPullRequestInBrowser(pullRequest))"
                                                      OnOpenGitSourceFile="@((_, change) => explorerRuntime.OpenFileTab(change.FullPath))"
                                                      OnSearchSubmitted="HandleExplorerSearch"
                                                      OnContentReplaceAll="@(replaceText => _ = explorerRuntime.ReplaceAllInExplorerAsync(replaceText, confirm: true))"
@@ -493,6 +496,8 @@
                                                      OnOpenSearchMatch="HandleExplorerOpenSearchMatch"
                                                      OnToggleTunnel="HandleExplorerToggleTunnel"
                                                      OnOpenTunnelPreview="HandleExplorerOpenTunnelPreview"
+                                                     OnOpenTunnelInBrowser="@(row => explorerRuntime.OpenTunnelInBrowser(row))"
+                                                     OnCopyTunnelAddress="@(row => explorerRuntime.CopyTunnelAddress(row))"
                                                      OnAddTunnel="@(() => _ = explorerRuntime.AddTunnelAsync())"
                                                      OnEditTunnel="@(row => _ = explorerRuntime.EditTunnelAsync(row))"
                                                      OnDeleteTunnel="@(row => _ = explorerRuntime.DeleteTunnelAsync(row))"
@@ -500,6 +505,8 @@
                                                      OnStopAllTunnels="@(() => explorerRuntime.StopAllTunnels())"
                                                      OnRefreshSessions="@(() => _ = explorerRuntime.RefreshExplorerSessionsAsync())"
                                                      OnContinueSession="@(row => explorerRuntime.ContinueExplorerSession(row))"
+                                                     OnMigrateSession="@(row => _ = explorerRuntime.MigrateExplorerSessionAsync(row))"
+                                                     OnExportSession="@((row, format) => _ = explorerRuntime.ExportExplorerSessionAsync(row, format))"
                                                      OnOpenCollabFanOut="@(() => _ = explorerRuntime.PromptFanOutDispatchAsync())"
                                                      OnOpenCollabConvergence="@(() => _ = explorerRuntime.PromptWorktreeConvergenceAsync())"
                                                      OnRefreshCollab="@(() => explorerRuntime.RefreshExplorerCollab())"
@@ -510,7 +517,8 @@
                                                      OnRunScheduleNow="@(row => _ = explorerRuntime.RunExplorerScheduleNowAsync(row))"
                                                      OnDeleteSchedule="@(row => _ = explorerRuntime.DeleteExplorerScheduleAsync(row))"
                                                      OnToggleScheduleEnabled="@(row => explorerRuntime.ToggleExplorerScheduleEnabled(row))"
-                                                     OnSaveSchedule="@(_ => explorerRuntime.SaveExplorerScheduleForm())"
+                                                     OnSaveSchedule="@(() => explorerRuntime.SaveExplorerScheduleForm())"
+                                                     OnOpenScheduleRunSession="@(run => explorerRuntime.OpenExplorerScheduleRun(run))"
                                                      OnStageGitChange="@((repo, change) => _ = explorerRuntime.StageGitChangeAsync(repo, change))"
                                                      OnUnstageGitChange="@((repo, change) => _ = explorerRuntime.UnstageGitChangeAsync(repo, change))"
                                                      OnStageAllGitChanges="@(repo => _ = explorerRuntime.StageAllGitChangesAsync(repo))"
@@ -518,6 +526,7 @@
                                                      OnDiscardGitChange="@((repo, change) => _ = explorerRuntime.DiscardGitChangeAsync(repo, change))"
                                                      OnDiscardGitGroup="@((repo, isUntracked) => _ = explorerRuntime.DiscardGitGroupAsync(repo, isUntracked))"
                                                      OnCommitGitRepository="@((repo, msg) => _ = explorerRuntime.CommitGitRepositoryAsync(repo, msg))"
+                                                     OnToggleGitAmend="@((repo, amend) => _ = explorerRuntime.ToggleGitAmendAsync(repo, amend))"
                                                      OnFetchGitRepository="@(repo => _ = explorerRuntime.FetchGitAsync(repo))"
                                                      OnPullGitRepository="@(repo => _ = explorerRuntime.PullGitRepositoryAsync(repo))"
                                                      OnPushGitRepository="@(repo => _ = explorerRuntime.PushGitRepositoryAsync(repo))"
@@ -530,6 +539,7 @@
                                                      OnStashGitRepository="@(repo => _ = explorerRuntime.StashGitAsync(repo))"
                                                      OnStashPopGitRepository="@(repo => _ = explorerRuntime.StashPopGitAsync(repo))"
                                                      OnCreateGitPullRequest="@(repo => { _ = explorerRuntime.PromptCreatePullRequestAsync(); })"
+                                                     OnToggleGitBranchGraph="@(repo => _ = explorerRuntime.ToggleGitBranchGraphAsync(repo))"
                                                      OnContinueGitOperation="@(repo => _ = explorerRuntime.ContinueGitOperationAsync(repo))"
                                                      OnAbortGitOperation="@(repo => _ = explorerRuntime.AbortGitOperationAsync(repo))"
                                                      OnSkipGitOperation="@(repo => _ = explorerRuntime.SkipGitRebaseAsync(repo))"
@@ -917,49 +927,43 @@
         </div>
     }
 
-    @if (ShowTeamConfigBanner && !IsSettingsOpen)
+    @if (EffectiveShowTeamConfigBanner && !IsSettingsOpen)
     {
         <div class="octopus-trust-banner" data-slot="octopus-team-config-trust-bar">
             <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex: 1; min-width: 0;">
                 <Icon Document="@ArcIcons.TriangleAlert" Size="14px" />
-                <text style="font-weight: 600; white-space: nowrap; overflow: hidden;">@TeamConfigBannerText</text>
+                <text style="font-weight: 600; white-space: nowrap; overflow: hidden;">@EffectiveTeamConfigBannerText</text>
             </div>
             <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex-shrink: 0;">
-                @if (OnTrustTeamConfig is not null)
+                @if (EffectiveShowTeamConfigTrustAction)
                 {
-                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" OnClick="@(_ => OnTrustTeamConfig?.Invoke())">
+                    <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" data-action="team-config-trust" OnClick="@(_ => HandleTrustTeamConfig())">
                         <span>@AppLangResources.Get(AppLangResourceKind.TeamConfigTrustAndEnable)</span>
                     </AwA.Arc.Button>
                 }
-                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnDismissTeamConfig?.Invoke())">
+                <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" data-action="team-config-dismiss" OnClick="@(_ => HandleDismissTeamConfig())">
                     <span>@AppLangResources.Get(AppLangResourceKind.TeamConfigDismiss)</span>
                 </AwA.Arc.Button>
             </div>
         </div>
     }
 
-    @if (ShowBudgetTrippedBanner && !IsSettingsOpen)
+    @if (BudgetBannerReason is { } budgetReason && !IsSettingsOpen)
     {
         <div class="octopus-budget-banner" data-slot="octopus-budget-tripped-bar">
             <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex: 1; min-width: 0;">
                 <Icon Document="@ArcIcons.TriangleAlert" Size="14px" />
-                <text style="font-weight: 600; white-space: nowrap; overflow: hidden;">@BudgetBannerText</text>
+                <text style="font-weight: 600; white-space: nowrap; overflow: hidden;">@AppLangResources.Format(AppLangResourceKind.BudgetBannerTripped, budgetReason)</text>
             </div>
             <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex-shrink: 0;">
-                @if (OnBypassBudgetOnce is not null)
-                {
-                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnBypassBudgetOnce?.Invoke())">
-                        <span>@AwSettingsText.Bi("放行一次", "Allow once")</span>
-                    </AwA.Arc.Button>
-                }
-                @if (OnBypassBudget30Min is not null)
-                {
-                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnBypassBudget30Min?.Invoke())">
-                        <span>@AwSettingsText.Bi("解除 30 分钟", "Bypass 30m")</span>
-                    </AwA.Arc.Button>
-                }
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" data-action="budget-allow-once" OnClick="@(_ => Runtime?.UsageBudget?.GrantOneTimeBypass())">
+                    <span>@AppLangResources.Get(AppLangResourceKind.BudgetBannerAllowOnce)</span>
+                </AwA.Arc.Button>
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" data-action="budget-bypass-30" OnClick="@(_ => Runtime?.UsageBudget?.GrantTemporaryBypass(TimeSpan.FromMinutes(30)))">
+                    <span>@AppLangResources.Get(AppLangResourceKind.BudgetBannerBypass30Min)</span>
+                </AwA.Arc.Button>
                 <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OpenSettings("budget"))">
-                    <span>@AwSettingsText.Bi("预算设置", "Budget settings")</span>
+                    <span>@AppLangResources.Get(AppLangResourceKind.BudgetBannerSettings)</span>
                 </AwA.Arc.Button>
             </div>
         </div>
@@ -1491,13 +1495,42 @@
 
     public Action? OnDismissTeamConfig { get; set; }
 
-    public bool ShowBudgetTrippedBanner { get; set; }
+    private bool EffectiveShowTeamConfigBanner =>
+        !IsBotMode && (ShowTeamConfigBanner || (Runtime?.ShowTeamConfigBanner ?? false));
 
-    public string BudgetBannerText { get; set; } = string.Empty;
+    private bool EffectiveShowTeamConfigTrustAction =>
+        ShowTeamConfigBanner ? OnTrustTeamConfig is not null : (Runtime?.ShowTeamConfigTrustAction ?? false);
 
-    public Action? OnBypassBudgetOnce { get; set; }
+    private string EffectiveTeamConfigBannerText =>
+        ShowTeamConfigBanner ? TeamConfigBannerText : (Runtime?.TeamConfigBannerText ?? string.Empty);
 
-    public Action? OnBypassBudget30Min { get; set; }
+    private void HandleTrustTeamConfig()
+    {
+        if (OnTrustTeamConfig is not null)
+        {
+            OnTrustTeamConfig.Invoke();
+            return;
+        }
+
+        Runtime?.TrustTeamConfig();
+    }
+
+    private void HandleDismissTeamConfig()
+    {
+        if (OnDismissTeamConfig is not null)
+        {
+            OnDismissTeamConfig.Invoke();
+            return;
+        }
+
+        Runtime?.DismissTeamConfigBanner();
+    }
+
+    private IUsageBudgetGuard? _subscribedBudgetGuard;
+
+    private string? BudgetBannerReason => Runtime?.UsageBudget?.CurrentStatus is { IsTripped: true, IsBypassActive: false } status
+        ? AwUsageBudgetText.Reason(status)
+        : null;
 
     private ISettingsStore? EffectiveSettings => Runtime?.Settings ?? Settings;
 
@@ -2302,6 +2335,17 @@
 
     private void DismissToast(string toastId) => Toasts.Dismiss(toastId);
 
+    // Spend is reported from the plugin thread.
+    private void OnUsageBudgetChanged(object? sender, UsageBudgetStatus status) => DispatchUi(() =>
+    {
+        if (!_isUnmounted)
+        {
+            BumpRender();
+        }
+    });
+
+    private void OnRuntimeNotice(object? sender, string message) => Toasts.Show(message, severity: AwToastSeverity.Info);
+
     private static string ToastSeverityKey(AwToastSeverity severity) => severity switch
     {
         AwToastSeverity.Success => "success",
@@ -3019,6 +3063,9 @@
         else
         {
             Runtime.StateChanged += OnShellChildStateChanged;
+            Runtime.NoticeRaised += OnRuntimeNotice;
+            _subscribedBudgetGuard = Runtime.UsageBudget;
+            _subscribedBudgetGuard?.Changed += OnUsageBudgetChanged;
             Runtime.SessionDetachRequested += OnRuntimeSessionDetachRequested;
             Runtime.IsSessionDetachedCheck = DetachedWindows.IsDetached;
             Runtime.TryFocusDetachedSession = DetachedWindows.Focus;
@@ -3292,6 +3339,9 @@
         if (Runtime is not null)
         {
             Runtime.StateChanged -= OnShellChildStateChanged;
+            Runtime.NoticeRaised -= OnRuntimeNotice;
+            _subscribedBudgetGuard?.Changed -= OnUsageBudgetChanged;
+            _subscribedBudgetGuard = null;
             Runtime.SessionDetachRequested -= OnRuntimeSessionDetachRequested;
             Runtime.IsSessionDetachedCheck = null;
             Runtime.TryFocusDetachedSession = null;

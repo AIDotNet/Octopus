@@ -1,4 +1,5 @@
 using AwA.Arc;
+using AwAUI.Svg;
 using AwAUI.UI;
 using Octopus.App.Localization;
 using ArcButton = AwA.Arc.Button;
@@ -6,19 +7,23 @@ using Component = AwAUI.UI.Component;
 
 namespace Octopus.App.Explorer;
 
-/// <summary>
-/// 1:1 Avalonia <c>TunnelsTabView</c>: SSH tunnels panel displaying port-forwarding specs, live state dot,
-/// start/stop switch/button controls, and localhost preview links.
-/// </summary>
+/// <summary>The tunnels of the project's SSH host, each with a switch, and the actions on all of them.</summary>
 public sealed class AwTunnelsPanelView : Component
 {
     public int RenderVersion { get; set; }
 
     public IReadOnlyList<AwTunnelRow> Tunnels { get; set; } = [];
 
+    /// <summary>The SSH host the tunnels go over.</summary>
+    public string? Host { get; set; }
+
     public Action<AwTunnelRow>? OnToggleTunnel { get; set; }
 
     public Action<string>? OnOpenPreviewUrl { get; set; }
+
+    public Action<AwTunnelRow>? OnOpenInBrowser { get; set; }
+
+    public Action<AwTunnelRow>? OnCopyAddress { get; set; }
 
     public Action? OnAddTunnel { get; set; }
 
@@ -30,118 +35,16 @@ public sealed class AwTunnelsPanelView : Component
 
     public Action? OnStopAllTunnels { get; set; }
 
-    protected override void OnMount()
-    {
-        AwExplorerStyles.EnsureRegistered();
-    }
+    protected override void OnMount() => AwExplorerStyles.EnsureRegistered();
 
     protected override Node Build()
     {
         AwExplorerStyles.EnsureRegistered();
-        var editTip = AppLangResources.Get(AppLangResourceKind.TunnelsEdit);
-        var deleteTip = AppLangResources.Get(AppLangResourceKind.TunnelsDelete);
-        var startAllTip = AppLangResources.Get(AppLangResourceKind.TunnelsStartAll);
-        var stopAllTip = AppLangResources.Get(AppLangResourceKind.TunnelsStopAll);
-
         var rows = new NodeList();
         foreach (var row in Tunnels)
         {
-            var captured = row;
-            var actions = new Div
-            {
-                Style = "display: flex; flex-direction: row; align-items: center; gap: 2px; flex-shrink: 0;",
-                Children =
-                {
-                    new ArcButton
-                    {
-                        Variant = row.IsRunning ? ButtonVariant.Danger : ButtonVariant.Primary,
-                        Size = ControlSize.Small,
-                        OnClick = _ => OnToggleTunnel?.Invoke(captured),
-                        Rest = new AttributeDictionary { ["data-slot"] = "tunnel-toggle-btn" },
-                        Children = new NodeList { new Icon { Document = row.IsRunning ? ArcIcons.Square : ArcIcons.Play, Size = "12px" } },
-                    },
-                },
-            };
-
-            if (row.IsRunning && row.LocalPreviewUrl is { } previewUrl)
-            {
-                actions.Children.Add(new ArcButton
-                {
-                    Variant = ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    OnClick = _ => OnOpenPreviewUrl?.Invoke(previewUrl),
-                    Rest = new AttributeDictionary { ["data-slot"] = "tunnel-preview-btn" },
-                    Children = new NodeList { new Icon { Document = ArcIcons.Globe, Size = "12px" } },
-                });
-            }
-
-            actions.Children.Add(new Div
-            {
-                Class = "octopus-explorer-icon-btn",
-                Attributes =
-                {
-                    ["data-slot"] = "tunnel-edit-btn",
-                    ["title"] = editTip,
-                    ["aria-label"] = editTip,
-                },
-                OnClick = _ => OnEditTunnel?.Invoke(captured),
-                Children = [new Icon { Document = ArcIcons.Pencil, Size = "12px" }],
-            });
-
-            actions.Children.Add(new Div
-            {
-                Class = "octopus-explorer-icon-btn",
-                Attributes =
-                {
-                    ["data-slot"] = "tunnel-delete-btn",
-                    ["title"] = deleteTip,
-                    ["aria-label"] = deleteTip,
-                },
-                OnClick = _ => OnDeleteTunnel?.Invoke(captured),
-                Children = [new Icon { Document = ArcIcons.Trash2, Size = "12px" }],
-            });
-
-            rows.Add(new Div
-            {
-                Key = row.Spec.Id,
-                Class = "octopus-collab-card",
-                Attributes = { ["data-slot"] = "tunnel-row-card" },
-                Children =
-                {
-                    new Div
-                    {
-                        Style = "display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 6px;",
-                        Children =
-                        {
-                            new Div
-                            {
-                                Style = "display: flex; flex-direction: row; align-items: center; gap: 6px; min-width: 0; flex: 1;",
-                                Children =
-                                {
-                                    new Div { Class = row.IsRunning ? "octopus-tunnel-dot running" : "octopus-tunnel-dot" },
-                                    new Span
-                                    {
-                                        Class = "octopus-tree-name",
-                                        Style = "font-weight: 500;",
-                                        Children = { new Text(string.IsNullOrWhiteSpace(row.Spec.Name) ? row.Spec.Id : row.Spec.Name) },
-                                    },
-                                },
-                            },
-                            actions,
-                        },
-                    },
-                    new Span
-                    {
-                        Class = "octopus-explorer-hint",
-                        Style = "font-family: var(--arc-font-mono); padding-left: 14px;",
-                        Children = { new Text(row.MappingLabel) },
-                    },
-                },
-            });
+            rows.Add(BuildRow(row));
         }
-
-        var addTip = AppLangResources.Get(AppLangResourceKind.TunnelsNew);
-        var hasTunnels = Tunnels.Count > 0;
 
         return new Div
         {
@@ -149,73 +52,7 @@ public sealed class AwTunnelsPanelView : Component
             Style = "display: flex; flex-direction: column; width: 100%; height: 100%; min-height: 0;",
             Children =
             {
-                new Div
-                {
-                    Class = "octopus-explorer-header",
-                    Children =
-                    {
-                        new Span
-                        {
-                            Class = "octopus-explorer-project-title",
-                            Children = { new Text(AppLangResources.Get(AppLangResourceKind.ExplorerTabTunnels)) },
-                        },
-                        new Div
-                        {
-                            Style = "display: flex; flex-direction: row; align-items: center; gap: 0; flex-shrink: 0;",
-                            Children =
-                            {
-                                new Div
-                                {
-                                    Class = hasTunnels ? "octopus-explorer-icon-btn" : "octopus-explorer-icon-btn disabled",
-                                    Attributes =
-                                    {
-                                        ["data-slot"] = "tunnels-start-all-btn",
-                                        ["title"] = startAllTip,
-                                        ["aria-label"] = startAllTip,
-                                    },
-                                    OnClick = _ =>
-                                    {
-                                        if (hasTunnels)
-                                        {
-                                            OnStartAllTunnels?.Invoke();
-                                        }
-                                    },
-                                    Children = [new Icon { Document = ArcIcons.Play, Size = "12px" }],
-                                },
-                                new Div
-                                {
-                                    Class = hasTunnels ? "octopus-explorer-icon-btn" : "octopus-explorer-icon-btn disabled",
-                                    Attributes =
-                                    {
-                                        ["data-slot"] = "tunnels-stop-all-btn",
-                                        ["title"] = stopAllTip,
-                                        ["aria-label"] = stopAllTip,
-                                    },
-                                    OnClick = _ =>
-                                    {
-                                        if (hasTunnels)
-                                        {
-                                            OnStopAllTunnels?.Invoke();
-                                        }
-                                    },
-                                    Children = [new Icon { Document = ArcIcons.Square, Size = "12px" }],
-                                },
-                                new Div
-                                {
-                                    Class = "octopus-explorer-icon-btn",
-                                    Attributes =
-                                    {
-                                        ["data-slot"] = "tunnels-add-btn",
-                                        ["title"] = addTip,
-                                        ["aria-label"] = addTip,
-                                    },
-                                    OnClick = _ => OnAddTunnel?.Invoke(),
-                                    Children = [new Icon { Document = ArcIcons.Plus, Size = "14px" }],
-                                },
-                            },
-                        },
-                    },
-                },
+                BuildHeader(),
                 new ScrollArea
                 {
                     Orientation = ScrollOrientation.Vertical,
@@ -224,53 +61,229 @@ public sealed class AwTunnelsPanelView : Component
                     Children = new NodeList
                     {
                         rows.Count == 0
-                            ? new Div
-                            {
-                                Class = "octopus-ex-empty-wrap",
-                                Children =
-                                {
-                                    new Div
-                                    {
-                                        Class = "octopus-ex-empty-icon",
-                                        Children = { new Icon { Document = AwExplorerIcons.Waypoints, Size = "18px" } },
-                                    },
-                                    new Span
-                                    {
-                                        Class = "octopus-ex-empty-title",
-                                        Children = { new Text(AppLangResources.Get(AppLangResourceKind.TunnelsEmptyTitle)) },
-                                    },
-                                    new ArcButton
-                                    {
-                                        Variant = ButtonVariant.Secondary,
-                                        Size = ControlSize.Small,
-                                        OnClick = _ => OnAddTunnel?.Invoke(),
-                                        Children = new NodeList { new Text(addTip) },
-                                    },
-                                },
-                            }
-                            : new Div
-                            {
-                                Style = "display: flex; flex-direction: column; gap: 6px; padding: 6px 8px;",
-                                Children = rows,
-                            },
+                            ? BuildEmpty()
+                            : new Div { Class = "octopus-tunnel-list", Children = rows },
                     },
                 },
             },
         };
     }
 
-    protected override bool PropsEqual(Component other) =>
-        other is AwTunnelsPanelView o
-        && RenderVersion == o.RenderVersion
-        && ReferenceEquals(Tunnels, o.Tunnels);
+    private Div BuildHeader()
+    {
+        var addTip = L(AppLangResourceKind.TunnelsNew);
+        return new Div
+        {
+            Class = "octopus-explorer-header",
+            Children =
+            {
+                new Span
+                {
+                    Class = "octopus-explorer-project-title",
+                    Children = { new Text(string.IsNullOrWhiteSpace(Host) ? L(AppLangResourceKind.ExplorerTabTunnels) : Host) },
+                },
+                new Div
+                {
+                    Style = "display: flex; flex-direction: row; align-items: center; gap: 0; flex-shrink: 0;",
+                    Children =
+                    {
+                        new Div
+                        {
+                            Class = "octopus-explorer-icon-btn",
+                            Attributes =
+                            {
+                                ["data-slot"] = "tunnels-add-btn",
+                                ["title"] = addTip,
+                                ["aria-label"] = addTip,
+                            },
+                            OnClick = _ => OnAddTunnel?.Invoke(),
+                            Children = [new Icon { Document = ArcIcons.Plus, Size = "14px" }],
+                        },
+                        BuildMore("tunnels-more", BuildPanelMenu()),
+                    },
+                },
+            },
+        };
+    }
+
+    internal IReadOnlyList<ArcMenuItem> BuildPanelMenu() =>
+    [
+        Item("tunnels-new", AppLangResourceKind.TunnelsNew, ArcIcons.Plus, () => OnAddTunnel?.Invoke()),
+        ArcMenuItem.Separator("tunnels-sep-all"),
+        Item("tunnels-start-all", AppLangResourceKind.TunnelsStartAll, ArcIcons.Play, () => OnStartAllTunnels?.Invoke()),
+        Item("tunnels-stop-all", AppLangResourceKind.TunnelsStopAll, ArcIcons.Square, () => OnStopAllTunnels?.Invoke()),
+    ];
+
+    internal IReadOnlyList<ArcMenuItem> BuildRowMenu(AwTunnelRow row)
+    {
+        var items = new List<ArcMenuItem>();
+        if (row.LocalPreviewUrl is { } url)
+        {
+            items.Add(Item("tunnel-preview", AppLangResourceKind.TunnelsPreview, ArcIcons.Globe, () => OnOpenPreviewUrl?.Invoke(url)));
+            items.Add(Item("tunnel-open", AppLangResourceKind.TunnelsOpen, ArcIcons.ExternalLink, () => OnOpenInBrowser?.Invoke(row)));
+        }
+
+        items.Add(Item("tunnel-copy", AppLangResourceKind.TunnelsCopyAddress, ArcIcons.Copy, () => OnCopyAddress?.Invoke(row)));
+        items.Add(ArcMenuItem.Separator("tunnel-sep-log"));
+        items.Add(Item("tunnel-log", AppLangResourceKind.TunnelsShowLog, ArcIcons.FileText, () =>
+        {
+            row.IsLogOpen = !row.IsLogOpen;
+            Invalidate();
+        }));
+        items.Add(Item("tunnel-edit", AppLangResourceKind.TunnelsEdit, ArcIcons.Pencil, () => OnEditTunnel?.Invoke(row)));
+        items.Add(ArcMenuItem.Separator("tunnel-sep-delete"));
+        items.Add(Item("tunnel-delete", AppLangResourceKind.TunnelsDelete, ArcIcons.Trash2, () => OnDeleteTunnel?.Invoke(row), danger: true));
+        return items;
+    }
+
+    private Div BuildRow(AwTunnelRow row)
+    {
+        var dot = "octopus-tunnel-dot" + (row.IsRunning ? " running" : row.IsBusy ? " busy" : row.IsFailed ? " failed" : string.Empty);
+        var body = new Div
+        {
+            Class = "octopus-tunnel-body",
+            Children =
+            {
+                new Span
+                {
+                    Class = "octopus-explorer-hint octopus-tunnel-route",
+                    Attributes = { ["title"] = row.Route },
+                    Children = { new Text(row.Route) },
+                },
+            },
+        };
+        if (row.Message is { } message)
+        {
+            var line = new Span
+            {
+                Class = "octopus-explorer-hint octopus-tunnel-message"
+                    + (row.IsFailed ? " problem" : row.IsWarning ? " warning" : string.Empty),
+                Attributes = { ["data-slot"] = "tunnel-message" },
+                Children = { new Text(message) },
+            };
+            if (row.Status.Detail is { Length: > 0 } detail)
+            {
+                // ssh's own words behind the message.
+                line.Attributes["title"] = detail;
+            }
+
+            body.Children.Add(line);
+        }
+
+        if (row.IsLogOpen)
+        {
+            body.Children.Add(new Div
+            {
+                Class = "octopus-tunnel-log",
+                Attributes = { ["data-slot"] = "tunnel-log" },
+                Children = { new Text(row.LogText) },
+            });
+        }
+
+        return new Div
+        {
+            Key = row.Spec.Id,
+            Class = "octopus-tunnel-row",
+            Attributes = { ["data-slot"] = "tunnel-row-card" },
+            Children =
+            {
+                new Div
+                {
+                    Class = "octopus-tunnel-head",
+                    Children =
+                    {
+                        new Div { Class = dot },
+                        new Span
+                        {
+                            Class = "octopus-tree-name",
+                            Style = "font-weight: 500;",
+                            Children = { new Text(row.Title) },
+                        },
+                        new Switch
+                        {
+                            Checked = row.IsOn,
+                            CheckedChanged = _ => OnToggleTunnel?.Invoke(row),
+                            Rest = new AttributeDictionary
+                            {
+                                ["data-action"] = "tunnel-toggle",
+                                ["aria-label"] = L(AppLangResourceKind.TunnelsSwitch),
+                            },
+                        },
+                        BuildMore("tunnel-more", BuildRowMenu(row)),
+                    },
+                },
+                body,
+            },
+        };
+    }
+
+    private Div BuildEmpty() => new()
+    {
+        Class = "octopus-ex-empty-wrap",
+        Children =
+        {
+            new Div
+            {
+                Class = "octopus-ex-empty-icon",
+                Children = { new Icon { Document = AwExplorerIcons.Waypoints, Size = "18px" } },
+            },
+            new Span
+            {
+                Class = "octopus-ex-empty-title",
+                Children = { new Text(L(AppLangResourceKind.TunnelsEmptyTitle)) },
+            },
+            new Span
+            {
+                Class = "octopus-ex-empty-desc",
+                Children = { new Text(AppLangResources.Format(AppLangResourceKind.TunnelsEmptyHint, Host ?? string.Empty)) },
+            },
+            new ArcButton
+            {
+                Variant = ButtonVariant.Secondary,
+                Size = ControlSize.Small,
+                OnClick = _ => OnAddTunnel?.Invoke(),
+                Children = new NodeList { new Text(L(AppLangResourceKind.TunnelsNew)) },
+            },
+        },
+    };
+
+    private static DropdownMenu BuildMore(string slot, IReadOnlyList<ArcMenuItem> items)
+    {
+        var tip = L(AppLangResourceKind.TunnelsMore);
+        return new DropdownMenu
+        {
+            Trigger = new Div
+            {
+                Class = "octopus-explorer-icon-btn",
+                Attributes =
+                {
+                    ["data-slot"] = slot,
+                    ["title"] = tip,
+                    ["aria-label"] = tip,
+                },
+                Children = [new Icon { Document = ArcIcons.Ellipsis, Size = "14px" }],
+            },
+            Items = items,
+        };
+    }
+
+    private static ArcMenuItem Item(string id, AppLangResourceKind label, SvgDocument icon, Action onClick, bool danger = false) =>
+        new(Id: id, Label: L(label), Icon: icon, Danger: danger, OnClick: onClick);
+
+    private static string L(AppLangResourceKind key) => AppLangResources.Get(key);
+
+    protected override bool PropsEqual(Component other) => false;
 
     protected override void AdoptProps(Component other)
     {
         var o = (AwTunnelsPanelView)other;
         RenderVersion = o.RenderVersion;
         Tunnels = o.Tunnels;
+        Host = o.Host;
         OnToggleTunnel = o.OnToggleTunnel;
         OnOpenPreviewUrl = o.OnOpenPreviewUrl;
+        OnOpenInBrowser = o.OnOpenInBrowser;
+        OnCopyAddress = o.OnCopyAddress;
         OnAddTunnel = o.OnAddTunnel;
         OnEditTunnel = o.OnEditTunnel;
         OnDeleteTunnel = o.OnDeleteTunnel;

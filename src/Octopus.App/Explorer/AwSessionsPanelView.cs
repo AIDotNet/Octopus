@@ -2,6 +2,7 @@ using System.ComponentModel;
 using System.Globalization;
 using AwA.Arc;
 using AwAUI.UI;
+using Octopus.App.AgentGui;
 using Octopus.App.Common.Icons;
 using Octopus.App.Localization;
 using Component = AwAUI.UI.Component;
@@ -30,6 +31,10 @@ public sealed class AwSessionsPanelView : Component
     public Action? OnRefresh { get; set; }
 
     public Action<AwSessionItemRow>? OnContinueSession { get; set; }
+
+    public Action<AwSessionItemRow>? OnMigrateSession { get; set; }
+
+    public Action<AwSessionItemRow, SessionExportFormat>? OnExportSession { get; set; }
 
     protected override void OnMount()
     {
@@ -77,6 +82,8 @@ public sealed class AwSessionsPanelView : Component
         OnWorkspaceFilterChanged = o.OnWorkspaceFilterChanged;
         OnRefresh = o.OnRefresh;
         OnContinueSession = o.OnContinueSession;
+        OnMigrateSession = o.OnMigrateSession;
+        OnExportSession = o.OnExportSession;
         SubscribeState(State);
     }
 
@@ -110,10 +117,7 @@ public sealed class AwSessionsPanelView : Component
         var installedCount = State.InstalledCount > 0
             ? State.InstalledCount
             : State.Agents.Count + State.QuietAgents.Count;
-        var installedText = string.Format(
-            CultureInfo.CurrentUICulture,
-            AppLangResources.Get(AppLangResourceKind.SessionsInstalledCount),
-            installedCount);
+        var installedText = AppLangResources.Format(AppLangResourceKind.SessionsInstalledCount, installedCount);
         var refreshTip = AppLangResources.Get(AppLangResourceKind.SessionsRefresh);
 
         var header = new Div
@@ -445,6 +449,74 @@ public sealed class AwSessionsPanelView : Component
                 });
             }
 
+            var titleRowChildren = new NodeList
+            {
+                new Span
+                {
+                    Class = "octopus-tree-name",
+                    Style = "font-weight: 500;",
+                    Children = { new Text(item.Title) },
+                },
+                new Span
+                {
+                    Class = "octopus-explorer-hint",
+                    Style = "flex-shrink: 0;",
+                    Children = { new Text(item.WhenText) },
+                },
+            };
+
+            if (OnMigrateSession is not null && item.SourceInfo is not null)
+            {
+                var migrateTip = AppLangResources.Get(AppLangResourceKind.SessionsMigrate);
+                titleRowChildren.Add(new Div
+                {
+                    Class = "octopus-explorer-icon-btn",
+                    Attributes =
+                    {
+                        ["data-action"] = "session-migrate",
+                        ["data-session-id"] = item.SessionId,
+                        ["title"] = migrateTip,
+                        ["aria-label"] = migrateTip,
+                    },
+                    OnClick = e =>
+                    {
+                        e.StopPropagation();
+                        OnMigrateSession?.Invoke(captured);
+                    },
+                    Children = [new Icon { Document = AwExplorerIcons.ArrowLeftRight, Size = "12px" }],
+                });
+            }
+
+            if (OnExportSession is not null && item.SourceInfo is not null)
+            {
+                var exportTip = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                    ? "导出会话"
+                    : "Export session";
+                titleRowChildren.Add(new Div
+                {
+                    OnClick = static e => e.StopPropagation(),
+                    Children =
+                    [
+                        new DropdownMenu
+                        {
+                            Trigger = new Div
+                            {
+                                Class = "octopus-explorer-icon-btn",
+                                Attributes =
+                                {
+                                    ["data-action"] = "session-export",
+                                    ["data-session-id"] = item.SessionId,
+                                    ["title"] = exportTip,
+                                    ["aria-label"] = exportTip,
+                                },
+                                Children = [new Icon { Document = ArcIcons.Download, Size = "12px" }],
+                            },
+                            Items = BuildExportMenu(captured),
+                        },
+                    ],
+                });
+            }
+
             rows.Add(new Div
             {
                 Key = item.SessionId,
@@ -457,21 +529,7 @@ public sealed class AwSessionsPanelView : Component
                     new Div
                     {
                         Style = "display: flex; flex-direction: row; align-items: center; gap: 6px;",
-                        Children =
-                        {
-                            new Span
-                            {
-                                Class = "octopus-tree-name",
-                                Style = "font-weight: 500;",
-                                Children = { new Text(item.Title) },
-                            },
-                            new Span
-                            {
-                                Class = "octopus-explorer-hint",
-                                Style = "flex-shrink: 0;",
-                                Children = { new Text(item.WhenText) },
-                            },
-                        },
+                        Children = titleRowChildren,
                     },
                     new Div
                     {
@@ -605,6 +663,13 @@ public sealed class AwSessionsPanelView : Component
             Children = pageChildren,
         };
     }
+
+    internal IReadOnlyList<ArcMenuItem> BuildExportMenu(AwSessionItemRow row) =>
+    [
+        new(Id: "session-export-md", Label: "Markdown (.md)", Icon: ArcIcons.FileText, OnClick: () => OnExportSession?.Invoke(row, SessionExportFormat.Markdown)),
+        new(Id: "session-export-json", Label: "JSON (.json)", Icon: ArcIcons.FileText, OnClick: () => OnExportSession?.Invoke(row, SessionExportFormat.Json)),
+        new(Id: "session-export-html", Label: "HTML (.html)", Icon: ArcIcons.Globe, OnClick: () => OnExportSession?.Invoke(row, SessionExportFormat.Html)),
+    ];
 
     private List<string> ResolveWorkspaceOptions(IEnumerable<AwSessionItemRow>? sessions)
     {

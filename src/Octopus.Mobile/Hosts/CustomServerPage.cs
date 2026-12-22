@@ -97,7 +97,7 @@ public sealed class CustomServerPage : Component
         {
             _error = MobileLangResources.Format(
                 MobileLangResourceKind.SignInFailed,
-                (object)MobileLangResources.Get(MobileLangResourceKind.SignInServerHint));
+                MobileLangResources.Get(MobileLangResourceKind.SignInServerHint));
             if (IsMounted) Invalidate();
             return;
         }

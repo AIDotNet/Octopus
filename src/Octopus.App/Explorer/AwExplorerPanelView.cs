@@ -5,6 +5,7 @@ using AwA.Arc;
 using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
+using Octopus.App.AgentGui;
 using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.RunConfigs;
@@ -179,6 +180,10 @@ public sealed class AwExplorerPanelView : Component
 
     public Action<string>? OnOpenTunnelPreview { get; set; }
 
+    public Action<AwTunnelRow>? OnOpenTunnelInBrowser { get; set; }
+
+    public Action<AwTunnelRow>? OnCopyTunnelAddress { get; set; }
+
     public Action? OnAddTunnel { get; set; }
 
     public Action<AwTunnelRow>? OnEditTunnel { get; set; }
@@ -192,6 +197,10 @@ public sealed class AwExplorerPanelView : Component
     public Action? OnRefreshSessions { get; set; }
 
     public Action<AwSessionItemRow>? OnContinueSession { get; set; }
+
+    public Action<AwSessionItemRow>? OnMigrateSession { get; set; }
+
+    public Action<AwSessionItemRow, SessionExportFormat>? OnExportSession { get; set; }
 
     public Action? OnOpenCollabFanOut { get; set; }
 
@@ -213,7 +222,7 @@ public sealed class AwExplorerPanelView : Component
 
     public Action<AwScheduleRow>? OnToggleScheduleEnabled { get; set; }
 
-    public Action<AwScheduleRow>? OnSaveSchedule { get; set; }
+    public Func<bool>? OnSaveSchedule { get; set; }
 
     public Action<AwScheduleRunRow>? OnOpenScheduleRunSession { get; set; }
 
@@ -385,6 +394,8 @@ public sealed class AwExplorerPanelView : Component
         OnUndoReplaceRequested = o.OnUndoReplaceRequested;
         OnToggleTunnel = o.OnToggleTunnel;
         OnOpenTunnelPreview = o.OnOpenTunnelPreview;
+        OnOpenTunnelInBrowser = o.OnOpenTunnelInBrowser;
+        OnCopyTunnelAddress = o.OnCopyTunnelAddress;
         OnAddTunnel = o.OnAddTunnel;
         OnEditTunnel = o.OnEditTunnel;
         OnDeleteTunnel = o.OnDeleteTunnel;
@@ -392,6 +403,8 @@ public sealed class AwExplorerPanelView : Component
         OnStopAllTunnels = o.OnStopAllTunnels;
         OnRefreshSessions = o.OnRefreshSessions;
         OnContinueSession = o.OnContinueSession;
+        OnMigrateSession = o.OnMigrateSession;
+        OnExportSession = o.OnExportSession;
         OnOpenCollabFanOut = o.OnOpenCollabFanOut;
         OnOpenCollabConvergence = o.OnOpenCollabConvergence;
         OnRefreshCollab = o.OnRefreshCollab;
@@ -597,6 +610,18 @@ public sealed class AwExplorerPanelView : Component
             Slot: "explorer-tab-runconfigs",
             OnClick: () => State.SelectBuiltInTab(AwExplorerTabKind.RunConfigs)));
 
+        if (State.Subagent.HasTarget)
+        {
+            items.Add(new AwExplorerTabItem(
+                Key: "subagent",
+                Label: AppLangResources.Get(AppLangResourceKind.ExplorerTabSubagent),
+                Tooltip: State.Subagent.TabTooltip,
+                Icon: AwExplorerIcons.GitFork,
+                Slot: "explorer-tab-subagent",
+                BadgeCount: State.Subagent.Siblings.Count > 1 ? State.Subagent.Siblings.Count : 0,
+                OnClick: () => State.SelectBuiltInTab(AwExplorerTabKind.Subagent)));
+        }
+
         if (State.ShowTunnelsTab || State.Tunnels.Count > 0)
         {
             items.Add(new AwExplorerTabItem(
@@ -701,6 +726,16 @@ public sealed class AwExplorerPanelView : Component
         }
 
         idx++;
+        if (state.Subagent.HasTarget)
+        {
+            if (string.Equals(activeTabKey, "subagent", StringComparison.Ordinal))
+            {
+                return idx;
+            }
+
+            idx++;
+        }
+
         if (state.ShowTunnelsTab || state.Tunnels.Count > 0)
         {
             if (string.Equals(activeTabKey, "tunnels", StringComparison.Ordinal))
@@ -784,7 +819,7 @@ public sealed class AwExplorerPanelView : Component
                 : "octopus-ws-banner";
 
         var bannerChildren = new NodeList();
-        var showFetchBack = State.IsWorktreeWorkspace || (State.IsRemoteWorkspace && OnFetchBackWorkspace is not null);
+        var showFetchBack = OnFetchBackWorkspace is not null && (State.IsWorktreeWorkspace || State.IsRemoteWorkspace);
         var fetchBackRendered = false;
 
         if (State.IsRemoteWorkspace && !string.IsNullOrWhiteSpace(State.RemoteHostLabel))
@@ -894,7 +929,7 @@ public sealed class AwExplorerPanelView : Component
             OnClick = _ => OnFetchBackWorkspace?.Invoke(),
             Rest = new AttributeDictionary
             {
-                ["data-slot"] = "explorer-fetch-back-btn",
+                ["data-action"] = "explorer-fetch-back",
                 ["title"] = label,
             },
             Children = new NodeList
@@ -1034,6 +1069,8 @@ public sealed class AwExplorerPanelView : Component
                 OnWorkspaceFilterChanged = ws => State.SessionWorkspaceFilter = ws,
                 OnRefresh = OnRefreshSessions,
                 OnContinueSession = OnContinueSession,
+                OnMigrateSession = OnMigrateSession,
+                OnExportSession = OnExportSession,
             },
             AwExplorerTabKind.Collab => new AwCollabPanelView
             {
@@ -1095,7 +1132,10 @@ public sealed class AwExplorerPanelView : Component
                 RenderVersion = _tunnelsVersion,
                 Tunnels = State.Tunnels,
                 OnToggleTunnel = OnToggleTunnel,
+                Host = State.SshHost,
                 OnOpenPreviewUrl = OnOpenTunnelPreview,
+                OnOpenInBrowser = OnOpenTunnelInBrowser,
+                OnCopyAddress = OnCopyTunnelAddress,
                 OnAddTunnel = OnAddTunnel,
                 OnEditTunnel = OnEditTunnel,
                 OnDeleteTunnel = OnDeleteTunnel,
@@ -1105,6 +1145,10 @@ public sealed class AwExplorerPanelView : Component
             AwExplorerTabKind.RunConfigs => new AwRunConfigsView
             {
                 State = State.RunConfigs,
+            },
+            AwExplorerTabKind.Subagent => new AwSubagentPanelView
+            {
+                State = State.Subagent,
             },
             AwExplorerTabKind.Plugin => BuildPluginPanelContent(),
             _ => new EmptyState { Icon = ArcIcons.Folder, Description = "Select a tab." },

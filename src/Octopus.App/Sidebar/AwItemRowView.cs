@@ -434,6 +434,7 @@ public sealed class AwItemRowView : Component
                 Subagents = subs,
                 IsFinishedExpanded = IsFinishedSubagentsExpanded || State?.AreFinishedSubagentsExpanded(item.Id) == true,
                 OnToggleFinished = () => State?.ToggleFinishedSubagentsExpanded(item.Id),
+                OnActivateSubagent = subagent => State?.ActivateSubagent(item, subagent),
             });
         }
 

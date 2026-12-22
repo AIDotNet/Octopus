@@ -1790,7 +1790,7 @@ public sealed class AwGitRepositoriesView : Component
                                 new Span
                                 {
                                     Class = "octopus-explorer-hint",
-                                    Children = { new Text(AppLangResources.Get(AppLangResourceKind.ExplorerCommitFiles)) },
+                                    Children = { new Text(AppLangResources.Format(AppLangResourceKind.ExplorerCommitFiles, "…")) },
                                 },
                             },
                         });

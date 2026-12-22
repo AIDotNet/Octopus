@@ -275,7 +275,7 @@ public sealed class BotDetailPage : Component
             {
                 _docExpectedBytes = Encoding.UTF8.GetBytes(content);
                 _savingDoc = false;
-                _docStatus = MobileLangResources.Format(MobileLangResourceKind.BotControlDocEditorSaved, (object)fileName);
+                _docStatus = MobileLangResources.Format(MobileLangResourceKind.BotControlDocEditorSaved, fileName);
                 if (IsMounted) Invalidate();
             });
         }

@@ -26,6 +26,7 @@ using Octopus.App.Bots.Channels;
 using Octopus.App.Bots.Live;
 using Octopus.App.Bots.Remote;
 using Octopus.App.Collab;
+using Octopus.App.Common;
 using Octopus.App.Common.Icons;
 using Octopus.App.Composition;
 using Octopus.App.Dialogs;
@@ -79,7 +80,7 @@ namespace Octopus.App.Runtime;
 /// <see cref="IFileTreeService"/>, <see cref="IFileAccessService"/>, <see cref="IFileSearchService"/>,
 /// <see cref="IBotStore"/>, and <see cref="IUpdateService"/>).
 /// </summary>
-public sealed class AwWorkbenchRuntime : IDisposable
+public sealed partial class AwWorkbenchRuntime : IDisposable
 {
     private const int InitialFileTreeDepth = 1;
     private const int MaxFileTreeEntriesPerDirectory = 200;
@@ -381,6 +382,9 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
     /// <summary>Latest Pull Request creation error, if any.</summary>
     public string? LastPullRequestError { get; private set; }
+
+    /// <summary>Latest remote item creation error (e.g. Octopus Cloud or paired host), if any.</summary>
+    public string? LastRemoteItemError { get; private set; }
 
     /// <summary>Whether the last global replace operation can be undone.</summary>
     public bool CanUndoLastReplace => _replaceUndoStack.Count > 0;
@@ -1220,39 +1224,6 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
     }
 
-    /// <summary>Starts or stops an SSH tunnel row in <see cref="ExplorerState"/> via <see cref="ITunnelService"/>.</summary>
-    public void ToggleTunnel(AwTunnelRow row)
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        ArgumentNullException.ThrowIfNull(row);
-
-        var project = _projects.Current;
-        if (_tunnelService is not null && project is { SshHost.Length: > 0 })
-        {
-            var run = _tunnelService.RunOf(row.Spec.Id);
-            if (run.Status.IsActive || row.IsRunning)
-            {
-                _tunnelService.Stop(row.Spec.Id);
-                row.IsRunning = false;
-                row.StatusText = "Stopped";
-            }
-            else
-            {
-                _tunnelService.Start(project, row.Spec);
-                var updated = _tunnelService.RunOf(row.Spec.Id).Status;
-                row.IsRunning = updated.IsActive;
-                row.StatusText = FormatTunnelStatus(updated);
-            }
-        }
-        else
-        {
-            row.IsRunning = !row.IsRunning;
-            row.StatusText = row.IsRunning ? "Connected" : "Stopped";
-        }
-
-        NotifyStateChanged();
-    }
-
     /// <summary>Opens a live <see cref="AwWebPreviewTabView"/> tab targeting a forwarded tunnel URL.</summary>
     public DockPane? OpenTunnelPreview(string url)
     {
@@ -1264,208 +1235,6 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         var trimmed = url.Trim();
         return OpenWebPreviewTab(url: trimmed, title: trimmed);
-    }
-
-    /// <summary>Opens the Tunnel form dialog, persists the new <see cref="TunnelSpec"/> on the active project, and starts it if AutoStart is enabled.</summary>
-    public async Task<TunnelSpec?> AddTunnelAsync(CancellationToken cancellationToken = default)
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        var project = _projects.Current;
-        if (project is null)
-        {
-            return null;
-        }
-
-        var result = await Dialogs.ShowTunnelFormAsync(
-            new AwTunnelFormRequest(
-                IsEdit: false,
-                HostAlias: project.SshHost),
-            cancellationToken).ConfigureAwait(false);
-        if (result is null || _disposed)
-        {
-            return null;
-        }
-
-        var spec = new TunnelSpec
-        {
-            Name = string.IsNullOrWhiteSpace(result.Name) ? null : result.Name.Trim(),
-            Kind = TunnelKind.Local,
-            BindAddress = "127.0.0.1",
-            ListenPort = result.LocalPort,
-            TargetHost = string.IsNullOrWhiteSpace(result.RemoteHost) ? "127.0.0.1" : result.RemoteHost.Trim(),
-            TargetPort = result.RemotePort,
-            AutoStart = result.AutoStart,
-        };
-
-        _projects.AddTunnel(project, spec);
-        await _projects.FlushAsync().ConfigureAwait(false);
-
-        if (spec.AutoStart && _tunnelService is not null && !string.IsNullOrWhiteSpace(project.SshHost))
-        {
-            _tunnelService.Start(project, spec);
-        }
-
-        RunOnUi(() =>
-        {
-            SyncTunnelsForCurrentProject();
-            NotifyStateChanged();
-        });
-        return spec;
-    }
-
-    /// <summary>Opens the Tunnel form dialog to edit <paramref name="row"/>, persists changes, and restarts if it was active.</summary>
-    public async Task<TunnelSpec?> EditTunnelAsync(AwTunnelRow row, CancellationToken cancellationToken = default)
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        ArgumentNullException.ThrowIfNull(row);
-
-        var project = _projects.Current;
-        if (project is null)
-        {
-            return null;
-        }
-
-        var wasRunning = _tunnelService is not null && !string.IsNullOrWhiteSpace(project.SshHost)
-            ? _tunnelService.RunOf(row.Spec.Id).Status.IsActive
-            : row.IsRunning;
-
-        var result = await Dialogs.ShowTunnelFormAsync(
-            new AwTunnelFormRequest(
-                IsEdit: true,
-                HostAlias: project.SshHost,
-                InitialName: row.Spec.Name ?? string.Empty,
-                InitialLocalPort: row.Spec.ListenPort > 0 ? row.Spec.ListenPort : null,
-                InitialRemoteHost: string.IsNullOrWhiteSpace(row.Spec.TargetHost) ? "127.0.0.1" : row.Spec.TargetHost,
-                InitialRemotePort: row.Spec.TargetPort > 0 ? row.Spec.TargetPort : null,
-                InitialAutoStart: row.Spec.AutoStart),
-            cancellationToken).ConfigureAwait(false);
-        if (result is null || _disposed)
-        {
-            return null;
-        }
-
-        var updated = row.Spec.Clone();
-        updated.Name = string.IsNullOrWhiteSpace(result.Name) ? null : result.Name.Trim();
-        updated.ListenPort = result.LocalPort;
-        updated.TargetHost = string.IsNullOrWhiteSpace(result.RemoteHost) ? "127.0.0.1" : result.RemoteHost.Trim();
-        updated.TargetPort = result.RemotePort;
-        updated.AutoStart = result.AutoStart;
-
-        _projects.UpdateTunnel(project, updated);
-        await _projects.FlushAsync().ConfigureAwait(false);
-
-        if (wasRunning && _tunnelService is not null && !string.IsNullOrWhiteSpace(project.SshHost))
-        {
-            _tunnelService.Start(project, updated);
-        }
-
-        RunOnUi(() =>
-        {
-            SyncTunnelsForCurrentProject();
-            NotifyStateChanged();
-        });
-        return updated;
-    }
-
-    /// <summary>Confirms and deletes <paramref name="row"/> from the active project, stopping any running tunnel process first.</summary>
-    public async Task<bool> DeleteTunnelAsync(AwTunnelRow row, CancellationToken cancellationToken = default)
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        ArgumentNullException.ThrowIfNull(row);
-
-        var project = _projects.Current;
-        if (project is null)
-        {
-            return false;
-        }
-
-        var label = !string.IsNullOrWhiteSpace(row.Spec.Name) ? row.Spec.Name : row.MappingLabel;
-        var confirmed = await Dialogs.ConfirmAsync(
-            AppLangResources.Format(AppLangResourceKind.TunnelsDeleteTitle, label),
-            AppLangResources.Get(AppLangResourceKind.TunnelsDeleteDescription),
-            AppLangResources.Get(AppLangResourceKind.TunnelsDelete),
-            isDanger: true,
-            ct: cancellationToken).ConfigureAwait(false);
-        if (!confirmed || _disposed)
-        {
-            return false;
-        }
-
-        _tunnelService?.Stop(row.Spec.Id);
-        _projects.RemoveTunnel(project, row.Spec.Id);
-        await _projects.FlushAsync().ConfigureAwait(false);
-
-        RunOnUi(() =>
-        {
-            SyncTunnelsForCurrentProject();
-            NotifyStateChanged();
-        });
-        return true;
-    }
-
-    /// <summary>Starts all configured SSH tunnels for the current project via <see cref="ITunnelService"/>.</summary>
-    public void StartAllTunnels()
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        var project = _projects.Current;
-        if (project is null)
-        {
-            return;
-        }
-
-        if (_tunnelService is not null && !string.IsNullOrWhiteSpace(project.SshHost))
-        {
-            foreach (var spec in project.Tunnels)
-            {
-                if (!_tunnelService.RunOf(spec.Id).Status.IsActive)
-                {
-                    _tunnelService.Start(project, spec);
-                }
-            }
-
-            SyncTunnelsForCurrentProject();
-        }
-        else
-        {
-            foreach (var row in ExplorerState.Tunnels)
-            {
-                row.IsRunning = true;
-                row.StatusText = "Connected";
-            }
-        }
-
-        NotifyStateChanged();
-    }
-
-    /// <summary>Stops all running SSH tunnels for the current project via <see cref="ITunnelService"/>.</summary>
-    public void StopAllTunnels()
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        var project = _projects.Current;
-        if (project is null)
-        {
-            return;
-        }
-
-        if (_tunnelService is not null && !string.IsNullOrWhiteSpace(project.SshHost))
-        {
-            foreach (var spec in project.Tunnels)
-            {
-                _tunnelService.Stop(spec.Id);
-            }
-
-            SyncTunnelsForCurrentProject();
-        }
-        else
-        {
-            foreach (var row in ExplorerState.Tunnels)
-            {
-                row.IsRunning = false;
-                row.StatusText = "Stopped";
-            }
-        }
-
-        NotifyStateChanged();
     }
 
     /// <summary>
@@ -1562,13 +1331,19 @@ public sealed class AwWorkbenchRuntime : IDisposable
         NotifyStateChanged();
     }
 
-    /// <summary>Opens a new real MiniPty-backed terminal tab in the active project dock.</summary>
+    /// <summary>Opens a new real MiniPty-backed terminal tab in the active project dock (or creates one on the remote host).</summary>
     public DockPane? OpenTerminalTab(string? workingDirectory = null, string? workspaceId = null, string? title = null, DockGroup? targetGroup = null)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         var project = _projects.Current;
         if (project is null)
         {
+            return null;
+        }
+
+        if (!string.IsNullOrWhiteSpace(project.RemoteHost))
+        {
+            _ = OpenRemoteItemAsync(project, agentId: null, launch: null, workspaceId: workspaceId, title: title, targetGroup: targetGroup);
             return null;
         }
 
@@ -1585,7 +1360,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         return OpenProjectItem(project, item, targetGroup);
     }
 
-    /// <summary>Opens a new AgentGui tab wired to <see cref="IAgentCatalog"/> and <see cref="AgentCustomizationService"/>.</summary>
+    /// <summary>Opens a new AgentGui tab wired to <see cref="IAgentCatalog"/> and <see cref="AgentCustomizationService"/> (or creates one on the remote host).</summary>
     public DockPane? OpenAgentTab(
         string agentId = "claude",
         string? workingDirectory = null,
@@ -1602,6 +1377,26 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         var resolvedId = string.IsNullOrWhiteSpace(agentId) ? "claude" : agentId;
+        if (!string.IsNullOrWhiteSpace(project.RemoteHost))
+        {
+            var remoteLaunch = launch is null
+                ? new AgentLaunchOptions { Surface = AgentSurface.Gui }
+                : new AgentLaunchOptions
+                {
+                    Model = launch.Model,
+                    Effort = launch.Effort,
+                    Fast = launch.Fast,
+                    Permission = launch.Permission,
+                    BackendRef = launch.BackendRef,
+                    AccountId = launch.AccountId,
+                    Surface = launch.Surface ?? AgentSurface.Gui,
+                    McpServers = launch.McpServers,
+                    Prompt = launch.Prompt,
+                };
+            _ = OpenRemoteItemAsync(project, agentId: resolvedId, launch: remoteLaunch, workspaceId: workspaceId, title: title, targetGroup: targetGroup);
+            return null;
+        }
+
         var def = _agentCatalog.Find(resolvedId);
         var effectiveTitle = !string.IsNullOrWhiteSpace(title)
             ? title
@@ -1625,6 +1420,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
     /// <summary>
     /// Compiles and opens an Agent CLI inside a terminal tab, preserving model/effort/permission/prompt/MCP launch options.
+    /// For remote projects, delegates creation to the remote host instead of compiling a local command line.
     /// Falls back to a plain terminal tab if the agent definition is missing or cannot compile a command line.
     /// </summary>
     public DockPane? OpenAgentTerminalTab(
@@ -1643,6 +1439,26 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         var resolvedId = string.IsNullOrWhiteSpace(agentId) ? "claude" : agentId;
+        if (!string.IsNullOrWhiteSpace(project.RemoteHost))
+        {
+            var remoteLaunch = launch is null
+                ? new AgentLaunchOptions { Surface = AgentSurface.Terminal }
+                : new AgentLaunchOptions
+                {
+                    Model = launch.Model,
+                    Effort = launch.Effort,
+                    Fast = launch.Fast,
+                    Permission = launch.Permission,
+                    BackendRef = launch.BackendRef,
+                    AccountId = launch.AccountId,
+                    Surface = AgentSurface.Terminal,
+                    McpServers = launch.McpServers,
+                    Prompt = launch.Prompt,
+                };
+            _ = OpenRemoteItemAsync(project, agentId: resolvedId, launch: remoteLaunch, workspaceId: workspaceId, title: title, targetGroup: targetGroup);
+            return null;
+        }
+
         var def = _agentCatalog.Find(resolvedId);
         var effectiveTitle = !string.IsNullOrWhiteSpace(title) ? title : (def?.Name ?? resolvedId);
         var effectiveCwd = ResolveWorkingDirectory(project, workspaceId, workingDirectory);
@@ -1697,6 +1513,98 @@ public sealed class AwWorkbenchRuntime : IDisposable
         };
 
         return OpenProjectItem(project, termItem, targetGroup);
+    }
+
+    /// <summary>
+    /// Creates a terminal or agent session on <paramref name="project"/>'s remote host via <see cref="AwRemoteProjectsBridge"/>
+    /// and opens its tab in the local dock using the host-assigned item ID.
+    /// </summary>
+    public async Task<DockPane?> OpenRemoteItemAsync(
+        Project project,
+        string? agentId = null,
+        AgentLaunchOptions? launch = null,
+        string? workspaceId = null,
+        string? title = null,
+        DockGroup? targetGroup = null,
+        DockDropZone? splitDirection = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        if (_disposed || string.IsNullOrWhiteSpace(project.RemoteHost))
+        {
+            return null;
+        }
+
+        var bridge = EnsureRemoteProjectsBridge();
+        if (bridge is null)
+        {
+            var offlineMessage = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase)
+                ? $"远程主机 '{project.RemoteHost}' 当前不可用。"
+                : $"Remote host '{project.RemoteHost}' is unavailable.";
+            LastRemoteItemError = offlineMessage;
+            NotifyStateChanged();
+            return null;
+        }
+
+        try
+        {
+            LastRemoteItemError = null;
+            var created = await bridge.CreateItemAsync(
+                project,
+                agentId: agentId,
+                launch: launch,
+                workspaceId: workspaceId,
+                title: title,
+                cancellationToken: cancellationToken).ConfigureAwait(false);
+            if (created is null || _disposed)
+            {
+                return null;
+            }
+
+            DockPane? opened = null;
+            await _platformServices.Dispatcher.InvokeAsync(() =>
+            {
+                if (_disposed)
+                {
+                    return;
+                }
+
+                if (splitDirection is { } dir && targetGroup is not null)
+                {
+                    var dock = GetOrCreateProjectDock(project);
+                    if (dock.SplitNewItem(targetGroup, created, dir))
+                    {
+                        opened = dock.Panes.GetValueOrDefault(created.Id);
+                        SyncFromProjectService();
+                        RefreshQuickJumpSources();
+                        NotifyStateChanged();
+                        return;
+                    }
+                }
+
+                opened = OpenProjectItem(project, created, targetGroup);
+            }, cancellationToken).ConfigureAwait(false);
+
+            return opened;
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            throw;
+        }
+        catch (Exception ex) when (ex is IOException or Octopus.Remote.Protocol.RemoteException or InvalidOperationException)
+        {
+            LastRemoteItemError = ex.Message;
+            NotifyStateChanged();
+            if (!_disposed)
+            {
+                _ = Dialogs.ConfirmAsync(
+                    AppLangResources.Get(AppLangResourceKind.RemoteItemFailed),
+                    ex.Message,
+                    AppLangResources.Get(AppLangResourceKind.RemoteOk));
+            }
+
+            return null;
+        }
     }
 
     /// <summary>Opens a real local file tab (CodeEditor, Markdown, Image, SVG, or Media) reading content from disk.</summary>
@@ -2165,7 +2073,13 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
                 SyncRunConfigsForCurrentProject();
                 SyncTunnelsForCurrentProject();
+                RefreshTeamConfigBanner();
                 ExplorerState.Sessions.SelectedAgentId = null;
+                if (ExplorerState.Subagent.HasTarget)
+                {
+                    ExplorerState.Subagent.Clear();
+                    ExplorerState.RestoreTabAfterSubagentClose();
+                }
                 RefreshExplorerCollab();
                 RefreshExplorerSchedules();
                 if (ExplorerState.ActiveTab == AwExplorerTabKind.Sessions)
@@ -2446,12 +2360,18 @@ public sealed class AwWorkbenchRuntime : IDisposable
             return false;
         }
 
-        var displayName = node.IsDirectory
-            ? node.Name + AppLangResources.Get(AppLangResourceKind.ExplorerDeleteFolderSuffix)
-            : node.Name;
+        // A host has no trash: what is deleted there cannot be brought back, and the question has to say so.
+        var body = AppLangResources.Get(ExplorerState.IsRemoteWorkspace
+            ? AppLangResourceKind.ExplorerDeleteRemoteBody
+            : AppLangResourceKind.ExplorerDeleteLocalBody);
+        if (node.IsDirectory)
+        {
+            body += " " + AppLangResources.Get(AppLangResourceKind.ExplorerDeleteFolderSuffix);
+        }
+
         var confirmed = await Dialogs.ConfirmAsync(
-            AppLangResources.Format(AppLangResourceKind.ExplorerDeleteTitle, displayName),
-            AppLangResources.Format(AppLangResourceKind.ExplorerDeleteLocalBody, node.RelativePath),
+            AppLangResources.Format(AppLangResourceKind.ExplorerDeleteTitle, node.Name),
+            body,
             AppLangResources.Get(AppLangResourceKind.ExplorerDeleteConfirm),
             isDanger: true,
             ct: cancellationToken).ConfigureAwait(false);
@@ -3198,6 +3118,11 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 ExplorerState.Sessions.InstalledCount = 0;
                 ExplorerState.Sessions.NotInstalledCount = 0;
                 ExplorerState.Sessions.SelectedAgentId = null;
+                if (ExplorerState.Subagent.HasTarget)
+                {
+                    ExplorerState.Subagent.Clear();
+                    ExplorerState.RestoreTabAfterSubagentClose();
+                }
                 ExplorerState.Sessions.IsLoading = false;
                 NotifyStateChanged();
             }, cancellationToken).ConfigureAwait(false);
@@ -3217,16 +3142,16 @@ public sealed class AwWorkbenchRuntime : IDisposable
             var sessionService = AwAppHost.IsInitialized ? AwAppHost.TryGet<IAgentSessionService>() : null;
             var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
 
-            var workspaceEntries = new List<(string Path, string? Label, bool IsWorktree)>
+            var workspaceEntries = new List<(string? WorkspaceId, string Path, string? Label, bool IsWorktree)>
             {
-                (project.Path, null, false),
+                (null, project.Path, null, false),
             };
             foreach (var ws in project.Workspaces)
             {
                 if (!string.IsNullOrWhiteSpace(ws.Path)
                     && !string.Equals(ws.Path, project.Path, StringComparison.OrdinalIgnoreCase))
                 {
-                    workspaceEntries.Add((ws.Path, ws.DisplayName, true));
+                    workspaceEntries.Add((ws.Id, ws.Path, ws.DisplayName, true));
                 }
             }
 
@@ -3268,10 +3193,10 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     continue;
                 }
 
-                var mergedById = new Dictionary<string, (AgentSessionInfo Info, string AccountLabel, string? WorkspaceLabel, bool IsWorktree)>(StringComparer.Ordinal);
+                var mergedById = new Dictionary<string, (AgentSessionInfo Info, string AccountLabel, string? WorkspaceId, string WorkspacePath, string? WorkspaceLabel, bool IsWorktree)>(StringComparer.Ordinal);
                 var accountLabels = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
-                foreach (var (wsPath, wsLabel, isWorktree) in workspaceEntries)
+                foreach (var (wsId, wsPath, wsLabel, isWorktree) in workspaceEntries)
                 {
                     try
                     {
@@ -3284,7 +3209,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                                 if (!mergedById.TryGetValue(info.SessionId, out var existing)
                                     || info.UpdatedAt > existing.Info.UpdatedAt)
                                 {
-                                    mergedById[info.SessionId] = (info, account.Label, wsLabel, isWorktree);
+                                    mergedById[info.SessionId] = (info, account.Label, wsId, wsPath, wsLabel, isWorktree);
                                 }
                             }
                         }
@@ -3304,7 +3229,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                         .OrderByDescending(static x => x.Info.UpdatedAt)
                         .ToList();
                     var sessionRows = new List<AwSessionItemRow>(ordered.Count);
-                    foreach (var (info, accountLabel, wsLabel, isWorktree) in ordered)
+                    foreach (var (info, accountLabel, wsId, wsPath, wsLabel, isWorktree) in ordered)
                     {
                         var metaParts = new List<string>(4);
                         if (!string.IsNullOrWhiteSpace(info.Model))
@@ -3332,18 +3257,22 @@ public sealed class AwWorkbenchRuntime : IDisposable
                             SessionId: info.SessionId,
                             AgentId: def.Id,
                             Title: string.IsNullOrWhiteSpace(info.Title) ? info.SessionId : info.Title,
-                            WhenText: FormatSessionWhen(info.UpdatedAt),
+                            WhenText: AwRelativeTime.Format(info.UpdatedAt, DateTimeOffset.UtcNow),
                             MetaText: metaParts.Count > 0 ? string.Join(" · ", metaParts) : accountLabel,
                             AccountLabel: accountLabel,
                             WorkspaceLabel: wsLabel,
                             IsWorktree: isWorktree,
-                            IsLive: isLive));
+                            IsLive: isLive,
+                            SourceInfo: info,
+                            WorkspaceId: wsId,
+                            WorkspacePath: wsPath));
                     }
 
                     var latestAt = ordered[0].Info.UpdatedAt;
+                    var latestWhen = AwRelativeTime.Format(latestAt, DateTimeOffset.UtcNow);
                     var summary = isZh
-                        ? $"{sessionRows.Count} 个会话 · {FormatSessionWhen(latestAt)}"
-                        : $"{sessionRows.Count} {(sessionRows.Count == 1 ? "session" : "sessions")} · {FormatSessionWhen(latestAt)}";
+                        ? $"{sessionRows.Count} 个会话 · {latestWhen}"
+                        : $"{sessionRows.Count} {(sessionRows.Count == 1 ? "session" : "sessions")} · {latestWhen}";
                     activeAgents.Add((latestAt, new AwSessionAgentRow(
                         def.Id,
                         def.Name,
@@ -3791,6 +3720,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         var rows = new List<AwScheduleRow>();
         var tzLabel = TimeZoneInfo.Local.Id;
+        var now = DateTimeOffset.UtcNow;
         var currentProjectId = _projects.Current?.Id;
 
         if (EffectiveProjectScheduleStore is { } scheduleStore && !string.IsNullOrWhiteSpace(currentProjectId))
@@ -3826,7 +3756,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     isEnabled: schedule.Enabled && !schedule.IsCompleted,
                     modelLabel: schedule.Model,
                     timeZoneLabel: string.IsNullOrWhiteSpace(schedule.TimeZoneId) ? tzLabel : schedule.TimeZoneId,
-                    lastStatusLabel: schedule.LastRunStatus?.ToString());
+                    lastStatusLabel: schedule.LastRunStatus?.ToString(),
+                    formSeed: AwScheduleFormSeed.FromProjectSchedule(schedule, now));
 
                 for (var i = schedule.RecentRuns.Count - 1; i >= 0 && row.RecentRuns.Count < 10; i--)
                 {
@@ -3836,7 +3767,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                         StatusLabel: run.Status.ToString(),
                         TimeText: run.ExecutedAt.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture),
                         DetailText: !string.IsNullOrWhiteSpace(run.Error) ? run.Error : run.Summary,
-                        CanOpenSession: !string.IsNullOrWhiteSpace(run.SessionItemId)));
+                        SessionItemId: run.SessionItemId));
                 }
 
                 rows.Add(row);
@@ -3845,7 +3776,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         foreach (var bot in Bots)
         {
-            foreach (var schedule in bot.Schedules)
+            // Look-around and memory upkeep are switches in the bot's settings, not tasks the user scheduled.
+            foreach (var schedule in bot.Schedules.Where(static s => !s.IsBuiltIn))
             {
                 var title = !string.IsNullOrWhiteSpace(schedule.Title)
                     ? schedule.Title.Trim()
@@ -3872,7 +3804,9 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     isEnabled: schedule.Enabled && !schedule.IsCompleted,
                     modelLabel: bot.Model,
                     timeZoneLabel: tzLabel,
-                    lastStatusLabel: schedule.LastRunStatus);
+                    lastStatusLabel: schedule.LastRunStatus,
+                    formSeed: AwScheduleFormSeed.FromBotSchedule(schedule, bot.AgentId, now),
+                    canEdit: !schedule.IsBuiltIn);
 
                 for (var i = schedule.RecentRuns.Count - 1; i >= 0 && row.RecentRuns.Count < 10; i--)
                 {
@@ -3882,7 +3816,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
                         StatusLabel: run.Status,
                         TimeText: run.ExecutedAt.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture),
                         DetailText: !string.IsNullOrWhiteSpace(run.Error) ? run.Error : run.Summary,
-                        CanOpenSession: !string.IsNullOrWhiteSpace(schedule.ChatId)));
+                        SessionItemId: schedule.ChatId,
+                        BotId: bot.Id));
                 }
 
                 rows.Add(row);
@@ -3896,9 +3831,12 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 return;
             }
 
+            RefreshScheduleAgentOptions();
+            var expandedIds = ExplorerState.Schedules.Schedules.Where(static r => r.IsRunsExpanded).Select(static r => r.Id).ToHashSet();
             ExplorerState.Schedules.Schedules.Clear();
             foreach (var row in rows)
             {
+                row.IsRunsExpanded = expandedIds.Contains(row.Id);
                 ExplorerState.Schedules.Schedules.Add(row);
             }
 
@@ -4070,116 +4008,6 @@ public sealed class AwWorkbenchRuntime : IDisposable
         row.IsEnabled = nextEnabled;
         NotifyStateChanged();
         return true;
-    }
-
-    /// <summary>Saves the active create/edit schedule form in <see cref="AwExplorerPanelState.Schedules"/> to persistent storage.</summary>
-    public bool SaveExplorerScheduleForm()
-    {
-        ObjectDisposedException.ThrowIf(_disposed, this);
-        var state = ExplorerState.Schedules;
-        var title = state.FormTitle.Trim();
-        var prompt = state.FormPrompt.Trim();
-        if (title.Length == 0)
-        {
-            return false;
-        }
-
-        var agentId = string.IsNullOrWhiteSpace(state.FormAgentId) ? "claude" : state.FormAgentId.Trim();
-        var expr = state.FormScheduleExpr.Trim();
-        var editingId = state.EditingId;
-
-        if (!string.IsNullOrWhiteSpace(editingId)
-            && TrySplitBotScheduleId(editingId, out var botId, out var botScheduleId)
-            && _botBridge is not null)
-        {
-            var bot = Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
-            var existing = bot?.Schedules.FirstOrDefault(s => string.Equals(s.Id, botScheduleId, StringComparison.Ordinal));
-            var schedule = existing ?? new BotSchedule { Id = botScheduleId };
-            schedule.Title = title;
-            schedule.Prompt = prompt;
-            schedule.Kind = string.IsNullOrWhiteSpace(state.FormKind) ? "cron" : state.FormKind.Trim();
-            schedule.Cron = expr;
-            _botBridge.UpsertSchedule(botId, schedule);
-            state.IsEditing = false;
-            state.EditingId = null;
-            RefreshExplorerSchedules();
-            return true;
-        }
-
-        var store = EffectiveProjectScheduleStore;
-        var projectId = _projects.Current?.Id;
-        if (store is not null && !string.IsNullOrWhiteSpace(projectId))
-        {
-            var now = DateTimeOffset.UtcNow;
-            var isEditProj = !string.IsNullOrWhiteSpace(editingId) && editingId.StartsWith("proj:", StringComparison.Ordinal);
-            var targetId = isEditProj ? editingId!["proj:".Length..] : Guid.NewGuid().ToString("N")[..8];
-            var kind = ParseProjectScheduleKind(state.FormKind);
-
-            store.Update(doc =>
-            {
-                var existing = doc.Schedules.FirstOrDefault(s => string.Equals(s.Id, targetId, StringComparison.Ordinal));
-                var schedule = existing ?? new ProjectSchedule
-                {
-                    Id = targetId,
-                    ProjectId = projectId,
-                    CreatedAt = now,
-                    Enabled = true,
-                };
-
-                schedule.Title = title;
-                schedule.AgentId = agentId;
-                schedule.Prompt = prompt;
-                schedule.Kind = kind;
-                schedule.UpdatedAt = now;
-                schedule.IsCompleted = false;
-
-                switch (kind)
-                {
-                    case ProjectScheduleKind.Cron:
-                        schedule.Cron = string.IsNullOrWhiteSpace(expr) ? "0 9 * * *" : expr;
-                        schedule.TimeOfDay = null;
-                        schedule.RunAt = null;
-                        break;
-                    case ProjectScheduleKind.Once:
-                        schedule.RunAt = ProjectScheduleCalculator.TryParseRunAt(expr, TimeZoneInfo.Local, out var parsedAt)
-                            ? parsedAt
-                            : now.AddHours(1);
-                        schedule.Cron = null;
-                        schedule.TimeOfDay = null;
-                        break;
-                    case ProjectScheduleKind.Weekly:
-                        schedule.TimeOfDay = ExtractTimeOfDayOrDefault(expr, "09:00");
-                        schedule.DaysOfWeek = schedule.DaysOfWeek is { Count: > 0 } ? schedule.DaysOfWeek : [1];
-                        schedule.Cron = null;
-                        schedule.RunAt = null;
-                        break;
-                    default:
-                        schedule.TimeOfDay = ExtractTimeOfDayOrDefault(expr, "09:00");
-                        schedule.Cron = null;
-                        schedule.RunAt = null;
-                        break;
-                }
-
-                schedule.NextRunAt = ProjectScheduleCalculator.ComputeNextRun(schedule, now);
-                if (existing is null)
-                {
-                    doc.Schedules.Add(schedule);
-                }
-            });
-
-            state.IsEditing = false;
-            state.EditingId = null;
-            RefreshExplorerSchedules();
-            return true;
-        }
-
-        var saved = state.SaveForm();
-        if (saved)
-        {
-            NotifyStateChanged();
-        }
-
-        return saved;
     }
 
     /// <summary>Confirms and deletes a scheduled task from <see cref="IProjectScheduleStore"/> or <see cref="BotBridge"/>.</summary>
@@ -4620,7 +4448,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         var trimmed = branchName.Trim();
         var confirmed = await Dialogs.ConfirmAsync(
             AppLangResources.Format(AppLangResourceKind.ExplorerDeleteBranchTitle, trimmed),
-            AppLangResources.Format(AppLangResourceKind.ExplorerDeleteBranchDescription, trimmed),
+            AppLangResources.Get(AppLangResourceKind.ExplorerDeleteBranchDescription),
             AppLangResources.Get(AppLangResourceKind.ExplorerDeleteBranch),
             isDanger: true,
             ct: cancellationToken).ConfigureAwait(false);
@@ -6715,6 +6543,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
         _acpIdleReaper?.Dispose();
         _acpIdleReaper = null;
         UnsubscribeEvents();
+        StopObservingScheduleStore();
+        DisposeWorkspaceCleanup();
         DisposeProjectFileWatcher();
 
         if (Interlocked.Exchange(ref _projectSwitchCts, null) is { } projectSwitchCts)
@@ -6866,21 +6696,30 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         var isInitiallyVisible = string.Equals(project.Id, _projects.Current?.Id, StringComparison.Ordinal)
             && IsProjectWorkspaceEffectivelyVisible();
+        var isRemoteProject = !string.IsNullOrWhiteSpace(project.RemoteHost);
         var dock = new AwProjectDockController(
             project,
             TabRegistry,
             CloseConfirmation,
-            newTerminalFactory: () => new ProjectItem
-            {
-                Id = "term-" + Guid.NewGuid().ToString("N")[..8],
-                Kind = ProjectItemKind.Terminal,
-                Title = AppLangResources.Get(AppLangResourceKind.Terminals),
-                WorkingDirectory = project.Path,
-            },
+            newTerminalFactory: isRemoteProject
+                ? null
+                : () => new ProjectItem
+                {
+                    Id = "term-" + Guid.NewGuid().ToString("N")[..8],
+                    Kind = ProjectItemKind.Terminal,
+                    Title = AppLangResources.Get(AppLangResourceKind.Terminals),
+                    WorkingDirectory = project.Path,
+                },
             warmDocking: WarmDocking,
             projects: _projects,
             activityService: ActivityService,
-            initialVisible: isInitiallyVisible);
+            initialVisible: isInitiallyVisible,
+            onSplitEmptyGroup: isRemoteProject
+                ? (group, direction) =>
+                {
+                    _ = OpenRemoteItemAsync(project, agentId: null, launch: null, targetGroup: group, splitDirection: direction);
+                }
+                : null);
 
         dock.ActivePaneChanged += (_, pane) =>
         {
@@ -7028,10 +6867,13 @@ public sealed class AwWorkbenchRuntime : IDisposable
         string? remoteConnectionError = null;
         if (isRemote && !string.IsNullOrWhiteSpace(project.RemoteHost))
         {
-            var remoteClient = AwAppHost.TryGetExisting<RemoteClientRuntime>()?.ClientOf(project.RemoteHost);
-            if (remoteClient is not null)
+            if (EnsureRemoteProjectsBridge() is { } remoteBridge)
             {
-                effectiveFactory = remoteClient.OpenTerminal(item.Id);
+                effectiveFactory = remoteBridge.CreateRemoteTerminalFactory(project, item);
+            }
+            else if (AwAppHost.TryGetExisting<RemoteClientRuntime>()?.ClientOf(project.RemoteHost) is { } remoteClient)
+            {
+                effectiveFactory = remoteClient.OpenTerminal(item.Id, supportsClipboardWrite: true);
             }
             else
             {
@@ -7339,6 +7181,18 @@ public sealed class AwWorkbenchRuntime : IDisposable
         PopulateMentionSources(state, project, item.Id);
 
         var (accountBadge, accountEnv, unsetEnv) = ResolveAgentAccountLaunch(state.AgentId, definition, item);
+        if (item.Launch?.Env is { Count: > 0 } launchEnv)
+        {
+            var merged = accountEnv is not null
+                ? new Dictionary<string, string>(accountEnv, StringComparer.Ordinal)
+                : new Dictionary<string, string>(StringComparer.Ordinal);
+            foreach (var (key, value) in launchEnv)
+            {
+                merged[key] = value;
+            }
+
+            accountEnv = merged;
+        }
         var resolvedInitialBackendBadge = DescribeConfiguredBackend(definition, item, project);
         if (!string.IsNullOrWhiteSpace(resolvedInitialBackendBadge))
         {
@@ -7413,6 +7267,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
             PendingInitialPrompt = pendingInitialPrompt,
             PluginHost = _pluginHost,
             ProjectId = project.Id,
+            BudgetGuard = UsageBudget,
             AccountEnvironment = accountEnv,
             UnsetEnvironment = unsetEnv,
             AppDataDirectory = _paths.DataDirectory,
@@ -7468,6 +7323,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         _agentSessions[item.Id] = controller;
         _mentionPickerAppliedVersions[item.Id] = Volatile.Read(ref _mentionPickerVersion);
+        PublishSubagents(item.Id, state);
         _collabBridge?.RegisterSession(controller);
         RefreshExplorerCollab();
 
@@ -7503,7 +7359,11 @@ public sealed class AwWorkbenchRuntime : IDisposable
                     }
                 },
                 OnOpenHistory = () => _ = OpenAgentSessionHistoryAsync(controller, item),
-                OnRefreshHistorySessions = () => _ = RefreshAgentSessionHistoryIntoStateAsync(controller, item, state),
+                OnRefreshHistorySessions = () => _ = RefreshAgentSessionHistoryAsync(item.Id),
+                OnHistoryScopeChanged = scope => _ = RefreshAgentSessionHistoryAsync(item.Id),
+                OnLoadMoreHistory = () => _ = LoadMoreAgentSessionHistoryAsync(item.Id),
+                OnLogout = () => _ = controller.LogoutAsync(),
+                OnFocusCollab = FocusSession,
                 OnSelectHistorySession = sessionId => _ = LoadAgentHistorySessionAsync(item.Id, sessionId),
                 OnCopySessionId = sessionId =>
                 {
@@ -7612,6 +7472,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 },
                 OnRemoveQueuedItem = queuedId => state.QueuedPrompts.Remove(queuedId),
                 OnOpenFanOutDispatch = () => _ = PromptFanOutDispatchAsync(),
+                OnSelectSubagent = subagent => OpenSubagentInspector(item.Id, subagent.Id),
                 OnEditCustomAgent = agentName => OpenOrConfigureCustomAgent(agentName, workingDir),
                 OnCreateCustomAgent = () => OpenSettings("skills-locations"),
                 OnConfigureCustomAgents = () => OpenSettings("skills-locations"),
@@ -7657,6 +7518,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 }
 
                 AwAppHost.TryGetExisting<CollabMcpServer>()?.RevokeToken(item.Id);
+                _subagents?.ReportExternal(item.Id, []);
 
                 if (!_disposed)
                 {
@@ -9711,64 +9573,6 @@ public sealed class AwWorkbenchRuntime : IDisposable
         });
     }
 
-    private async Task RefreshAgentSessionHistoryIntoStateAsync(
-        AwAcpSessionController controller,
-        ProjectItem item,
-        AwAgentGuiTabState state)
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        RunOnUi(() =>
-        {
-            state.IsSessionHistoryLoading = true;
-            state.SessionHistoryError = null;
-        });
-
-        try
-        {
-            var sessions = await ListAgentHistorySessionsAsync(item.Id).ConfigureAwait(false);
-            var currentId = controller.SessionId ?? item.AcpSessionId;
-            var entries = new List<AwSessionHistoryEntry>(sessions.Count);
-            foreach (var info in sessions)
-            {
-                var title = !string.IsNullOrWhiteSpace(info.Title)
-                    ? info.Title.Trim()
-                    : (!string.IsNullOrWhiteSpace(info.Summary) ? info.Summary.Trim() : info.SessionId);
-                var updatedText = info.UpdatedAt?.ToLocalTime().ToString("MM-dd HH:mm", CultureInfo.InvariantCulture);
-                entries.Add(new AwSessionHistoryEntry(
-                    SessionId: info.SessionId,
-                    Title: title,
-                    Model: info.Model,
-                    MessageCount: info.MessageCount,
-                    UpdatedAtText: updatedText,
-                    Cwd: info.Cwd,
-                    IsCurrent: string.Equals(info.SessionId, currentId, StringComparison.Ordinal)));
-            }
-
-            RunOnUi(() =>
-            {
-                state.SessionHistoryEntries.Clear();
-                foreach (var entry in entries)
-                {
-                    state.SessionHistoryEntries.Add(entry);
-                }
-
-                state.IsSessionHistoryLoading = false;
-            });
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            RunOnUi(() =>
-            {
-                state.IsSessionHistoryLoading = false;
-                state.SessionHistoryError = ex.Message;
-            });
-        }
-    }
-
     private readonly ConcurrentDictionary<string, (IReadOnlyList<AwChoiceItem> Choices, long TickMs)> _customAgentsCache =
         new(StringComparer.Ordinal);
 
@@ -10796,6 +10600,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         SyncRunConfigsForCurrentProject();
         SyncTunnelsForCurrentProject();
+        RefreshTeamConfigBanner();
         SyncExplorerPluginPanels();
     }
 
@@ -10857,6 +10662,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         _subscribedActivityService = ActivityService;
         _subscribedActivityService?.Changed += OnItemActivityChanged;
+        SubscribeSubagents();
 
         ExplorerState.PropertyChanged += OnExplorerStatePropertyChanged;
         LayoutState.PropertyChanged += OnLayoutStatePropertyChanged;
@@ -10865,6 +10671,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         ExplorerState.RunConfigs.OnStopConfiguration = OnRunConfigStopRequested;
         ExplorerState.RunConfigs.OnConfigurationSaved = OnRunConfigSaved;
         ExplorerState.RunConfigs.OnConfigurationDeleted = OnRunConfigDeleted;
+        SubscribeTeamConfig();
 
         _updateService?.Changed += OnUpdateServiceChanged;
         _agentScanner?.Changed += OnAgentScannerChanged;
@@ -10953,6 +10760,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         _subscribedActivityService?.Changed -= OnItemActivityChanged;
         _subscribedActivityService = null;
+        UnsubscribeSubagents();
 
         ExplorerState.PropertyChanged -= OnExplorerStatePropertyChanged;
         LayoutState.PropertyChanged -= OnLayoutStatePropertyChanged;
@@ -10961,6 +10769,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         ExplorerState.RunConfigs.OnStopConfiguration = null;
         ExplorerState.RunConfigs.OnConfigurationSaved = null;
         ExplorerState.RunConfigs.OnConfigurationDeleted = null;
+        UnsubscribeTeamConfig();
 
         _updateService?.Changed -= OnUpdateServiceChanged;
         _agentScanner?.Changed -= OnAgentScannerChanged;
@@ -11064,6 +10873,13 @@ public sealed class AwWorkbenchRuntime : IDisposable
 
         if (e.Kind == ProjectChangeKind.Items && e.Item is { } changedItem && e.Project is { } changedProject)
         {
+            if (!changedProject.Items.Contains(changedItem)
+                && _projectDocks.TryGetValue(changedProject.Id, out var changedDock)
+                && changedDock.Panes.ContainsKey(changedItem.Id))
+            {
+                _ = changedDock.CloseTabAsync(changedItem.Id, force: true);
+            }
+
             PublishPluginWorkspaceItemLifecycle(changedProject, changedItem);
         }
 
@@ -11126,6 +10942,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 IsPinned: project.PinnedItemIds.Contains(item.Id),
                 IsDetached: IsSessionDetachedCheck?.Invoke(item.Id) == true,
                 BranchLabel: ws?.ShortBranchName,
+                Subagents: BuildSubagentItems(item.Id),
                 DecorationBadge: itemDecoration?.Badge,
                 DecorationColor: itemDecoration?.Color,
                 DecorationTooltip: itemDecoration?.Tooltip));
@@ -11350,6 +11167,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         RefreshQuickJumpSources();
+        SyncRunConfigsForCurrentProject();
+        RefreshTeamConfigBanner();
         NotifyStateChanged();
     }
 
@@ -11363,6 +11182,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         if (SidebarState.IsBotMode != _lastSidebarBotMode)
         {
             _lastSidebarBotMode = SidebarState.IsBotMode;
+            RefreshTeamConfigBanner();
             if (SidebarState.IsBotMode && IsPluginMarketplaceMode)
             {
                 IsPluginMarketplaceMode = false;
@@ -11882,11 +11702,12 @@ public sealed class AwWorkbenchRuntime : IDisposable
         });
     }
 
-    private async Task CloseWorkspaceItemsAsync(Project project, string workspaceId)
+    private Task CloseWorkspaceItemsAsync(Project project, string workspaceId) =>
+        CloseProjectItemsAsync(project, i => string.Equals(i.WorkspaceId, workspaceId, StringComparison.Ordinal));
+
+    private async Task CloseProjectItemsAsync(Project project, Func<ProjectItem, bool> match)
     {
-        var items = project.Items
-            .Where(i => string.Equals(i.WorkspaceId, workspaceId, StringComparison.Ordinal))
-            .ToList();
+        var items = project.Items.Where(match).ToList();
         foreach (var item in items)
         {
             if (_projectDocks.TryGetValue(project.Id, out var dock))
@@ -12019,24 +11840,6 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         return result;
-    }
-
-    /// <summary>Opens the Inspect Workspaces dialog listing all project branch worktrees with live Git status, open-folder, and remove actions.</summary>
-    public async Task PromptInspectWorkspacesAsync(CancellationToken cancellationToken = default)
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        var items = await BuildInspectWorkspaceItemsAsync(cancellationToken).ConfigureAwait(false);
-        await Dialogs.ShowInspectWorkspacesAsync(
-            new AwInspectWorkspacesRequest(
-                Workspaces: items,
-                OnOpenFolder: item => RevealPathInFileManager(item.FolderPath),
-                OnRemoveWorkspaceAsync: item => RemoveInspectedWorkspaceAsync(item, CancellationToken.None),
-                OnRefreshAsync: ct => BuildInspectWorkspaceItemsAsync(ct)),
-            cancellationToken).ConfigureAwait(false);
     }
 
     /// <summary>Opens the Relocate Project Folder dialog for the active or specified project.</summary>
@@ -13441,7 +13244,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
                                         SessionId: info.SessionId,
                                         AgentId: def.Id,
                                         Title: title,
-                                        WhenText: FormatSessionWhen(info.UpdatedAt),
+                                        WhenText: AwRelativeTime.Format(info.UpdatedAt, DateTimeOffset.UtcNow),
                                         MetaText: info.Model ?? account.Label,
                                         AccountLabel: account.Label)));
                             }
@@ -14083,6 +13886,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         PruneDeletedBotDocks();
         _lastSidebarBotMode = SidebarState.IsBotMode;
         SyncActiveDockVisibility();
+        EnsureSchedulersRunning();
         RefreshExplorerSchedules();
         RefreshQuickJumpSources();
         NotifyStateChanged();
@@ -14385,32 +14189,6 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         return false;
-    }
-
-    private static string FormatSessionWhen(DateTimeOffset updatedAt)
-    {
-        var delta = DateTimeOffset.UtcNow - updatedAt;
-        if (delta < TimeSpan.FromMinutes(1))
-        {
-            return "now";
-        }
-
-        if (delta < TimeSpan.FromHours(1))
-        {
-            return string.Create(CultureInfo.InvariantCulture, $"{(int)delta.TotalMinutes}m");
-        }
-
-        if (delta < TimeSpan.FromDays(1))
-        {
-            return string.Create(CultureInfo.InvariantCulture, $"{(int)delta.TotalHours}h");
-        }
-
-        if (delta < TimeSpan.FromDays(7))
-        {
-            return string.Create(CultureInfo.InvariantCulture, $"{(int)delta.TotalDays}d");
-        }
-
-        return updatedAt.ToLocalTime().ToString("MM-dd", CultureInfo.InvariantCulture);
     }
 
     private static string? FirstNonEmptyLine(string? text)
@@ -15020,67 +14798,6 @@ public sealed class AwWorkbenchRuntime : IDisposable
         _ = ClearTemporaryStatusTextAsync(state, notice);
     }
 
-    private async Task ExportAgentConversationAsync(AwAgentGuiTabState state)
-    {
-        if (_disposed)
-        {
-            return;
-        }
-
-        var markdown = BuildConversationMarkdown(state);
-        var isZh = AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
-        var slug = string.IsNullOrWhiteSpace(state.AgentId) ? "conversation" : state.AgentId.Trim();
-        _ = slug;
-        string? savedPath = null;
-        if (_platformServices.StoragePicker.IsSupported)
-        {
-            try
-            {
-                var saveFile = await _platformServices.StoragePicker.SaveFileAsync(
-                    new AwAUI.Platform.FilePickerOptions
-                    {
-                        Title = isZh ? "导出对话为 Markdown" : "Export conversation as Markdown",
-                        FileTypes = { new AwAUI.Platform.FilePickerFileType("Markdown") { Patterns = { "*.md" } } },
-                    }).ConfigureAwait(false);
-                savedPath = saveFile?.Path;
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException or NotSupportedException or InvalidOperationException)
-            {
-                savedPath = null;
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(savedPath))
-        {
-            try
-            {
-                await File.WriteAllTextAsync(savedPath, markdown, new UTF8Encoding(encoderShouldEmitUTF8Identifier: false)).ConfigureAwait(false);
-                var savedNotice = isZh
-                    ? $"已导出到 {Path.GetFileName(savedPath)}"
-                    : $"Exported to {Path.GetFileName(savedPath)}";
-                RunOnUi(() =>
-                {
-                    state.StatusText = savedNotice;
-                    _ = ClearTemporaryStatusTextAsync(state, savedNotice);
-                });
-                return;
-            }
-            catch (Exception e) when (e is IOException or UnauthorizedAccessException)
-            {
-            }
-        }
-
-        _ = _platformServices.Clipboard.SetTextAsync(markdown);
-        var notice = isZh
-            ? "已导出为 Markdown 并复制到剪贴板"
-            : "Exported conversation as Markdown to clipboard";
-        RunOnUi(() =>
-        {
-            state.StatusText = notice;
-            _ = ClearTemporaryStatusTextAsync(state, notice);
-        });
-    }
-
     private async Task ClearTemporaryStatusTextAsync(AwAgentGuiTabState state, string expectedStatus)
     {
         try
@@ -15306,7 +15023,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
         NotifyStateChanged();
     }
 
-    private void SyncRunConfigsForCurrentProject()
+    internal void SyncRunConfigsForCurrentProject()
     {
         if (_disposed || _syncingRunConfigs)
         {
@@ -15326,6 +15043,10 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 runConfigs.Workspaces.Clear();
                 runConfigs.TargetWorkspacePath = string.Empty;
                 runConfigs.SelectedWorkspaceId = null;
+                runConfigs.ShowUntrustedTeamNotice = false;
+                runConfigs.UntrustedTeamRunConfigCount = 0;
+                runConfigs.UntrustedTeamNoticeText = string.Empty;
+                _pendingRunConfigTrustHash = null;
                 return;
             }
 
@@ -15356,7 +15077,8 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 runConfigs.TargetWorkspacePath = project.Path;
             }
 
-            var teamConfig = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<ITeamConfigService>() : null;
+            var teamConfig = ResolveTeamConfigService();
+            SyncRunConfigsTeamTrust(project, teamConfig);
             var effectiveConfigs = teamConfig is not null
                 ? teamConfig.ResolveEffectiveRunConfigurations(project, runConfigs.TargetWorkspacePath)
                 : project.RunConfigurations;
@@ -15565,6 +15287,7 @@ public sealed class AwWorkbenchRuntime : IDisposable
             ExplorerState.ShowTunnelsTab = false;
             ExplorerState.IsRemoteWorkspace = false;
             ExplorerState.RemoteHostLabel = null;
+            ExplorerState.SshHost = null;
             return;
         }
 
@@ -15575,44 +15298,10 @@ public sealed class AwWorkbenchRuntime : IDisposable
             : !string.IsNullOrWhiteSpace(project.RemoteHost)
                 ? $"Remote · {project.RemoteHost}"
                 : null;
-        ExplorerState.ShowTunnelsTab = !string.IsNullOrWhiteSpace(project.SshHost) || project.Tunnels.Count > 0;
-
-        var existingById = ExplorerState.Tunnels.ToDictionary(static r => r.Spec.Id, StringComparer.Ordinal);
-        ExplorerState.Tunnels.Clear();
-        foreach (var spec in project.Tunnels)
-        {
-            bool isRunning;
-            string statusText;
-            if (_tunnelService is not null && !string.IsNullOrWhiteSpace(project.SshHost))
-            {
-                var status = _tunnelService.RunOf(spec.Id).Status;
-                isRunning = status.IsActive;
-                statusText = FormatTunnelStatus(status);
-            }
-            else if (existingById.TryGetValue(spec.Id, out var prev))
-            {
-                isRunning = prev.IsRunning;
-                statusText = prev.StatusText;
-            }
-            else
-            {
-                isRunning = false;
-                statusText = "Stopped";
-            }
-
-            ExplorerState.Tunnels.Add(new AwTunnelRow(spec, isRunning, statusText));
-        }
+        ExplorerState.SshHost = string.IsNullOrWhiteSpace(project.SshHost) ? null : project.SshHost;
+        ExplorerState.ShowTunnelsTab = !string.IsNullOrWhiteSpace(project.SshHost);
+        SyncTunnelRows(project);
     }
-
-    private static string FormatTunnelStatus(TunnelStatus status) => status.State switch
-    {
-        TunnelState.Running => "Connected",
-        TunnelState.Connecting => "Connecting",
-        TunnelState.Reconnecting => "Reconnecting",
-        TunnelState.Waiting => "Waiting",
-        TunnelState.Failed => status.Failure == TunnelFailure.None ? "Failed" : status.Failure.ToString(),
-        _ => "Stopped",
-    };
 
     private void SyncExplorerPluginPanels()
     {
@@ -15937,11 +15626,6 @@ public sealed class AwWorkbenchRuntime : IDisposable
                 try
                 {
                     scheduleStore.Load();
-                    if (scheduleStore.Current.Schedules.Count > 0
-                        && AwAppHost.TryGetExisting<HeadlessProjectScheduler>() is { } projectScheduler)
-                    {
-                        projectScheduler.Start();
-                    }
                 }
                 catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ObjectDisposedException)
                 {
@@ -15949,20 +15633,9 @@ public sealed class AwWorkbenchRuntime : IDisposable
             }
 
             var bots = Bots;
-            var hasBotSchedules = bots.Any(static b =>
-                b.LookAroundEnabled
-                || b.TidyUpMemoryEnabled
-                || b.Schedules.Any(static s => s.Enabled && !s.IsCompleted));
-            if (hasBotSchedules && AwAppHost.TryGetExisting<BotScheduler>() is { } botScheduler)
-            {
-                try
-                {
-                    botScheduler.Start();
-                }
-                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ObjectDisposedException)
-                {
-                }
-            }
+            ObserveScheduleStore();
+            EnsureSchedulersRunning();
+            WorkspaceCleanup?.Start();
 
             var hasEnabledChannels = bots.Any(static b =>
                 !b.IsPaused && b.Channels.Any(static c => c.Enabled));
@@ -17795,34 +17468,6 @@ public sealed class AwWorkbenchRuntime : IDisposable
         return true;
     }
 
-    private static ProjectScheduleKind ParseProjectScheduleKind(string? raw) => (raw ?? string.Empty).Trim().ToLowerInvariant() switch
-    {
-        "once" => ProjectScheduleKind.Once,
-        "weekly" => ProjectScheduleKind.Weekly,
-        "cron" => ProjectScheduleKind.Cron,
-        _ => ProjectScheduleKind.Daily,
-    };
-
-    private static string ExtractTimeOfDayOrDefault(string raw, string fallback)
-    {
-        var trimmed = raw.Trim();
-        if (ProjectScheduleCalculator.TryParseTimeOfDay(trimmed, out _, out _))
-        {
-            return trimmed;
-        }
-
-        var parts = trimmed.Split([' ', '·'], StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
-        foreach (var part in parts)
-        {
-            if (ProjectScheduleCalculator.TryParseTimeOfDay(part, out _, out _))
-            {
-                return part;
-            }
-        }
-
-        return fallback;
-    }
-
     private async Task<string?> ResolveGitTargetBranchAsync(
         AwGitRepositoryGroup repo,
         string? explicitBranch,
@@ -18298,206 +17943,6 @@ public sealed class AwWorkbenchRuntime : IDisposable
         }
 
         return 0;
-    }
-
-    private async Task<IReadOnlyList<AwInspectWorkspaceItem>> BuildInspectWorkspaceItemsAsync(CancellationToken cancellationToken)
-    {
-        var items = new List<AwInspectWorkspaceItem>();
-        var pathComparer = OperatingSystem.IsLinux() ? StringComparer.Ordinal : StringComparer.OrdinalIgnoreCase;
-        var now = DateTimeOffset.UtcNow;
-
-        foreach (var project in _projects.Projects)
-        {
-            if (project.Workspaces.Count == 0)
-            {
-                continue;
-            }
-
-            string? repoRoot = null;
-            HashSet<string>? registeredWorktreePaths = null;
-            if (!string.IsNullOrWhiteSpace(project.Path) && Directory.Exists(project.Path))
-            {
-                repoRoot = await _git.FindRepositoryRootAsync(project.Path, cancellationToken).ConfigureAwait(false);
-                if (!string.IsNullOrWhiteSpace(repoRoot))
-                {
-                    var worktrees = await _git.GetWorktreesAsync(repoRoot, cancellationToken).ConfigureAwait(false);
-                    if (worktrees.Count > 0)
-                    {
-                        registeredWorktreePaths = new HashSet<string>(
-                            worktrees.Select(static w => Path.GetFullPath(w.Path)),
-                            pathComparer);
-                    }
-                }
-            }
-
-            foreach (var ws in project.Workspaces)
-            {
-                cancellationToken.ThrowIfCancellationRequested();
-                var exists = !string.IsNullOrWhiteSpace(ws.Path) && Directory.Exists(ws.Path);
-                AwWorkspaceInspectStatus status;
-                var detailParts = new List<string>();
-
-                if (!exists)
-                {
-                    status = AwWorkspaceInspectStatus.Missing;
-                }
-                else
-                {
-                    var fullWsPath = Path.GetFullPath(ws.Path);
-                    var isOrphaned = registeredWorktreePaths is not null && !registeredWorktreePaths.Contains(fullWsPath);
-                    GitWorkspaceCleanupProbe? probe = null;
-                    GitStatus? gitStatus = null;
-
-                    if (!string.IsNullOrWhiteSpace(repoRoot))
-                    {
-                        try
-                        {
-                            probe = await _git.ProbeWorkspaceCleanupAsync(
-                                repoRoot,
-                                fullWsPath,
-                                ws.BaseRef,
-                                cancellationToken,
-                                allowObjectWrites: false).ConfigureAwait(false);
-                        }
-                        catch (Exception e) when (e is IOException or InvalidOperationException or UnauthorizedAccessException)
-                        {
-                        }
-                    }
-
-                    if (probe is null || probe.StatusUnavailable)
-                    {
-                        gitStatus = await _git.GetStatusAsync(fullWsPath, cancellationToken).ConfigureAwait(false);
-                    }
-
-                    var uncommittedCount = probe is { StatusUnavailable: false }
-                        ? probe.UncommittedChangeCount
-                        : (gitStatus?.Changes.Count ?? 0);
-                    var isDirty = (probe is { StatusUnavailable: false, HasUncommittedChanges: true }) || uncommittedCount > 0;
-
-                    if (isOrphaned)
-                    {
-                        status = AwWorkspaceInspectStatus.Orphaned;
-                    }
-                    else if (isDirty)
-                    {
-                        status = AwWorkspaceInspectStatus.Dirty;
-                    }
-                    else
-                    {
-                        status = AwWorkspaceInspectStatus.Clean;
-                    }
-
-                    if (uncommittedCount > 0)
-                    {
-                        detailParts.Add(string.Create(CultureInfo.InvariantCulture, $"{uncommittedCount} dirty"));
-                    }
-
-                    if (probe is not null)
-                    {
-                        if (probe.IsMergedByCommitOrPatch || probe.IsMergedIntoRemoteDefault)
-                        {
-                            detailParts.Add("merged");
-                        }
-
-                        if (probe.CommitsAheadOfDefault > 0)
-                        {
-                            detailParts.Add(string.Create(CultureInfo.InvariantCulture, $"+{probe.CommitsAheadOfDefault} ahead"));
-                        }
-
-                        if (probe.UnpushedCommitCount > 0)
-                        {
-                            detailParts.Add(string.Create(CultureInfo.InvariantCulture, $"{probe.UnpushedCommitCount} unpushed"));
-                        }
-                    }
-                    else if (gitStatus is not null)
-                    {
-                        if (gitStatus.Ahead > 0)
-                        {
-                            detailParts.Add(string.Create(CultureInfo.InvariantCulture, $"+{gitStatus.Ahead} ahead"));
-                        }
-
-                        if (gitStatus.Behind > 0)
-                        {
-                            detailParts.Add(string.Create(CultureInfo.InvariantCulture, $"-{gitStatus.Behind} behind"));
-                        }
-                    }
-                }
-
-                var lastActivity = ws.LastActivityAt ?? ws.CreatedAt;
-                var inactiveDays = Math.Max(0, (int)(now - lastActivity).TotalDays);
-                var ageHint = inactiveDays <= 0
-                    ? AppLangResources.Get(AppLangResourceKind.WorkspaceInspectLastActivityToday)
-                    : AppLangResources.Format(AppLangResourceKind.WorkspaceInspectLastActivityDays, inactiveDays);
-
-                items.Add(new AwInspectWorkspaceItem(
-                    WorkspaceId: ws.Id,
-                    ProjectName: project.Name,
-                    BranchName: ws.Branch ?? ws.Name,
-                    FolderPath: ws.Path,
-                    Status: status,
-                    DiskUsageHint: detailParts.Count > 0 ? string.Join(" · ", detailParts) : null,
-                    AgeHint: ageHint,
-                    IsPinned: ws.IsPinned,
-                    CanOpenFolder: exists,
-                    CanRemove: !ws.IsPinned));
-            }
-        }
-
-        return items;
-    }
-
-    private async Task<bool> RemoveInspectedWorkspaceAsync(AwInspectWorkspaceItem item, CancellationToken cancellationToken)
-    {
-        if (_disposed || item is null || !item.CanRemove)
-        {
-            return false;
-        }
-
-        Project? owningProject = null;
-        ProjectWorkspace? targetWorkspace = null;
-        foreach (var project in _projects.Projects)
-        {
-            var found = project.Workspaces.FirstOrDefault(w => string.Equals(w.Id, item.WorkspaceId, StringComparison.Ordinal));
-            if (found is not null)
-            {
-                owningProject = project;
-                targetWorkspace = found;
-                break;
-            }
-        }
-
-        if (owningProject is null || targetWorkspace is null)
-        {
-            return false;
-        }
-
-        await CloseWorkspaceItemsAsync(owningProject, targetWorkspace.Id).ConfigureAwait(false);
-
-        if (!string.IsNullOrWhiteSpace(owningProject.Path) && Directory.Exists(owningProject.Path))
-        {
-            var repoRoot = await _git.FindRepositoryRootAsync(owningProject.Path, cancellationToken).ConfigureAwait(false);
-            if (!string.IsNullOrWhiteSpace(repoRoot))
-            {
-                if (!string.IsNullOrWhiteSpace(targetWorkspace.Path) && Directory.Exists(targetWorkspace.Path))
-                {
-                    var force = item.Status == AwWorkspaceInspectStatus.Dirty;
-                    _ = await _git.RemoveWorktreeAsync(repoRoot, targetWorkspace.Path, force: force, cancellationToken).ConfigureAwait(false);
-                }
-
-                _ = await _git.PruneWorktreesAsync(repoRoot, cancellationToken).ConfigureAwait(false);
-            }
-        }
-
-        _projects.RemoveWorkspace(owningProject, targetWorkspace.Id);
-        await _projects.FlushAsync().ConfigureAwait(false);
-
-        RunOnUi(() =>
-        {
-            SyncFromProjectService();
-            RefreshQuickJumpSources();
-            NotifyStateChanged();
-        });
-        return true;
     }
 
     private void DisposeTrackedResources()

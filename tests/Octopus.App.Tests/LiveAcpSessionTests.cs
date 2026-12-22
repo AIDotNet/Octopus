@@ -1198,8 +1198,9 @@ public sealed class LiveAcpSessionTests
         clock.Advance(TimeSpan.FromDays(4));
         Assert.Equal(0, await reaper.SweepOnceAsync(ct));
         session.Settings.Update(s => s.Terminal.IdleDisconnectAgentsDays = 3);
+        // The settings change starts its own sweep; while that one holds the gate, this call returns before the suspend is done.
         _ = await reaper.SweepOnceAsync(ct);
-        Assert.True(controller.IsIdleSuspended);
+        Assert.True(SpinWait.SpinUntil(() => controller.IsIdleSuspended, TimeSpan.FromSeconds(5)));
 
         // 6. Explicit ResumeFromIdleAsync wakes the tab on activation.
         var resumed = await controller.ResumeFromIdleAsync(ct);
@@ -1697,7 +1698,7 @@ public sealed class LiveAcpSessionTests
         Assert.False(unsupportedState.Composer.SupportsNativePromptSuggestions);
     }
 
-    private sealed class InMemoryFakeAgentTransport : IAwAgentTransport
+    internal sealed class InMemoryFakeAgentTransport : IAwAgentTransport
     {
         public event Action<AcpRuntimeEvent>? EventReceived;
 
@@ -1731,7 +1732,26 @@ public sealed class LiveAcpSessionTests
 
         public Func<string, IReadOnlyList<AcpPromptAttachment>?, Action?, CancellationToken, Task<AcpPromptResult>>? OnPrompt { get; set; }
 
+        public AcpInitializeResult? Initialized { get; set; }
+
+        /// <summary>Answers <c>session/list</c> for a working directory and a cursor.</summary>
+        public Func<string?, string?, AcpSessionListResult>? OnListSessions { get; set; }
+
+        public int LogoutCalledCount { get; private set; }
+
         public void Emit(AcpRuntimeEvent evt) => EventReceived?.Invoke(evt);
+
+        public Task<AcpSessionListResult> ListSessionsAsync(
+            string? workingDirectory = null,
+            string? cursor = null,
+            CancellationToken cancellationToken = default) =>
+            Task.FromResult(OnListSessions?.Invoke(workingDirectory, cursor) ?? new AcpSessionListResult());
+
+        public Task LogoutAsync(CancellationToken cancellationToken = default)
+        {
+            LogoutCalledCount++;
+            return Task.CompletedTask;
+        }
 
         public Task<AcpSessionStartResult> StartAsync(
             AwAgentTransportStartRequest request,

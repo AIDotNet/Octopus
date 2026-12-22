@@ -1,3 +1,4 @@
+@using global::Octopus.App.AgentGui
 @using global::Octopus.Core.Settings
 @using global::Octopus.Storage
 
@@ -218,7 +219,7 @@
     private IReadOnlyList<SelectOption> ComposerModeOptions =>
     [
         new(ComposerSendShortcuts.Enter, AppLangResources.Get(AppLangResourceKind.SettingsComposerSendEnterOption)),
-        new(ComposerSendShortcuts.ModEnter, AppLangResources.Get(AppLangResourceKind.SettingsComposerSendModEnterOption)),
+        new(ComposerSendShortcuts.ModEnter, AppLangResources.Format(AppLangResourceKind.SettingsComposerSendModEnterOption, AwComposerState.ModEnterKeyLabel)),
     ];
 
     private IEnumerable<ShortcutRow> FilteredBindings => _bindings.Where(b =>

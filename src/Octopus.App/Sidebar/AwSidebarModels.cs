@@ -174,6 +174,8 @@ public sealed record AwSubagentItem(
     int ToolCalls = 0,
     string Elapsed = "0s");
 
+public sealed record AwSubagentActivation(AwSessionRowItem Session, AwSubagentItem Subagent);
+
 public sealed record AwSessionRowItem(
     string Id,
     string ProjectId,
@@ -431,6 +433,9 @@ public sealed partial class AwSidebarState : ObservableObject
 
     public event EventHandler<AwSessionRowItem>? SessionClosed;
 
+    /// <summary>A subagent card was clicked: open its session and show that subagent.</summary>
+    public event EventHandler<AwSubagentActivation>? SubagentActivated;
+
     public event EventHandler<AwSessionRowItem>? SessionPopoutRequested;
 
     public event EventHandler? NewProjectRequested;
@@ -479,6 +484,8 @@ public sealed partial class AwSidebarState : ObservableObject
     public event EventHandler<(string ProjectId, bool MoveUp)>? ProjectMoveRequested;
 
     public event EventHandler<AwProjectChipItem>? ProjectSandboxRequested;
+
+    public event EventHandler<AwProjectChipItem>? ProjectExportTeamConfigRequested;
 
     public event EventHandler<AwProjectChipItem>? ProjectRevealRequested;
 
@@ -693,6 +700,25 @@ public sealed partial class AwSidebarState : ObservableObject
             NotifyChanged();
         }
 
+        return true;
+    }
+
+    /// <summary>Replaces the subagents under one session row; false when the row is not in the sidebar.</summary>
+    public bool TryUpdateSessionSubagents(string projectId, string sessionId, IReadOnlyList<AwSubagentItem>? subagents)
+    {
+        if (!_sessionsByProject.TryGetValue(projectId, out var sessions))
+        {
+            return false;
+        }
+
+        var index = sessions.FindIndex(s => string.Equals(s.Id, sessionId, StringComparison.Ordinal));
+        if (index < 0)
+        {
+            return false;
+        }
+
+        sessions[index] = sessions[index] with { Subagents = subagents };
+        NotifyChanged();
         return true;
     }
 
@@ -1257,6 +1283,9 @@ public sealed partial class AwSidebarState : ObservableObject
         NotifyChanged();
     }
 
+    public void ActivateSubagent(AwSessionRowItem session, AwSubagentItem subagent) =>
+        SubagentActivated?.Invoke(this, new AwSubagentActivation(session, subagent));
+
     public bool AreFinishedSubagentsExpanded(string sessionId) => _expandedFinishedSubagentRows.Contains(sessionId);
 
     public void ToggleFinishedSubagentsExpanded(string sessionId)
@@ -1417,6 +1446,12 @@ public sealed partial class AwSidebarState : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(project);
         ProjectSandboxRequested?.Invoke(this, project);
+    }
+
+    public void RequestExportTeamConfig(AwProjectChipItem project)
+    {
+        ArgumentNullException.ThrowIfNull(project);
+        ProjectExportTeamConfigRequested?.Invoke(this, project);
     }
 
     public void RequestRevealProject(AwProjectChipItem project)

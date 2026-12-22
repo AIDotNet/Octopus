@@ -45,17 +45,17 @@ public sealed class UpdatesPage : AwAUI.UI.Component
         var stateLabel = updater.State switch
         {
             MobileUpdateState.Checking => MobileLangResources.Get(MobileLangResourceKind.UpdateChecking),
-            MobileUpdateState.UpToDate => MobileLangResources.Format(MobileLangResourceKind.UpdateUpToDate, (object)installedVersion),
-            MobileUpdateState.Available => MobileLangResources.Format(MobileLangResourceKind.UpdateAvailable, (object)availableVersion),
+            MobileUpdateState.UpToDate => MobileLangResources.Format(MobileLangResourceKind.UpdateUpToDate, installedVersion),
+            MobileUpdateState.Available => MobileLangResources.Format(MobileLangResourceKind.UpdateAvailable, availableVersion),
             MobileUpdateState.Downloading => MobileLangResources.Format(MobileLangResourceKind.UpdateDownloading, percent),
-            MobileUpdateState.Ready => MobileLangResources.Format(MobileLangResourceKind.UpdateReady, (object)availableVersion),
+            MobileUpdateState.Ready => MobileLangResources.Format(MobileLangResourceKind.UpdateReady, availableVersion),
             MobileUpdateState.Failed => updater.ErrorMessage ?? MobileLangResources.Get(MobileLangResourceKind.UpdateFailedNetwork),
-            _ => MobileLangResources.Format(MobileLangResourceKind.UpdateCurrent, (object)installedVersion),
+            _ => MobileLangResources.Format(MobileLangResourceKind.UpdateCurrent, installedVersion),
         };
 
         var cardChildren = new List<Node>
         {
-            new Text(MobileLangResources.Format(MobileLangResourceKind.UpdateCurrent, (object)installedVersion)) { Class = "mob-card-title" },
+            new Text(MobileLangResources.Format(MobileLangResourceKind.UpdateCurrent, installedVersion)) { Class = "mob-card-title" },
             new Text(stateLabel) { Class = "mob-card-muted" },
         };
 

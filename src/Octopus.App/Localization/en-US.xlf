@@ -1256,6 +1256,7 @@
     <unit id="WorkspaceInspectBadgeRemoteMissing"><segment><source>Missing on device</source></segment></unit>
     <unit id="WorkspaceInspectBadgeUnpushed"><segment><source>Unpushed ({0})</source></segment></unit>
     <unit id="WorkspaceInspectBadgeUnavailable"><segment><source>Status unavailable</source></segment></unit>
+    <unit id="WorkspaceInspectKeptProtected"><segment><source>Kept: it has unsaved work or something is running</source></segment></unit>
     <unit id="WorkspaceInspectLastActivityToday"><segment><source>Active today</source></segment></unit>
     <unit id="WorkspaceInspectLastActivityDays"><segment><source>Last active {0}d ago</source></segment></unit>
     <unit id="WorkspacePin"><segment><source>Pin workspace</source></segment></unit>
@@ -3027,6 +3028,19 @@
     <unit id="SchedulesErrDaysInvalid"><segment><source>Enter days of week (e.g. mon,wed,fri or weekdays).</source></segment></unit>
     <unit id="SchedulesErrCronInvalid"><segment><source>Enter a valid 5-field cron expression.</source></segment></unit>
     <unit id="SchedulesErrNoProject"><segment><source>Open a local project first.</source></segment></unit>
+    <unit id="SchedulesErrNotFound"><segment><source>This scheduled task no longer exists.</source></segment></unit>
+    <unit id="SchedulesErrLimitReached"><segment><source>A project can have at most {0} scheduled tasks.</source></segment></unit>
+    <unit id="BudgetBannerTripped"><segment><source>Budget circuit breaker tripped: {0}</source></segment></unit>
+    <unit id="BudgetBannerAllowOnce"><segment><source>Allow once</source></segment></unit>
+    <unit id="BudgetBannerBypass30Min"><segment><source>Bypass 30m</source></segment></unit>
+    <unit id="BudgetBannerSettings"><segment><source>Budget settings</source></segment></unit>
+    <unit id="BudgetReasonDaily"><segment><source>Estimated daily spend (${0}) reached the limit (${1}).</source></segment></unit>
+    <unit id="BudgetReasonWeekly"><segment><source>Estimated weekly spend (${0}) reached the limit (${1}).</source></segment></unit>
+    <unit id="BudgetReasonMonthly"><segment><source>Estimated monthly spend (${0}) reached the limit (${1}).</source></segment></unit>
+    <unit id="BudgetReasonAgent"><segment><source>Estimated daily spend for {2} (${0}) reached the limit (${1}).</source></segment></unit>
+    <unit id="BudgetReasonProject"><segment><source>Estimated daily spend for project {2} (${0}) reached the limit (${1}).</source></segment></unit>
+    <unit id="BudgetTurnHeld"><segment><source>{0} Your message was not sent; it is waiting in the paused queue.</source></segment></unit>
+    <unit id="BudgetFallbackUnavailable"><segment><source>Over budget, but this agent could not switch to the fallback model {0}. The turn continues on the current model.</source></segment></unit>
     <unit id="EnginePickerFavorites"><segment><source>Favorites</source></segment></unit>
     <unit id="EnginePickerNoFavorites"><segment><source>No favorite models yet. Hover a model and click ☆ to pin it.</source></segment></unit>
     <unit id="EnginePickerAddProvider"><segment><source>Configure providers &amp; models</source></segment></unit>

@@ -85,7 +85,7 @@ public sealed class WelcomePage : Component
         var signInLabel = isBusy
             ? MobileLangResources.Get(MobileLangResourceKind.SignInStarting)
             : officialHost is { Length: > 0 }
-                ? MobileLangResources.Format(MobileLangResourceKind.SignInWithOfficial, (object)officialHost)
+                ? MobileLangResources.Format(MobileLangResourceKind.SignInWithOfficial, officialHost)
                 : MobileLangResources.Get(MobileLangResourceKind.SignInStart);
 
         var actions = new List<Node>

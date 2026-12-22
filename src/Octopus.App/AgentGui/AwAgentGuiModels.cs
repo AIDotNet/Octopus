@@ -226,7 +226,9 @@ public sealed record AwSubagentActivityItem(
     string? DurationText = null,
     ObservableCollection<string>? TraceLines = null,
     DateTimeOffset? StartedAt = null,
-    DateTimeOffset? CompletedAt = null)
+    DateTimeOffset? CompletedAt = null,
+    bool IsFailed = false,
+    bool IsInterrupted = false)
 {
     private static readonly ObservableCollection<string> EmptyTraceLines = [];
 
@@ -596,8 +598,11 @@ public sealed partial class AwActivityTrayState : ObservableObject
             {
                 var runningCollab = CollabSessions.Count(static c => c.IsRunning);
                 parts.Add(runningCollab > 0
-                    ? AppLangResources.Format(AppLangResourceKind.AgentGuiActivityTrayCollabRunningSummary, runningCollab)
-                    : AppLangResources.Format(AppLangResourceKind.AgentGuiActivityTrayCollabCountSummary, CollabSessions.Count));
+                    ? AppLangResources.Format(AppLangResourceKind.AgentGuiActivityTrayCollabRunningSummary, runningCollab, CollabSessions.Count)
+                    : AppLangResources.Format(
+                        AppLangResourceKind.AgentGuiActivityTrayCollabCountSummary,
+                        CollabSessions.Count(static c => !c.IsWaiting),
+                        CollabSessions.Count));
             }
 
             return string.Join(" · ", parts);
@@ -3760,7 +3765,12 @@ public sealed partial class AwQueuedPromptsState : ObservableObject
     public string FirstQueuedPreview =>
         QueuedPrompts.Count > 0 ? QueuedPrompts[0].PreviewText : string.Empty;
 
-    public AwQueuedPromptItem Enqueue(AwComposerSendPayload payload)
+    public AwQueuedPromptItem Enqueue(AwComposerSendPayload payload) => Insert(QueuedPrompts.Count, payload);
+
+    /// <summary>Puts a prompt that could not be sent back in front of the ones still waiting.</summary>
+    public AwQueuedPromptItem EnqueueFirst(AwComposerSendPayload payload) => Insert(0, payload);
+
+    private AwQueuedPromptItem Insert(int index, AwComposerSendPayload payload)
     {
         ArgumentNullException.ThrowIfNull(payload);
         var raw = payload.Text ?? string.Empty;
@@ -3782,7 +3792,7 @@ public sealed partial class AwQueuedPromptsState : ObservableObject
             AttachmentCount: payload.Attachments.Count,
             Payload: payload);
 
-        QueuedPrompts.Add(item);
+        QueuedPrompts.Insert(index, item);
         NotifyChanged();
         return item;
     }
@@ -4330,6 +4340,9 @@ public sealed partial class AwComposerState : ObservableObject
         }
     }
 
+    /// <summary>The keys that send when Enter alone makes a new line, as this platform writes them.</summary>
+    public static string ModEnterKeyLabel => OperatingSystem.IsMacOS() ? "⌘Enter" : "Ctrl+Enter";
+
     public string ComposerPlaceholder
     {
         get
@@ -4343,7 +4356,7 @@ public sealed partial class AwComposerState : ObservableObject
             if (string.Equals(ComposerSendShortcuts.Normalize(SendShortcut), ComposerSendShortcuts.ModEnter, StringComparison.Ordinal))
             {
                 var modTemplate = AppLangResources.Get(AppLangResourceKind.AgentGuiComposerPlaceholderModEnter);
-                var keyLabel = OperatingSystem.IsMacOS() ? "⌘Enter" : "Ctrl+Enter";
+                var keyLabel = ModEnterKeyLabel;
                 return string.Format(CultureInfo.CurrentCulture, modTemplate, name, keyLabel);
             }
 
@@ -4366,7 +4379,7 @@ public sealed partial class AwComposerState : ObservableObject
             if (string.Equals(ComposerSendShortcuts.Normalize(SendShortcut), ComposerSendShortcuts.ModEnter, StringComparison.Ordinal))
             {
                 var modTemplate = AppLangResources.Get(AppLangResourceKind.AgentGuiComposerHintModEnter);
-                var keyLabel = OperatingSystem.IsMacOS() ? "⌘Enter" : "Ctrl+Enter";
+                var keyLabel = ModEnterKeyLabel;
                 return string.Format(CultureInfo.CurrentCulture, modTemplate, keyLabel);
             }
 
@@ -5554,7 +5567,7 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
     private string? _sessionHistoryError;
 
     [ObservableProperty]
-    private string _historyScope = "all";
+    private string _historyScope = "workspace";
 
     [ObservableProperty]
     private string _historySort = "updated";
@@ -6257,11 +6270,11 @@ public sealed partial class AwRemoteAgentGuiTabState : ObservableObject
             {
                 AwRemoteLifecycleState.Connecting => AppLangResources.Format(
                     AppLangResourceKind.RemoteHostSettingsConnectingTitle,
-                    (object)hostDisplay),
+                    hostDisplay),
                 AwRemoteLifecycleState.Hibernated => AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsCloudHibernatedBody),
                 AwRemoteLifecycleState.Offline => AppLangResources.Format(
                     AppLangResourceKind.RemoteHostSettingsOfflineTitle,
-                    (object)hostDisplay),
+                    hostDisplay),
                 _ => AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsStateConnected),
             };
         }
