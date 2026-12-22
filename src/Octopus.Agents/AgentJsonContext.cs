@@ -15,5 +15,6 @@ namespace Octopus.Agents;
     WriteIndented = true)]
 [JsonSerializable(typeof(AgentDefinition))]
 [JsonSerializable(typeof(AgentScanResult))]
+[JsonSerializable(typeof(Jobs.AgentJobHistoryDocument))]
 [JsonSerializable(typeof(List<AgentOption>))]
 public partial class AgentJsonContext : JsonSerializerContext;

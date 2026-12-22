@@ -80,6 +80,56 @@ public class ProcessRunnerTests
     }
 
     [Fact]
+    public async Task Output_lines_arrive_while_the_program_still_runs()
+    {
+        if (OperatingSystem.IsWindows()) return;
+        var ct = TestContext.Current.CancellationToken;
+        var first = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var lines = new List<ProcessOutputLine>();
+        var run = _runner.RunWithOutputAsync("/bin/sh", ["-c", "echo one; read -r x < \"$FIFO\"; printf '10%%\\r90%%\\rdone\\r\\n'; echo tail >&2; exit 4"],
+            line =>
+            {
+                lines.Add(line);
+                first.TrySetResult();
+            },
+            new Dictionary<string, string> { ["FIFO"] = MakeFifo(out var release) }, timeout: TimeSpan.FromSeconds(20), cancellationToken: ct);
+        await first.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+        Assert.False(run.IsCompleted);
+        await release();
+        var result = await run;
+        Assert.Equal(4, result.ExitCode);
+        Assert.Equal("one\n10%\r90%\rdone\r\n", result.StandardOutput);
+        Assert.Equal([new("one", false), new("10%", true), new("90%", true), new("done", false)], lines.Where(l => l.Text != "tail"));
+        Assert.Contains(new ProcessOutputLine("tail", false), lines);
+    }
+
+    private static string MakeFifo(out Func<Task> release)
+    {
+        var path = Path.Combine(Path.GetTempPath(), "octopus-fifo-" + Guid.NewGuid().ToString("N"));
+        using (var made = Process.Start("/usr/bin/mkfifo", path)) made.WaitForExit();
+        release = async () =>
+        {
+            await File.WriteAllTextAsync(path, "go\n");
+            File.Delete(path);
+        };
+        return path;
+    }
+
+    [Fact]
+    public void Lines_are_cut_the_same_way_in_any_chunks()
+    {
+        const string text = "a\r\nb\rc\n\nlast";
+        for (var size = 1; size <= text.Length; size++)
+        {
+            var lines = new List<ProcessOutputLine>();
+            var splitter = new OutputLineSplitter(lines.Add);
+            foreach (var chunk in text.Chunk(size)) splitter.Write(chunk);
+            splitter.Complete();
+            Assert.Equal([new("a", false), new("b", true), new("c", false), new("last", false)], lines);
+        }
+    }
+
+    [Fact]
     public async Task Environment_overlay_and_nonzero_exit()
     {
         if (OperatingSystem.IsWindows()) return;

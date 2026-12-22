@@ -202,6 +202,19 @@
             </div>
         }
 
+        @if (CurrentDevice.IsLocal && SelectedKey == "agents")
+        {
+            <div class="octo-settings-content-fullbleed">
+                <AwAgentsPageView Settings="@EffectiveSettings"
+                                  Updates="@AgentUpdates"
+                                  Catalog="@EffectiveAgentCatalog"
+                                  AccountStore="@EffectiveAccountStore"
+                                  ProviderStore="@EffectiveProviderStore"
+                                  OnNavigateSection="SelectSection" />
+            </div>
+        }
+        else
+        {
         <div class="octo-settings-content-scroll">
             <div class="octo-settings-content-inner">
                 @if (!CurrentDevice.IsLocal && CurrentSectionIsDeviceScoped)
@@ -231,14 +244,6 @@
                             <AwAppearancePageView ThemeService="@EffectiveThemeService"
                                                   Settings="@EffectiveSettings"
                                                   EffectsState="@EffectiveEffectsState" />
-                            break;
-                        case "agents":
-                            <AwAgentsPageView Settings="@EffectiveSettings"
-                                              Updates="@AgentUpdates"
-                                              Catalog="@EffectiveAgentCatalog"
-                                              AccountStore="@EffectiveAccountStore"
-                                              ProviderStore="@EffectiveProviderStore"
-                                              OnNavigateSection="SelectSection" />
                             break;
                         case "providers":
                             <AwProvidersPageView @key="@($"providers-{ProvidersRevision}")"
@@ -325,6 +330,7 @@
                 }
             </div>
         </div>
+        }
     </div>
 
     <!-- External Import Dialog Modal (Orca / T3 Code) -->

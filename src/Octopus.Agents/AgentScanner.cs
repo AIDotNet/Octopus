@@ -23,6 +23,7 @@ public sealed partial class AgentScanner : IAgentScanner
     private readonly ILoginEnvironment _loginEnvironment;
     private readonly IAppPaths _paths;
     private readonly Func<IReadOnlyDictionary<string, string>?, IReadOnlyList<string>> _searchDirectories;
+    private readonly Func<string, string?>? _preferredPath;
     private readonly SemaphoreSlim _scanGate = new(1, 1);
     private readonly Lock _gate = new();
     private AgentScanResult _current = new();
@@ -35,7 +36,8 @@ public sealed partial class AgentScanner : IAgentScanner
         IProcessRunner runner,
         ILoginEnvironment loginEnvironment,
         IAppPaths paths,
-        Func<IReadOnlyList<string>>? searchDirectories = null)
+        Func<IReadOnlyList<string>>? searchDirectories = null,
+        Func<string, string?>? preferredPath = null)
     {
         _searchDirectories = searchDirectories is not null
             ? _ => searchDirectories()
@@ -45,6 +47,7 @@ public sealed partial class AgentScanner : IAgentScanner
         _runner = runner;
         _loginEnvironment = loginEnvironment;
         _paths = paths;
+        _preferredPath = preferredPath;
     }
 
     public AgentScanResult Current
@@ -76,6 +79,7 @@ public sealed partial class AgentScanner : IAgentScanner
             }
             // An agent that was uninstalled since the last run must not show as installed until the scan finishes.
             result.Installations = result.Installations.Where(i => File.Exists(i.Path)).ToList();
+            result.Duplicates = (result.Duplicates ?? []).Where(i => File.Exists(i.Path)).ToList();
             lock (_gate)
             {
                 // A scan that finished meanwhile is newer than the cache.
@@ -111,18 +115,15 @@ public sealed partial class AgentScanner : IAgentScanner
                 var env = Volatile.Read(ref _completedScans) > 0
                     ? await _loginEnvironment.RefreshAsync(cancellationToken).ConfigureAwait(false)
                     : await _loginEnvironment.GetAsync(cancellationToken).ConfigureAwait(false);
-                var path = WithSearchDirectories(GetPath(env), _searchDirectories(env));
+                IReadOnlyList<string> directories = [.. _searchDirectories(env), .. UserPrefixDirectory()];
+                var path = WithSearchDirectories(GetPath(env), directories);
                 var directoryIndex = CanUseDirectoryIndex() ? DirectoryIndex.Build(path) : null;
                 var definitions = _catalog.Definitions.ToList();
-                var found = new AgentInstallation?[definitions.Count];
-                Dictionary<string, AgentInstallation> cachedById;
+                var found = new List<AgentInstallation>[definitions.Count];
+                ILookup<string, AgentInstallation> cachedById;
                 lock (_gate)
                 {
-                    cachedById = new Dictionary<string, AgentInstallation>(_current.Installations.Count, StringComparer.OrdinalIgnoreCase);
-                    foreach (var item in _current.Installations)
-                    {
-                        cachedById[item.AgentId] = item;
-                    }
+                    cachedById = _current.Installations.Concat(_current.Duplicates).ToLookup(i => i.AgentId, StringComparer.OrdinalIgnoreCase);
                 }
 
                 await Parallel.ForEachAsync(
@@ -131,8 +132,8 @@ public sealed partial class AgentScanner : IAgentScanner
                     async (i, ct) =>
                     {
                         var definition = definitions[i];
-                        cachedById.TryGetValue(definition.Id, out var cached);
-                        if (string.Equals(definition.Id, freshAgentId, StringComparison.OrdinalIgnoreCase)) cached = null;
+                        var cached = string.Equals(definition.Id, freshAgentId, StringComparison.OrdinalIgnoreCase)
+                            ? [] : cachedById[definition.Id].ToArray();
                         found[i] = await ProbeAsync(definition, env, path, directoryIndex, cached, ct).ConfigureAwait(false);
                     })
                     .ConfigureAwait(false);
@@ -140,7 +141,8 @@ public sealed partial class AgentScanner : IAgentScanner
                 var result = new AgentScanResult
                 {
                     ScannedAt = DateTimeOffset.UtcNow,
-                    Installations = found.Where(f => f is not null).Select(f => f!).ToList()
+                    Installations = found.Where(copies => copies.Count > 0).Select(copies => copies[0]).ToList(),
+                    Duplicates = found.SelectMany(copies => copies.Skip(1)).ToList(),
                 };
                 lock (_gate)
                 {
@@ -160,6 +162,12 @@ public sealed partial class AgentScanner : IAgentScanner
         {
             _scanGate.Release();
         }
+    }
+
+    private IReadOnlyList<string> UserPrefixDirectory()
+    {
+        var directory = AgentSearchPaths.UserPrefixBin(_paths.DataDirectory);
+        return Directory.Exists(directory) ? [directory] : [];
     }
 
     private static string? GetPath(IReadOnlyDictionary<string, string> env)
@@ -246,18 +254,20 @@ public sealed partial class AgentScanner : IAgentScanner
         return matches;
     }
 
-    private async Task<AgentInstallation?> ProbeAsync(
+    /// <summary>The copies of one agent that run: the one Octopus uses first, then the others in PATH order.</summary>
+    private async Task<List<AgentInstallation>> ProbeAsync(
         AgentDefinition def,
         IReadOnlyDictionary<string, string> loginEnv,
         string? path,
         DirectoryIndex? directoryIndex,
-        AgentInstallation? cached,
+        IReadOnlyList<AgentInstallation> cached,
         CancellationToken ct)
     {
+        var copies = new List<AgentInstallation>();
         // A malformed user file can carry a null detect block; it simply has nothing to probe.
         if (def.Detect is not { } detect)
         {
-            return null;
+            return copies;
         }
 
         var pathComparer = OperatingSystem.IsWindows() ? StringComparer.OrdinalIgnoreCase : StringComparer.Ordinal;
@@ -318,22 +328,19 @@ public sealed partial class AgentScanner : IAgentScanner
                     continue;
                 }
                 var hasStamp = TryReadFileStamp(realPath, out var fileLength, out var lastWriteUtcTicks);
-                if (hasStamp
-                    && cached is { FileLength: { } cachedLen, LastWriteUtcTicks: { } cachedTicks }
-                    && pathComparer.Equals(cached.Path, candidate)
-                    && pathComparer.Equals(cached.RealPath, realPath)
-                    && cachedLen == fileLength
-                    && cachedTicks == lastWriteUtcTicks)
+                if (hasStamp && cached.FirstOrDefault(c => c.FileLength == fileLength && c.LastWriteUtcTicks == lastWriteUtcTicks
+                    && pathComparer.Equals(c.Path, candidate) && pathComparer.Equals(c.RealPath, realPath)) is { } unchanged)
                 {
-                    return new AgentInstallation
+                    copies.Add(new AgentInstallation
                     {
                         AgentId = def.Id,
                         Path = candidate,
-                        Version = cached.Version,
+                        Version = unchanged.Version,
                         RealPath = realPath,
                         FileLength = fileLength,
                         LastWriteUtcTicks = lastWriteUtcTicks,
-                    };
+                    });
+                    continue;
                 }
                 ProcessResult result;
                 try
@@ -355,7 +362,7 @@ public sealed partial class AgentScanner : IAgentScanner
                 {
                     continue;
                 }
-                return new AgentInstallation
+                copies.Add(new AgentInstallation
                 {
                     AgentId = def.Id,
                     Path = candidate,
@@ -363,10 +370,19 @@ public sealed partial class AgentScanner : IAgentScanner
                     RealPath = hasStamp ? realPath : null,
                     FileLength = hasStamp ? fileLength : null,
                     LastWriteUtcTicks = hasStamp ? lastWriteUtcTicks : null,
-                };
+                });
             }
         }
-        return null;
+
+        // A chosen copy that is gone or no longer runs falls back to the first one on PATH.
+        if (copies.Count > 1 && _preferredPath?.Invoke(def.Id) is { Length: > 0 } preferred
+            && copies.FindIndex(c => pathComparer.Equals(c.Path, preferred)) is var index and > 0)
+        {
+            var chosen = copies[index];
+            copies.RemoveAt(index);
+            copies.Insert(0, chosen);
+        }
+        return copies;
     }
 
     private static bool TryReadFileStamp(string path, out long length, out long lastWriteUtcTicks)

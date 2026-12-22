@@ -1,21 +1,37 @@
+using System.Globalization;
+using System.Text.RegularExpressions;
 using Octopus.Acp.Process;
 using Octopus.Agents;
+using Octopus.Agents.Jobs;
 using Octopus.App.Dialogs;
 using Octopus.App.Localization;
 using Octopus.App.Platform;
 using Octopus.Core.Agents;
+using Octopus.Platform;
 using Octopus.Storage;
 using Octopus.Terminal;
 
 namespace Octopus.App.Settings.Agents;
 
-public sealed record AgentCliUpdateRow(string? Target, string? Message, bool IsError, bool IsRunning, bool NeedsAdmin, bool HasPlan, bool CanUpdate);
+public sealed record AgentCliUpdateRow(
+    string? Target,
+    string? Message,
+    bool IsError,
+    bool IsRunning,
+    bool NeedsAdmin,
+    bool HasPlan,
+    bool CanUpdate,
+    string? UpdateCommand = null,
+    AgentJobState? Job = null);
 
-/// <summary>Owns local CLI offers for the lifetime of the workbench, including while Settings is closed.</summary>
-public sealed class AgentCliUpdates : IDisposable
+/// <summary>
+/// Owns local CLI version checks, automatic update scheduling, confirmation policies and user actions on top of
+/// <see cref="IAgentJobQueue"/>. Lives for the lifetime of the workbench so closing Settings never loses progress.
+/// </summary>
+public sealed partial class AgentCliUpdates : IDisposable
 {
     private static readonly TimeSpan StartupDelay = TimeSpan.FromSeconds(15);
-    private static readonly TimeSpan CheckInterval = TimeSpan.FromHours(1);
+
     private readonly IAgentCatalog _catalog;
     private readonly IAgentScanner _scanner;
     private readonly IAgentInstaller _installer;
@@ -24,26 +40,40 @@ public sealed class AgentCliUpdates : IDisposable
     private readonly AwUiDispatcher _ui;
     private readonly TimeProvider _clock;
     private readonly AcpAdapterInstaller? _adapter;
-    private readonly ITerminalLaunchPlanner? _planner;
-    private readonly ITerminalConnectionFactory? _terminals;
+    private readonly IAgentJobQueue _jobs;
+    private readonly bool _ownsQueue;
+    private readonly IAppPaths? _paths;
+    private readonly Func<string, int>? _activeSessions;
+    private readonly IDisposable? _sessionsSubscription;
     private readonly CancellationTokenSource _lifetime = new();
-    private readonly Dictionary<string, Candidate> _plans = new(StringComparer.Ordinal);
-    private readonly Dictionary<string, Outcome> _outcomes = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, Candidate> _plans = new(StringComparer.OrdinalIgnoreCase);
     private readonly HashSet<OfferKey> _dismissed = [];
+    private readonly HashSet<int> _adapterClearedJobs = [];
+    private readonly HashSet<int> _seenJobIds = [];
+    private readonly Dictionary<string, string> _autoAttemptedTarget = new(StringComparer.OrdinalIgnoreCase);
+
     private CancellationTokenSource? _automatic;
     private ITimer? _timer;
     private DateTimeOffset? _due;
     private bool _visible;
     private bool _disposed;
     private bool _checked;
-    private string? _running;
-    private string? _missingRowError;
-    private (int Succeeded, int Failed)? _batch;
 
     public AgentCliUpdates(
-        IAgentCatalog catalog, IAgentScanner scanner, IAgentInstaller installer, ISettingsStore settings,
-        AwDialogCoordinator dialogs, AwUiDispatcher ui, TimeProvider clock, AcpAdapterInstaller? adapter = null,
-        ITerminalLaunchPlanner? planner = null, ITerminalConnectionFactory? terminals = null)
+        IAgentCatalog catalog,
+        IAgentScanner scanner,
+        IAgentInstaller installer,
+        ISettingsStore settings,
+        AwDialogCoordinator dialogs,
+        AwUiDispatcher ui,
+        TimeProvider clock,
+        AcpAdapterInstaller? adapter = null,
+        ITerminalLaunchPlanner? planner = null,
+        ITerminalConnectionFactory? terminals = null,
+        IAgentJobQueue? jobs = null,
+        IAppPaths? paths = null,
+        Func<string, int>? activeSessions = null,
+        Func<Action, IDisposable>? subscribeSessions = null)
     {
         _catalog = catalog;
         _scanner = scanner;
@@ -53,59 +83,190 @@ public sealed class AgentCliUpdates : IDisposable
         _ui = ui;
         _clock = clock;
         _adapter = adapter;
-        _planner = planner;
-        _terminals = terminals;
+        _paths = paths;
+        _activeSessions = activeSessions;
+
+        if (jobs is not null)
+        {
+            _jobs = jobs;
+            _ownsQueue = false;
+        }
+        else
+        {
+            var terminal = new AwAgentJobTerminal(dialogs, settings, ui, planner, terminals);
+            var history = paths is null ? null : new AgentJobHistory(paths);
+            _jobs = new AgentJobQueue(installer, scanner, clock, terminal, history);
+            _ownsQueue = true;
+        }
+
+        _jobs.Changed += OnJobsChanged;
         _scanner.Changed += OnInputsChanged;
         _catalog.Changed += OnInputsChanged;
         _settings.Changed += OnInputsChanged;
         AppLangResources.LanguageChanged += OnLanguageChanged;
+        if (subscribeSessions is not null)
+        {
+            _sessionsSubscription = subscribeSessions(() => _ui.Post(OnSessionsChanged));
+        }
     }
 
     public event EventHandler? Changed;
 
+    public IAgentJobQueue Queue => _jobs;
     public bool IsChecking { get; private set; }
-    public bool IsUpdating { get; private set; }
+    public bool IsUpdating => ActiveJobCount > 0;
     public bool IsBusy => IsChecking || IsUpdating || _scanner.IsScanning;
-    public int Count => _plans.Values.Count(p => p.Target is not null);
-    public bool ShowNotice => _visible && _plans.Values.Any(p => p.Target is not null && !_dismissed.Contains(p.Key));
-    public bool CanUpdateAll => !IsBusy && _plans.Values.Any(IsEligible);
+    public DateTimeOffset? LastCheckedAt { get; private set; }
+    public int ActiveJobCount => _jobs.Jobs.Count(static j => j.IsActive);
+    public int NeedsAttentionCount => _jobs.Jobs.Count(static j => j.NeedsAttention);
+    public int Count => _plans.Values.Count(IsDueUpdate);
+    public int EligibleUpdateCount => _plans.Values.Count(IsEligibleForBatch);
+    public bool CanUpdateAll => !IsChecking && !_scanner.IsScanning && EligibleUpdateCount > 0;
+    public bool HasStatusBarIndicator => ActiveJobCount > 0 || NeedsAttentionCount > 0 || Count > 0;
+
+    public bool ShowNotice => _visible && !IsUpdating
+        && (_plans.Values.Any(p => IsDueUpdate(p) && !_dismissed.Contains(p.Key))
+            || _jobs.Jobs.Any(j => j.IsFinished && j.Status != AgentJobStatus.Cancelled && !_seenJobIds.Contains(j.Id)));
+
     public string OffersText => AppLangResources.Format(AppLangResourceKind.AgentCliUpdateCount, Count);
+
+    public string StatusBarText
+    {
+        get
+        {
+            var active = _jobs.Jobs.Where(static j => j.IsActive).ToArray();
+            if (active.Length > 0)
+            {
+                var first = active[0];
+                var kind = FormatJobKind(first.Kind);
+                var name = _catalog.Find(first.AgentId)?.Name ?? first.AgentId;
+                return active.Length == 1
+                    ? AppLangResources.Format(AppLangResourceKind.AgentStatusBarRunningOne, [kind, name])
+                    : AppLangResources.Format(AppLangResourceKind.AgentStatusBarRunningMany, [kind, name, active.Length]);
+            }
+            if (NeedsAttentionCount > 0)
+            {
+                return AppLangResources.Format(AppLangResourceKind.AgentStatusBarAttention, NeedsAttentionCount);
+            }
+            return OffersText;
+        }
+    }
+
+    public string NoticeText
+    {
+        get
+        {
+            var unseen = _jobs.Jobs.Where(j => j.IsFinished && j.Status != AgentJobStatus.Cancelled && !_seenJobIds.Contains(j.Id)).ToArray();
+            if (unseen.Length > 0)
+            {
+                var done = unseen.Count(static j => j.Status == AgentJobStatus.Succeeded);
+                var attention = unseen.Count(static j => j.NeedsAttention);
+                var parts = new List<string>(2);
+                if (done > 0) parts.Add(AppLangResources.Format(AppLangResourceKind.AgentJobNoticeFinished, done));
+                if (attention > 0) parts.Add(AppLangResources.Format(AppLangResourceKind.AgentJobNoticeAttention, attention));
+                if (parts.Count > 0) return string.Join(" · ", parts);
+            }
+            return OffersText;
+        }
+    }
 
     public string StatusText
     {
         get
         {
             if (IsChecking) return AppLangResources.Get(AppLangResourceKind.AgentCliUpdateChecking);
-            if (_running is { } id) return AppLangResources.Format(AppLangResourceKind.AgentCliUpdateProgress, [_catalog.Find(id)?.Name ?? id]);
-            if (_batch is { } result)
+            if (_jobs.Jobs.FirstOrDefault(static j => j.IsActive) is { } running)
             {
-                return AppLangResources.Format(AppLangResourceKind.AgentCliUpdateSummary, result.Succeeded, result.Failed);
+                return AppLangResources.Format(AppLangResourceKind.AgentCliUpdateProgress,
+                    [_catalog.Find(running.AgentId)?.Name ?? running.AgentId]);
             }
-            return _missingRowError ?? (_checked ? OffersText : "");
+            if (LastCheckedAt is { } checkedAt)
+            {
+                return AppLangResources.Format(AppLangResourceKind.AgentLastChecked,
+                    [checkedAt.ToLocalTime().ToString("HH:mm", CultureInfo.InvariantCulture)]);
+            }
+            return _checked ? OffersText : "";
         }
     }
+
+    public int ActiveSessionCount(string agentId) => _activeSessions?.Invoke(agentId) ?? 0;
+
+    public AgentJobState? Job(string agentId) => _jobs.Find(agentId);
+
+    public IReadOnlyList<string> Log(int jobId) => _jobs.Log(jobId);
+
+    public IReadOnlyList<AgentJobRecord> History(string agentId) => _jobs.History(agentId);
+
+    public IReadOnlyList<AgentInstallation> GetCopies(string agentId)
+    {
+        var scan = _scanner.Current;
+        var list = new List<AgentInstallation>();
+        if (scan.Installations.Find(i => string.Equals(i.AgentId, agentId, StringComparison.OrdinalIgnoreCase)) is { } primary)
+        {
+            list.Add(primary);
+        }
+        foreach (var dup in scan.Duplicates)
+        {
+            if (string.Equals(dup.AgentId, agentId, StringComparison.OrdinalIgnoreCase)) list.Add(dup);
+        }
+        return list;
+    }
+
+    public bool IsPinned(string agentId) => _settings.Current.Agents.UpdatePolicyOf(agentId) == AgentUpdatePolicy.Pin;
+
+    public bool HasDueUpdate(string agentId) => _plans.TryGetValue(agentId, out var c) && IsDueUpdate(c);
+
+    public string? AvailableVersion(string agentId) => _plans.TryGetValue(agentId, out var c) ? c.Target : null;
+
+    public string? UpdateCommand(string agentId) => _plans.TryGetValue(agentId, out var c) ? c.Plan.CommandLine : null;
+
+    public bool IsWaitingForSessions(string agentId) =>
+        _plans.TryGetValue(agentId, out var c)
+        && c.Target is not null
+        && _settings.Current.Agents.UpdatePolicyOf(agentId) == AgentUpdatePolicy.Auto
+        && _settings.Current.Agents.DeferUpdatesWhileRunning
+        && !c.Plan.IsScript
+        && c.Plan.Elevation == InstallElevation.None
+        && _jobs.Find(agentId) is not { IsActive: true } and not { NeedsAttention: true }
+        && ActiveSessionCount(agentId) > 0;
 
     public AgentCliUpdateRow? Row(string id)
     {
         var plan = _plans.GetValueOrDefault(id);
-        var outcome = _outcomes.GetValueOrDefault(id);
-        if (plan is null && outcome is null && id != _running) return null;
-        return new(plan?.Target, outcome?.Message, outcome?.Failed == true, id == _running,
-            outcome?.NeedsAdmin == true || plan?.Plan.Elevation == InstallElevation.Required, plan is not null, plan is not null && !IsBusy);
+        var job = _jobs.Find(id);
+        if (plan is null && job is null) return null;
+        var isRunning = job?.IsActive == true;
+        var needsAdmin = job?.Status == AgentJobStatus.NeedsAdmin || plan?.Plan.Elevation == InstallElevation.Required;
+        var message = job is null ? null : FormatJobMessage(job);
+        var isError = job is { Status: AgentJobStatus.Failed or AgentJobStatus.NeedsAdmin };
+        var canUpdate = plan is not null && !IsChecking && !_scanner.IsScanning && !isRunning;
+        return new(plan?.Target, message, isError, isRunning, needsAdmin, plan is not null, canUpdate, plan?.Plan.CommandLine, job);
     }
 
     public void Dismiss()
     {
-        foreach (var item in _plans.Values.Where(p => p.Target is not null)) _dismissed.Add(item.Key);
+        foreach (var item in _plans.Values.Where(IsDueUpdate)) _dismissed.Add(item.Key);
+        MarkJobsSeen();
         Notify();
+    }
+
+    public void MarkJobsSeen()
+    {
+        foreach (var job in _jobs.Jobs.Where(static j => j.IsFinished)) _seenJobIds.Add(job.Id);
     }
 
     public void SetWindowVisible(bool visible)
     {
         if (_disposed || _visible == visible) return;
         _visible = visible;
-        if (visible) _due ??= _clock.GetUtcNow() + StartupDelay;
-        else _automatic?.Cancel();
+        if (visible)
+        {
+            if (CheckInterval() is not null) _due ??= _clock.GetUtcNow() + StartupDelay;
+        }
+        else
+        {
+            _automatic?.Cancel();
+        }
         Notify();
     }
 
@@ -113,15 +274,13 @@ public sealed class AgentCliUpdates : IDisposable
 
     private async Task CheckAsync(bool automatic)
     {
-        if (_disposed || IsBusy) return;
+        if (_disposed || IsChecking || _scanner.IsScanning) return;
         IsChecking = true;
         if (automatic) _automatic = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token);
         var ct = _automatic?.Token ?? _lifetime.Token;
         Notify();
         try
         {
-            // The workbench may start from a populated disk cache and skip discovery. Refresh PATH
-            // before querying registries, while keeping cached versions for unchanged executables.
             await Task.Run(() => _scanner.ScanAsync(ct), ct).ConfigureAwait(false);
             var candidates = await _ui.InvokeAsync(() => Task.FromResult(
                 _catalog.Definitions.Select(d => Current(d.Id)).OfType<Identity>().ToArray()), ct).ConfigureAwait(false);
@@ -153,9 +312,16 @@ public sealed class AgentCliUpdates : IDisposable
                 {
                     if (Current(result.Id) == result.Identity) _plans[result.Id] = result;
                 }
-                _batch = null;
-                _missingRowError = null;
+                LastCheckedAt = _clock.GetUtcNow();
                 _checked = true;
+                foreach (var job in _jobs.Jobs.Where(static j => j.Status == AgentJobStatus.Succeeded).ToArray())
+                {
+                    if (_plans.TryGetValue(job.AgentId, out var offer) && offer.Target is not null)
+                    {
+                        _jobs.Dismiss(job.Id);
+                    }
+                }
+                EvaluateAutoUpdates();
             }, ct).ConfigureAwait(false);
         }
         catch (OperationCanceledException) when (ct.IsCancellationRequested)
@@ -170,7 +336,10 @@ public sealed class AgentCliUpdates : IDisposable
         {
             await _ui.InvokeAsync(() =>
             {
-                if (!ct.IsCancellationRequested) _due = _clock.GetUtcNow() + CheckInterval;
+                if (!ct.IsCancellationRequested)
+                {
+                    _due = CheckInterval() is { } interval ? _clock.GetUtcNow() + interval : null;
+                }
                 _automatic?.Dispose();
                 _automatic = null;
                 IsChecking = false;
@@ -179,213 +348,463 @@ public sealed class AgentCliUpdates : IDisposable
         }
     }
 
-    private bool IsEligible(Candidate item) => item.Target is not null
-        && item.Plan is { IsScript: false, Elevation: InstallElevation.None }
-        && _outcomes.GetValueOrDefault(item.Id)?.NeedsAdmin != true;
+    public Task<IReadOnlyList<AgentInstallOption>> ListOptionsAsync(string agentId, CancellationToken cancellationToken = default) =>
+        _catalog.Find(agentId) is { } definition
+            ? _installer.ListOptionsAsync(definition, cancellationToken)
+            : Task.FromResult<IReadOnlyList<AgentInstallOption>>([]);
 
-    public Task UpdateAllAsync() => CanUpdateAll
-        ? RunAsync([.. _plans.Values.Where(IsEligible).OrderBy(c => c.Identity.Definition.Name, StringComparer.CurrentCulture)], batch: true)
-        : Task.CompletedTask;
+    public Task<IReadOnlyList<AgentRelease>?> ListReleasesAsync(string agentId, CancellationToken cancellationToken = default) =>
+        _catalog.Find(agentId) is { } definition && _scanner.Find(agentId) is { } installation
+            ? _installer.ListReleasesAsync(definition, installation, cancellationToken)
+            : Task.FromResult<IReadOnlyList<AgentRelease>?>(null);
 
-    public Task UpdateOneAsync(string id) => _plans.TryGetValue(id, out var plan)
-        ? RunAsync([plan], batch: false) : Task.CompletedTask;
+    public async Task<bool> CanMoveToUserDirectoryAsync(string agentId, CancellationToken cancellationToken = default) =>
+        _catalog.Find(agentId) is { } definition
+        && await _installer.PlanUserInstallAsync(definition, cancellationToken: cancellationToken).ConfigureAwait(false) is not null;
 
-    private async Task RunAsync(Candidate[] review, bool batch)
+    /// <summary>Installs an agent through the shared job queue. Package managers run directly; scripts ask first.</summary>
+    public async Task<int?> InstallAsync(string agentId, AgentInstallPlan? explicitPlan = null, CancellationToken cancellationToken = default)
     {
-        if (_disposed || IsBusy || _dialogs.IsOpen || review.Length == 0) return;
+        if (_disposed || _catalog.Find(agentId) is not { } definition) return null;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+        var ct = linked.Token;
+        var plan = explicitPlan ?? await _installer.PlanAsync(definition, ct).ConfigureAwait(false);
+        if (plan is null) return null;
+
+        if (plan.IsScript)
+        {
+            var alternative = await FindNonScriptAlternativeAsync(definition, ct).ConfigureAwait(false);
+            if (!await ConfirmScriptAsync(definition, AgentJobKind.Install, plan, alternative, ct).ConfigureAwait(false))
+            {
+                return null;
+            }
+        }
+
+        return _jobs.Enqueue(new AgentJobRequest(definition, AgentJobKind.Install, plan));
+    }
+
+    public async Task<int?> UpdateAllAsync()
+    {
+        if (_disposed || !CanUpdateAll) return null;
+        var eligible = _plans.Values.Where(IsEligibleForBatch)
+            .OrderBy(c => c.Identity.Definition.Name, StringComparer.CurrentCulture)
+            .ToArray();
+        int? lastId = null;
+        foreach (var candidate in eligible)
+        {
+            lastId = EnqueueUpdate(candidate, elevated: false);
+        }
+        return await Task.FromResult(lastId).ConfigureAwait(false);
+    }
+
+    public async Task<int?> UpdateOneAsync(string id)
+    {
+        if (_disposed || IsChecking || _scanner.IsScanning || !_plans.TryGetValue(id, out var candidate)) return null;
         var ct = _lifetime.Token;
-        var elevate = !batch && (review[0].Plan.Elevation == InstallElevation.Required
-            || _outcomes.GetValueOrDefault(review[0].Id)?.NeedsAdmin == true);
-        IsUpdating = true;
-        Notify();
-        try
+        var existingJob = _jobs.Find(id);
+        if (existingJob?.IsActive == true) return existingJob.Id;
+
+        var needsAdmin = existingJob?.Status == AgentJobStatus.NeedsAdmin
+            || candidate.Plan.Elevation == InstallElevation.Required;
+        if (needsAdmin)
         {
-            var confirmed = batch ? ConfirmBatchAsync(review) : ConfirmOneAsync(review[0], elevate);
-            if (!await confirmed.WaitAsync(ct).ConfigureAwait(false)) return;
-            var succeeded = 0;
-            var failed = 0;
-            foreach (var entry in review)
+            if (!await ConfirmElevationAsync(candidate.Identity.Definition, AgentJobKind.Update, candidate.Plan, candidate.Target, candidate.Identity.Version, ct)
+                .ConfigureAwait(false))
+            {
+                return null;
+            }
+            return EnqueueUpdate(candidate, elevated: true);
+        }
+
+        if (candidate.Plan.IsScript)
+        {
+            var alternative = await FindNonScriptAlternativeAsync(candidate.Identity.Definition, ct).ConfigureAwait(false);
+            if (!await ConfirmScriptAsync(candidate.Identity.Definition, AgentJobKind.Update, candidate.Plan, alternative, ct)
+                .ConfigureAwait(false))
+            {
+                return null;
+            }
+        }
+
+        return EnqueueUpdate(candidate, elevated: false);
+    }
+
+    public async Task<int?> SwitchVersionAsync(string agentId, string version, CancellationToken cancellationToken = default)
+    {
+        if (_disposed || _catalog.Find(agentId) is not { } definition || _scanner.Find(agentId) is not { } installation) return null;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+        var ct = linked.Token;
+        var plan = await _installer.PlanVersionAsync(definition, installation, version, ct).ConfigureAwait(false);
+        if (plan is null) return null;
+
+        var usesAdapter = string.Equals(definition.Acp?.Mode, "adapter", StringComparison.OrdinalIgnoreCase);
+        return _jobs.Enqueue(new AgentJobRequest(definition, AgentJobKind.Switch, plan)
+        {
+            Installation = installation.Clone(),
+            TargetVersion = version,
+            Completed = async (_, token) =>
             {
                 await _ui.InvokeAsync(() =>
                 {
-                    _running = entry.Id;
-                    _missingRowError = null;
-                    _batch = null;
-                    Notify();
-                }, ct).ConfigureAwait(false);
-                var result = await Task.Run(() => ExecuteAsync(entry, elevate, ct), ct).ConfigureAwait(false);
-                await _ui.InvokeAsync(() =>
+                    _settings.Update(s =>
+                    {
+                        if (!s.Agents.Profiles.TryGetValue(agentId, out var profile))
+                        {
+                            profile = new AgentProfile();
+                            s.Agents.Profiles[agentId] = profile;
+                        }
+                        profile.UpdatePolicy = AgentUpdatePolicy.Pin;
+                    });
+                }, token).ConfigureAwait(false);
+                if (usesAdapter && _adapter?.ClearCachedAdapter(agentId) == true)
                 {
-                    var current = Current(entry.Id);
-                    if (current != entry.Identity || result.Kind == ResultKind.Changed) _plans.Remove(entry.Id);
-                    if (result.Kind == ResultKind.Cancelled) return;
-                    if (current is null || current.Path != entry.Identity.Path || current.Definition != entry.Identity.Definition
-                        || current.Recipe != entry.Identity.Recipe)
-                    {
-                        if (result.Kind == ResultKind.Verified) result = ChangedResult();
-                        if (!batch) _missingRowError = result.Message;
-                    }
-                    else
-                    {
-                        _outcomes[entry.Id] = new Outcome(current, result);
-                        if (result.Kind == ResultKind.BelowTarget) _plans[entry.Id] = entry with { Identity = current };
-                    }
-                    if (result.Kind == ResultKind.Verified) succeeded++;
-                    else failed++;
-                    if (batch) _batch = (succeeded, failed);
-                }, ct).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException) when (ct.IsCancellationRequested)
-        {
-            // The application is closing.
-        }
-        finally
-        {
-            await _ui.InvokeAsync(() =>
-            {
-                _running = null;
-                IsUpdating = false;
-                Notify();
-            }).ConfigureAwait(false);
-        }
-    }
-
-    private Task<bool> ConfirmBatchAsync(Candidate[] review)
-    {
-        var commands = string.Join("\n\n", review.Select(item =>
-            $"{item.Identity.Definition.Name.ReplaceLineEndings(" ")}  {item.Identity.Version} → {item.Target}\n{item.Plan.CommandLine}"));
-        var title = AppLangResources.Get(AppLangResourceKind.AgentCliUpdateAll);
-        return _dialogs.ShowLongTextAsync(title, AppLangResources.Format(AppLangResourceKind.AgentCliUpdateReview, [commands]), title);
-    }
-
-    private Task<bool> ConfirmOneAsync(Candidate entry, bool elevate)
-    {
-        var definition = entry.Identity.Definition;
-        var terminal = UsesTerminal(entry.Plan, elevate);
-        var command = terminal ? _installer.BuildTerminalCommand(entry.Plan, elevate).Arguments[^1] : entry.Plan.CommandLine;
-        var description = (elevate, terminal, entry.Plan.IsScript) switch
-        {
-            (true, true, _) => AppLangResourceKind.SettingsInstallSudoDescription,
-            (true, false, _) => AppLangResourceKind.SettingsInstallUacDescription,
-            (_, true, _) => AppLangResourceKind.SettingsInstallScriptTerminalDescription,
-            (_, _, true) => AppLangResourceKind.SettingsInstallAgentScriptDescription,
-            _ when entry.Plan.Elevation == InstallElevation.Possible => AppLangResourceKind.SettingsInstallMayPromptDescription,
-            _ => AppLangResourceKind.SettingsInstallAgentDescription,
-        };
-        var note = AppLangResources.Get(entry.UsesAdapter
-            ? AppLangResourceKind.SettingsUpdateSessionsAndAdapterNote : AppLangResourceKind.SettingsUpdateSessionsNote);
-        var version = entry.Target is null ? "" : $"{entry.Identity.Version} → {entry.Target}\n\n";
-        return _dialogs.ShowLongTextAsync(AppLangResources.Format(AppLangResourceKind.SettingsUpdateAgentTitle, [definition.Name]),
-            version + AppLangResources.Format(description, [command]) + "\n\n" + note,
-            AppLangResources.Get(elevate ? AppLangResourceKind.SettingsUpdateAsAdmin : AppLangResourceKind.SettingsUpdateAgent));
-    }
-
-    private bool UsesTerminal(AgentInstallPlan plan, bool elevate) => !_installer.CanElevateInBackground && (elevate || plan.IsScript);
-
-    private async Task<Result> ExecuteAsync(Candidate entry, bool elevate, CancellationToken cancellationToken)
-    {
-        try
-        {
-            // A review dialog may stay open while the active installation or the upstream release changes.
-            var ct = cancellationToken;
-            await _scanner.ScanForUpgradeAsync(entry.Id, ct).ConfigureAwait(false);
-            if (!await MatchesAsync(entry, ct).ConfigureAwait(false)) return ChangedResult();
-
-            var definition = entry.Identity.Definition;
-            var installation = entry.Identity.Installation();
-            var fresh = entry.Target is null ? null : await _installer.CheckForUpgradeAsync(definition, installation, ct).ConfigureAwait(false);
-            var plan = entry.Target is null
-                ? await _installer.PlanUpgradeAsync(definition, installation, ct).ConfigureAwait(false)
-                : fresh?.Plan;
-            if (plan is null || fresh?.AvailableVersion != entry.Target || !SamePlan(plan, entry.Plan)
-                || !await MatchesAsync(entry, ct).ConfigureAwait(false))
-            {
-                return ChangedResult();
-            }
-
-            ct.ThrowIfCancellationRequested();
-            if (UsesTerminal(plan, elevate))
-            {
-                var exitCode = await _ui.InvokeAsync(() => RunTerminalAsync(entry, plan, elevate), ct).WaitAsync(ct).ConfigureAwait(false);
-                if (exitCode is null) return new Result(ResultKind.Cancelled, "");
-                if (exitCode != 0) return Failed(AppLangResources.Format(AppLangResourceKind.AccountLoginStatusExited, exitCode));
-            }
-            else
-            {
-                var result = elevate
-                    ? await _installer.InstallElevatedAsync(plan, ct).ConfigureAwait(false)
-                    : await _installer.InstallAsync(plan, ct).ConfigureAwait(false);
-                if (!result.Succeeded)
-                {
-                    if (result.NeedsAdmin && !elevate)
-                    {
-                        return new Result(ResultKind.NeedsAdmin, AppLangResources.Get(AppLangResourceKind.AgentCliUpdateNeedsAdmin));
-                    }
-                    return Failed(result.Output);
+                    if (_jobs.Find(agentId) is { } currentJob) _adapterClearedJobs.Add(currentJob.Id);
                 }
-            }
-
-            var scan = await _scanner.ScanForUpgradeAsync(entry.Id, ct).ConfigureAwait(false);
-            var updated = scan.Installations.FirstOrDefault(i => i.AgentId == entry.Id && i.Path == installation.Path);
-            var version = updated?.Version;
-            var verification = AgentUpgradePlanner.GetVerificationFailure(installation.Version, version, entry.Target);
-            switch (verification)
-            {
-                case AgentUpgradeVerification.VersionUnavailable:
-                    return new Result(ResultKind.Failed, AppLangResources.Get(AppLangResourceKind.AgentCliUpdateVersionUnavailable));
-                case AgentUpgradeVerification.NoIncrease:
-                    return new Result(ResultKind.Failed,
-                        AppLangResources.Format(AppLangResourceKind.AgentCliUpdateNoIncrease, [installation.Version]));
-                case AgentUpgradeVerification.BelowTarget:
-                    return new Result(ResultKind.BelowTarget,
-                        AppLangResources.Format(AppLangResourceKind.AgentCliUpdateBelowTarget, [version, entry.Target]));
-            }
-
-            if (!await _ui.InvokeAsync(() => Task.FromResult(Current(entry.Id) is { } current
-                && current.Path == installation.Path && current.Version == version && current.Definition == definition
-                && current.Recipe == entry.Identity.Recipe), ct).ConfigureAwait(false))
-            {
-                return ChangedResult();
-            }
-
-            var cleared = entry.UsesAdapter && _adapter?.ClearCachedAdapter(entry.Id) == true;
-            return new Result(ResultKind.Verified, AppLangResources.Format(cleared
-                ? AppLangResourceKind.SettingsUpdateSucceededWithAdapter : AppLangResourceKind.SettingsUpdateSucceeded, [version]));
-        }
-        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
-        {
-            throw;
-        }
-        catch (Exception ex) when (ex is not OutOfMemoryException)
-        {
-            System.Diagnostics.Trace.TraceWarning("CLI update failed for {0} ({1}).", entry.Id, ex.GetType().Name);
-            return Failed(ex.Message);
-        }
+            },
+        });
     }
 
-    private Task<int?> RunTerminalAsync(Candidate entry, AgentInstallPlan plan, bool elevate)
+    public async Task<int?> RemoveAsync(string agentId, AgentInstallation? specificCopy = null, CancellationToken cancellationToken = default)
     {
-        if (_planner is null || _terminals is null || _dialogs.IsOpen || Current(entry.Id) != entry.Identity)
+        if (_disposed || _catalog.Find(agentId) is not { } definition) return null;
+        var active = _scanner.Find(agentId);
+        var target = specificCopy ?? active;
+        if (target is null) return null;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+        var ct = linked.Token;
+        var plan = await _installer.PlanRemoveAsync(definition, target, ct).ConfigureAwait(false);
+        if (plan is null) return null;
+
+        var isDuplicate = specificCopy is not null && active is not null && !string.Equals(specificCopy.Path, active.Path, StringComparison.Ordinal);
+        if (!await ConfirmRemoveAsync(definition, target, active, plan, isDuplicate, ct).ConfigureAwait(false)) return null;
+
+        var targetPath = target.Path;
+        return _jobs.Enqueue(new AgentJobRequest(definition, AgentJobKind.Remove, plan)
         {
-            return Task.FromResult<int?>(null);
-        }
-        var command = _installer.BuildTerminalCommand(plan, elevate);
-        var spec = _planner.PlanAgent(command, null, _settings.Current.Terminal.Shell);
-        var title = AppLangResources.Format(AppLangResourceKind.SettingsUpdateTerminalTitle, [entry.Identity.Definition.Name]);
-        var hint = AppLangResources.Get(elevate
-            ? AppLangResourceKind.SettingsInstallTerminalSudoHint : AppLangResourceKind.SettingsInstallTerminalHint);
-        return _dialogs.RunUpdateTerminalAsync(title, hint, spec, _terminals, _ui, _lifetime.Token);
+            Installation = target.Clone(),
+            Completed = async (_, token) =>
+            {
+                await _ui.InvokeAsync(() =>
+                {
+                    if (_settings.Current.Agents.Profiles.TryGetValue(agentId, out var profile)
+                        && string.Equals(profile.PreferredPath, targetPath, StringComparison.Ordinal))
+                    {
+                        _settings.Update(s =>
+                        {
+                            if (s.Agents.Profiles.TryGetValue(agentId, out var p)) p.PreferredPath = null;
+                        });
+                    }
+                }, token).ConfigureAwait(false);
+            },
+        });
     }
 
-    private static Result Failed(string output)
+    /// <summary>Resolves a paused <see cref="AgentJobStatus.NeedsAdmin"/> job by moving to the user npm folder or elevating.</summary>
+    public async Task<int?> ResolveNeedsAdminAsync(string agentId, bool moveToUserDirectory, CancellationToken cancellationToken = default)
     {
-        var lastLine = output.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries).LastOrDefault();
-        return new Result(ResultKind.Failed, AppLangResources.Format(AppLangResourceKind.SettingsUpdateAgentFailed, [lastLine ?? ""]));
+        if (_disposed || _catalog.Find(agentId) is not { } definition) return null;
+        var job = _jobs.Find(agentId);
+        if (job is null) return null;
+        using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifetime.Token, cancellationToken);
+        var ct = linked.Token;
+
+        if (moveToUserDirectory)
+        {
+            var userPlan = await _installer.PlanUserInstallAsync(definition, job.Request.TargetVersion, ct).ConfigureAwait(false);
+            if (userPlan is null) return null;
+            var userDir = _paths is not null ? AgentSearchPaths.UserPrefix(_paths.DataDirectory) : null;
+            return _jobs.Enqueue(new AgentJobRequest(definition, AgentJobKind.Install, userPlan)
+            {
+                TargetVersion = job.Request.TargetVersion,
+                Directory = userDir,
+                Completed = async (installed, token) =>
+                {
+                    if (installed is null) return;
+                    await _ui.InvokeAsync(() =>
+                    {
+                        _settings.Update(s =>
+                        {
+                            if (!s.Agents.Profiles.TryGetValue(agentId, out var profile))
+                            {
+                                profile = new AgentProfile();
+                                s.Agents.Profiles[agentId] = profile;
+                            }
+                            profile.PreferredPath = installed.Path;
+                        });
+                    }, token).ConfigureAwait(false);
+                    await _scanner.ScanForUpgradeAsync(agentId, token).ConfigureAwait(false);
+                },
+            });
+        }
+
+        if (!await ConfirmElevationAsync(definition, job.Kind, job.Request.Plan, job.Request.TargetVersion, job.FromVersion, ct)
+            .ConfigureAwait(false))
+        {
+            return null;
+        }
+        return _jobs.Enqueue(job.Request with { Elevated = true });
     }
 
-    private static Result ChangedResult() =>
-        new(ResultKind.Changed, AppLangResources.Get(AppLangResourceKind.AgentCliUpdateChanged));
+    public async Task UseCopyAsync(string agentId, string path, CancellationToken cancellationToken = default)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(agentId) || string.IsNullOrWhiteSpace(path)) return;
+        await _ui.InvokeAsync(() =>
+        {
+            _settings.Update(s =>
+            {
+                if (!s.Agents.Profiles.TryGetValue(agentId, out var profile))
+                {
+                    profile = new AgentProfile();
+                    s.Agents.Profiles[agentId] = profile;
+                }
+                profile.PreferredPath = path;
+            });
+            _plans.Remove(agentId);
+        }, cancellationToken).ConfigureAwait(false);
+        await _scanner.ScanForUpgradeAsync(agentId, cancellationToken).ConfigureAwait(false);
+    }
+
+    public Task<int?> RetryJobAsync(int jobId)
+    {
+        if (_disposed || _jobs.Jobs.FirstOrDefault(j => j.Id == jobId) is not { } job) return Task.FromResult<int?>(null);
+        var req = job.Request;
+        return req.Kind switch
+        {
+            AgentJobKind.Update when _plans.ContainsKey(job.AgentId) => UpdateOneAsync(job.AgentId),
+            AgentJobKind.Switch when req.TargetVersion is { } v => SwitchVersionAsync(job.AgentId, v),
+            AgentJobKind.Remove => RemoveAsync(job.AgentId, req.Installation),
+            _ => Task.FromResult<int?>(_jobs.Enqueue(req)),
+        };
+    }
+
+    public void CancelJob(int jobId) => _jobs.Cancel(jobId);
+
+    public void DismissJob(int jobId)
+    {
+        _seenJobIds.Add(jobId);
+        _jobs.Dismiss(jobId);
+    }
+
+    public void OnSessionsChanged()
+    {
+        if (_disposed) return;
+        EvaluateAutoUpdates();
+        Notify();
+    }
+
+    private int EnqueueUpdate(Candidate candidate, bool elevated)
+    {
+        var id = candidate.Id;
+        var installation = candidate.Identity.Installation();
+        return _jobs.Enqueue(new AgentJobRequest(candidate.Identity.Definition, AgentJobKind.Update, candidate.Plan)
+        {
+            Installation = installation,
+            TargetVersion = candidate.Target,
+            Elevated = elevated,
+            Prepare = async ct =>
+            {
+                await _scanner.ScanForUpgradeAsync(id, ct).ConfigureAwait(false);
+                if (!await MatchesAsync(candidate, ct).ConfigureAwait(false)) return null;
+                var definition = candidate.Identity.Definition;
+                var fresh = candidate.Target is null
+                    ? null
+                    : await _installer.CheckForUpgradeAsync(definition, installation, ct).ConfigureAwait(false);
+                var plan = candidate.Target is null
+                    ? await _installer.PlanUpgradeAsync(definition, installation, ct).ConfigureAwait(false)
+                    : fresh?.Plan;
+                if (plan is null || fresh?.AvailableVersion != candidate.Target || !SamePlan(plan, candidate.Plan)
+                    || !await MatchesAsync(candidate, ct).ConfigureAwait(false))
+                {
+                    return null;
+                }
+                return plan;
+            },
+            Completed = async (installed, ct) =>
+            {
+                if (installed is null) return;
+                if (candidate.UsesAdapter && _adapter?.ClearCachedAdapter(id) == true)
+                {
+                    if (_jobs.Find(id) is { } running) _adapterClearedJobs.Add(running.Id);
+                }
+                await _ui.InvokeAsync(() =>
+                {
+                    if (Current(id) != candidate.Identity) _plans.Remove(id);
+                }, ct).ConfigureAwait(false);
+            },
+        });
+    }
+
+    private void EvaluateAutoUpdates()
+    {
+        if (_disposed || IsChecking || _scanner.IsScanning) return;
+        foreach (var candidate in _plans.Values.ToArray())
+        {
+            if (candidate.Target is null) continue;
+            if (_settings.Current.Agents.UpdatePolicyOf(candidate.Id) != AgentUpdatePolicy.Auto) continue;
+            if (candidate.Plan.IsScript || candidate.Plan.Elevation != InstallElevation.None) continue;
+            if (_jobs.Find(candidate.Id) is { IsActive: true } or { NeedsAttention: true }) continue;
+            if (_settings.Current.Agents.DeferUpdatesWhileRunning && ActiveSessionCount(candidate.Id) > 0) continue;
+            if (_autoAttemptedTarget.TryGetValue(candidate.Id, out var attempted)
+                && string.Equals(attempted, candidate.Target, StringComparison.Ordinal))
+            {
+                continue;
+            }
+            _autoAttemptedTarget[candidate.Id] = candidate.Target;
+            EnqueueUpdate(candidate, elevated: false);
+        }
+    }
+
+    private bool IsDueUpdate(Candidate item) => item.Target is not null && !IsPinned(item.Id);
+
+    private bool IsEligibleForBatch(Candidate item) => IsDueUpdate(item)
+        && item.Plan is { IsScript: false, Elevation: InstallElevation.None }
+        && _jobs.Find(item.Id) is not { IsActive: true } and not { Status: AgentJobStatus.NeedsAdmin };
+
+    private async Task<AgentInstallOption?> FindNonScriptAlternativeAsync(AgentDefinition definition, CancellationToken ct)
+    {
+        var options = await _installer.ListOptionsAsync(definition, ct).ConfigureAwait(false);
+        return options.FirstOrDefault(static o => o.Plan is { IsScript: false });
+    }
+
+    private Task<bool> ConfirmScriptAsync(
+        AgentDefinition definition, AgentJobKind kind, AgentInstallPlan plan, AgentInstallOption? alternative, CancellationToken ct)
+    {
+        if (_dialogs.IsOpen) return Task.FromResult(false);
+        var host = ExtractScriptHost(plan.CommandLine);
+        var title = host is not null
+            ? AppLangResources.Format(AppLangResourceKind.AgentConfirmScriptTitle, [host])
+            : AppLangResources.Format(AppLangResourceKind.AgentConfirmScriptTitleGeneric, [definition.Name]);
+        var body = AppLangResources.Format(AppLangResourceKind.AgentConfirmScriptBody, [definition.Name, plan.CommandLine]);
+        if (alternative is not null)
+        {
+            body += "\n\n" + AppLangResources.Format(AppLangResourceKind.AgentConfirmScriptAltNote,
+                [$"{FormatSourceKind(alternative.Source)}: {alternative.Hint.Command}"]);
+        }
+        if (kind == AgentJobKind.Update)
+        {
+            var usesAdapter = string.Equals(definition.Acp?.Mode, "adapter", StringComparison.OrdinalIgnoreCase);
+            body += "\n\n" + AppLangResources.Get(usesAdapter
+                ? AppLangResourceKind.SettingsUpdateSessionsAndAdapterNote
+                : AppLangResourceKind.SettingsUpdateSessionsNote);
+        }
+        return _dialogs.ShowLongTextAsync(title, body, AppLangResources.Get(AppLangResourceKind.AgentConfirmScriptAction), ct);
+    }
+
+    private Task<bool> ConfirmElevationAsync(
+        AgentDefinition definition, AgentJobKind kind, AgentInstallPlan plan, string? targetVersion, string? fromVersion, CancellationToken ct)
+    {
+        if (_dialogs.IsOpen) return Task.FromResult(false);
+        var terminal = !_installer.CanElevateInBackground;
+        var command = terminal ? _installer.BuildTerminalCommand(plan, elevated: true).Arguments[^1] : plan.CommandLine;
+        var description = terminal
+            ? AppLangResourceKind.SettingsInstallSudoDescription
+            : AppLangResourceKind.SettingsInstallUacDescription;
+        var version = targetVersion is null || fromVersion is null ? "" : $"{fromVersion} → {targetVersion}\n\n";
+        var title = kind == AgentJobKind.Install
+            ? AppLangResources.Format(AppLangResourceKind.SettingsInstallAgentTitle, [definition.Name])
+            : AppLangResources.Format(AppLangResourceKind.SettingsUpdateAgentTitle, [definition.Name]);
+        var action = kind == AgentJobKind.Install
+            ? AppLangResources.Get(AppLangResourceKind.SettingsInstallAsAdmin)
+            : AppLangResources.Get(AppLangResourceKind.SettingsUpdateAsAdmin);
+        return _dialogs.ShowLongTextAsync(title, version + AppLangResources.Format(description, [command]), action, ct);
+    }
+
+    private Task<bool> ConfirmRemoveAsync(
+        AgentDefinition definition, AgentInstallation target, AgentInstallation? active, AgentInstallPlan plan, bool isDuplicate, CancellationToken ct)
+    {
+        if (_dialogs.IsOpen) return Task.FromResult(false);
+        if (isDuplicate)
+        {
+            var title = AppLangResources.Format(AppLangResourceKind.AgentConfirmRemoveCopyTitle,
+                [definition.Name, target.Version ?? target.Path]);
+            var body = AppLangResources.Format(AppLangResourceKind.AgentConfirmRemoveCopyBody,
+                [active?.Version ?? active?.Path ?? "", plan.CommandLine]);
+            return _dialogs.ShowLongTextAsync(title, body, AppLangResources.Get(AppLangResourceKind.AgentConfirmDeleteCopyAction), ct);
+        }
+        var sessions = ActiveSessionCount(definition.Id);
+        var warn = sessions > 0 ? AppLangResources.Format(AppLangResourceKind.AgentConfirmRemoveSessionsWarn, sessions) : "";
+        var removeTitle = AppLangResources.Format(AppLangResourceKind.AgentConfirmRemoveTitle, [definition.Name]);
+        var removeBody = warn + AppLangResources.Format(AppLangResourceKind.AgentConfirmRemoveBody, [plan.CommandLine]);
+        return _dialogs.ShowLongTextAsync(removeTitle, removeBody, AppLangResources.Get(AppLangResourceKind.AgentConfirmRemoveAction), ct);
+    }
+
+    public string FormatJobMessage(AgentJobState job) => job.Status switch
+    {
+        AgentJobStatus.NeedsAdmin => AppLangResources.Get(AppLangResourceKind.AgentCliUpdateNeedsAdmin),
+        AgentJobStatus.Failed => FormatJobFailure(job),
+        AgentJobStatus.Succeeded => job.Kind switch
+        {
+            AgentJobKind.Update when job.ResultVersion is { } v => AppLangResources.Format(
+                _adapterClearedJobs.Contains(job.Id)
+                    ? AppLangResourceKind.SettingsUpdateSucceededWithAdapter
+                    : AppLangResourceKind.SettingsUpdateSucceeded, [v]),
+            _ when job.ResultVersion is { } v => AppLangResources.Format(AppLangResourceKind.AgentJobSucceededVersion, [FormatJobKind(job.Kind), v]),
+            _ => AppLangResources.Format(AppLangResourceKind.AgentJobSucceededSimple, [FormatJobKind(job.Kind)]),
+        },
+        _ => "",
+    };
+
+    public static string FormatJobFailure(AgentJobState job) => job.Failure switch
+    {
+        AgentJobFailure.Changed => AppLangResources.Get(AppLangResourceKind.AgentCliUpdateChanged),
+        AgentJobFailure.VersionUnavailable => AppLangResources.Get(AppLangResourceKind.AgentCliUpdateVersionUnavailable),
+        AgentJobFailure.NoIncrease => AppLangResources.Format(AppLangResourceKind.AgentCliUpdateNoIncrease, [job.FromVersion ?? ""]),
+        AgentJobFailure.BelowTarget => AppLangResources.Format(AppLangResourceKind.AgentCliUpdateBelowTarget,
+            [job.ResultVersion ?? "", job.Request.TargetVersion ?? ""]),
+        AgentJobFailure.Network => AppLangResources.Get(AppLangResourceKind.AgentJobFailureNetwork),
+        AgentJobFailure.TimedOut => AppLangResources.Get(AppLangResourceKind.AgentJobFailureTimedOut),
+        AgentJobFailure.NotFound => AppLangResources.Get(AppLangResourceKind.AgentJobFailureNotFound),
+        AgentJobFailure.WrongVersion => AppLangResources.Format(AppLangResourceKind.AgentJobFailureWrongVersion,
+            [job.ResultVersion ?? "?", job.Request.TargetVersion ?? "?"]),
+        AgentJobFailure.StillPresent => AppLangResources.Get(AppLangResourceKind.AgentJobFailureStillPresent),
+        _ when job.ExitCode is { } code => AppLangResources.Format(AppLangResourceKind.AccountLoginStatusExited, code),
+        _ => AppLangResources.Format(AppLangResourceKind.SettingsUpdateAgentFailed, [job.Detail ?? ""]),
+    };
+
+    public static string FormatJobKind(AgentJobKind kind) => kind switch
+    {
+        AgentJobKind.Install => AppLangResources.Get(AppLangResourceKind.AgentJobKindInstall),
+        AgentJobKind.Update => AppLangResources.Get(AppLangResourceKind.AgentJobKindUpdate),
+        AgentJobKind.Switch => AppLangResources.Get(AppLangResourceKind.AgentJobKindSwitch),
+        AgentJobKind.Remove => AppLangResources.Get(AppLangResourceKind.AgentJobKindRemove),
+        _ => kind.ToString(),
+    };
+
+    public static string FormatSourceKind(AgentSourceKind kind) => kind switch
+    {
+        AgentSourceKind.Script => AppLangResources.Get(AppLangResourceKind.AgentSourceScript),
+        AgentSourceKind.Npm => AppLangResources.Get(AppLangResourceKind.AgentSourceNpm),
+        AgentSourceKind.Bun => AppLangResources.Get(AppLangResourceKind.AgentSourceBun),
+        AgentSourceKind.Homebrew => AppLangResources.Get(AppLangResourceKind.AgentSourceHomebrew),
+        AgentSourceKind.HomebrewCask => AppLangResources.Get(AppLangResourceKind.AgentSourceHomebrewCask),
+        AgentSourceKind.Uv => AppLangResources.Get(AppLangResourceKind.AgentSourceUv),
+        AgentSourceKind.Pipx => AppLangResources.Get(AppLangResourceKind.AgentSourcePipx),
+        AgentSourceKind.Cargo => AppLangResources.Get(AppLangResourceKind.AgentSourceCargo),
+        _ => AppLangResources.Get(AppLangResourceKind.AgentSourceUnknown),
+    };
+
+    public static string FormatReleaseFeed(AgentDefinition definition, AgentSource source) => source.Kind switch
+    {
+        AgentSourceKind.Npm or AgentSourceKind.Bun => "npm registry",
+        AgentSourceKind.Homebrew or AgentSourceKind.HomebrewCask => "brew outdated",
+        AgentSourceKind.Uv or AgentSourceKind.Pipx => "PyPI",
+        AgentSourceKind.Cargo => "crates.io",
+        AgentSourceKind.Script => definition.Detect.Latest?.Kind switch
+        {
+            "github" => "GitHub Releases",
+            "npm" => "npm registry",
+            "pypi" => "PyPI",
+            "crates" => "crates.io",
+            _ => AppLangResources.Get(AppLangResourceKind.AgentDetailReleaseFeedBlind),
+        },
+        _ => "—",
+    };
+
+    private TimeSpan? CheckInterval()
+    {
+        var hours = _settings.Current.Agents.UpdateCheckHours;
+        return hours <= 0 ? null : TimeSpan.FromHours(Math.Clamp(hours, 1, 168));
+    }
 
     private Task<bool> MatchesAsync(Candidate entry, CancellationToken cancellationToken) =>
         _ui.InvokeAsync(() => Task.FromResult(Current(entry.Id) == entry.Identity), cancellationToken);
@@ -411,22 +830,61 @@ public sealed class AgentCliUpdates : IDisposable
     {
         foreach (var (id, plan) in _plans.ToArray())
         {
+            if (_jobs.Find(id)?.IsActive == true) continue;
             if (Current(id) != plan.Identity) _plans.Remove(id);
         }
-        foreach (var (id, outcome) in _outcomes.ToArray())
+        foreach (var job in _jobs.Jobs.Where(static j => !j.IsActive).ToArray())
         {
-            if (Current(id) != outcome.Identity) _outcomes.Remove(id);
+            if (job.Status == AgentJobStatus.Succeeded
+                && job.ResultVersion is { } resultVersion
+                && Current(job.AgentId) is { } current
+                && !string.Equals(current.Version, resultVersion, StringComparison.Ordinal))
+            {
+                _jobs.Dismiss(job.Id);
+            }
+            else if (job.Kind is AgentJobKind.Update or AgentJobKind.Switch
+                && _settings.Current.Agents.Profiles.TryGetValue(job.AgentId, out var profile)
+                && !string.IsNullOrWhiteSpace(profile.Command)
+                && Current(job.AgentId) is null)
+            {
+                _jobs.Dismiss(job.Id);
+            }
         }
         _dismissed.RemoveWhere(key => Current(key.Identity.Definition.Id) != key.Identity);
     }
 
+    private void OnJobsChanged(object? sender, EventArgs e) => _ui.Post(() =>
+    {
+        if (_disposed) return;
+        foreach (var job in _jobs.Jobs)
+        {
+            if (job.Status == AgentJobStatus.Failed && job.Failure == AgentJobFailure.Changed) _plans.Remove(job.AgentId);
+            if (job.Status == AgentJobStatus.Failed && job.Failure == AgentJobFailure.BelowTarget
+                && _plans.TryGetValue(job.AgentId, out var plan) && Current(job.AgentId) is { } current)
+            {
+                _plans[job.AgentId] = plan with { Identity = current };
+            }
+            if (job.Status == AgentJobStatus.Succeeded) _plans.Remove(job.AgentId);
+        }
+        InvalidateStale();
+        Notify();
+    });
+
     private void OnInputsChanged(object? sender, EventArgs e) => _ui.Post(() =>
     {
         if (_disposed) return;
-        var before = (_plans.Count, _outcomes.Count);
+        var beforePlans = _plans.Count;
         InvalidateStale();
-        // Unrelated settings writes must not rerender the shell or reset the check timer.
-        if (!ReferenceEquals(sender, _settings) || before != (_plans.Count, _outcomes.Count)) Notify();
+        if (ReferenceEquals(sender, _settings))
+        {
+            if (CheckInterval() is null) _due = null;
+            else if (_visible && _due is null) _due = _clock.GetUtcNow() + CheckInterval()!.Value;
+            EvaluateAutoUpdates();
+        }
+        if (!ReferenceEquals(sender, _settings) || beforePlans != _plans.Count || _settings.Current.Agents.UpdateCheckHours <= 0)
+        {
+            Notify();
+        }
     });
 
     private void OnLanguageChanged(object? sender, string language) => _ui.Post(Notify);
@@ -436,7 +894,7 @@ public sealed class AgentCliUpdates : IDisposable
         if (_disposed) return;
         _timer?.Dispose();
         _timer = null;
-        if (_visible && !IsBusy && _due is { } next)
+        if (_visible && !IsBusy && CheckInterval() is not null && _due is { } next)
         {
             var delay = next - _clock.GetUtcNow();
             _timer = _clock.CreateTimer(_ => _ui.Post(StartAutomaticCheck), null,
@@ -447,13 +905,24 @@ public sealed class AgentCliUpdates : IDisposable
 
     private void StartAutomaticCheck()
     {
-        if (_visible && _due <= _clock.GetUtcNow()) _ = CheckAsync(automatic: true);
+        if (_visible && CheckInterval() is not null && _due <= _clock.GetUtcNow()) _ = CheckAsync(automatic: true);
     }
+
+    private static string? ExtractScriptHost(string command)
+    {
+        var match = ScriptUrl().Match(command);
+        return match.Success && Uri.TryCreate(match.Value, UriKind.Absolute, out var uri) ? uri.Host : null;
+    }
+
+    [GeneratedRegex(@"https?://[^\s'""|]+", RegexOptions.CultureInvariant)]
+    private static partial Regex ScriptUrl();
 
     public void Dispose()
     {
         if (_disposed) return;
         _disposed = true;
+        _sessionsSubscription?.Dispose();
+        _jobs.Changed -= OnJobsChanged;
         _scanner.Changed -= OnInputsChanged;
         _catalog.Changed -= OnInputsChanged;
         _settings.Changed -= OnInputsChanged;
@@ -461,6 +930,7 @@ public sealed class AgentCliUpdates : IDisposable
         _timer?.Dispose();
         _lifetime.Cancel();
         _lifetime.Dispose();
+        if (_ownsQueue && _jobs is IDisposable disposable) disposable.Dispose();
     }
 
     private sealed record Identity(
@@ -485,12 +955,4 @@ public sealed class AgentCliUpdates : IDisposable
     }
 
     private sealed record OfferKey(Identity Identity, string? Target, string Command, InstallElevation Elevation, string? ToolPath);
-    private enum ResultKind { Verified, Failed, BelowTarget, Changed, NeedsAdmin, Cancelled }
-    private sealed record Result(ResultKind Kind, string Message);
-    private sealed record Outcome(Identity Identity, Result Result)
-    {
-        public string Message => Result.Message;
-        public bool Failed => Result.Kind != ResultKind.Verified;
-        public bool NeedsAdmin => Result.Kind == ResultKind.NeedsAdmin;
-    }
 }

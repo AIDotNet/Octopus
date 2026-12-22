@@ -3,11 +3,13 @@
 @using global::AwA.Arc.Special.Ai
 @using global::AwAUI.Platform
 @using global::Octopus.Agents
+@using global::Octopus.Agents.Jobs
 @using global::Octopus.Agents.Providers
 @using global::Octopus.App.Appearance.Overlays
 @using global::Octopus.App.Composition
 @using global::Octopus.App.Platform
 @using global::Octopus.App.Services
+@using global::Octopus.App.Settings.Agents
 @using global::Octopus.App.Shell
 @using global::Octopus.Core.Agents
 @using global::Octopus.Core.Projects
@@ -1575,6 +1577,37 @@
             if (plan is null)
             {
                 RunOnUiThread(() => InstallError = AppLangResources.Get(AppLangResourceKind.SettingsInstallAgentNotFound));
+                return false;
+            }
+
+            if (AwAppHost.IsInitialized && AwAppHost.TryGet<AgentCliUpdates>() is { } agentUpdates)
+            {
+                var jobId = await agentUpdates.InstallAsync(agentId, explicitPlan: plan, cancellationToken: ct).ConfigureAwait(false);
+                if (jobId is null)
+                {
+                    return false;
+                }
+
+                var finished = await agentUpdates.Queue.WaitAsync(jobId.Value, ct).ConfigureAwait(false);
+                if (finished?.Status == AgentJobStatus.Succeeded)
+                {
+                    RunOnUiThread(() =>
+                    {
+                        if (_mounted)
+                        {
+                            SelectedAgentId = agentId;
+                            RebuildAgents();
+                        }
+                    });
+                    return true;
+                }
+
+                if (finished is not null && finished.Status != AgentJobStatus.Cancelled)
+                {
+                    var detail = agentUpdates.FormatJobMessage(finished);
+                    RunOnUiThread(() => InstallError = detail);
+                }
+
                 return false;
             }
 

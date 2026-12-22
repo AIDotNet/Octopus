@@ -25,6 +25,24 @@ public sealed class AgentProfile
     public Dictionary<string, string> Env { get; set; } = [];
     /// <summary>Feature id to value. bool: "true"; list: items separated by newlines.</summary>
     public Dictionary<string, string> Features { get; set; } = [];
+    /// <summary>
+    /// Which of several installed copies Octopus uses, by path. Null, or a path that no longer runs, means the first one
+    /// on PATH. Unlike <see cref="Command"/> it still is a detected installation, so versions and updates keep working.
+    /// </summary>
+    public string? PreferredPath { get; set; }
+    /// <summary>What to do about a new version; null follows <c>AgentSettings.DefaultUpdatePolicy</c>.</summary>
+    public AgentUpdatePolicy? UpdatePolicy { get; set; }
+}
+
+/// <summary>What Octopus does when an agent has a newer version.</summary>
+public enum AgentUpdatePolicy
+{
+    /// <summary>Say so and let the user start the update.</summary>
+    Notify,
+    /// <summary>Update without asking, once no session uses the agent. Never for scripts or updates that need admin rights.</summary>
+    Auto,
+    /// <summary>Stay on the installed version: no notice, not part of "update all".</summary>
+    Pin,
 }
 
 /// <summary>What was chosen for one launch (the "+" menu). Overrides the profile where set.</summary>
@@ -135,13 +153,22 @@ public sealed class AgentInstallation
     public long? FileLength { get; set; }
     /// <summary>Target file UTC last-write ticks at last probe.</summary>
     public long? LastWriteUtcTicks { get; set; }
+
+    /// <summary>A separate object with the same values (the lists of a scan result are read from several threads).</summary>
+    public AgentInstallation Clone() => (AgentInstallation)MemberwiseClone();
 }
 
 /// <summary>The content of agent-scan.json.</summary>
 public sealed class AgentScanResult
 {
     public DateTimeOffset ScannedAt { get; set; }
+    /// <summary>The copy Octopus uses of each installed agent: one entry per agent.</summary>
     public List<AgentInstallation> Installations { get; set; } = [];
+    /// <summary>
+    /// Further working copies of agents that are in <see cref="Installations"/>, in PATH order. Kept apart because every
+    /// reader of <see cref="Installations"/> expects one entry per agent.
+    /// </summary>
+    public List<AgentInstallation> Duplicates { get; set; } = [];
 }
 
 /// <summary>The compiled command of an agent launch: an executable with an argument array, never a joined string.</summary>

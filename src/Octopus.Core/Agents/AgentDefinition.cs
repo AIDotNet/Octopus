@@ -81,6 +81,18 @@ public sealed class AgentDetect
     public List<string> ExtraDirs { get; set; } = [];
     public Dictionary<string, string> ProbeEnv { get; set; } = [];
     public List<AgentInstallHint> InstallHints { get; set; } = [];
+    /// <summary>
+    /// Where the versions a script installs are published. Only for a script whose downloads are known to be exactly
+    /// these releases: an agent's npm package can lag behind or belong to another release line.
+    /// </summary>
+    public AgentReleaseFeed? Latest { get; set; }
+}
+
+/// <summary>A public list of releases: <c>github</c> (<c>owner/repo</c>), <c>npm</c>, <c>pypi</c> or <c>crates</c> (a package).</summary>
+public sealed class AgentReleaseFeed
+{
+    public string Kind { get; set; } = "";
+    public string Package { get; set; } = "";
 }
 
 public sealed class AgentInstallHint

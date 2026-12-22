@@ -696,6 +696,25 @@ public sealed partial class AwSidebarState : ObservableObject
     public IReadOnlyList<AwSessionRowItem> GetAllSessions(string projectId) =>
         _sessionsByProject.TryGetValue(projectId, out var list) ? list : [];
 
+    public int CountLocalAgentSessions(string agentId)
+    {
+        if (string.IsNullOrWhiteSpace(agentId)) return 0;
+        var localProjects = _projects
+            .Where(static p => string.Equals(p.DeviceId, "local", StringComparison.Ordinal))
+            .Select(static p => p.Id)
+            .ToHashSet(StringComparer.Ordinal);
+        var count = 0;
+        foreach (var (projectId, sessions) in _sessionsByProject)
+        {
+            if (localProjects.Count > 0 && !localProjects.Contains(projectId)) continue;
+            foreach (var session in sessions)
+            {
+                if (string.Equals(session.AgentId, agentId, StringComparison.OrdinalIgnoreCase)) count++;
+            }
+        }
+        return count;
+    }
+
     public IReadOnlyList<AwSessionRowItem> GetFilteredSessions(string projectId)
     {
         var all = GetAllSessions(projectId);

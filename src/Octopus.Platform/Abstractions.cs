@@ -160,6 +160,30 @@ public interface IProcessRunner
         TimeSpan? timeout = null,
         CancellationToken cancellationToken = default) =>
         throw new NotSupportedException("This process runner cannot stream to the standard input of a process.");
+
+    /// <summary>
+    /// Runs the program and reports its output line by line while it runs (stdout and stderr interleaved as they arrive).
+    /// The result still carries the complete output. <paramref name="onLine"/> is called on a thread pool thread, one
+    /// call at a time, and must not throw. A runner that cannot stream reports the lines when the program has ended.
+    /// </summary>
+    async Task<ProcessResult> RunWithOutputAsync(
+        string fileName,
+        IEnumerable<string> arguments,
+        Action<ProcessOutputLine> onLine,
+        IReadOnlyDictionary<string, string>? environment = null,
+        string? workingDirectory = null,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        var result = await RunAsync(fileName, arguments, environment, workingDirectory, timeout, cancellationToken).ConfigureAwait(false);
+        foreach (var text in new[] { result.StandardOutput, result.StandardError })
+        {
+            var splitter = new OutputLineSplitter(onLine);
+            splitter.Write(text);
+            splitter.Complete();
+        }
+        return result;
+    }
 }
 
 /// <summary>Hands a file or folder to the operating system.</summary>

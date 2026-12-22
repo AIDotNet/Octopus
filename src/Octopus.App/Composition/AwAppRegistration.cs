@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Acp.Process;
 using Octopus.Agents;
+using Octopus.Agents.Jobs;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui.Live;
 using Octopus.App.Appearance;
@@ -115,19 +116,45 @@ internal static class AwAppRegistration
 
         services.AddSingleton(static _ => AwThemeEffectsState.Current);
         services.AddSingleton<AwDialogCoordinator>();
-        services.AddSingleton(static sp => new AgentCliUpdates(
-            sp.GetRequiredService<IAgentCatalog>(),
-            sp.GetRequiredService<IAgentScanner>(),
-            sp.GetRequiredService<IAgentInstaller>(),
-            sp.GetRequiredService<ISettingsStore>(),
+        services.AddSingleton<AwSidebarState>();
+        services.TryAddSingleton(static sp => new AgentJobHistory(sp.GetRequiredService<IAppPaths>()));
+        services.TryAddSingleton<IAgentJobTerminal>(static sp => new AwAgentJobTerminal(
             sp.GetRequiredService<AwDialogCoordinator>(),
+            sp.GetRequiredService<ISettingsStore>(),
             sp.GetRequiredService<AwPlatformServices>().Dispatcher,
-            sp.GetService<TimeProvider>() ?? TimeProvider.System,
-            sp.GetService<AcpAdapterInstaller>(),
             sp.GetService<ITerminalLaunchPlanner>(),
             sp.GetService<ITerminalConnectionFactory>()));
+        services.TryAddSingleton<IAgentJobQueue>(static sp => new AgentJobQueue(
+            sp.GetRequiredService<IAgentInstaller>(),
+            sp.GetRequiredService<IAgentScanner>(),
+            sp.GetService<TimeProvider>() ?? TimeProvider.System,
+            sp.GetService<IAgentJobTerminal>(),
+            sp.GetService<AgentJobHistory>()));
+        services.AddSingleton(static sp =>
+        {
+            var sidebar = sp.GetRequiredService<AwSidebarState>();
+            return new AgentCliUpdates(
+                sp.GetRequiredService<IAgentCatalog>(),
+                sp.GetRequiredService<IAgentScanner>(),
+                sp.GetRequiredService<IAgentInstaller>(),
+                sp.GetRequiredService<ISettingsStore>(),
+                sp.GetRequiredService<AwDialogCoordinator>(),
+                sp.GetRequiredService<AwPlatformServices>().Dispatcher,
+                sp.GetService<TimeProvider>() ?? TimeProvider.System,
+                sp.GetService<AcpAdapterInstaller>(),
+                sp.GetService<ITerminalLaunchPlanner>(),
+                sp.GetService<ITerminalConnectionFactory>(),
+                sp.GetRequiredService<IAgentJobQueue>(),
+                sp.GetRequiredService<IAppPaths>(),
+                activeSessions: sidebar.CountLocalAgentSessions,
+                subscribeSessions: callback =>
+                {
+                    EventHandler handler = (_, _) => callback();
+                    sidebar.Changed += handler;
+                    return new SidebarSubscription(() => sidebar.Changed -= handler);
+                });
+        });
         services.AddSingleton<IAwDialogService>(static sp => sp.GetRequiredService<AwDialogCoordinator>());
-        services.AddSingleton<AwSidebarState>();
         services.AddSingleton(static sp => new LayoutCustomizerState(sp.GetRequiredService<ISettingsStore>()));
         services.AddSingleton<QuickJumpPaletteState>();
         services.AddSingleton<AwExplorerPanelState>();
@@ -284,5 +311,10 @@ internal static class AwAppRegistration
             IsDevelopment = development,
         };
         services.AddOctopusUpdates(options, feed, keys);
+    }
+
+    private sealed class SidebarSubscription(Action unsubscribe) : IDisposable
+    {
+        public void Dispose() => unsubscribe();
     }
 }

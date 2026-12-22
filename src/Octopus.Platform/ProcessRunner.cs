@@ -20,7 +20,7 @@ public sealed class ProcessRunner : IProcessRunner
         string? workingDirectory = null,
         TimeSpan? timeout = null,
         CancellationToken cancellationToken = default) =>
-        RunCoreAsync(fileName, arguments, environment, workingDirectory, null, null, null, timeout, cancellationToken);
+        RunCoreAsync(fileName, arguments, environment, workingDirectory, null, null, null, null, timeout, cancellationToken);
 
     public Task<ProcessResult> RunWithInputAsync(
         string fileName,
@@ -28,7 +28,7 @@ public sealed class ProcessRunner : IProcessRunner
         ReadOnlyMemory<byte> input,
         TimeSpan? timeout = null,
         CancellationToken cancellationToken = default) =>
-        RunCoreAsync(fileName, arguments, null, null, input, null, null, timeout, cancellationToken);
+        RunCoreAsync(fileName, arguments, null, null, input, null, null, null, timeout, cancellationToken);
 
     public Task<ProcessResult> RunWithInputStreamAsync(
         string fileName,
@@ -39,7 +39,20 @@ public sealed class ProcessRunner : IProcessRunner
         CancellationToken cancellationToken = default)
     {
         ArgumentNullException.ThrowIfNull(input);
-        return RunCoreAsync(fileName, arguments, null, null, null, input, bytesWritten, timeout, cancellationToken);
+        return RunCoreAsync(fileName, arguments, null, null, null, input, bytesWritten, null, timeout, cancellationToken);
+    }
+
+    public Task<ProcessResult> RunWithOutputAsync(
+        string fileName,
+        IEnumerable<string> arguments,
+        Action<ProcessOutputLine> onLine,
+        IReadOnlyDictionary<string, string>? environment = null,
+        string? workingDirectory = null,
+        TimeSpan? timeout = null,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(onLine);
+        return RunCoreAsync(fileName, arguments, environment, workingDirectory, null, null, null, onLine, timeout, cancellationToken);
     }
 
     private async Task<ProcessResult> RunCoreAsync(
@@ -50,6 +63,7 @@ public sealed class ProcessRunner : IProcessRunner
         ReadOnlyMemory<byte>? input,
         Stream? inputStream,
         IProgress<long>? bytesWritten,
+        Action<ProcessOutputLine>? onLine,
         TimeSpan? timeout,
         CancellationToken cancellationToken)
     {
@@ -89,8 +103,9 @@ public sealed class ProcessRunner : IProcessRunner
             using var linked = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken, timeoutSource.Token);
 
             // Read both pipes concurrently: a child that fills one pipe while we wait on the other would block forever.
-            var stdout = process.StandardOutput.ReadToEndAsync(CancellationToken.None);
-            var stderr = process.StandardError.ReadToEndAsync(CancellationToken.None);
+            var lineGate = new Lock();
+            var stdout = ReadOutputAsync(process.StandardOutput, onLine, lineGate);
+            var stderr = ReadOutputAsync(process.StandardError, onLine, lineGate);
             // The input (when there is some) is written while the child runs; without input close stdin inline to avoid
             // queuing a thread-pool work item and allocating a WaitAsync timer per child process.
             Task? writing;
@@ -143,6 +158,25 @@ public sealed class ProcessRunner : IProcessRunner
             // adds up to millions of handles in a long-lived app.
             ProcessDisposal.Dispose(process);
         }
+    }
+
+    private static async Task<string> ReadOutputAsync(StreamReader reader, Action<ProcessOutputLine>? onLine, Lock lineGate)
+    {
+        if (onLine is null) return await reader.ReadToEndAsync(CancellationToken.None).ConfigureAwait(false);
+
+        var all = new StringBuilder();
+        var splitter = new OutputLineSplitter(onLine);
+        var buffer = new char[4096];
+        while (true)
+        {
+            var read = await reader.ReadAsync(buffer.AsMemory(), CancellationToken.None).ConfigureAwait(false);
+            if (read == 0) break;
+            all.Append(buffer, 0, read);
+            // Both pipes report to one callback: never let them call it at the same time.
+            lock (lineGate) splitter.Write(buffer.AsSpan(0, read));
+        }
+        lock (lineGate) splitter.Complete();
+        return all.ToString();
     }
 
     private static void CloseInput(Process process)
