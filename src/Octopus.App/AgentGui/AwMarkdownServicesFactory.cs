@@ -45,7 +45,9 @@ public static class AwMarkdownServicesFactory
         TimeSpan? fadeDuration = null)
     {
         var effectiveServices = services ?? Shared;
-        return effectiveServices.CreateStream(smooth: smooth, fadeDuration: fadeDuration);
+        var stream = effectiveServices.CreateStream(smooth: smooth, fadeDuration: fadeDuration);
+        stream.ShowCaret = false;
+        return stream;
     }
 
     /// <summary>

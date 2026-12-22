@@ -1,8 +1,10 @@
 using System.Text;
+using AwA.Arc;
 using AwAUI;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.App.AgentGui;
+using StreamMark.AwAUI;
 using Xunit;
 
 namespace Octopus.App.Tests;
@@ -408,6 +410,68 @@ public sealed class AgentGuiIssueFixesTests
         var bodyRect = body.GetBoundingRect();
         Assert.True(bodyRect.Width > 0 && bodyRect.Width <= viewportWidth + 1f);
         Assert.True(bodyRect.Height > 0);
+    }
+
+    [Fact]
+    public void Streaming_assistant_markdown_does_not_show_stream_caret()
+    {
+        using var session = AwTestApp.Fresh();
+
+        using var factoryStream = AwMarkdownServicesFactory.CreateStream();
+        Assert.False(factoryStream.ShowCaret);
+        Assert.False(factoryStream.State.ShowCaret);
+
+        using var stream = new MarkdownStream { ShowCaret = true };
+        stream.Push("Streaming reply without trailing caret.");
+
+        var item = new AwTimelineMessageItem
+        {
+            Id = "msg-streaming-no-caret",
+            Kind = AwTimelineItemKind.Assistant,
+            IsStreaming = true,
+            MarkdownText = "Streaming reply without trailing caret.",
+            MarkdownStream = stream,
+        };
+
+        var row = new AwAgentTimelineMessageRow
+        {
+            Item = item,
+            Services = AwMarkdownServicesFactory.Shared,
+        };
+
+        using var mounted = session.MountNode(row, new Size(720, 320));
+        session.PumpFrames(3);
+
+        var body = FindBySlot(mounted.Root.RootElement, "timeline-markdown-body");
+        Assert.NotNull(body);
+
+        var markdownView = FindDescendantOwner<MarkdownView>(body);
+        Assert.NotNull(markdownView);
+        var markdown = Assert.IsType<Markdown>(markdownView.ParentComponent);
+        Assert.False(markdown.ShowStreamCaret);
+        Assert.False(stream.ShowCaret);
+        Assert.False(stream.State.ShowCaret);
+    }
+
+    private static T? FindDescendantOwner<T>(Element root) where T : Component
+    {
+        for (var component = root.Owner; component is not null; component = component.ParentComponent)
+        {
+            if (component is T match)
+            {
+                return match;
+            }
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindDescendantOwner<T>(child) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 
     private static Element? FindBySlot(Element root, string slotName)

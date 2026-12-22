@@ -486,6 +486,11 @@
                     else if (segment is AwMarkdownSegment markdown && markdown.HasContent)
                     {
                         var liveMarkdown = Item.IsStreaming && !markdown.IsSealed;
+                        if (markdown.Stream is { ShowCaret: true } markdownStream)
+                        {
+                            markdownStream.ShowCaret = false;
+                        }
+
                         var capturedMarkdownId = markdown.Id;
                         <div @key="@markdown.Id"
                              data-slot="timeline-markdown-body"
@@ -495,7 +500,7 @@
                                       Text="@(markdown.Stream is null ? markdown.Text : null)"
                                       Services="@EffectiveServices"
                                       StreamReveal="@EffectiveReveal"
-                                      ShowStreamCaret="@liveMarkdown"
+                                      ShowStreamCaret="false"
                                       IsPaced="@liveMarkdown"
                                       OpensLinks="false"
                                       OnReady="@(md => RegisterMarkdownSegment(capturedMarkdownId, md))"
