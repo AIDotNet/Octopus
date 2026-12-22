@@ -400,7 +400,7 @@ internal sealed class ConversationComposerView : AwAUI.UI.Component
                             t.Title,
                             t.Status,
                             t.BlockedBy is { Count: > 0 } blockers && !t.IsCompleted
-                                ? MobileLangResources.Format(MobileLangResourceKind.ConversationTaskBlockedBy, (object)string.Join(", ", blockers))
+                                ? MobileLangResources.Format(MobileLangResourceKind.ConversationTaskBlockedBy, string.Join(", ", blockers))
                                 : null)),
                     ],
                 });

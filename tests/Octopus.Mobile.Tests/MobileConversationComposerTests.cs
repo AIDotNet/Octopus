@@ -227,7 +227,7 @@ public sealed class MobileConversationComposerTests
 
         test.Tap("conversation-tasks");
         var composer = test.Find("conversation-composer")!;
-        Assert.Contains(MobileLangResources.Format(MobileLangResourceKind.ConversationTaskBlockedBy, (object)"2"), composer.TextContent, StringComparison.Ordinal);
+        Assert.Contains(MobileLangResources.Format(MobileLangResourceKind.ConversationTaskBlockedBy, "2"), composer.TextContent, StringComparison.Ordinal);
 
         // An older host sends only the number, so there is nothing to manage.
         test.Tap("conversation-queue");

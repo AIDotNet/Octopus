@@ -350,7 +350,7 @@ public sealed class ConversationPage : AwAUI.UI.Component
                 InvalidDataException => MobileLangResources.Get(MobileLangResourceKind.UploadUnreadable),
                 _ => MobileLangResources.Format(
                     asImage ? MobileLangResourceKind.UploadFailed : MobileLangResourceKind.ConversationFileFailed,
-                    (object)ex.Message),
+                    ex.Message),
             }).ConfigureAwait(false);
         MobileUiDispatcher.Post(() => _composer.SetUploadText(null));
     }

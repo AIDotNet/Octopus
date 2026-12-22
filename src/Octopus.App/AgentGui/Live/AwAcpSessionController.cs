@@ -1676,11 +1676,11 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         var decision = CheckTurnBudget(isBackground: false);
         if (!decision.Allowed)
         {
-            HoldPromptOverBudget(decision, text ?? string.Empty, attachments, mentions);
+            HoldPromptOverBudget(decision, text ?? string.Empty, attachments, mentions, quotes);
             return new AcpPromptResult { StopReason = "cancelled" };
         }
 
-        return await SendPromptCoreAsync(text ?? string.Empty, attachments, mentions, decision.OverrideModelId, cancellationToken)
+        return await SendPromptCoreAsync(text ?? string.Empty, attachments, mentions, quotes, decision.OverrideModelId, cancellationToken)
             .ConfigureAwait(false);
     }
 
@@ -1693,7 +1693,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         UsageBudgetDecision decision,
         string text,
         IReadOnlyList<AwAttachmentChip>? attachments,
-        IReadOnlyList<CollabMentionReference>? mentions) =>
+        IReadOnlyList<CollabMentionReference>? mentions,
+        IReadOnlyList<AwQuoteChip>? quotes) =>
         RunOnUi(() =>
         {
             State.QueuedPrompts.Pause();
@@ -1707,7 +1708,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 EffortIndex: State.Composer.SelectedEffortIndex,
                 FastMode: State.Composer.FastMode,
                 ThinkingEnabled: State.Composer.ThinkingEnabled,
-                Mentions: mentions));
+                Mentions: mentions,
+                Quotes: quotes));
             State.ErrorBanner = AppLangResources.Format(AppLangResourceKind.BudgetTurnHeld, (object?)AwUsageBudgetText.Reason(decision));
         });
 
@@ -1740,6 +1742,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         string text,
         IReadOnlyList<AwAttachmentChip>? attachments,
         IReadOnlyList<CollabMentionReference>? mentions,
+        IReadOnlyList<AwQuoteChip>? quotes,
         string? budgetModelId,
         CancellationToken cancellationToken)
     {
@@ -2619,7 +2622,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
         try
         {
-            await SendPromptCoreAsync(promptText, attachments: null, mentions: null, decision.OverrideModelId, cancellationToken)
+            await SendPromptCoreAsync(promptText, attachments: null, mentions: null, quotes: null, decision.OverrideModelId, cancellationToken)
                 .ConfigureAwait(false);
             return true;
         }
