@@ -771,6 +771,214 @@ public sealed class SidebarDragAndParityTests
         DispatchMouse(mounted.Root, RawPointerEventType.Up, new Point(closePt.X, closePt.Y + 40f), PointerButtons.Left, PointerButtons.None, closeBtn);
     }
 
+    [Fact]
+    public async Task WorkbenchRuntime_sidebar_session_drag_to_top_persists_in_auto_and_manual_modes_without_reverting()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        Directory.CreateDirectory(session.Paths.DataDirectory);
+        Directory.CreateDirectory(session.Paths.CacheDirectory);
+        Directory.CreateDirectory(session.Paths.Home);
+
+        try
+        {
+            AwAppHost.Reset();
+            AwAppHost.PlatformBackend = session.Platform;
+            AwAppHost.ConfigureOverrides = services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAppPaths>(session.Paths));
+                services.Replace(ServiceDescriptor.Singleton<IAutoStartService, NoAutoStartService>());
+                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new FileSecretStore(session.Paths)));
+                services.Replace(ServiceDescriptor.Singleton(new UserHome(session.Paths.Home)));
+                services.Replace(ServiceDescriptor.Singleton(new AgentCustomizationService(session.Paths.Home)));
+            };
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            var projectService = AwAppHost.Get<IProjectService>();
+            await runtime.InitializeAsync(ct);
+
+            var dirA = Path.Combine(session.Paths.Root, "proj-drag-top");
+            Directory.CreateDirectory(dirA);
+            var project = await runtime.AddProjectAsync(dirA, "DragTop", activate: true, ct);
+
+            var t0 = new DateTimeOffset(2026, 6, 1, 10, 0, 0, TimeSpan.Zero);
+            var s1 = new ProjectItem { Id = "s1", Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "First", CreatedAt = t0, LastActivityAt = t0 };
+            var s2 = new ProjectItem { Id = "s2", Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "Second", CreatedAt = t0.AddMinutes(1), LastActivityAt = t0.AddMinutes(5), WorkspaceId = string.Empty };
+            var s3 = new ProjectItem { Id = "s3", Kind = ProjectItemKind.Terminal, Title = "Third", CreatedAt = t0.AddMinutes(2), LastActivityAt = t0.AddMinutes(2) };
+
+            projectService.AddItem(project, s1, activate: false);
+            projectService.AddItem(project, s2, activate: false);
+            projectService.AddItem(project, s3, activate: false);
+
+            // Auto mode: sidebar must display ProjectItemOrder (s2 most recent, then s3, then s1).
+            Assert.Equal(["s2", "s3", "s1"], runtime.SidebarState.GetAllSessions(project.Id).Select(static s => s.Id).ToArray());
+
+            // Drag s1 (WorkspaceId: null) to top before s2 (WorkspaceId: "") -> switches to Manual and stays at top.
+            Assert.True(runtime.SidebarState.ReorderSession(project.Id, "s1", "s2", insertAfter: false));
+            Assert.Equal(ProjectItemSortMode.Manual, project.ItemSortMode);
+            Assert.Equal(["s1", "s2", "s3"], runtime.SidebarState.GetAllSessions(project.Id).Select(static s => s.Id).ToArray());
+
+            // Add a new session s4 in Manual mode: TrackAddedItem puts it at the top of ManualItemOrder,
+            // and the sidebar must immediately match so dragging any lower session to top does not revert.
+            var s4 = new ProjectItem { Id = "s4", Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Fourth", CreatedAt = t0.AddMinutes(10) };
+            projectService.AddItem(project, s4, activate: false);
+            Assert.Equal(["s4", "s1", "s2", "s3"], runtime.SidebarState.GetAllSessions(project.Id).Select(static s => s.Id).ToArray());
+
+            Assert.True(runtime.SidebarState.ReorderSession(project.Id, "s3", "s4", insertAfter: false));
+            Assert.Equal(["s3", "s4", "s1", "s2"], runtime.SidebarState.GetAllSessions(project.Id).Select(static s => s.Id).ToArray());
+        }
+        finally
+        {
+            AwAppHost.Reset();
+            AwAppHost.ConfigureOverrides = null;
+            AwAppHost.PlatformBackend = null;
+            AppLangResources.SetLanguage("zh-CN");
+            ArcThemeManager.Apply(ArcThemeState.Default);
+        }
+    }
+
+    [Fact]
+    public void ProjectPanelView_session_drag_to_top_commits_when_background_state_reorders_or_switches_while_settling()
+    {
+        using var session = AwTestApp.Fresh();
+        var clock = new ManualUIClock();
+
+        var state = new AwSidebarState();
+        state.SetProjects(
+            [
+                new AwProjectChipItem("p1", "Alpha", "/tmp/a"),
+                new AwProjectChipItem("p2", "Beta", "/tmp/b"),
+            ]);
+        state.SetProjectSessions(
+            "p1",
+            [
+                new AwSessionRowItem("s1", "p1", "First", ProjectItemKind.Agent, AgentId: "claude"),
+                new AwSessionRowItem("s2", "p1", "Second", ProjectItemKind.Agent, AgentId: "codex"),
+                new AwSessionRowItem("s3", "p1", "Third", ProjectItemKind.Terminal),
+            ]);
+        state.SetProjectSessions(
+            "p2",
+            [
+                new AwSessionRowItem("b1", "p2", "Other", ProjectItemKind.Terminal),
+            ]);
+
+        var panel = new AwProjectPanelView
+        {
+            State = state,
+            ClockOverride = clock,
+            MotionLevelOverride = () => ArcMotionLevel.Full,
+        };
+
+        using var mounted = session.MountNode(panel, new Size(280, 520));
+        session.PumpFrames(2);
+
+        var root = mounted.Root.RootElement;
+        var slot1 = Assert.IsType<Element>(FindByAttr(root, "data-session-drag-slot", "s1"));
+        var row3 = Assert.IsType<Element>(FindByAttr(root, "data-session-top-row", "s3"));
+        var r1 = slot1.GetBoundingRect();
+        var r3 = row3.GetBoundingRect();
+        var startPt = new Point(r3.X + (r3.Width * 0.5f), r3.Y + (r3.Height * 0.5f));
+        var topPt = new Point(startPt.X, r1.Y - 12f);
+
+        // Drag s3 all the way to the top overshoot and release -> enters settling spring animation.
+        DispatchMouse(mounted.Root, RawPointerEventType.Down, startPt, PointerButtons.Left, PointerButtons.Left, row3);
+        DispatchMouse(mounted.Root, RawPointerEventType.Move, topPt, PointerButtons.None, PointerButtons.Left, row3);
+        DispatchMouse(mounted.Root, RawPointerEventType.Up, topPt, PointerButtons.Left, PointerButtons.None, row3);
+        session.PumpFrames(1);
+        Assert.True(panel.IsSettlingSessionDrag);
+
+        // Background auto-sort reorders s2 ahead of s1 during the settle animation.
+        state.SetProjectSessions(
+            "p1",
+            [
+                new AwSessionRowItem("s2", "p1", "Second", ProjectItemKind.Agent, AgentId: "codex"),
+                new AwSessionRowItem("s1", "p1", "First", ProjectItemKind.Agent, AgentId: "claude"),
+                new AwSessionRowItem("s3", "p1", "Third", ProjectItemKind.Terminal),
+            ]);
+        session.PumpFrames(2);
+
+        // The already-released drag to top must still commit and place s3 at slot 0 above s2.
+        Assert.False(panel.IsSettlingSessionDrag);
+        Assert.Equal(["s3", "s2", "s1"], state.GetFilteredSessions("p1").Select(static s => s.Id).ToArray());
+
+        // Now drag s1 to top and immediately switch project while settling -> pending commit must still land on p1.
+        var slotTop = Assert.IsType<Element>(FindByAttr(root, "data-session-drag-slot", "s3"));
+        var rowBottom = Assert.IsType<Element>(FindByAttr(root, "data-session-top-row", "s1"));
+        var rTop = slotTop.GetBoundingRect();
+        var rBottom = rowBottom.GetBoundingRect();
+        var start2 = new Point(rBottom.X + (rBottom.Width * 0.5f), rBottom.Y + (rBottom.Height * 0.5f));
+        var top2 = new Point(start2.X, rTop.Y - 12f);
+
+        DispatchMouse(mounted.Root, RawPointerEventType.Down, start2, PointerButtons.Left, PointerButtons.Left, rowBottom);
+        DispatchMouse(mounted.Root, RawPointerEventType.Move, top2, PointerButtons.None, PointerButtons.Left, rowBottom);
+        DispatchMouse(mounted.Root, RawPointerEventType.Up, top2, PointerButtons.Left, PointerButtons.None, rowBottom);
+        session.PumpFrames(1);
+        Assert.True(panel.IsSettlingSessionDrag);
+
+        state.SelectProject("p2");
+        session.PumpFrames(2);
+
+        Assert.False(panel.IsSettlingSessionDrag);
+        Assert.Equal(["s1", "s3", "s2"], state.GetFilteredSessions("p1").Select(static s => s.Id).ToArray());
+    }
+
+    [Fact]
+    public void ProjectPanelView_session_drag_to_top_respects_pointer_up_position_and_ignores_non_reorderable_rows()
+    {
+        using var session = AwTestApp.Fresh();
+        var clock = new ManualUIClock();
+
+        var state = new AwSidebarState();
+        state.SetProjects([new AwProjectChipItem("p1", "Alpha", "/tmp/a")]);
+        state.SetProjectSessions(
+            "p1",
+            [
+                new AwSessionRowItem("s1", "p1", "First", ProjectItemKind.Agent, AgentId: "claude"),
+                new AwSessionRowItem("s2", "p1", "Second", ProjectItemKind.Agent, AgentId: "codex"),
+                new AwSessionRowItem("s3", "p1", "Third", ProjectItemKind.Terminal),
+                new AwSessionRowItem("ro", "p1", "Readonly Remote", ProjectItemKind.Agent, AgentId: "claude", CanReorder: false),
+            ]);
+
+        var panel = new AwProjectPanelView
+        {
+            State = state,
+            ClockOverride = clock,
+            MotionLevelOverride = () => ArcMotionLevel.Reduced,
+        };
+
+        using var mounted = session.MountNode(panel, new Size(280, 520));
+        session.PumpFrames(2);
+
+        var root = mounted.Root.RootElement;
+        var roSlot = Assert.IsType<Element>(FindByAttr(root, "data-session-drag-slot", "ro"));
+        var roRow = Assert.IsType<Element>(FindByAttr(root, "data-session-top-row", "ro"));
+        Assert.Equal("false", roSlot.GetAttribute("data-draggable"));
+
+        var roRect = roRow.GetBoundingRect();
+        var roStart = new Point(roRect.X + (roRect.Width * 0.5f), roRect.Y + (roRect.Height * 0.5f));
+        DispatchMouse(mounted.Root, RawPointerEventType.Down, roStart, PointerButtons.Left, PointerButtons.Left, roRow);
+        DispatchMouse(mounted.Root, RawPointerEventType.Move, new Point(roStart.X, roStart.Y - 80f), PointerButtons.None, PointerButtons.Left, roRow);
+        Assert.False(panel.IsDraggingSession);
+        DispatchMouse(mounted.Root, RawPointerEventType.Up, new Point(roStart.X, roStart.Y - 80f), PointerButtons.Left, PointerButtons.None, roRow);
+
+        // Fast flick: Move only crosses threshold slightly, while PointerUp carries the final Y at the top.
+        var slot1 = Assert.IsType<Element>(FindByAttr(root, "data-session-drag-slot", "s1"));
+        var row3 = Assert.IsType<Element>(FindByAttr(root, "data-session-top-row", "s3"));
+        var r1 = slot1.GetBoundingRect();
+        var r3 = row3.GetBoundingRect();
+        var startPt = new Point(r3.X + (r3.Width * 0.5f), r3.Y + (r3.Height * 0.5f));
+        var slightMovePt = new Point(startPt.X, startPt.Y - 10f);
+        var flickTopPt = new Point(startPt.X, r1.Y - 12f);
+
+        DispatchMouse(mounted.Root, RawPointerEventType.Down, startPt, PointerButtons.Left, PointerButtons.Left, row3);
+        DispatchMouse(mounted.Root, RawPointerEventType.Move, slightMovePt, PointerButtons.None, PointerButtons.Left, row3);
+        Assert.True(panel.IsDraggingSession);
+        DispatchMouse(mounted.Root, RawPointerEventType.Up, flickTopPt, PointerButtons.Left, PointerButtons.None, row3);
+        session.PumpFrames(1);
+
+        Assert.Equal(["s3", "s1", "s2", "ro"], state.GetFilteredSessions("p1").Select(static s => s.Id).ToArray());
+    }
+
     private static void DispatchMouse(
         UIRoot root,
         RawPointerEventType type,

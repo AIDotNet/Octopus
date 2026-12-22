@@ -219,7 +219,7 @@ public static class ProjectItemOrder
         var moving = orderedRoots.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.Ordinal));
         var anchor = orderedRoots.FirstOrDefault(i => string.Equals(i.Id, anchorItemId, StringComparison.Ordinal));
         if (moving is null || anchor is null) return false;
-        if (!string.Equals(moving.WorkspaceId, anchor.WorkspaceId, StringComparison.Ordinal)) return false;
+        if (!string.Equals(moving.WorkspaceId ?? string.Empty, anchor.WorkspaceId ?? string.Empty, StringComparison.Ordinal)) return false;
 
         var movingPinned = IsPinned(project, moving.Id);
         var anchorPinned = IsPinned(project, anchor.Id);
@@ -355,7 +355,7 @@ public static class ProjectItemOrder
         if (target is null) return [];
         var pinned = IsPinned(project, target.Id);
         return orderedRoots
-            .Where(i => string.Equals(i.WorkspaceId, target.WorkspaceId, StringComparison.Ordinal)
+            .Where(i => string.Equals(i.WorkspaceId ?? string.Empty, target.WorkspaceId ?? string.Empty, StringComparison.Ordinal)
                 && IsPinned(project, i.Id) == pinned)
             .ToList();
     }

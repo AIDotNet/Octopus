@@ -10914,20 +10914,17 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         Project project,
         IItemActivityService? activityService)
     {
-        var sessions = new List<AwSessionRowItem>(project.Items.Count);
+        var isRemote = ProjectLocation.IsOnRemoteHost(project);
+        var orderedItems = BuildOrderedSidebarItems(project, isRemote);
+        var sessions = new List<AwSessionRowItem>(orderedItems.Count);
         var projectActivity = AwSessionActivity.Idle;
-        foreach (var item in project.Items)
+        foreach (var item in orderedItems)
         {
-            // Opened files and diff views live in the workspace tab strip only, never as sidebar session rows.
-            if (item.Kind == ProjectItemKind.File)
-            {
-                continue;
-            }
-
             var ws = _projects.FindWorkspace(project, item.WorkspaceId);
             var itemActivity = MapSessionActivity(activityService?.Of(item.Id) ?? ItemActivity.Idle);
             projectActivity = MergeProjectActivity(projectActivity, itemActivity);
             var itemDecoration = ResolvePluginItemDecoration(item.Id);
+            var canReorder = !isRemote && ProjectItemOrder.IsTopLevelSession(project, item);
             sessions.Add(new AwSessionRowItem(
                 Id: item.Id,
                 ProjectId: project.Id,
@@ -10936,16 +10933,38 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 AgentId: item.AgentId,
                 WorkspaceId: item.WorkspaceId,
                 Activity: itemActivity,
-                IsPinned: project.PinnedItemIds.Contains(item.Id),
+                IsPinned: ProjectItemOrder.IsPinned(project, item.Id),
                 IsDetached: IsSessionDetachedCheck?.Invoke(item.Id) == true,
                 BranchLabel: ws?.ShortBranchName,
                 Subagents: BuildSubagentItems(item.Id),
                 DecorationBadge: itemDecoration?.Badge,
                 DecorationColor: itemDecoration?.Color,
-                DecorationTooltip: itemDecoration?.Tooltip));
+                DecorationTooltip: itemDecoration?.Tooltip,
+                CanReorder: canReorder));
         }
 
         return (sessions, projectActivity);
+    }
+
+    private static List<ProjectItem> BuildOrderedSidebarItems(Project project, bool isRemote)
+    {
+        // Opened files and diff views live in the workspace tab strip only, never as sidebar session rows.
+        if (isRemote)
+        {
+            return project.Items.Where(static i => i.Kind != ProjectItemKind.File).ToList();
+        }
+
+        // Local/SSH sessions must match ProjectItemOrder so drag-and-drop and MoveTopLevelItem agree on current order.
+        var ordered = ProjectItemOrder.OrderSessionItems(project);
+        foreach (var item in project.Items)
+        {
+            if (item.Kind != ProjectItemKind.File && !ProjectItemOrder.IsSession(item))
+            {
+                ordered.Add(item);
+            }
+        }
+
+        return ordered;
     }
 
     private void SyncSingleProjectSessions(Project project)

@@ -196,7 +196,8 @@ public sealed record AwSessionRowItem(
     IReadOnlyList<AwSessionRowItem>? SpawnedChildren = null,
     string? DecorationBadge = null,
     string? DecorationColor = null,
-    string? DecorationTooltip = null);
+    string? DecorationTooltip = null,
+    bool CanReorder = true);
 
 public sealed record AwWorkspaceGroupItem(
     string Id,
@@ -1148,7 +1149,9 @@ public sealed partial class AwSidebarState : ObservableObject
 
         var source = list[sourceIndex];
         var target = list[targetIndex];
-        if (!string.Equals(source.WorkspaceId ?? string.Empty, target.WorkspaceId ?? string.Empty, StringComparison.Ordinal)
+        if (!source.CanReorder
+            || !target.CanReorder
+            || !string.Equals(source.WorkspaceId ?? string.Empty, target.WorkspaceId ?? string.Empty, StringComparison.Ordinal)
             || source.IsPinned != target.IsPinned)
         {
             return false;

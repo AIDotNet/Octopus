@@ -210,13 +210,20 @@ public sealed class AwWorkspaceGroupView : Component
                 var tierCounts = new Dictionary<(string WorkspaceId, bool IsPinned), int>();
                 for (var i = 0; i < Sessions.Count; i++)
                 {
+                    if (!Sessions[i].CanReorder)
+                    {
+                        continue;
+                    }
+
                     var tierKey = (Sessions[i].WorkspaceId ?? string.Empty, Sessions[i].IsPinned);
                     tierCounts[tierKey] = tierCounts.TryGetValue(tierKey, out var count) ? count + 1 : 1;
                 }
 
                 foreach (var session in Sessions)
                 {
-                    var canReorder = tierCounts[(session.WorkspaceId ?? string.Empty, session.IsPinned)] >= 2;
+                    var canReorder = session.CanReorder
+                        && tierCounts.TryGetValue((session.WorkspaceId ?? string.Empty, session.IsPinned), out var tierCount)
+                        && tierCount >= 2;
                     itemsList.Add(new AwItemRowView
                     {
                         Key = $"session-{session.Id}",

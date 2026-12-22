@@ -55,6 +55,7 @@ public sealed class AwProjectPanelView : Component
     private string? _draggingSessionId;
     private AwSessionDropTarget? _sessionDropTarget;
     private DragSession? _dragSession;
+    private (AwSidebarState State, string ProjectId, PendingDragCommit Move)? _deferredCommit;
     private IDisposable? _autoScrollTimer;
     private int _dragGeneration;
     private bool _committingDrag;
@@ -141,7 +142,18 @@ public sealed class AwProjectPanelView : Component
         State?.Changed -= OnStateChanged;
 
         AppLangResources.LanguageChanged -= OnLanguageChanged;
-        AbortDragImmediate(invalidate: false);
+        if (_dragSession is { IsSettling: true, PendingCommit: { } pending } && State is { } state)
+        {
+            var projectId = _dragSession.ProjectId;
+            AbortDragImmediate(invalidate: false);
+            CommitMove(state, projectId, pending);
+        }
+        else
+        {
+            AbortDragImmediate(invalidate: false);
+        }
+
+        FlushDeferredCommit();
         _switchMotion?.Dispose();
         _switchMotion = null;
     }
@@ -167,7 +179,16 @@ public sealed class AwProjectPanelView : Component
         }
 
         _lastProjectId = nextProjectId;
-        AbortDragImmediate(invalidate: false);
+        if (_dragSession is { IsSettling: true, PendingCommit: { } pending } && State is { } state)
+        {
+            var commitProjectId = _dragSession.ProjectId;
+            AbortDragImmediate(invalidate: false);
+            ScheduleDeferredCommit(state, commitProjectId, pending);
+        }
+        else
+        {
+            AbortDragImmediate(invalidate: false);
+        }
         if (!string.IsNullOrEmpty(prevProjectId) && !string.IsNullOrEmpty(nextProjectId))
         {
             var direction = AwProjectSwitchMotion.ResolveDirection(State, prevProjectId, nextProjectId);
@@ -340,13 +361,20 @@ public sealed class AwProjectPanelView : Component
                 var tierCounts = new Dictionary<(string WorkspaceId, bool IsPinned), int>();
                 for (var i = 0; i < filtered.Count; i++)
                 {
+                    if (!filtered[i].CanReorder)
+                    {
+                        continue;
+                    }
+
                     var tierKey = (filtered[i].WorkspaceId ?? string.Empty, filtered[i].IsPinned);
                     tierCounts[tierKey] = tierCounts.TryGetValue(tierKey, out var count) ? count + 1 : 1;
                 }
 
                 foreach (var session in filtered)
                 {
-                    var canReorder = tierCounts[(session.WorkspaceId ?? string.Empty, session.IsPinned)] >= 2;
+                    var canReorder = session.CanReorder
+                        && tierCounts.TryGetValue((session.WorkspaceId ?? string.Empty, session.IsPinned), out var tierCount)
+                        && tierCount >= 2;
                     var isDraggingThis = _isDraggingSession
                         && string.Equals(_draggingSessionId, session.Id, StringComparison.Ordinal);
 
@@ -800,6 +828,7 @@ public sealed class AwProjectPanelView : Component
     {
         _suppressNextClick = false;
         ClearPendingPress();
+        FlushDeferredCommit();
 
         if (_dragSession is { IsSettling: true })
         {
@@ -832,7 +861,7 @@ public sealed class AwProjectPanelView : Component
 
         var session = state.GetFilteredSessions(project.Id)
             .FirstOrDefault(s => string.Equals(s.Id, sessionId, StringComparison.Ordinal));
-        if (session is null)
+        if (session is null || !session.CanReorder)
         {
             return;
         }
@@ -850,14 +879,23 @@ public sealed class AwProjectPanelView : Component
         {
             if (e.PointerType == PointerType.Mouse && !e.Buttons.HasFlag(PointerButtons.Left))
             {
+                if (_sessionListRef.Current is not null)
+                {
+                    active.LastPointerGlobalY = e.Position.Y;
+                    var finalPanelY = ResolvePanelY(active, e.Position.Y);
+                    active.LastPointerPanelY = finalPanelY;
+                    UpdateDragPosition(active, finalPanelY);
+                }
+
                 FinishDrag(active, commit: true);
                 e.StopPropagation();
                 return;
             }
 
-            if (_sessionListRef.Current is { } listEl)
+            if (_sessionListRef.Current is not null)
             {
-                var panelY = e.Position.Y - listEl.GetBoundingRect().Y;
+                active.LastPointerGlobalY = e.Position.Y;
+                var panelY = ResolvePanelY(active, e.Position.Y);
                 active.LastPointerPanelY = panelY;
                 UpdateAutoScrollState(active, e.Position.Y);
                 UpdateDragPosition(active, panelY);
@@ -900,6 +938,14 @@ public sealed class AwProjectPanelView : Component
         ClearPendingPress();
         if (_dragSession is { IsSettling: false } active)
         {
+            if (_sessionListRef.Current is not null)
+            {
+                active.LastPointerGlobalY = e.Position.Y;
+                var panelY = ResolvePanelY(active, e.Position.Y);
+                active.LastPointerPanelY = panelY;
+                UpdateDragPosition(active, panelY);
+            }
+
             e.StopPropagation();
             FinishDrag(active, commit: true);
         }
@@ -942,7 +988,7 @@ public sealed class AwProjectPanelView : Component
             sessionsById[filtered[i].Id] = filtered[i];
         }
 
-        if (!sessionsById.TryGetValue(draggedId, out var draggedSession))
+        if (!sessionsById.TryGetValue(draggedId, out var draggedSession) || !draggedSession.CanReorder)
         {
             return false;
         }
@@ -950,6 +996,8 @@ public sealed class AwProjectPanelView : Component
         var expectedWorkspace = _pressedSessionWorkspaceId ?? (draggedSession.WorkspaceId ?? string.Empty);
         var expectedPinned = _pressedSessionPinned;
         var listTop = listEl.GetBoundingRect().Y;
+        var initialScrollY = _sessionScrollController.OffsetY;
+        var initialScrollHostTop = _scrollHostRef.Current?.GetBoundingRect().Top ?? listTop;
         var entries = new List<DragEntry>();
         CollectTierEntries(listEl, listTop, sessionsById, expectedWorkspace, expectedPinned, entries);
         entries.Sort(static (a, b) => a.RestTop.CompareTo(b.RestTop));
@@ -982,7 +1030,11 @@ public sealed class AwProjectPanelView : Component
             Entries = entries,
             OriginIndex = originIndex,
             TargetIndex = originIndex,
+            InitialListTop = listTop,
+            InitialScrollY = initialScrollY,
+            InitialScrollHostTop = initialScrollHostTop,
             PointerStartPanelY = pressPanelY,
+            LastPointerGlobalY = e.Position.Y,
             LastPointerPanelY = currentPanelY,
             Gap = gap,
             TierTop = tierTop,
@@ -1213,48 +1265,167 @@ public sealed class AwProjectPanelView : Component
         if (session is null || state is null || project is null
             || !string.Equals(project.Id, session.ProjectId, StringComparison.Ordinal))
         {
-            AbortDragImmediate(invalidate: false);
+            if (session is { IsSettling: true, PendingCommit: { } pending } && state is not null)
+            {
+                var commitProjectId = session.ProjectId;
+                AbortDragImmediate(invalidate: false);
+                ScheduleDeferredCommit(state, commitProjectId, pending);
+            }
+            else
+            {
+                AbortDragImmediate(invalidate: false);
+            }
+
             return;
         }
 
         var tierIds = state.GetFilteredSessions(project.Id)
-            .Where(s => string.Equals(s.WorkspaceId ?? string.Empty, session.WorkspaceId, StringComparison.Ordinal)
+            .Where(s => s.CanReorder
+                && string.Equals(s.WorkspaceId ?? string.Empty, session.WorkspaceId, StringComparison.Ordinal)
                 && s.IsPinned == session.IsPinned)
             .Select(static s => s.Id)
-            .ToHashSet(StringComparer.Ordinal);
+            .ToList();
 
-        if (tierIds.Count != session.Entries.Count)
+        var membershipMatches = tierIds.Count == session.Entries.Count;
+        if (membershipMatches)
         {
-            AbortDragImmediate(invalidate: false);
+            var tierSet = tierIds.ToHashSet(StringComparer.Ordinal);
+            for (var i = 0; i < session.Entries.Count; i++)
+            {
+                if (!tierSet.Contains(session.Entries[i].SessionId))
+                {
+                    membershipMatches = false;
+                    break;
+                }
+            }
+        }
+
+        var orderMatches = membershipMatches;
+        if (orderMatches)
+        {
+            for (var i = 0; i < session.Entries.Count; i++)
+            {
+                if (!string.Equals(tierIds[i], session.Entries[i].SessionId, StringComparison.Ordinal))
+                {
+                    orderMatches = false;
+                    break;
+                }
+            }
+        }
+
+        if (session.IsSettling)
+        {
+            if (!orderMatches)
+            {
+                if (session.PendingCommit is { } pending)
+                {
+                    var commitProjectId = session.ProjectId;
+                    AbortDragImmediate(invalidate: false);
+                    ScheduleDeferredCommit(state, commitProjectId, pending);
+                }
+                else
+                {
+                    AbortDragImmediate(invalidate: false);
+                }
+            }
+
             return;
         }
 
-        for (var i = 0; i < session.Entries.Count; i++)
+        if (!membershipMatches)
         {
-            if (!tierIds.Contains(session.Entries[i].SessionId))
-            {
-                AbortDragImmediate(invalidate: false);
-                return;
-            }
+            AbortDragImmediate(invalidate: false);
+        }
+    }
+
+    private void ScheduleDeferredCommit(AwSidebarState state, string projectId, PendingDragCommit move)
+    {
+        _deferredCommit = (state, projectId, move);
+        if (Root is { } root)
+        {
+            // Defer outside AwWorkbenchRuntime's _syncingSidebar guard so SessionReordered persists to ProjectService.
+            root.RequestAfterLayout(FlushDeferredCommit);
+        }
+        else
+        {
+            FlushDeferredCommit();
+        }
+    }
+
+    private void FlushDeferredCommit()
+    {
+        if (_deferredCommit is not { } deferred)
+        {
+            return;
+        }
+
+        _deferredCommit = null;
+        CommitMove(deferred.State, deferred.ProjectId, deferred.Move);
+        if (IsMounted)
+        {
+            Invalidate();
         }
     }
 
     private void CommitMove(string projectId, PendingDragCommit move)
     {
-        if (State is not { } state || string.IsNullOrEmpty(projectId))
+        if (State is { } state)
+        {
+            CommitMove(state, projectId, move);
+        }
+    }
+
+    private void CommitMove(AwSidebarState state, string projectId, PendingDragCommit move)
+    {
+        if (string.IsNullOrEmpty(projectId))
         {
             return;
+        }
+
+        var anchorSessionId = move.AnchorSessionId;
+        var insertAfter = move.InsertAfter;
+        if (move.TargetEdge is DragTargetEdge.Top or DragTargetEdge.Bottom)
+        {
+            // Re-resolve edge anchor against the live tier so background auto-sort cannot steal slot 0 / last slot.
+            var siblings = state.GetFilteredSessions(projectId)
+                .Where(s => s.CanReorder
+                    && string.Equals(s.WorkspaceId ?? string.Empty, move.WorkspaceId, StringComparison.Ordinal)
+                    && s.IsPinned == move.IsPinned
+                    && !string.Equals(s.Id, move.SourceSessionId, StringComparison.Ordinal))
+                .ToList();
+            if (siblings.Count > 0)
+            {
+                if (move.TargetEdge == DragTargetEdge.Top)
+                {
+                    anchorSessionId = siblings[0].Id;
+                    insertAfter = false;
+                }
+                else
+                {
+                    anchorSessionId = siblings[^1].Id;
+                    insertAfter = true;
+                }
+            }
         }
 
         _committingDrag = true;
         try
         {
-            state.ReorderSession(projectId, move.SourceSessionId, move.AnchorSessionId, move.InsertAfter);
+            state.ReorderSession(projectId, move.SourceSessionId, anchorSessionId, insertAfter);
         }
         finally
         {
             _committingDrag = false;
         }
+    }
+
+    private double ResolvePanelY(DragSession session, double pointerGlobalY)
+    {
+        var scrollHostTop = _scrollHostRef.Current?.GetBoundingRect().Top ?? session.InitialScrollHostTop;
+        var hostShift = scrollHostTop - session.InitialScrollHostTop;
+        var scrollDelta = _sessionScrollController.OffsetY - session.InitialScrollY;
+        var currentListTop = session.InitialListTop + hostShift - scrollDelta;
+        return pointerGlobalY - currentListTop;
     }
 
     private (bool UseSpring, UIClock? Clock) ResolveDragMotion()
@@ -1340,8 +1511,9 @@ public sealed class AwProjectPanelView : Component
             }
 
             _sessionScrollController.JumpTo(0.0, nextY);
-            session.LastPointerPanelY += delta;
-            UpdateDragPosition(session, session.LastPointerPanelY);
+            var panelY = ResolvePanelY(session, session.LastPointerGlobalY);
+            session.LastPointerPanelY = panelY;
+            UpdateDragPosition(session, panelY);
             ScheduleAutoScrollTick(clock, expectedGeneration);
         });
     }
@@ -1363,14 +1535,32 @@ public sealed class AwProjectPanelView : Component
     private static PendingDragCommit ComputeCommitTarget(DragSession session)
     {
         var dragged = session.Entries[session.OriginIndex];
+        var edge = session.TargetIndex == 0
+            ? DragTargetEdge.Top
+            : session.TargetIndex == session.Entries.Count - 1
+                ? DragTargetEdge.Bottom
+                : DragTargetEdge.None;
+
         if (session.TargetIndex > session.OriginIndex)
         {
             var aboveOrigIdx = GetOriginalIndexAtSlot(session, session.TargetIndex - 1);
-            return new PendingDragCommit(dragged.SessionId, session.Entries[aboveOrigIdx].SessionId, InsertAfter: true);
+            return new PendingDragCommit(
+                dragged.SessionId,
+                session.Entries[aboveOrigIdx].SessionId,
+                InsertAfter: true,
+                session.WorkspaceId,
+                session.IsPinned,
+                edge);
         }
 
         var belowOrigIdx = GetOriginalIndexAtSlot(session, session.TargetIndex + 1);
-        return new PendingDragCommit(dragged.SessionId, session.Entries[belowOrigIdx].SessionId, InsertAfter: false);
+        return new PendingDragCommit(
+            dragged.SessionId,
+            session.Entries[belowOrigIdx].SessionId,
+            InsertAfter: false,
+            session.WorkspaceId,
+            session.IsPinned,
+            edge);
     }
 
     private static AwSessionDropTarget? ComputeLogicalDropTarget(DragSession session)
@@ -1431,6 +1621,7 @@ public sealed class AwProjectPanelView : Component
         if (!string.IsNullOrEmpty(sessionId))
         {
             if (sessionsById.TryGetValue(sessionId, out var session)
+                && session.CanReorder
                 && string.Equals(session.WorkspaceId ?? string.Empty, expectedWorkspaceId, StringComparison.Ordinal)
                 && session.IsPinned == expectedPinned)
             {
@@ -1483,7 +1674,20 @@ public sealed class AwProjectPanelView : Component
         return true;
     }
 
-    private sealed record PendingDragCommit(string SourceSessionId, string AnchorSessionId, bool InsertAfter);
+    private enum DragTargetEdge
+    {
+        None,
+        Top,
+        Bottom,
+    }
+
+    private sealed record PendingDragCommit(
+        string SourceSessionId,
+        string AnchorSessionId,
+        bool InsertAfter,
+        string WorkspaceId,
+        bool IsPinned,
+        DragTargetEdge TargetEdge);
 
     private sealed class DragEntry(string sessionId, Element element, double restTop, double height)
     {
@@ -1667,7 +1871,15 @@ public sealed class AwProjectPanelView : Component
 
         public int TargetIndex { get; set; }
 
+        public required double InitialListTop { get; init; }
+
+        public required double InitialScrollY { get; init; }
+
+        public required double InitialScrollHostTop { get; init; }
+
         public required double PointerStartPanelY { get; init; }
+
+        public double LastPointerGlobalY { get; set; }
 
         public double LastPointerPanelY { get; set; }
 
