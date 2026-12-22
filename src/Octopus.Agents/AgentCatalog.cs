@@ -18,7 +18,7 @@ public sealed class AgentCatalog : IAgentCatalog
         "devin", "hermes", "autohand", "mimo", "vtcode", "bob", "stakpak", "minimax",
         "glm", "comate", "trae", "doubao", "deepseek-harness", "dimcode", "cortex", "poolside", "deepagents", "fast-agent",
         "dirac", "sigit", "nova", "kimchi", "harn", "crow", "corust", "minion",
-        "agoragentic", "oz", "forge", "openclaw"
+        "agoragentic", "oz", "forge", "openclaw", "rpi"
     ];
 
     private static readonly Lazy<(IReadOnlyList<AgentDefinition> Definitions, FrozenDictionary<string, AgentDefinition> ById, IReadOnlyList<string> Errors)> CachedBuiltIns =

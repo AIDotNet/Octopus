@@ -35,6 +35,7 @@ public sealed class AgentIcon : Component
         ["qoder-cn"] = ("#22C55E", "Q"),
         ["vibe"] = ("#FA5310", "V"),
         ["pi"] = ("#7C3AED", "π"),
+        ["rpi"] = ("#EC6B38", "R"),
         ["openhands"] = ("#CA8A04", "H"),
         ["continue"] = ("#E11D48", "C"),
         ["junie"] = ("#FE315D", "J"),

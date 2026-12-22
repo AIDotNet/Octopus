@@ -13,7 +13,7 @@ public class CatalogTests
          "devin", "hermes", "autohand", "mimo", "vtcode", "bob", "stakpak", "minimax",
          "glm", "comate", "trae", "doubao", "deepseek-harness", "dimcode", "cortex", "poolside", "deepagents", "fast-agent",
          "dirac", "sigit", "nova", "kimchi", "harn", "crow", "corust", "minion",
-         "agoragentic", "oz", "forge", "openclaw"];
+         "agoragentic", "oz", "forge", "openclaw", "rpi"];
 
     [Fact]
     public void Builtins_load_in_fixed_order_without_errors()
@@ -410,7 +410,7 @@ public class CatalogTests
         var acpAgents = Builtins.All.Definitions.Where(d => d.SupportsAcp).ToList();
         var terminalOnly = Builtins.All.Definitions.Where(d => !d.SupportsAcp).Select(d => d.Id).Order().ToList();
 
-        Assert.Equal(50, acpAgents.Count);
+        Assert.Equal(51, acpAgents.Count);
         Assert.Equal(
             ["agoragentic", "aider", "codebuff", "comate", "continue", "crush", "forge", "jules", "letta", "nanocoder", "openclaw", "oz", "trae"],
             terminalOnly);
@@ -696,5 +696,39 @@ public class CatalogTests
         Assert.Equal(ProviderMaterializeStrategies.DeepSeekHarnessHomeOverlay, def.ProviderSupport!.Strategy);
         Assert.Equal(ProviderProtocolNames.OpenAIChat, def.ProviderSupport.Protocols[0]);
         Assert.Contains(ProviderProtocolNames.Anthropic, def.ProviderSupport.Protocols);
+    }
+
+    [Fact]
+    public void Rpi_definition_declares_native_acp_and_pi_provider_overlay()
+    {
+        var def = Builtins.Get("rpi");
+
+        Assert.Equal("rpi", def.Name);
+        Assert.Equal(["rpi"], def.Detect.Executables);
+        Assert.Equal("rpi\\s+(\\d+\\.\\d+\\.\\d+)", def.Detect.VersionRegex);
+        Assert.Contains(def.Detect.InstallHints, h => h.Kind == "npm" && h.Command.Contains("@bigfishnpm/rpi", StringComparison.Ordinal));
+
+        Assert.Equal(["--model", "{value}"], def.Capabilities.Model!.Args);
+        Assert.Equal(["--thinking", "{value}"], def.Capabilities.Effort!.Args);
+        Assert.Equal("RPI_CODING_AGENT_DIR", def.Capabilities.Env!.Known.Single().Name);
+        Assert.Equal(["--session", "{id}"], def.Capabilities.Resume!.ById);
+        Assert.Equal(["--continue"], def.Capabilities.Resume.ContinueLatest);
+
+        Assert.True(def.SupportsAcp);
+        Assert.NotNull(def.Acp);
+        Assert.Equal("native", def.Acp!.Mode);
+        Assert.Equal(["--acp"], def.Acp.Args);
+        Assert.Equal("1", def.Acp.Env["RPI_ACP_NO_AUTO_REGISTER_ZED"]);
+        Assert.Equal("generic", def.Acp.Dialect);
+        Assert.Equal("1.4.0", def.Acp.MinVersion);
+
+        Assert.True(def.SupportsManagedProviders);
+        Assert.Equal(ProviderMaterializeStrategies.PiAgentDirOverlay, def.ProviderSupport!.Strategy);
+        Assert.Equal("RPI_CODING_AGENT_DIR", def.ProviderSupport.IsolateConfigDirEnv);
+        Assert.Equal("octopus/", def.ProviderSupport.ModelPrefix);
+        Assert.True(def.ProviderSupport.SupportsProtocol(ProviderProtocol.OpenAIChat));
+        Assert.True(def.ProviderSupport.SupportsProtocol(ProviderProtocol.OpenAIResponses));
+        Assert.True(def.ProviderSupport.SupportsProtocol(ProviderProtocol.Anthropic));
+        Assert.True(def.ProviderSupport.SupportsProtocol(ProviderProtocol.Gemini));
     }
 }
