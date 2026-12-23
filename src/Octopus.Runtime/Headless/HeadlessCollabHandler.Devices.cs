@@ -236,29 +236,50 @@ public sealed partial class HeadlessCollabHandler
         }
 
         HashSet<string> earlier;
+        ThreadReservation? reservation = null;
+        var delivered = false;
         try
         {
             var connection = await _devices.ConnectAsync(deviceId, ct).ConfigureAwait(false);
             var before = await connection.AttachAsync(itemId, ct).ConfigureAwait(false);
             earlier = before.Entries.Select(static e => e.Id).ToHashSet(StringComparer.Ordinal);
             var from = _projects.FindItem(callerItemId)?.DisplayTitle ?? callerItemId;
+            // Reserve before sending so any reply arriving during PromptAsync keeps the initiator as recipient.
+            reservation = ReserveThread(threadId, taskId: null, callerItemId, itemId);
             await connection.PromptAsync(
                 itemId, CollabEnvelope.Message(threadId, from, 1, CollabSettings.DefaultMaxNegotiationHops, message, expectReply: true, toRemote: true), ct).ConfigureAwait(false);
+            delivered = true;
         }
         catch (Exception e) when (IsConnectionFailure(e))
         {
             return Error($"{_devices.HostName(deviceId)} did not take the message: {e.Message}");
         }
+        finally
+        {
+            if (!delivered && reservation is not null)
+            {
+                ReleaseReservation(reservation, rollback: true);
+            }
+        }
 
-        var seq = RecordEvent(
-            kind: "send_message",
-            threadId: threadId,
-            taskId: null,
-            fromItemId: callerItemId,
-            targetItemId: itemId,
-            outcome: null,
-            summary: message,
-            includeSenderAsRecipient: false);
+        long seq;
+        lock (_gate)
+        {
+            if (reservation is not null)
+            {
+                ReleaseReservationLocked(reservation, rollback: false);
+            }
+
+            seq = RecordEventLocked(
+                kind: "send_message",
+                threadId: threadId,
+                taskId: null,
+                fromItemId: callerItemId,
+                targetItemId: itemId,
+                outcome: null,
+                summary: message,
+                includeSenderAsRecipient: false);
+        }
         Follow(deviceId, itemId, callerItemId, threadId, taskId: null, earlier);
         return Ok(new JsonObject
         {

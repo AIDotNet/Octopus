@@ -46,8 +46,20 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         public required string InitiatorItemId { get; init; }
         public string? TaskId { get; set; }
         public HashSet<string> Participants { get; } = new(StringComparer.Ordinal);
+        public HashSet<string> EventParticipants { get; } = new(StringComparer.Ordinal);
+        public Dictionary<string, int> ReservedParticipantCounts { get; } = new(StringComparer.Ordinal);
         public string Status { get; set; } = CollabResults.Continue;
+        public bool HasEvents { get; set; }
+        public int ActiveReservations { get; set; }
+        public bool ParticipantsDirty { get; set; }
     }
+
+    private sealed record ThreadReservation(
+        string ThreadId,
+        string? TaskId,
+        bool CreatedTask,
+        bool SetTaskId,
+        List<string> ReservedParticipants);
 
     private sealed record CollabEvent(
         long Seq,
@@ -254,21 +266,41 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         if (bridge is null) return Error($"Target session '{targetId}' cannot receive collaboration messages.");
 
         var envelope = $"[Message from peer session {callerItemId} | thread={threadId}]\n{message}";
-        var delivered = await bridge.DeliverCollabPromptAsync(envelope, threadId: threadId, cancellationToken: ct).ConfigureAwait(false);
+        // Reserve the thread before delivering so a reply_thread called during the peer's turn
+        // knows both participants and marks the initiator as a recipient.
+        var reservation = ReserveThread(threadId, taskId: null, callerItemId, targetId);
+        var delivered = false;
+        try
+        {
+            delivered = await bridge.DeliverCollabPromptAsync(envelope, threadId: threadId, cancellationToken: ct).ConfigureAwait(false);
+        }
+        finally
+        {
+            if (!delivered)
+            {
+                ReleaseReservation(reservation, rollback: true);
+            }
+        }
+
         if (!delivered)
         {
             return Error("Target session rejected the message.");
         }
 
-        var seq = RecordEvent(
-            kind: "send_message",
-            threadId: threadId,
-            taskId: null,
-            fromItemId: callerItemId,
-            targetItemId: targetId,
-            outcome: null,
-            summary: message,
-            includeSenderAsRecipient: false);
+        long seq;
+        lock (_gate)
+        {
+            ReleaseReservationLocked(reservation, rollback: false);
+            seq = RecordEventLocked(
+                kind: "send_message",
+                threadId: threadId,
+                taskId: null,
+                fromItemId: callerItemId,
+                targetItemId: targetId,
+                outcome: null,
+                summary: message,
+                includeSenderAsRecipient: false);
+        }
 
         return Ok(new JsonObject
         {
@@ -355,10 +387,22 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
 
         var bridge = _sessions()?.GetOrCreateCollabBridge(project, item);
         var accepted = false;
+        ThreadReservation? reservation = null;
         if (bridge is not null)
         {
             var envelope = $"[Delegated task {taskId} from session {callerItemId} | thread={threadId}]\n{prompt}{DescribeIsolation(isolation, worktree)}";
-            accepted = await bridge.DeliverCollabPromptAsync(envelope, threadId: threadId, taskId: taskId, cancellationToken: ct).ConfigureAwait(false);
+            reservation = ReserveThread(threadId, taskId, callerItemId, item.Id, registerTask: true, workspaceId: worktree?.Id);
+            try
+            {
+                accepted = await bridge.DeliverCollabPromptAsync(envelope, threadId: threadId, taskId: taskId, cancellationToken: ct).ConfigureAwait(false);
+            }
+            finally
+            {
+                if (!accepted)
+                {
+                    ReleaseReservation(reservation, rollback: true);
+                }
+            }
         }
 
         if (!accepted)
@@ -370,7 +414,11 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         long seq;
         lock (_gate)
         {
-            _tasks[taskId] = new TrackedTask(taskId, threadId, item.Id, callerItemId, worktree?.Id);
+            if (reservation is not null)
+            {
+                ReleaseReservationLocked(reservation, rollback: false);
+            }
+
             seq = RecordEventLocked(
                 kind: "delegate_task",
                 threadId: threadId,
@@ -608,6 +656,154 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         }
     }
 
+    private ThreadReservation ReserveThread(
+        string threadId,
+        string? taskId,
+        string fromItemId,
+        string? targetItemId,
+        bool registerTask = false,
+        string? workspaceId = null,
+        string? deviceId = null)
+    {
+        lock (_gate)
+        {
+            var createdTask = false;
+            if (registerTask && !string.IsNullOrWhiteSpace(taskId) && !string.IsNullOrWhiteSpace(targetItemId) && !_tasks.ContainsKey(taskId))
+            {
+                _tasks[taskId] = new TrackedTask(taskId, threadId, targetItemId, fromItemId, workspaceId, deviceId);
+                createdTask = true;
+            }
+
+            if (!_threads.TryGetValue(threadId, out var thread))
+            {
+                thread = new TrackedThread
+                {
+                    InitiatorItemId = fromItemId,
+                    TaskId = taskId,
+                };
+                _threads[threadId] = thread;
+            }
+
+            var setTaskId = false;
+            if (!string.IsNullOrWhiteSpace(taskId) && string.IsNullOrWhiteSpace(thread.TaskId))
+            {
+                thread.TaskId = taskId;
+                setTaskId = true;
+            }
+
+            var reservedParticipants = new List<string>(2);
+            ReserveParticipant(thread, fromItemId, reservedParticipants);
+            if (!string.IsNullOrWhiteSpace(targetItemId))
+            {
+                ReserveParticipant(thread, targetItemId, reservedParticipants);
+            }
+
+            thread.ActiveReservations++;
+            return new ThreadReservation(threadId, taskId, createdTask, setTaskId, reservedParticipants);
+        }
+
+        static void ReserveParticipant(TrackedThread thread, string itemId, List<string> reserved)
+        {
+            if (thread.Participants.Add(itemId))
+            {
+                thread.ParticipantsDirty = true;
+            }
+
+            reserved.Add(itemId);
+            thread.ReservedParticipantCounts.TryGetValue(itemId, out var count);
+            thread.ReservedParticipantCounts[itemId] = count + 1;
+        }
+    }
+
+    private void ReleaseReservation(ThreadReservation reservation, bool rollback)
+    {
+        lock (_gate)
+        {
+            ReleaseReservationLocked(reservation, rollback);
+        }
+    }
+
+    private void ReleaseReservationLocked(ThreadReservation reservation, bool rollback)
+    {
+        if (!_threads.TryGetValue(reservation.ThreadId, out var thread))
+        {
+            if (rollback && reservation.CreatedTask && !string.IsNullOrWhiteSpace(reservation.TaskId))
+            {
+                _tasks.Remove(reservation.TaskId);
+            }
+
+            return;
+        }
+
+        if (thread.ActiveReservations > 0)
+        {
+            thread.ActiveReservations--;
+        }
+
+        foreach (var itemId in reservation.ReservedParticipants)
+        {
+            if (thread.ReservedParticipantCounts.TryGetValue(itemId, out var count))
+            {
+                if (count <= 1)
+                {
+                    thread.ReservedParticipantCounts.Remove(itemId);
+                    if (rollback && !thread.EventParticipants.Contains(itemId))
+                    {
+                        thread.Participants.Remove(itemId);
+                    }
+                }
+                else
+                {
+                    thread.ReservedParticipantCounts[itemId] = count - 1;
+                }
+            }
+        }
+
+        if (!rollback)
+        {
+            return;
+        }
+
+        if (reservation.CreatedTask
+            && !string.IsNullOrWhiteSpace(reservation.TaskId)
+            && !HasEventForTaskLocked(reservation.ThreadId, reservation.TaskId))
+        {
+            _tasks.Remove(reservation.TaskId);
+        }
+
+        if (reservation.SetTaskId
+            && !string.IsNullOrWhiteSpace(reservation.TaskId)
+            && string.Equals(thread.TaskId, reservation.TaskId, StringComparison.Ordinal)
+            && !HasEventForTaskLocked(reservation.ThreadId, reservation.TaskId))
+        {
+            thread.TaskId = null;
+        }
+
+        if (!thread.HasEvents && thread.ActiveReservations == 0)
+        {
+            _threads.Remove(reservation.ThreadId);
+        }
+        else if (thread.Participants.Count == thread.EventParticipants.Count)
+        {
+            thread.ParticipantsDirty = false;
+        }
+    }
+
+    private bool HasEventForTaskLocked(string threadId, string taskId)
+    {
+        for (var i = 0; i < _events.Count; i++)
+        {
+            var evt = _events[i];
+            if (string.Equals(evt.ThreadId, threadId, StringComparison.Ordinal)
+                && string.Equals(evt.TaskId, taskId, StringComparison.Ordinal))
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
     private long RecordEvent(
         string kind,
         string threadId,
@@ -665,19 +861,24 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
 
         var knownParticipants = thread.Participants.Count;
         thread.Participants.Add(fromItemId);
+        thread.EventParticipants.Add(fromItemId);
         if (!string.IsNullOrWhiteSpace(targetItemId))
         {
             thread.Participants.Add(targetItemId);
+            thread.EventParticipants.Add(targetItemId);
         }
 
         if (!string.IsNullOrWhiteSpace(additionalVisibleItemId))
         {
             thread.Participants.Add(additionalVisibleItemId);
+            thread.EventParticipants.Add(additionalVisibleItemId);
         }
 
-        if (thread.Participants.Count != knownParticipants)
+        thread.HasEvents = true;
+        if (thread.ParticipantsDirty || thread.Participants.Count != knownParticipants)
         {
             _changedParticipants.UnionWith(thread.Participants);
+            thread.ParticipantsDirty = false;
         }
 
         if (string.Equals(kind, "reply_thread", StringComparison.Ordinal))

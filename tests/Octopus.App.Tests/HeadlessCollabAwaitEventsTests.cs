@@ -537,6 +537,314 @@ public sealed class HeadlessCollabAwaitEventsTests
         Assert.Equal("cancelled", cancelEvent["outcome"]?.GetValue<string>());
     }
 
+    [Fact]
+    public async Task SendMessage_when_peer_replies_before_delivery_returns_is_visible_to_initiator_and_supports_followup()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = TestHarness.Create();
+        const string threadId = "thr_early_reply";
+        var deliveryEntered = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var allowDeliveryReturn = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var round = 0;
+
+        harness.SessionHost.OnDeliver = async (targetItemId, _, deliveredThreadId, _, token) =>
+        {
+            var currentRound = Interlocked.Increment(ref round);
+            Assert.Equal(harness.PeerA.Id, targetItemId);
+            Assert.Equal(threadId, deliveredThreadId);
+            deliveryEntered.TrySetResult();
+
+            if (currentRound == 1)
+            {
+                await allowDeliveryReturn.Task.WaitAsync(token);
+            }
+
+            // Simulate desktop AwAcpSessionController: peer invokes reply_thread inside its active turn
+            // before DeliverCollabPromptAsync returns.
+            await harness.Handler.CallToolAsync(
+                harness.PeerA.Id,
+                "reply_thread",
+                new JsonObject
+                {
+                    ["thread_id"] = threadId,
+                    ["outcome"] = currentRound == 1 ? "continue" : "agreed",
+                    ["summary"] = currentRound == 1 ? "Early reply during turn 1." : "Follow-up reply during turn 2.",
+                },
+                token);
+            return true;
+        };
+
+        var sendTask = harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "send_message",
+            new JsonObject
+            {
+                ["item_id"] = harness.PeerA.Id,
+                ["thread_id"] = threadId,
+                ["message"] = "Turn 1 prompt.",
+            },
+            ct);
+
+        await deliveryEntered.Task.WaitAsync(TimeSpan.FromSeconds(2), ct);
+
+        // Start a waiting await_events call while send_message is still in flight.
+        var waitTask = harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "await_events",
+            new JsonObject
+            {
+                ["timeout_seconds"] = 5,
+                ["after_seq"] = 0,
+                ["thread_id"] = threadId,
+            },
+            ct);
+        await WaitForPendingCountAsync(harness.Handler, expected: 1, ct);
+
+        allowDeliveryReturn.TrySetResult();
+
+        var waited = ParsePayload(await waitTask.WaitAsync(TimeSpan.FromSeconds(2), ct));
+        Assert.False(waited["timed_out"]?.GetValue<bool>());
+        var waitedEvent = Assert.IsType<JsonObject>(Assert.Single(Assert.IsType<JsonArray>(waited["events"])));
+        Assert.Equal("reply_thread", waitedEvent["kind"]?.GetValue<string>());
+        Assert.Equal(threadId, waitedEvent["thread_id"]?.GetValue<string>());
+        Assert.Equal(harness.PeerA.Id, waitedEvent["from_item_id"]?.GetValue<string>());
+        Assert.Equal(harness.Lead.Id, waitedEvent["target_item_id"]?.GetValue<string>());
+        Assert.Equal("continue", waitedEvent["outcome"]?.GetValue<string>());
+        Assert.Equal("Early reply during turn 1.", waitedEvent["summary"]?.GetValue<string>());
+        var firstReplySeq = waited["next_seq"]!.GetValue<long>();
+        Assert.Equal(firstReplySeq, waited["cursor"]!.GetValue<long>());
+        Assert.True(firstReplySeq > 0);
+
+        var sent1 = ParsePayload(await sendTask.WaitAsync(TimeSpan.FromSeconds(2), ct));
+        Assert.True(sent1["delivered"]?.GetValue<bool>());
+        Assert.Equal(threadId, sent1["thread_id"]?.GetValue<string>());
+
+        // Polling from after_seq=0 after send_message completes still returns the early reply.
+        var pollFromZero = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "await_events",
+            new JsonObject
+            {
+                ["timeout_seconds"] = 0,
+                ["after_seq"] = 0,
+                ["thread_id"] = threadId,
+            },
+            ct));
+        var polledEvent = Assert.IsType<JsonObject>(Assert.Single(Assert.IsType<JsonArray>(pollFromZero["events"])));
+        Assert.Equal(firstReplySeq, polledEvent["seq"]!.GetValue<long>());
+        Assert.Equal("Early reply during turn 1.", polledEvent["summary"]?.GetValue<string>());
+
+        // Unrelated peer C cannot read the early reply either by thread filter or unfiltered.
+        var outsiderByThread = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Outsider.Id,
+            "await_events",
+            new JsonObject
+            {
+                ["timeout_seconds"] = 0,
+                ["after_seq"] = 0,
+                ["thread_id"] = threadId,
+            },
+            ct));
+        Assert.Empty(Assert.IsType<JsonArray>(outsiderByThread["events"]));
+
+        var outsiderAll = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Outsider.Id,
+            "await_events",
+            new JsonObject
+            {
+                ["timeout_seconds"] = 0,
+                ["after_seq"] = 0,
+            },
+            ct));
+        Assert.Empty(Assert.IsType<JsonArray>(outsiderAll["events"]));
+
+        // Continuing communication on the same thread works cleanly.
+        var sent2 = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "send_message",
+            new JsonObject
+            {
+                ["item_id"] = harness.PeerA.Id,
+                ["thread_id"] = threadId,
+                ["message"] = "Turn 2 prompt.",
+            },
+            ct));
+        Assert.True(sent2["delivered"]?.GetValue<bool>());
+
+        var followUpPoll = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "await_events",
+            new JsonObject
+            {
+                ["timeout_seconds"] = 0,
+                ["after_seq"] = firstReplySeq,
+                ["thread_id"] = threadId,
+            },
+            ct));
+        var followUpEvent = Assert.IsType<JsonObject>(Assert.Single(Assert.IsType<JsonArray>(followUpPoll["events"])));
+        Assert.Equal("reply_thread", followUpEvent["kind"]?.GetValue<string>());
+        Assert.Equal("agreed", followUpEvent["outcome"]?.GetValue<string>());
+        Assert.Equal("Follow-up reply during turn 2.", followUpEvent["summary"]?.GetValue<string>());
+        Assert.Equal(harness.Lead.Id, followUpEvent["target_item_id"]?.GetValue<string>());
+        Assert.True(followUpEvent["seq"]!.GetValue<long>() > firstReplySeq);
+
+        // Peer A sees both send_message events and never its own replies.
+        var peerInbox = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.PeerA.Id,
+            "await_events",
+            new JsonObject
+            {
+                ["timeout_seconds"] = 0,
+                ["after_seq"] = 0,
+                ["thread_id"] = threadId,
+            },
+            ct));
+        var peerEvents = Assert.IsType<JsonArray>(peerInbox["events"]);
+        Assert.Equal(2, peerEvents.Count);
+        Assert.All(peerEvents, static node => Assert.Equal("send_message", node?["kind"]?.GetValue<string>()));
+    }
+
+    [Fact]
+    public async Task SendMessage_failed_or_cancelled_delivery_returns_error_without_polluting_state()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = TestHarness.Create();
+        var changes = new List<string[]>();
+        harness.Handler.ThreadParticipantsChanged += ids => changes.Add([.. ids.Order(StringComparer.Ordinal)]);
+
+        harness.SessionHost.OnDeliver = static (_, _, _, _, _) => Task.FromResult(false);
+
+        var rejected = await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "send_message",
+            new JsonObject
+            {
+                ["item_id"] = harness.PeerA.Id,
+                ["thread_id"] = "thr_rejected",
+                ["message"] = "Should fail.",
+            },
+            ct);
+        Assert.True(rejected["isError"]?.GetValue<bool>());
+        Assert.Empty(harness.Handler.GetPeerThreads(harness.Lead.Id));
+        Assert.Empty(harness.Handler.GetPeerThreads(harness.PeerA.Id));
+        Assert.Empty(changes);
+
+        var peerInbox = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.PeerA.Id,
+            "await_events",
+            new JsonObject { ["timeout_seconds"] = 0, ["after_seq"] = 0 },
+            ct));
+        Assert.Empty(Assert.IsType<JsonArray>(peerInbox["events"]));
+
+        // Cancellation during delivery also cleans up the reserved empty thread.
+        harness.SessionHost.OnDeliver = static (_, _, _, _, _) =>
+            throw new OperationCanceledException("cancelled");
+
+        await Assert.ThrowsAsync<OperationCanceledException>(() => harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "send_message",
+            new JsonObject
+            {
+                ["item_id"] = harness.PeerA.Id,
+                ["thread_id"] = "thr_cancelled",
+                ["message"] = "Should cancel.",
+            },
+            ct));
+        Assert.Empty(harness.Handler.GetPeerThreads(harness.Lead.Id));
+        Assert.Empty(harness.Handler.GetPeerThreads(harness.PeerA.Id));
+        Assert.Empty(changes);
+
+        // Subsequent delivery on the same thread id still works cleanly and records participants once.
+        harness.SessionHost.OnDeliver = static (_, _, _, _, _) => Task.FromResult(true);
+        var retried = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "send_message",
+            new JsonObject
+            {
+                ["item_id"] = harness.PeerA.Id,
+                ["thread_id"] = "thr_rejected",
+                ["message"] = "Retry succeeds.",
+            },
+            ct));
+        Assert.True(retried["delivered"]?.GetValue<bool>());
+        string[] both = [.. new[] { harness.Lead.Id, harness.PeerA.Id }.Order(StringComparer.Ordinal)];
+        Assert.Equal(both, Assert.Single(changes));
+        Assert.Equal(both, Assert.Single(harness.Handler.GetPeerThreads(harness.Lead.Id)).Order(StringComparer.Ordinal));
+    }
+
+    [Fact]
+    public async Task DelegateTask_when_child_replies_before_delivery_returns_preserves_task_and_recipient()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = TestHarness.Create();
+        var earlyReplyDone = false;
+
+        harness.SessionHost.OnDeliver = async (targetItemId, _, deliveredThreadId, deliveredTaskId, token) =>
+        {
+            Assert.False(string.IsNullOrWhiteSpace(deliveredThreadId));
+            Assert.False(string.IsNullOrWhiteSpace(deliveredTaskId));
+            Assert.Empty(harness.Handler.GetPeerThreads(targetItemId));
+
+            await harness.Handler.CallToolAsync(
+                targetItemId,
+                "reply_thread",
+                new JsonObject
+                {
+                    ["thread_id"] = deliveredThreadId,
+                    ["outcome"] = "needs_input",
+                    ["summary"] = "Need clarification before returning.",
+                },
+                token);
+            earlyReplyDone = true;
+            return true;
+        };
+
+        var delegated = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "delegate_task",
+            new JsonObject
+            {
+                ["agent_id"] = "claude",
+                ["prompt"] = "Do work.",
+            },
+            ct));
+        Assert.True(earlyReplyDone);
+        var taskId = delegated["task_id"]!.GetValue<string>();
+        var threadId = delegated["thread_id"]!.GetValue<string>();
+        var childItemId = delegated["item_id"]!.GetValue<string>();
+
+        Assert.Empty(harness.Handler.GetPeerThreads(childItemId));
+
+        var polled = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "await_events",
+            new JsonObject
+            {
+                ["timeout_seconds"] = 0,
+                ["after_seq"] = 0,
+                ["thread_id"] = threadId,
+            },
+            ct));
+        var ev = Assert.IsType<JsonObject>(Assert.Single(Assert.IsType<JsonArray>(polled["events"])));
+        Assert.Equal("reply_thread", ev["kind"]?.GetValue<string>());
+        Assert.Equal(taskId, ev["task_id"]?.GetValue<string>());
+        Assert.Equal(harness.Lead.Id, ev["target_item_id"]?.GetValue<string>());
+        Assert.Equal("needs_input", ev["outcome"]?.GetValue<string>());
+        Assert.Equal("Need clarification before returning.", ev["summary"]?.GetValue<string>());
+
+        var outsider = ParsePayload(await harness.Handler.CallToolAsync(
+            harness.Outsider.Id,
+            "await_events",
+            new JsonObject
+            {
+                ["timeout_seconds"] = 0,
+                ["after_seq"] = 0,
+                ["thread_id"] = threadId,
+            },
+            ct));
+        Assert.Empty(Assert.IsType<JsonArray>(outsider["events"]));
+    }
+
     private static async Task WaitForPendingCountAsync(HeadlessCollabHandler handler, int expected, CancellationToken ct)
     {
         for (var i = 0; i < 200; i++)
@@ -569,6 +877,7 @@ public sealed class HeadlessCollabAwaitEventsTests
             TempAppPaths paths,
             ProjectService projects,
             HeadlessCollabHandler handler,
+            FakeSessionHost sessionHost,
             ProjectItem lead,
             ProjectItem peerA,
             ProjectItem peerB,
@@ -577,6 +886,7 @@ public sealed class HeadlessCollabAwaitEventsTests
             _paths = paths;
             Projects = projects;
             Handler = handler;
+            SessionHost = sessionHost;
             Lead = lead;
             PeerA = peerA;
             PeerB = peerB;
@@ -585,6 +895,7 @@ public sealed class HeadlessCollabAwaitEventsTests
 
         public ProjectService Projects { get; }
         public HeadlessCollabHandler Handler { get; }
+        public FakeSessionHost SessionHost { get; }
         public ProjectItem Lead { get; }
         public ProjectItem PeerA { get; }
         public ProjectItem PeerB { get; }
@@ -618,7 +929,7 @@ public sealed class HeadlessCollabAwaitEventsTests
             var sessionHost = new FakeSessionHost(projectDir);
             var handler = new HeadlessCollabHandler(projects, catalog, scanner, settings, () => sessionHost);
 
-            return new TestHarness(paths, projects, handler, lead, peerA, peerB, outsider);
+            return new TestHarness(paths, projects, handler, sessionHost, lead, peerA, peerB, outsider);
         }
 
         public void Dispose() => _paths.Dispose();
@@ -643,13 +954,15 @@ public sealed class HeadlessCollabAwaitEventsTests
     {
         private readonly Dictionary<string, FakeCollabBridge> _bridges = new(StringComparer.Ordinal);
 
+        public Func<string, string, string?, string?, CancellationToken, Task<bool>>? OnDeliver { get; set; }
+
         public Func<Task>? CaptureForRelease(string itemId) => null;
 
         public ICollabSessionBridge? GetOrCreateCollabBridge(Project project, ProjectItem item)
         {
             if (!_bridges.TryGetValue(item.Id, out var bridge))
             {
-                bridge = new FakeCollabBridge(item.Id, item.AgentId ?? "claude", item.DisplayTitle, cwd);
+                bridge = new FakeCollabBridge(this, item.Id, item.AgentId ?? "claude", item.DisplayTitle, cwd);
                 _bridges[item.Id] = bridge;
             }
 
@@ -660,7 +973,7 @@ public sealed class HeadlessCollabAwaitEventsTests
             _bridges.TryGetValue(itemId, out var bridge) ? bridge : null;
     }
 
-    private sealed class FakeCollabBridge(string itemId, string agentId, string title, string cwd) : ICollabSessionBridge
+    private sealed class FakeCollabBridge(FakeSessionHost host, string itemId, string agentId, string title, string cwd) : ICollabSessionBridge
     {
         public string ItemId => itemId;
         public string AgentId => agentId;
@@ -675,7 +988,9 @@ public sealed class HeadlessCollabAwaitEventsTests
             string? threadId = null,
             string? taskId = null,
             CancellationToken cancellationToken = default) =>
-            Task.FromResult(true);
+            host.OnDeliver is { } handler
+                ? handler(itemId, promptText, threadId, taskId, cancellationToken)
+                : Task.FromResult(true);
 
         public string ReadRecentSummary(int maxTurns = 5) => string.Empty;
     }
