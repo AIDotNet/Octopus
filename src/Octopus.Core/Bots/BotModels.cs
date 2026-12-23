@@ -251,7 +251,17 @@ public static class BotScheduleRunStatus
     public const string Missed = "missed";
     /// <summary>The prompt could not be delivered (e.g. the chat's agent cannot be started).</summary>
     public const string Failed = "failed";
+    /// <summary>Skipped a redundant wake-up because the linked work item already has active progress without blockers (#426).</summary>
+    public const string Coalesced = "coalesced";
 }
+
+/// <summary>Live execution snapshot for a tracked work item used to coalesce redundant scheduled follow-ups (#426).</summary>
+public sealed record BotWorkItemActivitySnapshot(
+    bool HasActiveExecution,
+    IReadOnlyList<string> ActiveExecutors,
+    DateTimeOffset? LastActivityAt,
+    bool HasBlocker = false,
+    string? BlockerSummary = null);
 
 /// <summary>One historical run of a <see cref="BotSchedule"/>, shown as a past checkpoint on the Bot calendar.</summary>
 public sealed class BotScheduleRunRecord
@@ -298,6 +308,10 @@ public sealed class BotSchedule
     public int? MaxRuns { get; set; }
     /// <summary>Automatically disable and complete this schedule when its linked work item becomes Done or Canceled.</summary>
     public bool StopWhenWorkItemClosed { get; set; } = true;
+    /// <summary>When true, recurring follow-ups bound to a work item skip redundant wake-ups while active progress runs without blockers (#426).</summary>
+    public bool CoalesceWhenActive { get; set; } = true;
+    /// <summary>Optional inactivity threshold in minutes before an active work item is treated as stale and wakes the bot (defaults to 30).</summary>
+    public int? StaleAfterMinutes { get; set; }
     /// <summary>True once a one-shot run has fired or a recurring schedule reached its end boundary / max runs / closed work item.</summary>
     public bool IsCompleted { get; set; }
     public bool Enabled { get; set; } = true;

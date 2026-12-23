@@ -518,6 +518,10 @@
                                         {
                                             <AwA.Arc.Progress Value="@pct" Max="100" />
                                         }
+                                        @if (FormatWorkItemMetricsSummary(bot, capturedItem) is { } metricsSummary)
+                                        {
+                                            <text class="octo-settings-mono" style="font-size: 10.5px; color: var(--arc-text-muted);" data-slot="bot-workitem-metrics">@metricsSummary</text>
+                                        }
                                     </div>
                                 }
 
@@ -696,8 +700,12 @@
                                                             {
                                                                 BotScheduleRunStatus.Failed => BadgeVariant.Danger,
                                                                 BotScheduleRunStatus.Missed => BadgeVariant.Warning,
+                                                                BotScheduleRunStatus.Coalesced => BadgeVariant.Secondary,
                                                                 _ => BadgeVariant.Success,
                                                             };
+                                                            var runStatusText = run.Status == BotScheduleRunStatus.Coalesced
+                                                                ? AwBotUiHelpers.L(AppLangResourceKind.BotScheduleRunCoalesced)
+                                                                : run.Status;
                                                             <div @key="@($"{capturedSch.Id}:{run.ExecutedAt.ToUnixTimeMilliseconds()}")" class="octo-col" style="gap: 2px;">
                                                                 <div class="octo-row-between" style="gap: 6px;">
                                                                     <text class="octo-settings-mono" style="font-size: 10.5px;">
@@ -708,7 +716,7 @@
                                                                         {
                                                                             <text class="octo-settings-mono" style="font-size: 10px; color: var(--arc-text-muted);">@($"{ms}ms")</text>
                                                                         }
-                                                                        <AwA.Arc.Badge Variant="@badgeVar">@run.Status</AwA.Arc.Badge>
+                                                                        <AwA.Arc.Badge Variant="@badgeVar">@runStatusText</AwA.Arc.Badge>
                                                                     </div>
                                                                 </div>
                                                                 @if (!string.IsNullOrWhiteSpace(run.Summary))
@@ -2017,6 +2025,42 @@
         WorkDirDraft = bot.WorkingDirectory ?? string.Empty;
         OnAuthorizedRootsChanged?.Invoke(next);
         Revision++;
+    }
+
+    private string? FormatWorkItemMetricsSummary(BotDefinition bot, BotWorkItem item)
+    {
+        var linkedSchedules = bot.Schedules
+            .Where(s => string.Equals(s.WorkItemId, item.Id, StringComparison.Ordinal))
+            .ToList();
+
+        List<BotGroupTurn> linkedTurns = [];
+        var groups = Bridge?.GroupService;
+        if (groups is not null)
+        {
+            var groupList = groups.Groups;
+            for (var i = 0; i < groupList.Count; i++)
+            {
+                var turns = groups.GetLinkedWorkItemTurns(groupList[i].Id, item.Id);
+                if (turns.Count > 0)
+                {
+                    linkedTurns.AddRange(turns);
+                }
+            }
+        }
+
+        if (linkedSchedules.Count == 0 && linkedTurns.Count == 0)
+        {
+            return null;
+        }
+
+        var metrics = BotWorkItemMetricsAggregator.Aggregate(item, linkedTurns, linkedSchedules);
+        if (!metrics.HasAnyActivity)
+        {
+            return null;
+        }
+
+        var summary = metrics.FormatCompactSummary(AwBotUiHelpers.IsZh);
+        return string.IsNullOrWhiteSpace(summary) ? null : summary;
     }
 
     private void BeginEditWorkItem(BotWorkItem item)

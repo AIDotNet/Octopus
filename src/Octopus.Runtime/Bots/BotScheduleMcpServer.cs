@@ -391,6 +391,7 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
                 "work_item_update" => Task.FromResult(UpdateWorkItem(bot.Id, args)),
                 "work_item_set_status" => Task.FromResult(SetWorkItemStatus(bot.Id, args)),
                 "work_item_delete" => Task.FromResult(DeleteWorkItem(bot.Id, args)),
+                "work_item_metrics" => Task.FromResult(GetWorkItemMetrics(bot, args)),
                 "channel_send_file" => ChannelSendFileAsync(callerItemId, args),
                 "channel_send_message" => ChannelSendMessageAsync(bot.Id, callerItemId, args),
                 "channel_list_conversations" => Task.FromResult(ChannelListConversations(bot.Id)),
@@ -1796,6 +1797,7 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
                     ["number"] = new JsonObject { ["type"] = "integer", ["description"] = "Work item # number (alternative to id)." },
                 },
             }),
+        WorkItemMetricsToolSchema(),
         Tool(
             "channel_send_file",
             "Send a local file (inside this bot's home or working directory) to the external IM conversation that initiated the current turn.",

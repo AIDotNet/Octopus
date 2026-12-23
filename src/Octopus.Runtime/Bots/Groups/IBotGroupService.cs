@@ -28,7 +28,8 @@ public sealed record CreateBotGroupRequest(
     BotGroupReplyMode? ReplyMode = null,
     int MaxHops = BotGroupDefinition.DefaultMaxHops,
     string? WorkingDirectory = null,
-    IReadOnlyList<BotGroupMemberReference>? Members = null);
+    IReadOnlyList<BotGroupMemberReference>? Members = null,
+    BotGroupCollabMode? CollabMode = null);
 
 public sealed record UpdateBotGroupRequest(
     string GroupId,
@@ -41,7 +42,8 @@ public sealed record UpdateBotGroupRequest(
     bool UpdateWorkingDirectory = false,
     string? PermissionMode = null,
     bool UpdatePermissionMode = false,
-    IReadOnlyList<BotGroupMemberReference>? Members = null);
+    IReadOnlyList<BotGroupMemberReference>? Members = null,
+    BotGroupCollabMode? CollabMode = null);
 
 public sealed record BotGroupImpactedFile(
     string Path,
@@ -199,4 +201,21 @@ public interface IBotGroupService
     /// </summary>
     Task<int> ReconcileRoomTurnsAsync(string groupId, string? threadId = null, CancellationToken cancellationToken = default) =>
         Task.FromResult(0);
+
+    /// <summary>
+    /// Audits all <see cref="BotGroupTurnStatus.Queued"/> / <see cref="BotGroupTurnStatus.Running"/> turns in a group
+    /// (or a single thread) against live execution state and stale thresholds, returning active vs settled counts (#426).
+    /// </summary>
+    Task<BotGroupReconcileResult> ReconcileGroupAsync(string groupId, string? threadId = null, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new BotGroupReconcileResult(groupId, 0, 0, [], []));
+
+    /// <summary>Returns compact snapshots of active and recently completed assignments for context injection (#426).</summary>
+    IReadOnlyList<BotGroupContextBuilder.AssignmentEntry> GetActiveAssignments(
+        string groupId,
+        string? threadId = null,
+        string? workItemId = null,
+        string? excludeOperationId = null) => [];
+
+    /// <summary>Returns all turns in <paramref name="groupId"/> linked to <paramref name="workItemId"/> (#426).</summary>
+    IReadOnlyList<BotGroupTurn> GetLinkedWorkItemTurns(string groupId, string workItemId) => [];
 }

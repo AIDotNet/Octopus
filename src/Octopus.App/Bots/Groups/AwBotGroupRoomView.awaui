@@ -82,14 +82,21 @@
                 </div>
 
                 <div class="octo-row-inline" style="gap: 4px; flex-shrink: 0;">
-                    @if (liveGroup is not null && isWorking && svc is not null)
+                    @if (!string.IsNullOrWhiteSpace(ReconcileSummary))
+                    {
+                        <span data-slot="group-reconcile-summary"><AwA.Arc.Badge Variant="BadgeVariant.Secondary">@ReconcileSummary</AwA.Arc.Badge></span>
+                    }
+                    @if (liveGroup is not null && svc is not null)
                     {
                         <div class="octo-bots-icon-btn"
                              data-action="group-reconcile-turns"
-                             title="@(AwBotUiHelpers.IsZh ? "核对执行状态" : "Reconcile turn status")"
+                             title="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupReconcileStatus)"
                              @onclick="@(() => HandleReconcileTurns(svc, liveGroup.Id, effectiveThreadId))">
                             <Icon Document="@ArcIcons.RefreshCw" Size="13px" />
                         </div>
+                    }
+                    @if (liveGroup is not null && isWorking && svc is not null)
+                    {
                         <AwA.Arc.Button Variant="ButtonVariant.Danger"
                                         Size="ControlSize.Small"
                                         OnClick="@(_ => HandleStopAll(liveGroup.Id, effectiveThreadId))">
@@ -211,9 +218,29 @@
                                                 <AwA.Arc.Badge Variant="@ResolveTurnBadgeVariant(capturedTurn.Status)">
                                                     @FormatTurnStatus(capturedTurn.Status)
                                                 </AwA.Arc.Badge>
+                                                @if (capturedTurn.VerificationState != BotGroupTurnVerificationState.None)
+                                                {
+                                                    <span data-slot="group-turn-verification">
+                                                        <AwA.Arc.Badge Variant="@ResolveVerificationBadgeVariant(capturedTurn.VerificationState)">
+                                                            @FormatVerificationState(capturedTurn.VerificationState)
+                                                        </AwA.Arc.Badge>
+                                                    </span>
+                                                }
+                                                @if (capturedTurn.DuplicateDispatchDetected)
+                                                {
+                                                    <span data-slot="group-turn-duplicate">
+                                                        <AwA.Arc.Badge Variant="BadgeVariant.Warning">
+                                                            @AwBotUiHelpers.L(AppLangResourceKind.BotGroupTurnDuplicateWarning)
+                                                        </AwA.Arc.Badge>
+                                                    </span>
+                                                }
                                                 @if (FormatTurnDuration(capturedTurn) is { } durationLabel)
                                                 {
                                                     <text class="octo-settings-mono" data-slot="group-turn-duration">@durationLabel</text>
+                                                }
+                                                @if (FormatTurnTokens(capturedTurn) is { } tokenLabel)
+                                                {
+                                                    <text class="octo-settings-mono" data-slot="group-turn-tokens">@tokenLabel</text>
                                                 }
                                             </div>
                                             <div class="octo-row-inline" style="gap: 4px;">
@@ -414,6 +441,9 @@
 
     [State]
     private string _roomError = "";
+
+    [State]
+    private string _reconcileSummary = "";
 
     [State]
     private int _langVersion;
@@ -673,8 +703,61 @@
     private static void HandleContinueHandoff(IBotGroupService svc, string groupId, string messageId) =>
         _ = svc.ContinueHandoffAsync(groupId, messageId);
 
-    private static void HandleReconcileTurns(IBotGroupService svc, string groupId, string? threadId) =>
-        _ = svc.ReconcileRoomTurnsAsync(groupId, threadId);
+    private void HandleReconcileTurns(IBotGroupService svc, string groupId, string? threadId) =>
+        _ = ReconcileTurnsAsync(svc, groupId, threadId);
+
+    private async Task ReconcileTurnsAsync(IBotGroupService svc, string groupId, string? threadId)
+    {
+        try
+        {
+            var result = await svc.ReconcileGroupAsync(groupId, threadId).ConfigureAwait(false);
+            var summary = AwBotUiHelpers.Format(AppLangResourceKind.BotGroupReconcileSummary, result.ActiveCount, result.SettledCount);
+            PostToUi(() =>
+            {
+                ReconcileSummary = summary;
+                Revision++;
+            });
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            PostToUi(() =>
+            {
+                RoomError = ex.Message;
+                Revision++;
+            });
+        }
+    }
+
+    private static BadgeVariant ResolveVerificationBadgeVariant(BotGroupTurnVerificationState state) => state switch
+    {
+        BotGroupTurnVerificationState.Verified => BadgeVariant.Success,
+        BotGroupTurnVerificationState.NeedsVerification => BadgeVariant.Warning,
+        BotGroupTurnVerificationState.Unconfirmed => BadgeVariant.Danger,
+        _ => BadgeVariant.Secondary,
+    };
+
+    private static string FormatVerificationState(BotGroupTurnVerificationState state) => state switch
+    {
+        BotGroupTurnVerificationState.Verified => AwBotUiHelpers.L(AppLangResourceKind.BotGroupTurnVerified),
+        BotGroupTurnVerificationState.NeedsVerification => AwBotUiHelpers.L(AppLangResourceKind.BotGroupTurnNeedsVerification),
+        BotGroupTurnVerificationState.Unconfirmed => AwBotUiHelpers.L(AppLangResourceKind.BotGroupTurnUnconfirmed),
+        _ => string.Empty,
+    };
+
+    private static string? FormatTurnTokens(BotGroupTurn turn)
+    {
+        if (turn.Usage is not { } u)
+        {
+            return null;
+        }
+        var total = Math.Max(0, u.InputTokens) + Math.Max(0, u.CacheReadTokens) + Math.Max(0, u.CacheCreationTokens) + Math.Max(0, u.OutputTokens);
+        if (total <= 0)
+        {
+            return null;
+        }
+        var formatted = BotWorkItemMetrics.FormatTokens(total);
+        return u.IsIncremental ? $"{formatted} tok" : $"~{formatted} tok";
+    }
 
     private static string? FormatTurnDuration(BotGroupTurn turn)
     {

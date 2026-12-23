@@ -21,6 +21,7 @@ public sealed class BotScheduler : IDisposable
     public const int MaxSchedulesPerBot = 50;
     public const int MaxRecentRuns = 30;
     public const int MaxCompletedSchedulesPerBot = 100;
+    public const int DefaultStaleAfterMinutes = 30;
     public static readonly TimeSpan CompletedRetention = TimeSpan.FromDays(90);
     public const string MemoryMaintenanceCron = "0 3 * * *";
     public const int DefaultAutoCompactThresholdPercent = 80;
@@ -96,14 +97,22 @@ public sealed class BotScheduler : IDisposable
         IBotService bots,
         Func<IRuntimeSessionHost?> tabs,
         TimeProvider? time = null,
-        Func<Channels.BotChannelRuntime?>? channelRuntime = null)
+        Func<Channels.BotChannelRuntime?>? channelRuntime = null,
+        Func<string, string, BotWorkItemActivitySnapshot?>? activeWorkItemCheck = null)
     {
         _bots = bots;
         _tabs = tabs;
         _time = time ?? TimeProvider.System;
         _channelRuntime = channelRuntime;
+        ActiveWorkItemCheck = activeWorkItemCheck;
         _bots.Changed += OnBotsChanged;
     }
+
+    /// <summary>
+    /// Optional callback queried when a recurring schedule linked to a work item becomes due:
+    /// <c>(botId, workItemId)</c> → live activity snapshot used to coalesce redundant wake-ups (#426).
+    /// </summary>
+    public Func<string, string, BotWorkItemActivitySnapshot?>? ActiveWorkItemCheck { get; set; }
 
     /// <summary>Replaces delivery in tests: (bot, chat id, prompt text) → delivered.</summary>
     internal Func<BotDefinition, string, string, Task<bool>>? DeliverOverride { get; set; }
@@ -189,7 +198,7 @@ public sealed class BotScheduler : IDisposable
                 }
                 if (!needsMutation) continue;
 
-                var due = new List<(BotSchedule Schedule, DateTimeOffset RunAt)>();
+                var due = new List<(BotSchedule Schedule, DateTimeOffset RunAt, string? EscalationNotice)>();
                 _bots.MutateSchedules(bot.Id, list =>
                 {
                     var changed = false;
@@ -211,20 +220,86 @@ public sealed class BotScheduler : IDisposable
 
                         var scheduledAt = s.NextRunAt.Value;
                         var late = now - scheduledAt;
-                        s.LastRunAt = now;
-                        if (!s.IsBuiltIn && late > MaxLateness)
+                        string? escalationNotice = null;
+                        var coalesced = false;
+
+                        if (!s.IsBuiltIn && !string.IsNullOrWhiteSpace(s.WorkItemId))
                         {
-                            s.LastRunStatus = BotScheduleRunStatus.Missed;
-                            s.LastRunError = null;
-                            AppendRunRecord(s, scheduledAt, now, BotScheduleRunStatus.Missed, summary: null, error: null);
+                            var linkedItem = bot.Items.FirstOrDefault(i => string.Equals(i.Id, s.WorkItemId, StringComparison.Ordinal));
+                            if (linkedItem is { IsClosed: true } && s.StopWhenWorkItemClosed)
+                            {
+                                s.Enabled = false;
+                                s.IsCompleted = true;
+                                s.NextRunAt = null;
+                                changed = true;
+                                continue;
+                            }
+
+                            if (s.IsRecurring && late <= MaxLateness && s.CoalesceWhenActive)
+                            {
+                                var snapshot = ActiveWorkItemCheck?.Invoke(bot.Id, s.WorkItemId);
+                                if (snapshot is not null)
+                                {
+                                    var staleMinutes = Math.Clamp(s.StaleAfterMinutes ?? DefaultStaleAfterMinutes, 1, 24 * 60);
+                                    var staleThreshold = TimeSpan.FromMinutes(staleMinutes);
+                                    var itemNeedsYou = linkedItem?.Status == BotWorkItemStatus.NeedsYou;
+                                    var hasBlocker = itemNeedsYou || snapshot.HasBlocker;
+                                    var isFresh = snapshot.LastActivityAt is { } lastAt && (now - lastAt) <= staleThreshold;
+                                    var isStale = snapshot.HasActiveExecution && !isFresh;
+
+                                    if (snapshot.HasActiveExecution && !hasBlocker && !isStale)
+                                    {
+                                        var executors = snapshot.ActiveExecutors.Count > 0
+                                            ? string.Join(", ", snapshot.ActiveExecutors)
+                                            : "active worker";
+                                        var lastText = snapshot.LastActivityAt is { } last
+                                            ? TimeZoneInfo.ConvertTime(last, _time.LocalTimeZone).ToString("HH:mm", CultureInfo.InvariantCulture)
+                                            : "now";
+                                        var summary = $"Coalesced: {executors} actively progressing (last activity {lastText}).";
+                                        s.LastRunAt = now;
+                                        s.LastRunStatus = BotScheduleRunStatus.Coalesced;
+                                        s.LastRunError = null;
+                                        AppendRunRecord(s, scheduledAt, now, BotScheduleRunStatus.Coalesced, summary, error: null);
+                                        coalesced = true;
+                                    }
+                                    else if (hasBlocker)
+                                    {
+                                        var reason = !string.IsNullOrWhiteSpace(snapshot.BlockerSummary)
+                                            ? snapshot.BlockerSummary!
+                                            : itemNeedsYou ? "work item is waiting for owner input (needsYou)" : "execution blocker detected";
+                                        escalationNotice = $"[Follow-up escalation: {reason}]";
+                                    }
+                                    else if (isStale)
+                                    {
+                                        var idleSpan = snapshot.LastActivityAt is { } last
+                                            ? FormatCompactSpan(now - last)
+                                            : $">{staleMinutes}m";
+                                        var executors = snapshot.ActiveExecutors.Count > 0
+                                            ? $" ({string.Join(", ", snapshot.ActiveExecutors)})"
+                                            : string.Empty;
+                                        escalationNotice = $"[Follow-up escalation: no progress for {idleSpan}{executors}; stale threshold {staleMinutes}m exceeded]";
+                                    }
+                                }
+                            }
                         }
-                        else
+
+                        if (!coalesced)
                         {
-                            s.LastRunStatus = BotScheduleRunStatus.Sent;
-                            s.LastRunError = null;
-                            s.RunCount++;
-                            AppendRunRecord(s, scheduledAt, now, BotScheduleRunStatus.Sent, summary: null, error: null);
-                            due.Add((s, now));
+                            s.LastRunAt = now;
+                            if (!s.IsBuiltIn && late > MaxLateness)
+                            {
+                                s.LastRunStatus = BotScheduleRunStatus.Missed;
+                                s.LastRunError = null;
+                                AppendRunRecord(s, scheduledAt, now, BotScheduleRunStatus.Missed, summary: null, error: null);
+                            }
+                            else
+                            {
+                                s.LastRunStatus = BotScheduleRunStatus.Sent;
+                                s.LastRunError = null;
+                                s.RunCount++;
+                                AppendRunRecord(s, scheduledAt, now, BotScheduleRunStatus.Sent, summary: escalationNotice, error: null);
+                                due.Add((s, now, escalationNotice));
+                            }
                         }
 
                         if (s.IsRecurring)
@@ -252,9 +327,9 @@ public sealed class BotScheduler : IDisposable
                     return changed;
                 });
 
-                foreach (var (schedule, executedAt) in due)
+                foreach (var (schedule, executedAt, escalationNotice) in due)
                 {
-                    var (ok, error) = await DeliverAsync(bot.Id, schedule, executedAt).ConfigureAwait(true);
+                    var (ok, error) = await DeliverAsync(bot.Id, schedule, executedAt, escalationNotice).ConfigureAwait(true);
                     if (!ok)
                     {
                         RecordFailure(bot.Id, schedule, error, executedAt);
@@ -282,7 +357,9 @@ public sealed class BotScheduler : IDisposable
         DateTimeOffset? startsAt = null,
         DateTimeOffset? endsAt = null,
         int? maxRuns = null,
-        bool stopWhenWorkItemClosed = true)
+        bool stopWhenWorkItemClosed = true,
+        bool coalesceWhenActive = true,
+        int? staleAfterMinutes = null)
     {
         if (string.IsNullOrWhiteSpace(prompt)) throw new ArgumentException("prompt is required.");
         var hasCron = !string.IsNullOrWhiteSpace(cron);
@@ -324,6 +401,8 @@ public sealed class BotScheduler : IDisposable
             EndsAt = hasCron ? endsAt : null,
             MaxRuns = hasCron ? maxRuns : null,
             StopWhenWorkItemClosed = stopWhenWorkItemClosed,
+            CoalesceWhenActive = coalesceWhenActive,
+            StaleAfterMinutes = staleAfterMinutes is > 0 ? Math.Clamp(staleAfterMinutes.Value, 1, 24 * 60) : null,
             CreatedBy = createdBy,
             CreatedAt = now,
         };
@@ -372,7 +451,10 @@ public sealed class BotScheduler : IDisposable
         bool updateWorkItemId = false,
         bool? stopWhenWorkItemClosed = null,
         string? deliverToChannel = null,
-        bool updateDeliverToChannel = false)
+        bool updateDeliverToChannel = false,
+        bool? coalesceWhenActive = null,
+        int? staleAfterMinutes = null,
+        bool updateStaleAfterMinutes = false)
     {
         var bot = _bots.Bots.FirstOrDefault(b => b.Id == botId)
             ?? throw new ArgumentException("Unknown bot.");
@@ -427,6 +509,8 @@ public sealed class BotScheduler : IDisposable
             target.MaxRuns = nextMaxRuns;
             if (updateWorkItemId) target.WorkItemId = string.IsNullOrWhiteSpace(workItemId) ? null : workItemId.Trim();
             if (stopWhenWorkItemClosed is { } stop) target.StopWhenWorkItemClosed = stop;
+            if (coalesceWhenActive is { } coalesce) target.CoalesceWhenActive = coalesce;
+            if (updateStaleAfterMinutes) target.StaleAfterMinutes = staleAfterMinutes is > 0 ? Math.Clamp(staleAfterMinutes.Value, 1, 24 * 60) : null;
             if (updateDeliverToChannel) target.DeliverToChannel = string.IsNullOrWhiteSpace(deliverToChannel) ? null : deliverToChannel.Trim();
             if (enabled is { } nextEnabled) target.Enabled = nextEnabled;
 
@@ -551,7 +635,12 @@ public sealed class BotScheduler : IDisposable
         return bot.Chats.FirstOrDefault()?.Id;
     }
 
-    internal static string BuildEnvelope(BotSchedule schedule, BotDefinition? bot = null, DateTimeOffset? now = null, TimeZoneInfo? timeZone = null)
+    internal static string BuildEnvelope(
+        BotSchedule schedule,
+        BotDefinition? bot = null,
+        DateTimeOffset? now = null,
+        TimeZoneInfo? timeZone = null,
+        string? escalationNotice = null)
     {
         var label = schedule.Kind switch
         {
@@ -582,7 +671,9 @@ public sealed class BotScheduler : IDisposable
             }
             label += $" | Linked WorkItem #{wi.Number} “{wi.Title}” ({string.Join(", ", parts)})";
         }
-        return $"[Octopus scheduled run: {label}]\n{schedule.Prompt}";
+        return string.IsNullOrWhiteSpace(escalationNotice)
+            ? $"[Octopus scheduled run: {label}]\n{schedule.Prompt}"
+            : $"[Octopus scheduled run: {label}]\n{escalationNotice}\n{schedule.Prompt}";
     }
 
     private static string FormatCompactSpan(TimeSpan span)
@@ -592,13 +683,17 @@ public sealed class BotScheduler : IDisposable
         return $"{Math.Max(1, (int)span.TotalMinutes)}m";
     }
 
-    private async Task<(bool Ok, string? Error)> DeliverAsync(string botId, BotSchedule schedule, DateTimeOffset executedAt)
+    private async Task<(bool Ok, string? Error)> DeliverAsync(
+        string botId,
+        BotSchedule schedule,
+        DateTimeOffset executedAt,
+        string? escalationNotice = null)
     {
         var bot = _bots.Bots.FirstOrDefault(b => b.Id == botId);
         if (bot is null) return (false, "The bot no longer exists.");
         var chatId = ResolveTargetChatId(bot, schedule);
         if (chatId is null) return (false, "The bot has no chat to run in.");
-        var text = BuildEnvelope(schedule, bot, executedAt, _time.LocalTimeZone);
+        var text = BuildEnvelope(schedule, bot, executedAt, _time.LocalTimeZone, escalationNotice);
 
         try
         {
@@ -1062,6 +1157,125 @@ public sealed class BotScheduler : IDisposable
             changed = true;
         }
         return changed;
+    }
+
+    /// <summary>
+    /// Builds a live activity snapshot for <paramref name="workItemId"/> by combining the bot's own item/chat state
+    /// with any linked active or failed Bot Group turns (#426).
+    /// </summary>
+    public static BotWorkItemActivitySnapshot? BuildWorkItemActivitySnapshot(
+        IBotService bots,
+        Groups.IBotGroupService? groups,
+        IRuntimeSessionHost? sessionHost,
+        string botId,
+        string workItemId)
+    {
+        var bot = bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+        var item = bot?.Items.FirstOrDefault(i => string.Equals(i.Id, workItemId, StringComparison.Ordinal));
+        if (bot is null)
+        {
+            return null;
+        }
+
+        List<string> executors = [];
+        DateTimeOffset? lastActivity = null;
+        var hasBlocker = item?.Status == BotWorkItemStatus.NeedsYou;
+        var blockerSummary = hasBlocker ? $"work item #{item!.Number} needs owner input" : null;
+
+        // 1. Check the bot's linked chat (if any) for active execution.
+        if (item is not null && !string.IsNullOrWhiteSpace(item.ChatId))
+        {
+            var chat = bot.Chats.FirstOrDefault(c => string.Equals(c.Id, item.ChatId, StringComparison.Ordinal));
+            if (chat is not null)
+            {
+                if (chat.Status == BotChatStatus.NeedsYou)
+                {
+                    hasBlocker = true;
+                    blockerSummary ??= $"chat \"{chat.DisplayTitle}\" needs owner input";
+                }
+                else if (chat.Status == BotChatStatus.Working)
+                {
+                    executors.Add(bot.Name);
+                    if (lastActivity is null || chat.LastActivityAt > lastActivity)
+                    {
+                        lastActivity = chat.LastActivityAt;
+                    }
+                }
+                else if (sessionHost?.FindConversationTarget(chat.Id) is { } target)
+                {
+                    var (isStreaming, _, _) = target.GetLiveTurnSummary(includeToolTitle: false);
+                    if (isStreaming)
+                    {
+                        executors.Add(bot.Name);
+                        if (lastActivity is null || chat.LastActivityAt > lastActivity)
+                        {
+                            lastActivity = chat.LastActivityAt;
+                        }
+                    }
+                }
+            }
+        }
+
+        // 2. Check linked Bot Group turns and pending approvals.
+        if (groups is not null)
+        {
+            var groupList = groups.Groups;
+            for (var g = 0; g < groupList.Count; g++)
+            {
+                var group = groupList[g];
+                var pendingApprovals = groups.GetPendingApprovals(group.Id);
+                if (pendingApprovals.Count > 0)
+                {
+                    foreach (var ap in pendingApprovals)
+                    {
+                        if (string.Equals(ap.BotId, botId, StringComparison.Ordinal))
+                        {
+                            hasBlocker = true;
+                            blockerSummary ??= $"pending approval in {group.Name}: {ap.Title}";
+                            break;
+                        }
+                    }
+                }
+
+                var turns = groups.GetLinkedWorkItemTurns(group.Id, workItemId);
+                for (var t = 0; t < turns.Count; t++)
+                {
+                    var turn = turns[t];
+                    var turnAt = turn.LastActivityAt ?? turn.CompletedAt ?? turn.StartedAt ?? turn.CreatedAt;
+                    if (lastActivity is null || turnAt > lastActivity)
+                    {
+                        lastActivity = turnAt;
+                    }
+
+                    if (turn.Status is BotGroupTurnStatus.Running or BotGroupTurnStatus.Queued)
+                    {
+                        if (!executors.Contains(turn.BotName, StringComparer.Ordinal))
+                        {
+                            executors.Add(turn.BotName);
+                        }
+                    }
+                    else if (turn.Status == BotGroupTurnStatus.Failed)
+                    {
+                        hasBlocker = true;
+                        blockerSummary ??= !string.IsNullOrWhiteSpace(turn.Error)
+                            ? $"{turn.BotName} failed: {turn.Error}"
+                            : $"{turn.BotName} failed";
+                    }
+                }
+            }
+        }
+
+        if (executors.Count == 0 && !hasBlocker && lastActivity is null)
+        {
+            return null;
+        }
+
+        return new BotWorkItemActivitySnapshot(
+            HasActiveExecution: executors.Count > 0,
+            ActiveExecutors: executors,
+            LastActivityAt: lastActivity,
+            HasBlocker: hasBlocker,
+            BlockerSummary: blockerSummary);
     }
 
     public void Dispose()

@@ -1971,6 +1971,13 @@
     <unit id="BotGroupTurnQueued"><segment><source>Queued</source></segment></unit>
     <unit id="BotGroupTurnRunning"><segment><source>Working…</source></segment></unit>
     <unit id="BotGroupTurnCompleted"><segment><source>Done</source></segment></unit>
+    <unit id="BotGroupTurnVerified"><segment><source>Verified</source></segment></unit>
+    <unit id="BotGroupTurnNeedsVerification"><segment><source>Needs Check</source></segment></unit>
+    <unit id="BotGroupTurnUnconfirmed"><segment><source>Unconfirmed</source></segment></unit>
+    <unit id="BotGroupTurnDuplicateWarning"><segment><source>Duplicate dispatch</source></segment></unit>
+    <unit id="BotGroupReconcileStatus"><segment><source>Reconcile turn status</source></segment></unit>
+    <unit id="BotGroupReconcileSummary"><segment><source>{0} active · {1} reconciled</source></segment></unit>
+    <unit id="BotScheduleRunCoalesced"><segment><source>Coalesced</source></segment></unit>
     <unit id="BotGroupTurnStopped"><segment><source>Stopped</source></segment></unit>
     <unit id="BotGroupTurnFailed"><segment><source>Failed</source></segment></unit>
     <unit id="BotGroupTurnStop"><segment><source>Stop</source></segment></unit>

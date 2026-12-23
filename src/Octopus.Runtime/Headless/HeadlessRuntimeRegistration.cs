@@ -322,7 +322,13 @@ public static class HeadlessRuntimeRegistration
         services.AddSingleton(sp => new BotScheduler(
             sp.GetRequiredService<IBotService>(),
             () => sp.GetService<IRuntimeSessionHost>(),
-            channelRuntime: () => sp.GetService<BotChannelRuntime>()));
+            channelRuntime: () => sp.GetService<BotChannelRuntime>(),
+            activeWorkItemCheck: (botId, workItemId) => BotScheduler.BuildWorkItemActivitySnapshot(
+                sp.GetRequiredService<IBotService>(),
+                sp.GetService<IBotGroupService>(),
+                sp.GetService<IRuntimeSessionHost>(),
+                botId,
+                workItemId)));
         services.AddSingleton(sp => new BotChannelRuntime(
             sp.GetRequiredService<IBotService>(),
             sp.GetRequiredService<IBotChannelStore>(),
@@ -339,7 +345,10 @@ public static class HeadlessRuntimeRegistration
             channelRuntime: () => sp.GetService<BotChannelRuntime>(),
             sessionHost: () => sp.GetService<IRuntimeSessionHost>(),
             agentCatalog: () => sp.GetService<IAgentCatalog>(),
-            agentScanner: () => sp.GetService<IAgentScanner>()));
+            agentScanner: () => sp.GetService<IAgentScanner>())
+        {
+            GroupServiceProvider = () => sp.GetService<IBotGroupService>(),
+        });
 
         // Project-level scheduled tasks
         services.AddSingleton(sp => new HeadlessProjectScheduler(

@@ -1972,6 +1972,13 @@
     <unit id="BotGroupTurnQueued"><segment><source>Queued</source><target state="translated">排队中</target></segment></unit>
     <unit id="BotGroupTurnRunning"><segment><source>Working…</source><target state="translated">处理中…</target></segment></unit>
     <unit id="BotGroupTurnCompleted"><segment><source>Done</source><target state="translated">已完成</target></segment></unit>
+    <unit id="BotGroupTurnVerified"><segment><source>Verified</source><target state="translated">已核验</target></segment></unit>
+    <unit id="BotGroupTurnNeedsVerification"><segment><source>Needs Check</source><target state="translated">待核验</target></segment></unit>
+    <unit id="BotGroupTurnUnconfirmed"><segment><source>Unconfirmed</source><target state="translated">未确认</target></segment></unit>
+    <unit id="BotGroupTurnDuplicateWarning"><segment><source>Duplicate dispatch</source><target state="translated">重复派发</target></segment></unit>
+    <unit id="BotGroupReconcileStatus"><segment><source>Reconcile turn status</source><target state="translated">核对执行状态</target></segment></unit>
+    <unit id="BotGroupReconcileSummary"><segment><source>{0} active · {1} reconciled</source><target state="translated">{0} 进行中 · 已核对 {1} 项</target></segment></unit>
+    <unit id="BotScheduleRunCoalesced"><segment><source>Coalesced</source><target state="translated">已合并</target></segment></unit>
     <unit id="BotGroupTurnStopped"><segment><source>Stopped</source><target state="translated">已停止</target></segment></unit>
     <unit id="BotGroupTurnFailed"><segment><source>Failed</source><target state="translated">失败</target></segment></unit>
     <unit id="BotGroupTurnStop"><segment><source>Stop</source><target state="translated">停止</target></segment></unit>
