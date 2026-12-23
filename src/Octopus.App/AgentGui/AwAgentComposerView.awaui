@@ -223,14 +223,17 @@
         }
 
         <div @key="@("composer-input-host")" class="aw-composer-input-host" data-slot="composer-input-host" @onkeydown="HandleComposerKeyDown">
-            <div @key="@("composer-input-grow")" class="aw-composer-input-grow">
+            <div @key="@("composer-input-grow")"
+                 class="aw-composer-input-grow"
+                 data-slot="composer-input-scroll"
+                 style="@($"max-height: {AwComposerState.ComposerHeightForRows(AwComposerState.MaxComposerRows)}px;")">
                 <NativeTextArea @key="@("composer-textarea")"
                                 Ref="@_composerInputRef"
                                 Value="@State.InputText"
                                 Disabled="@(!State.IsInputEnabled)"
                                 Placeholder="@State.EffectiveComposerPlaceholder"
                                 HighlightSpans="@BuildMentionHighlightSpans()"
-                                Style="@($"min-height: {Math.Max(1, State.ComposerRows) * 22 + 20}px; width: 100%;")"
+                                Style="@($"min-height: {AwComposerState.ComposerHeightForRows(State.ComposerRows)}px; width: 100%;")"
                                 OnInput="HandleNativeInputChanged"
                                 OnSelectionChange="HandleComposerSelectionChanged"
                                 OnPaste="HandleComposerPaste" />

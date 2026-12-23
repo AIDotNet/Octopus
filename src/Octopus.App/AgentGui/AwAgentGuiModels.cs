@@ -4310,6 +4310,13 @@ public sealed partial class AwComposerState : ObservableObject
     public const int MaxComposerRows = 12;
     public const int DefaultComposerRows = 2;
 
+    // Row height and vertical padding the composer textarea is sized with. The scroll cap uses the same numbers so that
+    // "12 rows" means the same thing for the minimum height and for the point where the scrollbar appears.
+    public const int ComposerRowHeightPx = 22;
+    public const int ComposerVerticalPaddingPx = 20;
+
+    public static int ComposerHeightForRows(int rows) => (Math.Max(1, rows) * ComposerRowHeightPx) + ComposerVerticalPaddingPx;
+
     private int _composerRows = DefaultComposerRows;
 
     [ObservableProperty]

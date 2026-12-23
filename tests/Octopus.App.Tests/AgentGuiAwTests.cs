@@ -470,6 +470,29 @@ public sealed class AgentGuiAwTests
     }
 
     [Fact]
+    public void Composer_caps_long_input_at_max_rows_inside_a_scroll_container()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwComposerState
+        {
+            InputText = string.Join('\n', Enumerable.Range(0, 80).Select(i => $"line {i}")),
+        };
+        var view = new AwAgentComposerView { State = state };
+        using var mounted = session.MountNode(view, new Size(760, 900));
+        session.PumpFrames(3);
+
+        var scroll = Assert.IsType<Element>(FindBySlot(mounted.Root.RootElement, "composer-input-scroll"));
+        var cap = AwComposerState.ComposerHeightForRows(AwComposerState.MaxComposerRows);
+        Assert.Equal(284, cap);
+        Assert.InRange(scroll.GetBoundingRect().Height, 1f, cap + 1f);
+        var textarea = Assert.IsType<InputElement>(FindFirstInputElement(scroll));
+        Assert.True(
+            textarea.GetBoundingRect().Height > cap + 50f,
+            $"Expected the textarea to grow past the cap inside the scroll box, got {textarea.GetBoundingRect().Height}");
+    }
+
+    [Fact]
     public void Composer_renders_prompt_suggestion_inline_as_placeholder_with_tab_badge()
     {
         using var session = AwTestApp.Fresh();
@@ -1066,6 +1089,24 @@ public sealed class AgentGuiAwTests
 
         loginView.PasteToTerminal("ABCD-1234");
         Assert.Equal("ABCD-1234", loginPasted);
+    }
+
+    private static Element? FindFirstInputElement(Element root)
+    {
+        if (root is InputElement)
+        {
+            return root;
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindFirstInputElement(child) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 
     private static Element? FindBySlot(Element root, string slotName)

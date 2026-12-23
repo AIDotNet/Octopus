@@ -2356,6 +2356,17 @@
     flex-direction: column;
     flex: 1;
     min-width: 0;
+    /* AwAUI's textarea is laid out as a paragraph box, not a scroll container: it only scrolls when wrapped in one.
+       max-height is set inline from AwComposerState.MaxComposerRows. */
+    overflow-y: auto;
+    overflow-x: hidden;
+}
+
+.aw-composer-input-grow .arc-textarea,
+.aw-composer-input-grow .arc-textarea-field,
+.aw-composer-input-grow textarea {
+    field-sizing: content;
+    flex-shrink: 0;
 }
 
 /* Make nested ArcTextarea frameless inside ComposerCard without clipping left edge */
