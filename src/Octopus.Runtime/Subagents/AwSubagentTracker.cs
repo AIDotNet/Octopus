@@ -1,21 +1,39 @@
 using System.Collections.Concurrent;
 using Octopus.Acp.Protocol;
 using Octopus.Agents.Subagents;
-using Octopus.App.Platform;
 
 namespace Octopus.App.AgentGui.Live;
 
+/// <summary>Where a <see cref="AwSubagentTracker"/> keeps its rows, and how it gets back to the thread (or lock) that guards them.</summary>
+internal interface IAwSubagentTrackerOwner
+{
+    IList<AwSubagentActivityItem> Items { get; }
+
+    string AgentId { get; }
+
+    /// <summary>False when nothing can bring a timer's work back safely; elapsed times and transcripts then stand still.</summary>
+    bool CanSchedule { get; }
+
+    void NotifyChanged();
+
+    void NotifyElapsedChanged();
+
+    void Post(Action action);
+
+    Task InvokeAsync(Action action);
+}
+
 /// <summary>
-/// Follows the subagents of one agent session into <see cref="AwActivityTrayState.Subagents"/>: launch frames, events of
-/// child sessions, management tools (stop, wait, resume), and for Antigravity, which reports none of that over ACP, the
-/// transcripts it writes on this computer. Everything but <see cref="IsKnownChildSession"/> runs on the UI thread.
+/// Follows the subagents of one agent session into the rows of its owner: launch frames, events of child sessions,
+/// management tools (stop, wait, resume), and for Antigravity, which reports none of that over ACP, the transcripts it
+/// writes on this computer. Everything but <see cref="IsKnownChildSession"/> runs where the owner allows access to its
+/// rows: the UI thread of the desktop app, or under the lock of a conversation without a UI.
 /// </summary>
 internal sealed class AwSubagentTracker : IDisposable
 {
     private static readonly TimeSpan TickInterval = TimeSpan.FromSeconds(1);
 
-    private readonly AwAgentGuiTabState _state;
-    private readonly AwUiDispatcher? _dispatcher;
+    private readonly IAwSubagentTrackerOwner _owner;
     private readonly TimeProvider _timeProvider;
 
     // Launch tool-call id, child session or thread id, and Antigravity conversation id of each subagent -> its row id.
@@ -34,10 +52,9 @@ internal sealed class AwSubagentTracker : IDisposable
     private ITimer? _timer;
     private volatile bool _disposed;
 
-    public AwSubagentTracker(AwAgentGuiTabState state, AwUiDispatcher? dispatcher, TimeProvider timeProvider)
+    public AwSubagentTracker(IAwSubagentTrackerOwner owner, TimeProvider timeProvider)
     {
-        _state = state;
-        _dispatcher = dispatcher;
+        _owner = owner;
         _timeProvider = timeProvider;
     }
 
@@ -47,7 +64,7 @@ internal sealed class AwSubagentTracker : IDisposable
     /// <summary>Antigravity data directory override, so tests never read the real one.</summary>
     internal string? AntigravityDataDir { get; set; }
 
-    private IList<AwSubagentActivityItem> Items => _state.ActivityTray.Subagents;
+    private IList<AwSubagentActivityItem> Items => _owner.Items;
 
     private DateTimeOffset Now => _timeProvider.GetUtcNow();
 
@@ -179,7 +196,7 @@ internal sealed class AwSubagentTracker : IDisposable
 
     public void HandleTitle(string sessionId, string? title)
     {
-        if (Find(sessionId) is { } id && AwWorkFormat.ToSingleLine(title) is { } line)
+        if (Find(sessionId) is { } id && SubagentText.ToSingleLine(title) is { } line)
         {
             Change(id, item => item with { Description = line });
         }
@@ -238,7 +255,7 @@ internal sealed class AwSubagentTracker : IDisposable
 
         if (removed)
         {
-            _state.ActivityTray.NotifyDerivedChanged();
+            _owner.NotifyChanged();
         }
     }
 
@@ -278,7 +295,7 @@ internal sealed class AwSubagentTracker : IDisposable
             BindSpawn(id, spawn);
         }
 
-        if (string.Equals(update.Status, "completed", StringComparison.OrdinalIgnoreCase) && HasAntigravityWork() && _dispatcher is not null)
+        if (string.Equals(update.Status, "completed", StringComparison.OrdinalIgnoreCase) && HasAntigravityWork() && _owner.CanSchedule)
         {
             _ = PollAsync(finalizeMissing: false);
         }
@@ -392,13 +409,13 @@ internal sealed class AwSubagentTracker : IDisposable
         Items.Add(new AwSubagentActivityItem(
             id,
             string.IsNullOrWhiteSpace(agentType) ? "subagent" : agentType.Trim(),
-            _state.AgentId,
+            _owner.AgentId,
             Now)
         {
-            Description = AwWorkFormat.ToSingleLine(description) ?? string.Empty,
+            Description = SubagentText.ToSingleLine(description) ?? string.Empty,
         });
         _aliases[id] = id;
-        _state.ActivityTray.NotifyDerivedChanged();
+        _owner.NotifyChanged();
         UpdateTimer();
         return id;
     }
@@ -448,7 +465,7 @@ internal sealed class AwSubagentTracker : IDisposable
             if (!next.Equals(Items[i]))
             {
                 Items[i] = next;
-                _state.ActivityTray.NotifyDerivedChanged();
+                _owner.NotifyChanged();
                 UpdateTimer();
             }
 
@@ -460,8 +477,7 @@ internal sealed class AwSubagentTracker : IDisposable
 
     private void UpdateTimer()
     {
-        // Without a dispatcher (unit tests) a timer would change UI state from a pool thread.
-        if (_dispatcher is null)
+        if (!_owner.CanSchedule)
         {
             return;
         }
@@ -484,19 +500,19 @@ internal sealed class AwSubagentTracker : IDisposable
 
     private void PostTick()
     {
-        if (_disposed || _dispatcher is null || _dispatcher.IsShutDown)
+        if (_disposed)
         {
             return;
         }
 
-        _dispatcher.Post(() =>
+        _owner.Post(() =>
         {
             if (_disposed)
             {
                 return;
             }
 
-            _state.ActivityTray.NotifyElapsedChanged();
+            _owner.NotifyElapsedChanged();
             if (HasAntigravityWork())
             {
                 _ = PollAsync(finalizeMissing: false);
@@ -656,17 +672,7 @@ internal sealed class AwSubagentTracker : IDisposable
     private void ApplyMessage(string id, AgySubagentMessage message) =>
         Change(id, item => item.Finish(message.IsError ? SubagentState.Failed : SubagentState.Done, message.Content, Now));
 
-    private Task InvokeAsync(Action action)
-    {
-        if (_dispatcher is null || _dispatcher.CheckAccess())
-        {
-            action();
-            return Task.CompletedTask;
-        }
-
-        // Nothing drains the queue after shutdown, so waiting on it would never end.
-        return _dispatcher.IsShutDown ? Task.CompletedTask : _dispatcher.InvokeAsync(action);
-    }
+    private Task InvokeAsync(Action action) => _owner.InvokeAsync(action);
 
     public void Dispose()
     {

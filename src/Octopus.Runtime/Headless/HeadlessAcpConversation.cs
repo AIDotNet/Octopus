@@ -8,6 +8,7 @@ using Octopus.Agents.Mcp;
 using Octopus.Agents.Providers;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
+using Octopus.App.AgentGui.Live;
 using Octopus.App.Bots;
 using Octopus.App.Collab;
 using Octopus.App.Plugins;
@@ -368,6 +369,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             : Blank(item.Launch?.Effort) ?? Blank(profile.Effort);
         _pendingInitialPrompt = Blank(item.Launch?.Prompt);
         _composer = BuildComposerLocked();
+        _subagentOwner = new SubagentOwner(this);
+        _subagentTracker = new AwSubagentTracker(_subagentOwner, TimeProvider.System);
         _telemetry?.RegisterSession(item.Id, definition.Id, definition.Name, _selectedModelId);
     }
 
@@ -405,7 +408,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             {
                 return _state switch
                 {
-                    AcpStates.Working or AcpStates.Connecting => ItemActivities.Working,
+                    AcpStates.Working => ItemActivities.Working,
                     AcpStates.Waiting => ItemActivities.Waiting,
                     AcpStates.Error => ItemActivities.Error,
                     _ => ItemActivities.Idle,
@@ -957,6 +960,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             try { await session.DisposeAsync().ConfigureAwait(false); } catch { }
         }
 
+        DisposeSubagents();
         DisposeSessionMcpLeases();
         _telemetry?.Remove(_item.Id);
         _lifecycleCts.Dispose();
@@ -969,9 +973,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     /// </summary>
     public async Task ResetConversationAsync()
     {
-        IAcpSession? oldSession;
-        Action<AcpRuntimeEvent>? oldHandler;
-        CancellationTokenSource? oldConnectCts;
+        DetachedSession detached;
         CancellationTokenSource? oldTurnCts;
         List<PendingPermission> permissions;
         List<PendingQuestion> questions;
@@ -983,20 +985,13 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         lock (_gate)
         {
             if (_disposed) return;
-            Interlocked.Increment(ref _connectEpoch);
 
-            oldSession = _session;
-            _session = null;
-            oldHandler = _sessionEventHandler;
-            _sessionEventHandler = null;
-            oldConnectCts = _connectCts;
-            _connectCts = null;
+            detached = DetachSessionLocked();
             oldTurnCts = _activeTurnCts;
             _activeTurnCts = null;
             _activePrompt = null;
             _isTurnActive = false;
             _manualStopRequested = true;
-            _connectTask = null;
 
             removedIds = [.. _entries.Select(static e => e.Id)];
             _entries.Clear();
@@ -1012,6 +1007,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             _pendingQuestions.Clear();
 
             _resumeSessionId = null;
+            _pendingHandoff = null;
             _item.AcpSessionId = null;
             _item.Launch?.SessionId = null;
             _contextUsed = 0;
@@ -1026,6 +1022,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             hasSubscribers = _subscribers.Count > 0;
         }
 
+        ForgetSubagents();
         foreach (var p in permissions)
         {
             p.Tcs.TrySetResult(null);
@@ -1044,15 +1041,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         }
 
         try { oldTurnCts?.Cancel(); } catch { }
-        try { oldConnectCts?.Cancel(); } catch { }
-        try { oldConnectCts?.Dispose(); } catch { }
-
-        if (oldSession is not null)
-        {
-            if (oldHandler is not null) oldSession.EventReceived -= oldHandler;
-            try { await oldSession.DisposeAsync().ConfigureAwait(false); } catch { }
-        }
-        DisposeSessionMcpLeases();
+        await DisposeDetachedSessionAsync(detached).ConfigureAwait(false);
 
         Broadcast(new AcpUpdateMessage
         {
@@ -1242,6 +1231,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 _composer = BuildComposerLocked();
             }
 
+            FollowSubagentsOf(started.SessionId);
             if (Volatile.Read(ref _connectEpoch) == epoch && !string.IsNullOrWhiteSpace(persistedSessionId))
             {
                 _item.AcpSessionId = persistedSessionId;
@@ -1386,6 +1376,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     private void SetConnectError(string message, long epoch)
     {
         List<QueuedPromptItem> dropped;
+        var restored = new List<AcpEntryMessage>();
         lock (_gate)
         {
             if (_disposed || Volatile.Read(ref _connectEpoch) != epoch) return;
@@ -1396,6 +1387,10 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             _errorText = message;
             dropped = [.. _queuedPrompts];
             _queuedPrompts.Clear();
+            foreach (var retried in dropped.Where(static p => p.KeepOnFailure))
+            {
+                restored.AddRange(RestoreRetriedPromptLocked(retried, message));
+            }
         }
 
         for (var i = 0; i < dropped.Count; i++)
@@ -1409,6 +1404,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         Broadcast(new AcpUpdateMessage
         {
             ItemId = _item.Id,
+            Upserts = restored,
             State = AcpStates.Error,
             StatusDetail = "",
             ErrorText = message,
@@ -1481,6 +1477,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         string? afterUserId;
         string? previousPermission = null;
         string? selectedModel;
+        string? handoff;
         using var turnCts = CancellationTokenSource.CreateLinkedTokenSource(_lifecycleCts.Token);
 
         lock (_gate)
@@ -1506,6 +1503,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 Attachments = attachmentNames,
             };
             AppendEntryLocked(userEntry);
+            _sentPrompts.AddOrUpdate(userEntry, prompt);
 
             assistantEntry = new AcpEntryMessage
             {
@@ -1522,6 +1520,9 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             _state = AcpStates.Working;
             _statusDetail = null;
             _errorText = null;
+            handoff = _pendingHandoff;
+            _pendingHandoff = null;
+            _handoffTried |= handoff is not null;
 
             AcpComposerMessage? clearedComposer = null;
             if (_promptSuggestion is not null)
@@ -1540,11 +1541,13 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                     State = AcpStates.Working,
                     StatusDetail = "",
                     ErrorText = "",
+                    PendingHandoffBanner = handoff is null ? null : "",
                     Composer = clearedComposer,
                 };
             }
         }
 
+        BeginSubagentTurn();
         if (startUpdate is not null) Broadcast(startUpdate);
         _telemetry?.RecordTurnStart(_item.Id, _definition.Id, _definition.Name, selectedModel);
         TurnStarted?.Invoke(_item.Id, prompt.OperationId);
@@ -1558,7 +1561,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
 
         try
         {
-            var result = await session.PromptAsync(prompt.AgentText ?? prompt.Text, attachments.Count > 0 ? attachments : null, turnCts.Token).ConfigureAwait(false);
+            var result = await session.PromptAsync(WithHandoff(handoff, prompt.AgentText ?? prompt.Text), attachments.Count > 0 ? attachments : null, turnCts.Token).ConfigureAwait(false);
             stopReason = Blank(result.StopReason);
             stopKind = ClassifyStopKind(stopReason, _manualStopRequested);
             turnUsage = result.Usage;
@@ -1573,6 +1576,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             errorText = ex.Message;
             transportLost = !session.IsConnected || ex is AcpConnectionClosedException;
             stopKind = transportLost ? AcpStopKinds.TransportLost : AcpStopKinds.Error;
+            RestoreHandoff(handoff, userEntry);
         }
 
         AcpEntryMessage? finishedSnapshot = null;
@@ -1581,6 +1585,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         double elapsedSeconds;
         var wasCancelled = string.Equals(stopKind, AcpStopKinds.ManualStop, StringComparison.Ordinal)
             || string.Equals(stopKind, AcpStopKinds.Cancelled, StringComparison.Ordinal);
+        EndSubagentTurn(interrupted: wasCancelled || errorText is not null);
 
         lock (_gate)
         {
@@ -1670,6 +1675,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
 
     private void OnRuntimeEvent(AcpRuntimeEvent evt)
     {
+        TrackSubagents(evt);
         if (evt is AcpSubagentUpdatedEvent or AcpSessionMessageEvent)
         {
             return;
@@ -1834,10 +1840,16 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 _composer = BuildComposerLocked();
                 clearedComposer = CloneComposer(_composer);
             }
-            if (_entries.Count == 0 && clearedComposer is null) return;
-            removed = [.. _entries.Select(static e => e.Id)];
-            _entries.Clear();
-            _activeAssistant = null;
+            // The agent has not seen the seeded entries of a fork yet, so its history cannot replace them.
+            var keepsEntries = _entries.Count == 0 || (_pendingHandoff is not null && !_handoffTried);
+            if (keepsEntries && clearedComposer is null) return;
+            removed = [];
+            if (!keepsEntries)
+            {
+                removed.AddRange(_entries.Select(static e => e.Id));
+                _entries.Clear();
+                _activeAssistant = null;
+            }
         }
 
         Broadcast(new AcpUpdateMessage
@@ -1911,7 +1923,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
                 Id = NextEntryIdLocked(),
                 Kind = AcpEntryKinds.User,
                 AfterId = afterId,
-                Text = TruncateText(text, AcpLimits.TextChars),
+                Text = TruncateText(WithoutHandoff(text), AcpLimits.TextChars),
             };
             AppendEntryLocked(entry);
             _activeAssistant = null;
@@ -2247,6 +2259,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         AcpEntryMessage? finishedEntry = null;
         AcpComposerMessage? clearedComposer = null;
         var errorMessage = Blank(reason.Message) ?? "Agent connection closed.";
+        EndSubagentTurn(interrupted: true);
 
         lock (_gate)
         {
@@ -2685,12 +2698,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         // Permissions
         var permMap = _definition.Acp?.PermissionModes;
         var permValues = permMap?.Values.ToHashSet(StringComparer.OrdinalIgnoreCase);
-        var supportsClientFull = permMap?.ContainsKey(PermissionModes.Full) != true
-            && (_definition.Acp?.FullAccessArgs is { Count: > 0 }
-                || _definition.Capabilities.Permission?.Modes.ContainsKey(PermissionModes.Full) == true);
-        var supportedPerms = permMap is { Count: > 0 }
-            ? PermissionModes.All.Where(p => permMap.ContainsKey(p) || (p == PermissionModes.Full && supportsClientFull)).ToList()
-            : [PermissionModes.Default, PermissionModes.AcceptEdits, PermissionModes.DontAsk, PermissionModes.Full];
+        var supportedPerms = _definition.GuiPermissionModes();
 
         if (permOpt is not null)
         {
@@ -2698,10 +2706,7 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             if (!string.IsNullOrWhiteSpace(permOpt.CurrentValue) && permMap is { Count: > 0 })
             {
                 var matched = permMap.FirstOrDefault(kv => string.Equals(kv.Value, permOpt.CurrentValue, StringComparison.OrdinalIgnoreCase)).Key;
-                if (!string.IsNullOrEmpty(matched)
-                    && !(supportsClientFull
-                        && string.Equals(_permissionMode, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
-                        && matched is PermissionModes.Default or PermissionModes.AcceptEdits))
+                if (!string.IsNullOrEmpty(matched) && !_definition.KeepsPermissionSelection(_permissionMode, matched))
                 {
                     _permissionMode = matched;
                 }
@@ -2913,6 +2918,8 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             Composer = CloneComposer(_composer),
             Tasks = _tasks is { Count: > 0 } ? [.. _tasks.Select(CloneWorkflowTask)] : null,
             SwitchableAgents = switchable is { Count: > 0 } ? switchable : null,
+            Subagents = BuildSubagents() is { Count: > 0 } subagents ? subagents : null,
+            PendingHandoffBanner = _pendingHandoff is null ? null : PendingHandoffNotice,
             Telemetry = BuildTelemetryLocked(),
             CanFork = _session?.Initialized?.AgentCapabilities?.SessionCapabilities?.SupportsFork == true,
             CanListSessions = _session?.Initialized?.AgentCapabilities?.SessionCapabilities?.SupportsList == true,
@@ -3642,7 +3649,9 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
         string? CollabDeliveryId = null,
         string? PermissionOverride = null,
         // What the model receives when it differs from Text (the display text): e.g. the prompt plus the mention block.
-        string? AgentText = null);
+        string? AgentText = null,
+        // Already removed from the timeline once, so it goes back there if the agent cannot start.
+        bool KeepOnFailure = false);
 
     private sealed record PendingPermission(
         AcpPermissionRequest Request,

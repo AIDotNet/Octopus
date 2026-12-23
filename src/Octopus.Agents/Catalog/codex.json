@@ -146,12 +146,15 @@
     },
     // codex-acp 2.12 reports read-only / workspace-write / agent / agent-full-access, each an approval + sandbox
     // preset, i.e. the same thing as the Permission picker. read-only asks before edits ("on-request"),
-    // workspace-write edits the workspace freely, agent is "Auto review". There is no plan or dontAsk mode.
+    // workspace-write edits the workspace freely, agent is "Auto review". There is no plan mode. Don't Ask has no
+    // preset of its own either: it stays in read-only and Octopus rejects the requests. Keep "default" ahead of it,
+    // so that a reported read-only reads as Ask unless Don't Ask is selected.
     "permissionStrategy": "agentMode",
     "permissionModes": {
       "default": "read-only",
       "acceptEdits": "workspace-write",
       "auto": "agent",
+      "dontAsk": "read-only",
       "full": "agent-full-access"
     }
   }

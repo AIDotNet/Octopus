@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Text.Json.Nodes;
 using AwA.Arc;
+using AwA.Arc.Terminal;
+using AwAUI;
 using Octopus.App.Appearance;
 using Octopus.App.Appearance.Overlays;
 using Octopus.Core.Plugins;
@@ -8,6 +10,7 @@ using Octopus.Plugins.Catalog;
 using Octopus.Plugins.Runtime;
 using Octopus.Plugins.Themes;
 using Octopus.Storage;
+using Octopus.Terminal.AwAUI;
 
 namespace Octopus.App.Plugins.Live;
 
@@ -18,6 +21,8 @@ namespace Octopus.App.Plugins.Live;
 /// </summary>
 public sealed class AwPluginThemesHost : IDisposable
 {
+    private const string BuiltinDefaultTerminalKey = "__default__";
+
     private readonly IPluginCatalog _catalog;
     private readonly IPluginStateStore _state;
     private readonly ISettingsStore _settings;
@@ -28,6 +33,7 @@ public sealed class AwPluginThemesHost : IDisposable
     private readonly ConcurrentDictionary<string, ThemeDefinition> _overrides = new(StringComparer.Ordinal);
     private readonly Lock _applyGate = new();
     private bool _lastDark;
+    private bool _lastReduceTransparency;
     private bool _disposed;
 
     public AwPluginThemesHost(
@@ -45,6 +51,7 @@ public sealed class AwPluginThemesHost : IDisposable
         _effectsState = effectsState;
         _managerAccessor = managerAccessor;
         _lastDark = _themeService.IsDark;
+        _lastReduceTransparency = _themeService.WindowGlassRuntime.ReduceTransparency;
 
         _catalog.Changed += OnContributionsChanged;
         _state.Changed += OnContributionsChanged;
@@ -177,6 +184,7 @@ public sealed class AwPluginThemesHost : IDisposable
             return;
         }
 
+        (TerminalPalette? LightPalette, TerminalPalette? DarkPalette, double LightOpacity, double DarkOpacity, Color? LightSelection, Color? DarkSelection) terminalOverrides;
         lock (_applyGate)
         {
             if (_disposed)
@@ -216,8 +224,16 @@ public sealed class AwPluginThemesHost : IDisposable
             DarkTheme = dark;
             _themeService.SetPluginComposedThemes(light, dark);
             _effectsState.UpdateFromTheme(ActiveTheme, _themeService.WindowGlassRuntime);
+            terminalOverrides = ResolveTerminalOverridesLocked(available, light, dark, overrides);
         }
 
+        TerminalPalettes.SetCustomOverrides(
+            terminalOverrides.LightPalette,
+            terminalOverrides.DarkPalette,
+            terminalOverrides.LightOpacity,
+            terminalOverrides.DarkOpacity,
+            terminalOverrides.LightSelection,
+            terminalOverrides.DarkSelection);
         Changed?.Invoke(this, EventArgs.Empty);
     }
 
@@ -239,6 +255,7 @@ public sealed class AwPluginThemesHost : IDisposable
         _themeService.ThemeApplied -= OnThemeApplied;
         _registered.Clear();
         _overrides.Clear();
+        TerminalPalettes.SetCustomOverrides(null, null);
         _themeService.SetPluginComposedThemes(null, null);
         _effectsState.UpdateFromTheme(null, _themeService.WindowGlassRuntime);
     }
@@ -252,6 +269,30 @@ public sealed class AwPluginThemesHost : IDisposable
             return;
         }
 
+        var reduceTransparency = _themeService.WindowGlassRuntime.ReduceTransparency;
+        if (reduceTransparency != _lastReduceTransparency)
+        {
+            (TerminalPalette? LightPalette, TerminalPalette? DarkPalette, double LightOpacity, double DarkOpacity, Color? LightSelection, Color? DarkSelection)? terminalOverrides = null;
+            lock (_applyGate)
+            {
+                if (!_disposed && reduceTransparency != _lastReduceTransparency)
+                {
+                    terminalOverrides = ResolveTerminalOverridesLocked(Available, LightTheme, DarkTheme, _overrides.Values.ToArray());
+                }
+            }
+
+            if (terminalOverrides is { } resolved)
+            {
+                TerminalPalettes.SetCustomOverrides(
+                    resolved.LightPalette,
+                    resolved.DarkPalette,
+                    resolved.LightOpacity,
+                    resolved.DarkOpacity,
+                    resolved.LightSelection,
+                    resolved.DarkSelection);
+            }
+        }
+
         var isDark = state.Appearance == ArcAppearance.Dark;
         _effectsState.UpdateFromTheme(ActiveTheme, _themeService.WindowGlassRuntime);
         if (isDark != _lastDark)
@@ -259,6 +300,126 @@ public sealed class AwPluginThemesHost : IDisposable
             _lastDark = isDark;
             _managerAccessor()?.Broadcast("theme.changed", new JsonObject { ["appearance"] = isDark ? "dark" : "light" });
         }
+    }
+
+    private (TerminalPalette? LightPalette, TerminalPalette? DarkPalette, double LightOpacity, double DarkOpacity, Color? LightSelection, Color? DarkSelection)
+        ResolveTerminalOverridesLocked(
+            IReadOnlyList<AwPluginThemeOption> available,
+            ComposedTheme? light,
+            ComposedTheme? dark,
+            IReadOnlyList<ThemeDefinition> overrides)
+    {
+        var reduceTransparency = _themeService.WindowGlassRuntime.ReduceTransparency;
+        _lastReduceTransparency = reduceTransparency;
+
+        var (lightPalette, lightOpacity, lightSelection) = ResolveTerminalOverride(
+            Choice.TerminalLight,
+            light,
+            dark: false,
+            available,
+            overrides,
+            reduceTransparency);
+        var (darkPalette, darkOpacity, darkSelection) = ResolveTerminalOverride(
+            Choice.TerminalDark,
+            dark,
+            dark: true,
+            available,
+            overrides,
+            reduceTransparency);
+
+        return (lightPalette, darkPalette, lightOpacity, darkOpacity, lightSelection, darkSelection);
+    }
+
+    private static (TerminalPalette? Palette, double Opacity, Color? Selection) ResolveTerminalOverride(
+        string? terminalChoiceKey,
+        ComposedTheme? uiTheme,
+        bool dark,
+        IReadOnlyList<AwPluginThemeOption> available,
+        IReadOnlyList<ThemeDefinition> overrides,
+        bool reduceTransparency)
+    {
+        if (string.Equals(terminalChoiceKey, BuiltinDefaultTerminalKey, StringComparison.Ordinal))
+        {
+            return (null, 1.0, null);
+        }
+
+        if (!string.IsNullOrWhiteSpace(terminalChoiceKey)
+            && available.FirstOrDefault(o => string.Equals(o.Key, terminalChoiceKey, StringComparison.Ordinal)) is { } opt
+            && opt.Load() is { } def)
+        {
+            var termAppearance = def.Appearance ?? opt.Appearance;
+            var termDark = termAppearance == ThemeAppearance.Dark;
+            var composed = ThemeComposer.Compose(termAppearance, def, UserAppearance.FollowTheme, overrides);
+            if (composed.IsAcceptable)
+            {
+                var opacity = reduceTransparency ? 1.0 : (composed.Effects?.Glass?.TerminalOpacity ?? 1.0);
+                return (BuildTerminalPalette(composed, termDark), opacity, BuildSelectionColor(composed));
+            }
+        }
+
+        if (uiTheme is null)
+        {
+            return (null, 1.0, null);
+        }
+
+        var fallbackOpacity = reduceTransparency ? 1.0 : (uiTheme.Effects?.Glass?.TerminalOpacity ?? 1.0);
+        return (BuildTerminalPalette(uiTheme, dark), fallbackOpacity, BuildSelectionColor(uiTheme));
+    }
+
+    private static Color? BuildSelectionColor(ComposedTheme theme)
+    {
+        var raw = theme.Terminal?.Selection;
+        if (!ThemeColor.TryParse(raw, out var c))
+        {
+            return null;
+        }
+
+        return Color.FromRgba(c.R, c.G, c.B, c.A);
+    }
+
+    private static TerminalPalette? BuildTerminalPalette(ComposedTheme theme, bool dark)
+    {
+        var t = theme.Terminal;
+        if (t is null)
+        {
+            return null;
+        }
+
+        static int? ParseRgb(string? hex) => ThemeColor.TryParse(hex, out var c) ? (c.R << 16) | (c.G << 8) | c.B : null;
+
+        IReadOnlyList<int>? ansi = null;
+        if (t.Ansi is { Count: 16 })
+        {
+            var list = new int[16];
+            var ok = true;
+            for (var i = 0; i < 16; i++)
+            {
+                if (ParseRgb(t.Ansi[i]) is { } rgb)
+                {
+                    list[i] = rgb;
+                }
+                else
+                {
+                    ok = false;
+                    break;
+                }
+            }
+
+            if (ok)
+            {
+                ansi = list;
+            }
+        }
+
+        var fg = ParseRgb(t.Foreground);
+        var bg = ParseRgb(t.Background) ?? ParseRgb(theme.Colors.GetValueOrDefault("Surface"));
+        var cur = ParseRgb(t.Cursor);
+        if (fg is null && bg is null && cur is null && ansi is null)
+        {
+            return null;
+        }
+
+        return TerminalPalettes.BuildCustom(dark, fg, bg, cur, ansi);
     }
 
     private static ThemeDefinition? ParseDefinition(JsonNode? definition) =>

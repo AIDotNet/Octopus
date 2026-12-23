@@ -44,7 +44,7 @@ public sealed class AwCloudDesktopPaneView : Component
         AppLangResources.LanguageChanged += OnLanguageChanged;
         if (AwAppHost.IsInitialized)
         {
-            _subscribedCloudService = AwAppHost.TryGetExisting<AwCloudAutoStartService>();
+            _subscribedCloudService = AwAppHost.TryGetExisting<AwCloudServices>()?.AutoStart;
             _subscribedCloudService?.Changed += OnCloudServiceChanged;
 
             _subscribedClientRuntime = AwAppHost.TryGetExisting<RemoteClientRuntime>();
@@ -401,7 +401,7 @@ public sealed class AwCloudDesktopPaneView : Component
             return;
         }
 
-        var cloud = AwAppHost.TryGetExisting<AwCloudAutoStartService>();
+        var cloud = AwAppHost.TryGetExisting<AwCloudServices>()?.AutoStart;
         var clientRuntime = AwAppHost.TryGetExisting<RemoteClientRuntime>();
 
         // Personal cloud machine: connect directly if already running, otherwise wake first.

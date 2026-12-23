@@ -148,8 +148,11 @@
     ],
     "dialect": "antigravity",
     "permissionStrategy": "agentMode",
+    // There is no native Don't Ask: the agent stays in default and Octopus rejects the requests. Keep "default" ahead
+    // of it, so that a reported default reads as Ask unless Don't Ask is selected.
     "permissionModes": {
       "default": "default",
+      "dontAsk": "default",
       "acceptEdits": "accept-edits",
       "auto": "auto",
       "plan": "plan"

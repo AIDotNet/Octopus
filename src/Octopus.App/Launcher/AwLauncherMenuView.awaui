@@ -1,5 +1,6 @@
 @namespace Octopus.App.AgentLauncher
 @using Octopus.Agents
+@using Octopus.App.Common
 @using Octopus.App.Plugins
 @using Octopus.App.Services
 @using Octopus.App.Shell
@@ -224,11 +225,15 @@
         </div>
     </div>
 
-    @if (ExpandedAgent is { } activeSubAgent)
-    {
-        <div class="octopus-launcher-sub"
-             style="@SubPanelStyle"
-             data-slot="launcher-sub-panel">
+    <AwArcPopupSurface @key="@("launcher-sub-panel")"
+                       Present="@(ExpandedAgent is not null)"
+                       Class="octopus-launcher-sub"
+                       Side="@SubPanelSide"
+                       Origin="@SubPanelOrigin"
+                       Style="@SubPanelStyle"
+                       Slot="launcher-sub-panel">
+        @if (ExpandedAgent is { } activeSubAgent)
+        {
             <AwAgentLaunchPanel @key="@activeSubAgent.Id"
                                 SelectedAgentId="@activeSubAgent.Id"
                                 SelectedAgentName="@activeSubAgent.Name"
@@ -246,8 +251,8 @@
                                 OnOpenMcpSettings="@OnOpenMcpSettings"
                                 OnPinPreset="@OnPinPreset"
                                 OnLaunchSpecRequested="@HandleSubPanelLaunchSpec" />
-        </div>
-    }
+        }
+    </AwArcPopupSurface>
 </div>
 
 @code {
@@ -361,6 +366,16 @@
         (true, false) => "octopus-launcher-popover panel-left",
         (false, true) => "octopus-launcher-popover opens-upward",
         (false, false) => "octopus-launcher-popover",
+    };
+
+    private string SubPanelSide => PanelOnLeft ? "left" : "right";
+
+    private string SubPanelOrigin => (OpensUpward, PanelOnLeft) switch
+    {
+        (true, true) => "bottom right",
+        (true, false) => "bottom left",
+        (false, true) => "top right",
+        (false, false) => "top left",
     };
 
     private string? SubPanelStyle => SubPanelMaxHeight is { } maxHeight

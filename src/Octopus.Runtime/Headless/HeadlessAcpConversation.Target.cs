@@ -23,6 +23,7 @@ public sealed partial class HeadlessAcpConversation
 
     public string ItemId => _item.Id;
     public string AgentId => _definition.Id;
+    internal string AgentName => _definition.Name;
     public string? SessionId
     {
         get

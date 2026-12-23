@@ -4,6 +4,7 @@ using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.App.AgentGui;
 using Octopus.App.Composition;
+using Octopus.App.Localization;
 using Octopus.App.Remote;
 using Octopus.App.Runtime;
 using Octopus.App.Services;
@@ -349,30 +350,47 @@ public sealed class RemoteProjectItemLifecycleTests
 
         var factory = harness.Runtime.RemoteProjectsBridge.CreateRemoteTerminalFactory(project, created!);
 
-        // Disconnect the host first: Start() should produce a clean offline message instead of throwing.
+        // Disconnect the host first: the terminal waits for it instead of ending, so there is no Enter to press.
         WaitFor(harness.ClientRuntime.DisconnectAsync(harness.HostId), TimeSpan.FromSeconds(5), ct);
         Assert.Null(harness.ClientRuntime.ClientOf(harness.HostId));
 
-        // Temporarily block reconnect while probing the offline message.
         harness.AllowDial = false;
-        var offlineConn = factory.Start(
+        var connection = factory.Start(
             new LaunchSpec("sh", [], "/home/octo/workspace", new Dictionary<string, string>()),
             80,
             24);
-        var offlineOutput = ReadFirstChunk(offlineConn, TimeSpan.FromSeconds(5), ct);
-        Assert.Contains("Cloud-Host", offlineOutput, StringComparison.Ordinal);
-        WaitFor(offlineConn.DisposeAsync().AsTask(), TimeSpan.FromSeconds(5), ct);
+        var output = ReadUntil(
+            connection,
+            $"ATTACHED:{created!.Id}",
+            onFirstChunk: () => harness.AllowDial = true,
+            TimeSpan.FromSeconds(10),
+            ct);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.TerminalRemoteConnecting), output, StringComparison.Ordinal);
+        Assert.Contains($"ATTACHED:{created.Id}", output, StringComparison.Ordinal);
+        WaitFor(connection.DisposeAsync().AsTask(), TimeSpan.FromSeconds(5), ct);
+    }
 
-        // Reconnect and call Start() again (Enter-to-restart): must attach to the live host session.
-        harness.AllowDial = true;
+    [Fact]
+    public void Remote_cloud_gui_attaches_again_by_itself_when_the_host_connects_again()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = RemoteHarness.Create(ct);
+
+        var project = harness.ConnectAndSyncProject(ct);
+        harness.Projects.SetCurrent(project.Id);
+        var opened = WaitFor(
+            harness.Runtime.OpenRemoteItemAsync(project, agentId: "antigravity", title: "Antigravity CLI", cancellationToken: ct),
+            TimeSpan.FromSeconds(5),
+            ct);
+        var state = Assert.IsType<Octopus.App.AgentGui.AwRemoteAgentGuiTabView>(opened!.Content).State;
+        WaitUntil(() => state.LifecycleState == AwRemoteLifecycleState.Connected, TimeSpan.FromSeconds(5), ct);
+
+        // The connection drops and the conversation shows as offline; nobody presses Reconnect.
+        WaitFor(harness.ClientRuntime.DisconnectAsync(harness.HostId), TimeSpan.FromSeconds(5), ct);
+        state.LifecycleState = AwRemoteLifecycleState.Offline;
         WaitFor(harness.ClientRuntime.ConnectAsync(harness.HostId), TimeSpan.FromSeconds(5), ct);
-        var onlineConn = factory.Start(
-            new LaunchSpec("sh", [], "/home/octo/workspace", new Dictionary<string, string>()),
-            80,
-            24);
-        var onlineOutput = ReadFirstChunk(onlineConn, TimeSpan.FromSeconds(5), ct);
-        Assert.Contains($"ATTACHED:{created!.Id}", onlineOutput, StringComparison.Ordinal);
-        WaitFor(onlineConn.DisposeAsync().AsTask(), TimeSpan.FromSeconds(5), ct);
+
+        WaitUntil(() => state.LifecycleState == AwRemoteLifecycleState.Connected, TimeSpan.FromSeconds(5), ct);
     }
 
     [Fact]
@@ -491,6 +509,33 @@ public sealed class RemoteProjectItemLifecycleTests
         Assert.Equal(0, Volatile.Read(ref changesOutsideBatch));
         Assert.Equal("entry-0", session.Messages[0].Id);
         Assert.Equal($"entry-{AcpLimits.SnapshotEntries - 1}", session.Messages[^1].Id);
+    }
+
+    private static string ReadUntil(ITerminalConnection connection, string marker, Action onFirstChunk, TimeSpan timeout, CancellationToken ct)
+    {
+        var task = Task.Run(async () =>
+        {
+            var sb = new StringBuilder();
+            var first = true;
+            await foreach (var chunk in connection.ReadOutputAsync(ct).ConfigureAwait(false))
+            {
+                sb.Append(Encoding.UTF8.GetString(chunk.Span));
+                if (first && sb.Length > 0)
+                {
+                    first = false;
+                    onFirstChunk();
+                }
+
+                if (sb.ToString().Contains(marker, StringComparison.Ordinal))
+                {
+                    break;
+                }
+            }
+
+            return sb.ToString();
+        }, ct);
+
+        return WaitFor(task, timeout, ct);
     }
 
     private static string ReadFirstChunk(ITerminalConnection connection, TimeSpan timeout, CancellationToken ct)

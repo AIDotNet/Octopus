@@ -333,18 +333,21 @@
                                         @BuildWorkspaceTopTrailing()
                                     </div>
                                 </div>
-                                <AwRemoteBotConversationView @key="@($"remote-bot-{remoteBot.Id}-{ResolveRemoteBotItemId(remoteBot)}")"
-                                                             Bot="@remoteBot"
-                                                             Client="@ResolveRemoteBotClient(remoteBot)"
-                                                             RemoteHostId="@ResolveRemoteBotHostId(remoteBot)"
-                                                             RemoteItemId="@ResolveRemoteBotItemId(remoteBot)"
-                                                             BotName="@remoteBot.Name"
-                                                             HostName="@ResolveRemoteBotHostName(remoteBot)"
-                                                             MarkdownServices="@AwMarkdownServicesFactory.Shared"
-                                                             OnReconnectAsync="@(ct => HandleReconnectRemoteBotAsync(remoteBot, ct))"
-                                                             OnLinkClicked="@(target => HandleRemoteBotLinkClicked(remoteBot, target))"
-                                                             OnCopyMessageText="HandleCopyRemoteBotText"
-                                                             OnConfigureRemoteChannel="HandleOpenChannelModal" />
+                                @if (DetachedWindows.IsDetached(ResolveRemoteBotItemId(remoteBot)))
+                                {
+                                    var detachedChatId = ResolveRemoteBotItemId(remoteBot);
+                                    <DetachedSessionPlaceholderView @key="@($"remote-bot-detached-{detachedChatId}")"
+                                                                    SessionTitle="@ResolveRemoteBotChatTitle(remoteBot, detachedChatId)"
+                                                                    OnFocusWindow="@(() => DetachedWindows.Focus(detachedChatId))"
+                                                                    OnReattach="@(() => DetachedWindows.Reattach(detachedChatId))" />
+                                }
+                                else
+                                {
+                                    <div @key="@($"remote-bot-{remoteBot.Id}-{ResolveRemoteBotItemId(remoteBot)}")"
+                                         style="display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0;">
+                                        @BuildRemoteBotConversation(remoteBot, ResolveRemoteBotItemId(remoteBot), isDetached: false)
+                                    </div>
+                                }
                             }
                             else
                             {
@@ -1722,8 +1725,9 @@
         {
             var viewportWidth = Root?.ViewportSize.Width ?? 1280.0;
             const double firstWidth = 256.0;
+            const double subGap = 6.0;
             const double subWidth = 348.0;
-            return (_launcherAnchorX - 12.0) + firstWidth + subWidth + 8.0 > viewportWidth;
+            return (_launcherAnchorX - 12.0) + firstWidth + subGap + subWidth + 8.0 > viewportWidth;
         }
     }
 
@@ -1787,8 +1791,8 @@
             var viewportWidth = Root?.ViewportSize.Width ?? 1280.0;
             var viewportHeight = Root?.ViewportSize.Height ?? 800.0;
             const double firstWidth = 256.0;
-            // Reserve the expanded width up front so hovering an agent never shifts the first-level column horizontally.
-            const double expandedWidth = 604.0;
+            // Reserve the expanded width (first card + 6px gap + detached sub-window) so hovering an agent never shifts the first-level card.
+            const double expandedWidth = 610.0;
             string horizontal;
             if (IsLauncherPanelOnLeft)
             {
@@ -1811,15 +1815,15 @@
                 if (anchorY + estimatedHeight + 12.0 > viewportHeight && anchorY > viewportHeight * 0.5)
                 {
                     var bottom = Math.Clamp(viewportHeight - anchorY, 12.0, Math.Max(12.0, viewportHeight - 80.0));
-                    return FormattableString.Invariant($"position: absolute; bottom: {bottom:0.##}px; {horizontal} z-index: 48;");
+                    return FormattableString.Invariant($"position: absolute; bottom: {bottom:0.##}px; {horizontal} z-index: 48; pointer-events: none;");
                 }
 
                 var maxTop = Math.Max(40.0, viewportHeight - estimatedHeight - 12.0);
                 var top = Math.Clamp(anchorY, 40.0, maxTop);
-                return FormattableString.Invariant($"position: absolute; top: {top:0.##}px; {horizontal} z-index: 48;");
+                return FormattableString.Invariant($"position: absolute; top: {top:0.##}px; {horizontal} z-index: 48; pointer-events: none;");
             }
 
-            return FormattableString.Invariant($"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + 2px); {horizontal} z-index: 48;");
+            return FormattableString.Invariant($"position: absolute; top: calc(var(--octopus-top-row-height, 34px) + 2px); {horizontal} z-index: 48; pointer-events: none;");
         }
     }
 
@@ -2681,7 +2685,6 @@
         var tip = !string.IsNullOrWhiteSpace(indicator.Tooltip) ? indicator.Tooltip : indicator.Title;
         var pill = new Div
         {
-            Key = $"ind-{indicator.PluginId}-{indicator.Id}",
             Class = isPopoverActive ? "octopus-indicator-pill active" : "octopus-indicator-pill",
             Attributes =
             {
@@ -2698,9 +2701,6 @@
             },
             Children = children,
         };
-    }
-
-    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(int Percent, string Color), SvgDocument> ProgressRingSvgCache = new();
 
         return new Tooltip
         {
@@ -2710,6 +2710,9 @@
             SideOffset = 6f,
             Children = new NodeList { pill },
         };
+    }
+
+    private static readonly System.Collections.Concurrent.ConcurrentDictionary<(int Percent, string Color), SvgDocument> ProgressRingSvgCache = new();
 
     private static SvgDocument BuildProgressRingSvg(double fraction, string? level)
     {
@@ -5010,6 +5013,56 @@
             .ConfigureAwait(false);
     }
 
+    private AwRemoteBotConversationView BuildRemoteBotConversation(BotDefinition bot, string chatId, bool isDetached) => new()
+    {
+        Bot = bot,
+        Client = ResolveRemoteBotClient(bot),
+        RemoteHostId = ResolveRemoteBotHostId(bot),
+        RemoteItemId = chatId,
+        BotName = bot.Name,
+        HostName = ResolveRemoteBotHostName(bot),
+        MarkdownServices = AwMarkdownServicesFactory.Shared,
+        OnReconnectAsync = ct => HandleReconnectRemoteBotAsync(bot, ct),
+        OnLinkClicked = target => HandleRemoteBotLinkClicked(bot, target),
+        OnCopyMessageText = HandleCopyRemoteBotText,
+        OnConfigureRemoteChannel = HandleOpenChannelModal,
+        OnDetachSession = isDetached || string.IsNullOrWhiteSpace(chatId) ? null : () => DetachRemoteBotChat(bot, chatId),
+    };
+
+    private static string ResolveRemoteBotChatTitle(BotDefinition bot, string chatId) =>
+        bot.Chats.FirstOrDefault(c => string.Equals(c.Id, chatId, StringComparison.Ordinal))?.DisplayTitle is { Length: > 0 } title
+            ? title
+            : bot.Name;
+
+    /// <summary>
+    /// A remote chat is no dock pane, and everything about it but the draft lives on its device: its window gets a view
+    /// of its own, and the main window shows the placeholder until that closes.
+    /// </summary>
+    internal void DetachRemoteBotChat(BotDefinition bot, string chatId)
+    {
+        var botId = bot.Id;
+        var detached = DetachedWindows.Detach(
+            new DetachedSessionWindowModel(
+                chatId,
+                DetachedSessionKind.BotChat,
+                ResolveRemoteBotChatTitle(bot, chatId),
+                bot.Name,
+                bot.AgentId),
+            _ => new AwDetachedRemoteBotView
+            {
+                Runtime = Runtime,
+                BuildConversation = () => EffectiveBots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal)) is { } current
+                    ? BuildRemoteBotConversation(current, chatId, isDetached: true)
+                    : null,
+            },
+            _ => BumpRender(),
+            owner: ChromeController.Window ?? HostWindow);
+        if (detached)
+        {
+            BumpRender();
+        }
+    }
+
     private RemoteHostClient? ResolveRemoteBotClient(BotDefinition bot) =>
         Runtime?.ResolveRemoteHostClient(bot.HostDeviceKey);
 
@@ -5060,7 +5113,8 @@
     {
         if (!string.IsNullOrWhiteSpace(target) && Runtime is not null)
         {
-            Runtime.HandleAgentLinkClicked(target, ResolveBotWorkingDirectory(bot, null) ?? string.Empty);
+            // The paths a remote bot mentions are on its own device, not here.
+            Runtime.HandleAgentLinkClicked(target, ResolveBotWorkingDirectory(bot, null) ?? string.Empty, allowLocalPaths: false);
         }
     }
 

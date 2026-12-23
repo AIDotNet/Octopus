@@ -18,6 +18,7 @@ namespace Octopus.App.Explorer;
 public sealed class AwSubagentPanelView : Component
 {
     private AwSubagentPanelState? _subscribed;
+    private AwAttachmentChip? _previewImageChip;
 
     public AwSubagentPanelState State { get; set; } = new();
 
@@ -49,6 +50,7 @@ public sealed class AwSubagentPanelView : Component
                 OnQuoteMessage = quote => State.OnQuote?.Invoke(State.ParentItemId!, quote),
                 OnLinkClicked = target => State.OnLinkClicked?.Invoke(target, State.Conversation.WorkingDirectory),
                 OnOpenDiff = step => State.OnOpenDiff?.Invoke(step),
+                OnPreviewImage = HandleOpenImagePreview,
                 OnCopyMessageText = text => State.OnCopyText?.Invoke(text),
             });
         }
@@ -56,6 +58,17 @@ public sealed class AwSubagentPanelView : Component
         if (State.IsSwitcherOpen && State.HasMultipleSiblings)
         {
             body.Add(BuildSwitcherOverlay());
+        }
+
+        if (_previewImageChip is not null)
+        {
+            body.Add(new AwImageLightboxView
+            {
+                Key = "subagent-image-lightbox",
+                Image = _previewImageChip,
+                LocalPathActionsEnabled = State.Conversation.LocalPathActionsEnabled,
+                OnClose = HandleCloseImagePreview,
+            });
         }
 
         return new Div
@@ -370,6 +383,28 @@ public sealed class AwSubagentPanelView : Component
         state.Updated -= OnStateUpdated;
         state.Messages.CollectionChanged -= OnMessagesChanged;
         state.Deactivate(this);
+    }
+
+    private void HandleOpenImagePreview(AwAttachmentChip chip)
+    {
+        if (chip is null || !chip.HasThumbnail)
+        {
+            return;
+        }
+
+        _previewImageChip = chip;
+        Invalidate();
+    }
+
+    private void HandleCloseImagePreview()
+    {
+        if (_previewImageChip is null)
+        {
+            return;
+        }
+
+        _previewImageChip = null;
+        Invalidate();
     }
 
     private void OnStatePropertyChanged(object? sender, PropertyChangedEventArgs e) => Invalidate();

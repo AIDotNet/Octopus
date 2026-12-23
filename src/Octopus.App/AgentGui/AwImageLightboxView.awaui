@@ -1,0 +1,232 @@
+@using System.Globalization
+@using Octopus.App.Files
+@using Octopus.App.Localization
+@using Octopus.Core.Common
+
+@if (Image is { } previewChip && AwAgentGuiStyles.TryLoadAttachmentImage(previewChip.FullPath) is { } previewSource)
+{
+    <div @ref="_scrimRef"
+         class="aw-image-lightbox-scrim"
+         data-slot="image-lightbox"
+         tabindex="0"
+         @onclick="HandleClose"
+         @onkeydown="HandleKeyDown">
+        <div class="aw-image-lightbox-dialog"
+             data-slot="image-lightbox-dialog"
+             @onclick="@(e => e.StopPropagation())">
+            <div class="aw-image-lightbox-header">
+                <div class="aw-image-lightbox-header-left">
+                    <text class="aw-image-lightbox-title" title="@previewChip.Tooltip">@previewChip.Label</text>
+                    @{
+                        var metaText = EffectiveMetaText;
+                    }
+                    @if (!string.IsNullOrEmpty(metaText))
+                    {
+                        <text class="aw-image-lightbox-meta" data-slot="image-lightbox-meta">@metaText</text>
+                    }
+                </div>
+                <div class="aw-image-lightbox-actions">
+                    @if (CanOpenLocalFile)
+                    {
+                        var openTip = AppLangResources.Get(AppLangResourceKind.AgentGuiOpenFile);
+                        <Tooltip @key="@("lightbox-open-tip")"
+                                 Content="@openTip"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                                 SideOffset="6f">
+                            <span class="aw-image-lightbox-action-btn"
+                                  data-slot="image-lightbox-open-file"
+                                  title="@openTip"
+                                  aria-label="@openTip"
+                                  @onclick="HandleOpenFile">
+                                <Icon Document="@ArcIcons.ExternalLink" Size="13px" />
+                            </span>
+                        </Tooltip>
+                    }
+                    @if (CanRevealLocalFile)
+                    {
+                        var revealTip = AppLangResources.Get(AppLangResourceKind.ExplorerReveal);
+                        <Tooltip @key="@("lightbox-reveal-tip")"
+                                 Content="@revealTip"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                                 SideOffset="6f">
+                            <span class="aw-image-lightbox-action-btn"
+                                  data-slot="image-lightbox-reveal-file"
+                                  title="@revealTip"
+                                  aria-label="@revealTip"
+                                  @onclick="HandleRevealFile">
+                                <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                            </span>
+                        </Tooltip>
+                    }
+                    @{
+                        var closeTip = AppLangResources.Get(AppLangResourceKind.CloseItem);
+                    }
+                    <Tooltip @key="@("lightbox-close-tip")"
+                             Content="@closeTip"
+                             Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                             SideOffset="6f">
+                        <span class="aw-image-lightbox-close"
+                              data-slot="image-lightbox-close"
+                              title="@closeTip"
+                              aria-label="@closeTip"
+                              @onclick="HandleClose">
+                            <Icon Document="@ArcIcons.X" Size="14px" />
+                        </span>
+                    </Tooltip>
+                </div>
+            </div>
+            <div class="aw-image-lightbox-body">
+                <Image Source="@previewSource"
+                       Alt="@previewChip.Label"
+                       Class="@("aw-image-lightbox-img")" />
+            </div>
+        </div>
+    </div>
+}
+
+@code {
+    public AwAttachmentChip? Image { get; set; }
+
+    public bool LocalPathActionsEnabled { get; set; } = true;
+
+    public Action? OnClose { get; set; }
+
+    public Action<FilePathReference>? OnOpenFilePath { get; set; }
+
+    public Action<FilePathReference>? OnRevealFilePath { get; set; }
+
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _scrimRef = new();
+    private string? _cachedMetaPath;
+    private string _cachedMetaText = string.Empty;
+
+    private bool CanOpenLocalFile =>
+        LocalPathActionsEnabled
+        && OnOpenFilePath is not null
+        && Image is { FullPath: { Length: > 0 } };
+
+    private bool CanRevealLocalFile =>
+        LocalPathActionsEnabled
+        && OnRevealFilePath is not null
+        && Image is { FullPath: { Length: > 0 } };
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+        SyncMeta();
+        ScheduleFocusScrim();
+    }
+
+    protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
+        other is AwImageLightboxView next
+        && Equals(Image, next.Image)
+        && LocalPathActionsEnabled == next.LocalPathActionsEnabled
+        && (OnOpenFilePath is not null) == (next.OnOpenFilePath is not null)
+        && (OnRevealFilePath is not null) == (next.OnRevealFilePath is not null);
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwImageLightboxView)other;
+        var openedNow = Image is null && next.Image is not null;
+        Image = next.Image;
+        LocalPathActionsEnabled = next.LocalPathActionsEnabled;
+        OnClose = next.OnClose;
+        OnOpenFilePath = next.OnOpenFilePath;
+        OnRevealFilePath = next.OnRevealFilePath;
+        SyncMeta();
+        if (IsMounted && openedNow)
+        {
+            ScheduleFocusScrim();
+        }
+    }
+
+    private string EffectiveMetaText
+    {
+        get
+        {
+            SyncMeta();
+            return _cachedMetaText;
+        }
+    }
+
+    private void SyncMeta()
+    {
+        var fullPath = Image?.FullPath;
+        if (string.Equals(_cachedMetaPath, fullPath, StringComparison.Ordinal))
+        {
+            return;
+        }
+
+        _cachedMetaPath = fullPath;
+        if (string.IsNullOrWhiteSpace(fullPath))
+        {
+            _cachedMetaText = string.Empty;
+            return;
+        }
+
+        var info = AwImageProbe.TryReadFile(fullPath, out _);
+        _cachedMetaText = info is not null
+            ? string.Create(CultureInfo.InvariantCulture, $"{info.Width} × {info.Height} · {info.FormatName}")
+            : string.Empty;
+    }
+
+    private void ScheduleFocusScrim()
+    {
+        if (Image is null)
+        {
+            return;
+        }
+
+        void FocusNow()
+        {
+            if (IsMounted && Image is not null && _scrimRef.Current is { IsAttached: true } scrim)
+            {
+                scrim.Focus();
+            }
+        }
+
+        if (Root?.Host?.Dispatcher is { } dispatcher)
+        {
+            dispatcher.Post(FocusNow);
+        }
+        else
+        {
+            FocusNow();
+        }
+    }
+
+    private void HandleClose(PointerEvent e)
+    {
+        e.StopPropagation();
+        OnClose?.Invoke();
+    }
+
+    private void HandleOpenFile(PointerEvent e)
+    {
+        e.StopPropagation();
+        if (Image is { FullPath: { Length: > 0 } fullPath })
+        {
+            OnClose?.Invoke();
+            OnOpenFilePath?.Invoke(new FilePathReference(Image.Label, fullPath));
+        }
+    }
+
+    private void HandleRevealFile(PointerEvent e)
+    {
+        e.StopPropagation();
+        if (Image is { FullPath: { Length: > 0 } fullPath })
+        {
+            OnRevealFilePath?.Invoke(new FilePathReference(Image.Label, fullPath));
+        }
+    }
+
+    private void HandleKeyDown(KeyEvent e)
+    {
+        if (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.Escape
+            || string.Equals(e.Key, "Escape", StringComparison.Ordinal))
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            OnClose?.Invoke();
+        }
+    }
+}

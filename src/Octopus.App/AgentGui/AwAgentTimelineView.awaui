@@ -183,6 +183,15 @@
     private int _settleStableFrames;
     private bool _isScrolledUp;
     private bool _inProgrammaticJump;
+    private bool _wheelScrolling;
+    private bool _pointerHeld;
+    private bool _followDeferred;
+    private string? _liveRowId;
+    private double _liveRowHeight;
+    private double _liveRowGrowth;
+    private double _liveRowGrowthOffsetY;
+    private int _liveRowGrowthPasses;
+    private bool _geometryNudge;
     private double _lastObservedOffsetY;
     private double _lastObservedMaxY;
     private double _savedScrollOffsetY;
@@ -305,6 +314,9 @@
         _scrollController.ScrollEnd -= HandleScrollEnd;
         UnsubscribeRootLayout();
         _inProgrammaticJump = false;
+        _wheelScrolling = false;
+        _pointerHeld = false;
+        _followDeferred = false;
         _pendingBottomSnap = false;
         _deferNonTailRowsUntilBottomJump = false;
         UnsubscribeStreamingMessage();
@@ -418,11 +430,152 @@
         _subscribedRoot = null;
     }
 
+    /// <summary>
+    /// True while the user drags the scrollbar thumb, pages with the keyboard, or holds a pointer down to select text.
+    /// Thumb drags are consumed by the scroll manager and never reach our pointer handlers, so they are only visible
+    /// through <c>IsScrolling</c>. Wheel gestures keep their own handling in <see cref="HandleTimelineUserScrollInput"/>.
+    /// </summary>
+    private bool IsUserHoldingTimeline()
+    {
+        if (_pointerHeld && Root?.Input.HasActivePointers != true)
+        {
+            _pointerHeld = false;
+        }
+
+        if (!_scrollController.IsScrolling)
+        {
+            // A wheel gesture that moves nothing (already at the end) never raises ScrollEnd.
+            _wheelScrolling = false;
+            return _pointerHeld;
+        }
+
+        return _pointerHeld || !_wheelScrolling;
+    }
+
+    private void ResumeDeferredFollow()
+    {
+        if (!_followDeferred || IsUserHoldingTimeline())
+        {
+            return;
+        }
+
+        _followDeferred = false;
+        if (_pinnedToBottom)
+        {
+            ScheduleAutoFollowScrollToBottom();
+        }
+    }
+
+    /// <summary>
+    /// ItemsRepeater shifts the offset whenever a row starting above the viewport changes height. That is right for rows
+    /// entirely above it, but a streaming reply grows at its end, below what the user is reading, so undo that shift.
+    /// </summary>
+    private void UndoLiveRowGrowthShift(global::AwAUI.UI.Element scroller, global::AwAUI.UI.Element extent)
+    {
+        var live = State.Messages[^1];
+        var row = extent.Children.Count > 0 ? extent.Children[^1] : null;
+        if (!live.IsStreaming || row is null || !row.IsRendered || !IsLastItemRow(row))
+        {
+            _liveRowId = null;
+            _liveRowGrowth = 0.0;
+            return;
+        }
+
+        var offsetY = _scrollController.OffsetY;
+        if (_liveRowGrowth > 0.0)
+        {
+            var shift = offsetY - _liveRowGrowthOffsetY;
+            if (Math.Abs(shift - _liveRowGrowth) <= 0.75)
+            {
+                _scrollController.JumpTo(0.0, _liveRowGrowthOffsetY);
+                offsetY = _scrollController.OffsetY;
+                _liveRowGrowth = 0.0;
+            }
+            else if (Math.Abs(shift) > 0.5 || ++_liveRowGrowthPasses > 3)
+            {
+                _liveRowGrowth = 0.0;
+            }
+        }
+
+        var rect = row.BoundingRect;
+        var viewportTop = scroller.BoundingRect.Top;
+        if (string.Equals(_liveRowId, live.Id, StringComparison.Ordinal)
+            && rect.Height > _liveRowHeight + 0.01
+            && rect.Top < viewportTop
+            && rect.Top + _liveRowHeight > viewportTop)
+        {
+            if (_liveRowGrowth <= 0.0)
+            {
+                _liveRowGrowthOffsetY = offsetY;
+                _liveRowGrowthPasses = 0;
+            }
+
+            _liveRowGrowth += rect.Height - _liveRowHeight;
+        }
+
+        _liveRowId = live.Id;
+        _liveRowHeight = rect.Height;
+    }
+
+    private bool IsLastItemRow(global::AwAUI.UI.Element row)
+    {
+        foreach (var attribute in row.Attributes)
+        {
+            if (string.Equals(attribute.Key, "aria-posinset", StringComparison.Ordinal))
+            {
+                return int.TryParse(attribute.Value, System.Globalization.CultureInfo.InvariantCulture, out var position)
+                    && position == VisibleMessages.Count;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// An offset set from LayoutCompleted only reaches the geometry on the next layout pass, which would paint one frame of
+    /// rows at their new tops with the old offset. A style change on the extent makes the pipeline run that pass this frame.
+    /// </summary>
+    private void ApplyOffsetToGeometryThisFrame(global::AwAUI.UI.Element scroller, global::AwAUI.UI.Element extent)
+    {
+        var appliedY = scroller.BoundingRect.Top + StreamPaddingTop - extent.BoundingRect.Top;
+        if (Math.Abs(appliedY - _scrollController.OffsetY) <= 1.0)
+        {
+            return;
+        }
+
+        _geometryNudge = !_geometryNudge;
+        extent.SetStyleOverride("scroll-margin-top", _geometryNudge ? "1px" : null);
+    }
+
+    private double StreamPaddingTop
+    {
+        get
+        {
+            var end = StreamPadding.IndexOf("px", StringComparison.Ordinal);
+            return end > 0
+                && double.TryParse(StreamPadding.AsSpan(0, end), System.Globalization.CultureInfo.InvariantCulture, out var top)
+                    ? top
+                    : 0.0;
+        }
+    }
+
     private void HandleRootLayoutCompleted(global::AwAUI.UI.UIRoot root)
     {
         if (!IsMounted || !State.IsHostVisible || State.Messages.Count == 0)
         {
             return;
+        }
+
+        if ((!_pinnedToBottom || IsUserHoldingTimeline()) && _scrollController.Element is { IsRendered: true, Children.Count: > 0 } scroller)
+        {
+            var extent = scroller.Children[0];
+            UndoLiveRowGrowthShift(scroller, extent);
+            ApplyOffsetToGeometryThisFrame(scroller, extent);
+        }
+        else
+        {
+            _liveRowId = null;
+            _liveRowGrowth = 0.0;
         }
 
         var maxY = _scrollController.MaxOffset.Y;
@@ -457,6 +610,12 @@
             return;
         }
 
+        var held = IsUserHoldingTimeline();
+        if (held)
+        {
+            _userInitiatedScroll = true;
+        }
+
         var extentUnchanged = _lastObservedMaxY > 0.5 && Math.Abs(maxY - _lastObservedMaxY) <= 0.5;
         if ((!_pendingBottomSnap || (_userInitiatedScroll && extentUnchanged))
             && offsetY < _lastObservedOffsetY - 1.0
@@ -488,7 +647,13 @@
         }
 
         var contentGrew = maxY > _lastObservedMaxY + 0.5 || _lastObservedMaxY <= 0.5;
-        if (double.IsFinite(maxY)
+        if (held && contentGrew)
+        {
+            _followDeferred = true;
+        }
+
+        if (!held
+            && double.IsFinite(maxY)
             && maxY > 0.5
             && (maxY - offsetY) > 0.5
             && (_pendingBottomSnap || contentGrew || (!_userInitiatedScroll && (maxY - offsetY) <= 48.0)))
@@ -889,7 +1054,7 @@
 
         // Ignore VirtualizerHost extent-expansion or scroll-anchoring adjustments while settling at the bottom
         // unless the user actively initiated scrolling via wheel or pointer drag.
-        if (_pendingBottomSnap && !_userInitiatedScroll)
+        if (_pendingBottomSnap && !_userInitiatedScroll && !IsUserHoldingTimeline())
         {
             return;
         }
@@ -923,6 +1088,13 @@
 
     private void HandleScrollEnd()
     {
+        _wheelScrolling = false;
+        if (_followDeferred && _pinnedToBottom && IsMounted && State.IsHostVisible)
+        {
+            ResumeDeferredFollow();
+            return;
+        }
+
         if (!IsMounted || !State.IsHostVisible || _inProgrammaticJump || _awaitingRemountSnap || (_pendingBottomSnap && _pinnedToBottom))
         {
             return;
@@ -953,6 +1125,13 @@
     {
         _hasScrolledInitialHistory = true;
         _pinnedToBottom = true;
+        if (IsUserHoldingTimeline())
+        {
+            // Moving the content now would drag it away under the pointer; catch up when the user lets go.
+            _followDeferred = true;
+            return;
+        }
+
         _pendingBottomSnap = true;
         _userInitiatedScroll = false;
         _settleStableFrames = 0;
@@ -966,6 +1145,7 @@
     private void HandleTimelineUserScrollInput(global::AwAUI.UI.WheelEvent e)
     {
         _userInitiatedScroll = true;
+        _wheelScrolling = true;
         if (_deferNonTailRowsUntilBottomJump)
         {
             _deferNonTailRowsUntilBottomJump = false;
@@ -982,6 +1162,7 @@
     private void HandleTimelineUserScrollPointerDown(global::AwAUI.UI.PointerEvent e)
     {
         _userInitiatedScroll = true;
+        _pointerHeld = e.Button == global::AwAUI.Platform.PointerButtons.Left;
         if (_deferNonTailRowsUntilBottomJump)
         {
             _deferNonTailRowsUntilBottomJump = false;
@@ -996,6 +1177,9 @@
 
     private void HandleTimelinePointerUp(global::AwAUI.UI.PointerEvent e)
     {
+        _pointerHeld = false;
+        ResumeDeferredFollow();
+
         var sel = ShowQuoteActions ? Root?.Selection : null;
         if (sel is { HasSelection: true } && !string.IsNullOrWhiteSpace(sel.SelectedText))
         {

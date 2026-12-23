@@ -1388,17 +1388,30 @@
     z-index: 3;
 }
 
+/* Rows with a nested-session toggle: the actions sit at the far right, after the toggle (never over it, or a click on
+   the chevron would close the session). They take their width only while shown, so the title keeps it at rest. */
 .octopus-row-hover-actions.beside-status {
-    right: 100%;
-    top: 0;
-    bottom: 0;
+    position: static;
     transform: none;
-    padding-right: 4px;
+    padding: 0;
+    background: none;
     border-radius: 0;
+    max-width: 0;
+    overflow: hidden;
+    transition: opacity 120ms ease, max-width 120ms ease;
+}
+
+.octopus-session-row:hover .octopus-row-hover-actions.beside-status,
+.octopus-row-hover-actions.beside-status.always-visible {
+    max-width: 44px;
 }
 
 .octopus-session-row.selected .octopus-row-hover-actions {
     background: linear-gradient(90deg, transparent 0%, var(--octopus-theme-list-active-background, var(--arc-surface)) 28%);
+}
+
+.octopus-session-row.selected .octopus-row-hover-actions.beside-status {
+    background: none;
 }
 
 .octopus-session-row:hover .octopus-row-hover-actions,

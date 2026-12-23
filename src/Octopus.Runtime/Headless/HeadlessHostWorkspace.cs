@@ -1374,13 +1374,31 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         return conversation.ManageQueueAsync(action);
     }
 
-    public async Task<AcpForkResponseMessage> ForkConversationAsync(string itemId, CancellationToken cancellationToken = default)
+    public Task RetryConversationTurnAsync(AcpRetryTurnMessage request) =>
+        GetOrCreateConversation(request.ItemId).RetryTurnAsync(request.EntryId);
+
+    public Task<AcpForkResponseMessage> ForkConversationAsync(string itemId, CancellationToken cancellationToken = default) =>
+        ForkConversationAsync(new AcpForkRequestMessage { ItemId = itemId }, cancellationToken);
+
+    public async Task<AcpForkResponseMessage> ForkConversationAsync(AcpForkRequestMessage request, CancellationToken cancellationToken = default)
     {
+        var itemId = request.ItemId;
         var conversation = GetOrCreateConversation(itemId);
-        var forked = await conversation.ForkSessionAsync(cancellationToken).ConfigureAwait(false);
-        if (string.IsNullOrWhiteSpace(forked.SessionId))
+        // An agent forks its session as it is now. Forking from an earlier turn, or for an agent that cannot fork,
+        // starts a new session that is told what was said so far.
+        string? sessionId = null;
+        List<AcpEntryMessage>? seed = null;
+        if (request.UpToEntryId is null && conversation.CanForkSession)
         {
-            throw new RemoteException(RemoteMethods.StartFailed, "The agent did not return a forked session identifier.");
+            sessionId = (await conversation.ForkSessionAsync(cancellationToken).ConfigureAwait(false)).SessionId;
+            if (string.IsNullOrWhiteSpace(sessionId))
+            {
+                throw new RemoteException(RemoteMethods.StartFailed, "The agent did not return a forked session identifier.");
+            }
+        }
+        else
+        {
+            seed = conversation.CopyEntries(request.UpToEntryId);
         }
 
         if (_bots?.FindBotByChatId(itemId) is { } ownerBot)
@@ -1396,10 +1414,12 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
                 Fast = sourceChat?.Fast,
                 BackendRef = sourceChat?.BackendRef ?? ownerBot.BackendRef,
                 AccountId = sourceChat?.AccountId,
-                SessionId = forked.SessionId,
+                SessionId = sessionId,
             };
-            var created = _bots.CreateChat(ownerBot.Id, agentId, title: null, activate: false, launch: launch)
+            var title = seed is null || sourceChat is null ? null : $"{sourceChat.DisplayTitle} (Fork)";
+            var created = _bots.CreateChat(ownerBot.Id, agentId, title, activate: false, launch: launch)
                 ?? throw new RemoteException(RemoteMethods.StartFailed, "Could not create a forked bot chat.");
+            SeedFork(created.Id, seed, conversation);
             var refreshedBot = FindBot(_bots, ownerBot.Id);
             return new AcpForkResponseMessage
             {
@@ -1410,20 +1430,19 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
             };
         }
 
-        Project project;
-        ProjectItem sourceItem;
+        ProjectItem forkedItem;
         lock (_projectsGate)
         {
-            (project, sourceItem) = FindItemLocked(itemId);
-            var forkedItem = new ProjectItem
+            var (project, sourceItem) = FindItemLocked(itemId);
+            forkedItem = new ProjectItem
             {
                 Kind = ProjectItemKind.Agent,
                 AgentId = sourceItem.AgentId,
-                Title = sourceItem.DisplayTitle,
+                Title = seed is null ? sourceItem.DisplayTitle : $"{sourceItem.DisplayTitle} (Fork)",
                 WorkspaceId = sourceItem.WorkspaceId,
                 WorkingDirectory = sourceItem.WorkingDirectory,
                 Surface = AgentSurface.Gui,
-                AcpSessionId = forked.SessionId,
+                AcpSessionId = sessionId,
                 Launch = new AgentLaunchOptions
                 {
                     Surface = AgentSurface.Gui,
@@ -1433,18 +1452,34 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
                     Fast = sourceItem.Launch?.Fast,
                     BackendRef = sourceItem.Launch?.BackendRef,
                     AccountId = sourceItem.Launch?.AccountId,
-                    SessionId = forked.SessionId,
+                    SessionId = sessionId,
                 },
             };
             if (_projectService is not null) _projectService.AddItem(project, forkedItem, activate: false);
             else project.Items.Add(forkedItem);
-            Changed?.Invoke();
-            return new AcpForkResponseMessage
-            {
-                ItemId = forkedItem.Id,
-                Title = forkedItem.DisplayTitle,
-            };
         }
+
+        SeedFork(forkedItem.Id, seed, conversation);
+        Changed?.Invoke();
+        return new AcpForkResponseMessage
+        {
+            ItemId = forkedItem.Id,
+            Title = forkedItem.DisplayTitle,
+        };
+    }
+
+    private void SeedFork(string itemId, List<AcpEntryMessage>? entries, HeadlessAcpConversation source)
+    {
+        if (entries is not null)
+        {
+            GetOrCreateConversation(itemId).SeedFrom(entries, source.AgentName);
+        }
+    }
+
+    public Task StopSubagentAsync(AcpStopSubagentMessage request)
+    {
+        GetOrCreateConversation(request.ItemId).StopSubagent(request.SubagentId);
+        return Task.CompletedTask;
     }
 
     public Task<AcpSessionListMessage> ListConversationSessionsAsync(string itemId, CancellationToken cancellationToken = default)

@@ -1,10 +1,17 @@
 using AwAUI;
 using AwAUI.UI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Remote;
+using Octopus.App.Composition;
 using Octopus.App.Localization;
+using Octopus.App.Remote;
+using Octopus.App.Runtime;
 using Octopus.App.Sidebar;
 using Octopus.Core.Bots;
+using Octopus.Platform;
+using Octopus.Plugins.Security;
 using Octopus.RemoteDesktop.AwAUI;
 using Xunit;
 
@@ -175,6 +182,50 @@ public sealed class CloudDesktopPaneTests
         finally
         {
             AppLangResources.SetLanguage(previousLang);
+        }
+    }
+
+    [Theory]
+    [InlineData("cloud-host-1", true)]
+    [InlineData("cloud-host-2", false)]
+    public void BotRightPanel_shows_the_desktop_tab_only_for_the_cloud_device_the_bot_runs_on(string activeDeviceId, bool shown)
+    {
+        using var session = AwTestApp.Fresh();
+        var bot = new BotDefinition { Id = "bot-1", Name = "Bot", HostDeviceKey = "remote:cloud-host-1" };
+        var device = new AwDeviceEntry(activeDeviceId, "Octopus Cloud", "Running", AwDeviceKind.Cloud, AwDeviceConnectionStatus.Online, CloudState: "running");
+
+        using var handle = session.MountNode(new AwBotRightPanelView { Bot = bot, ActiveDevice = device }, new Size(460, 760));
+
+        Assert.Equal(shown, FindBySlot(handle.Root.RootElement, "bot-tab-desktop") is not null);
+    }
+
+    [Fact]
+    public void Cloud_services_owned_by_the_runtime_are_reachable_from_the_container()
+    {
+        using var session = AwTestApp.Fresh();
+        AwAppHost.Reset();
+        AwAppHost.PlatformBackend = null;
+        AwAppHost.ConfigureOverrides = services =>
+        {
+            services.Replace(ServiceDescriptor.Singleton<IAppPaths>(session.Paths));
+            services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new FileSecretStore(session.Paths)));
+            services.Replace(ServiceDescriptor.Singleton(new UserHome(session.Paths.Home)));
+        };
+        try
+        {
+            _ = AwAppHost.Get<RelayAccess>();
+            using var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+
+            var services = AwAppHost.TryGetExisting<AwCloudServices>();
+
+            Assert.NotNull(services);
+            Assert.NotNull(services.AutoStart);
+            Assert.Same(runtime.CloudAutoStartService, services.AutoStart);
+        }
+        finally
+        {
+            AwAppHost.Reset();
+            AwAppHost.ConfigureOverrides = null;
         }
     }
 

@@ -518,6 +518,7 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.AcpSetOption
                 or RemoteMethods.AcpSwitchAgent
                 or RemoteMethods.AcpQueueAction
+                or RemoteMethods.AcpRetryTurn
                 or RemoteMethods.BotChatCreate
                 or RemoteMethods.BotChatOpen
                 or RemoteMethods.BotChatClose
@@ -530,6 +531,7 @@ public static class HostRpcAccessPolicy
                 or RemoteMethods.BotItemResolve
                 or RemoteMethods.BotChatContinueInTerminal
                 or RemoteMethods.AcpFork
+                or RemoteMethods.AcpStopSubagent
                 or RemoteMethods.AcpSessionList
                 or RemoteMethods.AcpSessionLoad
                 or RemoteMethods.BotGroupSend

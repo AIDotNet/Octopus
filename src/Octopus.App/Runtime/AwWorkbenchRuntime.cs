@@ -1999,7 +1999,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return false;
         }
 
-        var picker = controller.State.Composer.EnginePicker;
+        return ToggleModelPin(controller.State.Composer.EnginePicker, engineId, modelId);
+    }
+
+    private bool ToggleModelPin(AwEnginePickerState picker, string engineId, string modelId)
+    {
         var pinned = picker.TogglePin(engineId, modelId);
         var key = AgentSettings.PinnedModelKey(engineId, modelId);
         _settings.Update(settings =>
@@ -2022,14 +2026,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         });
 
         // Keep sibling open agent tabs in sync so pinning in one tab immediately reflects everywhere.
-        foreach (var (otherId, otherController) in _agentSessions)
+        foreach (var other in _agentSessions.Values)
         {
-            if (string.Equals(otherId, itemId, StringComparison.Ordinal))
+            if (!ReferenceEquals(other.State.Composer.EnginePicker, picker))
             {
-                continue;
+                other.State.Composer.EnginePicker.SetPin(engineId, modelId, pinned);
             }
-
-            otherController.State.Composer.EnginePicker.SetPin(engineId, modelId, pinned);
         }
 
         return pinned;
@@ -8194,7 +8196,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 OnDetachSession = () => SessionDetachRequested?.Invoke(this, item.Id),
                 OnOpenImpactedFileDiff = impacted => OpenImpactedFileDiff(impacted, workingDir),
                 OnOpenImpactedFilePath = rawPath => OpenFileTab(ResolveAgentFilePath(rawPath, workingDir)),
-                OnRetryTurn = msg => RetryAgentTurn(controller, state, msg),
+                OnRetryTurn = msg => RetryAgentTurn(controller, msg),
                 OnForkTurn = msg => ForkAgentSession(project, item, state, upToMessage: msg),
                 OnSideQuest = selected =>
                 {
@@ -8281,7 +8283,6 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         {
             state.IsConnecting = true;
             state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting);
-            ActivityService?.ReportStatus(item.Id, ItemActivity.Working);
             _ = AutoConnectAgentSessionAsync(controller, item, resumeSessionId, savedTimelineTask);
         }
 
@@ -9595,6 +9596,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         picker.IsLoadingModels = false;
         state.Composer.ModeChoices.Clear();
         state.Composer.ShowModeSelector = false;
+        if (activeDefinition is not null)
+        {
+            state.Composer.SetSupportedPermissions(activeDefinition.GuiPermissionModes());
+        }
 
         var agentSettings = _settings.Current.Agents;
         var project = _projects.Current;
@@ -11842,6 +11847,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     {
         _projects.Changed += OnProjectsChanged;
         _settings.Changed += OnSettingsChanged;
+        _themeService.ThemeApplied += OnThemeApplied;
         _platformServices.PlatformAttached += OnPlatformAttached;
         AppLangResources.LanguageChanged += OnGlobalLanguageChanged;
         SidebarState.Changed += OnSidebarChanged;
@@ -11948,6 +11954,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     {
         _projects.Changed -= OnProjectsChanged;
         _settings.Changed -= OnSettingsChanged;
+        _themeService.ThemeApplied -= OnThemeApplied;
         _platformServices.PlatformAttached -= OnPlatformAttached;
         AppLangResources.LanguageChanged -= OnGlobalLanguageChanged;
         SidebarState.Changed -= OnSidebarChanged;
@@ -12168,6 +12175,16 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         SyncAccountState();
         MarkMentionPickersDirty(refreshActiveTab: true);
         NotifyStateChanged();
+    }
+
+    private void OnThemeApplied(object? sender, ArcThemeState state)
+    {
+        if (_disposed)
+        {
+            return;
+        }
+
+        SyncTerminalTheme();
     }
 
     private (List<AwSessionRowItem> Sessions, AwSessionActivity ProjectActivity) BuildProjectSessionRows(
@@ -16057,7 +16074,6 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void RetryAgentTurn(
         AwAcpSessionController controller,
-        AwAgentGuiTabState state,
         AwTimelineMessageItem targetMessage)
     {
         if (_disposed || controller.IsBusy || targetMessage is null)
@@ -16065,31 +16081,27 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        string? promptText = null;
-        var idx = state.Messages.IndexOf(targetMessage);
-        if (targetMessage.Kind == AwTimelineItemKind.User)
+        _ = controller.RetryTurnAsync(
+            targetMessage,
+            (payload, ct) => SendAgentPromptCoreAsync(controller, payload, ct),
+            HasPendingAgentSwitch(controller));
+    }
+
+    /// <summary>The picker points at another agent or backend than the one running, which the next send applies.</summary>
+    private bool HasPendingAgentSwitch(AwAcpSessionController controller)
+    {
+        var state = controller.State;
+        var selectedEngine = state.Composer.EnginePicker.SelectedEngineId;
+        if (!string.IsNullOrWhiteSpace(selectedEngine)
+            && !string.Equals(selectedEngine, state.AgentId, StringComparison.OrdinalIgnoreCase))
         {
-            promptText = targetMessage.VisibleUserText;
-        }
-        else if (idx > 0)
-        {
-            for (var i = idx - 1; i >= 0; i--)
-            {
-                if (state.Messages[i].Kind == AwTimelineItemKind.User
-                    && !string.IsNullOrWhiteSpace(state.Messages[i].VisibleUserText))
-                {
-                    promptText = state.Messages[i].VisibleUserText;
-                    break;
-                }
-            }
+            return true;
         }
 
-        if (string.IsNullOrWhiteSpace(promptText))
-        {
-            return;
-        }
-
-        _ = SendAgentPromptCoreAsync(controller, BuildComposerPayloadForText(state, promptText), CancellationToken.None);
+        var currentRunningBackend = controller.LaunchedBackendRef ?? controller.ConfiguredBackendRef;
+        return _previewedBackendsByTab.TryGetValue(controller.ItemId, out var tabPreview)
+            && tabPreview.TryGetValue(state.AgentId, out var previewedBackend)
+            && (!controller.IsConnected || !SameBackendRef(previewedBackend, currentRunningBackend));
     }
 
     private static List<AwTimelineMessageItem> CloneTimelineMessages(
@@ -16136,6 +16148,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     DiffFilePath = tool.DiffFilePath,
                     DiffOriginal = tool.DiffOriginal,
                     DiffModified = tool.DiffModified,
+                    Kind = tool.Kind,
+                    PrimaryPath = tool.PrimaryPath,
+                    ImagePath = tool.ImagePath,
+                    HasInlineImage = tool.HasInlineImage,
                 });
             }
 
@@ -17999,20 +18015,18 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         var state = controller.State;
-        RunOnUi(() => state.Composer.InputText = string.Empty);
+        if (!payload.KeepsDraft)
+        {
+            RunOnUi(() => state.Composer.InputText = string.Empty);
+        }
 
         await controller.WaitForInFlightAgentSwitchAsync(cancellationToken).ConfigureAwait(false);
 
         var selectedEngine = state.Composer.EnginePicker.SelectedEngineId;
         var engineChanged = !string.IsNullOrWhiteSpace(selectedEngine)
             && !string.Equals(selectedEngine, state.AgentId, StringComparison.OrdinalIgnoreCase);
-        var currentRunningBackend = controller.LaunchedBackendRef ?? controller.ConfiguredBackendRef;
-        var hasPendingBackendSwitch = !engineChanged
-            && _previewedBackendsByTab.TryGetValue(controller.ItemId, out var tabPreview)
-            && tabPreview.TryGetValue(state.AgentId, out var previewedBackend)
-            && (!controller.IsConnected || !SameBackendRef(previewedBackend, currentRunningBackend));
 
-        if (engineChanged || hasPendingBackendSwitch)
+        if (HasPendingAgentSwitch(controller))
         {
             try
             {
@@ -18030,7 +18044,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
             catch (Exception ex) when (ex is InvalidOperationException or IOException or Win32Exception or UnauthorizedAccessException)
             {
-                EmitAgentUnavailableTurn(state, payload.Text, ex.Message);
+                EmitAgentUnavailableTurn(state, payload, ex.Message);
                 return false;
             }
         }
@@ -18046,7 +18060,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
             catch (Exception ex)
             {
-                EmitAgentUnavailableTurn(state, payload.Text, ex.Message);
+                EmitAgentUnavailableTurn(state, payload, ex.Message);
                 return false;
             }
         }
@@ -18082,7 +18096,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
     }
 
-    private void EmitAgentUnavailableTurn(AwAgentGuiTabState state, string userText, string reason)
+    private void EmitAgentUnavailableTurn(AwAgentGuiTabState state, AwComposerSendPayload payload, string reason)
     {
         var definition = _agentCatalog.Find(state.AgentId);
         var agentLabel = definition?.Name ?? state.AgentName;
@@ -18103,16 +18117,22 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         var errorText = hintBuilder.ToString();
         RunOnUi(() =>
         {
-            if (!string.IsNullOrWhiteSpace(userText))
+            if (!string.IsNullOrWhiteSpace(payload.Text) || payload.Attachments.Count > 0)
             {
-                state.Messages.Add(new AwTimelineMessageItem
+                var userMessage = new AwTimelineMessageItem
                 {
                     Id = "msg-user-" + Guid.NewGuid().ToString("N")[..8],
                     Kind = AwTimelineItemKind.User,
                     AuthorName = "You",
-                    Text = userText,
+                    Text = payload.Text,
                     TimestampText = DateTimeOffset.Now.ToString("HH:mm", System.Globalization.CultureInfo.InvariantCulture),
-                });
+                };
+                foreach (var chip in payload.Attachments)
+                {
+                    userMessage.Attachments.Add(chip with { CanRemove = false });
+                }
+
+                state.Messages.Add(userMessage);
             }
 
             state.Messages.Add(new AwTimelineMessageItem

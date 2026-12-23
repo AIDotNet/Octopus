@@ -280,8 +280,21 @@ internal static class AwAppRegistration
             return new AwDesktopSessionHost(headlessHost, () => sp.GetService<AwWorkbenchRuntime>());
         }));
 
+        services.AddSingleton<AwCloudServices>();
+
         // End-to-end live workbench runtime coordinator.
-        services.AddSingleton(static sp => new AwWorkbenchRuntime(
+        services.AddSingleton(static sp =>
+        {
+            var runtime = CreateWorkbenchRuntime(sp);
+            sp.GetRequiredService<AwCloudServices>().Attach(() => runtime.CloudAutoStartService, () => runtime.TeamSyncBridge);
+            return runtime;
+        });
+
+        return services;
+    }
+
+    private static AwWorkbenchRuntime CreateWorkbenchRuntime(IServiceProvider sp) =>
+        new(
             sp.GetRequiredService<IProjectService>(),
             sp.GetRequiredService<ISettingsStore>(),
             sp.GetRequiredService<IAgentCatalog>(),
@@ -317,10 +330,7 @@ internal static class AwAppRegistration
             sp.GetService<ITunnelService>(),
             sp.GetService<ISshHostCatalog>(),
             sp.GetService<ISecretStore>(),
-            headlessAcpManager: sp.GetService<HeadlessAcpManager>()));
-
-        return services;
-    }
+            headlessAcpManager: sp.GetService<HeadlessAcpManager>());
 
     private static IReadOnlyList<CollabAvailableAgentInfo> ResolveRemoteDeviceMentionAgents(
         RemoteClientRuntime clientRuntime,

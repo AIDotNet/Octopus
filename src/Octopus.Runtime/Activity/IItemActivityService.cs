@@ -34,6 +34,16 @@ public interface IItemActivityService
         remove { }
     }
 
+    /// <summary>
+    /// Raised on the UI thread with the item id right before a non-completing transition (such as exit, cancel,
+    /// disconnect, or clearing transient state) settles to Idle.
+    /// </summary>
+    event EventHandler<string>? ActivityReset
+    {
+        add { }
+        remove { }
+    }
+
     /// <summary>The terminal of the item set its title (OSC 0/2). Call on the UI thread.</summary>
     void ReportTitle(string itemId, string? rawTitle);
 
@@ -48,6 +58,9 @@ public interface IItemActivityService
 
     /// <summary>Reports that a working turn was cancelled by the user so it settles to Idle without marking Done. Call on the UI thread.</summary>
     void ReportCancelled(string itemId) => ReportStatus(itemId, ItemActivity.Idle);
+
+    /// <summary>Resets activity state to Idle without recording turn completion or emitting completion notifications. Call on the UI thread.</summary>
+    void ResetToIdle(string itemId) => ReportStatus(itemId, ItemActivity.Idle);
 
     /// <summary>The user looked at the item: a finished-turn mark goes away. Call on the UI thread.</summary>
     void MarkSeen(string itemId);

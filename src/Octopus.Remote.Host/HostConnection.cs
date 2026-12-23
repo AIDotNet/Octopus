@@ -57,6 +57,7 @@ internal sealed class HostConnection : IAsyncDisposable
     private volatile bool _released;
     private volatile HelloMessage? _theirs;
     private volatile bool _supportsAcpV2;
+    private volatile bool _showsAcpSubagents;
     private volatile TeamConnectionPrincipal? _principal;
 
     public HostConnection(
@@ -187,7 +188,9 @@ internal sealed class HostConnection : IAsyncDisposable
         RemoteHello.Answer(_connection, _hello, theirs =>
         {
             _theirs = theirs;
-            _supportsAcpV2 = RemoteHello.Shared(_hello, theirs).Contains(RemoteMethods.CapabilityAcpV2);
+            var shared = RemoteHello.Shared(_hello, theirs);
+            _supportsAcpV2 = shared.Contains(RemoteMethods.CapabilityAcpV2);
+            _showsAcpSubagents = shared.Contains(RemoteMethods.CapabilityAcpStopSubagent);
         });
         _connection.Handle(RemoteMethods.HostInfo, json.Nothing, json.HostInfoMessage, (_, _) => Task.FromResult(_workspace.Info));
         _connection.Handle(RemoteMethods.ProjectList, json.Nothing, json.ProjectListMessage, async (_, _) =>
@@ -805,10 +808,20 @@ internal sealed class HostConnection : IAsyncDisposable
             await _workspace.ManageQueueAsync(request).ConfigureAwait(false);
             return new Nothing();
         });
+        _connection.Handle(RemoteMethods.AcpRetryTurn, json.AcpRetryTurnMessage, json.Nothing, async (request, _) =>
+        {
+            await _workspace.RetryConversationTurnAsync(request).ConfigureAwait(false);
+            return new Nothing();
+        });
         _connection.Handle(RemoteMethods.AcpMentionTargets, json.AcpMentionTargetsRequestMessage, json.AcpMentionTargetsMessage,
             (request, _) => _workspace.ListMentionTargetsAsync(request));
-        _connection.Handle(RemoteMethods.AcpFork, json.AcpRefMessage, json.AcpForkResponseMessage,
-            (request, ct) => _workspace.ForkConversationAsync(request.ItemId, ct));
+        _connection.Handle(RemoteMethods.AcpFork, json.AcpForkRequestMessage, json.AcpForkResponseMessage,
+            (request, ct) => _workspace.ForkConversationAsync(request, ct));
+        _connection.Handle(RemoteMethods.AcpStopSubagent, json.AcpStopSubagentMessage, json.Nothing, async (request, _) =>
+        {
+            await _workspace.StopSubagentAsync(request).ConfigureAwait(false);
+            return new Nothing();
+        });
         _connection.Handle(RemoteMethods.AcpSessionList, json.AcpRefMessage, json.AcpSessionListMessage,
             (request, ct) => _workspace.ListConversationSessionsAsync(request.ItemId, ct));
         _connection.Handle(RemoteMethods.AcpSessionLoad, json.AcpSessionLoadRequestMessage, json.Nothing, async (request, ct) =>
@@ -1054,6 +1067,9 @@ internal sealed class HostConnection : IAsyncDisposable
     /// <summary>True when both this host and the connected peer negotiated <see cref="RemoteMethods.CapabilityAcpV2"/>.</summary>
     private bool SupportsAcpV2 => _supportsAcpV2;
 
+    /// <summary>A device that does not show subagents is spared their steps and answers.</summary>
+    private bool ShowsAcpSubagents => _showsAcpSubagents;
+
     /// <summary>
     /// What one attached GUI conversation sends to the device: the snapshot as the answer to <c>acp/attach</c>, then
     /// each change as an <c>acp/update</c> numbered one after the other. The workspace only queues here, from whatever
@@ -1083,7 +1099,7 @@ internal sealed class HostConnection : IAsyncDisposable
                 _sequence = seq;
                 disposed = _disposed;
             }
-            var snapshot = AdaptSnapshotForPeer(raw, itemId, seq, supportsV2);
+            var snapshot = AdaptSnapshotForPeer(raw, itemId, seq, supportsV2, owner.ShowsAcpSubagents);
             if (disposed) attachment.Dispose();
             else _ = Task.Run(SendLoopAsync);
             return snapshot;
@@ -1112,6 +1128,7 @@ internal sealed class HostConnection : IAsyncDisposable
             try
             {
                 var supportsV2 = owner.SupportsAcpV2;
+                var showsSubagents = owner.ShowsAcpSubagents;
                 await foreach (var update in _queue.Reader.ReadAllAsync().ConfigureAwait(false))
                 {
                     long sequence;
@@ -1120,7 +1137,7 @@ internal sealed class HostConnection : IAsyncDisposable
                         if (_disposed) break;
                         sequence = ++_sequence;
                     }
-                    var numbered = AdaptUpdateForPeer(update, itemId, sequence, supportsV2);
+                    var numbered = AdaptUpdateForPeer(update, itemId, sequence, supportsV2, showsSubagents);
                     try
                     {
                         await owner._connection.NotifyAsync(RemoteMethods.AcpUpdate, numbered, RemoteJsonContext.Default.AcpUpdateMessage).ConfigureAwait(false);
@@ -1137,7 +1154,7 @@ internal sealed class HostConnection : IAsyncDisposable
             }
         }
 
-        private static AcpSnapshotMessage AdaptSnapshotForPeer(AcpSnapshotMessage raw, string itemId, long sequence, bool supportsV2) => new()
+        private static AcpSnapshotMessage AdaptSnapshotForPeer(AcpSnapshotMessage raw, string itemId, long sequence, bool supportsV2, bool showsSubagents) => new()
         {
             ItemId = itemId,
             ProtocolVersion = supportsV2 ? AcpProtocolVersions.V2 : AcpProtocolVersions.V1,
@@ -1155,10 +1172,13 @@ internal sealed class HostConnection : IAsyncDisposable
             QueuedPrompts = raw.QueuedPrompts,
             Composer = raw.Composer,
             Tasks = raw.Tasks,
-            Subagents = raw.Subagents,
+            Subagents = showsSubagents ? raw.Subagents : null,
+            Telemetry = raw.Telemetry,
+            CanFork = raw.CanFork,
+            CanListSessions = raw.CanListSessions,
         };
 
-        private static AcpUpdateMessage AdaptUpdateForPeer(AcpUpdateMessage update, string itemId, long sequence, bool supportsV2)
+        private static AcpUpdateMessage AdaptUpdateForPeer(AcpUpdateMessage update, string itemId, long sequence, bool supportsV2, bool showsSubagents)
         {
             if (supportsV2)
             {
@@ -1180,7 +1200,8 @@ internal sealed class HostConnection : IAsyncDisposable
                     QueuedPrompts = update.QueuedPrompts,
                     Composer = update.Composer,
                     Tasks = update.Tasks,
-                    Subagents = update.Subagents,
+                    Subagents = showsSubagents ? update.Subagents : null,
+                    Telemetry = update.Telemetry,
                 };
             }
 
@@ -1221,7 +1242,8 @@ internal sealed class HostConnection : IAsyncDisposable
                 QueuedPrompts = update.QueuedPrompts,
                 Composer = update.Composer,
                 Tasks = update.Tasks,
-                Subagents = update.Subagents,
+                Subagents = showsSubagents ? update.Subagents : null,
+                Telemetry = update.Telemetry,
             };
         }
 

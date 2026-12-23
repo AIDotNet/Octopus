@@ -88,6 +88,7 @@ public sealed class AgentLifecycleEventService : IAgentLifecycleEventService, ID
         {
             _activity.Changed += OnActivityChanged;
             _activity.TurnCancelled += OnActivityTurnCancelled;
+            _activity.ActivityReset += OnActivityReset;
         }
     }
 
@@ -166,6 +167,7 @@ public sealed class AgentLifecycleEventService : IAgentLifecycleEventService, ID
         {
             _activity.Changed -= OnActivityChanged;
             _activity.TurnCancelled -= OnActivityTurnCancelled;
+            _activity.ActivityReset -= OnActivityReset;
         }
     }
 
@@ -397,6 +399,22 @@ public sealed class AgentLifecycleEventService : IAgentLifecycleEventService, ID
             lock (tracker.Gate)
             {
                 tracker.Cancelled = true;
+            }
+        }
+    }
+
+    private void OnActivityReset(object? sender, string itemId)
+    {
+        if (_disposed) return;
+        if (_terminalTrackers.TryGetValue(itemId, out var tracker))
+        {
+            lock (tracker.Gate)
+            {
+                if (!tracker.Cancelled)
+                {
+                    tracker.Activity = ItemActivity.Idle;
+                    tracker.TurnId = null;
+                }
             }
         }
     }

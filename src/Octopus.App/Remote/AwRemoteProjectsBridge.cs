@@ -8,6 +8,7 @@ using Octopus.App.AgentGui;
 using Octopus.App.Common.Icons;
 using Octopus.App.Explorer;
 using Octopus.App.Files.Live;
+using Octopus.App.Localization;
 using Octopus.App.Platform;
 using Octopus.App.Services;
 using Octopus.App.Workspace;
@@ -43,6 +44,8 @@ public sealed class AwRemoteProjectsBridge : IDisposable
     private readonly ConcurrentDictionary<string, RemoteGitService> _remoteGitServices = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<(string HostId, string ItemId), RemoteAgentSessionEntry> _remoteSessions = new();
     private readonly Dictionary<string, string?> _customTitles = new(StringComparer.Ordinal);
+    private static readonly TimeSpan[] AttachRetryDelays = [TimeSpan.FromSeconds(2), TimeSpan.FromSeconds(4), TimeSpan.FromSeconds(8)];
+
     private readonly CancellationTokenSource _disposeCts = new();
     private long _remoteExplorerGeneration;
     private bool _applying;
@@ -65,6 +68,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         _agentCatalog = agentCatalog;
         _activityService = activityService;
         _projects.Changed += OnProjectsChanged;
+        _clientRuntime.StateChanged += OnHostStateChanged;
     }
 
     /// <summary>Raised whenever remote host projects, files, or session connection states change.</summary>
@@ -879,6 +883,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
 
         _disposed = true;
         _projects.Changed -= OnProjectsChanged;
+        _clientRuntime.StateChanged -= OnHostStateChanged;
         try
         {
             _disposeCts.Cancel();
@@ -1442,58 +1447,105 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             }
         });
 
+        Interlocked.Increment(ref sessionEntry.Attaching);
         try
         {
             var ct = _disposeCts.Token;
-            var client = await EnsureConnectedClientAsync(
-                hostId,
-                isCloud: _clientRuntime.IsCloudHost(hostId),
-                ct).ConfigureAwait(false);
-            if (client is null)
+            for (var attempt = 0; ; attempt++)
             {
-                RunOnUi(() =>
+                try
                 {
-                    remoteState.LifecycleState = AwRemoteLifecycleState.Offline;
-                    remoteState.Session.Composer.EnginePicker.IsLoadingModels = false;
-                });
-                return;
-            }
+                    var client = await EnsureConnectedClientAsync(
+                        hostId,
+                        isCloud: _clientRuntime.IsCloudHost(hostId),
+                        ct).ConfigureAwait(false) ?? throw new IOException("Not connected to the host.");
 
-            EnsureClientAttached(hostId, client);
-            if (_clientRuntime.AgentsOf(hostId).Count == 0)
-            {
-                _ = Task.Run(() => RefreshHostCatalogForOpenSessionsAsync(hostId, rescan: false), CancellationToken.None);
-            }
+                    EnsureClientAttached(hostId, client);
+                    if (_clientRuntime.AgentsOf(hostId).Count == 0)
+                    {
+                        _ = Task.Run(() => RefreshHostCatalogForOpenSessionsAsync(hostId, rescan: false), CancellationToken.None);
+                    }
 
-            var snapshot = await client.AttachConversationAsync(itemId, tunnelProvider: null, reconnect, ct).ConfigureAwait(false);
+                    var snapshot = await client.AttachConversationAsync(itemId, tunnelProvider: null, reconnect, ct).ConfigureAwait(false);
+                    sessionEntry.AttachedClient = client;
 
-            RunOnUi(() =>
-            {
-                if (_disposed)
+                    RunOnUi(() =>
+                    {
+                        if (_disposed)
+                        {
+                            return;
+                        }
+
+                        ApplyAcpSnapshot(sessionEntry, snapshot);
+                    });
+                    return;
+                }
+                catch (OperationCanceledException)
                 {
                     return;
                 }
-
-                ApplyAcpSnapshot(sessionEntry, snapshot);
-            });
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            RunOnUi(() =>
-            {
-                if (_disposed)
+                catch (Exception ex)
                 {
+                    // The host is often just not reachable yet (the app was opened a moment ago, a cloud machine is waking,
+                    // the relay is still signing in): wait and try again instead of asking the user to click Reconnect.
+                    if (!_disposed && attempt < AttachRetryDelays.Length
+                        && ex is IOException or Octopus.Remote.Security.HandshakeException or ObjectDisposedException)
+                    {
+                        try
+                        {
+                            await Task.Delay(AttachRetryDelays[attempt], ct).ConfigureAwait(false);
+                        }
+                        catch (OperationCanceledException)
+                        {
+                            return;
+                        }
+
+                        continue;
+                    }
+
+                    RunOnUi(() =>
+                    {
+                        if (_disposed)
+                        {
+                            return;
+                        }
+
+                        remoteState.LifecycleState = AwRemoteLifecycleState.Offline;
+                        remoteState.Session.Composer.EnginePicker.IsLoadingModels = false;
+                        remoteState.ErrorBanner = ex.Message;
+                        remoteState.Session.ErrorBanner = ex.Message;
+                    });
                     return;
                 }
+            }
+        }
+        finally
+        {
+            Interlocked.Decrement(ref sessionEntry.Attaching);
+        }
+    }
 
-                remoteState.LifecycleState = AwRemoteLifecycleState.Offline;
-                remoteState.Session.Composer.EnginePicker.IsLoadingModels = false;
-                remoteState.ErrorBanner = ex.Message;
-                remoteState.Session.ErrorBanner = ex.Message;
-            });
+    /// <summary>
+    /// A host connected (or connected again after a drop): every open conversation of it that is offline, or that was
+    /// attached to the connection that is gone, attaches to the live one without the user pressing Reconnect.
+    /// </summary>
+    private void OnHostStateChanged(string hostId)
+    {
+        if (_disposed || _clientRuntime.ClientOf(hostId) is not { } client)
+        {
+            return;
+        }
+
+        foreach (var entry in _remoteSessions.Values)
+        {
+            if (!string.Equals(entry.HostId, hostId, StringComparison.Ordinal)
+                || ReferenceEquals(entry.AttachedClient, client)
+                || Volatile.Read(ref entry.Attaching) > 0)
+            {
+                continue;
+            }
+
+            _ = AttachRemoteConversationAsync(entry, reconnect: false);
         }
     }
 
@@ -2066,6 +2118,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
                 picker.SelectModel(composer.Model, activeAgentId);
             }
 
+            uiComposer.SetSupportedPermissions(AgentGui.Live.AwConversationAdapter.OfferedPermissions(composer));
             if (!string.IsNullOrWhiteSpace(composer.Permission))
             {
                 uiComposer.SelectPermission(MapFromCorePermission(composer.Permission));
@@ -2393,7 +2446,6 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             if (_activityService is not null)
             {
                 var mapped = string.Equals(acpState, AcpStates.Working, StringComparison.OrdinalIgnoreCase)
-                    || string.Equals(acpState, AcpStates.Connecting, StringComparison.OrdinalIgnoreCase)
                     ? ItemActivity.Working
                     : string.Equals(acpState, AcpStates.Waiting, StringComparison.OrdinalIgnoreCase)
                         ? ItemActivity.Waiting
@@ -2681,6 +2733,12 @@ public sealed class AwRemoteProjectsBridge : IDisposable
 
         public bool SyncingComposer { get; set; }
 
+        /// <summary>The connection the conversation was last attached over; a different live one means it must attach again.</summary>
+        public volatile RemoteHostClient? AttachedClient;
+
+        /// <summary>Attach calls in flight, so a host's state change does not start a second one.</summary>
+        public int Attaching;
+
         public bool HasLiveModels { get; set; }
 
         public List<string> EffortOptionIds { get; } = [];
@@ -2693,73 +2751,56 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         string hostId,
         string itemId) : ITerminalConnectionFactory
     {
+        private readonly Lock _gate = new();
         private RemoteHostClient? _client;
         private ITerminalConnectionFactory? _inner;
 
-        public ITerminalConnection Start(LaunchSpec spec, int columns, int rows)
-        {
-            if (owner.GetConnectedClient(hostId) is not { } client)
-            {
-                _ = ReconnectInBackgroundAsync();
-                var hostName = owner._clientRuntime.HostName(hostId);
-                var why = owner._clientRuntime.ErrorOf(hostId) ?? "Not connected to the host.";
-                return new UnavailableRemoteTerminalConnection($"{hostName}: {why}");
-            }
+        public ITerminalConnection Start(LaunchSpec spec, int columns, int rows) =>
+            // Connects (and connects again after a drop) by itself: a host that is not up yet is waited for instead of
+            // ending the terminal, which would leave "press Enter" to the user.
+            new AwReconnectingTerminalConnection(
+                (cols, rws, ct) => OpenAsync(spec, cols, rws, ct),
+                columns,
+                rows,
+                AppLangResources.Get(AppLangResourceKind.TerminalRemoteConnecting),
+                AppLangResources.Get(AppLangResourceKind.TerminalRemoteReconnecting));
 
-            if (!ReferenceEquals(client, _client))
-            {
-                (_client, _inner) = (client, client.OpenTerminal(itemId, supportsClipboardWrite: true));
-            }
-
-            return _inner!.Start(spec, columns, rows);
-        }
-
-        private async Task ReconnectInBackgroundAsync()
+        private async Task<AwTerminalLink> OpenAsync(LaunchSpec spec, int columns, int rows, CancellationToken cancellationToken)
         {
             if (owner._disposed || string.IsNullOrWhiteSpace(hostId))
             {
-                return;
+                throw new IOException("Not connected to the host.");
             }
 
+            using var linked = CancellationTokenSource.CreateLinkedTokenSource(owner._disposeCts.Token, cancellationToken);
+            RemoteHostClient client;
             try
             {
-                var isCloud = owner._clientRuntime.IsCloudHost(hostId);
-                await owner.EnsureConnectedClientAsync(hostId, isCloud, owner._disposeCts.Token).ConfigureAwait(false);
+                client = await owner.EnsureConnectedClientAsync(hostId, owner._clientRuntime.IsCloudHost(hostId), linked.Token).ConfigureAwait(false)
+                    ?? throw new IOException("Not connected to the host.");
             }
-            catch (Exception e) when (e is IOException or OperationCanceledException or ObjectDisposedException or Octopus.Remote.Security.HandshakeException)
+            catch (Exception e) when (e is ObjectDisposedException or Octopus.Remote.Security.HandshakeException or RemoteException)
             {
+                throw new IOException(e.Message, e);
             }
-        }
-    }
+            catch (IOException e)
+            {
+                var hostName = owner._clientRuntime.HostName(hostId);
+                throw new IOException($"{hostName}: {owner._clientRuntime.ErrorOf(hostId) ?? e.Message}", e);
+            }
 
-    private sealed class UnavailableRemoteTerminalConnection(string message) : ITerminalConnection
-    {
-        private readonly TaskCompletionSource<TerminalExit> _exit = new(TaskCreationOptions.RunContinuationsAsynchronously);
+            ITerminalConnectionFactory inner;
+            lock (_gate)
+            {
+                if (!ReferenceEquals(client, _client))
+                {
+                    (_client, _inner) = (client, client.OpenTerminal(itemId, supportsClipboardWrite: true));
+                }
 
-        public int ProcessId => 0;
+                inner = _inner!;
+            }
 
-        public Task<TerminalExit> Exited => _exit.Task;
-
-        public async IAsyncEnumerable<ReadOnlyMemory<byte>> ReadOutputAsync(
-            [System.Runtime.CompilerServices.EnumeratorCancellation] CancellationToken cancellationToken = default)
-        {
-            yield return Encoding.UTF8.GetBytes("\u001b[31m" + message + "\u001b[0m\r\n");
-            await Task.CompletedTask.ConfigureAwait(false);
-            _exit.TrySetResult(new TerminalExit(null, null));
-        }
-
-        public ValueTask WriteAsync(ReadOnlyMemory<byte> input, CancellationToken cancellationToken = default) => ValueTask.CompletedTask;
-
-        public ValueTask ResizeAsync(int columns, int rows, int pixelWidth, int pixelHeight) => ValueTask.CompletedTask;
-
-        public ValueTask SignalAsync(TerminalSignal signal) => ValueTask.CompletedTask;
-
-        public ValueTask<string?> GetForegroundProcessNameAsync() => ValueTask.FromResult<string?>(null);
-
-        public ValueTask DisposeAsync()
-        {
-            _exit.TrySetResult(new TerminalExit(null, null));
-            return ValueTask.CompletedTask;
+            return new AwTerminalLink(inner.Start(spec, columns, rows), client.Completion);
         }
     }
 

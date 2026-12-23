@@ -3,6 +3,7 @@ using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.Agents;
 using Octopus.App.AgentLauncher;
+using Octopus.App.Common;
 using Octopus.App.Localization;
 using Octopus.App.Shell;
 using Octopus.App.Sidebar;
@@ -444,7 +445,10 @@ public sealed class LauncherParityTests
         var claudeRowBefore = FindAllByAttr(handle.Root.RootElement, "data-slot", "launcher-agent-row")
             .FirstOrDefault(r => string.Equals(r.GetAttribute("data-agent-id"), "claude", StringComparison.Ordinal));
         Assert.NotNull(claudeRowBefore);
+        var firstLevelBefore = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-first-level");
+        Assert.NotNull(firstLevelBefore);
         var collapsedPopoverRect = menuEl.GetBoundingRect();
+        var firstRectBefore = firstLevelBefore!.GetBoundingRect();
         var rowRectBefore = claudeRowBefore!.GetBoundingRect();
 
         var hoverPoint = new Point(
@@ -453,12 +457,38 @@ public sealed class LauncherParityTests
         MovePointer(handle, hoverPoint, timestampMs: 10);
 
         Assert.Equal("claude", menu.CurrentExpandedAgentId);
-        Assert.NotNull(FindByAttr(handle.Root.RootElement, "data-slot", "launcher-sub-panel"));
+        var subPanel = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-sub-panel");
+        Assert.NotNull(subPanel);
+        Assert.Equal(panelOnLeft ? "left" : "right", subPanel!.GetAttribute("data-side"));
 
         var expandedPopoverRect = menuEl.GetBoundingRect();
         Assert.True(
             expandedPopoverRect.Height > collapsedPopoverRect.Height + 20.0,
             $"Expected expanded sub-panel to grow popover height (collapsed={collapsedPopoverRect.Height:0.##}, expanded={expandedPopoverRect.Height:0.##}).");
+
+        // The first-level card must keep its compact natural height instead of stretching to match the taller sub-panel.
+        var firstLevelAfter = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-first-level");
+        Assert.NotNull(firstLevelAfter);
+        var firstRectAfter = firstLevelAfter!.GetBoundingRect();
+        var subRect = subPanel.GetBoundingRect();
+        Assert.Equal(firstRectBefore.Height, firstRectAfter.Height, 1);
+        Assert.Equal(firstRectBefore.Top, firstRectAfter.Top, 1);
+        Assert.Equal(firstRectBefore.Bottom, firstRectAfter.Bottom, 1);
+        Assert.True(
+            subRect.Height > firstRectAfter.Height + 20.0,
+            $"Expected sub-panel to be taller than compact first-level card (first={firstRectAfter.Height:0.##}, sub={subRect.Height:0.##}).");
+        if (panelOnLeft)
+        {
+            Assert.True(
+                subRect.Right <= firstRectAfter.Left - 5.0,
+                $"Expected detached sub-panel to the left of first-level card (subRight={subRect.Right:0.##}, firstLeft={firstRectAfter.Left:0.##}).");
+        }
+        else
+        {
+            Assert.True(
+                subRect.Left >= firstRectAfter.Right + 5.0,
+                $"Expected detached sub-panel to the right of first-level card (firstRight={firstRectAfter.Right:0.##}, subLeft={subRect.Left:0.##}).");
+        }
 
         var claudeRowAfter = FindAllByAttr(handle.Root.RootElement, "data-slot", "launcher-agent-row")
             .FirstOrDefault(r => string.Equals(r.GetAttribute("data-agent-id"), "claude", StringComparison.Ordinal));
@@ -474,6 +504,136 @@ public sealed class LauncherParityTests
         MovePointer(handle, new Point(hoverPoint.X + 1f, hoverPoint.Y), timestampMs: 20);
         Assert.Equal("claude", menu.CurrentExpandedAgentId);
         Assert.NotNull(FindByAttr(handle.Root.RootElement, "data-slot", "launcher-sub-panel"));
+    }
+
+    [Fact]
+    public void LauncherMenuView_empty_space_above_compact_first_card_passes_clicks_to_scrim()
+    {
+        using var session = AwTestApp.Fresh();
+        var catalog = new AgentCatalog(session.Paths);
+        var scrimClicks = 0;
+
+        var menu = new AwLauncherMenuView
+        {
+            Agents =
+            [
+                new AwLauncherAgentItem("claude", "Claude Code", SupportsAcp: true, IsDefault: true),
+                new AwLauncherAgentItem("codex", "Codex CLI", SupportsAcp: true),
+            ],
+            AgentCatalog = catalog,
+            SettingsStore = session.Settings,
+            OpensUpward = true,
+            SubPanelMaxHeight = 520,
+        };
+
+        var host = new Div
+        {
+            Style = "position: relative; width: 100%; height: 100%;",
+            Children =
+            [
+                new Div
+                {
+                    Style = "position: absolute; inset: 0; z-index: 47;",
+                    OnPointerDown = _ => scrimClicks++,
+                },
+                new AwArcPopupSurface
+                {
+                    Present = true,
+                    Side = "top",
+                    Origin = "bottom left",
+                    Style = "position: absolute; bottom: 220px; left: 120px; z-index: 48; pointer-events: none;",
+                    Slot = "octopus-launcher-popover",
+                    Children = [menu],
+                },
+            ],
+        };
+
+        using var handle = session.MountNode(host, new Size(1000, 820));
+        var claudeRow = FindAllByAttr(handle.Root.RootElement, "data-slot", "launcher-agent-row").FirstOrDefault();
+        Assert.NotNull(claudeRow);
+        var rowRect = claudeRow!.GetBoundingRect();
+        MovePointer(handle, new Point((float)(rowRect.X + (rowRect.Width * 0.5)), (float)(rowRect.Y + (rowRect.Height * 0.5))), timestampMs: 10);
+
+        var firstCard = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-first-level");
+        var subPanel = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-sub-panel");
+        Assert.NotNull(firstCard);
+        Assert.NotNull(subPanel);
+
+        var firstRect = firstCard!.GetBoundingRect();
+        var subRect = subPanel!.GetBoundingRect();
+        Assert.True(
+            firstRect.Top > subRect.Top + 20.0,
+            $"Expected empty space above compact first-level card (firstTop={firstRect.Top:0.##}, subTop={subRect.Top:0.##}).");
+
+        // Clicking inside the detached sub-panel must NOT hit the scrim.
+        ClickPoint(handle, new Point((float)(subRect.X + 20.0), (float)(subRect.Y + 20.0)), timestampMs: 20);
+        Assert.Equal(0, scrimClicks);
+
+        // Clicking in the empty space above the first-level card must pass through to the scrim.
+        var emptyAboveFirst = new Point(
+            (float)(firstRect.X + (firstRect.Width * 0.5)),
+            (float)(subRect.Top + ((firstRect.Top - subRect.Top) * 0.5)));
+        ClickPoint(handle, emptyAboveFirst, timestampMs: 40);
+        Assert.Equal(1, scrimClicks);
+    }
+
+    [Fact]
+    public void LauncherMenuView_opens_downward_keeps_first_level_card_compact_with_detached_sub_panel()
+    {
+        using var session = AwTestApp.Fresh();
+        var catalog = new AgentCatalog(session.Paths);
+
+        var menu = new AwLauncherMenuView
+        {
+            Agents =
+            [
+                new AwLauncherAgentItem("claude", "Claude Code", SupportsAcp: true, IsDefault: true),
+                new AwLauncherAgentItem("codex", "Codex CLI", SupportsAcp: true),
+            ],
+            AgentCatalog = catalog,
+            SettingsStore = session.Settings,
+            PanelOnLeft = false,
+            OpensUpward = false,
+            SubPanelMaxHeight = 520,
+        };
+
+        var host = new Div
+        {
+            Style = "position: relative; width: 100%; height: 100%;",
+            Children =
+            [
+                new Div
+                {
+                    Style = "position: absolute; top: 40px; left: 120px;",
+                    Children = [menu],
+                },
+            ],
+        };
+
+        using var handle = session.MountNode(host, new Size(1000, 820));
+        var firstBefore = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-first-level");
+        Assert.NotNull(firstBefore);
+        var firstRectBefore = firstBefore!.GetBoundingRect();
+
+        var claudeRow = FindAllByAttr(handle.Root.RootElement, "data-slot", "launcher-agent-row")
+            .FirstOrDefault(r => string.Equals(r.GetAttribute("data-agent-id"), "claude", StringComparison.Ordinal));
+        Assert.NotNull(claudeRow);
+        var rowRect = claudeRow!.GetBoundingRect();
+        MovePointer(handle, new Point((float)(rowRect.X + (rowRect.Width * 0.5)), (float)(rowRect.Y + (rowRect.Height * 0.5))), timestampMs: 10);
+
+        var firstAfter = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-first-level");
+        var subPanel = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-sub-panel");
+        Assert.NotNull(firstAfter);
+        Assert.NotNull(subPanel);
+
+        var firstRectAfter = firstAfter!.GetBoundingRect();
+        var subRect = subPanel!.GetBoundingRect();
+
+        Assert.Equal(firstRectBefore.Height, firstRectAfter.Height, 1);
+        Assert.Equal(firstRectBefore.Top, firstRectAfter.Top, 1);
+        Assert.Equal(firstRectAfter.Top, subRect.Top, 1);
+        Assert.True(subRect.Height > firstRectAfter.Height + 20.0);
+        Assert.True(subRect.Left >= firstRectAfter.Right + 5.0);
     }
 
     [Fact]
@@ -504,7 +664,9 @@ public sealed class LauncherParityTests
         var popoverSurface = FindByAttr(handle.Root.RootElement, "data-slot", "octopus-launcher-popover");
         Assert.NotNull(popoverSurface);
         Assert.Equal("top", popoverSurface!.GetAttribute("data-side"));
-        Assert.Contains("bottom:", popoverSurface.GetAttribute("style") ?? string.Empty, StringComparison.Ordinal);
+        var popoverStyle = popoverSurface.GetAttribute("style") ?? string.Empty;
+        Assert.Contains("bottom:", popoverStyle, StringComparison.Ordinal);
+        Assert.Contains("pointer-events: none", popoverStyle, StringComparison.Ordinal);
 
         var menuEl = FindByAttr(handle.Root.RootElement, "data-slot", "launcher-menu-view");
         Assert.NotNull(menuEl);
@@ -627,24 +789,29 @@ public sealed class LauncherParityTests
         var rect = element.GetBoundingRect();
         Assert.True(rect.Width > 0 && rect.Height > 0, $"Expected clickable element to have positive bounds, got {rect.Width}x{rect.Height}.");
         var center = new Point((float)(rect.X + (rect.Width * 0.5)), (float)(rect.Y + (rect.Height * 0.5)));
+        ClickPoint(handle, center, timestampMs: 10);
+    }
+
+    private static void ClickPoint(AwMountedNodeHandle handle, Point point, int timestampMs)
+    {
         var down = new RawPointerEvent(
             RawPointerEventType.Down,
             PointerType.Mouse,
             pointerId: 1,
-            center,
+            point,
             PointerButtons.Left,
             PointerButtons.Left,
             KeyModifiers.None,
-            TimeSpan.FromMilliseconds(10));
+            TimeSpan.FromMilliseconds(timestampMs));
         var up = new RawPointerEvent(
             RawPointerEventType.Up,
             PointerType.Mouse,
             pointerId: 1,
-            center,
+            point,
             PointerButtons.Left,
             PointerButtons.None,
             KeyModifiers.None,
-            TimeSpan.FromMilliseconds(20));
+            TimeSpan.FromMilliseconds(timestampMs + 10));
         handle.Window.SendPointer(in down);
         handle.Window.SendPointer(in up);
         handle.Session.PumpFrames(2);

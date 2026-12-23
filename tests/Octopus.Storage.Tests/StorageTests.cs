@@ -345,6 +345,7 @@ public class SettingsStoreTests
         Assert.Null(store.Current.Appearance.FontSize);
         Assert.Equal(260, store.Current.Sidebar.Width);
         Assert.Equal(13, store.Current.Terminal.FontSize);
+        Assert.Equal(AgentSurface.Gui, store.Current.Agents.DefaultSurface);
         Assert.Null(store.Current.Window);
         Assert.False(File.Exists(paths.SettingsFile));
     }

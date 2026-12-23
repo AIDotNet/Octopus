@@ -29,6 +29,7 @@ internal sealed class TerminalProtocolObserver
     private readonly ITerminalEffects? _effects;
     private readonly bool _advertiseOsc52;
     private ColorScheme _scheme;
+    private bool _colorSchemeReporting;
     private ParserState _state = ParserState.Ground;
     private readonly byte[] _csiBuffer = new byte[MaxCsiBytes];
     private int _csiLength;
@@ -51,12 +52,22 @@ internal sealed class TerminalProtocolObserver
 
     public bool IsGround => _state == ParserState.Ground;
 
-    public void SetScheme(ColorScheme scheme) => _scheme = scheme;
+    public void SetScheme(ColorScheme scheme)
+    {
+        var changed = _scheme != scheme;
+        _scheme = scheme;
+        if (changed && _colorSchemeReporting)
+        {
+            var reply = _scheme == ColorScheme.Dark ? "\x1b[?997;1n"u8 : "\x1b[?997;2n"u8;
+            _effects?.WriteToPty(reply);
+        }
+    }
 
     public void Reset()
     {
         _state = ParserState.Ground;
         _csiLength = 0;
+        _colorSchemeReporting = false;
         ResetOscBuffer();
         _kittyStack.Clear();
         _modes = InputModes.Defaults;
@@ -263,6 +274,14 @@ internal sealed class TerminalProtocolObserver
             // Color scheme DSR query.
             var reply = _scheme == ColorScheme.Dark ? "\x1b[?997;1n"u8 : "\x1b[?997;2n"u8;
             _effects?.WriteToPty(reply);
+            return;
+        }
+
+        if (finalByte == (byte)'p' && paramsBytes.SequenceEqual("?2031$"u8))
+        {
+            // DECRQM for DEC mode 2031 (color scheme update notifications).
+            var reply = _colorSchemeReporting ? "\x1b[?2031;1$y"u8 : "\x1b[?2031;2$y"u8;
+            _effects?.WriteToPty(reply);
         }
     }
 
@@ -314,6 +333,9 @@ internal sealed class TerminalProtocolObserver
                 break;
             case 2026:
                 _effects?.RenderHold(enable);
+                break;
+            case 2031:
+                _colorSchemeReporting = enable;
                 break;
         }
     }

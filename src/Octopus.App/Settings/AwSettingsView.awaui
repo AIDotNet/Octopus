@@ -619,7 +619,8 @@
 
     private RelayAccess? EffectiveRelayAccess => AwSettingsServices.Resolve(RelayAccess);
 
-    private AwCloudAutoStartService? EffectiveCloudAutoStartService => AwSettingsServices.Resolve(CloudAutoStartService);
+    private AwCloudAutoStartService? EffectiveCloudAutoStartService =>
+        CloudAutoStartService ?? AwSettingsServices.Resolve<AwCloudServices>(null)?.AutoStart;
 
     private IUsageBudgetGuard? EffectiveBudgetGuard => AwSettingsServices.Resolve(UsageBudgetGuard);
 
@@ -756,7 +757,7 @@
                 return personal.Id;
             }
 
-            if (AwSettingsServices.Resolve<AwTeamSyncBridge>(null) is { } teamSync)
+            if (AwSettingsServices.Resolve<AwCloudServices>(null)?.TeamSync is { } teamSync)
             {
                 var teamMachine = teamSync.CloudMachines.FirstOrDefault(m =>
                     !string.IsNullOrWhiteSpace(m.DeviceId)
@@ -788,7 +789,7 @@
                 return string.Equals(personal.State, "hibernated", StringComparison.OrdinalIgnoreCase);
             }
 
-            if (AwSettingsServices.Resolve<AwTeamSyncBridge>(null) is { } teamSync)
+            if (AwSettingsServices.Resolve<AwCloudServices>(null)?.TeamSync is { } teamSync)
             {
                 var teamMachine = teamSync.CloudMachines.FirstOrDefault(m =>
                     !string.IsNullOrWhiteSpace(m.DeviceId)

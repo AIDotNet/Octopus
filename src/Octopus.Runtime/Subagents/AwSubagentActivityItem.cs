@@ -1,9 +1,22 @@
 using System.Globalization;
 using Octopus.Acp.Protocol;
 using Octopus.Agents.Subagents;
-using Octopus.App.Localization;
 
 namespace Octopus.App.AgentGui;
+
+internal static class SubagentText
+{
+    public static string? ToSingleLine(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text))
+        {
+            return null;
+        }
+
+        var parts = text.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries);
+        return parts.Length == 0 ? null : string.Join(' ', parts);
+    }
+}
 
 /// <summary>One tool call made inside a subagent (1:1 with the Avalonia <c>SubagentStepViewModel</c>).</summary>
 /// <param name="Status">ACP tool status: <c>pending</c>, <c>in_progress</c>, <c>completed</c> or <c>failed</c>.</param>
@@ -24,9 +37,9 @@ public sealed record AwSubagentStep(string Id, string ToolName = "", string Targ
         }
 
         var target = !string.IsNullOrWhiteSpace(update.Description) ? update.Description
-            : AwWorkFormat.ToSingleLine(update.Command)
+            : SubagentText.ToSingleLine(update.Command)
             ?? update.Locations.FirstOrDefault()?.Path
-            ?? AwWorkFormat.ToSingleLine(update.Title);
+            ?? SubagentText.ToSingleLine(update.Title);
         return this with
         {
             Kind = kind,
@@ -92,16 +105,9 @@ public sealed record AwSubagentActivityItem(string Id, string AgentType, string 
 
     public string DisplayTitle => string.IsNullOrWhiteSpace(Description) ? AgentType : Description;
 
-    public string SubtitleText => !string.IsNullOrWhiteSpace(LastAction) ? LastAction : AwWorkFormat.ToSingleLine(Summary) ?? string.Empty;
-
-    public string ToolCountText => FormatToolCount(Steps.Count);
+    public string SubtitleText => !string.IsNullOrWhiteSpace(LastAction) ? LastAction : SubagentText.ToSingleLine(Summary) ?? string.Empty;
 
     public string ElapsedText(DateTimeOffset now) => FormatElapsed((EndedAt ?? now) - StartedAt);
-
-    public string MetaText(DateTimeOffset now) => Steps.Count > 0 ? $"{ToolCountText} · {ElapsedText(now)}" : ElapsedText(now);
-
-    public static string FormatToolCount(int count) =>
-        count > 0 ? AppLangResources.Format(AppLangResourceKind.SubagentToolCount, count) : string.Empty;
 
     /// <summary><c>42s</c>, <c>1m 12s</c>, <c>1h 05m</c>.</summary>
     public static string FormatElapsed(TimeSpan span)
@@ -127,7 +133,7 @@ public sealed record AwSubagentActivityItem(string Id, string AgentType, string 
         var next = this with
         {
             AgentType = Keep(update.SubagentType, AgentType)!,
-            Description = AwWorkFormat.ToSingleLine(update.Description) ?? AwWorkFormat.ToSingleLine(update.Title) ?? Description,
+            Description = SubagentText.ToSingleLine(update.Description) ?? SubagentText.ToSingleLine(update.Title) ?? Description,
             Prompt = Keep(update.SubagentPrompt, Prompt),
             Model = Keep(update.SubagentModel, Model),
             WorktreeIsolation = Keep(update.WorktreeIsolation, WorktreeIsolation),
@@ -152,7 +158,7 @@ public sealed record AwSubagentActivityItem(string Id, string AgentType, string 
         {
             IsBackground = true,
             RunsAsynchronously = true,
-            Description = AwWorkFormat.ToSingleLine(update.Title) ?? Description,
+            Description = SubagentText.ToSingleLine(update.Title) ?? Description,
         };
         if (update.Description?.Trim() is { Length: > 0 } description)
         {
@@ -163,7 +169,7 @@ public sealed record AwSubagentActivityItem(string Id, string AgentType, string 
 
             if (string.IsNullOrWhiteSpace(next.Description))
             {
-                next = next with { Description = AwWorkFormat.ToSingleLine(description) ?? description };
+                next = next with { Description = SubagentText.ToSingleLine(description) ?? description };
             }
         }
 
@@ -197,7 +203,7 @@ public sealed record AwSubagentActivityItem(string Id, string AgentType, string 
             "completed" => Finish(SubagentState.Done, message, now),
             "interrupted" => Finish(SubagentState.Interrupted, message, now),
             "errored" or "failed" or "shutdown" or "notfound" => Finish(SubagentState.Failed, message, now),
-            "running" or "pendinginit" => (this with { LastAction = AwWorkFormat.ToSingleLine(message) ?? LastAction }).Resume(),
+            "running" or "pendinginit" => (this with { LastAction = SubagentText.ToSingleLine(message) ?? LastAction }).Resume(),
             _ => message is null ? this : this with { Summary = message },
         };
     }
@@ -232,7 +238,7 @@ public sealed record AwSubagentActivityItem(string Id, string AgentType, string 
         return this with
         {
             Prompt = string.IsNullOrWhiteSpace(Prompt) ? trimmed : $"{Prompt}\n\n{trimmed}",
-            Description = string.IsNullOrWhiteSpace(Description) ? Shorten(AwWorkFormat.ToSingleLine(trimmed)) : Description,
+            Description = string.IsNullOrWhiteSpace(Description) ? Shorten(SubagentText.ToSingleLine(trimmed)) : Description,
         };
     }
 
@@ -255,7 +261,7 @@ public sealed record AwSubagentActivityItem(string Id, string AgentType, string 
 
     /// <summary>A thought only becomes the visible action while no tool is running.</summary>
     public AwSubagentActivityItem AppendThought(string text) =>
-        Steps is [.., { IsRunning: true }] || AwWorkFormat.ToSingleLine(text) is not { } line
+        Steps is [.., { IsRunning: true }] || SubagentText.ToSingleLine(text) is not { } line
             ? this
             : this with { LastAction = Shorten(line) };
 

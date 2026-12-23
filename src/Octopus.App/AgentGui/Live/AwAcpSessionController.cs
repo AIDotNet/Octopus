@@ -46,6 +46,10 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     private readonly IItemActivityService? _activityService;
     private readonly TimeProvider _timeProvider;
     private readonly CustomAgentPromptTracker _customAgentPrompt = new();
+
+    /// <summary>How long a follow-up prompt waits for the turn it interrupted to unwind.</summary>
+    private static readonly TimeSpan CancelledTurnSettleTimeout = TimeSpan.FromSeconds(5);
+
     private readonly object _turnGate = new();
     private readonly object _connectGate = new();
     private readonly object _modelSyncGate = new();
@@ -57,14 +61,10 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     private Action<AcpRuntimeEvent>? _transportEventHandler;
     private Task<AcpSessionStartResult>? _connectTask;
     private AcpSessionStartResult? _lastStartResult;
-    private CancellationTokenSource? _activeTurnCts;
-    private long _activeTurnEpoch;
+    private ActiveTurn? _activeTurn;
     private long _lastActivityUtcTicks;
     private bool _isIdleSuspended;
     private bool _keepAlivePinned;
-    private bool _manualCancelRequested;
-    private bool _suppressPauseQueueOnCancel;
-    private long _suppressPauseQueueForEpoch;
     private bool _syncingComposerFromController;
     private IReadOnlyList<string>? _customAgentLocationsOverride;
     private string? _pendingEditedContextPreamble;
@@ -77,6 +77,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     private bool _reconnectingForCustomModel;
     private int _initialPromptDispatchInFlight;
     private int _queueDraining;
+    private int _queueDrainHolds;
+    private int _retryInFlight;
     private int _historyLoadDepth;
     private volatile bool _sessionStartedWithPromptSuggestions;
     private bool _disposed;
@@ -184,10 +186,19 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 RecordActivity();
                 _activityService.ReportCancelled(ItemId);
             };
+            Bridge.OnSessionClosedActivity = () => _activityService.ResetToIdle(ItemId);
         }
 
         SyncSettingsToComposer();
         _settings?.Changed += HandleSettingsChanged;
+        if (_catalog is not null)
+        {
+            State.Composer.PermissionModesOf = id => _catalog.Find(id)?.GuiPermissionModes();
+            if (_catalog.Find(State.AgentId) is { } initialDefinition)
+            {
+                State.Composer.SetSupportedPermissions(initialDefinition.GuiPermissionModes());
+            }
+        }
 
         State.Composer.PropertyChanged += HandleComposerPropertyChanged;
     }
@@ -366,7 +377,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
                 State.IsBusy = false;
                 State.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusIdleSuspended);
-                _activityService?.ReportStatus(ItemId, ItemActivity.Idle);
+                _activityService?.ResetToIdle(ItemId);
             });
         }
 
@@ -1180,7 +1191,6 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             State.IsAuthRequired = false;
             State.IsConnecting = true;
             State.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting);
-            _activityService?.ReportStatus(ItemId, ItemActivity.Working);
         });
 
         if (PrepareBackendBeforeConnectAsync is { } prepareBackend)
@@ -1196,7 +1206,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                     State.IsConnecting = false;
                     if (!State.IsBusy)
                     {
-                        _activityService?.ReportStatus(ItemId, ItemActivity.Idle);
+                        _activityService?.ResetToIdle(ItemId);
                     }
                 });
                 throw;
@@ -1307,7 +1317,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 State.IsConnecting = false;
                 if (!State.IsBusy)
                 {
-                    _activityService?.ReportStatus(ItemId, ItemActivity.Idle);
+                    _activityService?.ResetToIdle(ItemId);
                 }
             });
             throw;
@@ -1372,7 +1382,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         {
             if (!State.IsBusy && !State.IsAuthRequired)
             {
-                _activityService?.ReportStatus(ItemId, ItemActivity.Idle);
+                _activityService?.ResetToIdle(ItemId);
             }
         });
 
@@ -1439,7 +1449,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             promptText = AwComposerState.FormatQuotedPrompt(quotes, promptText);
         }
 
-        if (State.Composer.HasQuotes)
+        if (State.Composer.HasQuotes && !payload.KeepsDraft)
         {
             RunOnUi(() => State.Composer.ClearQuotes());
         }
@@ -1467,24 +1477,10 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         // Exit edit mode immediately on submit so the composer banner never lingers while cancelling an active turn.
         RunOnUi(() => State.ClearEditingTurnState(restoreDraft: false));
 
+        using var drainHold = HoldQueueDrain();
         if (IsBusy)
         {
-            lock (_turnGate)
-            {
-                _suppressPauseQueueOnCancel = true;
-            }
-
-            try
-            {
-                await CancelTurnAsync(cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                lock (_turnGate)
-                {
-                    _suppressPauseQueueOnCancel = false;
-                }
-            }
+            await CancelTurnForFollowUpAsync(cancellationToken).ConfigureAwait(false);
         }
 
         if (_disposed)
@@ -1498,17 +1494,132 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             State.ClearEditingTurnState(restoreDraft: false);
         });
 
+        if (await RewindToTurnAsync(messageId, payload, restartSession: true, cancellationToken).ConfigureAwait(false))
+        {
+            await SendPromptAsync(payload, payload.Mentions, cancellationToken).ConfigureAwait(false);
+        }
+    }
+
+    /// <summary>
+    /// Regenerates a reply: the prompt that led to <paramref name="message"/> and everything after it leave the
+    /// timeline, the agent session rewinds to before that prompt, and the same prompt is sent again.
+    /// </summary>
+    /// <param name="message">The reply to regenerate.</param>
+    /// <param name="send">Sends the prompt once the session is rewound; defaults to this controller.</param>
+    /// <param name="switchPending">
+    /// <paramref name="send"/> moves the conversation to another agent or backend first, so the rewound session is not
+    /// restarted here.
+    /// </param>
+    /// <param name="cancellationToken">Cancels the rewind and the send.</param>
+    public async Task RetryTurnAsync(
+        AwTimelineMessageItem message,
+        Func<AwComposerSendPayload, CancellationToken, Task>? send = null,
+        bool switchPending = false,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(message);
+
+        // A second click while the session restarts would rewind further back.
+        if (IsBusy || Interlocked.Exchange(ref _retryInFlight, 1) != 0)
+        {
+            return;
+        }
+
+        try
+        {
+            using var drainHold = HoldQueueDrain();
+            await WaitForInFlightAgentSwitchAsync(cancellationToken).ConfigureAwait(false);
+
+            AwTimelineMessageItem? prompt = null;
+            AwComposerSendPayload? payload = null;
+            RunOnUi(() =>
+            {
+                for (var i = State.Messages.IndexOf(message); i >= 0; i--)
+                {
+                    var candidate = State.Messages[i];
+                    if (candidate.Kind == AwTimelineItemKind.User
+                        && (!string.IsNullOrWhiteSpace(candidate.VisibleUserText) || candidate.Attachments.Count > 0))
+                    {
+                        prompt = candidate;
+                        break;
+                    }
+                }
+
+                if (prompt is null)
+                {
+                    return;
+                }
+
+                payload = new AwComposerSendPayload(
+                    Text: prompt.VisibleUserText,
+                    Attachments: [.. prompt.Attachments],
+                    ModeId: State.Composer.SelectedModeId,
+                    CustomAgentId: State.Composer.SelectedCustomAgentId,
+                    ModelId: State.Composer.SelectedModelId,
+                    PermissionId: State.Composer.SelectedPermissionId,
+                    EffortIndex: State.Composer.SelectedEffortIndex,
+                    FastMode: State.Composer.FastMode,
+                    ThinkingEnabled: State.Composer.ThinkingEnabled,
+                    Quotes: prompt.SentQuotes.Count > 0 ? [.. prompt.SentQuotes] : null,
+                    KeepsDraft: true);
+
+                State.ClearEditingTurnState(restoreDraft: true);
+                State.QueuedPrompts.Clear();
+            });
+
+            if (prompt is null || payload is null
+                || !await RewindToTurnAsync(prompt.Id, payload, restartSession: !switchPending, cancellationToken).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            if (send is null)
+            {
+                await SendPromptAsync(payload, payload.Mentions, cancellationToken).ConfigureAwait(false);
+            }
+            else
+            {
+                await send(payload, cancellationToken).ConfigureAwait(false);
+            }
+        }
+        finally
+        {
+            Volatile.Write(ref _retryInFlight, 0);
+        }
+    }
+
+    /// <summary>
+    /// Drops the user message <paramref name="messageId"/> and everything after it, and takes the agent session back
+    /// to the same point. False when <paramref name="payload"/> must not be sent: the session did not restart, and the
+    /// prompt is back in the timeline with the reason.
+    /// </summary>
+    private async Task<bool> RewindToTurnAsync(
+        string messageId,
+        AwComposerSendPayload payload,
+        bool restartSession,
+        CancellationToken cancellationToken)
+    {
+        // A reply from another agent means the tracked cursor does not belong to the session running now.
+        var fromAnotherAgent = false;
+        RunOnUi(() => fromAnotherAgent = State.Messages
+            .SkipWhile(m => !string.Equals(m.Id, messageId, StringComparison.Ordinal))
+            .Any(m => m.Kind != AwTimelineItemKind.User
+                && !string.IsNullOrEmpty(m.AgentId)
+                && !string.Equals(m.AgentId, State.AgentId, StringComparison.OrdinalIgnoreCase)));
+
         var editIndex = Bridge.TruncateTimelineAtMessage(messageId, out var priorCursorId, out var priorContextPreamble);
         if (editIndex < 0)
         {
-            await SendPromptAsync(payload, payload.Mentions, cancellationToken).ConfigureAwait(false);
-            return;
+            return true;
         }
 
         var hasPriorTurns = !string.IsNullOrEmpty(priorContextPreamble);
         string? forkedSessionId = null;
 
         if (hasPriorTurns
+            && !fromAnotherAgent
+            && PendingHandoffContext is null
             && !string.IsNullOrWhiteSpace(priorCursorId)
             && _transport is { IsConnected: true, Initialized.AgentCapabilities.SessionCapabilities.SupportsFork: true } currentTransport)
         {
@@ -1533,28 +1644,37 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             }
         }
 
-        if (!string.IsNullOrWhiteSpace(forkedSessionId))
+        var resumesFork = forkedSessionId is not null;
+        ConfiguredResumeSessionId = forkedSessionId;
+        _pendingEditedContextPreamble = !resumesFork && hasPriorTurns ? priorContextPreamble : null;
+        if (!resumesFork)
         {
-            ConfiguredResumeSessionId = forkedSessionId;
-            _pendingEditedContextPreamble = null;
-            await StartWithTimelinePreservationAsync(forkedSessionId, cancellationToken).ConfigureAwait(false);
-            Bridge.LatestSessionCursorId = priorCursorId;
+            _customAgentPrompt.Reset();
+
+            // A staged agent handoff still summarizes the turns just dropped; the preamble replaces it.
+            PendingHandoffContext = null;
+        }
+
+        if (!restartSession)
+        {
+            await DisposeTransportAsync().ConfigureAwait(false);
         }
         else
         {
-            ConfiguredResumeSessionId = null;
-            _customAgentPrompt.Reset();
-            _pendingEditedContextPreamble = hasPriorTurns ? priorContextPreamble : null;
-            await StartWithTimelinePreservationAsync(resumeSessionId: null, cancellationToken).ConfigureAwait(false);
-            Bridge.LatestSessionCursorId = null;
+            try
+            {
+                await StartWithTimelinePreservationAsync(ConfiguredResumeSessionId, cancellationToken).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                // The prompt already left the timeline: put it back with the reason so it is not lost.
+                Bridge.FailUserTurn(Bridge.BeginUserTurn(payload.Text, payload.Attachments, payload.Quotes), ex.Message);
+                return false;
+            }
         }
 
-        if (_disposed)
-        {
-            return;
-        }
-
-        await SendPromptAsync(payload, payload.Mentions, cancellationToken).ConfigureAwait(false);
+        Bridge.LatestSessionCursorId = resumesFork ? priorCursorId : null;
+        return !_disposed;
     }
 
     /// <summary>Enqueues a prompt to be sent automatically when the active turn finishes (or immediately if idle).</summary>
@@ -1599,6 +1719,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             return;
         }
 
+        // The cancelled turn drains the queue as it settles; without the hold the next item would race the chosen one.
+        using var drainHold = HoldQueueDrain();
         AwQueuedPromptItem? queued = null;
         RunOnUi(() => queued = State.QueuedPrompts.TakeById(queuedId));
         if (queued is null)
@@ -1614,22 +1736,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
         if (IsBusy)
         {
-            lock (_turnGate)
-            {
-                _suppressPauseQueueOnCancel = true;
-            }
-
-            try
-            {
-                await CancelTurnAsync(cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                lock (_turnGate)
-                {
-                    _suppressPauseQueueOnCancel = false;
-                }
-            }
+            await CancelTurnForFollowUpAsync(cancellationToken).ConfigureAwait(false);
         }
 
         if (_disposed)
@@ -2065,14 +2172,10 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         var acpAttachments = ConvertAttachments(attachments);
         var epoch = Bridge.BeginUserTurn(visibleText, attachments, quotes);
 
-        CancellationTokenSource turnCts;
+        var turn = new ActiveTurn(CancellationTokenSource.CreateLinkedTokenSource(cancellationToken));
         lock (_turnGate)
         {
-            _activeTurnCts?.Dispose();
-            turnCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            _activeTurnCts = turnCts;
-            _activeTurnEpoch = epoch;
-            _manualCancelRequested = false;
+            _activeTurn = turn;
         }
 
         var promptWrittenConfirmed = 0;
@@ -2094,7 +2197,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         var suppressedCancel = false;
         try
         {
-            var result = await transport.PromptAsync(wirePrompt, acpAttachments, onPromptWritten, turnCts.Token).ConfigureAwait(false);
+            var result = await transport.PromptAsync(wirePrompt, acpAttachments, onPromptWritten, turn.Cts.Token).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(handoffContext))
             {
                 Interlocked.CompareExchange(ref _pendingHandoffContext, null, handoffContext);
@@ -2114,10 +2217,10 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
             return result;
         }
-        catch (OperationCanceledException) when (WasManuallyCancelled() || cancellationToken.IsCancellationRequested)
+        catch (OperationCanceledException) when (turn.CancelRequested || cancellationToken.IsCancellationRequested)
         {
             Bridge.CancelUserTurn(epoch);
-            suppressedCancel = ShouldSuppressQueuePauseOnCancel(epoch);
+            suppressedCancel = turn.SuppressQueuePause;
             if (!suppressedCancel)
             {
                 RunOnUi(() =>
@@ -2147,19 +2250,14 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         {
             lock (_turnGate)
             {
-                if (ReferenceEquals(_activeTurnCts, turnCts))
+                if (ReferenceEquals(_activeTurn, turn))
                 {
-                    _activeTurnCts = null;
-                    _activeTurnEpoch = 0;
-                }
-
-                if (_suppressPauseQueueForEpoch == epoch)
-                {
-                    _suppressPauseQueueForEpoch = 0;
+                    _activeTurn = null;
                 }
             }
 
-            turnCts.Dispose();
+            turn.Cts.Dispose();
+            turn.Settled.TrySetResult();
 
             if ((completedNormally || suppressedCancel) && !_disposed)
             {
@@ -2253,29 +2351,52 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     }
 
     /// <summary>Interrupts the running turn, cancels pending approvals, and drops late trailing events.</summary>
-    public async Task CancelTurnAsync(CancellationToken cancellationToken = default)
+    public Task CancelTurnAsync(CancellationToken cancellationToken = default) =>
+        CancelTurnCoreAsync(suppressQueuePause: false, cancellationToken);
+
+    /// <summary>
+    /// Cancels the running turn and waits for it to settle, so a prompt sent right after it neither overlaps the old
+    /// turn nor puts its user message above the old turn's "interrupted" marker.
+    /// </summary>
+    private async Task CancelTurnForFollowUpAsync(CancellationToken cancellationToken)
+    {
+        if (await CancelTurnCoreAsync(suppressQueuePause: true, cancellationToken).ConfigureAwait(false) is not { } turn)
+        {
+            return;
+        }
+
+        try
+        {
+            await turn.Settled.Task.WaitAsync(CancelledTurnSettleTimeout, cancellationToken).ConfigureAwait(false);
+        }
+        catch (TimeoutException)
+        {
+            // A transport that ignores cancellation must not block the follow-up; the bridge ignores the superseded turn.
+            RunOnUi(() => State.AppendDiagnosticLine("Cancelled turn did not settle in time; continuing with the next prompt."));
+        }
+    }
+
+    private async Task<ActiveTurn?> CancelTurnCoreAsync(bool suppressQueuePause, CancellationToken cancellationToken)
     {
         Interlocked.Exchange(ref _pendingInitialPrompt, null);
-        CancellationTokenSource? cts;
-        long epoch;
+        ActiveTurn? turn;
         lock (_turnGate)
         {
-            _manualCancelRequested = true;
-            cts = _activeTurnCts;
-            epoch = _activeTurnEpoch;
-            if (_suppressPauseQueueOnCancel && epoch != 0)
+            turn = _activeTurn;
+            if (turn is not null)
             {
-                _suppressPauseQueueForEpoch = epoch;
+                turn.SuppressQueuePause |= suppressQueuePause;
+                turn.CancelRequested = true;
             }
         }
 
         Bridge.CancelAllPendingApprovals(AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionCancel));
 
-        if (cts is not null)
+        if (turn is not null)
         {
             try
             {
-                await cts.CancelAsync().ConfigureAwait(false);
+                await turn.Cts.CancelAsync().ConfigureAwait(false);
             }
             catch (ObjectDisposedException)
             {
@@ -2283,7 +2404,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
         else if (Bridge.IsTurnActive)
         {
-            Bridge.CancelUserTurn(epoch);
+            Bridge.CancelUserTurn(epoch: 0);
         }
 
         if (_transport is { } transport)
@@ -2296,6 +2417,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             {
             }
         }
+
+        return turn;
     }
 
     /// <summary>Switches the active agent in place, restarting the transport and resetting custom-agent prompt state.</summary>
@@ -2331,22 +2454,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
         if (IsBusy)
         {
-            lock (_turnGate)
-            {
-                _suppressPauseQueueOnCancel = true;
-            }
-
-            try
-            {
-                await CancelTurnAsync(cancellationToken).ConfigureAwait(false);
-            }
-            finally
-            {
-                lock (_turnGate)
-                {
-                    _suppressPauseQueueOnCancel = false;
-                }
-            }
+            await CancelTurnCoreAsync(suppressQueuePause: true, cancellationToken).ConfigureAwait(false);
         }
 
         lock (_modelSyncGate)
@@ -2385,6 +2493,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             {
                 PersistMultiAgentTimeline = true;
                 PendingHandoffContext = handoff;
+                _pendingEditedContextPreamble = null;
             }
 
             if (addSwitchDivider && isAgentChange)
@@ -2803,6 +2912,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         _settings?.Changed -= HandleSettingsChanged;
 
         Bridge.TitleUpdated -= HandleBridgeTitleUpdated;
+        Bridge.OnActivityChanged = null;
+        Bridge.OnTurnCancelledActivity = null;
+        Bridge.OnSessionClosedActivity = null;
         try
         {
             await _lifetimeCts.CancelAsync().ConfigureAwait(false);
@@ -2812,8 +2924,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
 
         _collabBridge?.UnregisterSession(ItemId);
-        using (var cancelCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500)))
+        if (IsBusy || Bridge.HasPendingApprovals)
         {
+            using var cancelCts = new CancellationTokenSource(TimeSpan.FromMilliseconds(500));
             try
             {
                 await CancelTurnAsync(cancelCts.Token).ConfigureAwait(false);
@@ -2928,6 +3041,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 {
                     State.AcpProtocolBadgeText = def.SupportsAcp ? "ACP" : "CLI";
                     State.SourceLabel = def.OriginName ?? (def.IsCustom ? "Custom" : "Built-in");
+                    State.Composer.SetSupportedPermissions(def.GuiPermissionModes());
                 }
 
                 State.Composer.EnginePicker.SelectedEngineId = resolvedId;
@@ -3121,7 +3235,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             mappedWireValue = permissionId;
         }
         else if (((string.Equals(normalized, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
-                    && def?.Acp?.FullAccessArgs is { Count: > 0 })
+                    && def.SupportsClientSideFull())
                 || string.Equals(normalized, PermissionModes.DontAsk, StringComparison.OrdinalIgnoreCase))
             && permMap.TryGetValue(PermissionModes.Default, out var nativeDefault)
             && !string.IsNullOrWhiteSpace(nativeDefault))
@@ -3912,23 +4026,6 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             var mode => mode,
         };
 
-    private bool WasManuallyCancelled()
-    {
-        lock (_turnGate)
-        {
-            return _manualCancelRequested;
-        }
-    }
-
-    private bool ShouldSuppressQueuePauseOnCancel(long epoch)
-    {
-        lock (_turnGate)
-        {
-            return _suppressPauseQueueOnCancel
-                || (epoch != 0 && _suppressPauseQueueForEpoch == epoch);
-        }
-    }
-
     private Task<AcpSessionStartResult> StartWithTimelinePreservationAsync(
         string? resumeSessionId,
         CancellationToken cancellationToken)
@@ -4058,9 +4155,14 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
     }
 
+    private bool IsQueueDrainHeld => Volatile.Read(ref _queueDrainHolds) != 0;
+
+    /// <summary>Keeps the queue from sending on its own until disposed, then drains whatever became ready meanwhile.</summary>
+    private QueueDrainHold HoldQueueDrain() => new(this);
+
     private void ScheduleQueueDrainIfReady()
     {
-        if (_disposed || IsBusy || IsInitialPromptPendingOrDispatching || IsAgentSwitchInFlight)
+        if (_disposed || IsQueueDrainHeld || IsBusy || IsInitialPromptPendingOrDispatching || IsAgentSwitchInFlight)
         {
             return;
         }
@@ -4082,7 +4184,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     private Task DrainQueuedPromptsAsync(CancellationToken cancellationToken)
     {
-        if (_disposed || IsBusy || IsInitialPromptPendingOrDispatching || IsAgentSwitchInFlight)
+        if (_disposed || IsQueueDrainHeld || IsBusy || IsInitialPromptPendingOrDispatching || IsAgentSwitchInFlight)
         {
             return Task.CompletedTask;
         }
@@ -4100,7 +4202,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         try
         {
             await WaitForInFlightAgentSwitchAsync(cancellationToken).ConfigureAwait(false);
-            while (!_disposed && !cancellationToken.IsCancellationRequested && !IsBusy && !IsAgentSwitchInFlight)
+            while (!_disposed && !cancellationToken.IsCancellationRequested && !IsQueueDrainHeld && !IsBusy && !IsAgentSwitchInFlight)
             {
                 AwQueuedPromptItem? next = null;
                 RunOnUi(() =>
@@ -4418,6 +4520,40 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     internal static string FormatErrorBannerSummary(string? rawError) =>
         AwAgentTurnBridge.FormatErrorBannerSummary(rawError);
+
+    /// <summary>
+    /// One prompt in flight. The cancel flags live here rather than on the controller: a cancelled turn can unwind after
+    /// the next one has begun, and must still see that it was cancelled on purpose.
+    /// </summary>
+    private sealed class ActiveTurn(CancellationTokenSource cts)
+    {
+        public CancellationTokenSource Cts { get; } = cts;
+
+        public TaskCompletionSource Settled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+
+        public bool CancelRequested { get; set; }
+
+        public bool SuppressQueuePause { get; set; }
+    }
+
+    private sealed class QueueDrainHold : IDisposable
+    {
+        private readonly AwAcpSessionController _owner;
+
+        public QueueDrainHold(AwAcpSessionController owner)
+        {
+            _owner = owner;
+            Interlocked.Increment(ref owner._queueDrainHolds);
+        }
+
+        public void Dispose()
+        {
+            if (Interlocked.Decrement(ref _owner._queueDrainHolds) == 0)
+            {
+                _owner.ScheduleQueueDrainIfReady();
+            }
+        }
+    }
 
     private sealed class SingleTransportFactory(IAwAgentTransport transport) : IAwAgentTransportFactory
     {

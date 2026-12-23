@@ -293,12 +293,19 @@
             <div class="aw-composer-toolbar-left">
                 @if (State.SupportsImageAttachments)
                 {
-                    <span class="aw-composer-icon-btn"
-                          data-slot="composer-attach-btn"
-                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiAttachImage)"
-                          @onclick="HandlePickAttachment">
-                        <Icon Document="@ArcIcons.Image" Size="14px" />
-                    </span>
+                    var attachTip = AppLangResources.Get(AppLangResourceKind.AgentGuiAttachImage);
+                    <Tooltip @key="@("composer-attach-tip")"
+                             Content="@attachTip"
+                             Side="global::AwAUI.Controls.Primitives.Side.Top"
+                             SideOffset="6f">
+                        <span class="aw-composer-icon-btn"
+                              data-slot="composer-attach-btn"
+                              title="@attachTip"
+                              aria-label="@attachTip"
+                              @onclick="HandlePickAttachment">
+                            <Icon Document="@ArcIcons.Image" Size="14px" />
+                        </span>
+                    </Tooltip>
                 }
 
                 @if (State.HasSessionMention)
@@ -313,12 +320,19 @@
 
                 @if (State.ShowFanOutDispatch)
                 {
-                    <span class="aw-composer-icon-btn"
-                          data-slot="composer-fanout-btn"
-                          title="@AppLangResources.Get(AppLangResourceKind.CollabFanOutTip)"
-                          @onclick="@(_ => OnOpenFanOutDispatch?.Invoke())">
-                        <Icon Document="@ArcIcons.GitBranch" Size="14px" />
-                    </span>
+                    var fanOutTip = AppLangResources.Get(AppLangResourceKind.CollabFanOutTip);
+                    <Tooltip @key="@("composer-fanout-tip")"
+                             Content="@fanOutTip"
+                             Side="global::AwAUI.Controls.Primitives.Side.Top"
+                             SideOffset="6f">
+                        <span class="aw-composer-icon-btn"
+                              data-slot="composer-fanout-btn"
+                              title="@fanOutTip"
+                              aria-label="@fanOutTip"
+                              @onclick="@(_ => OnOpenFanOutDispatch?.Invoke())">
+                            <Icon Document="@ArcIcons.GitBranch" Size="14px" />
+                        </span>
+                    </Tooltip>
                 }
 
                 <!-- Unified Split Engine/Model + Account Badge + Permission + Inline Effort Capsule -->
@@ -370,6 +384,7 @@
                                                 ShowThinkingToggle="@State.ShowThinkingToggle"
                                                 ShowPermissionSelector="@State.ShowPermissionSelector"
                                                 PermissionStops="@State.PermissionStops"
+                                                PreviewPermissionStops="State.PreviewPermissionStops"
                                                 SelectedPermissionId="@State.SelectedPermissionId"
                                                 OnEngineTabSelected="HandleEngineTabSelected"
                                                 OnBackendSelected="HandleBackendSelected"
@@ -678,41 +693,36 @@
                     </span>
                 }
 
-                @if (State.IsTurnActive && State.CanSend && !State.IsEditingTurn)
-                {
-                    <span class="aw-composer-queue-btn"
-                          data-slot="composer-queue-btn"
-                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiQueuePromptTip)"
-                          @onclick="HandleEnqueueClick">
-                        <Icon Document="@ArcIcons.Clock" Size="11.5px" />
-                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiQueuePrompt)</text>
-                    </span>
-                }
-
-                <div class="@SendButtonClass"
-                     data-slot="composer-send-btn"
-                     data-loading="@(State.ShowComposerLoading ? "true" : "false")"
-                     title="@SendButtonTooltip"
-                     @onclick="HandleSendOrStop">
-                    <div class="aw-send-btn-visual">
-                        @if (State.ShowComposerLoading)
-                        {
-                            <span class="aw-send-loading-ring" data-slot="composer-send-loading-ring">
-                                @if (EffectiveHostVisible)
-                                {
-                                    <ProgressRing Indeterminate="true" Size="13f" />
-                                }
-                            </span>
-                            <span class="aw-send-stop-icon" data-slot="composer-send-stop-icon">
-                                <Icon Document="@ArcIcons.Square" Size="10px" />
-                            </span>
-                        }
-                        else
-                        {
-                            <Icon Document="@ArcIcons.ArrowUp" Size="13px" />
-                        }
+                <Tooltip @key="@("composer-send-tip")"
+                         Content="@SendButtonTooltip"
+                         Side="global::AwAUI.Controls.Primitives.Side.Top"
+                         SideOffset="6f">
+                    <div class="@SendButtonClass"
+                         data-slot="composer-send-btn"
+                         data-loading="@(State.ShowComposerLoading ? "true" : "false")"
+                         title="@SendButtonTooltip"
+                         aria-label="@SendButtonTooltip"
+                         @onclick="HandleSendOrStop">
+                        <div class="aw-send-btn-visual">
+                            @if (State.ShowComposerLoading)
+                            {
+                                <span class="aw-send-loading-ring" data-slot="composer-send-loading-ring">
+                                    @if (EffectiveHostVisible)
+                                    {
+                                        <ProgressRing Indeterminate="true" Size="13f" />
+                                    }
+                                </span>
+                                <span class="aw-send-stop-icon" data-slot="composer-send-stop-icon">
+                                    <Icon Document="@ArcIcons.Square" Size="10px" />
+                                </span>
+                            }
+                            else
+                            {
+                                <Icon Document="@ArcIcons.ArrowUp" Size="13px" />
+                            }
+                        </div>
                     </div>
-                </div>
+                </Tooltip>
             </div>
         </div>
     </AwComposerDropTarget>
@@ -859,11 +869,20 @@
             <text class="aw-composer-footer-shortcut">@State.FooterShortcutHint</text>
             <Popover Open="@IsComposerSettingsOpen" OpenChanged="HandleComposerSettingsOpenChanged">
                 <PopoverTrigger>
-                    <span class="@(IsComposerSettingsOpen ? "aw-composer-footer-gear open" : "aw-composer-footer-gear")"
-                          data-slot="composer-settings-btn"
-                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiComposerSettingsTooltip)">
-                        <Icon Document="@ArcIcons.Settings" Size="12px" />
-                    </span>
+                    @{
+                        var settingsTip = AppLangResources.Get(AppLangResourceKind.AgentGuiComposerSettingsTooltip);
+                    }
+                    <Tooltip @key="@("composer-settings-tip")"
+                             Content="@(IsComposerSettingsOpen ? null : settingsTip)"
+                             Side="global::AwAUI.Controls.Primitives.Side.Top"
+                             SideOffset="6f">
+                        <span class="@(IsComposerSettingsOpen ? "aw-composer-footer-gear open" : "aw-composer-footer-gear")"
+                              data-slot="composer-settings-btn"
+                              title="@settingsTip"
+                              aria-label="@settingsTip">
+                            <Icon Document="@ArcIcons.Settings" Size="12px" />
+                        </span>
+                    </Tooltip>
                 </PopoverTrigger>
                 <PopoverContent Class="@("aw-composer-popover-content")"
                                 Side="global::AwAUI.Controls.Primitives.Side.Top"
@@ -1052,6 +1071,8 @@
     private string _initialBackendRefOnOpen = string.Empty;
 
     private bool EffectiveHostVisible => IsHostVisible && State.IsHostVisible;
+
+    private double ComposerCornerRadius => (EffectsState ?? AwThemeEffectsState.Current).ComposerCornerRadius;
     private bool _backendChangedDuringPicker;
     private bool _committedPickerSelection;
     private readonly List<CollabMentionReference> _pickedMentions = [];
@@ -1128,8 +1149,6 @@
         AppLangResources.Format(AppLangResourceKind.AgentGuiPermissionQuickTooltip, State.SelectedPermissionStop.Label);
 
     private string SendButtonTooltip
-
-    private double ComposerCornerRadius => (EffectsState ?? AwThemeEffectsState.Current).ComposerCornerRadius;
     {
         get
         {
@@ -3259,11 +3278,6 @@
     private void HandleCancelEditClick(global::AwAUI.UI.PointerEvent e)
     {
         CancelEditingTurn();
-    }
-
-    private void HandleEnqueueClick(global::AwAUI.UI.PointerEvent e)
-    {
-        EnqueueCurrentDraft();
     }
 
     private void HandleMentionSelected(AwMentionRow row)

@@ -1,6 +1,7 @@
 using System.Collections.Concurrent;
 using System.Globalization;
 using System.Text;
+using AwA.Arc;
 using AwA.Arc.Terminal;
 using AwAUI;
 using AwAUI.Graphics;
@@ -104,7 +105,8 @@ public sealed class TerminalControl : Component
     private TerminalSession? _displayedRecoverySession;
     private TerminalPendingInputRecovery? _displayedRecovery;
     private bool _hostVisible = true;
-    private bool _dark = true;
+    private bool _dark = ArcThemeManager.Peek().Appearance == ArcAppearance.Dark;
+    private bool _explicitTheme;
     private bool _startFailed;
     private bool _startWhenHidden;
     private string? _title;
@@ -410,15 +412,23 @@ public sealed class TerminalControl : Component
 
     public void ApplyTheme(bool dark)
     {
+        _explicitTheme = true;
+        ApplyThemeCore(dark);
+    }
+
+    private void ApplyThemeCore(bool dark)
+    {
         if (dark == _dark && _session is not null) return;
         _dark = dark;
-        _overlay.SetSelectionColor(TerminalPalettes.SelectionColorFor(_dark));
-        _session?.SetPalette(TerminalPalettes.For(_dark), TerminalPalettes.SchemeFor(_dark));
-        InvalidateSurface();
-        if (_messageVisible || _recoveryVisible || _dropOverlayVisible)
+        var palette = TerminalPalettes.For(_dark);
+        if (_frame is { } frame && !ReferenceEquals(frame.Palette, palette))
         {
-            InvalidateChrome();
+            _frame = WithPalette(frame, palette);
         }
+        _overlay.SetSelectionColor(TerminalPalettes.SelectionColorFor(_dark));
+        _session?.SetPalette(palette, TerminalPalettes.SchemeFor(_dark));
+        InvalidateSurface();
+        InvalidateChrome();
     }
 
     public async Task<bool> CopyBlockOutputAsync(long blockId)
@@ -671,7 +681,12 @@ public sealed class TerminalControl : Component
     protected override void OnMount()
     {
         base.OnMount();
+        ArcThemeManager.Changed += OnArcThemeChanged;
         TerminalPalettes.Changed += OnPaletteChanged;
+        if (!_explicitTheme)
+        {
+            _dark = ArcThemeManager.Peek().Appearance == ArcAppearance.Dark;
+        }
         _overlay.SetSelectionColor(TerminalPalettes.SelectionColorFor(_dark));
         RecomputeMetrics();
         if (_session is not null)
@@ -690,6 +705,7 @@ public sealed class TerminalControl : Component
 
     protected override void OnUnmount()
     {
+        ArcThemeManager.Changed -= OnArcThemeChanged;
         TerminalPalettes.Changed -= OnPaletteChanged;
         if (_dropOverlayVisible) _dropOverlayVisible = false;
         _session?.SetVisible(false);
@@ -1575,13 +1591,40 @@ public sealed class TerminalControl : Component
         PendingInputRecoveryChanged?.Invoke(this, EventArgs.Empty);
     });
 
-    private void OnPaletteChanged(object? sender, EventArgs e)
+    private void OnArcThemeChanged(ArcThemeState state) => PostToUi(() =>
     {
+        if (!IsMounted) return;
+        ApplyThemeCore(state.Appearance == ArcAppearance.Dark);
+    });
+
+    private void OnPaletteChanged(object? sender, EventArgs e) => PostToUi(() =>
+    {
+        if (!IsMounted) return;
+        var palette = TerminalPalettes.For(_dark);
+        if (_frame is { } frame && !ReferenceEquals(frame.Palette, palette))
+        {
+            _frame = WithPalette(frame, palette);
+        }
         _overlay.SetSelectionColor(TerminalPalettes.SelectionColorFor(_dark));
-        _session?.SetPalette(TerminalPalettes.For(_dark), TerminalPalettes.SchemeFor(_dark));
+        _session?.SetPalette(palette, TerminalPalettes.SchemeFor(_dark));
         InvalidateSurface();
-        if (_messageVisible || _recoveryVisible || _dropOverlayVisible) InvalidateChrome();
-    }
+        InvalidateChrome();
+    });
+
+    private static FrameSnapshot WithPalette(FrameSnapshot frame, TerminalPalette palette) => new()
+    {
+        Generation = frame.Generation,
+        Columns = frame.Columns,
+        Rows = frame.Rows,
+        Cursor = frame.Cursor,
+        Palette = palette,
+        Scrollbar = frame.Scrollbar,
+        Selection = frame.Selection,
+        Search = frame.Search,
+        Links = frame.Links,
+        Images = frame.Images,
+        RenderHeld = frame.RenderHeld,
+    };
 
     private void OnInlineImagesChanged() => PostToUi(_invalidateSurfaceAction);
     private void OnCommandBlocksChanged(object? sender, EventArgs e) => PostToUi(_invalidateSurfaceAction);

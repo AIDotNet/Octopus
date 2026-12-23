@@ -445,7 +445,7 @@
         {
             if (isCloud)
             {
-                var cloudService = AwSettingsServices.Resolve<AwCloudAutoStartService>(null);
+                var cloudService = AwSettingsServices.Resolve<AwCloudServices>(null)?.AutoStart;
                 if (cloudService is not null && cloudService.IsCloudHost(hostId))
                 {
                     await cloudService.ConnectCloudHostAsync(hostId).ConfigureAwait(false);

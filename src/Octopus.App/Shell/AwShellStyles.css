@@ -1341,30 +1341,34 @@
 .octopus-launcher-popover {
     display: flex;
     flex-direction: row;
-    align-items: stretch;
-    border-radius: 10px;
-    background-color: var(--arc-surface-raised, var(--arc-surface));
-    border: 1px solid var(--arc-border);
-    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.22);
-    overflow: hidden;
+    align-items: flex-start;
+    gap: 6px;
+    background-color: transparent;
+    pointer-events: none;
 }
 
 .octopus-launcher-popover.panel-left {
     flex-direction: row-reverse;
 }
 
-.octopus-launcher-popover.opens-upward .octopus-launcher-first {
-    justify-content: flex-end;
+.octopus-launcher-popover.opens-upward {
+    align-items: flex-end;
 }
 
 .octopus-launcher-first {
     display: flex;
     flex-direction: column;
-    width: 248px;
-    min-width: 248px;
+    width: 256px;
+    min-width: 256px;
     padding: 4px;
     gap: 1px;
     flex-shrink: 0;
+    border-radius: 10px;
+    background-color: var(--arc-surface-raised, var(--arc-surface));
+    border: 1px solid var(--arc-border);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.22);
+    box-sizing: border-box;
+    pointer-events: auto;
 }
 
 .octopus-launcher-sub {
@@ -1373,16 +1377,18 @@
     max-height: 540px;
     overflow-y: auto;
     overflow-x: hidden;
-    border-left: 1px solid var(--arc-border-subtle);
+    border-radius: 10px;
     background-color: var(--arc-surface-raised, var(--arc-surface));
+    border: 1px solid var(--arc-border);
+    box-shadow: 0 14px 36px rgba(0, 0, 0, 0.44), 0 2px 8px rgba(0, 0, 0, 0.22);
     padding: 10px;
     flex-shrink: 0;
     box-sizing: border-box;
+    pointer-events: auto;
 }
 
-.octopus-launcher-popover.panel-left .octopus-launcher-sub {
-    border-left: none;
-    border-right: 1px solid var(--arc-border-subtle);
+.octopus-launcher-sub[data-state="closed"] {
+    pointer-events: none;
 }
 
 .octopus-agent-launch-embedded {

@@ -1,20 +1,26 @@
-@using global::System.Collections.Specialized
+@using ArcButton = global::AwA.Arc.Button
 @using global::System.ComponentModel
-@using global::System.Text
+@using global::System.Globalization
 @using global::Octopus.App.AgentGui
+@using global::Octopus.App.AgentGui.Live
 @using global::Octopus.App.Composition
 @using global::Octopus.App.Platform
+@using global::Octopus.App.Runtime
+@using global::Octopus.App.Terminals
+@using global::Octopus.Core.Agents
 @using global::Octopus.Core.Bots
 @using global::Octopus.Remote.Client
 @using global::Octopus.Remote.Protocol
 @using global::StreamMark.AwAUI.Extensions
 
+@* The conversation of a Bot on another device, in the same view a local Bot uses. Only what belongs to the connection
+   (attaching, the endpoint, the buttons in the header) lives here. *@
 <div class="octo-bots-center"
+     style="width: 100%; height: 100%;"
      data-slot="remote-bot-conversation"
      data-host-id="@EffectiveHostId"
      data-item-id="@EffectiveItemId"
      data-connected="@(_isConnected ? "true" : "false")"
-     data-busy="@(_sessionState.IsBusy ? "true" : "false")"
      data-lang="@LangVersion"
      data-rev="@Revision">
     @if (!HasTarget)
@@ -27,191 +33,42 @@
             <text style="font-size: 12px; color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotRightEmptyDescription)</text>
         </div>
     }
-    else
+    else if (TerminalState is { } terminal)
     {
-        <div class="octo-bots-topbar" data-slot="remote-bot-header">
-            <div class="octo-row-inline" style="gap: 8px; min-width: 0; flex: 1;">
-                @if (OnBack is not null)
-                {
-                    <div data-slot="remote-bot-back">
-                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => OnBack?.Invoke())">
-                            <Icon Document="@ArcIcons.ArrowLeft" Size="13px" />
-                        </AwA.Arc.Button>
-                    </div>
-                }
-                <Icon Document="@ArcIcons.Cloud" Size="15px" />
-                <text style="font-size: 13.5px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                    @EffectiveBotName
-                </text>
-                @if (!string.IsNullOrWhiteSpace(EffectiveHostName))
-                {
-                    <AwA.Arc.Badge Variant="BadgeVariant.Accent">@EffectiveHostName</AwA.Arc.Badge>
-                }
-                @if (_isConnecting || _sessionState.IsBusy || !string.IsNullOrWhiteSpace(_sessionState.StatusText))
-                {
-                    <div class="octo-row-inline" style="gap: 5px; min-width: 0;" data-slot="remote-bot-status">
-                        @if (_isConnecting || _sessionState.IsBusy)
-                        {
-                            <ProgressRing Indeterminate="true" Size="11f" />
-                        }
-                        <text style="font-size: var(--arc-type-xs); color: var(--arc-text-muted); white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">
-                            @EffectiveStatusText
-                        </text>
-                    </div>
-                }
-            </div>
-
-            <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
-                @if (CanClearChat)
-                {
-                    <div data-slot="remote-bot-clear">
-                        <AwA.Arc.Button Variant="ButtonVariant.Ghost"
-                                        Size="ControlSize.Small"
-                                        Disabled="@_isClearing"
-                                        OnClick="HandleClearChatClick">
-                            <Icon Document="@ArcIcons.Eraser" Size="12px" />
-                            <span style="margin-left: 4px;">@AwBotUiHelpers.L(AppLangResourceKind.BotChatClear)</span>
-                        </AwA.Arc.Button>
-                    </div>
-                }
-                @if (CanReconnect)
-                {
-                    <div data-slot="remote-bot-reconnect">
-                        <AwA.Arc.Button Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="HandleReconnectClick">
-                            <Icon Document="@ArcIcons.RefreshCw" Size="12px" />
-                            <span style="margin-left: 4px;">@AppLangResources.Get(AppLangResourceKind.AgentGuiReconnect)</span>
-                        </AwA.Arc.Button>
-                    </div>
-                }
-                @if (OnConfigureRemoteChannel is not null)
-                {
-                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => OnConfigureRemoteChannel?.Invoke())">
-                        <Icon Document="@ArcIcons.MessageSquare" Size="13px" />
-                        <span>@AwBotUiHelpers.L(AppLangResourceKind.BotChannelsAddButton)</span>
-                    </AwA.Arc.Button>
-                }
-                @if (ShowCloudDesktopToggle && OnToggleCloudDesktop is not null)
-                {
-                    <div data-slot="remote-bot-cloud-desktop-toggle">
-                        <AwA.Arc.Button Variant="@(IsCloudDesktopOpen ? ButtonVariant.Primary : ButtonVariant.Secondary)"
-                                        Size="ControlSize.Small"
-                                        OnClick="@(_ => OnToggleCloudDesktop?.Invoke())">
-                            <Icon Document="@ArcIcons.Monitor" Size="13px" />
-                            <span style="margin-left: 4px;">@AppLangResources.Get(AppLangResourceKind.CloudDesktopShow)</span>
-                        </AwA.Arc.Button>
-                    </div>
-                }
-            </div>
-        </div>
-
-        @if (_sessionState.HasErrorBanner)
+        @if (ResolveHeaderExtras() is { Actions.Count: > 0 } extras)
         {
-            <div class="aw-agent-banner danger" data-slot="remote-bot-error-banner">
-                <div style="display: flex; flex-direction: row; align-items: center; gap: 6px; flex: 1; min-width: 0;">
-                    <Icon Document="@ArcIcons.CircleAlert" Size="13px" />
-                    <text style="font-size: var(--arc-type-xs); flex: 1; white-space: pre-wrap;">@_sessionState.ErrorBanner</text>
-                </div>
-                <div style="display: flex; flex-direction: row; align-items: center; gap: 4px; flex-shrink: 0;">
-                    @if (CanReconnect)
-                    {
-                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="HandleReconnectClick">
-                            @AppLangResources.Get(AppLangResourceKind.AgentGuiReconnect)
-                        </AwA.Arc.Button>
-                    }
-                    <span class="aw-agent-banner-dismiss"
-                          data-slot="remote-bot-error-dismiss"
-                          title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
-                          @onclick="HandleDismissError">
-                        <Icon Document="@ArcIcons.X" Size="12px" />
-                    </span>
-                </div>
+            <div data-slot="remote-bot-terminal-actions"
+                 style="display: flex; flex-direction: row; justify-content: flex-end; gap: 6px; padding: 6px 12px; flex-shrink: 0;">
+                @foreach (var action in extras.Actions)
+                {
+                    var captured = action;
+                    <div @key="@captured.Slot" data-slot="@captured.Slot">
+                        <ArcButton Variant="ButtonVariant.Ghost" Size="ControlSize.Small" OnClick="@(_ => captured.OnInvoke())">
+                            <Icon Document="@captured.Icon" Size="13px" />
+                            <text>@captured.Label</text>
+                        </ArcButton>
+                    </div>
+                }
             </div>
         }
-
-        <div class="aw-agent-body" data-slot="remote-bot-timeline" style="flex: 1; min-height: 0;">
-            @if (_sessionState.Messages.Count == 0)
-            {
-                <div class="octo-bots-workspace-empty" data-slot="remote-bot-conversation-empty">
-                    <div class="octo-bot-avatar-lg" style="@($"background-color:{EffectiveAvatarColor};")">
-                        @AwBotUiHelpers.GetInitial(EffectiveBotName)
-                    </div>
-                    <text style="font-size: 14px; font-weight: 600;">@EffectiveBotName</text>
-                    <text style="font-size: 12px; color: var(--arc-text-secondary);">
-                        @(_isConnecting ? EffectiveStatusText : AwBotUiHelpers.Format(AppLangResourceKind.BotHomeChatSubtitle, EffectiveBotName))
-                    </text>
-                </div>
-            }
-            else
-            {
-                <AwAgentTimelineView State="@_sessionState"
-                                     MarkdownServices="@(MarkdownServices ?? AwMarkdownServicesFactory.Shared)"
-                                     OnLinkClicked="@OnLinkClicked"
-                                     OnCopyMessageText="@OnCopyMessageText"
-                                     OnQuoteMessage="HandleQuoteMessage" />
-            }
+        <div data-slot="remote-bot-terminal" style="display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0;">
+            <AwTerminalTabView @key="@terminal"
+                               State="@terminal"
+                               ReadClipboardTextAsync="@ReadClipboardTextAsync"
+                               OnOpenUrl="@((url, _) => OnLinkClicked?.Invoke(url))" />
         </div>
-
-        <div class="aw-agent-dock" data-slot="remote-bot-dock">
-            @if (_sessionState.Composer.HasQuotes)
-            {
-                <div class="aw-composer-quotes-tray" data-slot="remote-bot-quotes">
-                    <div class="aw-composer-quotes-list">
-                        @foreach (var quote in _sessionState.Composer.Quotes)
-                        {
-                            var capturedQuote = quote;
-                            <div @key="@capturedQuote.Id"
-                                 class="aw-composer-quote-card"
-                                 data-slot="composer-quote-chip"
-                                 data-quote-id="@capturedQuote.Id"
-                                 title="@capturedQuote.Text">
-                                <span class="@(capturedQuote.IsUserSource ? "aw-composer-quote-accent user" : "aw-composer-quote-accent")"></span>
-                                <span class="aw-composer-quote-role-badge">
-                                    <Icon Document="@(capturedQuote.IsUserSource ? ArcIcons.User : ArcIcons.Sparkles)" Size="10.5px" />
-                                    <text>@capturedQuote.RoleDisplayLabel</text>
-                                </span>
-                                <text class="aw-composer-quote-preview">@capturedQuote.PreviewText</text>
-                                <span class="aw-composer-quote-remove"
-                                      title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
-                                      @onclick="@(ev => { ev.StopPropagation(); HandleRemoveQuote(capturedQuote.Id); })">
-                                    <Icon Document="@ArcIcons.X" Size="10.5px" />
-                                </span>
-                            </div>
-                        }
-                    </div>
-                </div>
-            }
-
-            <div class="octo-bot-composer" data-slot="remote-bot-composer" @onkeydown="HandleComposerKeyDown">
-                <div style="flex: 1; min-width: 0;">
-                    <AwA.Arc.Input Value="@Draft"
-                                   ValueChanged="HandleDraftChanged"
-                                   Placeholder="@ComposerPlaceholder"
-                                   Disabled="@_isSending"
-                                   Size="ControlSize.Small" />
-                </div>
-                @if (_sessionState.IsBusy)
-                {
-                    <div data-slot="remote-bot-cancel">
-                        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="HandleCancelClick">
-                            <Icon Document="@ArcIcons.Square" Size="11px" />
-                            <span style="margin-left: 4px;">@StopLabel</span>
-                        </AwA.Arc.Button>
-                    </div>
-                }
-                <div data-slot="remote-bot-send">
-                    <AwA.Arc.Button Variant="ButtonVariant.Primary"
-                                    Size="ControlSize.Small"
-                                    Disabled="@(!CanSend)"
-                                    OnClick="HandleSendClick">
-                        <Icon Document="@ArcIcons.Send" Size="13px" />
-                    </AwA.Arc.Button>
-                </div>
-            </div>
+    }
+    else
+    {
+        <div data-slot="remote-bot-timeline" style="display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0;">
+            @BuildTabView()
         </div>
     }
 </div>
 
 @code {
+    private const long MentionRefreshIntervalMs = 10_000;
+
     public BotDefinition? Bot { get; set; }
 
     public Action? OnConfigureRemoteChannel { get; set; }
@@ -245,8 +102,8 @@
 
     public Action<string>? OnLinkClicked { get; set; }
 
-    [State]
-    private string _draft = "";
+    /// <summary>Moves the conversation into a window of its own. Only set where its owner can put it back.</summary>
+    public Action? OnDetachSession { get; set; }
 
     [State]
     private int _langVersion;
@@ -255,15 +112,21 @@
     private int _revision;
 
     private readonly AwAgentGuiTabState _sessionState = new();
+    private readonly List<AcpUpdateMessage> _updatesWhileAttaching = [];
+    private AwConversationAdapter? _adapter;
+    private AwAgentHeaderExtras? _headerExtras;
+    private string _headerExtrasKey = string.Empty;
     private CancellationTokenSource _lifecycleCts = new();
     private RemoteHostClient? _attachedClient;
     private string _attachedItemId = string.Empty;
     private Action<AcpUpdateMessage>? _acpUpdatedHandler;
+    private long? _mentionsRefreshedAt;
     private bool _isConnected;
     private bool _isConnecting;
-    private bool _isSending;
-    private bool _isClearing;
     private bool _unmounted;
+    private AwTerminalTabState? _terminalState;
+    private (RemoteHostClient Client, string ItemId)? _terminalTarget;
+    private IDisposable? _tracking;
 
     public AwAgentGuiTabState SessionState => _sessionState;
 
@@ -274,6 +137,9 @@
     public bool IsWorking => _sessionState.IsBusy;
 
     public string? ErrorBanner => _sessionState.ErrorBanner;
+
+    private static AwWorkbenchRuntime? Runtime =>
+        AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwWorkbenchRuntime>() : null;
 
     private bool HasTarget =>
         Bot is not null
@@ -325,37 +191,6 @@
         }
     }
 
-    private string EffectiveAvatarColor =>
-        AwBotUiHelpers.NormalizeColor(Bot?.Color);
-
-    private string EffectiveStatusText
-    {
-        get
-        {
-            if (!string.IsNullOrWhiteSpace(_sessionState.StatusText))
-            {
-                return _sessionState.StatusText;
-            }
-
-            if (_isConnecting)
-            {
-                return AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting);
-            }
-
-            return _sessionState.IsBusy
-                ? AppLangResources.Get(AppLangResourceKind.AgentGuiStatusThinking)
-                : string.Empty;
-        }
-    }
-
-    private string ComposerPlaceholder =>
-        _sessionState.Composer.HasQuotes
-            ? AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteComposerPlaceholder)
-            : AwBotUiHelpers.Format(AppLangResourceKind.BotHomeChatSubtitle, EffectiveBotName);
-
-    private static string StopLabel =>
-        AwBotUiHelpers.IsZh ? "停止" : "Stop";
-
     private bool HasLiveClientBinding =>
         Client is not null && !string.IsNullOrWhiteSpace(EffectiveItemId);
 
@@ -363,22 +198,55 @@
 
     private bool CanClearChat => (HasLiveClientBinding && Bot is not null) || OnClearChatAsync is not null;
 
-    private bool CanSend =>
-        !_isSending
-        && (!string.IsNullOrWhiteSpace(Draft) || _sessionState.Composer.HasQuotes);
+    private bool RunsInTerminal =>
+        Bot?.Chats.FirstOrDefault(c => string.Equals(c.Id, EffectiveItemId, StringComparison.Ordinal))?.Surface == AgentSurface.Terminal;
+
+    /// <summary>Set while the chat runs in a terminal on its device; it has no conversation to attach to then.</summary>
+    private AwTerminalTabState? TerminalState
+    {
+        get
+        {
+            if (!RunsInTerminal || Client is not { } client || Runtime is not { } runtime)
+            {
+                _terminalState = null;
+                _terminalTarget = null;
+                return null;
+            }
+
+            // A new connection to the device needs a new terminal; the old one belongs to the connection that ended.
+            var target = (client, EffectiveItemId);
+            if (_terminalState is null || _terminalTarget != target)
+            {
+                _terminalTarget = target;
+                _terminalState = runtime.CreateRemoteBotTerminalState(client, EffectiveItemId, EffectiveBotName);
+            }
+            else
+            {
+                _terminalState.IsDarkTheme = runtime.ThemeService.IsDark;
+            }
+
+            return _terminalState;
+        }
+    }
+
+    private AwConversationAdapter Adapter => _adapter ??= CreateAdapter();
 
     protected override void OnMount()
     {
         _unmounted = false;
+        if (_lifecycleCts.IsCancellationRequested)
+        {
+            _lifecycleCts = new CancellationTokenSource();
+        }
+
         AwBotsStyles.EnsureRegistered();
-        AwSettingsStyles.EnsureRegistered();
         AwAgentGuiStyles.EnsureRegistered();
         // Remote sessions must never probe or open local file paths.
         _sessionState.LocalPathActionsEnabled = false;
-        _sessionState.AgentName = EffectiveBotName;
-        _sessionState.PropertyChanged += HandleSessionStateChanged;
-        _sessionState.Messages.CollectionChanged += HandleSessionMessagesChanged;
-        _sessionState.Composer.Quotes.CollectionChanged += HandleSessionMessagesChanged;
+        // The history is the other device's; which of its folders counts as "this workspace" is not known here.
+        _sessionState.HistoryScope = "all";
+        SyncIdentity();
+        _sessionState.Composer.MentionPicker.PropertyChanged += HandleMentionPickerChanged;
         AppLangResources.LanguageChanged += OnLanguageChanged;
         SyncRemoteAttachment();
     }
@@ -404,9 +272,10 @@
         MarkdownServices = next.MarkdownServices;
         OnCopyMessageText = next.OnCopyMessageText;
         OnLinkClicked = next.OnLinkClicked;
-        _sessionState.AgentName = EffectiveBotName;
+        OnDetachSession = next.OnDetachSession;
         if (IsMounted)
         {
+            Runtime?.ApplyLocalPreferences(_sessionState);
             SyncRemoteAttachment();
         }
     }
@@ -414,23 +283,17 @@
     protected override void OnUnmount()
     {
         _unmounted = true;
+        StageDraft();
         AppLangResources.LanguageChanged -= OnLanguageChanged;
-        _sessionState.PropertyChanged -= HandleSessionStateChanged;
-        _sessionState.Messages.CollectionChanged -= HandleSessionMessagesChanged;
-        _sessionState.Composer.Quotes.CollectionChanged -= HandleSessionMessagesChanged;
-        try
-        {
-            _lifecycleCts.Cancel();
-        }
-        catch (ObjectDisposedException)
-        {
-        }
-        finally
-        {
-            _lifecycleCts.Dispose();
-        }
-
+        _sessionState.Composer.MentionPicker.PropertyChanged -= HandleMentionPickerChanged;
+        _lifecycleCts.Cancel();
         _ = DetachAcpAsync(CancellationToken.None);
+        _tracking?.Dispose();
+        _tracking = null;
+        _adapter?.Dispose();
+        _adapter = null;
+        _terminalState = null;
+        _terminalTarget = null;
     }
 
     public async Task AttachAcpAsync(bool reconnect = false, CancellationToken cancellationToken = default)
@@ -443,14 +306,14 @@
         }
 
         using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifecycleCts.Token, cancellationToken);
-        var ct = linked.Token;
-
         RunOnUi(() =>
         {
             _isConnecting = true;
+            _updatesWhileAttaching.Clear();
+            _sessionState.IsConnecting = true;
+            _sessionState.IsLoadingHistory = true;
             _sessionState.ErrorBanner = null;
             _sessionState.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting);
-            Revision++;
         });
 
         try
@@ -459,48 +322,33 @@
                 itemId,
                 tunnelProvider: null,
                 reconnect: reconnect,
-                cancellationToken: ct).ConfigureAwait(false);
+                cancellationToken: linked.Token).ConfigureAwait(false);
 
             RunOnUi(() =>
             {
-                if (_unmounted)
+                if (_unmounted || !IsAttachedTo(client, itemId))
                 {
                     return;
                 }
 
-                _isConnecting = false;
-                _isConnected = true;
-                ApplySnapshotCore(snapshot);
-                Revision++;
-            });
-        }
-        catch (OperationCanceledException)
-        {
-            RunOnUi(() =>
-            {
-                if (!_unmounted)
+                ApplySnapshot(snapshot);
+                // They are numbered from the snapshot on; the ones it already includes are skipped.
+                foreach (var update in _updatesWhileAttaching)
                 {
-                    _isConnecting = false;
-                    Revision++;
-                }
-            });
-        }
-        catch (Exception ex)
-        {
-            RunOnUi(() =>
-            {
-                if (_unmounted)
-                {
-                    return;
+                    Adapter.ApplyUpdate(update);
                 }
 
-                _isConnecting = false;
-                _isConnected = false;
-                _sessionState.IsBusy = false;
-                _sessionState.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError);
-                _sessionState.ErrorBanner = ex.Message;
-                Revision++;
+                _updatesWhileAttaching.Clear();
             });
+            await RefreshMentionTargetsAsync(client, itemId, linked.Token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        {
+            RunOnUi(() => EndConnecting(client, itemId, error: null));
+        }
+        catch (Exception e) when (e is RemoteException or IOException or InvalidOperationException or TimeoutException)
+        {
+            RunOnUi(() => EndConnecting(client, itemId, e.Message));
         }
     }
 
@@ -521,7 +369,8 @@
             client.AcpUpdated -= handler;
         }
 
-        if (client is not null && !string.IsNullOrWhiteSpace(itemId))
+        // The next view of a conversation mounts before the last one goes, and the device sends updates only once.
+        if (client is not null && handler is not null && RemoteConversationViewers.Leave(client, itemId))
         {
             try
             {
@@ -529,254 +378,41 @@
             }
             catch (Exception ex) when (ex is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
             {
+                // The connection is gone, and with it the subscription.
             }
         }
     }
 
-    public async Task SendPromptAsync(string text, CancellationToken cancellationToken = default)
+    public Task SendPromptAsync(string text, CancellationToken cancellationToken = default)
     {
+        var composer = _sessionState.Composer;
         var rawText = text?.Trim() ?? string.Empty;
-        var quotes = _sessionState.Composer.Quotes.Count > 0
-            ? _sessionState.Composer.Quotes.ToList()
-            : null;
-        var promptText = quotes is { Count: > 0 }
-            ? AwComposerState.FormatQuotedPrompt(quotes, rawText)
-            : rawText;
-
-        if (string.IsNullOrWhiteSpace(promptText))
-        {
-            return;
-        }
-
-        var client = Client;
-        var itemId = EffectiveItemId;
-
-        if (client is null && OnSendPromptAsync is null)
-        {
-            RunOnUi(() =>
-            {
-                _sessionState.ErrorBanner = AwBotUiHelpers.IsZh
-                    ? "未连接到远程主机，无法发送消息。"
-                    : "Not connected to remote host.";
-                Revision++;
-            });
-            return;
-        }
-
-        RunOnUi(() =>
-        {
-            _isSending = true;
-            _sessionState.ErrorBanner = null;
-            Draft = string.Empty;
-            _sessionState.Composer.ClearQuotes();
-            Revision++;
-        });
-
-        try
-        {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifecycleCts.Token, cancellationToken);
-            var ct = linked.Token;
-
-            if (client is not null && !string.IsNullOrWhiteSpace(itemId))
-            {
-                await client.SendPromptAsync(itemId, promptText, attachments: null, cancellationToken: ct).ConfigureAwait(false);
-            }
-            else if (OnSendPromptAsync is not null)
-            {
-                await OnSendPromptAsync(promptText, ct).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            RunOnUi(() =>
-            {
-                if (!_unmounted)
-                {
-                    _sessionState.ErrorBanner = ex.Message;
-                    Revision++;
-                }
-            });
-        }
-        finally
-        {
-            RunOnUi(() =>
-            {
-                if (!_unmounted)
-                {
-                    _isSending = false;
-                    Revision++;
-                }
-            });
-        }
+        var quotes = composer.Quotes.Count > 0 ? composer.Quotes.ToList() : null;
+        composer.ClearQuotes();
+        return Adapter.SendPromptAsync(
+            new AwComposerSendPayload(
+                quotes is null ? rawText : AwComposerState.FormatQuotedPrompt(quotes, rawText),
+                [],
+                composer.SelectedModeId,
+                composer.SelectedCustomAgentId,
+                composer.SelectedModelId,
+                composer.SelectedPermissionId,
+                composer.SelectedEffortIndex,
+                composer.FastMode,
+                composer.ThinkingEnabled,
+                Quotes: quotes,
+                RawText: rawText),
+            immediate: false,
+            cancellationToken);
     }
 
-    public async Task CancelTurnAsync(CancellationToken cancellationToken = default)
-    {
-        var client = Client;
-        var itemId = EffectiveItemId;
-        try
-        {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifecycleCts.Token, cancellationToken);
-            var ct = linked.Token;
+    public Task CancelTurnAsync(CancellationToken cancellationToken = default) => Adapter.CancelTurnAsync(cancellationToken);
 
-            if (client is not null && !string.IsNullOrWhiteSpace(itemId))
-            {
-                await client.CancelTurnAsync(itemId, ct).ConfigureAwait(false);
-            }
-            else if (OnCancelTurnAsync is not null)
-            {
-                await OnCancelTurnAsync(ct).ConfigureAwait(false);
-            }
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            RunOnUi(() =>
-            {
-                if (!_unmounted)
-                {
-                    _sessionState.ErrorBanner = ex.Message;
-                    Revision++;
-                }
-            });
-        }
-    }
+    public Task ClearChatAsync(CancellationToken cancellationToken = default) =>
+        CanClearChat ? Adapter.ResetConversationAsync(cancellationToken) : Task.CompletedTask;
 
-    public async Task ClearChatAsync(CancellationToken cancellationToken = default)
-    {
-        if (_unmounted || _isClearing || !CanClearChat)
-        {
-            return;
-        }
-
-        var client = Client;
-        var botId = Bot?.Id;
-        var itemId = EffectiveItemId;
-
-        RunOnUi(() =>
-        {
-            _isClearing = true;
-            _sessionState.ErrorBanner = null;
-            Revision++;
-        });
-
-        try
-        {
-            using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifecycleCts.Token, cancellationToken);
-            var ct = linked.Token;
-
-            if (OnClearChatAsync is not null)
-            {
-                await OnClearChatAsync(ct).ConfigureAwait(false);
-            }
-            else if (client is not null && !string.IsNullOrWhiteSpace(botId) && !string.IsNullOrWhiteSpace(itemId))
-            {
-                await client.ClearBotChatAsync(botId, itemId, ct).ConfigureAwait(false);
-            }
-
-            RunOnUi(() =>
-            {
-                if (_unmounted)
-                {
-                    return;
-                }
-
-                _sessionState.BeginMessageBatch();
-                try
-                {
-                    _sessionState.Messages.Clear();
-                }
-                finally
-                {
-                    _sessionState.EndMessageBatch();
-                }
-
-                _sessionState.Composer.ClearQuotes();
-                _sessionState.IsBusy = false;
-                _sessionState.ErrorBanner = null;
-                Revision++;
-            });
-        }
-        catch (OperationCanceledException)
-        {
-        }
-        catch (Exception ex)
-        {
-            RunOnUi(() =>
-            {
-                if (!_unmounted)
-                {
-                    _sessionState.ErrorBanner = ex.Message;
-                    Revision++;
-                }
-            });
-        }
-        finally
-        {
-            RunOnUi(() =>
-            {
-                if (!_unmounted)
-                {
-                    _isClearing = false;
-                    Revision++;
-                }
-            });
-        }
-    }
-
-    public async Task ReconnectAsync(CancellationToken cancellationToken = default)
-    {
-        if (HasLiveClientBinding)
-        {
-            await AttachAcpAsync(reconnect: true, cancellationToken).ConfigureAwait(false);
-            return;
-        }
-
-        if (OnReconnectAsync is not null)
-        {
-            RunOnUi(() =>
-            {
-                _isConnecting = true;
-                _sessionState.ErrorBanner = null;
-                Revision++;
-            });
-
-            try
-            {
-                using var linked = CancellationTokenSource.CreateLinkedTokenSource(_lifecycleCts.Token, cancellationToken);
-                await OnReconnectAsync(linked.Token).ConfigureAwait(false);
-            }
-            catch (OperationCanceledException)
-            {
-            }
-            catch (Exception ex)
-            {
-                RunOnUi(() =>
-                {
-                    if (!_unmounted)
-                    {
-                        _sessionState.ErrorBanner = ex.Message;
-                    }
-                });
-            }
-            finally
-            {
-                RunOnUi(() =>
-                {
-                    if (!_unmounted)
-                    {
-                        _isConnecting = false;
-                        Revision++;
-                    }
-                });
-            }
-        }
-    }
+    public Task ReconnectAsync(CancellationToken cancellationToken = default) =>
+        CanReconnect ? Adapter.ReconnectAsync(cancellationToken: cancellationToken) : Task.CompletedTask;
 
     public void ApplySnapshot(AcpSnapshotMessage snapshot)
     {
@@ -788,9 +424,8 @@
                 return;
             }
 
-            _isConnected = true;
-            _isConnecting = false;
-            ApplySnapshotCore(snapshot);
+            MarkConnected();
+            Adapter.ApplySnapshot(snapshot);
             Revision++;
         });
     }
@@ -805,19 +440,86 @@
                 return;
             }
 
-            _isConnected = true;
-            _isConnecting = false;
-            ApplyUpdateCore(update);
-            Revision++;
+            if (_isConnecting)
+            {
+                _updatesWhileAttaching.Add(update);
+                return;
+            }
+
+            MarkConnected();
+            Adapter.ApplyUpdate(update);
         });
+    }
+
+    private AwConversationAdapter CreateAdapter()
+    {
+        var adapter = new AwConversationAdapter(_sessionState, CreateEndpoint(), Dispatcher)
+        {
+            IsModelPinned = static (engineId, modelId) => Runtime?.IsModelPinned(engineId, modelId) == true,
+            OffersAgentSwitch = Client?.SupportsAcpSwitchAgent == true,
+        };
+        adapter.ResyncNeeded += HandleResyncNeeded;
+        return adapter;
+    }
+
+    private IAwConversationEndpoint CreateEndpoint()
+    {
+        var itemId = EffectiveItemId;
+        // The callbacks are looked up on each call: the owner may replace them without the connection changing.
+        return Client is { } client && !string.IsNullOrWhiteSpace(itemId)
+            ? new AwRemoteConversationEndpoint(client, itemId, ct => AttachAcpAsync(reconnect: true, ct), ClearChatCoreAsync)
+            : new AwDisconnectedConversationEndpoint(itemId)
+            {
+                OnSendPrompt = OnSendPromptAsync is null ? null : (text, ct) => OnSendPromptAsync?.Invoke(text, ct) ?? Task.CompletedTask,
+                OnCancelTurn = OnCancelTurnAsync is null ? null : ct => OnCancelTurnAsync?.Invoke(ct) ?? Task.CompletedTask,
+                OnReconnect = OnReconnectAsync is null ? null : ct => OnReconnectAsync?.Invoke(ct) ?? Task.CompletedTask,
+                OnReset = OnClearChatAsync is null ? null : ClearChatCoreAsync,
+            };
+    }
+
+    private async Task ClearChatCoreAsync(CancellationToken cancellationToken)
+    {
+        if (OnClearChatAsync is { } clear)
+        {
+            await clear(cancellationToken).ConfigureAwait(false);
+        }
+        else if (Client is { } client && Bot is { } bot)
+        {
+            await client.ClearBotChatAsync(bot.Id, EffectiveItemId, cancellationToken).ConfigureAwait(false);
+        }
+
+        RunOnUi(() =>
+        {
+            if (!_unmounted)
+            {
+                _sessionState.Messages.Clear();
+                _sessionState.Composer.ClearQuotes();
+                _sessionState.ErrorBanner = null;
+            }
+        });
+    }
+
+    private void SyncIdentity()
+    {
+        _sessionState.AgentName = EffectiveBotName;
+        if (!string.IsNullOrWhiteSpace(Bot?.AgentId))
+        {
+            _sessionState.AgentId = Bot.AgentId;
+            _sessionState.Composer.AgentId = Bot.AgentId;
+        }
+
+        _sessionState.WorkingDirectory = Bot?.WorkingDirectory ?? string.Empty;
+        Runtime?.ApplyLocalPreferences(_sessionState);
     }
 
     private void SyncRemoteAttachment()
     {
         var client = Client;
         var itemId = EffectiveItemId;
-        if (ReferenceEquals(_attachedClient, client)
-            && string.Equals(_attachedItemId, itemId, StringComparison.Ordinal))
+        if (_adapter is not null
+            && ReferenceEquals(_attachedClient, client)
+            && string.Equals(_attachedItemId, client is null ? string.Empty : itemId, StringComparison.Ordinal)
+            && string.Equals(_adapter.ItemId, itemId, StringComparison.Ordinal))
         {
             return;
         }
@@ -827,398 +529,568 @@
             _ = DetachAcpAsync(CancellationToken.None);
         }
 
+        if (_adapter is not null && !string.Equals(_adapter.ItemId, itemId, StringComparison.Ordinal))
+        {
+            SyncIdentity();
+        }
+
+        _tracking?.Dispose();
+        _tracking = string.IsNullOrWhiteSpace(itemId)
+            ? null
+            : Runtime?.TrackRemoteBotConversation(itemId, _sessionState, id => _ = Adapter.StopSubagentAsync(id));
+        Adapter.Endpoint = CreateEndpoint();
+        Adapter.OffersAgentSwitch = client?.SupportsAcpSwitchAgent == true;
+        _mentionsRefreshedAt = null;
         if (client is null || string.IsNullOrWhiteSpace(itemId))
         {
+            // No turn can be followed any more; a spinner or a stop button would stay for ever.
+            EndTurnLocally();
             return;
         }
 
+        if (RunsInTerminal)
+        {
+            _attachedClient = client;
+            _attachedItemId = itemId;
+            EndTurnLocally();
+            return;
+        }
+
+        RestoreDraft(itemId);
+
         Action<AcpUpdateMessage> handler = update =>
         {
-            if (_unmounted || update is null || !string.Equals(update.ItemId, itemId, StringComparison.Ordinal))
+            if (string.Equals(update.ItemId, itemId, StringComparison.Ordinal))
             {
-                return;
+                RunOnUi(() =>
+                {
+                    if (IsAttachedTo(client, itemId))
+                    {
+                        ApplyUpdate(update);
+                    }
+                });
             }
-
-            ApplyUpdate(update);
         };
 
         client.AcpUpdated += handler;
         _attachedClient = client;
         _attachedItemId = itemId;
         _acpUpdatedHandler = handler;
+        RemoteConversationViewers.Enter(client, itemId);
 
         _ = AttachAcpAsync(reconnect: false, CancellationToken.None);
     }
 
-    private void ApplySnapshotCore(AcpSnapshotMessage snapshot)
+    private bool IsAttachedTo(RemoteHostClient client, string itemId) =>
+        ReferenceEquals(_attachedClient, client) && string.Equals(_attachedItemId, itemId, StringComparison.Ordinal);
+
+    private void HandleResyncNeeded()
     {
-        if (!string.IsNullOrWhiteSpace(snapshot.AgentId))
+        if (!_isConnecting)
         {
-            _sessionState.AgentId = snapshot.AgentId;
+            _ = AttachAcpAsync(reconnect: false, CancellationToken.None);
+        }
+    }
+
+    private void MarkConnected()
+    {
+        _isConnected = true;
+        _isConnecting = false;
+        _sessionState.IsLoadingHistory = false;
+    }
+
+    private void EndConnecting(RemoteHostClient client, string itemId, string? error)
+    {
+        if (_unmounted || !_isConnecting || !IsAttachedTo(client, itemId))
+        {
+            return;
         }
 
-        if (!string.IsNullOrWhiteSpace(snapshot.AgentName))
+        _isConnecting = false;
+        _updatesWhileAttaching.Clear();
+        EndTurnLocally();
+        if (error is not null)
         {
-            _sessionState.AgentName = snapshot.AgentName;
+            _isConnected = false;
+            _sessionState.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusError);
+            _sessionState.ErrorBanner = error;
         }
 
-        ApplyAcpState(snapshot.State, snapshot.StatusDetail, snapshot.ErrorText);
+        Revision++;
+    }
 
-        _sessionState.BeginMessageBatch();
+    private void EndTurnLocally()
+    {
+        _sessionState.IsConnecting = false;
+        _sessionState.IsLoadingHistory = false;
+        _sessionState.IsBusy = false;
+        _sessionState.StatusText = string.Empty;
+        _sessionState.Composer.IsTurnActive = false;
+        _sessionState.Composer.IsCancelling = false;
+    }
+
+    internal AwAgentGuiTabView BuildTabView()
+    {
+        // The view keeps the callbacks it got first until its props change, so each one reads what is current when called.
+        var view = new AwAgentGuiTabView
+        {
+            State = _sessionState,
+            ItemId = EffectiveItemId,
+            MarkdownServices = MarkdownServices ?? AwMarkdownServicesFactory.Shared,
+            HeaderExtras = ResolveHeaderExtras(),
+            OnLinkClicked = target => OnLinkClicked?.Invoke(target),
+            OnCopyMessageText = CopyMessageText,
+            OnEngineTabSelected = engineId => Adapter.PreviewEngine(engineId),
+            OnBackendSelected = (engineId, backendRef) => Adapter.PreviewEngine(engineId, backendRef),
+        };
+        Adapter.BindToTabView(view);
+        Runtime?.BindLocalActions(view, _sessionState);
+        if (!CanClearChat)
+        {
+            view.OnClearTimeline = null;
+        }
+
+        if (HasLiveClientBinding && Bot is not null)
+        {
+            view.OnNewSession = () => Runtime?.BotBridge?.CreateChat(Bot?.Id ?? string.Empty);
+            view.OnContinueInTerminal = () => _ = ContinueInTerminalAsync();
+            if (CanForkSession)
+            {
+                view.OnForkSession = () => _ = ForkAsync();
+            }
+
+            if (Client?.SupportsAcpForkAt == true)
+            {
+                view.OnForkTurn = message => _ = ForkAsync(message.Id);
+                view.OnSideQuest = StartSideQuest;
+            }
+
+            if (Adapter.CanListSessions)
+            {
+                view.OnRefreshHistorySessions = () => _ = RefreshHistoryAsync();
+                view.OnSelectHistorySession = sessionId => _ = LoadHistorySessionAsync(sessionId);
+            }
+        }
+
+        if (OnDetachSession is not null)
+        {
+            view.OnDetachSession = () =>
+            {
+                // The new window mounts before this view goes.
+                StageDraft();
+                OnDetachSession?.Invoke();
+            };
+        }
+
+        view.OnSelectSubagent = subagent => Runtime?.OpenSubagentInspector(EffectiveItemId, subagent.Id);
+        if (Client?.SupportsAcpSwitchAgent == true)
+        {
+            view.OnSwitchAgent = (agentId, modelId) => _ = SwitchAgentAsync(agentId, modelId);
+        }
+
+        return view;
+    }
+
+    /// <summary>The same instance until something the header shows, or a button it offers, changes.</summary>
+    private AwAgentHeaderExtras ResolveHeaderExtras()
+    {
+        var key = string.Join(
+            '|',
+            EffectiveHostName,
+            AppLangResources.CurrentLanguage,
+            OnBack is not null,
+            CanReconnect,
+            CanClearChat,
+            OnConfigureRemoteChannel is not null,
+            ShowCloudDesktopToggle && OnToggleCloudDesktop is not null,
+            IsCloudDesktopOpen,
+            Client?.SupportsAcpSwitchAgent == true,
+            CanForkSession,
+            Client?.SupportsAcpForkAt == true,
+            OnDetachSession is not null,
+            Adapter.CanListSessions);
+        if (_headerExtras is not null && string.Equals(_headerExtrasKey, key, StringComparison.Ordinal))
+        {
+            return _headerExtras;
+        }
+
+        var actions = new List<AwAgentHeaderAction>(4);
+        if (OnBack is not null)
+        {
+            actions.Add(new(
+                "remote-bot-back",
+                ArcIcons.ArrowLeft,
+                AppLangResources.Get(AppLangResourceKind.OnboardingBack),
+                () => OnBack?.Invoke()));
+        }
+
+        if (ShowCloudDesktopToggle && OnToggleCloudDesktop is not null)
+        {
+            actions.Add(new(
+                "remote-bot-cloud-desktop-toggle",
+                ArcIcons.Monitor,
+                AppLangResources.Get(AppLangResourceKind.CloudDesktopShow),
+                () => OnToggleCloudDesktop?.Invoke(),
+                ShowLabel: true,
+                IsActive: IsCloudDesktopOpen));
+        }
+
+        if (OnConfigureRemoteChannel is not null)
+        {
+            actions.Add(new(
+                "remote-bot-add-channel",
+                ArcIcons.MessageSquare,
+                AwBotUiHelpers.L(AppLangResourceKind.BotChannelsAddButton),
+                () => OnConfigureRemoteChannel?.Invoke(),
+                ShowLabel: true));
+        }
+
+        if (CanReconnect)
+        {
+            actions.Add(new(
+                "remote-bot-reconnect",
+                ArcIcons.RefreshCw,
+                AppLangResources.Get(AppLangResourceKind.AgentGuiReconnect),
+                () => _ = ReconnectAsync(CancellationToken.None)));
+        }
+
+        _headerExtrasKey = key;
+        return _headerExtras = new AwAgentHeaderExtras(EffectiveHostName, actions);
+    }
+
+    private void CopyMessageText(string text)
+    {
+        if (OnCopyMessageText is not null)
+        {
+            OnCopyMessageText.Invoke(text);
+        }
+        else if (!string.IsNullOrEmpty(text) && Runtime is { } runtime)
+        {
+            _ = runtime.PlatformServices.Clipboard.SetTextAsync(text);
+        }
+    }
+
+    private Task SwitchAgentAsync(string agentId, string? modelId) =>
+        string.IsNullOrWhiteSpace(agentId)
+            ? Task.CompletedTask
+            : CallHostAsync(
+                async (client, itemId, ct) =>
+                {
+                    var request = Adapter.BuildSwitchRequest(agentId, modelId);
+                    var applyBackend = request.ApplyBackend && client.SupportsAcpSwitchBackend;
+                    await client.SwitchConversationAgentAsync(
+                        itemId,
+                        request.TargetAgentId,
+                        request.CarryContext,
+                        AcpSwitchAgentActions.Switch,
+                        ct,
+                        applyBackend,
+                        applyBackend ? request.TargetBackendRef : null,
+                        request.TargetModelId).ConfigureAwait(false);
+                },
+                reloadOnFailure: true);
+
+    // A device that can start a fork from the visible conversation does not need the agent's help.
+    private bool CanForkSession => Adapter.CanFork || Client?.SupportsAcpForkAt == true;
+
+    private Task ForkAsync(string? upToEntryId = null, AwQuoteChip? quote = null) =>
+        CallHostAsync(async (client, itemId, ct) =>
+        {
+            var fork = await client.ForkConversationAsync(itemId, upToEntryId, ct).ConfigureAwait(false);
+            if (fork.BotChat?.Id is { Length: > 0 } chatId)
+            {
+                await OpenChatAsync(chatId, quote, ct).ConfigureAwait(false);
+            }
+        });
+
+    /// <summary>A fork that starts with the selected text quoted, so a side question leaves this conversation alone.</summary>
+    private void StartSideQuest(string selected)
+    {
+        if (string.IsNullOrWhiteSpace(selected))
+        {
+            return;
+        }
+
+        var role = _sessionState.PendingSelectionSourceRole;
+        _ = ForkAsync(quote: new AwQuoteChip(
+            Id: "quote-" + Guid.NewGuid().ToString("N")[..8],
+            SourceRole: string.IsNullOrWhiteSpace(role) ? "selection" : role,
+            Text: AwQuoteChip.NormalizeText(selected),
+            MessageId: _sessionState.PendingSelectionMessageId));
+    }
+
+    private Task ContinueInTerminalAsync() =>
+        CallHostAsync(async (client, itemId, ct) =>
+        {
+            if (Bot is { } bot)
+            {
+                var chat = await client.ContinueBotChatInTerminalAsync(bot.Id, itemId, ct).ConfigureAwait(false);
+                await OpenChatAsync(chat.Id, quote: null, ct).ConfigureAwait(false);
+            }
+        });
+
+    private async Task OpenChatAsync(string chatId, AwQuoteChip? quote, CancellationToken cancellationToken)
+    {
+        if (Bot is not { } bot || Runtime is not { } runtime)
+        {
+            return;
+        }
+
+        if (quote is not null)
+        {
+            RunOnUi(() => runtime.StageRemoteBotDraft(chatId, new(string.Empty, [], [quote])));
+        }
+
+        await runtime.OpenRemoteBotChatAsync(bot.Id, bot.HostDeviceKey ?? string.Empty, chatId, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Moves what was typed but not sent to the next view of the chat, in this window or another.</summary>
+    private void StageDraft()
+    {
+        var composer = _sessionState.Composer;
+        if (string.IsNullOrEmpty(composer.InputText) && !composer.HasAttachments && !composer.HasQuotes)
+        {
+            return;
+        }
+
+        if (Runtime is { } runtime && !string.IsNullOrWhiteSpace(EffectiveItemId))
+        {
+            runtime.StageRemoteBotDraft(EffectiveItemId, new(composer.InputText, [.. composer.Attachments], [.. composer.Quotes]));
+            composer.InputText = string.Empty;
+            composer.ClearAttachments();
+            composer.ClearQuotes();
+        }
+    }
+
+    private void RestoreDraft(string itemId)
+    {
+        var composer = _sessionState.Composer;
+        if (Runtime?.TakeRemoteBotDraft(itemId) is not { } draft
+            || !string.IsNullOrEmpty(composer.InputText)
+            || composer.HasAttachments
+            || composer.HasQuotes)
+        {
+            return;
+        }
+
+        composer.InputText = draft.Text;
+        foreach (var attachment in draft.Attachments)
+        {
+            composer.AddAttachment(attachment);
+        }
+
+        foreach (var quote in draft.Quotes)
+        {
+            composer.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
+        }
+
+        composer.RequestFocus();
+    }
+
+    private static Task<string?> ReadClipboardTextAsync() =>
+        Runtime?.ReadClipboardTextAsync() ?? Task.FromResult<string?>(null);
+
+    private Task LoadHistorySessionAsync(string sessionId) =>
+        CallHostAsync(async (client, itemId, ct) =>
+        {
+            await client.LoadConversationSessionAsync(itemId, sessionId, ct).ConfigureAwait(false);
+            await AttachAcpAsync(reconnect: false, ct).ConfigureAwait(false);
+        });
+
+    private async Task RefreshHistoryAsync()
+    {
+        if (Client is not { } client)
+        {
+            return;
+        }
+
+        _sessionState.IsSessionHistoryLoading = true;
+        _sessionState.SessionHistoryError = null;
+        AcpSessionListMessage? answer = null;
+        string? error = null;
         try
         {
-            _sessionState.Messages.Clear();
-            foreach (var entry in snapshot.Entries)
-            {
-                _sessionState.Messages.Add(CreateTimelineMessage(entry));
-            }
+            answer = await client.ListConversationSessionsAsync(EffectiveItemId, _lifecycleCts.Token).ConfigureAwait(false);
         }
-        finally
+        catch (Exception e) when (e is RemoteException or IOException or OperationCanceledException or ObjectDisposedException)
         {
-            _sessionState.EndMessageBatch();
+            error = e.Message;
         }
+
+        RunOnUi(() =>
+        {
+            if (_unmounted)
+            {
+                return;
+            }
+
+            _sessionState.IsSessionHistoryLoading = false;
+            _sessionState.SessionHistoryError = error;
+            if (answer is null)
+            {
+                return;
+            }
+
+            _sessionState.SessionHistoryEntries.Clear();
+            foreach (var session in answer.Sessions)
+            {
+                DateTimeOffset? updatedAt = DateTimeOffset.TryParse(
+                    session.UpdatedAt,
+                    CultureInfo.InvariantCulture,
+                    DateTimeStyles.AssumeUniversal,
+                    out var parsed)
+                    ? parsed
+                    : null;
+                _sessionState.SessionHistoryEntries.Add(new AwSessionHistoryEntry(
+                    session.SessionId,
+                    string.IsNullOrWhiteSpace(session.Title) ? session.SessionId : session.Title,
+                    UpdatedAtText: updatedAt?.ToLocalTime().ToString("g", CultureInfo.CurrentCulture) ?? session.UpdatedAt,
+                    Cwd: session.Cwd,
+                    IsCurrent: session.IsCurrent,
+                    UpdatedAt: updatedAt));
+            }
+        });
     }
 
-    private void ApplyUpdateCore(AcpUpdateMessage update)
+    /// <summary>One request to the Bot's device; a failure goes to the error banner.</summary>
+    private async Task CallHostAsync(Func<RemoteHostClient, string, CancellationToken, Task> call, bool reloadOnFailure = false)
     {
-        if (!string.IsNullOrWhiteSpace(update.AgentId))
-        {
-            _sessionState.AgentId = update.AgentId;
-        }
-
-        if (!string.IsNullOrWhiteSpace(update.AgentName))
-        {
-            _sessionState.AgentName = update.AgentName;
-        }
-
-        if (update.State is not null || update.StatusDetail is not null || update.ErrorText is not null)
-        {
-            ApplyAcpState(update.State, update.StatusDetail, update.ErrorText);
-        }
-
-        if (update.Removed is { Count: > 0 })
-        {
-            var removedSet = new HashSet<string>(update.Removed, StringComparer.Ordinal);
-            for (var i = _sessionState.Messages.Count - 1; i >= 0; i--)
-            {
-                if (removedSet.Contains(_sessionState.Messages[i].Id))
-                {
-                    _sessionState.Messages.RemoveAt(i);
-                }
-            }
-        }
-
-        if (update.Upserts is { Count: > 0 })
-        {
-            foreach (var upsert in update.Upserts)
-            {
-                UpsertTimelineMessage(upsert);
-            }
-        }
-
-        if (update.BlockDeltas is { Count: > 0 })
-        {
-            foreach (var delta in update.BlockDeltas)
-            {
-                ApplyBlockDelta(delta);
-            }
-        }
-    }
-
-    private void ApplyAcpState(string? acpState, string? statusDetail, string? errorText)
-    {
-        if (acpState is not null)
-        {
-            _sessionState.IsBusy = string.Equals(acpState, AcpStates.Working, StringComparison.OrdinalIgnoreCase)
-                || string.Equals(acpState, AcpStates.Connecting, StringComparison.OrdinalIgnoreCase);
-        }
-
-        if (statusDetail is not null)
-        {
-            _sessionState.StatusText = statusDetail;
-        }
-
-        if (errorText is not null)
-        {
-            _sessionState.ErrorBanner = string.IsNullOrWhiteSpace(errorText) ? null : errorText;
-        }
-    }
-
-    private void UpsertTimelineMessage(AcpEntryMessage entry)
-    {
-        var existingIndex = -1;
-        for (var i = 0; i < _sessionState.Messages.Count; i++)
-        {
-            if (string.Equals(_sessionState.Messages[i].Id, entry.Id, StringComparison.Ordinal))
-            {
-                existingIndex = i;
-                break;
-            }
-        }
-
-        var mapped = CreateTimelineMessage(entry);
-        if (existingIndex >= 0)
-        {
-            _sessionState.Messages[existingIndex] = mapped;
-            return;
-        }
-
-        if (!string.IsNullOrWhiteSpace(entry.AfterId))
-        {
-            for (var i = 0; i < _sessionState.Messages.Count; i++)
-            {
-                if (string.Equals(_sessionState.Messages[i].Id, entry.AfterId, StringComparison.Ordinal))
-                {
-                    _sessionState.Messages.Insert(i + 1, mapped);
-                    return;
-                }
-            }
-        }
-
-        _sessionState.Messages.Add(mapped);
-    }
-
-    private void ApplyBlockDelta(AcpBlockDeltaMessage delta)
-    {
-        if (string.IsNullOrWhiteSpace(delta.EntryId) || string.IsNullOrEmpty(delta.AppendText))
+        if (Client is not { } client)
         {
             return;
         }
 
-        var target = _sessionState.Messages.FirstOrDefault(m => string.Equals(m.Id, delta.EntryId, StringComparison.Ordinal));
-        if (target is null)
+        try
         {
-            target = new AwTimelineMessageItem
+            await call(client, EffectiveItemId, _lifecycleCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException)
+        {
+            // The view is gone.
+        }
+        catch (Exception e) when (e is RemoteException or IOException or InvalidOperationException or TimeoutException)
+        {
+            if (reloadOnFailure)
             {
-                Id = delta.EntryId,
-                Kind = AwTimelineItemKind.Assistant,
-                AgentId = _sessionState.AgentId,
-                AuthorName = _sessionState.AgentName,
-                IsStreaming = delta.IsStreaming ?? true,
+                // The picker already shows what was asked for; go back to what the conversation really runs on.
+                await AttachAcpAsync(reconnect: false, CancellationToken.None).ConfigureAwait(false);
+            }
+
+            RunOnUi(() =>
+            {
+                if (!_unmounted)
+                {
+                    _sessionState.ErrorBanner = e.Message;
+                }
+            });
+        }
+    }
+
+    private void HandleMentionPickerChanged(object? sender, PropertyChangedEventArgs e)
+    {
+        if (e.PropertyName == nameof(AwMentionPickerState.IsOpen)
+            && _sessionState.Composer.MentionPicker is { IsOpen: true, Mode: AwMentionPickerMode.Mention }
+            && _attachedClient is { } client
+            && (_mentionsRefreshedAt is not { } last || Environment.TickCount64 - last > MentionRefreshIntervalMs))
+        {
+            _ = RefreshMentionTargetsAsync(client, _attachedItemId, _lifecycleCts.Token);
+        }
+    }
+
+    /// <summary>Offers the sessions and agents of the Bot's device in the <c>@</c> menu.</summary>
+    private async Task RefreshMentionTargetsAsync(RemoteHostClient client, string itemId, CancellationToken cancellationToken)
+    {
+        if (!client.SupportsAcpMentions)
+        {
+            return;
+        }
+
+        _mentionsRefreshedAt = Environment.TickCount64;
+        AcpMentionTargetsMessage answer;
+        try
+        {
+            answer = await client.ListMentionTargetsAsync(itemId, string.Empty, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is RemoteException or IOException or OperationCanceledException or ObjectDisposedException)
+        {
+            // Mentions are an extra: the menu keeps what it had, and asks again the next time it opens.
+            _mentionsRefreshedAt = null;
+            return;
+        }
+
+        RunOnUi(() =>
+        {
+            if (_unmounted || !IsAttachedTo(client, itemId))
+            {
+                return;
+            }
+
+            var picker = _sessionState.Composer.MentionPicker;
+            for (var i = picker.AllItems.Count - 1; i >= 0; i--)
+            {
+                if (picker.AllItems[i].Category is AwMentionCategory.Sessions or AwMentionCategory.Agents or AwMentionCategory.Devices)
+                {
+                    picker.AllItems.RemoveAt(i);
+                }
+            }
+
+            foreach (var row in BuildMentionRows(answer.Targets))
+            {
+                picker.AllItems.Add(row);
+            }
+        });
+    }
+
+    /// <summary>The host finds a mention by its text in the prompt, so no two targets may share one.</summary>
+    internal static IReadOnlyList<AwMentionRow> BuildMentionRows(IReadOnlyList<AcpMentionTargetMessage> targets)
+    {
+        var rows = new List<AwMentionRow>(targets.Count);
+        var used = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var target in targets)
+        {
+            var category = target.Kind switch
+            {
+                CollabMentionKinds.Session => AwMentionCategory.Sessions,
+                CollabMentionKinds.Agent => AwMentionCategory.Agents,
+                CollabMentionKinds.DeviceAgent => AwMentionCategory.Devices,
+                _ => AwMentionCategory.None,
             };
-            _sessionState.Messages.Add(target);
-        }
-
-        if (string.Equals(delta.Kind, AcpBlockKinds.Thought, StringComparison.OrdinalIgnoreCase))
-        {
-            target.ThinkingText += delta.AppendText;
-        }
-        else
-        {
-            target.MarkdownText += delta.AppendText;
-            target.Text += delta.AppendText;
-        }
-
-        if (delta.IsStreaming is { } streaming)
-        {
-            target.IsStreaming = streaming;
-        }
-    }
-
-    private AwTimelineMessageItem CreateTimelineMessage(AcpEntryMessage entry)
-    {
-        var kind = entry.Kind switch
-        {
-            AcpEntryKinds.User => AwTimelineItemKind.User,
-            AcpEntryKinds.Permission or AcpEntryKinds.Question => AwTimelineItemKind.Approval,
-            AcpEntryKinds.AgentSwitch => AwTimelineItemKind.System,
-            _ => !string.IsNullOrWhiteSpace(entry.ErrorText) ? AwTimelineItemKind.Error : AwTimelineItemKind.Assistant,
-        };
-
-        var markdown = BuildEntryMarkdown(entry);
-        var thinking = BuildEntryThinking(entry);
-        var item = new AwTimelineMessageItem
-        {
-            Id = string.IsNullOrWhiteSpace(entry.Id) ? Guid.NewGuid().ToString("N")[..8] : entry.Id,
-            Kind = kind,
-            AgentId = entry.AgentId ?? _sessionState.AgentId,
-            AuthorName = kind == AwTimelineItemKind.User
-                ? (AwBotUiHelpers.IsZh ? "你" : "You")
-                : (entry.AgentName ?? EffectiveBotName),
-            Text = entry.Text ?? markdown,
-            MarkdownText = markdown,
-            ThinkingText = thinking,
-            IsStreaming = entry.IsStreaming,
-            LiveStatusText = entry.Duration ?? string.Empty,
-        };
-
-        if (entry.Tools is { Count: > 0 })
-        {
-            foreach (var tool in entry.Tools)
+            if (category == AwMentionCategory.None || string.IsNullOrWhiteSpace(target.TargetId))
             {
-                var status = tool.Status switch
-                {
-                    "completed" => "done",
-                    "failed" => "failed",
-                    _ => "running",
-                };
-                item.ToolCalls.Add(new AwToolCallStep
-                {
-                    Id = string.IsNullOrWhiteSpace(tool.Id) ? Guid.NewGuid().ToString("N")[..8] : tool.Id,
-                    Title = string.IsNullOrWhiteSpace(tool.Title) ? tool.Kind : tool.Title,
-                    Target = tool.Path ?? tool.Command ?? string.Empty,
-                    Status = status,
-                    CommandPreview = tool.Command ?? string.Empty,
-                    TerminalOutput = tool.Output ?? string.Empty,
-                    ExitCode = tool.ExitCode,
-                    DiffFilePath = tool.Path,
-                });
-            }
-        }
-
-        return item;
-    }
-
-    private static string BuildEntryMarkdown(AcpEntryMessage entry)
-    {
-        if (entry.Blocks is { Count: > 0 })
-        {
-            var sb = new StringBuilder();
-            foreach (var block in entry.Blocks)
-            {
-                if (string.Equals(block.Kind, AcpBlockKinds.Markdown, StringComparison.OrdinalIgnoreCase)
-                    && !string.IsNullOrEmpty(block.Text))
-                {
-                    if (sb.Length > 0)
-                    {
-                        sb.Append("\n\n");
-                    }
-
-                    sb.Append(block.Text);
-                }
+                continue;
             }
 
-            if (sb.Length > 0)
+            var name = string.IsNullOrWhiteSpace(target.Name) ? target.TargetId : target.Name.Trim().TrimStart('@');
+            var detail = category == AwMentionCategory.Sessions ? target.Detail?.Trim() : null;
+            var label = string.IsNullOrEmpty(detail) || string.Equals(detail, name, StringComparison.OrdinalIgnoreCase)
+                ? "@" + name
+                : $"@{name}（{detail}）";
+            var text = label;
+            for (var n = 2; !used.Add(text); n++)
             {
-                return sb.ToString();
-            }
-        }
-
-        if (!string.IsNullOrWhiteSpace(entry.Text))
-        {
-            return entry.Text;
-        }
-
-        return entry.ErrorText ?? string.Empty;
-    }
-
-    private static string BuildEntryThinking(AcpEntryMessage entry)
-    {
-        if (entry.Blocks is { Count: > 0 })
-        {
-            var sb = new StringBuilder();
-            foreach (var block in entry.Blocks)
-            {
-                if (string.Equals(block.Kind, AcpBlockKinds.Thought, StringComparison.OrdinalIgnoreCase)
-                    && !string.IsNullOrEmpty(block.Text))
-                {
-                    if (sb.Length > 0)
-                    {
-                        sb.Append('\n');
-                    }
-
-                    sb.Append(block.Text);
-                }
+                text = $"{label}·{n}";
             }
 
-            if (sb.Length > 0)
-            {
-                return sb.ToString();
-            }
+            rows.Add(new AwMentionRow(
+                Id: target.TargetId,
+                Title: string.IsNullOrEmpty(detail) ? name : detail,
+                InsertText: text,
+                Category: category,
+                Subtitle: target.Subtitle,
+                AgentId: target.AgentId));
         }
 
-        return entry.Thought ?? string.Empty;
+        return rows;
     }
 
     private void OnLanguageChanged(object? sender, string language) => LangVersion++;
 
-    private void HandleSessionStateChanged(object? sender, PropertyChangedEventArgs e)
-    {
-        if (!_unmounted)
-        {
-            Revision++;
-        }
-    }
+    private static AwUiDispatcher? Dispatcher =>
+        AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>()?.Dispatcher : null;
 
-    private void HandleSessionMessagesChanged(object? sender, NotifyCollectionChangedEventArgs e)
+    private static void RunOnUi(Action action)
     {
-        if (!_unmounted)
-        {
-            Revision++;
-        }
-    }
-
-    private void HandleDraftChanged(string value)
-    {
-        Draft = value ?? string.Empty;
-    }
-
-    private void HandleComposerKeyDown(global::AwAUI.UI.KeyEvent e)
-    {
-        if (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.Enter && !e.Modifiers.HasFlag(global::AwAUI.Platform.KeyModifiers.Shift))
-        {
-            if (CanSend)
-            {
-                e.PreventDefault();
-                _ = SendPromptAsync(Draft, CancellationToken.None);
-            }
-        }
-    }
-
-    private void HandleSendClick(global::AwAUI.UI.PointerEvent e)
-    {
-        if (CanSend)
-        {
-            _ = SendPromptAsync(Draft, CancellationToken.None);
-        }
-    }
-
-    private void HandleCancelClick(global::AwAUI.UI.PointerEvent e)
-    {
-        _ = CancelTurnAsync(CancellationToken.None);
-    }
-
-    private void HandleReconnectClick(global::AwAUI.UI.PointerEvent e)
-    {
-        _ = ReconnectAsync(CancellationToken.None);
-    }
-
-    private void HandleClearChatClick(global::AwAUI.UI.PointerEvent e)
-    {
-        _ = ClearChatAsync(CancellationToken.None);
-    }
-
-    private void HandleDismissError(global::AwAUI.UI.PointerEvent e)
-    {
-        e.StopPropagation();
-        _sessionState.ErrorBanner = null;
-        Revision++;
-    }
-
-    private void HandleQuoteMessage(AwQuoteChip quote)
-    {
-        if (quote is null || string.IsNullOrWhiteSpace(quote.Text))
-        {
-            return;
-        }
-
-        _sessionState.Composer.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
-        _sessionState.ClearPendingSelectionQuote();
-        Revision++;
-    }
-
-    private void HandleRemoveQuote(string id)
-    {
-        if (_sessionState.Composer.RemoveQuote(id))
-        {
-            Revision++;
-        }
-    }
-
-    private void RunOnUi(Action action)
-    {
-        var dispatcher = AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<AwPlatformServices>()?.Dispatcher : null;
-        if (dispatcher is not null && !dispatcher.CheckAccess())
+        if (Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
         {
             dispatcher.Post(action);
             return;

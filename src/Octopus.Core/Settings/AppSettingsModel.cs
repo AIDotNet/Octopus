@@ -670,7 +670,7 @@ public sealed class AgentSettings
 {
     public string? DefaultAgentId { get; set; }
     /// <summary>Global default surface for ACP-capable agents (<see cref="AgentSurface.Gui"/> or <see cref="AgentSurface.Terminal"/>). Non-ACP agents always use Terminal.</summary>
-    public AgentSurface DefaultSurface { get; set; } = AgentSurface.Terminal;
+    public AgentSurface DefaultSurface { get; set; } = AgentSurface.Gui;
     /// <summary>How ACP adapters (e.g. Claude/Codex official adapters) are resolved when not installed natively.</summary>
     public AcpAdapterPolicy AcpAdapterPolicy { get; set; } = AcpAdapterPolicy.UseLocalRunners;
     /// <summary>Advertises <c>elicitation.form</c> to ACP agents whose dialect supports structured form questions.</summary>

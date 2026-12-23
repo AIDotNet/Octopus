@@ -8,6 +8,7 @@ using Octopus.Acp.Protocol;
 using Octopus.App.Collab;
 using Octopus.App.Common;
 using Octopus.App.Localization;
+using Octopus.Core.Agents;
 using Octopus.Core.Common;
 using Octopus.Core.Settings;
 using StreamMark.AwAUI;
@@ -885,6 +886,14 @@ public sealed partial class AwToolCallStep : ObservableObject
     /// <summary>First diff or location path reported for the tool (fallback display title).</summary>
     [ObservableProperty]
     private string _primaryPath = string.Empty;
+
+    /// <summary>Optional local image file path explicitly returned by the tool (e.g. inline tool image content).</summary>
+    [ObservableProperty]
+    private string? _imagePath;
+
+    /// <summary>True when <see cref="ImagePath"/> was materialized locally from inline image bytes.</summary>
+    [ObservableProperty]
+    private bool _hasInlineImage;
 
     public ObservableCollection<AwDiffLine> DiffLines { get; } = [];
 
@@ -3545,7 +3554,39 @@ public sealed record AwPermissionStop(
     string Id,
     string Label,
     string Description,
-    bool IsDanger = false);
+    bool IsDanger = false)
+{
+    /// <summary>
+    /// The stops for the unified permission modes in <paramref name="modes"/> (all of them when null), in slider order.
+    /// </summary>
+    public static IReadOnlyList<AwPermissionStop> For(IReadOnlyCollection<string>? modes)
+    {
+        AwPermissionStop[] all =
+        [
+            new("default", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermDefault),
+                AppLangResources.Get(AppLangResourceKind.PermissionDefaultDesc)),
+            new("acceptEdits", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermAcceptEdits),
+                AppLangResources.Get(AppLangResourceKind.PermissionAcceptEditsDesc)),
+            new("plan", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermPlan),
+                AppLangResources.Get(AppLangResourceKind.PermissionPlanDesc)),
+            new("auto", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermAuto),
+                AppLangResources.Get(AppLangResourceKind.PermissionAutoDesc)),
+            new("dontAsk", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermDontAsk),
+                AppLangResources.Get(AppLangResourceKind.PermissionDontAskDesc)),
+            new("bypassPermissions", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermFull),
+                AppLangResources.Get(AppLangResourceKind.PermissionFullDesc), IsDanger: true),
+        ];
+
+        if (modes is null)
+        {
+            return all;
+        }
+
+        AwPermissionStop[] offered =
+            [.. all.Where(stop => modes.Contains(stop.Id == "bypassPermissions" ? PermissionModes.Full : stop.Id))];
+        return offered.Length > 0 ? offered : all;
+    }
+}
 
 public sealed record AwEngineTabItem(
     string Id,
@@ -4450,15 +4491,45 @@ public sealed partial class AwComposerState : ObservableObject
 
     public ObservableCollection<AwChoiceItem> CustomAgentChoices { get; } = [];
 
-    public ObservableCollection<AwPermissionStop> PermissionStops { get; } =
-    [
-        new("default", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermDefault), AppLangResources.Get(AppLangResourceKind.PermissionDefaultDesc)),
-        new("acceptEdits", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermAcceptEdits), AppLangResources.Get(AppLangResourceKind.PermissionAcceptEditsDesc)),
-        new("plan", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermPlan), AppLangResources.Get(AppLangResourceKind.PermissionPlanDesc)),
-        new("auto", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermAuto), AppLangResources.Get(AppLangResourceKind.PermissionAutoDesc)),
-        new("dontAsk", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermDontAsk), AppLangResources.Get(AppLangResourceKind.PermissionDontAskDesc)),
-        new("bypassPermissions", AppLangResources.Get(AppLangResourceKind.RemoteHostSettingsPermFull), AppLangResources.Get(AppLangResourceKind.PermissionFullDesc), IsDanger: true),
-    ];
+    /// <summary>The permission levels the running agent offers; see <see cref="SetSupportedPermissions"/>.</summary>
+    public IReadOnlyList<AwPermissionStop> PermissionStops { get; private set; } = AwPermissionStop.For(null);
+
+    /// <summary>Looks up the unified permission modes of an agent id; null where no agent catalog is at hand.</summary>
+    public Func<string, IReadOnlyList<string>?>? PermissionModesOf { get; set; }
+
+    /// <summary>
+    /// The levels of an agent that the engine picker previews and the next send switches to; null for the running
+    /// agent, which <see cref="PermissionStops"/> describes.
+    /// </summary>
+    public IReadOnlyList<AwPermissionStop>? PreviewPermissionStops(string engineId) =>
+        !string.IsNullOrWhiteSpace(engineId)
+        && !string.Equals(engineId, AgentId, StringComparison.OrdinalIgnoreCase)
+        && PermissionModesOf?.Invoke(engineId) is { } modes
+            ? AwPermissionStop.For(modes)
+            : null;
+
+    /// <summary>
+    /// Limits the slider to <paramref name="modes"/> (unified ids; null offers every level). A selection the agent
+    /// does not offer falls back to the first level, so that what is shown is what gets enforced.
+    /// </summary>
+    public void SetSupportedPermissions(IReadOnlyCollection<string>? modes)
+    {
+        var stops = AwPermissionStop.For(modes);
+        if (stops.SequenceEqual(PermissionStops))
+        {
+            return;
+        }
+
+        PermissionStops = stops;
+        if (!stops.Any(s => string.Equals(s.Id, SelectedPermissionId, StringComparison.Ordinal)))
+        {
+            SelectedPermissionId = stops[0].Id;
+        }
+
+        OnPropertyChanged(nameof(PermissionStops));
+        OnPropertyChanged(nameof(SelectedPermissionStop));
+        OnPropertyChanged(nameof(IsPermissionDanger));
+    }
 
     public ObservableCollection<string> EffortLabels { get; } = ["Low", "Medium", "High", "Max"];
 
@@ -4498,6 +4569,8 @@ public sealed partial class AwComposerState : ObservableObject
 
     public AwPermissionStop SelectedPermissionStop =>
         PermissionStops.FirstOrDefault(p => string.Equals(p.Id, SelectedPermissionId, StringComparison.Ordinal))
+        ?? PreviewPermissionStops(EnginePicker.SelectedEngineId)
+            ?.FirstOrDefault(p => string.Equals(p.Id, SelectedPermissionId, StringComparison.Ordinal))
         ?? PermissionStops[0];
 
     public bool IsPermissionDanger => SelectedPermissionStop.IsDanger;
@@ -4883,7 +4956,12 @@ public sealed partial class AwComposerState : ObservableObject
 
     public void SelectPermission(string id)
     {
-        SelectedPermissionId = id;
+        bool Offers(IReadOnlyList<AwPermissionStop>? stops) =>
+            stops?.Any(s => string.Equals(s.Id, id, StringComparison.Ordinal)) == true;
+
+        SelectedPermissionId = Offers(PermissionStops) || Offers(PreviewPermissionStops(EnginePicker.SelectedEngineId))
+            ? id
+            : PermissionStops[0].Id;
         OnPropertyChanged(nameof(SelectedPermissionStop));
         OnPropertyChanged(nameof(SelectedPermissionQuickLabel));
         OnPropertyChanged(nameof(IsPermissionDanger));
@@ -5411,7 +5489,9 @@ public sealed record AwComposerSendPayload(
     bool ThinkingEnabled,
     IReadOnlyList<CollabMentionReference>? Mentions = null,
     IReadOnlyList<AwQuoteChip>? Quotes = null,
-    string? RawText = null);
+    string? RawText = null,
+    // Set when the prompt did not come from the composer, so sending it leaves the unsent draft alone.
+    bool KeepsDraft = false);
 
 /// <summary>
 /// Root state model for <see cref="AwAgentGuiTabView"/>.

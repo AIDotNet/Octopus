@@ -33,6 +33,13 @@
             </span>
         }
 
+        @if (!string.IsNullOrWhiteSpace(Extras?.HostLabel))
+        {
+            <span class="aw-acp-pill" data-slot="agent-header-host">
+                <text>@Extras!.HostLabel</text>
+            </span>
+        }
+
         @if (!string.IsNullOrWhiteSpace(State.WorkingDirectoryName))
         {
             <text class="aw-agent-header-dot">·</text>
@@ -63,6 +70,31 @@
     </div>
 
     <div class="aw-agent-header-actions" data-slot="agent-header-actions">
+        @if (Extras is { Actions.Count: > 0 } extras)
+        {
+            <div class="aw-header-capsule" data-slot="agent-header-extras">
+                @foreach (var action in extras.Actions)
+                {
+                    var captured = action;
+                    <Tooltip @key="@($"header-extra-{captured.Slot}")"
+                             Content="@captured.Label"
+                             Side="global::AwAUI.Controls.Primitives.Side.Bottom"
+                             SideOffset="6f">
+                        <span class="@((captured.ShowLabel ? "aw-header-icon-btn" : "aw-header-icon-btn icon-only") + (captured.IsActive ? " open" : string.Empty))"
+                              data-slot="@captured.Slot"
+                              title="@captured.Label"
+                              aria-label="@captured.Label"
+                              @onclick="@(_ => { ClosePopover(); captured.OnInvoke(); })">
+                            <Icon Document="@captured.Icon" Size="12px" />
+                            @if (captured.ShowLabel)
+                            {
+                                <text>@captured.Label</text>
+                            }
+                        </span>
+                    </Tooltip>
+                }
+            </div>
+        }
         @if (Actions is not null)
         {
             @Actions
@@ -797,6 +829,8 @@
 
     public global::AwAUI.UI.Node? Actions { get; set; }
 
+    public AwAgentHeaderExtras? Extras { get; set; }
+
     public Action? OnActivateCollabParent { get; set; }
 
     public Action? OnNewSession { get; set; }
@@ -975,6 +1009,7 @@
         other is AwAgentConversationHeaderView next
         && ReferenceEquals(State, next.State)
         && ReferenceEquals(Actions, next.Actions)
+        && ReferenceEquals(Extras, next.Extras)
         && (OnOpenHistory is not null) == (next.OnOpenHistory is not null)
         && (OnRefreshHistorySessions is not null) == (next.OnRefreshHistorySessions is not null)
         && (OnSelectHistorySession is not null) == (next.OnSelectHistorySession is not null)
@@ -1012,6 +1047,7 @@
         var next = (AwAgentConversationHeaderView)other;
         State = next.State;
         Actions = next.Actions;
+        Extras = next.Extras;
         OnActivateCollabParent = next.OnActivateCollabParent;
         OnNewSession = next.OnNewSession;
         OnContinueInTerminal = next.OnContinueInTerminal;
@@ -1022,6 +1058,8 @@
         OnLoadMoreHistory = next.OnLoadMoreHistory;
         OnHistoryScopeChanged = next.OnHistoryScopeChanged;
         OnExportConversation = next.OnExportConversation;
+        OnClearTimeline = next.OnClearTimeline;
+        OnLogout = next.OnLogout;
         OnCopyConversation = next.OnCopyConversation;
         OnOpenMcp = next.OnOpenMcp;
         OnOpenMcpSettings = next.OnOpenMcpSettings;

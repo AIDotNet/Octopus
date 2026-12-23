@@ -468,7 +468,7 @@ public class CatalogTests
         Assert.False(back.Acp.PermissionModes.ContainsKey(PermissionModes.Full));
 
         // Surface resolver enforces hard constraint: non-ACP agents ALWAYS resolve to Terminal.
-        var settings = new Octopus.Core.Settings.AgentSettings { DefaultSurface = AgentSurface.Gui };
+        var settings = new Octopus.Core.Settings.AgentSettings();
         var aider = Builtins.Get("aider");
         var opencode = Builtins.Get("opencode");
         Assert.Equal(AgentSurface.Terminal, AgentSurfaceResolver.Resolve(aider, settings));

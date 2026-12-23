@@ -77,6 +77,7 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
 
     public event EventHandler<string>? Changed;
     public event EventHandler<string>? TurnCancelled;
+    public event EventHandler<string>? ActivityReset;
 
     private static void RunOnUi(Action action) => HostDispatcher.Run(action);
 
@@ -304,10 +305,15 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
 
     public void ReportCancelled(string itemId) => RunOnUi(() =>
     {
-        TurnCancelled?.Invoke(this, itemId);
+        if (Of(itemId) != ItemActivity.Idle)
+        {
+            TurnCancelled?.Invoke(this, itemId);
+        }
         _projects.RecordItemCompletion(itemId, DateTimeOffset.UtcNow, SessionOutcome.Cancelled);
         Set(itemId, ItemActivity.Idle, finished: false);
     });
+
+    public void ResetToIdle(string itemId) => RunOnUi(() => Set(itemId, ItemActivity.Idle, finished: false));
 
     public void MarkSeen(string itemId) => RunOnUi(() =>
     {
@@ -348,6 +354,10 @@ public sealed class ItemActivityService : IItemActivityService, IDisposable
         if (before == activity)
         {
             return;
+        }
+        if (!finished && activity == ItemActivity.Idle)
+        {
+            ActivityReset?.Invoke(this, itemId);
         }
         _activity[itemId] = activity;
         if (touchActivity && !recordedCompletion && activity is ItemActivity.Working or ItemActivity.Waiting or ItemActivity.Done)

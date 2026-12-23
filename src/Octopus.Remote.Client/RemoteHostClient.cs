@@ -317,6 +317,18 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public bool SupportsAcpSwitchBackend =>
         SupportsAcpSwitchAgent && _sharedCapabilities.Contains(RemoteMethods.CapabilityAcpSwitchBackend);
 
+    /// <summary>The host forks conversations of any agent, from any turn (<see cref="RemoteMethods.CapabilityAcpForkAt"/>).</summary>
+    public bool SupportsAcpForkAt =>
+        SupportsAcpGui && _sharedCapabilities.Contains(RemoteMethods.CapabilityAcpForkAt);
+
+    /// <summary>The host regenerates replies (<see cref="RemoteMethods.CapabilityAcpRetryTurn"/>).</summary>
+    public bool SupportsAcpRetryTurn =>
+        SupportsAcpGui && _sharedCapabilities.Contains(RemoteMethods.CapabilityAcpRetryTurn);
+
+    /// <summary>The host reports subagents and lets them be marked as stopped (<see cref="RemoteMethods.CapabilityAcpStopSubagent"/>).</summary>
+    public bool SupportsAcpStopSubagent =>
+        SupportsAcpGui && _sharedCapabilities.Contains(RemoteMethods.CapabilityAcpStopSubagent);
+
     /// <summary>The host supports branch workspaces (<see cref="RemoteMethods.WorkspaceOptions"/> and <see cref="RemoteMethods.WorkspaceCreate"/>).</summary>
     public bool SupportsWorkspaces =>
         _sharedCapabilities.Contains(RemoteMethods.CapabilityWorkspaces);
@@ -862,9 +874,23 @@ public sealed class RemoteHostClient : IAsyncDisposable
         CallAsync(RemoteMethods.AcpMentionTargets, new AcpMentionTargetsRequestMessage { ItemId = itemId, Query = query },
             RemoteJsonContext.Default.AcpMentionTargetsRequestMessage, RemoteJsonContext.Default.AcpMentionTargetsMessage, cancellationToken);
 
+    /// <summary>Regenerates the reply at <paramref name="entryId"/> (<see cref="SupportsAcpRetryTurn"/>).</summary>
+    public Task RetryTurnAsync(string itemId, string entryId, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.AcpRetryTurn, new AcpRetryTurnMessage { ItemId = itemId, EntryId = entryId },
+            RemoteJsonContext.Default.AcpRetryTurnMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
+
     public Task<AcpForkResponseMessage> ForkConversationAsync(string itemId, CancellationToken cancellationToken = default) =>
-        CallAsync(RemoteMethods.AcpFork, new AcpRefMessage { ItemId = itemId },
-            RemoteJsonContext.Default.AcpRefMessage, RemoteJsonContext.Default.AcpForkResponseMessage, cancellationToken);
+        ForkConversationAsync(itemId, upToEntryId: null, cancellationToken);
+
+    /// <param name="upToEntryId">The last entry to keep (<see cref="SupportsAcpForkAt"/>); null keeps the whole conversation.</param>
+    public Task<AcpForkResponseMessage> ForkConversationAsync(string itemId, string? upToEntryId, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.AcpFork, new AcpForkRequestMessage { ItemId = itemId, UpToEntryId = upToEntryId },
+            RemoteJsonContext.Default.AcpForkRequestMessage, RemoteJsonContext.Default.AcpForkResponseMessage, cancellationToken);
+
+    /// <summary>Marks one subagent as stopped on the host (<see cref="SupportsAcpStopSubagent"/>).</summary>
+    public Task StopSubagentAsync(string itemId, string subagentId, CancellationToken cancellationToken = default) =>
+        CallAsync(RemoteMethods.AcpStopSubagent, new AcpStopSubagentMessage { ItemId = itemId, SubagentId = subagentId },
+            RemoteJsonContext.Default.AcpStopSubagentMessage, RemoteJsonContext.Default.Nothing, cancellationToken);
 
     public Task<AcpSessionListMessage> ListConversationSessionsAsync(string itemId, CancellationToken cancellationToken = default) =>
         CallAsync(RemoteMethods.AcpSessionList, new AcpRefMessage { ItemId = itemId },

@@ -97,6 +97,7 @@ public sealed class AwAgentAttentionNotifier : IDisposable
         if (_activity is not null)
         {
             _activity.TurnCancelled += OnTurnCancelled;
+            _activity.ActivityReset += OnActivityReset;
             _activity.Changed += OnActivityChanged;
         }
 
@@ -142,6 +143,7 @@ public sealed class AwAgentAttentionNotifier : IDisposable
         if (_activity is not null)
         {
             _activity.TurnCancelled -= OnTurnCancelled;
+            _activity.ActivityReset -= OnActivityReset;
             _activity.Changed -= OnActivityChanged;
         }
 
@@ -203,7 +205,11 @@ public sealed class AwAgentAttentionNotifier : IDisposable
 
     private static string ScheduleFailedToastId(string scheduleId) => "bot-schedule-failed-" + scheduleId;
 
-    private void OnTurnCancelled(object? sender, string itemId)
+    private void OnTurnCancelled(object? sender, string itemId) => SuppressNextCompletion(itemId);
+
+    private void OnActivityReset(object? sender, string itemId) => SuppressNextCompletion(itemId);
+
+    private void SuppressNextCompletion(string itemId)
     {
         if (string.IsNullOrWhiteSpace(itemId))
         {
@@ -335,6 +341,12 @@ public sealed class AwAgentAttentionNotifier : IDisposable
             }
 
             TrySendSystemNotification(doneProject.Name, message, prefs, ItemActionId(doneProject.Id, itemId), AgentDoneToastId(itemId));
+            return;
+        }
+
+        if (current == ItemActivity.Idle && previous == ItemActivity.Done)
+        {
+            _toasts.Dismiss(AgentDoneToastId(itemId));
         }
     }
 

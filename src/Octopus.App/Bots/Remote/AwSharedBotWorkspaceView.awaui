@@ -78,7 +78,11 @@
         CloudTargetOverride ?? CloudBotTargetResolver.Resolve(Bot);
 
     private RemoteHostClient? EffectiveClient =>
-        ClientOverride ?? CloudBotTargetResolver.ResolveClient(EffectiveCloudTarget.HostDeviceId, Bridge?.RemoteHostClientResolver);
+        ClientOverride ?? CloudBotTargetResolver.ResolveClient(ClientHostId, Bridge?.RemoteHostClientResolver);
+
+    /// <summary>A bot on a paired computer that is not a cloud machine has no cloud target, but still a host to talk to.</summary>
+    private string? ClientHostId =>
+        EffectiveCloudTarget is { HostDeviceId.Length: > 0 } cloud ? cloud.HostDeviceId : Bot?.HostDeviceKey;
 
     protected override void OnMount() => AwBotsStyles.EnsureRegistered();
 

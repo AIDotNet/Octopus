@@ -250,7 +250,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         _dispatcher = dispatcher;
         _markdownServices = markdownServices ?? AwMarkdownServicesFactory.Shared;
         _timeProvider = timeProvider ?? TimeProvider.System;
-        _subagents = new AwSubagentTracker(_state, _dispatcher, _timeProvider);
+        _subagents = new AwSubagentTracker(new AwUiSubagentTrackerOwner(_state, _dispatcher), _timeProvider);
         _state.HostVisibilityChanged += OnHostVisibilityChanged;
     }
 
@@ -275,6 +275,9 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     /// <summary>Optional UI-thread callback invoked when an active turn is cancelled by the user.</summary>
     public Action? OnTurnCancelledActivity { get; set; }
+
+    /// <summary>Optional UI-thread callback invoked when the transport closes cleanly without completing a turn.</summary>
+    public Action? OnSessionClosedActivity { get; set; }
 
     /// <summary>Latest ACP session cursor id observed on live or replayed events (for native rewind/fork).</summary>
     public string? LatestSessionCursorId
@@ -1310,12 +1313,28 @@ public sealed class AwAgentTurnBridge : IDisposable
         return epoch;
     }
 
+    /// <summary>
+    /// True when a newer user turn has begun. Busy state and the active assistant item then belong to that turn,
+    /// so a late result of the old one must not settle them.
+    /// </summary>
+    private bool IsSupersededTurn(long epoch) => epoch > 0 && Volatile.Read(ref _turnEpochCounter) != epoch;
+
     /// <summary>Drains remaining events for <paramref name="epoch"/> and settles the turn into idle state.</summary>
     public void EndUserTurn(long epoch, AcpPromptResult? result = null)
     {
+        if (IsSupersededTurn(epoch))
+        {
+            return;
+        }
+
         // Flush any events queued before EndUserTurn while the turn epoch is still open on UI.
         RunOnUiSync(() =>
         {
+            if (IsSupersededTurn(epoch))
+            {
+                return;
+            }
+
             DrainEventQueueOnUi();
 
             if (_uiActiveTurnEpoch == epoch)
@@ -1402,13 +1421,32 @@ public sealed class AwAgentTurnBridge : IDisposable
             }
 
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
-            OnActivityChanged?.Invoke(ItemActivity.Done);
+            if (string.Equals(stopReason, "cancelled", StringComparison.OrdinalIgnoreCase))
+            {
+                if (OnTurnCancelledActivity is not null)
+                {
+                    OnTurnCancelledActivity.Invoke();
+                }
+                else
+                {
+                    OnActivityChanged?.Invoke(ItemActivity.Idle);
+                }
+            }
+            else
+            {
+                OnActivityChanged?.Invoke(ItemActivity.Idle);
+            }
         });
     }
 
     /// <summary>Marks <paramref name="epoch"/> cancelled so late events are dropped and settles the active turn.</summary>
     public void CancelUserTurn(long epoch, string? reason = null)
     {
+        if (IsSupersededTurn(epoch))
+        {
+            return;
+        }
+
         if (epoch > 0)
         {
             Volatile.Write(ref _cancelledTurnEpoch, epoch);
@@ -1430,6 +1468,11 @@ public sealed class AwAgentTurnBridge : IDisposable
 
         RunOnUiSync(() =>
         {
+            if (IsSupersededTurn(epoch))
+            {
+                return;
+            }
+
             _uiActiveTurnEpoch = 0;
             _v2AutonomousTurnActive = false;
             _hasSettledTurn = true;
@@ -1469,6 +1512,11 @@ public sealed class AwAgentTurnBridge : IDisposable
     /// <summary>Appends an error banner to the timeline and resets busy state when a turn fails.</summary>
     public void FailUserTurn(long epoch, string errorMessage)
     {
+        if (IsSupersededTurn(epoch))
+        {
+            return;
+        }
+
         if (epoch > 0 && Volatile.Read(ref _currentTurnEpoch) == epoch)
         {
             Volatile.Write(ref _currentTurnEpoch, 0);
@@ -1478,6 +1526,11 @@ public sealed class AwAgentTurnBridge : IDisposable
 
         RunOnUiSync(() =>
         {
+            if (IsSupersededTurn(epoch))
+            {
+                return;
+            }
+
             DrainEventQueueOnUi();
             if (_uiActiveTurnEpoch == epoch)
             {
@@ -3100,7 +3153,21 @@ public sealed class AwAgentTurnBridge : IDisposable
                 _state.IsBusy = false;
                 _state.Composer.IsTurnActive = false;
                 _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusDisconnected);
-                OnActivityChanged?.Invoke(string.IsNullOrWhiteSpace(closedEvt.Reason.Message) ? ItemActivity.Idle : ItemActivity.Error);
+                if (string.IsNullOrWhiteSpace(closedEvt.Reason.Message))
+                {
+                    if (OnSessionClosedActivity is not null)
+                    {
+                        OnSessionClosedActivity.Invoke();
+                    }
+                    else
+                    {
+                        OnActivityChanged?.Invoke(ItemActivity.Idle);
+                    }
+                }
+                else
+                {
+                    OnActivityChanged?.Invoke(ItemActivity.Error);
+                }
                 if (!string.IsNullOrWhiteSpace(closedEvt.Reason.Message))
                 {
                     var rawReason = closedEvt.Reason.Message;
@@ -3417,6 +3484,11 @@ public sealed class AwAgentTurnBridge : IDisposable
 
             RecordImpactedDiffsOnUi(step.Id, update.Diffs);
         }
+
+        if (update.Images.Count > 0)
+        {
+            ApplyToolImagesOnUi(step, update.Images);
+        }
     }
 
     private void HandleSessionStateOnUi(AcpSessionStateEvent stateEvt)
@@ -3442,6 +3514,8 @@ public sealed class AwAgentTurnBridge : IDisposable
             return;
         }
 
+        var wasAutonomousTurnActive = _v2AutonomousTurnActive;
+        var wasBusy = _state.IsBusy;
         _v2AutonomousTurnActive = false;
         _hasSettledTurn = true;
         if (_uiActiveTurnEpoch != 0 || Volatile.Read(ref _currentTurnEpoch) != 0)
@@ -3475,12 +3549,24 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
-        OnActivityChanged?.Invoke(ItemActivity.Done);
+        if (wasAutonomousTurnActive || wasBusy)
+        {
+            if (string.Equals(stateEvt.StopReason, "cancelled", StringComparison.OrdinalIgnoreCase)
+                && OnTurnCancelledActivity is not null)
+            {
+                OnTurnCancelledActivity.Invoke();
+            }
+            else
+            {
+                OnActivityChanged?.Invoke(ItemActivity.Idle);
+            }
+        }
     }
 
     private void HandleAutonomousTurnTaskOnUi(AcpAsyncTaskEvent update)
     {
-        if (string.Equals(update.TaskType, "turn", StringComparison.OrdinalIgnoreCase))
+        var isTerminal = update.State is "completed" or "failed" or "stopped";
+        if (!isTerminal && string.Equals(update.TaskType, "turn", StringComparison.OrdinalIgnoreCase))
         {
             _autonomousTurnTaskIds.Add(update.Id);
             if (_uiActiveTurnEpoch == 0 && Volatile.Read(ref _currentTurnEpoch) == 0)
@@ -3491,7 +3577,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             }
         }
 
-        if (update.State is "completed" or "failed" or "stopped"
+        if (isTerminal
             && _autonomousTurnTaskIds.Remove(update.Id)
             && !HasActiveRootTurnOnUi())
         {
@@ -3501,7 +3587,25 @@ public sealed class AwAgentTurnBridge : IDisposable
             _state.IsBusy = false;
             _state.Composer.IsTurnActive = false;
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusReady);
-            OnActivityChanged?.Invoke(update.State is "failed" ? ItemActivity.Error : ItemActivity.Done);
+            if (update.State is "failed")
+            {
+                OnActivityChanged?.Invoke(ItemActivity.Error);
+            }
+            else if (update.State is "stopped")
+            {
+                if (OnTurnCancelledActivity is not null)
+                {
+                    OnTurnCancelledActivity.Invoke();
+                }
+                else
+                {
+                    OnActivityChanged?.Invoke(ItemActivity.Idle);
+                }
+            }
+            else
+            {
+                OnActivityChanged?.Invoke(ItemActivity.Idle);
+            }
         }
     }
 
@@ -3895,6 +3999,11 @@ public sealed class AwAgentTurnBridge : IDisposable
                         DiffModified: boundedModified,
                         RecordDetail: true));
                 }
+            }
+
+            if (update.Images.Count > 0)
+            {
+                ApplyToolImagesOnUi(step, update.Images);
             }
         }
 
@@ -4996,8 +5105,9 @@ public sealed class AwAgentTurnBridge : IDisposable
     {
         var currentNormalized = NormalizePermissionMode(_state.Composer.SelectedPermissionId);
         var reportedNormalized = NormalizePermissionMode(uiPermissionId);
-        if (string.Equals(reportedNormalized, PermissionModes.Default, StringComparison.OrdinalIgnoreCase)
-            && IsClientSidePermissionMode(currentNormalized, permOpt, modeOpt, modes))
+        if (_agentDefinition.KeepsPermissionSelection(currentNormalized, reportedNormalized)
+            || (string.Equals(reportedNormalized, PermissionModes.Default, StringComparison.OrdinalIgnoreCase)
+                && IsClientSidePermissionMode(currentNormalized, permOpt, modeOpt, modes)))
         {
             return;
         }
@@ -6191,6 +6301,60 @@ public sealed class AwAgentTurnBridge : IDisposable
         var minutes = (int)(totalSeconds / 60.0);
         var seconds = (int)(totalSeconds % 60.0);
         return seconds > 0 ? $"{minutes}m {seconds}s" : $"{minutes}m";
+    }
+
+    private void ApplyToolImagesOnUi(AwToolCallStep step, IReadOnlyList<AcpImageContent> images)
+    {
+        if (!string.IsNullOrWhiteSpace(step.ImagePath))
+        {
+            return;
+        }
+
+        foreach (var image in images)
+        {
+            if (!string.IsNullOrWhiteSpace(image.FilePath) && File.Exists(image.FilePath))
+            {
+                step.ImagePath = image.FilePath;
+                return;
+            }
+
+            if (!string.IsNullOrWhiteSpace(image.Base64Data))
+            {
+                if (_dispatcher is not null && !_dispatcher.IsShutDown)
+                {
+                    var base64Data = image.Base64Data;
+                    var mimeType = image.MimeType;
+                    _ = Task.Run(() =>
+                    {
+                        var writtenPath = TryWriteGeneratedImageFile(base64Data, mimeType);
+                        if (string.IsNullOrWhiteSpace(writtenPath) || _disposed)
+                        {
+                            return;
+                        }
+
+                        PostOnUi(() =>
+                        {
+                            if (_disposed || !string.IsNullOrWhiteSpace(step.ImagePath))
+                            {
+                                return;
+                            }
+
+                            step.ImagePath = writtenPath;
+                            step.HasInlineImage = true;
+                        });
+                    });
+                    return;
+                }
+
+                var syncPath = TryWriteGeneratedImageFile(image.Base64Data, image.MimeType);
+                if (!string.IsNullOrWhiteSpace(syncPath))
+                {
+                    step.ImagePath = syncPath;
+                    step.HasInlineImage = true;
+                    return;
+                }
+            }
+        }
     }
 
     private void HandleGeneratedImageOnUi(AcpImageContent image)

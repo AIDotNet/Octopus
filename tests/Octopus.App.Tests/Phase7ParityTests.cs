@@ -549,7 +549,7 @@ public sealed class Phase7ParityTests
         var renderedText = CollectAllText(mounted.Root.RootElement);
         Assert.Contains("Check build status", renderedText, StringComparison.Ordinal);
         Assert.NotNull(FindBySlot(mounted.Root.RootElement, "remote-bot-timeline"));
-        Assert.Null(FindBySlot(mounted.Root.RootElement, "remote-bot-conversation-empty"));
+        Assert.Null(FindBySlot(mounted.Root.RootElement, "agent-conversation-empty"));
 
         // 2. SendPromptAsync forwards to callback and does NOT fabricate a fake assistant echo.
         var countBeforeSend = view.SessionState.Messages.Count;
@@ -583,7 +583,7 @@ public sealed class Phase7ParityTests
         Assert.True(view.IsWorking);
         Assert.Equal(3, view.SessionState.Messages.Count);
         Assert.Equal("All 42 smoke tests passed.", view.SessionState.Messages[2].MarkdownText);
-        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "remote-bot-status"));
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "agent-header-status"));
 
         // 4. Errors thrown during send surface cleanly in ErrorBanner.
         failNextSend = true;
@@ -591,7 +591,7 @@ public sealed class Phase7ParityTests
         session.PumpFrames(2);
 
         Assert.Equal("Remote host disconnected", view.ErrorBanner);
-        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "remote-bot-error-banner"));
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "agent-error-banner"));
     }
 
     [Fact]

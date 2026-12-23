@@ -115,44 +115,86 @@
                 <div class="aw-user-turn-actions">
                     @if (OnQuoteMessage is not null)
                     {
-                        <span class="aw-msg-ghost-btn"
-                              data-action="quote-user-message"
-                              data-slot="timeline-quote-user-message"
-                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteLabel)"
-                              @onclick="HandleQuoteMessage">
-                            <Icon Document="@ArcIcons.Quote" Size="11px" />
-                        </span>
+                        var quoteTip = AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteLabel);
+                        <Tooltip @key="@("user-quote-tip")"
+                                 Content="@quoteTip"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Top"
+                                 SideOffset="6f">
+                            <span class="aw-msg-ghost-btn"
+                                  data-action="quote-user-message"
+                                  data-slot="timeline-quote-user-message"
+                                  title="@quoteTip"
+                                  aria-label="@quoteTip"
+                                  @onclick="HandleQuoteMessage">
+                                <Icon Document="@ArcIcons.Quote" Size="11px" />
+                            </span>
+                        </Tooltip>
                     }
                     @if (OnEditTurn is not null)
                     {
-                        <span class="aw-msg-ghost-btn"
-                              data-action="edit-user-message"
-                              data-slot="timeline-edit-user-message"
-                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiEditingMessage)"
-                              @onclick="@(_ => OnEditTurn?.Invoke(Item))">
-                            <Icon Document="@ArcIcons.Pencil" Size="11px" />
-                        </span>
+                        var editTip = AppLangResources.Get(AppLangResourceKind.AgentGuiEditingMessage);
+                        <Tooltip @key="@("user-edit-tip")"
+                                 Content="@editTip"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Top"
+                                 SideOffset="6f">
+                            <span class="aw-msg-ghost-btn"
+                                  data-action="edit-user-message"
+                                  data-slot="timeline-edit-user-message"
+                                  title="@editTip"
+                                  aria-label="@editTip"
+                                  @onclick="@(_ => OnEditTurn?.Invoke(Item))">
+                                <Icon Document="@ArcIcons.Pencil" Size="11px" />
+                            </span>
+                        </Tooltip>
                     }
                     @if (OnReusePrompt is not null)
                     {
-                        <span class="aw-msg-ghost-btn"
-                              data-action="reuse-user-message"
-                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiReusePrompt)"
-                              @onclick="@(_ => OnReusePrompt?.Invoke(Item))">
-                            <Icon Document="@(OnEditTurn is not null ? ArcIcons.RotateCw : ArcIcons.Pencil)" Size="11px" />
-                        </span>
+                        var reuseTip = AppLangResources.Get(AppLangResourceKind.AgentGuiReusePrompt);
+                        <Tooltip @key="@("user-reuse-tip")"
+                                 Content="@reuseTip"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Top"
+                                 SideOffset="6f">
+                            <span class="aw-msg-ghost-btn"
+                                  data-action="reuse-user-message"
+                                  data-slot="timeline-reuse-user-message"
+                                  title="@reuseTip"
+                                  aria-label="@reuseTip"
+                                  @onclick="@(_ => OnReusePrompt?.Invoke(Item))">
+                                <Icon Document="@(OnEditTurn is not null ? ArcIcons.RotateCw : ArcIcons.Pencil)" Size="11px" />
+                            </span>
+                        </Tooltip>
                     }
                     @if (OnForkTurn is not null)
                     {
-                        <span class="aw-msg-ghost-btn"
-                              data-action="fork-user-message"
-                              data-slot="timeline-fork-user-message"
-                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiForkFromTurn)"
-                              @onclick="@(_ => OnForkTurn?.Invoke(Item))">
-                            <Icon Document="@ArcIcons.GitBranch" Size="11px" />
-                        </span>
+                        var forkTip = AppLangResources.Get(AppLangResourceKind.AgentGuiForkFromTurn);
+                        <Tooltip @key="@("user-fork-tip")"
+                                 Content="@forkTip"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Top"
+                                 SideOffset="6f">
+                            <span class="aw-msg-ghost-btn"
+                                  data-action="fork-user-message"
+                                  data-slot="timeline-fork-user-message"
+                                  title="@forkTip"
+                                  aria-label="@forkTip"
+                                  @onclick="@(_ => OnForkTurn?.Invoke(Item))">
+                                <Icon Document="@ArcIcons.GitBranch" Size="11px" />
+                            </span>
+                        </Tooltip>
                     }
-                    <CopyButton Text="@Item.Text" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
+                    @{
+                        var copyUserTip = AppLangResources.Get(AppLangResourceKind.AgentGuiCopyPrompt);
+                    }
+                    <Tooltip @key="@("user-copy-tip")"
+                             Content="@copyUserTip"
+                             Side="global::AwAUI.Controls.Primitives.Side.Top"
+                             SideOffset="6f">
+                        <span style="display: inline-flex;"
+                              data-slot="timeline-copy-user-message"
+                              title="@copyUserTip"
+                              aria-label="@copyUserTip">
+                            <CopyButton Text="@Item.Text" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
+                        </span>
+                    </Tooltip>
                     @{
                         var userPluginActions = GetPluginTimelineActions(TimelineActionRole.User);
                     }
@@ -167,25 +209,31 @@
                                 var actKey = $"user:{capturedAct.Plugin.Id}:{capturedAct.Id}";
                                 var isOpen = _activeTimelinePopover is not null
                                     && string.Equals(_activeTimelinePopoverKey, actKey, StringComparison.Ordinal);
+                                var actTip = capturedAct.Tooltip ?? capturedAct.Title;
                                 <Popover @key="@actKey"
                                          Open="@isOpen"
                                          OpenChanged="@(open => HandleTimelinePopoverOpenChanged(actKey, open))">
                                     <PopoverTrigger>
-                                        <span class="aw-msg-ghost-btn"
-                                              data-slot="timeline-plugin-action"
-                                              data-plugin-id="@capturedAct.Plugin.Id"
-                                              data-action-id="@capturedAct.Id"
-                                              title="@(capturedAct.Tooltip ?? capturedAct.Title)"
-                                              @onclick="@(_ => HandleTimelineActionClick(capturedAct, actKey))">
-                                            @if (!string.IsNullOrWhiteSpace(capturedAct.Icon))
-                                            {
-                                                <Icon Document="@AwPluginIconCatalog.Resolve(capturedAct.Icon)" Size="11.5px" />
-                                            }
-                                            else
-                                            {
-                                                <text style="font-size: 11px;">@capturedAct.Title</text>
-                                            }
-                                        </span>
+                                        <Tooltip Content="@(isOpen ? null : actTip)"
+                                                 Side="global::AwAUI.Controls.Primitives.Side.Top"
+                                                 SideOffset="6f">
+                                            <span class="aw-msg-ghost-btn"
+                                                  data-slot="timeline-plugin-action"
+                                                  data-plugin-id="@capturedAct.Plugin.Id"
+                                                  data-action-id="@capturedAct.Id"
+                                                  title="@actTip"
+                                                  aria-label="@actTip"
+                                                  @onclick="@(_ => HandleTimelineActionClick(capturedAct, actKey))">
+                                                @if (!string.IsNullOrWhiteSpace(capturedAct.Icon))
+                                                {
+                                                    <Icon Document="@AwPluginIconCatalog.Resolve(capturedAct.Icon)" Size="11.5px" />
+                                                }
+                                                else
+                                                {
+                                                    <text style="font-size: 11px;">@capturedAct.Title</text>
+                                                }
+                                            </span>
+                                        </Tooltip>
                                     </PopoverTrigger>
                                     <PopoverContent Class="@("aw-composer-popover-content")"
                                                     Side="global::AwAUI.Controls.Primitives.Side.Top"
@@ -289,16 +337,31 @@
                                     {
                                         var capturedStep = step;
                                         var stepExpanded = step.IsExpanded && step.CanExpand;
+                                        var toolPreviewChip = step.Tool is { } previewableTool && OnPreviewImage is not null
+                                            ? AwToolImageResolver.TryResolvePreviewChip(previewableTool, WorkingDirectory, LocalPathActionsEnabled, PathExistsCheck)
+                                            : null;
+                                        var canPreviewDirectly = !step.CanExpand && toolPreviewChip is not null;
+                                        var stepLineClass = canPreviewDirectly
+                                            ? "aw-work-step-line image-previewable"
+                                            : (step.CanExpand ? "aw-work-step-line" : "aw-work-step-line static");
+                                        var stepMarkClass = step.IsFailed
+                                            ? "aw-work-step-mark failed"
+                                            : (canPreviewDirectly ? "aw-work-step-mark image" : "aw-work-step-mark");
+                                        var stepTitle = canPreviewDirectly
+                                            ? $"{AppLangResources.Get(AppLangResourceKind.AgentGuiPreviewImage)} — {toolPreviewChip!.Tooltip}"
+                                            : null;
                                         <div @key="@step.Key"
                                              class="aw-work-step-row"
                                              data-slot="@(step.IsThought ? "timeline-thinking-block" : "timeline-tool-card")"
                                              data-tool-id="@(step.Tool?.Id ?? string.Empty)"
                                              data-expanded="@(stepExpanded ? "true" : "false")">
-                                            <div class="@(step.CanExpand ? "aw-work-step-line" : "aw-work-step-line static")"
+                                            <div class="@stepLineClass"
                                                  data-slot="@(step.IsThought ? "timeline-thinking-header" : "timeline-tool-step-header")"
-                                                 @onclick="@(_ => HandleToggleStep(capturedStep))">
+                                                 data-image-preview="@(toolPreviewChip is not null ? "true" : "false")"
+                                                 title="@stepTitle"
+                                                 @onclick="@(_ => HandleStepLineClick(capturedStep, toolPreviewChip))">
                                                 <div class="aw-work-step-left">
-                                                    <span class="@(step.IsFailed ? "aw-work-step-mark failed" : "aw-work-step-mark")">
+                                                    <span class="@stepMarkClass">
                                                         @if (step.IsRunning)
                                                         {
                                                             <AwArcSpinner Size="10f" />
@@ -315,6 +378,10 @@
                                                         {
                                                             <Icon Document="@ArcIcons.ChevronRight" Size="11px" />
                                                         }
+                                                        else if (toolPreviewChip is not null)
+                                                        {
+                                                            <Icon Document="@ArcIcons.Image" Size="11px" />
+                                                        }
                                                         else
                                                         {
                                                             <span class="aw-step-dot"></span>
@@ -325,6 +392,21 @@
                                                 </div>
 
                                                 <div class="aw-work-step-right">
+                                                    @if (toolPreviewChip is { } capturedPreviewChip)
+                                                    {
+                                                        var previewTip = AppLangResources.Get(AppLangResourceKind.AgentGuiPreviewImage);
+                                                        <Tooltip Content="@previewTip"
+                                                                 Side="global::AwAUI.Controls.Primitives.Side.Top"
+                                                                 SideOffset="6f">
+                                                            <span class="@(step.CanExpand ? "aw-work-step-preview-btn always" : "aw-work-step-preview-btn")"
+                                                                  data-slot="timeline-tool-preview-image"
+                                                                  title="@previewTip"
+                                                                  aria-label="@previewTip"
+                                                                  @onclick="@(e => { e.StopPropagation(); OnPreviewImage?.Invoke(capturedPreviewChip); })">
+                                                                <Icon Document="@(step.CanExpand ? ArcIcons.Image : ArcIcons.Eye)" Size="11.5px" />
+                                                            </span>
+                                                        </Tooltip>
+                                                    }
                                                     @if (step.HasAddedStats)
                                                     {
                                                         <text class="aw-work-step-added">@step.AddedStatsText</text>
@@ -339,11 +421,19 @@
                                                     }
                                                     @if (step.Tool is { HasDetails: true } copyTool)
                                                     {
-                                                        <span class="aw-work-step-copy" @onclick="@(e => { e.StopPropagation(); OnCopyMessageText?.Invoke(copyTool.CopyableOutput); })">
-                                                            <CopyButton Text="@copyTool.CopyableOutput"
-                                                                        Variant="ButtonVariant.Ghost"
-                                                                        Size="ControlSize.Small" />
-                                                        </span>
+                                                        var copyOutputTip = AppLangResources.Get(AppLangResourceKind.TextMenuCopy);
+                                                        <Tooltip Content="@copyOutputTip"
+                                                                 Side="global::AwAUI.Controls.Primitives.Side.Top"
+                                                                 SideOffset="6f">
+                                                            <span class="aw-work-step-copy"
+                                                                  title="@copyOutputTip"
+                                                                  aria-label="@copyOutputTip"
+                                                                  @onclick="@(e => { e.StopPropagation(); OnCopyMessageText?.Invoke(copyTool.CopyableOutput); })">
+                                                                <CopyButton Text="@copyTool.CopyableOutput"
+                                                                            Variant="ButtonVariant.Ghost"
+                                                                            Size="ControlSize.Small" />
+                                                            </span>
+                                                        </Tooltip>
                                                     }
                                                 </div>
                                             </div>
@@ -359,10 +449,18 @@
                                             else if (stepExpanded && step.Tool is { } capturedTool)
                                             {
                                             <div class="aw-tool-detail-rail" data-slot="timeline-tool-details">
-                                                @if (HasToolActionStrip(capturedTool))
+                                                @if (HasToolActionStrip(capturedTool, toolPreviewChip is not null))
                                                 {
                                                     <div class="aw-tool-action-strip" data-slot="timeline-tool-action-strip">
                                                         <div class="aw-tool-action-links">
+                                                            @if (toolPreviewChip is { } actionPreviewChip)
+                                                            {
+                                                                <span class="aw-text-link accent"
+                                                                      data-slot="timeline-tool-action-preview-image"
+                                                                      @onclick="@(ev => { ev.StopPropagation(); OnPreviewImage?.Invoke(actionPreviewChip); })">
+                                                                    @AppLangResources.Get(AppLangResourceKind.AgentGuiPreviewImage)
+                                                                </span>
+                                                            }
                                                             @if (capturedTool.HasExitCode)
                                                             {
                                                                 <text class="aw-tool-meta-text">@capturedTool.ExitCodeText</text>
@@ -423,6 +521,14 @@
                                                                         Variant="ButtonVariant.Ghost"
                                                                         Size="ControlSize.Small" />
                                                         }
+                                                    </div>
+                                                }
+
+                                                @if (toolPreviewChip is { HasThumbnail: true } detailPreviewChip)
+                                                {
+                                                    <div class="aw-tool-image-preview" data-slot="timeline-tool-image-preview">
+                                                        <AwAttachmentThumbnailCard Attachment="@detailPreviewChip"
+                                                                                   OnPreviewImage="@OnPreviewImage" />
                                                     </div>
                                                 }
 
@@ -577,38 +683,80 @@
                 }
                 else if (!string.IsNullOrWhiteSpace(Item.MarkdownText))
                 {
+                    var copyReplyTip = AppLangResources.Get(AppLangResourceKind.AgentGuiCopyReply);
+                    var copyMarkdownTip = AppLangResources.Get(AppLangResourceKind.AgentGuiCopyAsMarkdown);
                     <div class="aw-assistant-actions" data-slot="timeline-assistant-actions">
-                        <CopyButton Text="@Item.MarkdownText" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
+                        <Tooltip @key="@("assistant-copy-tip")"
+                                 Content="@copyReplyTip"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Top"
+                                 SideOffset="6f">
+                            <span style="display: inline-flex;"
+                                  data-slot="timeline-copy-assistant-message"
+                                  title="@copyReplyTip"
+                                  aria-label="@copyReplyTip">
+                                <CopyButton Text="@Item.MarkdownText" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
+                            </span>
+                        </Tooltip>
                         @if (OnQuoteMessage is not null)
                         {
-                            <span class="aw-msg-ghost-btn"
-                                  data-action="quote-assistant-message"
-                                  data-slot="timeline-quote-assistant-message"
-                                  title="@AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteLabel)"
-                                  @onclick="HandleQuoteMessage">
-                                <Icon Document="@ArcIcons.Quote" Size="11.5px" />
-                            </span>
+                            var quoteTip = AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteLabel);
+                            <Tooltip @key="@("assistant-quote-tip")"
+                                     Content="@quoteTip"
+                                     Side="global::AwAUI.Controls.Primitives.Side.Top"
+                                     SideOffset="6f">
+                                <span class="aw-msg-ghost-btn"
+                                      data-action="quote-assistant-message"
+                                      data-slot="timeline-quote-assistant-message"
+                                      title="@quoteTip"
+                                      aria-label="@quoteTip"
+                                      @onclick="HandleQuoteMessage">
+                                    <Icon Document="@ArcIcons.Quote" Size="11.5px" />
+                                </span>
+                            </Tooltip>
                         }
-                        <span class="aw-msg-ghost-btn"
-                              title="@AppLangResources.Get(AppLangResourceKind.AgentGuiCopyAsMarkdown)"
-                              @onclick="@(_ => OnCopyMessageText?.Invoke(Item.MarkdownText))">
-                            <Icon Document="@ArcIcons.FileCode2" Size="12px" />
-                        </span>
+                        <Tooltip @key="@("assistant-copy-md-tip")"
+                                 Content="@copyMarkdownTip"
+                                 Side="global::AwAUI.Controls.Primitives.Side.Top"
+                                 SideOffset="6f">
+                            <span class="aw-msg-ghost-btn"
+                                  data-slot="timeline-copy-markdown-message"
+                                  title="@copyMarkdownTip"
+                                  aria-label="@copyMarkdownTip"
+                                  @onclick="@(_ => OnCopyMessageText?.Invoke(Item.MarkdownText))">
+                                <Icon Document="@ArcIcons.FileCode2" Size="12px" />
+                            </span>
+                        </Tooltip>
                         @if (OnRetryTurn is not null)
                         {
-                            <span class="aw-msg-ghost-btn"
-                                  title="@AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistoryRetry)"
-                                  @onclick="@(_ => OnRetryTurn?.Invoke(Item))">
-                                <Icon Document="@ArcIcons.RotateCw" Size="11.5px" />
-                            </span>
+                            var retryTip = AppLangResources.Get(AppLangResourceKind.AgentGuiSessionHistoryRetry);
+                            <Tooltip @key="@("assistant-retry-tip")"
+                                     Content="@retryTip"
+                                     Side="global::AwAUI.Controls.Primitives.Side.Top"
+                                     SideOffset="6f">
+                                <span class="aw-msg-ghost-btn"
+                                      data-slot="timeline-retry-assistant-message"
+                                      title="@retryTip"
+                                      aria-label="@retryTip"
+                                      @onclick="@(_ => OnRetryTurn?.Invoke(Item))">
+                                    <Icon Document="@ArcIcons.RotateCw" Size="11.5px" />
+                                </span>
+                            </Tooltip>
                         }
                         @if (OnForkTurn is not null)
                         {
-                            <span class="aw-msg-ghost-btn"
-                                  title="@AppLangResources.Get(AppLangResourceKind.AgentGuiForkFromTurn)"
-                                  @onclick="@(_ => OnForkTurn?.Invoke(Item))">
-                                <Icon Document="@ArcIcons.GitBranch" Size="11.5px" />
-                            </span>
+                            var forkTip = AppLangResources.Get(AppLangResourceKind.AgentGuiForkFromTurn);
+                            <Tooltip @key="@("assistant-fork-tip")"
+                                     Content="@forkTip"
+                                     Side="global::AwAUI.Controls.Primitives.Side.Top"
+                                     SideOffset="6f">
+                                <span class="aw-msg-ghost-btn"
+                                      data-slot="timeline-fork-assistant-message"
+                                      title="@forkTip"
+                                      aria-label="@forkTip"
+                                      @onclick="@(_ => OnForkTurn?.Invoke(Item))">
+                                    <Icon Document="@ArcIcons.GitBranch" Size="11.5px" />
+                                </span>
+                            </Tooltip>
                         }
                         @{
                             var assistantPluginActions = GetPluginTimelineActions(TimelineActionRole.Assistant);
@@ -624,25 +772,31 @@
                                     var actKey = $"assistant:{capturedAct.Plugin.Id}:{capturedAct.Id}";
                                     var isOpen = _activeTimelinePopover is not null
                                         && string.Equals(_activeTimelinePopoverKey, actKey, StringComparison.Ordinal);
+                                    var actTip = capturedAct.Tooltip ?? capturedAct.Title;
                                     <Popover @key="@actKey"
                                              Open="@isOpen"
                                              OpenChanged="@(open => HandleTimelinePopoverOpenChanged(actKey, open))">
                                         <PopoverTrigger>
-                                            <span class="aw-msg-ghost-btn"
-                                                  data-slot="timeline-plugin-action"
-                                                  data-plugin-id="@capturedAct.Plugin.Id"
-                                                  data-action-id="@capturedAct.Id"
-                                                  title="@(capturedAct.Tooltip ?? capturedAct.Title)"
-                                                  @onclick="@(_ => HandleTimelineActionClick(capturedAct, actKey))">
-                                                @if (!string.IsNullOrWhiteSpace(capturedAct.Icon))
-                                                {
-                                                    <Icon Document="@AwPluginIconCatalog.Resolve(capturedAct.Icon)" Size="11.5px" />
-                                                }
-                                                else
-                                                {
-                                                    <text style="font-size: 11px;">@capturedAct.Title</text>
-                                                }
-                                            </span>
+                                            <Tooltip Content="@(isOpen ? null : actTip)"
+                                                     Side="global::AwAUI.Controls.Primitives.Side.Top"
+                                                     SideOffset="6f">
+                                                <span class="aw-msg-ghost-btn"
+                                                      data-slot="timeline-plugin-action"
+                                                      data-plugin-id="@capturedAct.Plugin.Id"
+                                                      data-action-id="@capturedAct.Id"
+                                                      title="@actTip"
+                                                      aria-label="@actTip"
+                                                      @onclick="@(_ => HandleTimelineActionClick(capturedAct, actKey))">
+                                                    @if (!string.IsNullOrWhiteSpace(capturedAct.Icon))
+                                                    {
+                                                        <Icon Document="@AwPluginIconCatalog.Resolve(capturedAct.Icon)" Size="11.5px" />
+                                                    }
+                                                    else
+                                                    {
+                                                        <text style="font-size: 11px;">@capturedAct.Title</text>
+                                                    }
+                                                </span>
+                                            </Tooltip>
                                         </PopoverTrigger>
                                         <PopoverContent Class="@("aw-composer-popover-content")"
                                                         Side="global::AwAUI.Controls.Primitives.Side.Top"
@@ -1248,6 +1402,7 @@
         {
             _subscribedRoot = root;
             _subscribedRoot.LayoutCompleted += HandleRootLayoutCompleted;
+            _subscribedRoot.Input.PreviewPointerDown += FocusPressedMarkdownInPlace;
         }
     }
 
@@ -1259,6 +1414,7 @@
         }
 
         _subscribedRoot.LayoutCompleted -= HandleRootLayoutCompleted;
+        _subscribedRoot.Input.PreviewPointerDown -= FocusPressedMarkdownInPlace;
         _subscribedRoot = null;
     }
 
@@ -1411,6 +1567,37 @@
 
         return null;
     }
+
+    /// <summary>
+    /// The markdown view focuses itself on press, and the framework scrolls a newly focused element into view. A reply
+    /// taller than the viewport would jump to its first line, so focus it here first without scrolling.
+    /// </summary>
+    private void FocusPressedMarkdownInPlace(PointerEvent e)
+    {
+        if (e.Button != global::AwAUI.Platform.PointerButtons.Left)
+        {
+            return;
+        }
+
+        var target = e.Target;
+        while (target is not null && !target.IsFocusable)
+        {
+            target = target.Parent;
+        }
+
+        if (target is null || target.IsFocused)
+        {
+            return;
+        }
+
+        if (IsRootOf(_mountedPlanMarkdown, target) || _mountedMarkdowns.Values.Any(md => IsRootOf(md, target)))
+        {
+            target.Focus(new global::AwAUI.UI.FocusOptions { Origin = global::AwAUI.UI.FocusOrigin.Pointer, PreventScroll = true });
+        }
+    }
+
+    private static bool IsRootOf(global::AwA.Arc.Markdown? markdown, global::AwAUI.UI.Element element) =>
+        markdown?.View is { } view && view.GetRootElements() is { Count: > 0 } roots && ReferenceEquals(roots[0], element);
 
     private void ClearMarkdownSelections()
     {
@@ -1587,7 +1774,8 @@
             && ReferenceEquals(StreamReveal, next.StreamReveal)
             && string.Equals(WorkingDirectory, next.WorkingDirectory, StringComparison.Ordinal)
             && LocalPathActionsEnabled == next.LocalPathActionsEnabled
-            && (OnQuoteMessage is not null) == (next.OnQuoteMessage is not null);
+            && (OnQuoteMessage is not null) == (next.OnQuoteMessage is not null)
+            && (OnPreviewImage is not null) == (next.OnPreviewImage is not null);
     }
 
     protected override void OnMount()
@@ -2234,6 +2422,17 @@
         Invalidate();
     }
 
+    private void HandleStepLineClick(AwWorkStep step, AwAttachmentChip? previewChip)
+    {
+        if (!step.CanExpand && previewChip is not null)
+        {
+            OnPreviewImage?.Invoke(previewChip);
+            return;
+        }
+
+        HandleToggleStep(step);
+    }
+
     private void HandleToggleStep(AwWorkStep step)
     {
         Item.ToggleStepExpanded(step);
@@ -2503,8 +2702,9 @@
         Invalidate();
     }
 
-    private bool HasToolActionStrip(AwToolCallStep tool) =>
-        tool.HasExitCode
+    private bool HasToolActionStrip(AwToolCallStep tool, bool hasPreviewImage = false) =>
+        hasPreviewImage
+        || tool.HasExitCode
         || tool.HasOutputLineCount
         || (tool.CanOpenScriptPreview && OnOpenScriptPreview is not null)
         || (tool.HasDiff && OnOpenDiff is not null)

@@ -273,6 +273,8 @@
     <unit id="OpenFile"><segment><source>Open file</source></segment></unit>
     <unit id="Cancel"><segment><source>Cancel</source></segment></unit>
     <unit id="TerminalExited"><segment><source>Process exited ({0}). Press Enter to restart.</source></segment></unit>
+    <unit id="TerminalRemoteConnecting"><segment><source>Connecting to the host…</source></segment></unit>
+    <unit id="TerminalRemoteReconnecting"><segment><source>Connection lost. Reconnecting…</source></segment></unit>
     <unit id="SettingsPasteConfirm"><segment><source>Confirm before pasting several lines</source></segment></unit>
     <unit id="SettingsPasteConfirmHint"><segment><source>Ask first when the text has more than one line. Programs that use bracketed paste are not asked.</source></segment></unit>
     <unit id="SettingsKeyFindInTerminal"><segment><source>Find in terminal</source></segment></unit>
@@ -1271,6 +1273,7 @@
     <unit id="WorkspaceCleanupOpenSettingsTip"><segment><source>Workspace cleanup settings</source></segment></unit>
     <unit id="AgentGuiJumpToBottom"><segment><source>Jump to latest</source></segment></unit>
     <unit id="AgentGuiOpenFile"><segment><source>Open file</source></segment></unit>
+    <unit id="AgentGuiPreviewImage"><segment><source>View image</source></segment></unit>
     <unit id="AgentGuiCopyReply"><segment><source>Copy reply</source></segment></unit>
     <unit id="AgentGuiCopyPrompt"><segment><source>Copy message</source></segment></unit>
     <unit id="AgentGuiClearSession"><segment><source>Clear view</source></segment></unit>
@@ -3468,5 +3471,9 @@
     <unit id="BotCrossHostActiveGrants"><segment><source>Active grants</source></segment></unit>
     <unit id="BotCrossHostNoGrants"><segment><source>No active grants (deny by default).</source></segment></unit>
     <unit id="BotCrossHostCloudTag"><segment><source>Cloud</source></segment></unit>
+    <unit id="AgentGuiRemoteNotConnected"><segment><source>Not connected to the remote device. The message was not sent.</source></segment></unit>
+    <unit id="AgentGuiRemoteUploadUnsupported"><segment><source>The remote device is too old to receive attachments. Update Octopus there and try again.</source></segment></unit>
+    <unit id="AgentGuiRemoteRetryUnsupported"><segment><source>The remote device is too old to regenerate replies. Update Octopus there and try again.</source></segment></unit>
+    <unit id="AgentGuiRemoteAttachmentMissing"><segment><source>"{0}" is not on this device any more. Remove it or attach the file again.</source></segment></unit>
   </file>
 </xliff>

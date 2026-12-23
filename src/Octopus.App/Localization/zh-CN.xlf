@@ -273,6 +273,8 @@
     <unit id="OpenFile"><segment><source>Open file</source><target state="translated">打开文件</target></segment></unit>
     <unit id="Cancel"><segment><source>Cancel</source><target state="translated">取消</target></segment></unit>
     <unit id="TerminalExited"><segment><source>Process exited ({0}). Press Enter to restart.</source><target state="translated">进程已退出（{0}）。按回车重新启动。</target></segment></unit>
+    <unit id="TerminalRemoteConnecting"><segment><source>Connecting to the host…</source><target state="translated">正在连接主机…</target></segment></unit>
+    <unit id="TerminalRemoteReconnecting"><segment><source>Connection lost. Reconnecting…</source><target state="translated">连接已断开，正在重新连接…</target></segment></unit>
     <unit id="SettingsPasteConfirm"><segment><source>Confirm before pasting several lines</source><target state="translated">粘贴多行内容前确认</target></segment></unit>
     <unit id="SettingsPasteConfirmHint"><segment><source>Ask first when the text has more than one line. Programs that use bracketed paste are not asked.</source><target state="translated">文字多于一行时先确认。启用了括号粘贴模式的程序不会询问。</target></segment></unit>
     <unit id="SettingsKeyFindInTerminal"><segment><source>Find in terminal</source><target state="translated">在终端中查找</target></segment></unit>
@@ -1272,6 +1274,7 @@
     <unit id="WorkspaceCleanupOpenSettingsTip"><segment><source>Workspace cleanup settings</source><target state="translated">工作区清理设置</target></segment></unit>
     <unit id="AgentGuiJumpToBottom"><segment><source>Jump to latest</source><target state="translated">回到最新</target></segment></unit>
     <unit id="AgentGuiOpenFile"><segment><source>Open file</source><target state="translated">打开文件</target></segment></unit>
+    <unit id="AgentGuiPreviewImage"><segment><source>View image</source><target state="translated">查看图片</target></segment></unit>
     <unit id="AgentGuiCopyReply"><segment><source>Copy reply</source><target state="translated">复制回复</target></segment></unit>
     <unit id="AgentGuiCopyPrompt"><segment><source>Copy message</source><target state="translated">复制消息</target></segment></unit>
     <unit id="AgentGuiClearSession"><segment><source>Clear view</source><target state="translated">清屏</target></segment></unit>
@@ -3469,5 +3472,9 @@
     <unit id="BotCrossHostActiveGrants"><segment><source>Active grants</source><target state="translated">已授权规则</target></segment></unit>
     <unit id="BotCrossHostNoGrants"><segment><source>No active grants (deny by default).</source><target state="translated">暂无有效授权（默认拒绝）。</target></segment></unit>
     <unit id="BotCrossHostCloudTag"><segment><source>Cloud</source><target state="translated">云端</target></segment></unit>
+    <unit id="AgentGuiRemoteNotConnected"><segment><source>Not connected to the remote device. The message was not sent.</source><target state="translated">未连接到远程设备，消息没有发送。</target></segment></unit>
+    <unit id="AgentGuiRemoteUploadUnsupported"><segment><source>The remote device is too old to receive attachments. Update Octopus there and try again.</source><target state="translated">远程设备的版本太旧，无法接收附件。请先在那台设备上更新 Octopus。</target></segment></unit>
+    <unit id="AgentGuiRemoteRetryUnsupported"><segment><source>The remote device is too old to regenerate replies. Update Octopus there and try again.</source><target state="translated">远程设备的版本太旧，无法重新生成回复。请先在那台设备上更新 Octopus。</target></segment></unit>
+    <unit id="AgentGuiRemoteAttachmentMissing"><segment><source>"{0}" is not on this device any more. Remove it or attach the file again.</source><target state="translated">本机上找不到“{0}”。请移除它，或重新添加该文件。</target></segment></unit>
   </file>
 </xliff>

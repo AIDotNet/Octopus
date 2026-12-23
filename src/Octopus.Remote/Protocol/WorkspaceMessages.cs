@@ -185,6 +185,10 @@ public static class RemoteMethods
     public const string AcpSetOption = "acp/setOption";
     public const string AcpSwitchAgent = "acp/switchAgent";
     public const string AcpFork = "acp/fork";
+    /// <summary>Regenerates a reply (<see cref="CapabilityAcpRetryTurn"/>).</summary>
+    public const string AcpRetryTurn = "acp/retryTurn";
+    /// <summary>Marks one running subagent as stopped (<see cref="CapabilityAcpStopSubagent"/>).</summary>
+    public const string AcpStopSubagent = "acp/stopSubagent";
     public const string AcpSessionList = "acp/sessionList";
     public const string AcpSessionLoad = "acp/sessionLoad";
     public const string AcpQueueAction = "acp/queueAction";
@@ -249,6 +253,18 @@ public static class RemoteMethods
     /// together with an <see cref="AcpSwitchAgent"/> request (<c>acp.switchBackend</c>).
     /// </summary>
     public const string CapabilityAcpSwitchBackend = "acp.switchBackend";
+    /// <summary>
+    /// The host reads <see cref="AcpForkRequestMessage.UpToEntryId"/> and forks conversations of any agent: where the
+    /// agent cannot fork a session itself, the new one starts from the visible conversation (<c>acp.forkAt</c>).
+    /// </summary>
+    public const string CapabilityAcpForkAt = "acp.forkAt";
+    /// <summary>The host reports <see cref="AcpSnapshotMessage.Subagents"/> and answers <see cref="AcpStopSubagent"/>.</summary>
+    public const string CapabilityAcpStopSubagent = "acp.stopSubagent";
+    /// <summary>
+    /// The host answers <see cref="AcpRetryTurn"/>: it drops the prompt behind a reply and everything after it, then sends
+    /// that prompt again (<c>acp.retryTurn</c>).
+    /// </summary>
+    public const string CapabilityAcpRetryTurn = "acp.retryTurn";
     /// <summary>The host honors optional collaboration identity fields on <see cref="AcpCancel"/> and skips cancellation when another turn runs.</summary>
     public const string CapabilityAcpCollabCancel = "acp.collabCancel";
     /// <summary>

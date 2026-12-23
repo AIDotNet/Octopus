@@ -221,6 +221,224 @@ public sealed class TimelineScrollStabilityTests
             $"Expected scroll offset preserved across banner/search toggle: before={beforeToggleY:0.#}, after={repeaterAfter.ScrollController.OffsetY:0.#}");
     }
 
+    [Fact]
+    public void Timeline_PressAndSelectInsideReplyTallerThanViewport_KeepsScrollPosition()
+    {
+        using var session = AwTestApp.Fresh();
+        var timeline = CreateTimeline(CreateLongConversation(session.Paths.Root, 20));
+        using var mounted = session.MountNode(timeline, new Size(880, 500));
+        session.PumpFrames(16);
+        ScrollIntoMiddleOfReply(session, mounted, timeline);
+
+        var before = timeline.ScrollOffsetY;
+        SendMouse(mounted, RawPointerEventType.Down, 100f, 200f, held: true);
+        session.PumpFrames(3);
+        Assert.Equal(before, timeline.ScrollOffsetY, 1.0);
+
+        for (var i = 1; i <= 10; i++)
+        {
+            SendMouse(mounted, RawPointerEventType.Move, 100f + (i * 10f), 200f + (i * 5f), held: true);
+            session.PumpFrames(1);
+        }
+
+        SendMouse(mounted, RawPointerEventType.Up, 200f, 250f, held: false);
+        session.PumpFrames(4);
+        Assert.False(string.IsNullOrWhiteSpace(timeline.State.PendingSelectionQuote));
+        Assert.Equal(before, timeline.ScrollOffsetY, 1.0);
+    }
+
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public void Timeline_DragScrollbarThumbUpFromPinnedBottom_IsNotPulledBackToBottom(bool streamingAfterWheelAtEnd)
+    {
+        using var session = AwTestApp.Fresh();
+        var state = CreateLongConversation(session.Paths.Root, 20);
+        var timeline = CreateTimeline(state);
+        using var mounted = session.MountNode(timeline, new Size(880, 500));
+        session.PumpFrames(16);
+        if (streamingAfterWheelAtEnd)
+        {
+            var wheel = RawPointerEvent.CreateWheel(
+                new Point(440f, 250f), 0f, -60f, WheelDeltaMode.Line, precise: false,
+                ScrollPhase.None, ScrollPhase.None, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(50));
+            mounted.Window.SendPointer(in wheel);
+            session.PumpFrames(4);
+            state.Messages[^1].IsStreaming = true;
+            state.Messages[^1].MarkdownText += "\n\nstreamed paragraph";
+            session.PumpFrames(8);
+        }
+
+        Assert.True(timeline.IsPinnedToBottom);
+
+        SendMouse(mounted, RawPointerEventType.Move, 876f, 490f, held: false);
+        session.PumpFrames(2);
+        SendMouse(mounted, RawPointerEventType.Down, 876f, 490f, held: true);
+        session.PumpFrames(1);
+        var previous = timeline.ScrollOffsetY;
+        for (var i = 1; i <= 10; i++)
+        {
+            SendMouse(mounted, RawPointerEventType.Move, 876f, 490f - (i * 3f), held: true);
+            session.PumpFrames(1);
+            Assert.True(
+                timeline.ScrollOffsetY < previous - 1.0,
+                $"Step {i}: thumb drag did not move the timeline up (off={timeline.ScrollOffsetY:0.#}, prev={previous:0.#})");
+            previous = timeline.ScrollOffsetY;
+        }
+
+        SendMouse(mounted, RawPointerEventType.Up, 876f, 460f, held: false);
+        session.PumpFrames(6);
+        Assert.False(timeline.IsPinnedToBottom);
+        Assert.Equal(previous, timeline.ScrollOffsetY, 1.0);
+    }
+
+    [Fact]
+    public void Timeline_StreamingReplyGrows_WhileReadingItScrolledUp_KeepsScrollPosition()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = CreateLongConversation(session.Paths.Root, 20);
+        var live = state.Messages[^1];
+        live.IsStreaming = true;
+        var timeline = CreateTimeline(state);
+        using var mounted = session.MountNode(timeline, new Size(880, 500));
+        session.PumpFrames(16);
+        ScrollIntoMiddleOfReply(session, mounted, timeline);
+
+        var before = timeline.ScrollOffsetY;
+        var maxBefore = timeline.MaxScrollOffsetY;
+        for (var i = 0; i < 5; i++)
+        {
+            live.MarkdownText += $"\n\nstreamed paragraph {i}";
+            session.PumpFrames(4);
+            Assert.Equal(before, timeline.ScrollOffsetY, 1.0);
+        }
+
+        Assert.True(timeline.MaxScrollOffsetY > maxBefore + 50.0, "Expected the streamed text to grow the timeline");
+    }
+
+    [Fact]
+    public void Timeline_StreamingReplyGrows_WhilePointerHeldAtBottom_WaitsForReleaseThenFollows()
+    {
+        using var session = AwTestApp.Fresh();
+        var state = CreateLongConversation(session.Paths.Root, 20);
+        var live = state.Messages[^1];
+        live.IsStreaming = true;
+        var timeline = CreateTimeline(state);
+        using var mounted = session.MountNode(timeline, new Size(880, 500));
+        session.PumpFrames(16);
+
+        SendMouse(mounted, RawPointerEventType.Down, 100f, 200f, held: true);
+        session.PumpFrames(2);
+        var before = timeline.ScrollOffsetY;
+        for (var i = 0; i < 5; i++)
+        {
+            live.MarkdownText += $"\n\nstreamed paragraph {i}";
+            SendMouse(mounted, RawPointerEventType.Move, 110f + (i * 10f), 205f + (i * 5f), held: true);
+            session.PumpFrames(4);
+            Assert.Equal(before, timeline.ScrollOffsetY, 1.0);
+        }
+
+        SendMouse(mounted, RawPointerEventType.Up, 150f, 225f, held: false);
+        session.PumpFrames(8);
+        Assert.True(timeline.IsPinnedToBottom);
+        Assert.True(timeline.ScrollOffsetY > before + 50.0);
+        Assert.Equal(timeline.MaxScrollOffsetY, timeline.ScrollOffsetY, 1.0);
+    }
+
+    [Fact]
+    public void Timeline_WheelUpIntoUnmeasuredRows_VisibleRowMovesByWheelDeltaEveryFrame()
+    {
+        using var session = AwTestApp.Fresh();
+        var timeline = CreateTimeline(CreateLongConversation(session.Paths.Root, 30));
+        using var mounted = session.MountNode(timeline, new Size(880, 500));
+        session.PumpFrames(16);
+
+        SendTrackpad(mounted, 1f, ScrollPhase.Began);
+        session.PumpFrames(2);
+        var maxBefore = timeline.MaxScrollOffsetY;
+        var tops = RowTops(mounted.Root.RootElement);
+        for (var step = 1; step <= 120; step++)
+        {
+            SendTrackpad(mounted, 60f, ScrollPhase.Changed);
+            session.PumpFrames(1);
+            var next = RowTops(mounted.Root.RootElement);
+            foreach (var (id, top) in next)
+            {
+                // Rows on screen in both frames must track the wheel exactly, even when rows above them were just measured.
+                if (tops.TryGetValue(id, out var old) && old.Top < 500f && old.Bottom > 0f)
+                {
+                    Assert.True(
+                        Math.Abs(top.Top - old.Top - 60f) <= 2f,
+                        $"Step {step}: {id} moved {top.Top - old.Top:0.#}px instead of 60px");
+                }
+            }
+
+            tops = next;
+        }
+
+        Assert.True(timeline.MaxScrollOffsetY > maxBefore + 500.0, "Expected unmeasured rows to be measured on the way up");
+    }
+
+    private double _clock = 100.0;
+
+    private static AwAgentTimelineView CreateTimeline(AwAgentGuiTabState state) => new()
+    {
+        State = state,
+        MarkdownServices = AwMarkdownServicesFactory.Shared,
+    };
+
+    private void ScrollIntoMiddleOfReply(AwTestSession session, AwMountedNodeHandle mounted, AwAgentTimelineView timeline)
+    {
+        SendTrackpad(mounted, 300f, ScrollPhase.Began);
+        session.PumpFrames(1);
+        SendTrackpad(mounted, 0f, ScrollPhase.Ended);
+        session.PumpFrames(10);
+        Assert.False(timeline.IsPinnedToBottom);
+        var last = RowTops(mounted.Root.RootElement)[timeline.State.Messages[^1].Id];
+        Assert.True(last.Top < -50f && last.Bottom > 500f, $"Expected the last reply to cover the viewport, got {last}");
+    }
+
+    private void SendTrackpad(AwMountedNodeHandle mounted, float deltaY, ScrollPhase phase)
+    {
+        _clock += 16.0;
+        var wheel = RawPointerEvent.CreateWheel(
+            new Point(440f, 250f), 0f, deltaY, WheelDeltaMode.Pixel, precise: true,
+            phase, ScrollPhase.None, PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(_clock));
+        mounted.Window.SendPointer(in wheel);
+    }
+
+    private void SendMouse(AwMountedNodeHandle mounted, RawPointerEventType type, float x, float y, bool held)
+    {
+        _clock += 16.0;
+        var changed = type is RawPointerEventType.Down or RawPointerEventType.Up ? PointerButtons.Left : PointerButtons.None;
+        var raw = new RawPointerEvent(
+            type, PointerType.Mouse, 1, new Point(x, y), changed,
+            held ? PointerButtons.Left : PointerButtons.None, KeyModifiers.None, TimeSpan.FromMilliseconds(_clock));
+        mounted.Window.SendPointer(in raw);
+    }
+
+    private static Dictionary<string, Rect> RowTops(Element root)
+    {
+        var rows = new Dictionary<string, Rect>(StringComparer.Ordinal);
+        Collect(root);
+        return rows;
+
+        void Collect(Element element)
+        {
+            var id = element.Attributes.FirstOrDefault(a => a.Key == "data-item-id").Value;
+            if (id is not null)
+            {
+                rows[id] = element.BoundingRect;
+                return;
+            }
+
+            foreach (var child in element.Children)
+            {
+                Collect(child);
+            }
+        }
+    }
+
     private static Element? FindFirstByClass(Element el, string cls)
     {
         if (el.HasClass(cls))

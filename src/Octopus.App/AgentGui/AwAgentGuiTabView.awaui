@@ -10,6 +10,7 @@
 <div class="aw-agent-tab" data-slot="agent-gui-tab-view">
     <AwAgentConversationHeaderView State="@State"
                                    Actions="@HeaderActions"
+                                   Extras="@HeaderExtras"
                                    OnActivateCollabParent="@OnActivateCollabParent"
                                    OnOpenHistory="@OnOpenHistory"
                                    OnRefreshHistorySessions="@OnRefreshHistorySessions"
@@ -265,7 +266,8 @@
                                       OnClear="@OnClearQueue"
                                       OnSendNow="@OnSendQueuedNow"
                                       OnEditItem="HandleEditQueuedItem"
-                                      OnRemoveItem="@OnRemoveQueuedItem" />
+                                      OnRemoveItem="@OnRemoveQueuedItem"
+                                      OnMoveItem="@OnMoveQueuedItem" />
 
         @if (State.BubbledApprovals.Count > 0)
         {
@@ -379,33 +381,11 @@
         </div>
     }
 
-    @if (_previewImageChip is { } previewChip && AwAgentGuiStyles.TryLoadAttachmentImage(previewChip.FullPath) is { } previewSource)
-    {
-        <div class="aw-image-lightbox-scrim"
-             data-slot="image-lightbox"
-             tabindex="0"
-             @onclick="HandleCloseImagePreview"
-             @onkeydown="HandleImageLightboxKeyDown">
-            <div class="aw-image-lightbox-dialog"
-                 data-slot="image-lightbox-dialog"
-                 @onclick="@(e => e.StopPropagation())">
-                <div class="aw-image-lightbox-header">
-                    <text class="aw-image-lightbox-title">@previewChip.Label</text>
-                    <span class="aw-image-lightbox-close"
-                          data-slot="image-lightbox-close"
-                          title="@AppLangResources.Get(AppLangResourceKind.CloseItem)"
-                          @onclick="HandleCloseImagePreview">
-                        <Icon Document="@ArcIcons.X" Size="14px" />
-                    </span>
-                </div>
-                <div class="aw-image-lightbox-body">
-                    <Image Source="@previewSource"
-                           Alt="@previewChip.Label"
-                           Class="@("aw-image-lightbox-img")" />
-                </div>
-            </div>
-        </div>
-    }
+    <AwImageLightboxView Image="@_previewImageChip"
+                         LocalPathActionsEnabled="@State.LocalPathActionsEnabled"
+                         OnClose="CloseImagePreview"
+                         OnOpenFilePath="@OnOpenFilePath"
+                         OnRevealFilePath="@OnRevealFilePath" />
 </div>
 
 @code {
@@ -420,6 +400,9 @@
     public string? ProjectId { get; set; }
 
     public global::AwAUI.UI.Node? HeaderActions { get; set; }
+
+    /// <summary>What the header shows besides its own buttons. Pass the same instance until something in it changes.</summary>
+    public AwAgentHeaderExtras? HeaderExtras { get; set; }
 
     public Func<string, bool>? PathExistsCheck { get; set; }
 
@@ -539,6 +522,8 @@
 
     public Action<string>? OnRemoveQueuedItem { get; set; }
 
+    public Action<string, bool>? OnMoveQueuedItem { get; set; }
+
     public Action<AwComposerSendPayload>? OnSend { get; set; }
 
     public Action? OnStop { get; set; }
@@ -625,6 +610,7 @@
         && string.Equals(ItemId, next.ItemId, StringComparison.Ordinal)
         && string.Equals(ProjectId, next.ProjectId, StringComparison.Ordinal)
         && ReferenceEquals(HeaderActions, next.HeaderActions)
+        && ReferenceEquals(HeaderExtras, next.HeaderExtras)
         && ReferenceEquals(PathExistsCheck, next.PathExistsCheck);
 
     protected override void AdoptProps(global::AwAUI.UI.Component other)
@@ -636,6 +622,7 @@
         ItemId = next.ItemId;
         ProjectId = next.ProjectId;
         HeaderActions = next.HeaderActions;
+        HeaderExtras = next.HeaderExtras;
         PathExistsCheck = next.PathExistsCheck;
         OnActivateCollabParent = next.OnActivateCollabParent;
         OnNewSession = next.OnNewSession;
@@ -695,6 +682,7 @@
         OnClearQueue = next.OnClearQueue;
         OnSendQueuedNow = next.OnSendQueuedNow;
         OnRemoveQueuedItem = next.OnRemoveQueuedItem;
+        OnMoveQueuedItem = next.OnMoveQueuedItem;
         OnSend = next.OnSend;
         OnStop = next.OnStop;
         OnPickAttachment = next.OnPickAttachment;
@@ -1011,6 +999,8 @@
     {
         State.ClearEditingTurnState(restoreDraft: false);
         State.QueuedPrompts.Remove(item.Id);
+        // A conversation that runs elsewhere keeps its own queue: left there, the prompt would still be sent as it was.
+        OnRemoveQueuedItem?.Invoke(item.Id);
         if (item.Payload is { } queuedPayload)
         {
             State.Composer.InputText = queuedPayload.RawText ?? queuedPayload.Text;
@@ -1079,21 +1069,6 @@
             e.StopPropagation();
             State.ClosePlanPreview();
             Invalidate();
-        }
-    }
-
-    private void HandleCloseImagePreview(PointerEvent e)
-    {
-        e.StopPropagation();
-        CloseImagePreview();
-    }
-
-    private void HandleImageLightboxKeyDown(KeyEvent e)
-    {
-        if (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal))
-        {
-            e.PreventDefault();
-            CloseImagePreview();
         }
     }
 }

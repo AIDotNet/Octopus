@@ -810,12 +810,25 @@
     padding: 2px 0;
 }
 
-/* ContextMenu wraps children inside a non-flex PopperAnchor div; restore full-width flex layout here. */
+/* ContextMenu wraps children inside a non-flex PopperAnchor div; restore full-width flex layout here.
+   Its trigger is also `select-none`, which would leave every plain <text> in the row unselectable. */
 .aw-timeline-context-host {
     display: flex;
     flex-direction: column;
     width: 100%;
     min-width: 0;
+    user-select: text;
+}
+
+/* Click targets are controls, not content: keep them out of selections and copied text. */
+.aw-text-link,
+.aw-work-step-line:not(.static),
+.aw-work-step-copy,
+.aw-work-step-preview-btn,
+.aw-msg-ghost-btn,
+.aw-chip-choice,
+.aw-attachment-thumb.clickable {
+    user-select: none;
 }
 
 /* Right-aligned compact user turn capsule (02-agent-conversation.dark.png) */
@@ -1143,6 +1156,19 @@
     color: var(--arc-danger);
 }
 
+.aw-work-step-mark.image {
+    color: var(--arc-text-secondary);
+    transition: color 120ms ease;
+}
+
+.aw-work-step-line.image-previewable:hover .aw-work-step-mark.image {
+    color: var(--arc-accent);
+}
+
+.aw-work-step-line.image-previewable:hover .aw-work-step-target:not(.failed) {
+    color: var(--arc-accent);
+}
+
 .aw-step-dot {
     display: block;
     width: 2px;
@@ -1231,6 +1257,40 @@
 .aw-work-step-line:hover .aw-work-step-copy,
 .aw-work-step-line:focus-within .aw-work-step-copy {
     opacity: 0.92;
+}
+
+.aw-work-step-preview-btn {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    border-radius: 4px;
+    color: var(--arc-text-muted);
+    cursor: pointer;
+    opacity: 0;
+    transition: opacity 120ms ease, background-color 120ms ease, color 120ms ease;
+}
+
+.aw-work-step-preview-btn.always {
+    opacity: 0.72;
+}
+
+.aw-work-step-line:hover .aw-work-step-preview-btn,
+.aw-work-step-line:focus-within .aw-work-step-preview-btn {
+    opacity: 1;
+}
+
+.aw-work-step-preview-btn:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-accent);
+}
+
+.aw-tool-image-preview {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    padding: 2px 0;
 }
 
 .aw-tool-detail-rail {
@@ -2246,33 +2306,6 @@
     opacity: 1;
 }
 
-.aw-composer-queue-btn {
-    display: inline-flex;
-    flex-direction: row;
-    align-items: center;
-    gap: 4px;
-    height: 26px;
-    padding: 0 9px;
-    border-radius: 999px;
-    background-color: var(--arc-accent-subtle);
-    border: 1px solid var(--arc-accent);
-    color: var(--arc-accent-strong);
-    font-size: 11.5px;
-    font-weight: 500;
-    cursor: pointer;
-    flex-shrink: 0;
-    transition: background-color 120ms ease, transform 100ms ease;
-}
-
-.aw-composer-queue-btn:hover {
-    background-color: var(--arc-accent);
-    color: #FFFFFF;
-}
-
-.aw-composer-queue-btn:active {
-    transform: scale(0.97);
-}
-
 .aw-user-bubble.editing {
     border: 1px solid var(--arc-accent);
     box-shadow: 0 0 0 2px var(--arc-accent-subtle);
@@ -2961,7 +2994,7 @@
     align-items: center;
     justify-content: center;
     padding: 28px;
-    z-index: 60;
+    z-index: 80;
     outline: none;
 }
 
@@ -2988,6 +3021,15 @@
     background-color: var(--arc-surface-muted);
 }
 
+.aw-image-lightbox-header-left {
+    display: flex;
+    flex-direction: row;
+    align-items: baseline;
+    gap: 8px;
+    min-width: 0;
+    flex: 1;
+}
+
 .aw-image-lightbox-title {
     font-size: 12px;
     font-weight: 600;
@@ -2997,6 +3039,23 @@
     white-space: nowrap;
 }
 
+.aw-image-lightbox-meta {
+    font-family: var(--arc-font-mono);
+    font-size: 11px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+
+.aw-image-lightbox-actions {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+    flex-shrink: 0;
+}
+
+.aw-image-lightbox-action-btn,
 .aw-image-lightbox-close {
     display: inline-flex;
     align-items: center;
@@ -3009,6 +3068,7 @@
     transition: background-color 120ms ease, color 120ms ease;
 }
 
+.aw-image-lightbox-action-btn:hover,
 .aw-image-lightbox-close:hover {
     background-color: var(--arc-surface);
     color: var(--arc-foreground);

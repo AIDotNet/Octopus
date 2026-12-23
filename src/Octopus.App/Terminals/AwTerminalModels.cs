@@ -205,6 +205,9 @@ public sealed partial class AwTerminalTabState : ObservableObject
 
     public bool StartWhenHidden { get; set; }
 
+    /// <summary>Ends the connection when the view goes away, for a terminal that no registry keeps for the next view.</summary>
+    public bool ClosesWithView { get; set; }
+
     public Func<IReadOnlyList<string>, Task>? OnExternalFilesDropped { get; set; }
 
     public bool HasTask => !string.IsNullOrWhiteSpace(TaskKey) || !string.IsNullOrWhiteSpace(TaskTitle);

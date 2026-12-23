@@ -1,6 +1,7 @@
 using System.Runtime.CompilerServices;
 using System.Text;
 using System.Threading.Channels;
+using AwA.Arc;
 using AwAUI;
 using AwAUI.Headless;
 using AwAUI.Platform;
@@ -137,6 +138,83 @@ public sealed class TerminalControlHeadlessTests
         Assert.True(snapshot.Width > 0 && snapshot.Height > 0);
 
         await control.CloseAsync();
+    }
+
+    [Fact]
+    public async Task TerminalControl_FollowsArcThemeChangesAndEmitsDecMode2031Notifications()
+    {
+        var previousTheme = ArcThemeManager.Peek();
+        try
+        {
+            ArcThemeManager.Apply(b => b.Light());
+
+            var platform = new HeadlessPlatform { DefaultScale = 1 };
+            using var window = (HeadlessWindow)platform.CreateWindow(new WindowOptions
+            {
+                Title = "Terminal Theme Sync",
+                Size = new Size(800, 480),
+            });
+            using var backend = new SoftwareRenderBackend();
+            var textEngine = new TestTextEngine();
+            using var host = new UIHost(window, backend, textEngine, platform.Dispatcher);
+
+            var pty = new MockPty();
+            var control = new TerminalControl();
+            var spec = new LaunchSpec("zsh", [], null, new Dictionary<string, string>());
+
+            host.Mount(control);
+            platform.RunFrame();
+            host.RunFrame();
+
+            Assert.False(control.IsDarkTheme);
+
+            control.Start(spec, pty);
+            PumpUntil(platform, host, () => control.IsRunning);
+
+            // Enable DEC mode 2031 color scheme notifications and probe DECRQM + OSC 11 background.
+            pty.Feed("\u001b[?2031h\u001b[?2031$p\u001b]11;?\a");
+            PumpUntil(platform, host, () =>
+                pty.Written.Contains("\u001b[?2031;1$y", StringComparison.Ordinal)
+                && pty.Written.Contains("\u001b]11;rgb:fafa/fafa/fafa\u001b\\", StringComparison.Ordinal));
+
+            var buildsBeforeSwitch = control.BuildCount;
+            var paintsBeforeSwitch = control.PaintCount;
+
+            // Switch app theme to Dark -> control, session palette, chrome, and DEC 2031 PTY notification must all follow.
+            ArcThemeManager.Apply(b => b.Dark());
+            PumpUntil(platform, host, () =>
+                control.IsDarkTheme
+                && control.BuildCount > buildsBeforeSwitch
+                && control.PaintCount > paintsBeforeSwitch
+                && pty.Written.Contains("\u001b[?997;1n", StringComparison.Ordinal));
+
+            pty.Feed("\u001b]11;?\a");
+            PumpUntil(platform, host, () =>
+                pty.Written.Contains("\u001b]11;rgb:1616/1616/1717\u001b\\", StringComparison.Ordinal));
+
+            // Install a custom plugin terminal palette override -> mounted terminal updates immediately.
+            var customDark = TerminalPalettes.BuildCustom(dark: true, foreground: 0xC0CAF5, background: 0x1A1B26);
+            TerminalPalettes.SetCustomOverrides(light: null, dark: customDark);
+            platform.RunFrame();
+            host.RunFrame();
+
+            pty.Feed("\u001b]11;?\a");
+            PumpUntil(platform, host, () =>
+                pty.Written.Contains("\u001b]11;rgb:1a1a/1b1b/2626\u001b\\", StringComparison.Ordinal));
+
+            // Switch back to Light -> control and PTY notification follow back to Light.
+            ArcThemeManager.Apply(b => b.Light());
+            PumpUntil(platform, host, () =>
+                !control.IsDarkTheme
+                && pty.Written.Contains("\u001b[?997;2n", StringComparison.Ordinal));
+
+            await control.CloseAsync();
+        }
+        finally
+        {
+            TerminalPalettes.SetCustomOverrides(null, null);
+            ArcThemeManager.Apply(previousTheme);
+        }
     }
 
     private static DrawingSurfaceElement? FindDrawingSurface(Component root)

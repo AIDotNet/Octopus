@@ -784,6 +784,13 @@ public sealed class AcpQueuedPromptMessage
     public List<string>? Attachments { get; set; }
 }
 
+public sealed class AcpRetryTurnMessage
+{
+    public string ItemId { get; set; } = "";
+    /// <summary>The reply to regenerate, or the prompt itself.</summary>
+    public string EntryId { get; set; } = "";
+}
+
 /// <summary>Management actions supported by <c>acp/queueAction</c>.</summary>
 public static class AcpQueueActions
 {
@@ -829,6 +836,21 @@ public sealed class AcpTelemetryMessage
     public int FailedToolCalls { get; set; }
     public string? ModelId { get; set; }
     public string? AgentName { get; set; }
+}
+
+/// <summary>Parameters for <see cref="RemoteMethods.AcpFork"/>; wire-compatible with <see cref="AcpRefMessage"/>.</summary>
+public sealed class AcpForkRequestMessage
+{
+    public string ItemId { get; set; } = "";
+    /// <summary>The last entry the fork keeps; null keeps all. Needs <see cref="RemoteMethods.CapabilityAcpForkAt"/>, older hosts ignore it.</summary>
+    public string? UpToEntryId { get; set; }
+}
+
+/// <summary>Parameters for <see cref="RemoteMethods.AcpStopSubagent"/>.</summary>
+public sealed class AcpStopSubagentMessage
+{
+    public string ItemId { get; set; } = "";
+    public string SubagentId { get; set; } = "";
 }
 
 /// <summary>Result of forking an active ACP conversation on the host.</summary>

@@ -1416,7 +1416,7 @@ public sealed class AgentGuiAwTests
 
         Assert.True(state.IsConnecting);
         Assert.Equal(AppLangResources.Get(AppLangResourceKind.AgentGuiStatusConnecting), state.StatusText);
-        Assert.Equal(ItemActivity.Working, activity.Of("agent-start-1"));
+        Assert.Equal(ItemActivity.Idle, activity.Of("agent-start-1"));
 
         startGate.SetResult(new AcpSessionStartResult
         {

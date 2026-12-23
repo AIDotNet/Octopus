@@ -310,10 +310,10 @@
     }
 
     <!-- Floating Permission segmented sub-overlay when expanded from footer -->
-    @if (IsPermissionsOpen && PermissionStops is { Count: > 0 })
+    @if (IsPermissionsOpen && ShownPermissionStops is { Count: > 0 })
     {
         <div class="aw-engine-sub-overlay" data-slot="engine-picker-permission-overlay">
-            <AwPermissionSegmentedPanel Stops="@PermissionStops"
+            <AwPermissionSegmentedPanel Stops="@ShownPermissionStops"
                                         SelectedId="@SelectedPermissionId"
                                         SelectedIdChanged="HandlePermissionPicked" />
         </div>
@@ -376,6 +376,12 @@
 
     public IReadOnlyList<AwPermissionStop>? PermissionStops { get; set; }
 
+    /// <summary>Levels of a previewed engine, by id; null results keep <see cref="PermissionStops"/>.</summary>
+    public Func<string, IReadOnlyList<AwPermissionStop>?>? PreviewPermissionStops { get; set; }
+
+    private IReadOnlyList<AwPermissionStop>? ShownPermissionStops =>
+        PreviewPermissionStops?.Invoke(State.SelectedEngineId) ?? PermissionStops;
+
     public string SelectedPermissionId { get; set; } = "default";
 
     public Action<string>? OnEngineTabSelected { get; set; }
@@ -430,8 +436,8 @@
         || (ShowPermissionSelector && PermissionStops is { Count: > 0 });
 
     private AwPermissionStop? CurrentPermissionStop =>
-        PermissionStops?.FirstOrDefault(p => string.Equals(p.Id, SelectedPermissionId, StringComparison.Ordinal))
-        ?? PermissionStops?.FirstOrDefault();
+        ShownPermissionStops?.FirstOrDefault(p => string.Equals(p.Id, SelectedPermissionId, StringComparison.Ordinal))
+        ?? ShownPermissionStops?.FirstOrDefault();
 
     private bool IsPermissionDanger => CurrentPermissionStop?.IsDanger ?? false;
 
@@ -582,6 +588,7 @@
         ShowThinkingToggle = next.ShowThinkingToggle;
         ShowPermissionSelector = next.ShowPermissionSelector;
         PermissionStops = next.PermissionStops;
+        PreviewPermissionStops = next.PreviewPermissionStops;
         SelectedPermissionId = next.SelectedPermissionId;
         OnEngineTabSelected = next.OnEngineTabSelected;
         OnBackendSelected = next.OnBackendSelected;

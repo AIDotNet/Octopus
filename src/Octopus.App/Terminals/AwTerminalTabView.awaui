@@ -449,6 +449,7 @@
 
         State.PropertyChanged += HandleStatePropertyChanged;
         State.Connect.PropertyChanged += HandleStatePropertyChanged;
+        global::AwA.Arc.ArcThemeManager.Changed += HandleArcThemeChanged;
 
         _terminal.TitleChanged += HandleTerminalTitleChanged;
         _terminal.Exited += HandleTerminalExited;
@@ -468,6 +469,7 @@
     {
         State.PropertyChanged -= HandleStatePropertyChanged;
         State.Connect.PropertyChanged -= HandleStatePropertyChanged;
+        global::AwA.Arc.ArcThemeManager.Changed -= HandleArcThemeChanged;
 
         _terminal.TitleChanged -= HandleTerminalTitleChanged;
         _terminal.Exited -= HandleTerminalExited;
@@ -484,6 +486,11 @@
         _terminal.ExternalFileDropHandler = null;
         CancelPendingPasteTcs();
         _contextMenuBlock = null;
+        if (State.ClosesWithView)
+        {
+            _started = false;
+            _ = _terminal.CloseAsync();
+        }
     }
 
     private void TryStartTerminal()
@@ -693,6 +700,31 @@
     {
         SyncTerminalOptions();
         Invalidate();
+    }
+
+    private void HandleArcThemeChanged(global::AwA.Arc.ArcThemeState state)
+    {
+        var dark = state.Appearance == global::AwA.Arc.ArcAppearance.Dark;
+        void Apply()
+        {
+            if (!IsMounted)
+            {
+                return;
+            }
+
+            State.IsDarkTheme = dark;
+            _terminal.IsDarkTheme = dark;
+        }
+
+        var dispatcher = Root?.Host?.Dispatcher;
+        if (dispatcher is not null && !dispatcher.CheckAccess())
+        {
+            dispatcher.Post(Apply);
+        }
+        else
+        {
+            Apply();
+        }
     }
 
     private void HandleTerminalTitleChanged(object? sender, string title)

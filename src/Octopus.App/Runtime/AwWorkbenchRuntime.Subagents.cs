@@ -24,7 +24,7 @@ public sealed partial class AwWorkbenchRuntime
         ExplorerState.Subagent.OnStop = StopSubagent;
         ExplorerState.Subagent.OnCopyText = text => _ = _platformServices.Clipboard.SetTextAsync(text);
         ExplorerState.Subagent.OnQuote = (parentItemId, quote) =>
-            FindAgentSession(parentItemId)?.State.Composer.AddQuote(quote.SourceRole, quote.Text);
+            FindConversationState(parentItemId)?.Composer.AddQuote(quote.SourceRole, quote.Text);
         ExplorerState.Subagent.OnLinkClicked = (target, workingDirectory) => HandleAgentLinkClicked(target, workingDirectory);
         ExplorerState.Subagent.OnOpenDiff = step =>
         {
@@ -174,7 +174,18 @@ public sealed partial class AwWorkbenchRuntime
     {
         if (!_disposed)
         {
-            FindAgentSession(parentItemId)?.Bridge.StopSubagent(subagentId);
+            if (FindAgentSession(parentItemId) is { } session)
+            {
+                session.Bridge.StopSubagent(subagentId);
+            }
+            else if (FindHeadlessAgentSession(parentItemId) is { } headless)
+            {
+                _ = headless.StopSubagentAsync(subagentId);
+            }
+            else
+            {
+                _remoteBotConversations.GetValueOrDefault(parentItemId)?.StopSubagent(subagentId);
+            }
         }
     }
 
@@ -225,7 +236,7 @@ public sealed partial class AwWorkbenchRuntime
     private bool SyncSubagentInspector(string parentItemId, string subagentId)
     {
         // A GUI session knows the whole subagent (prompt, steps, answer); the hooks of a terminal agent only its outline.
-        var guiState = FindAgentSession(parentItemId)?.State;
+        var guiState = FindConversationState(parentItemId);
         var gui = guiState?.ActivityTray.Subagents.FirstOrDefault(s => string.Equals(s.Id, subagentId, StringComparison.Ordinal));
         var runs = guiState is { ActivityTray.Subagents.Count: > 0 }
             ? guiState.ActivityTray.Subagents.Select(static s => s.ToSubagentRun()).ToList()
@@ -281,7 +292,7 @@ public sealed partial class AwWorkbenchRuntime
             return;
         }
 
-        if (FindAgentSession(parentItemId)?.State is { } state
+        if (FindConversationState(parentItemId) is { } state
             && state.ActivityTray.Subagents.Any(s => string.Equals(s.Id, subagentId, StringComparison.Ordinal)))
         {
             state.SelectedSubagentId = subagentId;

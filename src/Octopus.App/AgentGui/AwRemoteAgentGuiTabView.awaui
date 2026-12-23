@@ -211,8 +211,7 @@
                                       OnSendNow="@HandleSendQueuedNow"
                                       OnEditItem="HandleEditQueuedItem"
                                       OnRemoveItem="@HandleRemoveQueuedItem"
-                                      OnMoveUp="@HandleMoveQueuedUp"
-                                      OnMoveDown="@HandleMoveQueuedDown" />
+                                      OnMoveItem="@HandleMoveQueued" />
 
         <AwAgentComposerView @key="@("agent-composer")"
                              State="@State.Session.Composer"
@@ -374,19 +373,11 @@
         }
     }
 
-    private void HandleMoveQueuedUp(string id)
+    private void HandleMoveQueued(string id, bool up)
     {
         if (!State.IsTeamReadOnlyViewer)
         {
-            OnMoveQueuedUp?.Invoke(id);
-        }
-    }
-
-    private void HandleMoveQueuedDown(string id)
-    {
-        if (!State.IsTeamReadOnlyViewer)
-        {
-            OnMoveQueuedDown?.Invoke(id);
+            (up ? OnMoveQueuedUp : OnMoveQueuedDown)?.Invoke(id);
         }
     }
 

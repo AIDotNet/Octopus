@@ -1743,6 +1743,10 @@ public sealed class LiveAcpSessionTests
 
         public int LogoutCalledCount { get; private set; }
 
+        public Exception? StartFailure { get; set; }
+
+        public int StartCalledCount { get; private set; }
+
         public void Emit(AcpRuntimeEvent evt) => EventReceived?.Invoke(evt);
 
         public Task<AcpSessionListResult> ListSessionsAsync(
@@ -1762,6 +1766,12 @@ public sealed class LiveAcpSessionTests
             AcpSessionCallbacks callbacks,
             CancellationToken cancellationToken = default)
         {
+            StartCalledCount++;
+            if (StartFailure is { } failure)
+            {
+                return Task.FromException<AcpSessionStartResult>(failure);
+            }
+
             ActiveCallbacks = callbacks;
             LastStartRequest = request;
             SessionId = request.ResumeSessionId ?? "fake-sess-" + Guid.NewGuid().ToString("N")[..6];

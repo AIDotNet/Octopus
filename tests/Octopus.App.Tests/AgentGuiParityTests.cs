@@ -2040,6 +2040,114 @@ public sealed class AgentGuiParityTests
     }
 
     [Fact]
+    public void AgentTimeline_hovering_message_and_composer_icon_buttons_shows_top_tooltip()
+    {
+        using var session = AwTestApp.Fresh();
+
+        var tabState = new AwAgentGuiTabState
+        {
+            AgentId = "claude",
+            AgentName = "Claude Code",
+            WorkingDirectory = "/tmp/octopus",
+        };
+        tabState.Composer.SupportsImageAttachments = true;
+        tabState.Composer.ShowFanOutDispatch = true;
+        tabState.Messages.Add(new AwTimelineMessageItem
+        {
+            Id = "u-tip",
+            Kind = AwTimelineItemKind.User,
+            Text = "Check this",
+        });
+        tabState.Messages.Add(new AwTimelineMessageItem
+        {
+            Id = "a-tip",
+            Kind = AwTimelineItemKind.Assistant,
+            AgentId = "claude",
+            AuthorName = "Claude Code",
+            MarkdownText = "Done checking.",
+        });
+
+        var forkedCount = 0;
+        var retriedCount = 0;
+        var tabView = new AwAgentGuiTabView
+        {
+            State = tabState,
+            MarkdownServices = AwMarkdownServicesFactory.Shared,
+            OnEditTurn = static _ => { },
+            OnRetryTurn = _ => retriedCount++,
+            OnForkTurn = _ => forkedCount++,
+            OnCopyMessageText = static _ => { },
+            OnPickAttachment = static () => { },
+            OnOpenFanOutDispatch = static () => { },
+        };
+
+        using var mounted = session.MountNode(tabView, new Size(960, 680));
+        session.PumpFrames(4);
+        var root = mounted.Root.RootElement;
+
+        var slots = new[]
+        {
+            "timeline-copy-assistant-message",
+            "timeline-quote-assistant-message",
+            "timeline-copy-markdown-message",
+            "timeline-retry-assistant-message",
+            "timeline-fork-assistant-message",
+            "timeline-quote-user-message",
+            "timeline-edit-user-message",
+            "timeline-reuse-user-message",
+            "timeline-fork-user-message",
+            "timeline-copy-user-message",
+            "composer-attach-btn",
+            "composer-fanout-btn",
+            "composer-send-btn",
+            "composer-settings-btn",
+        };
+
+        var timestampMs = 10;
+        foreach (var slot in slots)
+        {
+            var button = Assert.IsType<Element>(FindByAttr(root, "data-slot", slot));
+            var expectedTip = button.GetAttribute("title");
+            Assert.False(string.IsNullOrWhiteSpace(expectedTip), $"Missing title on {slot}");
+
+            var rect = button.GetBoundingRect();
+            var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
+            var move = new RawPointerEvent(
+                RawPointerEventType.Move,
+                PointerType.Mouse,
+                pointerId: 1,
+                center,
+                PointerButtons.None,
+                PointerButtons.None,
+                KeyModifiers.None,
+                TimeSpan.FromMilliseconds(timestampMs));
+            timestampMs += 20;
+            mounted.Window.SendPointer(in move);
+            session.PumpFrames(2);
+
+            Thread.Sleep(350);
+            session.PumpFrames(4);
+
+            var openTooltips = FindAllByAttr(root, "data-slot", "arc-tooltip-content")
+                .Where(el => string.Equals(el.GetAttribute("data-state"), "open", StringComparison.Ordinal))
+                .ToList();
+            var tooltip = Assert.Single(openTooltips, el => string.Equals(ExtractText(el), expectedTip, StringComparison.Ordinal));
+            Assert.Equal("top", tooltip.GetAttribute("data-side"));
+        }
+
+        // Clicking Tooltip-wrapped buttons still invokes actions and opens popovers.
+        ClickElement(mounted, Assert.IsType<Element>(FindByAttr(root, "data-slot", "timeline-retry-assistant-message")));
+        ClickElement(mounted, Assert.IsType<Element>(FindByAttr(root, "data-slot", "timeline-fork-assistant-message")));
+        session.PumpFrames(2);
+        Assert.Equal(1, retriedCount);
+        Assert.Equal(1, forkedCount);
+
+        ClickElement(mounted, Assert.IsType<Element>(FindByAttr(root, "data-slot", "composer-settings-btn")));
+        session.PumpFrames(3);
+        Assert.NotNull(FindByAttr(root, "data-slot", "composer-settings-popover"));
+    }
+
+    [Fact]
     public void AgentTimeline_selecting_assistant_markdown_shows_quote_and_sidequest_bar_and_quotes_selection()
     {
         using var session = AwTestApp.Fresh();
