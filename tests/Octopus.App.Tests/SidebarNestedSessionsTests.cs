@@ -1,4 +1,5 @@
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Microsoft.Extensions.DependencyInjection;
@@ -170,12 +171,33 @@ public sealed class SidebarNestedSessionsTests
         using var mounted = session.MountNode(new AwProjectPanelView { State = state }, new Size(260, 600));
 
         // The first match is the lead row's: it comes before its children.
-        var toggle = mounted.FindByAttribute("data-slot", "session-subagents-toggle")!.GetBoundingRect();
-        var popout = mounted.FindByAttribute("data-slot", "session-row-popout")!.GetBoundingRect();
-        var close = mounted.FindByAttribute("data-slot", "session-row-close")!.GetBoundingRect();
+        Rect Bounds(string slot) => mounted.FindByAttribute("data-slot", slot)!.GetBoundingRect();
+        var row = mounted.FindByAttribute("data-session-row", "lead")!.GetBoundingRect();
+        var move = new RawPointerEvent(
+            RawPointerEventType.Move,
+            PointerType.Mouse,
+            pointerId: 1,
+            new Point(row.X + 40f, row.Y + (row.Height / 2)),
+            PointerButtons.None,
+            PointerButtons.None,
+            KeyModifiers.None,
+            TimeSpan.FromMilliseconds(10));
+        mounted.Window.SendPointer(in move);
+
+        // The buttons take their room only while the row is hovered, over a short transition.
+        for (var i = 0; i < 60; i++)
+        {
+            session.PumpFrames(1);
+            Thread.Sleep(5);
+        }
+
+        var toggle = Bounds("session-subagents-toggle");
+        var popout = Bounds("session-row-popout");
+        var close = Bounds("session-row-close");
         Assert.Equal(toggle.Y + (toggle.Height / 2), close.Y + (close.Height / 2), 2.0);
-        Assert.True(popout.X < close.X);
-        Assert.True(close.X + close.Width <= toggle.X, $"close ends at {close.X + close.Width}, toggle starts at {toggle.X}");
+        Assert.True(toggle.X + toggle.Width <= popout.X, $"toggle ends at {toggle.X + toggle.Width}, popout starts at {popout.X}");
+        Assert.True(popout.X + popout.Width <= close.X, $"popout ends at {popout.X + popout.Width}, close starts at {close.X}");
+        Assert.True(close.X + close.Width <= row.X + row.Width, $"close ends at {close.X + close.Width}, row ends at {row.X + row.Width}");
     }
 
     [Fact]
