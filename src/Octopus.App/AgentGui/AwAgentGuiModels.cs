@@ -4296,6 +4296,15 @@ public sealed partial class AwComposerState : ObservableObject
     private string? _promptSuggestionsStatusHint;
 
     [ObservableProperty]
+    private bool _isEnhancingPrompt;
+
+    [ObservableProperty]
+    private string? _promptBeforeEnhance;
+
+    [ObservableProperty]
+    private string? _enhancePromptError;
+
+    [ObservableProperty]
     private string _telemetryStatusText = string.Empty;
 
     [ObservableProperty]
@@ -4362,6 +4371,52 @@ public sealed partial class AwComposerState : ObservableObject
     public bool CanStopFromComposerButton => ShowComposerLoading && !IsCancelling;
 
     public bool IsStoppingFromComposerButton => ShowComposerLoading && IsCancelling;
+
+    public bool CanEnhancePrompt => IsInputEnabled && !string.IsNullOrWhiteSpace(InputText);
+
+    public bool CanUndoEnhancePrompt => PromptBeforeEnhance is not null;
+
+    public bool HasEnhancePromptError => !string.IsNullOrWhiteSpace(EnhancePromptError);
+
+    public void ApplyEnhancedPrompt(string originalDraft, string enhancedPrompt)
+    {
+        ArgumentNullException.ThrowIfNull(originalDraft);
+        ArgumentNullException.ThrowIfNull(enhancedPrompt);
+        PromptBeforeEnhance = originalDraft;
+        EnhancePromptError = null;
+        IsEnhancingPrompt = false;
+        InputText = enhancedPrompt;
+    }
+
+    public bool RestorePromptBeforeEnhance()
+    {
+        if (PromptBeforeEnhance is null)
+        {
+            return false;
+        }
+
+        var original = PromptBeforeEnhance;
+        PromptBeforeEnhance = null;
+        EnhancePromptError = null;
+        IsEnhancingPrompt = false;
+        InputText = original;
+        return true;
+    }
+
+    public void ClearEnhancePromptState()
+    {
+        IsEnhancingPrompt = false;
+        PromptBeforeEnhance = null;
+        EnhancePromptError = null;
+    }
+
+    public void DismissEnhancePromptError()
+    {
+        if (EnhancePromptError is not null)
+        {
+            EnhancePromptError = null;
+        }
+    }
 
     public bool AcceptPromptSuggestion()
     {
@@ -4446,6 +4501,24 @@ public sealed partial class AwComposerState : ObservableObject
         ?? PermissionStops[0];
 
     public bool IsPermissionDanger => SelectedPermissionStop.IsDanger;
+
+    public string SelectedPermissionQuickLabel
+    {
+        get
+        {
+            var stop = SelectedPermissionStop;
+            return stop.Id.ToLowerInvariant() switch
+            {
+                "default" => AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionQuickDefault),
+                "acceptedits" => AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionQuickAcceptEdits),
+                "plan" => AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionQuickPlan),
+                "auto" => AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionQuickAuto),
+                "dontask" => AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionQuickDontAsk),
+                "bypasspermissions" => AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionQuickFull),
+                _ => stop.Label,
+            };
+        }
+    }
 
     public string SelectedEffortLabel =>
         EffortLabels.Count > 0
@@ -4595,7 +4668,13 @@ public sealed partial class AwComposerState : ObservableObject
 
     partial void OnInputTextChanged(string value)
     {
+        if (string.IsNullOrEmpty(value) && PromptBeforeEnhance is not null && !IsEnhancingPrompt)
+        {
+            PromptBeforeEnhance = null;
+        }
+
         OnPropertyChanged(nameof(CanSend));
+        OnPropertyChanged(nameof(CanEnhancePrompt));
         OnPropertyChanged(nameof(ShowComposerLoading));
         OnPropertyChanged(nameof(CanStopFromComposerButton));
         OnPropertyChanged(nameof(IsStoppingFromComposerButton));
@@ -4640,9 +4719,20 @@ public sealed partial class AwComposerState : ObservableObject
     partial void OnIsInputEnabledChanged(bool value)
     {
         OnPropertyChanged(nameof(CanSend));
+        OnPropertyChanged(nameof(CanEnhancePrompt));
         OnPropertyChanged(nameof(ShowComposerLoading));
         OnPropertyChanged(nameof(CanStopFromComposerButton));
         OnPropertyChanged(nameof(IsStoppingFromComposerButton));
+    }
+
+    partial void OnPromptBeforeEnhanceChanged(string? value)
+    {
+        OnPropertyChanged(nameof(CanUndoEnhancePrompt));
+    }
+
+    partial void OnEnhancePromptErrorChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasEnhancePromptError));
     }
 
     public void NotifyMentionPickerStateChanged()
@@ -4685,6 +4775,7 @@ public sealed partial class AwComposerState : ObservableObject
     partial void OnSelectedPermissionIdChanged(string value)
     {
         OnPropertyChanged(nameof(SelectedPermissionStop));
+        OnPropertyChanged(nameof(SelectedPermissionQuickLabel));
         OnPropertyChanged(nameof(IsPermissionDanger));
     }
 
@@ -4794,6 +4885,7 @@ public sealed partial class AwComposerState : ObservableObject
     {
         SelectedPermissionId = id;
         OnPropertyChanged(nameof(SelectedPermissionStop));
+        OnPropertyChanged(nameof(SelectedPermissionQuickLabel));
         OnPropertyChanged(nameof(IsPermissionDanger));
     }
 

@@ -3427,5 +3427,19 @@
     <unit id="AgentDefaultsNpmRegistryHint"><segment><source>Only affects installs started by Octopus; does not modify your .npmrc.</source><target state="translated">只影响 Octopus 发起的安装，不改你的 .npmrc 配置。</target></segment></unit>
     <unit id="AgentDefaultsNpmRegistryDefault"><segment><source>Follow .npmrc</source><target state="translated">跟随 .npmrc</target></segment></unit>
     <unit id="AgentDefaultsDeferWhileRunning"><segment><source>Defer auto-updates while sessions are running</source><target state="translated">有会话在运行时推迟自动更新</target></segment></unit>
+    <unit id="AgentGuiEnhancePromptTooltip"><segment><source>Enhance prompt ({0})</source><target state="translated">增强提示词（{0}）</target></segment></unit>
+    <unit id="AgentGuiEnhancePromptCancelTooltip"><segment><source>Cancel prompt enhancement</source><target state="translated">取消提示词增强</target></segment></unit>
+    <unit id="AgentGuiEnhancePromptWorking"><segment><source>Enhancing prompt…</source><target state="translated">正在增强提示词…</target></segment></unit>
+    <unit id="AgentGuiEnhancePromptUndo"><segment><source>Undo</source><target state="translated">还原原提示词</target></segment></unit>
+    <unit id="AgentGuiEnhancePromptUndoTooltip"><segment><source>Restore the original prompt before enhancement</source><target state="translated">恢复增强前的原始提示词</target></segment></unit>
+    <unit id="AgentGuiEnhancePromptEmptyError"><segment><source>Model returned an empty enhanced prompt.</source><target state="translated">模型未返回有效的增强提示词。</target></segment></unit>
+    <unit id="AgentGuiEnhancePromptFailed"><segment><source>Prompt enhancement failed: {0}</source><target state="translated">提示词增强失败：{0}</target></segment></unit>
+    <unit id="AgentGuiPermissionQuickTooltip"><segment><source>File &amp; tool operation permission: {0} — click to switch</source><target state="translated">文件与工具操作权限：{0}（点击切换）</target></segment></unit>
+    <unit id="AgentGuiPermissionQuickDefault"><segment><source>Default</source><target state="translated">默认</target></segment></unit>
+    <unit id="AgentGuiPermissionQuickAcceptEdits"><segment><source>Accept edits</source><target state="translated">允许编辑</target></segment></unit>
+    <unit id="AgentGuiPermissionQuickPlan"><segment><source>Plan</source><target state="translated">规划</target></segment></unit>
+    <unit id="AgentGuiPermissionQuickAuto"><segment><source>Auto</source><target state="translated">自动</target></segment></unit>
+    <unit id="AgentGuiPermissionQuickDontAsk"><segment><source>Don't ask</source><target state="translated">不再询问</target></segment></unit>
+    <unit id="AgentGuiPermissionQuickFull"><segment><source>Full access</source><target state="translated">完全访问</target></segment></unit>
   </file>
 </xliff>

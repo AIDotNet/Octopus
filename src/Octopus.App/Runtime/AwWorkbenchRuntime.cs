@@ -3152,6 +3152,26 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         return sb.ToString();
     }
 
+    private async Task<string> EnhanceComposerPromptAsync(
+        AwAgentGuiTabState state,
+        string draftPrompt,
+        CancellationToken cancellationToken)
+    {
+        var client = (AwAppHost.IsInitialized ? AwAppHost.TryGet<IInlineAiClient>() : null)
+            ?? throw new InlineAiUnavailableException(AppLangResources.Get(AppLangResourceKind.InlineAiNoProviderHint));
+
+        var inlineSettings = _settings.Current.InlineAi;
+        var request = new PromptEnhanceRequest(
+            Prompt: draftPrompt,
+            ProjectPath: state.WorkingDirectory,
+            AgentName: state.AgentName,
+            LanguageHint: AppLangResources.CurrentLanguage,
+            PreferredProviderId: inlineSettings?.ProviderId,
+            PreferredModelId: inlineSettings?.ModelId);
+
+        return await client.EnhancePromptAsync(request, cancellationToken).ConfigureAwait(false);
+    }
+
     /// <summary>Counts active project items and bot chats currently working or waiting for user input.</summary>
     public (int WorkingCount, int WaitingCount) GetActiveActivityCounts()
     {
@@ -8194,6 +8214,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     ForkAgentSession(project, item, state, initialQuote: quote);
                 },
                 OnOpenSettings = () => OpenSettings("agents"),
+                OnEnhancePrompt = (draft, ct) => EnhanceComposerPromptAsync(state, draft, ct),
                 OnRefreshModels = () => _ = RefreshAgentModelsOrPreviewAsync(item.Id),
                 OnEngineTabSelected = engineId => PreviewEngineInPicker(item.Id, engineId),
                 OnBackendSelected = (engineId, backendRef) => PreviewEngineInPicker(item.Id, engineId, backendRef),
@@ -8428,6 +8449,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 OnOpenImpactedFileDiff = impacted => OpenImpactedFileDiff(impacted, workingDir),
                 OnOpenImpactedFilePath = rawPath => OpenFileTab(ResolveAgentFilePath(rawPath, workingDir)),
                 OnOpenSettings = () => OpenSettings("agents"),
+                OnEnhancePrompt = (draft, ct) => EnhanceComposerPromptAsync(state, draft, ct),
                 OnNewSession = () => OpenAgentTab(state.AgentId, workingDir, item.WorkspaceId),
                 OnPickAttachment = () => _ = PickAgentAttachmentsAsync(state),
                 OnFocusTaskOwner = FocusTabOrItem,

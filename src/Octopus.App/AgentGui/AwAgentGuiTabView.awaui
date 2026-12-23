@@ -345,7 +345,9 @@
                              OnSwitchAgent="@OnSwitchAgent"
                              OnComposerRowsChanged="@OnComposerRowsChanged"
                              OnPromptSuggestionsGlobalChanged="@OnPromptSuggestionsGlobalChanged"
-                             OnPromptSuggestionsAgentModeChanged="@OnPromptSuggestionsAgentModeChanged" />
+                             OnPromptSuggestionsAgentModeChanged="@OnPromptSuggestionsAgentModeChanged"
+                             OnEnhancePrompt="@OnEnhancePrompt"
+                             OnPermissionChanged="@OnPermissionChanged" />
     </div>
 
     <AwAgentScriptPreviewView State="@State.ScriptPreview" />
@@ -502,6 +504,10 @@
     public Action<bool>? OnPromptSuggestionsGlobalChanged { get; set; }
 
     public Action<string>? OnPromptSuggestionsAgentModeChanged { get; set; }
+
+    public Func<string, CancellationToken, Task<string>>? OnEnhancePrompt { get; set; }
+
+    public Action<string>? OnPermissionChanged { get; set; }
 
     public Action<string>? OnQuickPromptSelected { get; set; }
 
@@ -672,6 +678,8 @@
         OnComposerRowsChanged = next.OnComposerRowsChanged;
         OnPromptSuggestionsGlobalChanged = next.OnPromptSuggestionsGlobalChanged;
         OnPromptSuggestionsAgentModeChanged = next.OnPromptSuggestionsAgentModeChanged;
+        OnEnhancePrompt = next.OnEnhancePrompt;
+        OnPermissionChanged = next.OnPermissionChanged;
         OnQuickPromptSelected = next.OnQuickPromptSelected;
         OnLinkClicked = next.OnLinkClicked;
         OnOpenDiff = next.OnOpenDiff;

@@ -3426,5 +3426,19 @@
     <unit id="AgentDefaultsNpmRegistryHint"><segment><source>Only affects installs started by Octopus; does not modify your .npmrc.</source></segment></unit>
     <unit id="AgentDefaultsNpmRegistryDefault"><segment><source>Follow .npmrc</source></segment></unit>
     <unit id="AgentDefaultsDeferWhileRunning"><segment><source>Defer auto-updates while sessions are running</source></segment></unit>
+    <unit id="AgentGuiEnhancePromptTooltip"><segment><source>Enhance prompt ({0})</source></segment></unit>
+    <unit id="AgentGuiEnhancePromptCancelTooltip"><segment><source>Cancel prompt enhancement</source></segment></unit>
+    <unit id="AgentGuiEnhancePromptWorking"><segment><source>Enhancing prompt…</source></segment></unit>
+    <unit id="AgentGuiEnhancePromptUndo"><segment><source>Undo</source></segment></unit>
+    <unit id="AgentGuiEnhancePromptUndoTooltip"><segment><source>Restore the original prompt before enhancement</source></segment></unit>
+    <unit id="AgentGuiEnhancePromptEmptyError"><segment><source>Model returned an empty enhanced prompt.</source></segment></unit>
+    <unit id="AgentGuiEnhancePromptFailed"><segment><source>Prompt enhancement failed: {0}</source></segment></unit>
+    <unit id="AgentGuiPermissionQuickTooltip"><segment><source>File &amp; tool operation permission: {0} — click to switch</source></segment></unit>
+    <unit id="AgentGuiPermissionQuickDefault"><segment><source>Default</source></segment></unit>
+    <unit id="AgentGuiPermissionQuickAcceptEdits"><segment><source>Accept edits</source></segment></unit>
+    <unit id="AgentGuiPermissionQuickPlan"><segment><source>Plan</source></segment></unit>
+    <unit id="AgentGuiPermissionQuickAuto"><segment><source>Auto</source></segment></unit>
+    <unit id="AgentGuiPermissionQuickDontAsk"><segment><source>Don't ask</source></segment></unit>
+    <unit id="AgentGuiPermissionQuickFull"><segment><source>Full access</source></segment></unit>
   </file>
 </xliff>

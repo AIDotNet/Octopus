@@ -6,6 +6,7 @@
 @using AwAUI.Platform
 @using ArcButton = global::AwA.Arc.Button
 @using NativeTextArea = global::AwAUI.UI.TextArea
+@using Octopus.Agents.Providers
 @using Octopus.App.Appearance.Overlays
 @using Octopus.App.Collab
 @using Octopus.App.Composition
@@ -228,6 +229,48 @@
             }
         </div>
 
+        @if (State.IsEnhancingPrompt || State.CanUndoEnhancePrompt || State.HasEnhancePromptError)
+        {
+            <div @key="@("composer-enhance-strip")" class="aw-composer-enhance-strip" data-slot="composer-enhance-strip">
+                @if (State.IsEnhancingPrompt)
+                {
+                    <span class="aw-composer-enhance-status" data-slot="composer-enhance-status">
+                        @if (EffectiveHostVisible)
+                        {
+                            <ProgressRing Indeterminate="true" Size="11f" />
+                        }
+                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiEnhancePromptWorking)</text>
+                    </span>
+                }
+                else if (State.HasEnhancePromptError)
+                {
+                    <div class="aw-composer-enhance-error" data-slot="composer-enhance-error">
+                        <span class="aw-composer-enhance-error-icon">
+                            <Icon Document="@ArcIcons.TriangleAlert" Size="11.5px" />
+                        </span>
+                        <text class="aw-composer-enhance-error-text" data-slot="composer-enhance-error-text">@State.EnhancePromptError</text>
+                        <span class="aw-composer-enhance-error-dismiss"
+                              data-slot="composer-enhance-error-dismiss"
+                              title="@AppLangResources.Get(AppLangResourceKind.CommonDismiss)"
+                              @onclick="HandleDismissEnhanceError">
+                            <Icon Document="@ArcIcons.X" Size="10.5px" />
+                        </span>
+                    </div>
+                }
+
+                @if (State.CanUndoEnhancePrompt && !State.IsEnhancingPrompt)
+                {
+                    <span class="aw-composer-enhance-undo-btn"
+                          data-slot="composer-enhance-undo-btn"
+                          title="@AppLangResources.Get(AppLangResourceKind.AgentGuiEnhancePromptUndoTooltip)"
+                          @onclick="HandleUndoEnhancePrompt">
+                        <Icon Document="@ArcIcons.Undo2" Size="11px" />
+                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiEnhancePromptUndo)</text>
+                    </span>
+                }
+            </div>
+        }
+
         <div @key="@("composer-toolbar")" class="aw-composer-toolbar" data-slot="composer-toolbar">
             <div class="aw-composer-toolbar-left">
                 @if (State.SupportsImageAttachments)
@@ -341,6 +384,34 @@
                         </span>
                     }
                 </div>
+
+                @if (State.ShowPermissionSelector && State.PermissionStops.Count > 0)
+                {
+                    <Popover Open="@IsPermissionQuickOpen" OpenChanged="HandlePermissionQuickOpenChanged">
+                        <PopoverTrigger>
+                            <span class="@PermissionQuickButtonClass"
+                                  data-slot="composer-permission-quick-btn"
+                                  data-permission-id="@State.SelectedPermissionId"
+                                  data-danger="@(State.IsPermissionDanger ? "true" : "false")"
+                                  title="@PermissionQuickTooltip">
+                                <span class="@PermissionQuickIconClass">
+                                    <Icon Document="@PermissionQuickIcon" Size="12px" />
+                                </span>
+                                <text class="aw-composer-perm-quick-label">@State.SelectedPermissionQuickLabel</text>
+                            </span>
+                        </PopoverTrigger>
+                        <PopoverContent Class="@("aw-composer-popover-content")"
+                                        Side="global::AwAUI.Controls.Primitives.Side.Top"
+                                        Align="global::AwAUI.Controls.Primitives.PopperAlign.Start"
+                                        SideOffset="6f">
+                            <div class="aw-composer-perm-popover" data-slot="composer-permission-quick-popover">
+                                <AwPermissionSegmentedPanel Stops="@State.PermissionStops"
+                                                            SelectedId="@State.SelectedPermissionId"
+                                                            SelectedIdChanged="HandlePermissionSelected" />
+                            </div>
+                        </PopoverContent>
+                    </Popover>
+                }
 
                 <!-- Compact Mode / Custom Agent Chip ([Layers 模式 v]) -->
                 @if (State.ShowAgentPicker)
@@ -559,6 +630,25 @@
                 @if (!State.IsTurnActive)
                 {
                     <text class="aw-composer-inline-hint" data-slot="composer-inline-hint">@State.ComposerHint</text>
+                }
+
+                @if (State.IsInputEnabled)
+                {
+                    <span class="@EnhancePromptButtonClass"
+                          data-slot="composer-enhance-prompt-btn"
+                          data-enhancing="@(State.IsEnhancingPrompt ? "true" : "false")"
+                          data-disabled="@(IsEnhanceButtonDisabled ? "true" : "false")"
+                          title="@EnhancePromptButtonTooltip"
+                          @onclick="HandleEnhancePromptClick">
+                        @if (State.IsEnhancingPrompt && EffectiveHostVisible)
+                        {
+                            <ProgressRing Indeterminate="true" Size="12f" />
+                        }
+                        else
+                        {
+                            <Icon Document="@ArcIcons.Sparkles" Size="13px" />
+                        }
+                    </span>
                 }
 
                 @if (State.SupportsVoiceInput)
@@ -885,11 +975,18 @@
 
     public Action<string>? OnPromptSuggestionsAgentModeChanged { get; set; }
 
+    public Func<string, CancellationToken, Task<string>>? OnEnhancePrompt { get; set; }
+
+    public Action<string>? OnPermissionChanged { get; set; }
+
     [State]
     private bool _isModePickerOpen;
 
     [State]
     private bool _isEnginePickerOpen;
+
+    [State]
+    private bool _isPermissionQuickOpen;
 
     [State]
     private bool _isCustomOptionsOpen;
@@ -904,6 +1001,7 @@
     private bool _isDragOver;
 
     private readonly HashSet<string> _expandedQuoteIds = new(StringComparer.Ordinal);
+    private CancellationTokenSource? _enhanceCts;
     private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _composerInputRef = new();
     private readonly List<AwPluginLiveSurface> _composerHeaderSlotSurfaces = [];
     private readonly List<AwPluginLiveSurface> _composerFooterSlotSurfaces = [];
@@ -953,6 +1051,63 @@
     private static bool IsZh => AppLangResources.CurrentLanguage.StartsWith("zh", StringComparison.OrdinalIgnoreCase);
 
     private static string ResizeGripTooltip => IsZh ? "拖拽调整输入框高度" : "Drag to resize composer";
+
+    private static string EnhanceShortcutLabel => OperatingSystem.IsMacOS() ? "⌘⇧E" : "Ctrl+Shift+E";
+
+    private bool IsEnhanceButtonDisabled => !State.IsEnhancingPrompt && !State.CanEnhancePrompt;
+
+    private string EnhancePromptButtonClass => State.IsEnhancingPrompt
+        ? "aw-composer-icon-btn enhance active"
+        : (State.CanEnhancePrompt ? "aw-composer-icon-btn enhance" : "aw-composer-icon-btn enhance disabled");
+
+    private string EnhancePromptButtonTooltip => State.IsEnhancingPrompt
+        ? AppLangResources.Get(AppLangResourceKind.AgentGuiEnhancePromptCancelTooltip)
+        : AppLangResources.Format(AppLangResourceKind.AgentGuiEnhancePromptTooltip, EnhanceShortcutLabel);
+
+    private string PermissionQuickButtonClass
+    {
+        get
+        {
+            if (State.IsPermissionDanger)
+            {
+                return IsPermissionQuickOpen
+                    ? "aw-composer-chip perm-quick danger open"
+                    : "aw-composer-chip perm-quick danger";
+            }
+
+            return IsPermissionQuickOpen
+                ? "aw-composer-chip perm-quick open"
+                : "aw-composer-chip perm-quick";
+        }
+    }
+
+    private string PermissionQuickIconClass => State.IsPermissionDanger
+        ? "aw-composer-perm-quick-icon danger"
+        : "aw-composer-perm-quick-icon";
+
+    private SvgDocument PermissionQuickIcon
+    {
+        get
+        {
+            var stop = State.SelectedPermissionStop;
+            if (stop.IsDanger)
+            {
+                return ArcIcons.TriangleAlert;
+            }
+
+            return stop.Id.ToLowerInvariant() switch
+            {
+                "plan" => ArcIcons.ListChecks,
+                "acceptedits" => ArcIcons.Pencil,
+                "auto" => ArcIcons.Zap,
+                "dontask" => ArcIcons.Shield,
+                _ => ArcIcons.Lock,
+            };
+        }
+    }
+
+    private string PermissionQuickTooltip =>
+        AppLangResources.Format(AppLangResourceKind.AgentGuiPermissionQuickTooltip, State.SelectedPermissionStop.Label);
 
     private string SendButtonTooltip
     {
@@ -1165,6 +1320,7 @@
 
     protected override void OnUnmount()
     {
+        CancelInFlightEnhancePrompt();
         BlurComposerIfFocused();
         UnsubscribeState();
         UnsubscribePluginHost();
@@ -1194,6 +1350,8 @@
         OnComposerRowsChanged = null;
         OnPromptSuggestionsGlobalChanged = null;
         OnPromptSuggestionsAgentModeChanged = null;
+        OnEnhancePrompt = null;
+        OnPermissionChanged = null;
     }
 
     protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
@@ -1242,6 +1400,8 @@
         OnComposerRowsChanged = next.OnComposerRowsChanged;
         OnPromptSuggestionsGlobalChanged = next.OnPromptSuggestionsGlobalChanged;
         OnPromptSuggestionsAgentModeChanged = next.OnPromptSuggestionsAgentModeChanged;
+        OnEnhancePrompt = next.OnEnhancePrompt;
+        OnPermissionChanged = next.OnPermissionChanged;
         if (IsMounted)
         {
             SyncStateSubscription();
@@ -2195,6 +2355,20 @@
 
         if (isPrimaryMod
             && !isAlt
+            && isShift
+            && (e.PhysicalKey == PhysicalKey.KeyE || string.Equals(e.Key, "e", StringComparison.OrdinalIgnoreCase)))
+        {
+            if (State.IsEnhancingPrompt || State.CanEnhancePrompt)
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+                TriggerEnhancePrompt();
+                return;
+            }
+        }
+
+        if (isPrimaryMod
+            && !isAlt
             && !isShift
             && (e.PhysicalKey == PhysicalKey.KeyM || string.Equals(e.Key, "m", StringComparison.OrdinalIgnoreCase)))
         {
@@ -2225,6 +2399,15 @@
 
         if (isEscape)
         {
+            if (IsPermissionQuickOpen)
+            {
+                e.PreventDefault();
+                e.StopPropagation();
+                IsPermissionQuickOpen = false;
+                Invalidate();
+                return;
+            }
+
             if (IsEnginePickerOpen)
             {
                 e.PreventDefault();
@@ -2878,6 +3061,8 @@
 
     private void ClearDraftAfterSubmit()
     {
+        CancelInFlightEnhancePrompt();
+        State.ClearEnhancePromptState();
         State.InputText = string.Empty;
         State.DismissPromptSuggestion();
         State.ClearAttachments();
@@ -3112,6 +3297,12 @@
 
     private void HandleModePickerOpenChanged(bool open) => IsModePickerOpen = open;
 
+    private void HandlePermissionQuickOpenChanged(bool open)
+    {
+        IsPermissionQuickOpen = open;
+        Invalidate();
+    }
+
     private void HandleEnginePickerOpenChanged(bool open)
     {
         IsEnginePickerOpen = open;
@@ -3215,7 +3406,203 @@
     private void HandlePermissionSelected(string id)
     {
         State.SelectPermission(id);
+        OnPermissionChanged?.Invoke(id);
         Invalidate();
+    }
+
+    public void TriggerEnhancePrompt()
+    {
+        if (State.IsEnhancingPrompt)
+        {
+            CancelInFlightEnhancePrompt();
+            State.IsEnhancingPrompt = false;
+            Invalidate();
+            return;
+        }
+
+        if (!State.CanEnhancePrompt)
+        {
+            return;
+        }
+
+        var draft = State.InputText;
+        CancelInFlightEnhancePrompt();
+        var cts = new CancellationTokenSource();
+        _enhanceCts = cts;
+        State.EnhancePromptError = null;
+        State.IsEnhancingPrompt = true;
+        Invalidate();
+
+        _ = RunEnhancePromptAsync(draft, cts);
+    }
+
+    private void HandleEnhancePromptClick(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        TriggerEnhancePrompt();
+    }
+
+    private void HandleUndoEnhancePrompt(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        if (State.RestorePromptBeforeEnhance())
+        {
+            Invalidate();
+            RestoreComposerFocus(State.InputText.Length);
+        }
+    }
+
+    private void HandleDismissEnhanceError(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        State.DismissEnhancePromptError();
+        Invalidate();
+    }
+
+    private void CancelInFlightEnhancePrompt()
+    {
+        var cts = Interlocked.Exchange(ref _enhanceCts, null);
+        if (cts is null)
+        {
+            return;
+        }
+
+        try
+        {
+            cts.Cancel();
+        }
+        catch (ObjectDisposedException)
+        {
+        }
+        finally
+        {
+            cts.Dispose();
+        }
+    }
+
+    private async Task RunEnhancePromptAsync(string originalDraft, CancellationTokenSource cts)
+    {
+        var token = cts.Token;
+        void ApplyOnUi(Action action)
+        {
+            if (Root?.Host?.Dispatcher is { } dispatcher && !dispatcher.CheckAccess())
+            {
+                dispatcher.Post(() =>
+                {
+                    if (IsMounted)
+                    {
+                        action();
+                    }
+                });
+                return;
+            }
+
+            if (IsMounted)
+            {
+                action();
+            }
+        }
+
+        try
+        {
+            string enhanced;
+            if (OnEnhancePrompt is { } customEnhancer)
+            {
+                enhanced = await customEnhancer(originalDraft, token).ConfigureAwait(false);
+            }
+            else
+            {
+                var client = AwAppHost.IsInitialized ? AwAppHost.TryGet<IInlineAiClient>() : null;
+                if (client is null)
+                {
+                    throw new InlineAiUnavailableException(
+                        AppLangResources.Get(AppLangResourceKind.InlineAiNoProviderHint));
+                }
+
+                var req = new PromptEnhanceRequest(
+                    Prompt: originalDraft,
+                    ProjectPath: ProjectPath,
+                    AgentName: State.AgentName,
+                    LanguageHint: AppLangResources.CurrentLanguage);
+                enhanced = await client.EnhancePromptAsync(req, token).ConfigureAwait(false);
+            }
+
+            token.ThrowIfCancellationRequested();
+            ApplyOnUi(() =>
+            {
+                if (!ReferenceEquals(_enhanceCts, cts))
+                {
+                    return;
+                }
+
+                _enhanceCts = null;
+                cts.Dispose();
+
+                var trimmed = enhanced?.Trim() ?? string.Empty;
+                if (trimmed.Length == 0)
+                {
+                    State.IsEnhancingPrompt = false;
+                    State.EnhancePromptError = AppLangResources.Get(AppLangResourceKind.AgentGuiEnhancePromptEmptyError);
+                }
+                else if (string.IsNullOrWhiteSpace(State.InputText))
+                {
+                    // User cleared or sent the draft while enhancement was running.
+                    State.IsEnhancingPrompt = false;
+                }
+                else
+                {
+                    State.ApplyEnhancedPrompt(originalDraft, trimmed);
+                    RestoreComposerFocus(trimmed.Length);
+                }
+
+                Invalidate();
+            });
+        }
+        catch (OperationCanceledException) when (token.IsCancellationRequested)
+        {
+            ApplyOnUi(() =>
+            {
+                if (ReferenceEquals(_enhanceCts, cts))
+                {
+                    _enhanceCts = null;
+                    cts.Dispose();
+                    State.IsEnhancingPrompt = false;
+                    Invalidate();
+                }
+            });
+        }
+        catch (InlineAiException ex)
+        {
+            ApplyOnUi(() =>
+            {
+                if (!ReferenceEquals(_enhanceCts, cts))
+                {
+                    return;
+                }
+
+                _enhanceCts = null;
+                cts.Dispose();
+                State.IsEnhancingPrompt = false;
+                State.EnhancePromptError = ex.Message;
+                Invalidate();
+            });
+        }
+        catch (Exception ex) when (ex is HttpRequestException or IOException or InvalidOperationException)
+        {
+            ApplyOnUi(() =>
+            {
+                if (!ReferenceEquals(_enhanceCts, cts))
+                {
+                    return;
+                }
+
+                _enhanceCts = null;
+                cts.Dispose();
+                State.IsEnhancingPrompt = false;
+                State.EnhancePromptError = AppLangResources.Format(AppLangResourceKind.AgentGuiEnhancePromptFailed, ex.Message);
+                Invalidate();
+            });
+        }
     }
 
     private void HandleModelSelected(AwEngineModelItem model)

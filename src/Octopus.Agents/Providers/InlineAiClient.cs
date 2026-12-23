@@ -206,6 +206,45 @@ public static class InlineAiResponseParser
     }
 
     /// <summary>
+    /// Cleans an enhanced prompt response: normalizes line endings to LF, strips accidental outer markdown fences
+    /// or a single pair of wrapping quotes, and trims outer whitespace while preserving inner tokens verbatim.
+    /// </summary>
+    public static string NormalizeEnhancedPrompt(string? raw)
+    {
+        if (string.IsNullOrWhiteSpace(raw))
+        {
+            return "";
+        }
+
+        var text = StripCodeFences(raw.Trim()).Trim();
+        if (text.Length >= 2)
+        {
+            var first = text[0];
+            var last = text[^1];
+            var isMatchingStraight = (first == '"' && last == '"') || (first == '\'' && last == '\'');
+            var isMatchingSmart = first == '\u201C' && last == '\u201D';
+            if (isMatchingStraight)
+            {
+                var inner = text.AsSpan(1, text.Length - 2);
+                if (!inner.Contains(first))
+                {
+                    text = inner.Trim().ToString();
+                }
+            }
+            else if (isMatchingSmart)
+            {
+                var inner = text.AsSpan(1, text.Length - 2);
+                if (!inner.Contains('\u201C') && !inner.Contains('\u201D'))
+                {
+                    text = inner.Trim().ToString();
+                }
+            }
+        }
+
+        return text;
+    }
+
+    /// <summary>
     /// Extracts the code body of the first fenced markdown block (<c>```</c> or <c>~~~</c>) from a chat reply,
     /// or returns null if the markdown contains no fenced code block.
     /// </summary>
@@ -359,6 +398,49 @@ public sealed class InlineAiClient : IInlineAiClient
         }
 
         return InlineAiResponseParser.NormalizeCompletion(raw.ToString(), request.Prefix, request.Suffix);
+    }
+
+    public async Task<string> EnhancePromptAsync(
+        PromptEnhanceRequest request,
+        CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(request);
+        if (string.IsNullOrWhiteSpace(request.Prompt))
+        {
+            throw new ArgumentException("Draft prompt must not be empty.", nameof(request));
+        }
+
+        cancellationToken.ThrowIfCancellationRequested();
+
+        var systemPrompt = BuildPromptEnhanceSystemPrompt(request);
+        var userPrompt = BuildPromptEnhanceUserPrompt(request);
+        InlineAiChatTurn[] messages = [new("user", userPrompt)];
+
+        var raw = new StringBuilder(Math.Max(256, request.Prompt.Length * 2));
+        await foreach (var chunk in StreamMessagesAsync(
+            systemPrompt,
+            messages,
+            request.ProjectPath,
+            request.PreferredProviderId,
+            request.PreferredModelId,
+            isBackground: false,
+            maxTokens: 2048,
+            temperature: 0.25,
+            cancellationToken).ConfigureAwait(false))
+        {
+            if (chunk.TextDelta.Length > 0)
+            {
+                raw.Append(chunk.TextDelta);
+            }
+        }
+
+        var enhanced = InlineAiResponseParser.NormalizeEnhancedPrompt(raw.ToString());
+        if (enhanced.Length == 0)
+        {
+            throw new InlineAiException("Model returned an empty enhanced prompt.");
+        }
+
+        return enhanced;
     }
 
     public async IAsyncEnumerable<InlineAiStreamChunk> StreamChatAsync(
@@ -796,6 +878,49 @@ public sealed class InlineAiClient : IInlineAiClient
                 sb.AppendLine("</previous>");
             }
         }
+        return sb.ToString();
+    }
+
+    internal static string BuildPromptEnhanceSystemPrompt(PromptEnhanceRequest request)
+    {
+        var sb = new StringBuilder(768);
+        sb.AppendLine("You are an expert prompt engineer for coding agents.");
+        sb.AppendLine("Rewrite and enhance the user's draft prompt so it is clearer, better structured, and more actionable.");
+        sb.AppendLine("Strict rules:");
+        sb.AppendLine("- Preserve the user's original language exactly (Chinese stays Chinese, English stays English, etc.).");
+        sb.AppendLine("- Preserve EVERY @mention token, /slash command, file path, URL, code identifier, and error string verbatim.");
+        sb.AppendLine("- Preserve the user's exact intent and scope; never invent new requirements, features, or unstated constraints.");
+        sb.AppendLine("- Output ONLY the enhanced prompt text itself: no markdown code fences, no surrounding quotes, no preamble, and no meta-commentary.");
+        if (!string.IsNullOrWhiteSpace(request.LanguageHint))
+        {
+            sb.Append("- Preferred output language hint (only when draft language is ambiguous): ")
+                .AppendLine(request.LanguageHint.Trim());
+        }
+
+        return sb.ToString().TrimEnd();
+    }
+
+    internal static string BuildPromptEnhanceUserPrompt(PromptEnhanceRequest request)
+    {
+        var sb = new StringBuilder(Math.Max(256, request.Prompt.Length + 128));
+        if (!string.IsNullOrWhiteSpace(request.AgentName))
+        {
+            sb.Append("Target agent: ").AppendLine(request.AgentName.Trim());
+        }
+
+        if (!string.IsNullOrWhiteSpace(request.ProjectPath))
+        {
+            sb.Append("Project path: ").AppendLine(request.ProjectPath.Trim());
+        }
+
+        if (sb.Length > 0)
+        {
+            sb.AppendLine();
+        }
+
+        sb.AppendLine("<draft>");
+        sb.AppendLine(request.Prompt.Trim());
+        sb.Append("</draft>");
         return sb.ToString();
     }
 

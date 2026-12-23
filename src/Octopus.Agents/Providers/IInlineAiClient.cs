@@ -74,6 +74,15 @@ public sealed record InlineAiChatRequest(
     string? PreferredProviderId = null,
     string? PreferredModelId = null);
 
+/// <summary>Draft prompt and optional context sent to <see cref="IInlineAiClient.EnhancePromptAsync"/> (Issue #411).</summary>
+public sealed record PromptEnhanceRequest(
+    string Prompt,
+    string? ProjectPath = null,
+    string? AgentName = null,
+    string? LanguageHint = null,
+    string? PreferredProviderId = null,
+    string? PreferredModelId = null);
+
 /// <summary>Incremental text delta and optional usage metrics parsed from an SSE stream.</summary>
 public sealed record InlineAiStreamChunk(
     string TextDelta,
@@ -139,6 +148,16 @@ public interface IInlineAiClient
         InlineAiChatRequest request,
         CancellationToken cancellationToken = default) =>
         EmptyStreamAsync();
+
+    /// <summary>
+    /// Rewrites and enhances a user's draft Agent GUI prompt to be clearer, better structured, and more actionable
+    /// while strictly preserving language, <c>@mention</c> tokens, <c>/slash</c> commands, paths, identifiers, and intent.
+    /// </summary>
+    Task<string> EnhancePromptAsync(
+        PromptEnhanceRequest request,
+        CancellationToken cancellationToken = default) =>
+        Task.FromException<string>(
+            new InlineAiUnavailableException("Prompt enhancement is not supported by this inline AI client."));
 
     private static async IAsyncEnumerable<InlineAiStreamChunk> EmptyStreamAsync()
     {
