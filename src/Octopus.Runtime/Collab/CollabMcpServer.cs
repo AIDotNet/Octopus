@@ -302,14 +302,23 @@ public sealed class CollabMcpServer : IDisposable
         return false;
     }
 
-    private async Task AcceptLoopAsync(TcpListener listener, CancellationToken ct)
+    private async Task AcceptLoopAsync(TcpListener listener, CancellationToken ct) =>
+        await AcceptLoopAsync(listener, listener.AcceptTcpClientAsync, ct).ConfigureAwait(false);
+
+    internal Task AcceptLoopAsync(Func<CancellationToken, ValueTask<TcpClient>> acceptAsync, CancellationToken ct) =>
+        AcceptLoopAsync(null, acceptAsync, ct);
+
+    private async Task AcceptLoopAsync(
+        TcpListener? listener,
+        Func<CancellationToken, ValueTask<TcpClient>> acceptAsync,
+        CancellationToken ct)
     {
         while (!ct.IsCancellationRequested)
         {
             TcpClient client;
             try
             {
-                client = await listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+                client = await acceptAsync(ct).ConfigureAwait(false);
             }
             catch (OperationCanceledException)
             {
@@ -321,10 +330,33 @@ public sealed class CollabMcpServer : IDisposable
             }
             catch (SocketException)
             {
-                break;
+                // A peer that resets before accept completes can fail AcceptTcpClientAsync while the listener
+                // remains healthy. Breaking here leaves the socket listening with no acceptor, so every later
+                // MCP request connects but hangs forever until the app restarts.
+                if (ct.IsCancellationRequested || (listener is not null && !IsListenerAlive(listener)))
+                {
+                    break;
+                }
+                continue;
             }
 
             _ = Task.Run(() => HandleClientAsync(client, ct), ct);
+        }
+    }
+
+    private static bool IsListenerAlive(TcpListener listener)
+    {
+        try
+        {
+            return listener.Server.IsBound;
+        }
+        catch (ObjectDisposedException)
+        {
+            return false;
+        }
+        catch (SocketException)
+        {
+            return false;
         }
     }
 
