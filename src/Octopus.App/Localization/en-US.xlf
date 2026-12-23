@@ -3272,6 +3272,8 @@
     <unit id="SettingsIdleDisconnectDaysFormat"><segment><source>{0} days</source></segment></unit>
     <unit id="AgentGuiStatusIdleSuspended"><segment><source>Suspended (idle) · click or send to resume</source></segment></unit>
     <unit id="AgentGuiStatusResuming"><segment><source>Resuming session…</source></segment></unit>
+    <unit id="AgentGuiStatusRemoteHandoff"><segment><source>Handed off to remote device · click or send to resume</source></segment></unit>
+    <unit id="AgentGuiErrorRemoteActive"><segment><source>This session is currently active on a remote device. Wait for the current turn to finish or stop it there, then try again.</source></segment></unit>
     <unit id="SshPasswordDialogTitle"><segment><source>SSH Password Authentication</source></segment></unit>
     <unit id="SshPasswordDialogSubtitle"><segment><source>The remote SSH server requires password or keyboard-interactive authentication.</source></segment></unit>
     <unit id="SshPasswordDialogHostLabel"><segment><source>Host</source></segment></unit>

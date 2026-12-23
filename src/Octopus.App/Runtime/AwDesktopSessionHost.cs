@@ -42,6 +42,51 @@ public sealed class AwDesktopSessionHost(
 
     public Task WaitForReleaseAsync(string itemId) => _inner.WaitForReleaseAsync(itemId);
 
+    public async Task<SessionHandoffResult> TryReleaseIdleDesktopSessionAsync(
+        string itemId,
+        string? acpSessionId = null,
+        CancellationToken cancellationToken = default)
+    {
+        var runtime = _runtimeProvider();
+        if (runtime is null)
+        {
+            return SessionHandoffResult.NotHeld;
+        }
+
+        var candidates = runtime.FindAgentSessionsForHandoff(itemId, acpSessionId);
+        if (candidates.Count == 0)
+        {
+            return SessionHandoffResult.NotHeld;
+        }
+
+        // Check every candidate before releasing any transport so we never partially suspend an unrelated item
+        // if another holder for the same ACP session id is actively mid-turn.
+        foreach (var candidate in candidates)
+        {
+            if (candidate.IsBusyForHandoff())
+            {
+                return SessionHandoffResult.Busy;
+            }
+        }
+
+        var overall = SessionHandoffResult.NotHeld;
+        foreach (var candidate in candidates)
+        {
+            var result = await candidate.TryReleaseTransportForHandoffAsync(cancellationToken).ConfigureAwait(false);
+            if (result == SessionHandoffResult.Busy)
+            {
+                return SessionHandoffResult.Busy;
+            }
+
+            if (result == SessionHandoffResult.Released)
+            {
+                overall = SessionHandoffResult.Released;
+            }
+        }
+
+        return overall;
+    }
+
     public bool IsSessionRunning(string itemId)
     {
         if (_runtimeProvider()?.FindAgentSession(itemId) is { } controller

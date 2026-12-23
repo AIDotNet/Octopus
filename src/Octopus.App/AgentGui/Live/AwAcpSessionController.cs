@@ -23,6 +23,7 @@ using Octopus.Core.Settings;
 using Octopus.Core.Usage;
 using Octopus.Plugins.Customizations;
 using Octopus.Plugins.Skills;
+using Octopus.Runtime;
 using Octopus.Storage;
 using StreamMark.AwAUI.Extensions;
 
@@ -373,6 +374,142 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     }
 
     /// <summary>
+    /// Optional async hook invoked before resuming or starting a transport so a conflicting idle headless
+    /// conversation for the same item or <c>acpSessionId</c> is closed and awaited first (#470).
+    /// </summary>
+    public Func<string, string?, CancellationToken, Task<SessionHandoffResult>>? ReleaseConflictingHostSessionAsync { get; set; }
+
+    internal bool HasLiveTransportForSession(string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId) || _disposed)
+        {
+            return false;
+        }
+
+        bool hasConnecting;
+        lock (_connectGate)
+        {
+            hasConnecting = _connectTask is { IsCompleted: false };
+        }
+
+        var transport = _transport;
+        if (transport is null && !hasConnecting)
+        {
+            return false;
+        }
+
+        return string.Equals(SessionId, sessionId, StringComparison.Ordinal)
+            || string.Equals(ConfiguredResumeSessionId, sessionId, StringComparison.Ordinal);
+    }
+
+    internal bool IsBusyForHandoff()
+    {
+        if (_disposed)
+        {
+            return false;
+        }
+
+        if (IsBusy || Bridge.IsTurnActive)
+        {
+            return true;
+        }
+
+        if (HasRunningActivityOrQueuedPrompts())
+        {
+            return true;
+        }
+
+        if (Bridge.HasPendingApprovals)
+        {
+            return true;
+        }
+
+        lock (_connectGate)
+        {
+            if (_connectTask is { IsCompleted: false })
+            {
+                return true;
+            }
+        }
+
+        return false;
+    }
+
+    /// <summary>
+    /// Releases the underlying ACP transport when this desktop session is idle so a remote host conversation can
+    /// resume the same session id without writer-lock conflicts. Preserves timeline history and
+    /// <see cref="ConfiguredResumeSessionId"/>. Returns <see cref="SessionHandoffResult.Busy"/> without interrupting
+    /// active turns, queued prompts, pending approvals, or in-flight connects (#470).
+    /// </summary>
+    public async Task<SessionHandoffResult> TryReleaseTransportForHandoffAsync(CancellationToken cancellationToken = default)
+    {
+        if (_disposed)
+        {
+            return SessionHandoffResult.NotHeld;
+        }
+
+        if (IsBusyForHandoff())
+        {
+            return SessionHandoffResult.Busy;
+        }
+
+        if (_transport is null)
+        {
+            return SessionHandoffResult.NotHeld;
+        }
+
+        await _idleGate.WaitAsync(cancellationToken).ConfigureAwait(false);
+        try
+        {
+            if (_disposed)
+            {
+                return SessionHandoffResult.NotHeld;
+            }
+
+            if (IsBusyForHandoff())
+            {
+                return SessionHandoffResult.Busy;
+            }
+
+            if (_transport is null)
+            {
+                return SessionHandoffResult.NotHeld;
+            }
+
+            if (!string.IsNullOrWhiteSpace(SessionId))
+            {
+                ConfiguredResumeSessionId = SessionId;
+            }
+
+            await DisposeTransportAsync().ConfigureAwait(false);
+            lock (_connectGate)
+            {
+                _lastStartResult = null;
+            }
+
+            Volatile.Write(ref _isIdleSuspended, true);
+        }
+        finally
+        {
+            _idleGate.Release();
+        }
+
+        PostOnUi(() =>
+        {
+            if (_disposed)
+            {
+                return;
+            }
+
+            State.IsBusy = false;
+            State.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusRemoteHandoff);
+            _activityService?.ReportStatus(ItemId, ItemActivity.Idle);
+        });
+
+        return SessionHandoffResult.Released;
+    }
+
+    /// <summary>
     /// Wakes a hibernated ACP session by reconnecting with its preserved <see cref="ConfiguredResumeSessionId"/>
     /// while keeping the existing timeline intact without duplicate messages (#431).
     /// </summary>
@@ -397,6 +534,24 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 lock (_connectGate)
                 {
                     return _lastStartResult;
+                }
+            }
+
+            if (ReleaseConflictingHostSessionAsync is { } releaseConflict)
+            {
+                var handoff = await releaseConflict(ItemId, ConfiguredResumeSessionId ?? SessionId, cancellationToken)
+                    .ConfigureAwait(false);
+                if (handoff == SessionHandoffResult.Busy)
+                {
+                    PostOnUi(() =>
+                    {
+                        if (!_disposed)
+                        {
+                            State.ErrorBanner = AppLangResources.Get(AppLangResourceKind.AgentGuiErrorRemoteActive);
+                            State.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusRemoteHandoff);
+                        }
+                    });
+                    return null;
                 }
             }
 
@@ -987,6 +1142,27 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         bool preserveExistingTimeline = false)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
+
+        if (_transport is null && ReleaseConflictingHostSessionAsync is { } releaseConflict)
+        {
+            var effectiveConflictSessionId = !string.IsNullOrWhiteSpace(resumeSessionId)
+                ? resumeSessionId
+                : ConfiguredResumeSessionId;
+            var handoff = await releaseConflict(ItemId, effectiveConflictSessionId, cancellationToken)
+                .ConfigureAwait(false);
+            if (handoff == SessionHandoffResult.Busy)
+            {
+                var message = AppLangResources.Get(AppLangResourceKind.AgentGuiErrorRemoteActive);
+                Volatile.Write(ref _isIdleSuspended, true);
+                RunOnUi(() =>
+                {
+                    State.IsConnecting = false;
+                    State.ErrorBanner = message;
+                    State.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusRemoteHandoff);
+                });
+                throw new InvalidOperationException(message);
+            }
+        }
 
         await DisposeTransportAsync().ConfigureAwait(false);
         LaunchedBackendRef = null;
@@ -1795,7 +1971,11 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         await WaitForInFlightAgentSwitchAsync(cancellationToken).ConfigureAwait(false);
         if (IsIdleSuspended || (_transport is null && !string.IsNullOrWhiteSpace(ConfiguredResumeSessionId)))
         {
-            await ResumeFromIdleAsync(cancellationToken).ConfigureAwait(false);
+            var resumed = await ResumeFromIdleAsync(cancellationToken).ConfigureAwait(false);
+            if (resumed is null && IsIdleSuspended)
+            {
+                throw new InvalidOperationException(AppLangResources.Get(AppLangResourceKind.AgentGuiErrorRemoteActive));
+            }
         }
 
         await EnsurePendingModelAppliedAsync(cancellationToken).ConfigureAwait(false);

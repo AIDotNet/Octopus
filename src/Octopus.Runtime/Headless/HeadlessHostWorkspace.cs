@@ -257,6 +257,13 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     public string? HostTeamId { get; set; }
     public Func<bool> IsDark { get; set; } = static () => true;
 
+    /// <summary>
+    /// Optional resolver for the active <see cref="IRuntimeSessionHost"/> (for example <c>AwDesktopSessionHost</c>
+    /// on desktop) so remote conversation operations can cleanly hand off idle desktop ACP sessions before spawning
+    /// a headless transport for the same item or <c>acpSessionId</c> (#470).
+    /// </summary>
+    public Func<IRuntimeSessionHost?>? SessionHostResolver { get; set; }
+
     private static string ResolveAppVersion() =>
         (Assembly.GetEntryAssembly() ?? typeof(HeadlessHostWorkspace).Assembly).GetName().Version is { } v
             ? $"{v.Major}.{v.Minor}.{v.Build}"
@@ -1156,13 +1163,23 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         bool reconnect = false)
     {
         string? workingDirectory;
+        string? acpSessionId;
         lock (_projectsGate)
         {
             var (project, item) = FindItemLocked(itemId);
             workingDirectory = AgentLaunchPaths.EffectiveWorkingDirectory(project, item);
+            acpSessionId = BlankString(item.AcpSessionId) ?? BlankString(item.Launch?.SessionId);
             ApplyTunnelProvider(item, tunnelProvider);
             ApplyEnforcedAgentLaunchPolicy(project, item);
         }
+
+        var existing = _conversations.Find(itemId);
+        if (existing is not { IsConnected: true })
+        {
+            var effectiveSessionId = BlankString(existing?.SessionId) ?? acpSessionId;
+            await EnsureDesktopSessionReleasedForHeadlessAsync(itemId, effectiveSessionId).ConfigureAwait(false);
+        }
+
         var conversation = GetOrCreateConversation(itemId);
         if (reconnect && !conversation.IsConnected)
         {
@@ -1195,7 +1212,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
 
     public Task PromptAsync(AcpPromptMessage prompt) => PromptAsync(prompt, sender: null);
 
-    public Task PromptAsync(AcpPromptMessage prompt, PromptSenderContext? sender)
+    public async Task PromptAsync(AcpPromptMessage prompt, PromptSenderContext? sender)
     {
         _ = sender;
         var trimmedCommand = prompt.Text?.Trim();
@@ -1204,7 +1221,8 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
             && (prompt.Attachments is null || prompt.Attachments.Count == 0)
             && _bots?.FindBotByChatId(prompt.ItemId) is { } clearBot)
         {
-            return ClearBotChatAsync(clearBot.Id, prompt.ItemId);
+            await ClearBotChatAsync(clearBot.Id, prompt.ItemId).ConfigureAwait(false);
+            return;
         }
         // Sending a prompt is unmistakable user intent: reopen the chat first, mirroring the desktop host.
         // Passive operations (attach, cancel, respond, options) never resurrect closed chats (#391).
@@ -1214,11 +1232,48 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
         {
             _bots.OpenChat(promptBot.Id, promptChat.Id);
         }
+
+        var existing = _conversations.Find(prompt.ItemId);
+        if (existing is not { IsConnected: true })
+        {
+            string? acpSessionId = null;
+            lock (_projectsGate)
+            {
+                if (TryFindItemLocked(prompt.ItemId, out _, out var item))
+                {
+                    acpSessionId = BlankString(item.AcpSessionId) ?? BlankString(item.Launch?.SessionId);
+                }
+            }
+            var effectiveSessionId = BlankString(existing?.SessionId) ?? acpSessionId;
+            await EnsureDesktopSessionReleasedForHeadlessAsync(prompt.ItemId, effectiveSessionId).ConfigureAwait(false);
+        }
+
         // Inline @session / @agent mentions become a context block for the model; the visible user turn keeps the text
         // the person wrote. The desktop host does the same in HostConversations.PromptAsync.
         var context = BuildMentionContext(prompt);
         var conversation = GetOrCreateConversation(prompt.ItemId);
-        return conversation.EnqueuePromptAsync(prompt, string.IsNullOrEmpty(context) ? null : prompt.Text + context);
+        await conversation.EnqueuePromptAsync(prompt, string.IsNullOrEmpty(context) ? null : prompt.Text + context).ConfigureAwait(false);
+    }
+
+    private async Task EnsureDesktopSessionReleasedForHeadlessAsync(
+        string itemId,
+        string? acpSessionId,
+        CancellationToken cancellationToken = default)
+    {
+        var sessionHost = SessionHostResolver?.Invoke();
+        if (sessionHost is null)
+        {
+            return;
+        }
+
+        var result = await sessionHost.TryReleaseIdleDesktopSessionAsync(itemId, acpSessionId, cancellationToken)
+            .ConfigureAwait(false);
+        if (result == SessionHandoffResult.Busy)
+        {
+            throw new RemoteException(
+                RemoteMethods.Conflict,
+                "This session is currently active in the host desktop app. Wait for the current turn to finish or stop it on the host, then click Reconnect.");
+        }
     }
 
     /// <summary>

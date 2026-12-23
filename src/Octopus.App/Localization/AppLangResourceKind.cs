@@ -3328,6 +3328,8 @@ public enum AppLangResourceKind
     SettingsIdleDisconnectDaysFormat,
     AgentGuiStatusIdleSuspended,
     AgentGuiStatusResuming,
+    AgentGuiStatusRemoteHandoff,
+    AgentGuiErrorRemoteActive,
     SshPasswordDialogTitle,
     SshPasswordDialogSubtitle,
     SshPasswordDialogHostLabel,

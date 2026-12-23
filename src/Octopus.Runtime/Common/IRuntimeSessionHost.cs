@@ -35,6 +35,14 @@ public interface IAgentConversationTarget : IChannelTurnTarget, ICollabSessionBr
     IReadOnlyList<BotGroupTraceStep> GetGroupTraceSteps();
 }
 
+/// <summary>Outcome of attempting to release an idle conflicting session before handing ownership to another surface.</summary>
+public enum SessionHandoffResult
+{
+    NotHeld,
+    Released,
+    Busy,
+}
+
 /// <summary>
 /// UI-free session lifecycle seam implemented by both the desktop <c>ITabContentRegistry</c> and the
 /// headless <c>HeadlessSessionHost</c> (<c>HeadlessAcpManager</c> + <c>HeadlessTerminalRegistry</c>).
@@ -49,6 +57,18 @@ public interface IRuntimeSessionHost
 
     /// <summary>Waits for any captured or in-flight release of <paramref name="itemId"/> to complete.</summary>
     Task WaitForReleaseAsync(string itemId) => Task.CompletedTask;
+
+    /// <summary>
+    /// Releases an idle desktop/host-owned ACP transport for <paramref name="itemId"/> (or matching
+    /// <paramref name="acpSessionId"/>) and waits until its underlying process/transport has fully exited so a
+    /// headless remote conversation can resume the same session without writer-lock conflicts. Returns
+    /// <see cref="SessionHandoffResult.Busy"/> without interrupting active turns or in-flight connects.
+    /// </summary>
+    Task<SessionHandoffResult> TryReleaseIdleDesktopSessionAsync(
+        string itemId,
+        string? acpSessionId = null,
+        CancellationToken cancellationToken = default) =>
+        Task.FromResult(SessionHandoffResult.NotHeld);
 
     /// <summary>Returns true when <paramref name="itemId"/> currently has a live running session or turn.</summary>
     bool IsSessionRunning(string itemId) => false;

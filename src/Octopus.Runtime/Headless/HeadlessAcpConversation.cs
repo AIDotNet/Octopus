@@ -93,6 +93,24 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
     public HeadlessAcpConversation? Find(string itemId) =>
         _conversations.TryGetValue(itemId, out var conv) ? conv : null;
 
+    public HeadlessAcpConversation? FindBySessionId(string sessionId)
+    {
+        if (string.IsNullOrWhiteSpace(sessionId))
+        {
+            return null;
+        }
+
+        foreach (var conversation in _conversations.Values)
+        {
+            if (string.Equals(conversation.SessionId, sessionId, StringComparison.Ordinal))
+            {
+                return conversation;
+            }
+        }
+
+        return null;
+    }
+
     public IReadOnlyList<HeadlessAcpConversation> GetConversations() =>
         _conversations.Values.ToArray();
 
@@ -186,8 +204,13 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
     {
         if (_conversations.TryRemove(itemId, out var conversation))
         {
-            await conversation.DisposeAsync().ConfigureAwait(false);
-            ActivityChanged?.Invoke(itemId);
+            var releaseTask = DisposeConversationAsync(itemId, conversation);
+            _inFlightReleases[itemId] = releaseTask;
+            await releaseTask.ConfigureAwait(false);
+        }
+        else if (_inFlightReleases.TryGetValue(itemId, out var inFlight))
+        {
+            await inFlight.ConfigureAwait(false);
         }
     }
 

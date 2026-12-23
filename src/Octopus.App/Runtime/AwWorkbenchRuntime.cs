@@ -618,6 +618,81 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     public AwAcpSessionController? FindAgentSession(string itemId) =>
         string.IsNullOrWhiteSpace(itemId) ? null : _agentSessions.GetValueOrDefault(itemId);
 
+    /// <summary>
+    /// Returns desktop <see cref="AwAcpSessionController"/> instances matching <paramref name="itemId"/> or holding
+    /// a live/connecting transport for <paramref name="acpSessionId"/> (#470).
+    /// </summary>
+    internal IReadOnlyList<AwAcpSessionController> FindAgentSessionsForHandoff(string itemId, string? acpSessionId)
+    {
+        var matches = new List<AwAcpSessionController>();
+        if (!string.IsNullOrWhiteSpace(itemId) && _agentSessions.TryGetValue(itemId, out var direct))
+        {
+            matches.Add(direct);
+        }
+
+        if (!string.IsNullOrWhiteSpace(acpSessionId))
+        {
+            foreach (var candidate in _agentSessions.Values)
+            {
+                if (!matches.Contains(candidate) && candidate.HasLiveTransportForSession(acpSessionId))
+                {
+                    matches.Add(candidate);
+                }
+            }
+        }
+
+        return matches;
+    }
+
+    /// <summary>
+    /// Releases idle headless ACP conversations matching <paramref name="itemId"/> or <paramref name="acpSessionId"/>
+    /// and awaits full disposal so a desktop tab resuming after remote disconnect never hits a writer lock (#470).
+    /// </summary>
+    internal async Task<SessionHandoffResult> ReleaseIdleHeadlessConversationAsync(
+        string itemId,
+        string? acpSessionId,
+        CancellationToken cancellationToken = default)
+    {
+        cancellationToken.ThrowIfCancellationRequested();
+        var manager = EffectiveHeadlessAcpManager;
+        if (manager is null)
+        {
+            return SessionHandoffResult.NotHeld;
+        }
+
+        var matches = new List<HeadlessAcpConversation>();
+        if (!string.IsNullOrWhiteSpace(itemId) && manager.Find(itemId) is { } direct)
+        {
+            matches.Add(direct);
+        }
+
+        if (!string.IsNullOrWhiteSpace(acpSessionId) && manager.FindBySessionId(acpSessionId) is { } bySession
+            && !matches.Contains(bySession))
+        {
+            matches.Add(bySession);
+        }
+
+        if (matches.Count == 0)
+        {
+            return SessionHandoffResult.NotHeld;
+        }
+
+        foreach (var conversation in matches)
+        {
+            if (conversation.IsBusyForHandoff)
+            {
+                return SessionHandoffResult.Busy;
+            }
+        }
+
+        foreach (var conversation in matches)
+        {
+            await manager.CloseAsync(conversation.ItemId).ConfigureAwait(false);
+        }
+
+        return SessionHandoffResult.Released;
+    }
+
     /// <summary>Returns the live <see cref="AwHeadlessConversationAdapter"/> attached to an open headless-backed AgentGui tab, if any.</summary>
     public AwHeadlessConversationAdapter? FindHeadlessAgentSession(string itemId) =>
         string.IsNullOrWhiteSpace(itemId) ? null : _headlessAgentSessions.GetValueOrDefault(itemId);
@@ -7954,6 +8029,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 : null,
         };
         controller.PrepareBackendBeforeConnectAsync = ct => PrepareAgentControllerBackendAsync(controller, project, item, ct);
+        controller.ReleaseConflictingHostSessionAsync = ReleaseIdleHeadlessConversationAsync;
 
         // Restore any persisted multi-agent or forked timeline snapshot on open without blocking the UI thread
         // on live desktop (headless tests hydrate synchronously for deterministic assertions).

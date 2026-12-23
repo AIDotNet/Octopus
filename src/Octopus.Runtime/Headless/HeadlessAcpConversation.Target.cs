@@ -48,6 +48,25 @@ public sealed partial class HeadlessAcpConversation
         }
     }
 
+    /// <summary>
+    /// True while a prompt turn is active, prompts are queued, or an initial/reconnect handshake is in flight.
+    /// Used when handing an idle headless session back to a desktop tab (#470).
+    /// </summary>
+    public bool IsBusyForHandoff
+    {
+        get
+        {
+            lock (_gate)
+            {
+                return !_disposed
+                    && (_isTurnActive
+                        || _queuedPrompts.Count > 0
+                        || _connectTask is { IsCompleted: false }
+                        || _state is AcpStates.Working or AcpStates.Waiting);
+            }
+        }
+    }
+
     public bool IsConnected
     {
         get

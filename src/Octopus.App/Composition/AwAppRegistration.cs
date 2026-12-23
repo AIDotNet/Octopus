@@ -253,10 +253,18 @@ internal static class AwAppRegistration
         });
 
         // Wrap HeadlessSessionHost so collaboration MCP tools see already-open desktop AwAcpSessionController
-        // tabs without spawning a duplicate headless ACP subprocess for the same ProjectItem.
+        // tabs without spawning a duplicate headless ACP subprocess for the same ProjectItem, and wire
+        // HeadlessHostWorkspace.SessionHostResolver lazily so remote handoff never adds cold-startup cost (#470).
+        services.Replace(ServiceDescriptor.Singleton<IHostWorkspaceRuntime>(static sp =>
+        {
+            var workspace = sp.GetRequiredService<HeadlessHostWorkspace>();
+            workspace.SessionHostResolver = () => sp.GetService<IRuntimeSessionHost>();
+            return workspace;
+        }));
         services.Replace(ServiceDescriptor.Singleton<IRuntimeSessionHost>(static sp =>
         {
             var workspace = sp.GetRequiredService<HeadlessHostWorkspace>();
+            workspace.SessionHostResolver = () => sp.GetService<IRuntimeSessionHost>();
             var headlessHost = new HeadlessSessionHost(
                 sp.GetRequiredService<HeadlessAcpManager>(),
                 sp.GetRequiredService<IAgentScanner>(),
