@@ -418,6 +418,35 @@ public sealed class ProvidersTests : IDisposable
         Assert.Equal("https://oc.example/v1", doc.RootElement.GetProperty("provider").GetProperty("octopus").GetProperty("options").GetProperty("baseURL").GetString());
     }
 
+    [Theory]
+    [InlineData("http://127.0.0.1:5103", "http://127.0.0.1:5103/v1")]
+    [InlineData("https://api.deepseek.com/anthropic", "https://api.deepseek.com/anthropic/v1")]
+    [InlineData("https://gw.example/v1", "https://gw.example/v1")]
+    [InlineData("https://gw.example/v1/", "https://gw.example/v1")]
+    public void Materialize_opencode_anthropic_ensures_v1_base_url(string inputBaseUrl, string expectedBaseUrl)
+    {
+        var opencode = _catalog.Find("opencode")!;
+        var provider = new ModelProviderRecord
+        {
+            Id = "oc-anthropic",
+            Name = "OpenCode Anthropic",
+            Protocol = ProviderProtocol.Anthropic,
+            BaseUrl = inputBaseUrl,
+            Models =
+            [
+                new ManagedModelSpec { Id = "claude-sonnet-4-6", DisplayName = "Claude Sonnet", Enabled = true },
+            ],
+        };
+
+        var result = _materializer.Materialize(opencode, provider, "sk-ant-secret");
+        Assert.True(result.Environment.TryGetValue("OPENCODE_CONFIG_CONTENT", out var providerJson));
+
+        using var doc = JsonDocument.Parse(providerJson!);
+        var octopus = doc.RootElement.GetProperty("provider").GetProperty("octopus");
+        Assert.Equal("@ai-sdk/anthropic", octopus.GetProperty("npm").GetString());
+        Assert.Equal(expectedBaseUrl, octopus.GetProperty("options").GetProperty("baseURL").GetString());
+    }
+
     [Fact]
     public void Materialize_tunnel_points_to_loopback_with_placeholder_token_and_zero_real_keys()
     {

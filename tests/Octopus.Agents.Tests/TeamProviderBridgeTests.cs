@@ -114,6 +114,17 @@ public sealed class TeamProviderBridgeTests
                 Assert.Contains("[DONE]", body, StringComparison.Ordinal);
             }
 
+            // Bare /messages path (e.g. @ai-sdk/anthropic) is normalized to /v1/messages
+            using (var bareMsgReq = new HttpRequestMessage(HttpMethod.Post, anthropicEndpoint.BaseUrl + "/messages"))
+            {
+                bareMsgReq.Headers.TryAddWithoutValidation("x-api-key", anthropicEndpoint.LocalApiKey);
+                bareMsgReq.Content = new StringContent("{\"model\":\"claude-sonnet-4-6\",\"stream\":true}", Encoding.UTF8, "application/json");
+                using var bareMsgResp = await client.SendAsync(bareMsgReq);
+                Assert.Equal(HttpStatusCode.OK, bareMsgResp.StatusCode);
+                var body = await bareMsgResp.Content.ReadAsStringAsync();
+                Assert.Contains("team-ok", body, StringComparison.Ordinal);
+            }
+
             // Valid OpenAI Bearer -> hits /v1/teams/tm_bridge_1/ai/v1/responses
             using (var oaiReq = new HttpRequestMessage(HttpMethod.Post, openAiEndpoint.BaseUrl + "/responses"))
             {
@@ -125,13 +136,15 @@ public sealed class TeamProviderBridgeTests
                 Assert.Contains("resp_1", body, StringComparison.Ordinal);
             }
 
-            Assert.Equal(3, upstreamCalls);
+            Assert.Equal(4, upstreamCalls);
             Assert.Equal("/v1/teams/tm_bridge_1/ai/v1/messages", receivedPaths[0]);
             Assert.Equal("/v1/teams/tm_bridge_1/ai/v1/messages", receivedPaths[1]);
-            Assert.Equal("/v1/teams/tm_bridge_1/ai/v1/responses", receivedPaths[2]);
+            Assert.Equal("/v1/teams/tm_bridge_1/ai/v1/messages", receivedPaths[2]);
+            Assert.Equal("/v1/teams/tm_bridge_1/ai/v1/responses", receivedPaths[3]);
             Assert.Equal("Bearer oa1.initial-token", receivedAuthHeaders[0]);
             Assert.Equal("Bearer oa1.refreshed-token", receivedAuthHeaders[1]);
             Assert.Equal("Bearer oa1.refreshed-token", receivedAuthHeaders[2]);
+            Assert.Equal("Bearer oa1.refreshed-token", receivedAuthHeaders[3]);
             Assert.All(receivedApiKeyHeaders, h => Assert.Null(h));
 
             bridge.InvalidateTeam("tm_bridge_1");

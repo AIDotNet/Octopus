@@ -311,9 +311,10 @@ public sealed class TeamGatewayLoopbackProxy : IAsyncDisposable
 
             using var linkedCts = CancellationTokenSource.CreateLinkedTokenSource(shutdownToken, accountToken);
 
-            // Target: <serverBaseUrl>/v1/teams/{teamId}/ai{relativePath}
+            // Target: <serverBaseUrl>/v1/teams/{teamId}/ai{normalizedPath}
             var baseStr = _serverBaseUrl.AbsoluteUri.TrimEnd('/');
-            var targetUrl = $"{baseStr}/v1/teams/{Uri.EscapeDataString(_teamId)}/ai{relativePath}";
+            var normalizedPath = NormalizeRelativePath(relativePath);
+            var targetUrl = $"{baseStr}/v1/teams/{Uri.EscapeDataString(_teamId)}/ai{normalizedPath}";
 
             using var upstreamReq = new HttpRequestMessage(new HttpMethod(req.HttpMethod), targetUrl);
             upstreamReq.Headers.Authorization = new AuthenticationHeaderValue("Bearer", ticket);
@@ -427,6 +428,32 @@ public sealed class TeamGatewayLoopbackProxy : IAsyncDisposable
             try { resp.Close(); } catch { }
         }
     }
+
+    internal static string NormalizeRelativePath(string rawPathAndQuery)
+    {
+        if (string.IsNullOrEmpty(rawPathAndQuery))
+        {
+            return "/";
+        }
+
+        var relative = rawPathAndQuery.StartsWith('/') ? rawPathAndQuery : "/" + rawPathAndQuery;
+        var queryIndex = relative.IndexOfAny(['?', '#']);
+        var path = queryIndex >= 0 ? relative[..queryIndex] : relative;
+        var suffix = queryIndex >= 0 ? relative[queryIndex..] : "";
+
+        return MatchesSegmentPrefix(path, "/messages")
+            || MatchesSegmentPrefix(path, "/chat/completions")
+            || MatchesSegmentPrefix(path, "/responses")
+            || MatchesSegmentPrefix(path, "/models")
+                ? "/v1" + path + suffix
+                : relative;
+    }
+
+    private static bool MatchesSegmentPrefix(string path, string prefix) =>
+        path.Equals(prefix, StringComparison.OrdinalIgnoreCase)
+        || (path.StartsWith(prefix, StringComparison.OrdinalIgnoreCase)
+            && path.Length > prefix.Length
+            && path[prefix.Length] == '/');
 
     private static bool TryExtractGrantAndPath(string rawUrl, out string grantToken, out string relativePath)
     {

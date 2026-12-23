@@ -313,7 +313,8 @@ public sealed class ProviderMaterializer
         };
         if (!string.IsNullOrWhiteSpace(effectiveBaseUrl))
         {
-            optionsObj["baseURL"] = effectiveBaseUrl;
+            // @ai-sdk/anthropic appends /messages directly to baseURL instead of /v1/messages.
+            optionsObj["baseURL"] = NormalizeOpenCodeBaseUrl(provider.Protocol, effectiveBaseUrl);
         }
         if (provider.Headers.Count > 0)
         {
@@ -362,6 +363,20 @@ public sealed class ProviderMaterializer
         var unsets = cap.UnsetEnv.Where(k => !env.ContainsKey(k)).ToList();
         var prefix = string.IsNullOrWhiteSpace(cap.ModelPrefix) ? $"{OpenCodeProviderId}/" : cap.ModelPrefix;
         return new ProviderMaterialization(env, unsets, prefix, null);
+    }
+
+    private static string NormalizeOpenCodeBaseUrl(ProviderProtocol protocol, string baseUrl)
+    {
+        var trimmed = baseUrl.Trim().TrimEnd('/');
+        if (protocol != ProviderProtocol.Anthropic || string.IsNullOrWhiteSpace(trimmed))
+        {
+            return trimmed;
+        }
+
+        return trimmed.EndsWith("/v1", StringComparison.OrdinalIgnoreCase)
+            || trimmed.EndsWith("/messages", StringComparison.OrdinalIgnoreCase)
+                ? trimmed
+                : trimmed + "/v1";
     }
 
     private ProviderMaterialization MaterializeKimiHome(

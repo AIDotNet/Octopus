@@ -166,21 +166,41 @@ public sealed class CoWorkGatewayProxyTests
         }
     }
 
-    [Fact]
-    public void BuildTargetUri_preserves_path_prefix_and_query_string()
+    [Theory]
+    [InlineData("https://octoterm.si/v1/ai", "/messages", "https://octoterm.si/v1/ai/v1/messages")]
+    [InlineData("https://octoterm.si/v1/ai", "/messages?beta=true", "https://octoterm.si/v1/ai/v1/messages?beta=true")]
+    [InlineData("https://octoterm.si/v1/ai", "/messages/count_tokens", "https://octoterm.si/v1/ai/v1/messages/count_tokens")]
+    [InlineData("https://octoterm.si/v1/ai", "/messages/count_tokens?beta=true", "https://octoterm.si/v1/ai/v1/messages/count_tokens?beta=true")]
+    [InlineData("https://octoterm.si/v1/ai", "/v1/messages", "https://octoterm.si/v1/ai/v1/messages")]
+    [InlineData("https://octoterm.si/v1/ai", "/v1/messages?beta=true", "https://octoterm.si/v1/ai/v1/messages?beta=true")]
+    [InlineData("https://octoterm.si/v1/ai", "/v1/messages/count_tokens", "https://octoterm.si/v1/ai/v1/messages/count_tokens")]
+    [InlineData("https://octoterm.si/v1/ai", "/v1/responses", "https://octoterm.si/v1/ai/v1/responses")]
+    [InlineData("https://octoterm.si/v1/ai", "/responses", "https://octoterm.si/v1/ai/v1/responses")]
+    [InlineData("https://octoterm.si/v1/ai", "/responses/resp_123", "https://octoterm.si/v1/ai/v1/responses/resp_123")]
+    [InlineData("https://octoterm.si/v1/ai", "/chat/completions", "https://octoterm.si/v1/ai/v1/chat/completions")]
+    [InlineData("https://octoterm.si/v1/ai", "/v1/chat/completions", "https://octoterm.si/v1/ai/v1/chat/completions")]
+    [InlineData("https://octoterm.si/v1/ai", "/models", "https://octoterm.si/v1/ai/v1/models")]
+    [InlineData("https://octoterm.si/v1/ai", "/models/claude-sonnet-4-6", "https://octoterm.si/v1/ai/v1/models/claude-sonnet-4-6")]
+    [InlineData("https://octoterm.si/v1/ai", "/v1/models", "https://octoterm.si/v1/ai/v1/models")]
+    [InlineData("https://octoterm.si/v1/ai/", "/v1/models", "https://octoterm.si/v1/ai/v1/models")]
+    [InlineData("https://octoterm.si/v1/ai", "/messages_custom", "https://octoterm.si/v1/ai/messages_custom")]
+    [InlineData("https://octoterm.si/v1/ai", "/health", "https://octoterm.si/v1/ai/health")]
+    [InlineData("https://octoterm.si/v1/ai", "/v1beta/models", "https://octoterm.si/v1/ai/v1beta/models")]
+    [InlineData("https://nextco.work", "/messages", "https://nextco.work/v1/messages")]
+    [InlineData("https://nextco.work", "/v1/messages", "https://nextco.work/v1/messages")]
+    [InlineData("https://example.com/v1", "/messages", "https://example.com/v1/messages")]
+    [InlineData("https://example.com/v1", "/v1/messages", "https://example.com/v1/messages")]
+    [InlineData("https://example.com/api_v1", "/v1/messages", "https://example.com/api_v1/v1/messages")]
+    [InlineData("https://example.com/v1", "/v1", "https://example.com/v1")]
+    [InlineData("https://example.com/v1", "/v1?x=1", "https://example.com/v1?x=1")]
+    public void BuildTargetUri_normalizes_bare_paths_and_preserves_prefix(string baseUrl, string rawPathAndQuery, string expected)
     {
-        var withPrefix = CoWorkGatewayProxy.BuildTargetUri(new Uri("https://octoterm.si/v1/ai"), "/v1/messages?beta=true");
-        Assert.Equal("https://octoterm.si/v1/ai/v1/messages?beta=true", withPrefix.AbsoluteUri);
-
-        var withTrailingSlash = CoWorkGatewayProxy.BuildTargetUri(new Uri("https://octoterm.si/v1/ai/"), "/v1/models");
-        Assert.Equal("https://octoterm.si/v1/ai/v1/models", withTrailingSlash.AbsoluteUri);
-
-        var rootBase = CoWorkGatewayProxy.BuildTargetUri(new Uri("https://nextco.work"), "/v1/messages");
-        Assert.Equal("https://nextco.work/v1/messages", rootBase.AbsoluteUri);
+        var actual = CoWorkGatewayProxy.BuildTargetUri(new Uri(baseUrl), rawPathAndQuery);
+        Assert.Equal(expected, actual.AbsoluteUri);
     }
 
     [Fact]
-    public async Task Proxy_preserves_octopus_v1_ai_path_prefix_when_forwarding()
+    public async Task Proxy_normalizes_bare_api_paths_and_preserves_v1_ai_prefix_without_double_v1()
     {
         var ct = TestContext.Current.CancellationToken;
         var upstreamPort = FreePort();
@@ -213,15 +233,29 @@ public sealed class CoWorkGatewayProxyTests
         proxy.EnsureStarted();
 
         using var client = new HttpClient();
-        using (var req = new HttpRequestMessage(HttpMethod.Post, proxy.AnthropicBaseUrl + "/v1/messages"))
+        (string Path, string Expected)[] cases =
+        [
+            ("/messages", "/v1/ai/v1/messages"),
+            ("/messages?beta=true", "/v1/ai/v1/messages?beta=true"),
+            ("/messages/count_tokens", "/v1/ai/v1/messages/count_tokens"),
+            ("/v1/messages", "/v1/ai/v1/messages"),
+            ("/v1/responses", "/v1/ai/v1/responses"),
+            ("/responses", "/v1/ai/v1/responses"),
+            ("/chat/completions", "/v1/ai/v1/chat/completions"),
+            ("/models", "/v1/ai/v1/models"),
+        ];
+
+        foreach (var (path, _) in cases)
         {
+            using var req = new HttpRequestMessage(HttpMethod.Post, proxy.AnthropicBaseUrl + path);
             req.Headers.TryAddWithoutValidation("x-api-key", proxy.LocalApiKey);
             req.Content = new StringContent("{\"model\":\"claude-haiku-4-5\"}", Encoding.UTF8, "application/json");
             using var resp = await client.SendAsync(req, ct);
             Assert.Equal(HttpStatusCode.OK, resp.StatusCode);
         }
 
-        Assert.Equal(["/v1/ai/v1/messages"], receivedRawUrls);
+        Assert.Equal(cases.Select(c => c.Expected).ToArray(), receivedRawUrls);
+        Assert.DoesNotContain(receivedRawUrls, url => url.Contains("/v1/v1/", StringComparison.OrdinalIgnoreCase));
 
         serverCts.Cancel();
         upstreamListener.Stop();
