@@ -10,6 +10,17 @@
     position: relative;
 }
 
+/* Zero-size focus sink: receives focus back when the prompt TOC panel unmounts so the tab root's
+   keyboard shortcuts stay alive. Must not affect layout or hit-testing. */
+.aw-prompt-toc-focus-sink {
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
+    outline: none;
+}
+
 /* ==================== Slim IDE Conversation Header (01 & 02 PNGs) ==================== */
 .aw-agent-header {
     display: flex;

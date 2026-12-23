@@ -9,6 +9,7 @@
 @using StreamMark.AwAUI.Extensions
 
 <div class="aw-agent-tab" data-slot="agent-gui-tab-view" @onkeydown="HandleTabViewKeyDown">
+    <AwPromptTocFocusSink ElementRef="@_tocFocusSinkRef" />
     <AwAgentConversationHeaderView State="@State"
                                    Actions="@HeaderActions"
                                    OnActivateCollabParent="@OnActivateCollabParent"
@@ -1182,6 +1183,9 @@
 
     private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _promptTocFilterRef = new();
 
+    // Receives focus back after the TOC panel unmounts, so the root @onkeydown shortcuts stay alive.
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _tocFocusSinkRef = new();
+
     private void HandleTogglePromptToc(PointerEvent e) => HandleTogglePromptTocCore();
 
     private void HandleClosePromptToc(PointerEvent e)
@@ -1189,6 +1193,7 @@
         e.StopPropagation();
         State.ClosePromptToc();
         Invalidate();
+        RestoreFocusAfterPromptTocClose();
     }
 
     private void HandleClosePromptTocMask(PointerEvent e)
@@ -1196,6 +1201,7 @@
         e.StopPropagation();
         State.ClosePromptToc();
         Invalidate();
+        RestoreFocusAfterPromptTocClose();
     }
 
     private void HandlePromptTocPrev(PointerEvent e)
@@ -1224,6 +1230,7 @@
             e.StopPropagation();
             State.ClosePromptToc();
             Invalidate();
+            RestoreFocusAfterPromptTocClose();
         }
     }
 
@@ -1235,6 +1242,7 @@
             e.StopPropagation();
             State.ClosePromptToc();
             Invalidate();
+            RestoreFocusAfterPromptTocClose();
             return;
         }
 
@@ -1285,6 +1293,18 @@
         {
             Root?.RequestAfterLayout(FocusPromptTocFilter);
         }
+        else
+        {
+            RestoreFocusAfterPromptTocClose();
+        }
+    }
+
+    private void RestoreFocusAfterPromptTocClose()
+    {
+        // Closing the panel removes the filter input that held focus; focus would otherwise land
+        // outside this subtree and the root @onkeydown shortcuts (Alt+O, Esc) stop working until
+        // the user clicks back in. Hand focus to the zero-size sink div instead.
+        Root?.RequestAfterLayout(() => _tocFocusSinkRef.Current?.Focus());
     }
 
     private void FocusPromptTocFilter()
