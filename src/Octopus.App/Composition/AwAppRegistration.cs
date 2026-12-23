@@ -209,6 +209,8 @@ internal static class AwAppRegistration
             sp.GetRequiredService<AwPlatformServices>().Dispatcher,
             sp.GetService<TimeProvider>()));
 
+        services.TryAddSingleton<SystemConnectivityMonitor>();
+
         // Resolve RemoteHostRuntime (and its 38-dependency HeadlessHostWorkspace) lazily on demand so cold startup
         // skips it completely when both LAN and Relay hosting are disabled.
         services.AddSingleton(static sp => new Lazy<RemoteHostRuntime>(sp.GetRequiredService<RemoteHostRuntime>));

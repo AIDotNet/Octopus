@@ -944,6 +944,8 @@
     <unit id="SettingsRemoteRelayStateSignIn"><segment><source>Sign in to the relay first</source><target state="translated">先登录中转服务</target></segment></unit>
     <unit id="SettingsRemoteRelayInsecure"><segment><source>This address is not encrypted (http): the sign-in is sent in the clear. Use it only for a relay on this computer or a network you trust.</source><target state="translated">这个地址没有加密（http），登录凭据会明文发送。只用于本机或你信任的网络里的中转。</target></segment></unit>
     <unit id="SettingsRemoteHostsViaRelay"><segment><source>Through the relay</source><target state="translated">经中转</target></segment></unit>
+    <unit id="SettingsRemoteHostsPreferLan"><segment><source>Prefer direct LAN connections</source><target state="translated">优先局域网直连</target></segment></unit>
+    <unit id="SettingsRemoteHostsPreferLanHint"><segment><source>Try a verified local connection over Wi-Fi or Ethernet. If unavailable, use the configured route. Turn off to use only configured routes on the next connection.</source><target state="translated">在 Wi-Fi 或有线局域网中优先直连已验证的主机。直连不可用时自动回退。关闭后，下次连接只使用原有线路。</target></segment></unit>
     <unit id="NewProjectRemoteDescription"><segment><source>Add a folder on {0} as a project. Terminals and agents of the project start on that computer.</source><target state="translated">把 {0} 上的一个目录添加为项目，项目下的终端和智能体都在那台电脑上启动。</target></segment></unit>
     <unit id="NewProjectSshDescription"><segment><source>Add a folder on {0} as a project. Terminals of the project open there over SSH.</source><target state="translated">把 {0} 上的一个目录添加为项目，项目下的终端会通过 SSH 在那个目录里打开。</target></segment></unit>
     <unit id="FolderBrowserTitle"><segment><source>Choose folder</source><target state="translated">选择文件夹</target></segment></unit>

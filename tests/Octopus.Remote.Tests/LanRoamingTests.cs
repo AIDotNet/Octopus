@@ -20,6 +20,70 @@ public sealed class LanRoamingTests
     private static readonly TimeSpan Limit = TimeSpan.FromSeconds(8);
 
     [Fact]
+    public async Task Desktop_network_changes_use_all_local_links_and_keep_the_original_route_for_reconnect()
+    {
+        await using var fixture = new Network(DeviceKind.Desktop);
+        var original = await fixture.ConnectAsync();
+        var ethernet = IPAddress.Parse("10.33.12.4");
+        fixture.Connections.SetLanNetworks([(ethernet, 24), (Phone, 22)]);
+        await fixture.Connections.ProbeAndReconnectAsync();
+        Assert.NotSame(original, fixture.Current);
+        Assert.Equal(LanEndpoint, fixture.Connections.ActiveLanAddress(fixture.Peer.Id));
+        Assert.Equal([Original, Local], fixture.Dials.ToArray());
+        Assert.Single(fixture.Queries);
+
+        await fixture.Connections.DisconnectAsync(fixture.Peer.Id);
+        fixture.Connections.SetLanNetworks([(ethernet, 24)]);
+        await fixture.ConnectAsync();
+        Assert.Null(fixture.Connections.ActiveLanAddress(fixture.Peer.Id));
+        Assert.Equal([Original, Local, Original], fixture.Dials.ToArray());
+        Assert.Equal($"ws://{Original}:{Port}/", Assert.Single(fixture.Peer.Addresses));
+    }
+
+    [Theory]
+    [InlineData(true, Local)]
+    [InlineData(false, Original)]
+    public async Task Desktop_prefers_a_saved_on_link_address_only_when_enabled(bool prefer, string expected)
+    {
+        await using var fixture = new Network(DeviceKind.Desktop) { SupportsMetrics = false };
+        fixture.Peer.Addresses.Add(LanEndpoint);
+        fixture.Peer.PreferLan = prefer;
+        fixture.Connections.SetLanNetworks([(Phone, 22)]);
+        await fixture.ConnectAsync();
+        Assert.Equal(expected, Assert.Single(fixture.Dials));
+        Assert.Equal(2, fixture.Peer.Addresses.Count);
+    }
+
+    [Fact]
+    public async Task Desktop_never_dials_another_local_interface_or_invalid_network()
+    {
+        await using var fixture = new Network(DeviceKind.Desktop);
+        var original = await fixture.ConnectAsync();
+        fixture.Connections.SetLanNetworks([(Phone, 22), (IPAddress.Parse(Local), 24)]);
+        await fixture.Connections.ProbeAndReconnectAsync();
+        fixture.Connections.SetLanNetworks([(Phone, 0), (Phone, 31), (IPAddress.Loopback, 8), (IPAddress.IPv6Loopback, 24)]);
+        await fixture.Connections.ProbeAndReconnectAsync();
+        Assert.Same(original, fixture.Current);
+        Assert.Equal(Original, Assert.Single(fixture.Dials));
+        Assert.Single(fixture.Queries);
+    }
+
+    [Fact]
+    public async Task A_desktop_network_change_invalidates_a_pending_upgrade_even_on_the_same_subnet()
+    {
+        await using var fixture = new Network(DeviceKind.Desktop) { HoldLan = true };
+        var original = await fixture.ConnectAsync();
+        fixture.Connections.SetLanNetworks([(Phone, 22)]);
+        var probe = fixture.Connections.ProbeAndReconnectAsync();
+        await fixture.DialStarted.Task.WaitAsync(Limit, TestContext.Current.CancellationToken);
+        fixture.Connections.SetLanNetworks([(Phone, 22)]);
+        fixture.Release.TrySetResult();
+        await probe.WaitAsync(Limit, TestContext.Current.CancellationToken);
+        Assert.Same(original, fixture.Current);
+        Assert.Null(fixture.Peer.LastLanAddress);
+    }
+
+    [Fact]
     public async Task Wifi_arrival_upgrades_a_live_connection_and_caches_only_the_verified_address()
     {
         await using var fixture = new Network();
@@ -445,12 +509,12 @@ public sealed class LanRoamingTests
         private readonly CancellationTokenSource _stop = new();
         private static readonly DeviceDescription Desktop = new("Test host", DeviceKind.Desktop);
 
-        public Network()
+        public Network(DeviceKind kind = DeviceKind.Phone)
         {
             var store = new PairedPeerStore(null);
             Peer = store.Add(_host.PublicKey, Desktop, [$"ws://{Original}:{Port}/"]);
             Connections = new RemoteHostConnections(() => Task.FromResult(_phone), () => store,
-                () => new DeviceDescription("Test phone", DeviceKind.Phone),
+                () => new DeviceDescription("Test client", kind),
                 new HelloMessage { Capabilities = [RemoteMethods.CapabilitySystemMetrics, RemoteMethods.CapabilityHostSettings] }, this)
             {
                 Dial = DialAsync,

@@ -1,8 +1,11 @@
+using System.Net;
+using System.Net.NetworkInformation;
 using Octopus.Agents.Providers;
 using Octopus.Core.Agents;
 using Octopus.Platform;
 using Octopus.Remote.Client;
 using Octopus.Remote.Security;
+using Octopus.Runtime;
 using Octopus.Storage;
 
 namespace Octopus.App.Remote;
@@ -78,6 +81,12 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
 {
     private readonly RemoteIdentityProvider _localIdentity;
     private readonly ISettingsStore _settings;
+    private readonly Lock _networkMonitoringGate = new();
+    private SystemConnectivityMonitor? _connectivityMonitor;
+    private Action<string>? _connectivityChangedHandler;
+    private Action<string>? _stateChangedStartHandler;
+    private long _networkChangeGeneration;
+    private int _networkMonitoringDisposed;
     internal string? LocalDeviceId => _localIdentity.LoadedDeviceId;
     internal string LocalDeviceName => string.IsNullOrWhiteSpace(_settings.Current.Remote.DeviceName)
         ? Environment.MachineName
@@ -117,6 +126,153 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
             LlmProxy = new RemoteLlmProxyHandler(new LocalProviderTunnelResolver(providers, cowork), grantStorePath: Path.Combine(identity.Folder, "llm-grants.tsv"));
         }
     }
+
+    // Called once by the desktop app, before connecting the current project. With no saved hosts,
+    // defer OS hooks and interface enumeration until the first pairing.
+    internal Task StartNetworkMonitoringAsync(SystemConnectivityMonitor monitor)
+    {
+        if (Volatile.Read(ref _networkMonitoringDisposed) != 0)
+        {
+            return Task.CompletedTask;
+        }
+
+        var networkGate = new Lock();
+        Task RefreshAsync(bool cancelStuckConnecting)
+        {
+            if (Volatile.Read(ref _networkMonitoringDisposed) != 0)
+            {
+                return Task.CompletedTask;
+            }
+
+            // Serialize reads so an old snapshot cannot overwrite a newer one.
+            lock (networkGate)
+            {
+                if (Volatile.Read(ref _networkMonitoringDisposed) != 0)
+                {
+                    return Task.CompletedTask;
+                }
+
+                SetLanNetworks(SelectLanNetworks(RemoteHostRuntime.ReadLanCandidates()));
+            }
+            return ProbeAndReconnectAsync(cancelStuckConnecting: cancelStuckConnecting);
+        }
+
+        async Task OnNetworkChangedAsync()
+        {
+            var generation = Interlocked.Increment(ref _networkChangeGeneration);
+            try
+            {
+                if (Volatile.Read(ref _networkMonitoringDisposed) != 0)
+                {
+                    return;
+                }
+
+                // The monitor reports the leading edge of a burst. Invalidate pending upgrades now, then
+                // read the settled addresses after the notifications it coalesces (e.g. DHCP renewal).
+                SetLanNetworks([]);
+                await Task.Delay(SystemConnectivityMonitor.CoalesceMilliseconds).ConfigureAwait(false);
+                if (Volatile.Read(ref _networkMonitoringDisposed) != 0
+                    || Volatile.Read(ref _networkChangeGeneration) != generation)
+                {
+                    return;
+                }
+
+                await RefreshAsync(cancelStuckConnecting: true).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or OperationCanceledException)
+            {
+                // Expected during shutdown.
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.TraceWarning($"RemoteClientRuntime network refresh failed: {ex.Message}");
+            }
+        }
+
+        void ConnectivityHandler(string reason) => _ = OnNetworkChangedAsync();
+        var start = new Lazy<Task>(() => Task.Run(async () =>
+        {
+            try
+            {
+                lock (_networkMonitoringGate)
+                {
+                    if (Volatile.Read(ref _networkMonitoringDisposed) != 0)
+                    {
+                        return;
+                    }
+
+                    _connectivityMonitor = monitor;
+                    _connectivityChangedHandler = ConnectivityHandler;
+                    monitor.ConnectivityChanged += ConnectivityHandler;
+                }
+
+                monitor.EnsureStarted();
+                await RefreshAsync(cancelStuckConnecting: false).ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or OperationCanceledException)
+            {
+                // Expected during shutdown.
+            }
+            catch (Exception ex)
+            {
+                System.Diagnostics.Trace.TraceWarning($"RemoteClientRuntime network monitoring startup failed: {ex.Message}");
+            }
+        }));
+
+        void StateHandler(string hostId)
+        {
+            if (Volatile.Read(ref _networkMonitoringDisposed) == 0)
+            {
+                _ = start.Value;
+            }
+        }
+
+        lock (_networkMonitoringGate)
+        {
+            if (Volatile.Read(ref _networkMonitoringDisposed) != 0)
+            {
+                return Task.CompletedTask;
+            }
+
+            _stateChangedStartHandler = StateHandler;
+            StateChanged += StateHandler;
+        }
+
+        return Hosts.Peers.Count == 0 ? Task.CompletedTask : start.Value;
+    }
+
+    protected override void OnDisposing()
+    {
+        Interlocked.Exchange(ref _networkMonitoringDisposed, 1);
+        SystemConnectivityMonitor? monitor;
+        Action<string>? connectivityHandler;
+        Action<string>? stateHandler;
+        lock (_networkMonitoringGate)
+        {
+            monitor = _connectivityMonitor;
+            connectivityHandler = _connectivityChangedHandler;
+            stateHandler = _stateChangedStartHandler;
+            _connectivityMonitor = null;
+            _connectivityChangedHandler = null;
+            _stateChangedStartHandler = null;
+        }
+
+        if (stateHandler is not null)
+        {
+            StateChanged -= stateHandler;
+        }
+
+        if (monitor is not null && connectivityHandler is not null)
+        {
+            monitor.ConnectivityChanged -= connectivityHandler;
+        }
+    }
+
+    internal static IEnumerable<(IPAddress Address, int PrefixLength)> SelectLanNetworks(IEnumerable<RemoteHostRuntime.LanCandidate> candidates) =>
+        candidates.Where(c => c.InterfaceType is NetworkInterfaceType.Wireless80211 or NetworkInterfaceType.Ethernet
+                or NetworkInterfaceType.GigabitEthernet or NetworkInterfaceType.FastEthernetFx or NetworkInterfaceType.FastEthernetT)
+            .Where(c => !RemoteHostRuntime.IsVirtual(c))
+            .Select(c => (c.Address, c.PrefixLength));
 
     private sealed class LocalProviderTunnelResolver(
         IModelProviderService providers,

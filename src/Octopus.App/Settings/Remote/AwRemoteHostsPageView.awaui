@@ -92,6 +92,17 @@
                             {
                                 <text class="octo-settings-mono">@captured.RouteSummary</text>
                             }
+                            @if (captured.PreferLan.HasValue)
+                            {
+                                <div class="octo-row-inline" style="gap: 6px;">
+                                    <div data-slot="remote-host-prefer-lan">
+                                        <AwA.Arc.Switch Checked="@(captured.PreferLan == true)"
+                                                        CheckedChanged="@(v => SetPreferLan(captured.Id, v))" />
+                                    </div>
+                                    <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsPreferLan)</text>
+                                    <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsPreferLanHint)" />
+                                </div>
+                            }
                             @if (!string.IsNullOrWhiteSpace(captured.Error))
                             {
                                 <text style="font-size: var(--arc-type-xs); color: var(--arc-danger);">@captured.Error</text>
@@ -135,7 +146,8 @@
         bool IsCloud,
         bool Online,
         bool Connecting,
-        string? Error = null);
+        string? Error = null,
+        bool? PreferLan = null);
 
     public ISettingsStore? Settings { get; set; }
 
@@ -235,9 +247,7 @@
                 var state = client.StateOf(peer.Id);
                 var throughRelay = client.IsThroughRelay(peer.Id);
                 var isCloud = peer.Kind == DeviceKind.Cloud || string.Equals(peer.Via, PairedVia.Account, StringComparison.Ordinal);
-                var route = throughRelay || peer.Addresses.Count == 0
-                    ? AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsViaRelay)
-                    : peer.Addresses.FirstOrDefault() ?? string.Empty;
+                var route = AwRemoteHostBridge.HostRouteSummary(client, peer, throughRelay);
                 _hosts.Add(new RemoteHostRow(
                     peer.Id,
                     string.IsNullOrWhiteSpace(peer.Name) ? peer.Id : peer.Name,
@@ -245,7 +255,8 @@
                     isCloud,
                     Online: state == RemoteHostState.Connected,
                     Connecting: state == RemoteHostState.Connecting,
-                    Error: client.ErrorOf(peer.Id)));
+                    Error: client.ErrorOf(peer.Id),
+                    PreferLan: client.GetLanPreference(peer.Id)));
             }
         }
         else if (EffectiveBridge is { } bridge)
@@ -274,11 +285,15 @@
         Revision++;
     }
 
-    private void OnBridgeChanged(object? sender, EventArgs e) => ReloadHosts();
+    private void OnBridgeChanged(object? sender, EventArgs e) => OnClientHostsChanged();
 
-    private void OnClientStateChanged(string _) => ReloadHosts();
+    private void OnClientStateChanged(string _) => OnClientHostsChanged();
 
-    private void OnClientHostsChanged() => ReloadHosts();
+    private void OnClientHostsChanged() =>
+        AwSettingsUiThread.Post(() =>
+        {
+            if (_mounted) ReloadHosts();
+        });
 
     private void OnLanguageChanged(object? sender, string _) => LangVersion++;
 
@@ -386,6 +401,31 @@
             {
                 IsPairing = false;
             }
+        }
+    }
+
+    private void SetPreferLan(string hostId, bool enabled)
+    {
+        if (EffectiveClientRuntime is { } client)
+        {
+            _ = SetPreferLanAsync(client, hostId, enabled);
+        }
+    }
+
+    private async Task SetPreferLanAsync(RemoteClientRuntime client, string hostId, bool enabled)
+    {
+        try
+        {
+            await client.SetLanPreferenceAsync(hostId, enabled).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or ObjectDisposedException)
+        {
+            AwSettingsUiThread.Post(() =>
+            {
+                if (!_mounted) return;
+                ErrorBanner = ex.Message;
+                ReloadHosts();
+            });
         }
     }
 

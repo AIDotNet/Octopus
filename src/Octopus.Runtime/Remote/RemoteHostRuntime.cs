@@ -594,10 +594,29 @@ public sealed class RemoteHostRuntime : IDisposable
     public IReadOnlyList<string> LanAddresses()
     {
         if (_service?.LanPort is not { } port) return [];
-        var candidates = new List<LanCandidate>();
+        var selected = SelectLanAddresses(ReadLanCandidates(), port);
+        return selected.Count > 0 ? selected : [$"ws://{IPAddress.Loopback}:{port}"];
+    }
+
+    internal readonly record struct LanCandidate(
+        IPAddress Address, string Name, string Description, NetworkInterfaceType InterfaceType, bool HasGateway, int PrefixLength = 0);
+
+    internal static IReadOnlyList<LanCandidate> ReadLanCandidates()
+    {
+        NetworkInterface[] networks;
         try
         {
-            foreach (var network in NetworkInterface.GetAllNetworkInterfaces())
+            networks = NetworkInterface.GetAllNetworkInterfaces();
+        }
+        catch (Exception error) when (error is NetworkInformationException or NotSupportedException or SocketException)
+        {
+            return [];
+        }
+
+        var candidates = new List<LanCandidate>();
+        foreach (var network in networks)
+        {
+            try
             {
                 if (network.OperationalStatus != OperationalStatus.Up || network.NetworkInterfaceType == NetworkInterfaceType.Loopback) continue;
                 var properties = network.GetIPProperties();
@@ -606,17 +625,37 @@ public sealed class RemoteHostRuntime : IDisposable
                 {
                     if (address.Address.AddressFamily == AddressFamily.InterNetwork && LocalNetwork.IsLocal(address.Address))
                     {
-                        candidates.Add(new LanCandidate(address.Address, network.Name, network.Description, network.NetworkInterfaceType, hasGateway));
+                        candidates.Add(new LanCandidate(
+                            address.Address, network.Name, network.Description, network.NetworkInterfaceType, hasGateway, address.PrefixLength));
                     }
                 }
             }
+            catch (Exception error) when (error is NetworkInformationException or NotSupportedException or SocketException)
+            {
+                // A disappearing adapter should not hide the other links.
+                continue;
+            }
         }
-        catch (NetworkInformationException) { }
-        var selected = SelectLanAddresses(candidates, port);
-        return selected.Count > 0 ? selected : [$"ws://{IPAddress.Loopback}:{port}"];
+        return candidates;
     }
 
-    internal readonly record struct LanCandidate(IPAddress Address, string Name, string Description, NetworkInterfaceType InterfaceType, bool HasGateway);
+    internal static bool IsVirtual(LanCandidate c)
+    {
+        if (c.InterfaceType is NetworkInterfaceType.Tunnel or NetworkInterfaceType.Loopback) return true;
+        var name = c.Name;
+        var desc = c.Description;
+        return ContainsAny(name, "docker", "br-", "veth", "virbr", "vmnet", "vbox", "utun", "awdl", "llw", "bridge", "tailscale", "wg", "tun", "tap", "wsl", "vethernet")
+            || ContainsAny(desc, "virtual", "vmware", "virtualbox", "hyper-v", "wsl", "docker", "loopback", "tunnel", "vpn", "wireguard", "tailscale", "zerotier");
+    }
+
+    private static bool ContainsAny(string text, params ReadOnlySpan<string> needles)
+    {
+        foreach (var needle in needles)
+        {
+            if (text.Contains(needle, StringComparison.OrdinalIgnoreCase)) return true;
+        }
+        return false;
+    }
 
     /// <summary>
     /// Ranks reachable physical LAN interfaces ahead of Tailscale mesh addresses and other virtual bridges/tunnels
@@ -647,24 +686,6 @@ public sealed class RemoteHostRuntime : IDisposable
             IsCgnat(c.Address)
             || ContainsAny(c.Name, "tailscale")
             || ContainsAny(c.Description, "tailscale");
-
-        static bool IsVirtual(LanCandidate c)
-        {
-            if (c.InterfaceType is NetworkInterfaceType.Tunnel or NetworkInterfaceType.Loopback) return true;
-            var name = c.Name;
-            var desc = c.Description;
-            return ContainsAny(name, "docker", "br-", "veth", "virbr", "vmnet", "vbox", "utun", "awdl", "llw", "bridge", "tailscale", "wg", "tun", "tap", "wsl", "vethernet")
-                || ContainsAny(desc, "virtual", "vmware", "virtualbox", "hyper-v", "wsl", "docker", "loopback", "tunnel", "vpn", "wireguard", "tailscale", "zerotier");
-        }
-
-        static bool ContainsAny(string text, params ReadOnlySpan<string> needles)
-        {
-            foreach (var needle in needles)
-            {
-                if (text.Contains(needle, StringComparison.OrdinalIgnoreCase)) return true;
-            }
-            return false;
-        }
 
         static int Rank(LanCandidate c)
         {
