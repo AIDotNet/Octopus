@@ -157,6 +157,10 @@
 
     public Action<string>? OnRemoveItem { get; set; }
 
+    public Action<string>? OnMoveUp { get; set; }
+
+    public Action<string>? OnMoveDown { get; set; }
+
     private AwQueuedPromptsState? _subscribedState;
     private bool _dirtyWhileHidden;
 
@@ -184,7 +188,9 @@
         && (OnClear is not null) == (next.OnClear is not null)
         && (OnSendNow is not null) == (next.OnSendNow is not null)
         && (OnEditItem is not null) == (next.OnEditItem is not null)
-        && (OnRemoveItem is not null) == (next.OnRemoveItem is not null);
+        && (OnRemoveItem is not null) == (next.OnRemoveItem is not null)
+        && (OnMoveUp is not null) == (next.OnMoveUp is not null)
+        && (OnMoveDown is not null) == (next.OnMoveDown is not null);
 
     protected override void AdoptProps(global::AwAUI.UI.Component other)
     {
@@ -198,6 +204,8 @@
         OnSendNow = next.OnSendNow;
         OnEditItem = next.OnEditItem;
         OnRemoveItem = next.OnRemoveItem;
+        OnMoveUp = next.OnMoveUp;
+        OnMoveDown = next.OnMoveDown;
         if (IsMounted)
         {
             SyncStateSubscription();
@@ -300,12 +308,14 @@
     private void HandleMoveUp(string id)
     {
         State.MoveUp(id);
+        OnMoveUp?.Invoke(id);
         Invalidate();
     }
 
     private void HandleMoveDown(string id)
     {
         State.MoveDown(id);
+        OnMoveDown?.Invoke(id);
         Invalidate();
     }
 

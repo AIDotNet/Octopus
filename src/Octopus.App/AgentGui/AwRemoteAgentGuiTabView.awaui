@@ -206,7 +206,13 @@
                             OnCopyDetail="@OnCopyMessageText" />
 
         <AwAgentQueuedPromptsTrayView State="@State.Session.QueuedPrompts"
-                                      CanResume="@(!State.Session.Composer.IsTurnActive)" />
+                                      CanResume="@(!State.Session.Composer.IsTurnActive)"
+                                      OnClear="@HandleClearQueue"
+                                      OnSendNow="@HandleSendQueuedNow"
+                                      OnEditItem="HandleEditQueuedItem"
+                                      OnRemoveItem="@HandleRemoveQueuedItem"
+                                      OnMoveUp="@HandleMoveQueuedUp"
+                                      OnMoveDown="@HandleMoveQueuedDown" />
 
         <AwAgentComposerView @key="@("agent-composer")"
                              State="@State.Session.Composer"
@@ -252,6 +258,16 @@
     public Action<AwComposerSendPayload>? OnEnqueue { get; set; }
 
     public Action? OnStop { get; set; }
+
+    public Action? OnClearQueue { get; set; }
+
+    public Action<string>? OnSendQueuedNow { get; set; }
+
+    public Action<string>? OnRemoveQueuedItem { get; set; }
+
+    public Action<string>? OnMoveQueuedUp { get; set; }
+
+    public Action<string>? OnMoveQueuedDown { get; set; }
 
     public Action? OnPickAttachment { get; set; }
 
@@ -331,6 +347,61 @@
         }
 
         OnSend?.Invoke(payload);
+    }
+
+    // The tray already updates the mirrored queue; these forward the action to the host, which owns the real queue (#479).
+    private void HandleClearQueue()
+    {
+        if (!State.IsTeamReadOnlyViewer)
+        {
+            OnClearQueue?.Invoke();
+        }
+    }
+
+    private void HandleSendQueuedNow(AwQueuedPromptItem item)
+    {
+        if (!State.IsTeamReadOnlyViewer && !string.IsNullOrWhiteSpace(item.Id))
+        {
+            OnSendQueuedNow?.Invoke(item.Id);
+        }
+    }
+
+    private void HandleRemoveQueuedItem(string id)
+    {
+        if (!State.IsTeamReadOnlyViewer)
+        {
+            OnRemoveQueuedItem?.Invoke(id);
+        }
+    }
+
+    private void HandleMoveQueuedUp(string id)
+    {
+        if (!State.IsTeamReadOnlyViewer)
+        {
+            OnMoveQueuedUp?.Invoke(id);
+        }
+    }
+
+    private void HandleMoveQueuedDown(string id)
+    {
+        if (!State.IsTeamReadOnlyViewer)
+        {
+            OnMoveQueuedDown?.Invoke(id);
+        }
+    }
+
+    private void HandleEditQueuedItem(AwQueuedPromptItem item)
+    {
+        if (State.IsTeamReadOnlyViewer)
+        {
+            return;
+        }
+
+        // The host only mirrors preview text, so editing pulls it back into the composer and drops the host's copy.
+        State.Session.QueuedPrompts.Remove(item.Id);
+        OnRemoveQueuedItem?.Invoke(item.Id);
+        State.Session.Composer.InputText = !string.IsNullOrWhiteSpace(item.FullTooltip) ? item.FullTooltip : item.PreviewText;
+        Invalidate();
     }
 
     private void HandleComposerEnqueue(AwComposerSendPayload payload)

@@ -829,6 +829,11 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             OnSend = payload => { _ = SendRemotePromptAsync(hostId, item.Id, payload, remoteState); },
             OnEnqueue = payload => { _ = SendRemotePromptAsync(hostId, item.Id, payload, remoteState); },
             OnStop = () => { _ = CancelRemoteTurnAsync(hostId, item.Id); },
+            OnClearQueue = () => { _ = ManageRemoteQueueAsync(hostId, item.Id, AcpQueueActions.Clear, promptId: null); },
+            OnSendQueuedNow = promptId => { _ = ManageRemoteQueueAsync(hostId, item.Id, AcpQueueActions.SendNow, promptId); },
+            OnRemoveQueuedItem = promptId => { _ = ManageRemoteQueueAsync(hostId, item.Id, AcpQueueActions.Remove, promptId); },
+            OnMoveQueuedUp = promptId => { _ = ManageRemoteQueueAsync(hostId, item.Id, AcpQueueActions.MoveUp, promptId); },
+            OnMoveQueuedDown = promptId => { _ = ManageRemoteQueueAsync(hostId, item.Id, AcpQueueActions.MoveDown, promptId); },
             OnRefreshModels = () => { _ = RefreshRemoteModelsAsync(sessionEntry); },
             OnEngineTabSelected = engineId => PreviewRemoteEngineInPicker(sessionEntry, engineId),
             OnSwitchAgent = (engineId, modelId) => { _ = SwitchRemoteAgentAsync(sessionEntry, engineId, modelId); },
@@ -1843,6 +1848,28 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         }
         catch (Exception)
         {
+        }
+    }
+
+    private async Task ManageRemoteQueueAsync(string hostId, string itemId, string action, string? promptId)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(hostId) || string.IsNullOrWhiteSpace(itemId))
+        {
+            return;
+        }
+
+        if (GetConnectedClient(hostId) is not { } client)
+        {
+            return;
+        }
+
+        try
+        {
+            await client.ManageQueueAsync(itemId, action, promptId, _disposeCts.Token).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException or ObjectDisposedException)
+        {
+            // The next host snapshot restores the real queue, so a failed action is not left half-applied in the mirror.
         }
     }
 
