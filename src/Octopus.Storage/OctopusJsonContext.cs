@@ -20,7 +20,7 @@ namespace Octopus.Storage;
     ReadCommentHandling = JsonCommentHandling.Skip,
     AllowTrailingCommas = true,
     UnmappedMemberHandling = JsonUnmappedMemberHandling.Skip,
-    Converters = [typeof(OctopusJsonContext.KindConverter), typeof(OctopusJsonContext.ProjectItemSortModeConverter), typeof(OctopusJsonContext.SessionOutcomeConverter), typeof(OctopusJsonContext.SessionStatusFilterConverter), typeof(OctopusJsonContext.PluginSourceConverter), typeof(OctopusJsonContext.FileAccessConverter), typeof(OctopusJsonContext.TunnelKindConverter), typeof(OctopusJsonContext.AccountOriginConverter), typeof(OctopusJsonContext.ProviderProtocolConverter), typeof(OctopusJsonContext.ModelSlotTierConverter), typeof(OctopusJsonContext.WorkspaceTaskKindConverter), typeof(OctopusJsonContext.WorkspaceSyncStateConverter), typeof(OctopusJsonContext.AgentSurfaceConverter), typeof(OctopusJsonContext.AgentUpdatePolicyConverter), typeof(OctopusJsonContext.AcpAdapterPolicyConverter), typeof(OctopusJsonContext.AcpPermissionStrategyConverter), typeof(OctopusJsonContext.CollabIsolationModeConverter), typeof(OctopusJsonContext.BotChatKindConverter), typeof(OctopusJsonContext.BotChatStatusConverter), typeof(OctopusJsonContext.BotWorkItemStatusConverter), typeof(OctopusJsonContext.BotWorkItemPriorityConverter), typeof(OctopusJsonContext.BotGroupReplyModeKindConverter), typeof(OctopusJsonContext.BotGroupCollabModeConverter), typeof(OctopusJsonContext.BotGroupTurnStatusConverter), typeof(OctopusJsonContext.BotGroupTurnVerificationStateConverter), typeof(OctopusJsonContext.SandboxProviderKindConverter), typeof(OctopusJsonContext.SandboxNetworkPolicyConverter), typeof(OctopusJsonContext.SandboxLifecyclePolicyConverter), typeof(OctopusJsonContext.SandboxWorktreeModeConverter), typeof(OctopusJsonContext.SandboxGitMountModeConverter), typeof(OctopusJsonContext.SandboxInstanceStateConverter), typeof(OctopusJsonContext.OnboardingStatusConverter), typeof(OctopusJsonContext.OnboardingStepConverter), typeof(OctopusJsonContext.ProjectScheduleKindConverter), typeof(OctopusJsonContext.ProjectScheduleMisfirePolicyConverter), typeof(OctopusJsonContext.ProjectScheduleRunStatusConverter)])]
+    Converters = [typeof(OctopusJsonContext.KindConverter), typeof(OctopusJsonContext.ProjectItemSortModeConverter), typeof(OctopusJsonContext.SessionOutcomeConverter), typeof(OctopusJsonContext.SessionStatusFilterConverter), typeof(OctopusJsonContext.PluginSourceConverter), typeof(OctopusJsonContext.FileAccessConverter), typeof(OctopusJsonContext.TunnelKindConverter), typeof(OctopusJsonContext.AccountOriginConverter), typeof(OctopusJsonContext.ProviderProtocolConverter), typeof(OctopusJsonContext.ModelSlotTierConverter), typeof(OctopusJsonContext.WorkspaceTaskKindConverter), typeof(OctopusJsonContext.WorkspaceSyncStateConverter), typeof(OctopusJsonContext.AgentSurfaceConverter), typeof(OctopusJsonContext.AgentUpdatePolicyConverter), typeof(OctopusJsonContext.AcpAdapterPolicyConverter), typeof(OctopusJsonContext.AcpPermissionStrategyConverter), typeof(OctopusJsonContext.CollabIsolationModeConverter), typeof(OctopusJsonContext.BotChatKindConverter), typeof(OctopusJsonContext.BotChatStatusConverter), typeof(OctopusJsonContext.BotWorkItemStatusConverter), typeof(OctopusJsonContext.BotWorkItemPriorityConverter), typeof(OctopusJsonContext.BotGroupReplyModeKindConverter), typeof(OctopusJsonContext.BotGroupCollabModeConverter), typeof(OctopusJsonContext.BotGroupTurnStatusConverter), typeof(OctopusJsonContext.BotGroupTurnVerificationStateConverter), typeof(OctopusJsonContext.BotDelegationScopeConverter), typeof(OctopusJsonContext.BotDelegationTaskStatusConverter), typeof(OctopusJsonContext.BotDelegationDirectionConverter), typeof(OctopusJsonContext.BotDelegationAuditActionConverter), typeof(OctopusJsonContext.RemoteBotDiscoveryStatusConverter), typeof(OctopusJsonContext.SandboxProviderKindConverter), typeof(OctopusJsonContext.SandboxNetworkPolicyConverter), typeof(OctopusJsonContext.SandboxLifecyclePolicyConverter), typeof(OctopusJsonContext.SandboxWorktreeModeConverter), typeof(OctopusJsonContext.SandboxGitMountModeConverter), typeof(OctopusJsonContext.SandboxInstanceStateConverter), typeof(OctopusJsonContext.OnboardingStatusConverter), typeof(OctopusJsonContext.OnboardingStepConverter), typeof(OctopusJsonContext.ProjectScheduleKindConverter), typeof(OctopusJsonContext.ProjectScheduleMisfirePolicyConverter), typeof(OctopusJsonContext.ProjectScheduleRunStatusConverter)])]
 [JsonSerializable(typeof(ProjectsDocument))]
 [JsonSerializable(typeof(ProjectSchedulesDocument))]
 [JsonSerializable(typeof(AppSettingsModel))]
@@ -33,6 +33,11 @@ namespace Octopus.Storage;
 [JsonSerializable(typeof(BotGroupsDocument))]
 [JsonSerializable(typeof(BotGroupRoomDocument))]
 [JsonSerializable(typeof(BotTurnTokenUsage))]
+[JsonSerializable(typeof(BotDelegationsDocument))]
+[JsonSerializable(typeof(BotDelegationGrant))]
+[JsonSerializable(typeof(BotDelegationTask))]
+[JsonSerializable(typeof(BotDelegationAuditEntry))]
+[JsonSerializable(typeof(RemoteBotDiscoveryItem))]
 [JsonSerializable(typeof(BotChannelStateDocument))]
 [JsonSerializable(typeof(BotChannelBinding))]
 [JsonSerializable(typeof(ChannelCapabilities))]
@@ -104,6 +109,16 @@ public sealed partial class OctopusJsonContext : JsonSerializerContext
     public sealed class BotGroupTurnStatusConverter() : JsonStringEnumConverter<BotGroupTurnStatus>(JsonNamingPolicy.CamelCase);
 
     public sealed class BotGroupTurnVerificationStateConverter() : JsonStringEnumConverter<BotGroupTurnVerificationState>(JsonNamingPolicy.CamelCase);
+
+    public sealed class BotDelegationScopeConverter() : JsonStringEnumConverter<BotDelegationScope>(JsonNamingPolicy.CamelCase);
+
+    public sealed class BotDelegationTaskStatusConverter() : JsonStringEnumConverter<BotDelegationTaskStatus>(JsonNamingPolicy.CamelCase);
+
+    public sealed class BotDelegationDirectionConverter() : JsonStringEnumConverter<BotDelegationDirection>(JsonNamingPolicy.CamelCase);
+
+    public sealed class BotDelegationAuditActionConverter() : JsonStringEnumConverter<BotDelegationAuditAction>(JsonNamingPolicy.CamelCase);
+
+    public sealed class RemoteBotDiscoveryStatusConverter() : JsonStringEnumConverter<RemoteBotDiscoveryStatus>(JsonNamingPolicy.CamelCase);
 
     public sealed class SandboxProviderKindConverter() : JsonStringEnumConverter<SandboxProviderKind>(JsonNamingPolicy.CamelCase);
 

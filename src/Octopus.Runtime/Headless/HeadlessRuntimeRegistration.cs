@@ -339,13 +339,20 @@ public static class HeadlessRuntimeRegistration
             sp.GetRequiredService<MediaModule>(),
             () => sp.GetService<IRuntimeSessionHost>(),
             groups: () => sp.GetService<IBotGroupService>()));
+        services.AddSingleton(sp => new CrossHostBotDelegationService(
+            sp.GetRequiredService<RemoteClientRuntime>(),
+            sp.GetRequiredService<IAppPaths>(),
+            sp.GetRequiredService<IBotService>(),
+            sessionHost: () => sp.GetService<IRuntimeSessionHost>(),
+            time: sp.GetService<TimeProvider>()));
         services.AddSingleton(sp => new BotScheduleMcpServer(
             sp.GetRequiredService<IBotService>(),
             sp.GetRequiredService<BotScheduler>(),
             channelRuntime: () => sp.GetService<BotChannelRuntime>(),
             sessionHost: () => sp.GetService<IRuntimeSessionHost>(),
             agentCatalog: () => sp.GetService<IAgentCatalog>(),
-            agentScanner: () => sp.GetService<IAgentScanner>())
+            agentScanner: () => sp.GetService<IAgentScanner>(),
+            crossHostDelegation: () => sp.GetService<CrossHostBotDelegationService>())
         {
             GroupServiceProvider = () => sp.GetService<IBotGroupService>(),
         });

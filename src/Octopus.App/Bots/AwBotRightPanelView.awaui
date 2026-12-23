@@ -297,6 +297,10 @@
 
                         @if (!AwBotUiHelpers.IsRemote(bot))
                         {
+                            <AwBotCrossHostDelegationSection @key="@($"cross-host-{bot.Id}")"
+                                                             Bot="@bot"
+                                                             Bridge="@Bridge" />
+
                             <div class="octo-col" style="gap: 6px;">
                                 <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsSectionSoulMemory)</text>
                                 <div class="octo-bot-group-box inset-seps">

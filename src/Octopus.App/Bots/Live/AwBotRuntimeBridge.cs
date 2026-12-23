@@ -103,6 +103,9 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         ?? _ownedBotScheduleMcp
         ?? (AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<BotScheduleMcpServer>() : null);
 
+    public Octopus.App.Bots.Remote.CrossHostBotDelegationService? CrossHostDelegation =>
+        AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<Octopus.App.Bots.Remote.CrossHostBotDelegationService>() : null;
+
     /// <summary>Optional delegate resolving a connected <see cref="RemoteHostClient"/> from a Bot's <see cref="BotDefinition.HostDeviceKey"/>.</summary>
     public Func<string?, RemoteHostClient?>? RemoteHostClientResolver { get; set; }
 

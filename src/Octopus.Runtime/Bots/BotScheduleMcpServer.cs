@@ -36,7 +36,10 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
         "work_item_list, work_item_update, work_item_set_status, and work_item_delete to track tasks, progress, schedules, and decisions needing the owner on this bot's Home panel and Calendar. " +
         "Bot management & cross-bot delegation: use bot_list to inspect existing bots, bot_create to create and hot-load a new bot immediately without restarting Octopus, " +
         "bot_send_message to hand off work to another bot so the working session stays inside the target bot's own workspace, " +
-        "and bot_read_chat to inspect a target bot's working session status and latest reply without moving it into your workspace.";
+        "and bot_read_chat to inspect a target bot's working session status and latest reply without moving it into your workspace. " +
+        "Cross-host delegation: use bot_discover_remote to list paired remote/Cloud hosts and Bots with authorization status, " +
+        "bot_delegate_remote to delegate an authorized task with automatic redacted result return, bot_delegation_status to inspect status/reports, " +
+        "and bot_delegation_cancel to cancel an in-flight remote task.";
 
     private readonly object _gate = new();
     private Dictionary<string, string> _openChatOwners = new(StringComparer.Ordinal);
@@ -48,6 +51,7 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
     private readonly Func<IRuntimeSessionHost?>? _sessionHost;
     private readonly Func<IAgentCatalog?>? _agentCatalog;
     private readonly Func<IAgentScanner?>? _agentScanner;
+    private readonly Func<Remote.CrossHostBotDelegationService?>? _crossHostDelegation;
     private readonly TimeProvider _time;
     private bool _disposed;
 
@@ -64,7 +68,8 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
         Func<Channels.BotChannelRuntime?>? channelRuntime = null,
         Func<IRuntimeSessionHost?>? sessionHost = null,
         Func<IAgentCatalog?>? agentCatalog = null,
-        Func<IAgentScanner?>? agentScanner = null)
+        Func<IAgentScanner?>? agentScanner = null,
+        Func<Remote.CrossHostBotDelegationService?>? crossHostDelegation = null)
     {
         _bots = bots;
         _scheduler = scheduler;
@@ -72,6 +77,7 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
         _sessionHost = sessionHost;
         _agentCatalog = agentCatalog;
         _agentScanner = agentScanner;
+        _crossHostDelegation = crossHostDelegation;
         _time = time ?? TimeProvider.System;
         _server = new CollabMcpServer(ServerName, Instructions, BuildToolSchemas);
         _server.AttachHandler(this);
@@ -360,16 +366,19 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
         cancellationToken.ThrowIfCancellationRequested();
         if (HostDispatcher.CheckAccess())
         {
-            return await CallOnUiAsync(callerItemId, toolName, arguments).ConfigureAwait(true);
+            return await CallOnUiWithCancellationAsync(callerItemId, toolName, arguments, cancellationToken).ConfigureAwait(true);
         }
         return await HostDispatcher.InvokeAsync(() =>
         {
             cancellationToken.ThrowIfCancellationRequested();
-            return CallOnUiAsync(callerItemId, toolName, arguments);
+            return CallOnUiWithCancellationAsync(callerItemId, toolName, arguments, cancellationToken);
         }).WaitAsync(cancellationToken).ConfigureAwait(false);
     }
 
-    internal Task<JsonObject> CallOnUiAsync(string callerItemId, string toolName, JsonObject? args)
+    internal Task<JsonObject> CallOnUiAsync(string callerItemId, string toolName, JsonObject? args) =>
+        CallOnUiWithCancellationAsync(callerItemId, toolName, args, CancellationToken.None);
+
+    internal Task<JsonObject> CallOnUiWithCancellationAsync(string callerItemId, string toolName, JsonObject? args, CancellationToken ct)
     {
         var bot = FindOpenBotByChatId(callerItemId);
         if (bot is null)
@@ -399,6 +408,10 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
                 "bot_create" => Task.FromResult(CreateBotTool(bot, args)),
                 "bot_send_message" => SendMessageToBotAsync(bot, callerItemId, args),
                 "bot_read_chat" => Task.FromResult(ReadBotChat(bot, args)),
+                "bot_discover_remote" => DiscoverRemoteBotsAsync(bot, ct),
+                "bot_delegate_remote" => DelegateRemoteBotAsync(bot, callerItemId, args, ct),
+                "bot_delegation_status" => Task.FromResult(GetRemoteDelegationStatus(bot, args)),
+                "bot_delegation_cancel" => CancelRemoteDelegationAsync(args, ct),
                 _ => Task.FromResult(Error($"Unknown tool: {toolName}")),
             };
         }
@@ -1577,7 +1590,9 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
         return result;
     }
 
-    public static JsonArray BuildToolSchemas() => new(
+    public static JsonArray BuildToolSchemas()
+    {
+        var tools = new JsonArray(
         Tool(
             "schedule_create",
             "Schedule a prompt to run in this bot later. Give `cron` for a recurring run (standard 5-field cron in the owner's local time, e.g. \"3 9 * * *\" every day at 09:03, \"0 9 * * 1-5\" weekdays at 09:00) or `run_at` for a single run (ISO 8601 local date-time, e.g. \"2026-12-10T15:30\"). Optionally bind to a work item (`work_item_id`) and set `starts_at`, `ends_at`, `max_runs`, and `stop_when_closed` (default true) so follow-ups appear on the Bot calendar and stop automatically when done.",
@@ -1885,6 +1900,12 @@ public sealed partial class BotScheduleMcpServer : ICollabToolHandler, IDisposab
                 },
                 ["required"] = new JsonArray("target_bot", "chat_id"),
             }));
+        foreach (var schema in BuildCrossHostDelegationToolSchemas())
+        {
+            tools.Add((JsonNode)schema);
+        }
+        return tools;
+    }
 
     private static JsonObject Tool(string name, string description, JsonObject inputSchema) => new()
     {

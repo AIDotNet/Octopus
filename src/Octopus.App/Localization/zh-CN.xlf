@@ -3448,5 +3448,26 @@
     <unit id="AgentGuiPermissionQuickAuto"><segment><source>Auto</source><target state="translated">自动</target></segment></unit>
     <unit id="AgentGuiPermissionQuickDontAsk"><segment><source>Don't ask</source><target state="translated">不再询问</target></segment></unit>
     <unit id="AgentGuiPermissionQuickFull"><segment><source>Full access</source><target state="translated">完全访问</target></segment></unit>
+    <unit id="BotCrossHostSectionTitle"><segment><source>Cross-host delegation</source><target state="translated">跨主机委派</target></segment></unit>
+    <unit id="BotCrossHostRefresh"><segment><source>Refresh</source><target state="translated">刷新</target></segment></unit>
+    <unit id="BotCrossHostEmptyHosts"><segment><source>No paired remote or Cloud hosts found.</source><target state="translated">暂未发现已配对的远程或云端主机。</target></segment></unit>
+    <unit id="BotCrossHostStatusAuthorized"><segment><source>Authorized</source><target state="translated">已授权</target></segment></unit>
+    <unit id="BotCrossHostStatusUnauthorized"><segment><source>Unauthorized</source><target state="translated">未授权</target></segment></unit>
+    <unit id="BotCrossHostStatusOffline"><segment><source>Offline</source><target state="translated">离线</target></segment></unit>
+    <unit id="BotCrossHostStatusUnsupported"><segment><source>Unsupported</source><target state="translated">不支持</target></segment></unit>
+    <unit id="BotCrossHostScopeReadOnly"><segment><source>Read-only</source><target state="translated">只读</target></segment></unit>
+    <unit id="BotCrossHostScopeWorkspace"><segment><source>Workspace</source><target state="translated">工作区</target></segment></unit>
+    <unit id="BotCrossHostScopeCustom"><segment><source>Custom</source><target state="translated">自定义</target></segment></unit>
+    <unit id="BotCrossHostGrant"><segment><source>Grant</source><target state="translated">授权</target></segment></unit>
+    <unit id="BotCrossHostRevoke"><segment><source>Revoke</source><target state="translated">撤销</target></segment></unit>
+    <unit id="BotCrossHostRecentTasks"><segment><source>Recent tasks</source><target state="translated">最近任务</target></segment></unit>
+    <unit id="BotCrossHostAuditLog"><segment><source>Audit log</source><target state="translated">审计记录</target></segment></unit>
+    <unit id="BotCrossHostCancel"><segment><source>Cancel</source><target state="translated">取消</target></segment></unit>
+    <unit id="BotCrossHostAutoReturned"><segment><source>Returned</source><target state="translated">已回传</target></segment></unit>
+    <unit id="BotCrossHostNoTasks"><segment><source>No cross-host tasks yet.</source><target state="translated">暂无跨主机委派任务。</target></segment></unit>
+    <unit id="BotCrossHostNoAudit"><segment><source>No audit records yet.</source><target state="translated">暂无审计记录。</target></segment></unit>
+    <unit id="BotCrossHostActiveGrants"><segment><source>Active grants</source><target state="translated">已授权规则</target></segment></unit>
+    <unit id="BotCrossHostNoGrants"><segment><source>No active grants (deny by default).</source><target state="translated">暂无有效授权（默认拒绝）。</target></segment></unit>
+    <unit id="BotCrossHostCloudTag"><segment><source>Cloud</source><target state="translated">云端</target></segment></unit>
   </file>
 </xliff>

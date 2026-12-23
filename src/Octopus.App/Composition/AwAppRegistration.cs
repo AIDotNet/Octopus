@@ -201,7 +201,8 @@ internal static class AwAppRegistration
             channelRuntime: () => sp.GetService<BotChannelRuntime>(),
             sessionHost: () => sp.GetService<IRuntimeSessionHost>(),
             agentCatalog: () => sp.GetService<IAgentCatalog>(),
-            agentScanner: () => sp.GetService<IAgentScanner>())
+            agentScanner: () => sp.GetService<IAgentScanner>(),
+            crossHostDelegation: () => sp.GetService<Octopus.App.Bots.Remote.CrossHostBotDelegationService>())
         {
             GroupServiceProvider = () => sp.GetService<IBotGroupService>(),
         });
