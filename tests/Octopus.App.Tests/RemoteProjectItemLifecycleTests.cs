@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using System.Text;
+using AwAUI.Headless;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.App.AgentGui;
@@ -28,6 +29,47 @@ namespace Octopus.App.Tests;
 
 public sealed class RemoteProjectItemLifecycleTests
 {
+    [ThreadStatic]
+    private static HeadlessPlatform? s_platform;
+
+    [Fact]
+    public void Projects_changed_on_other_threads_update_the_sidebar_on_the_ui_thread_only()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = RemoteHarness.Create(ct);
+        var uiThread = Environment.CurrentManagedThreadId;
+        var foreignThreads = new ConcurrentBag<int>();
+        harness.Runtime.SidebarState.Changed += (_, _) =>
+        {
+            if (Environment.CurrentManagedThreadId != uiThread)
+            {
+                foreignThreads.Add(Environment.CurrentManagedThreadId);
+            }
+        };
+
+        var folder = Directory.CreateTempSubdirectory("octopus-sidebar-");
+        try
+        {
+            var direct = WaitFor(Task.Run(() => harness.Projects.AddProject(folder.FullName, "direct"), ct), TimeSpan.FromSeconds(10), ct);
+            WaitUntil(() => HasChip(direct.Id), TimeSpan.FromSeconds(10), ct);
+
+            var path = folder.CreateSubdirectory("through-runtime").FullName;
+            var added = WaitFor(Task.Run(() => harness.Runtime.AddProjectAsync(path, cancellationToken: ct), ct), TimeSpan.FromSeconds(10), ct);
+            WaitUntil(() => HasChip(added.Id), TimeSpan.FromSeconds(10), ct);
+
+            WaitFor(Task.Run(() => harness.Runtime.RemoveProjectAsync(added.Id, ct), ct), TimeSpan.FromSeconds(10), ct);
+            WaitUntil(() => !HasChip(added.Id), TimeSpan.FromSeconds(10), ct);
+        }
+        finally
+        {
+            folder.Delete(recursive: true);
+        }
+
+        Assert.Empty(foreignThreads);
+
+        bool HasChip(string id) => harness.Runtime.SidebarState.Projects.Any(p => p.Id == id);
+    }
+
     [Fact]
     public void Remote_project_OpenTerminalTab_creates_item_on_host_and_attaches_with_host_id()
     {
@@ -558,11 +600,14 @@ public sealed class RemoteProjectItemLifecycleTests
         return WaitFor(task, timeout, ct);
     }
 
+    private static void PumpUi() => s_platform?.RunFrame();
+
     private static T WaitFor<T>(Task<T> task, TimeSpan timeout, CancellationToken ct)
     {
         var deadline = DateTime.UtcNow + timeout;
         while (!task.IsCompleted && DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
         {
+            PumpUi();
             Thread.Sleep(10);
         }
 
@@ -575,6 +620,7 @@ public sealed class RemoteProjectItemLifecycleTests
         var deadline = DateTime.UtcNow + timeout;
         while (!task.IsCompleted && DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
         {
+            PumpUi();
             Thread.Sleep(10);
         }
 
@@ -587,6 +633,7 @@ public sealed class RemoteProjectItemLifecycleTests
         var deadline = DateTime.UtcNow + timeout;
         while (!condition() && DateTime.UtcNow < deadline && !ct.IsCancellationRequested)
         {
+            PumpUi();
             Thread.Sleep(10);
         }
 
@@ -642,7 +689,9 @@ public sealed class RemoteProjectItemLifecycleTests
             Directory.CreateDirectory(remoteDir);
 
             AwAppHost.Reset();
-            AwAppHost.PlatformBackend = null;
+            // Without a dispatcher every thread passes for the UI thread, and remote callbacks would change the sidebar in parallel.
+            s_platform = new HeadlessPlatform();
+            AwAppHost.PlatformBackend = s_platform;
             AwAppHost.ConfigureOverrides = services =>
             {
                 services.Replace(ServiceDescriptor.Singleton<IAppPaths>(paths));

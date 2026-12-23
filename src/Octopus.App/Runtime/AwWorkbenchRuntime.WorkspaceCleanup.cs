@@ -306,7 +306,7 @@ public sealed partial class AwWorkbenchRuntime
             _ = await runtime._platformServices.Dispatcher.InvokeAsync(async () =>
             {
                 await runtime.CloseProjectItemsAsync(project, i => BelongsTo(i, workspace)).ConfigureAwait(true);
-                runtime._projects.RemoveWorkspace(project, workspace.Id);
+                await runtime.ChangeProjectsAsync(() => runtime._projects.RemoveWorkspace(project, workspace.Id)).ConfigureAwait(true);
                 return true;
             }).ConfigureAwait(false);
             await runtime._projects.FlushAsync().ConfigureAwait(false);

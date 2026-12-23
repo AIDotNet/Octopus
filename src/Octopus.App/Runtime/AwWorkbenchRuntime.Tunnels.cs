@@ -47,7 +47,7 @@ public sealed partial class AwWorkbenchRuntime
             return null;
         }
 
-        _projects.AddTunnel(project, spec);
+        await ChangeProjectsAsync(() => _projects.AddTunnel(project, spec)).ConfigureAwait(false);
         _tunnelService?.Start(project, spec);
         await _projects.FlushAsync().ConfigureAwait(false);
         RefreshTunnels();
@@ -70,7 +70,7 @@ public sealed partial class AwWorkbenchRuntime
             return null;
         }
 
-        _projects.UpdateTunnel(project, edited);
+        await ChangeProjectsAsync(() => _projects.UpdateTunnel(project, edited)).ConfigureAwait(false);
         await _projects.FlushAsync().ConfigureAwait(false);
         RefreshTunnels();
         return edited;
@@ -98,7 +98,7 @@ public sealed partial class AwWorkbenchRuntime
         }
 
         _tunnelService?.Stop(row.Spec.Id);
-        _projects.RemoveTunnel(project, row.Spec.Id);
+        await ChangeProjectsAsync(() => _projects.RemoveTunnel(project, row.Spec.Id)).ConfigureAwait(false);
         await _projects.FlushAsync().ConfigureAwait(false);
         RefreshTunnels();
         return true;

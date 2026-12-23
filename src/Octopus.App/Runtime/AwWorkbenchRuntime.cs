@@ -830,7 +830,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             _ = Task.Run(() => EnsureRemoteIdentitySafelyAsync(CancellationToken.None), CancellationToken.None);
         }
 
-        SyncFromProjectService();
+        // Startup blocks the UI thread on this method, so nothing else touches the sidebar yet and a posted sync would come too late.
+        SyncFromProjectServiceCore();
         SyncAccountState();
         SyncUpdateSnapshot();
 
@@ -862,6 +863,13 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentException.ThrowIfNullOrWhiteSpace(path);
+
+        if (!_platformServices.Dispatcher.CheckAccess())
+        {
+            return await _platformServices.Dispatcher
+                .InvokeAsync(() => AddProjectAsync(path, name, activate, cancellationToken), cancellationToken)
+                .ConfigureAwait(false);
+        }
 
         Project project;
         using (EnterSidebarSync())
@@ -896,6 +904,18 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         ObjectDisposedException.ThrowIf(_disposed, this);
         if (string.IsNullOrWhiteSpace(projectId))
         {
+            return;
+        }
+
+        if (!_platformServices.Dispatcher.CheckAccess())
+        {
+            _ = await _platformServices.Dispatcher.InvokeAsync(
+                async () =>
+                {
+                    await SelectProjectAsync(projectId, cancellationToken).ConfigureAwait(false);
+                    return true;
+                },
+                cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -985,6 +1005,18 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
+        if (!_platformServices.Dispatcher.CheckAccess())
+        {
+            _ = await _platformServices.Dispatcher.InvokeAsync(
+                async () =>
+                {
+                    await RemoveProjectAsync(projectId, cancellationToken).ConfigureAwait(false);
+                    return true;
+                },
+                cancellationToken).ConfigureAwait(false);
+            return;
+        }
+
         var removedProject = _projects.Projects.FirstOrDefault(p => string.Equals(p.Id, projectId, StringComparison.Ordinal));
         _warmProjectOrder.Remove(projectId);
         if (_projectDocks.Remove(projectId, out var dock))
@@ -1003,8 +1035,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             await _lspHost.StopWorkspaceAsync(removedProject.Path, cancellationToken, hostKey: hostKey).ConfigureAwait(false);
         }
 
-        _projects.RemoveProject(projectId);
-        SyncFromProjectService();
+        await ChangeProjectsAsync(() =>
+        {
+            _projects.RemoveProject(projectId);
+            SyncFromProjectService();
+        }).ConfigureAwait(false);
         await _projects.FlushAsync().ConfigureAwait(false);
 
         if (_projects.Current is { } current)
@@ -1080,16 +1115,19 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         var headHash = await _git.GetHeadHashAsync(targetPath, cancellationToken).ConfigureAwait(false);
-        var workspace = _projects.AddWorkspace(project, new ProjectWorkspace
+        var workspace = await ChangeProjectsAsync(() =>
         {
-            Name = branchName,
-            Branch = branchName,
-            BaseRef = baseBranch,
-            Path = targetPath,
-            InitialHead = headHash,
-        });
-
-        SyncFromProjectService();
+            var added = _projects.AddWorkspace(project, new ProjectWorkspace
+            {
+                Name = branchName,
+                Branch = branchName,
+                BaseRef = baseBranch,
+                Path = targetPath,
+                InitialHead = headHash,
+            });
+            SyncFromProjectService();
+            return added;
+        }).ConfigureAwait(false);
         await _projects.FlushAsync().ConfigureAwait(false);
         RefreshQuickJumpSources();
         NotifyStateChanged();
@@ -6439,7 +6477,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         var storedImage = StoreIconImageIfNeeded(result.ImagePath, current?.Image, "device-" + device.Id);
-        _projects.SetDeviceAppearance(deviceKey, result.Color, result.Icon, storedImage);
+        await ChangeProjectsAsync(() => _projects.SetDeviceAppearance(deviceKey, result.Color, result.Icon, storedImage)).ConfigureAwait(false);
         await _projects.FlushAsync().ConfigureAwait(false);
         RunOnUi(() =>
         {
@@ -6617,28 +6655,32 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             await SelectProjectAsync(targetProjectId, cancellationToken).ConfigureAwait(false);
             if (!string.IsNullOrWhiteSpace(request.BackendRef) && !string.IsNullOrWhiteSpace(request.AgentId))
             {
-                _projects.SetProjectAgentBackend(targetProjectId, request.AgentId, request.BackendRef);
+                await ChangeProjectsAsync(() => _projects.SetProjectAgentBackend(targetProjectId, request.AgentId, request.BackendRef))
+                    .ConfigureAwait(false);
             }
         }
 
         var agentId = string.IsNullOrWhiteSpace(request.AgentId) ? "claude" : request.AgentId;
-        if (_projects.Current is not null)
+        await ChangeProjectsAsync(() =>
         {
-            if (request.Surface == AgentSurface.Terminal)
+            if (_projects.Current is not null)
             {
-                var def = _agentCatalog.Find(agentId);
-                OpenTerminalTab(title: def?.Name ?? agentId);
+                if (request.Surface == AgentSurface.Terminal)
+                {
+                    var def = _agentCatalog.Find(agentId);
+                    OpenTerminalTab(title: def?.Name ?? agentId);
+                }
+                else
+                {
+                    OpenAgentTab(agentId);
+                }
             }
-            else
-            {
-                OpenAgentTab(agentId);
-            }
-        }
 
-        if (closeOnboarding)
-        {
-            CloseOnboarding();
-        }
+            if (closeOnboarding)
+            {
+                CloseOnboarding();
+            }
+        }).ConfigureAwait(false);
     }
 
     public void ShowUpdateCard(string version, string state = "available", string? releaseNotes = null)
@@ -6758,7 +6800,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             else
             {
                 var remoteProjectId = "remote-" + Guid.NewGuid().ToString("N")[..8];
-                project = _projects.AddRemoteProject(remoteHost, remoteProjectId, result.Path, result.Name);
+                project = await ChangeProjectsAsync(() => _projects.AddRemoteProject(remoteHost, remoteProjectId, result.Path, result.Name))
+                    .ConfigureAwait(false);
             }
 
             SyncFromProjectService();
@@ -6777,12 +6820,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 var worktreeMode = Enum.TryParse<SandboxWorktreeMode>(result.SandboxWorktreeMode, ignoreCase: true, out var parsedMode)
                     ? parsedMode
                     : SandboxWorktreeMode.PerWorktree;
-                _projects.SetProjectSandbox(project.Id, new ProjectSandboxConfig
+                await ChangeProjectsAsync(() => _projects.SetProjectSandbox(project.Id, new ProjectSandboxConfig
                 {
                     Enabled = true,
                     ProfileId = string.IsNullOrWhiteSpace(result.SandboxProfileId) ? null : result.SandboxProfileId.Trim(),
                     WorktreeMode = worktreeMode,
-                });
+                })).ConfigureAwait(false);
                 await _projects.FlushAsync().ConfigureAwait(false);
                 RunOnUi(() =>
                 {
@@ -6794,8 +6837,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return project;
         }
 
-        project = _projects.AddProject(result.Path, result.Name, sshHost: sshHost, activate: true);
-        SyncFromProjectService();
+        project = await ChangeProjectsAsync(() =>
+        {
+            var added = _projects.AddProject(result.Path, result.Name, sshHost: sshHost, activate: true);
+            SyncFromProjectService();
+            return added;
+        }).ConfigureAwait(false);
         await _projects.FlushAsync().ConfigureAwait(false);
         RefreshQuickJumpSources();
         NotifyStateChanged();
@@ -10386,7 +10433,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         {
             if (projectItem is not null)
             {
-                _projects.SetItemBackendRef(itemId, persistedBackendRef);
+                await ChangeProjectsAsync(() => _projects.SetItemBackendRef(itemId, persistedBackendRef)).ConfigureAwait(false);
             }
 
             RunOnUi(() =>
@@ -10529,23 +10576,26 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (projectItem is not null)
         {
-            _projects.SwitchItemAgent(
-                itemId,
-                resolvedId,
-                resolvedName,
-                nextLaunch,
-                acpSessionId: null,
-                previousSegment: previousSegment,
-                activeSegment: activeSegment);
-            if (persistedBackendRef is not null)
+            await ChangeProjectsAsync(() =>
             {
-                _projects.SetItemBackendRef(itemId, persistedBackendRef);
-            }
+                _projects.SwitchItemAgent(
+                    itemId,
+                    resolvedId,
+                    resolvedName,
+                    nextLaunch,
+                    acpSessionId: null,
+                    previousSegment: previousSegment,
+                    activeSegment: activeSegment);
+                if (persistedBackendRef is not null)
+                {
+                    _projects.SetItemBackendRef(itemId, persistedBackendRef);
+                }
 
-            projectItem.AgentId = resolvedId;
-            projectItem.AcpSessionId = null;
-            SyncFromProjectService();
-            NotifyStateChanged();
+                projectItem.AgentId = resolvedId;
+                projectItem.AcpSessionId = null;
+                SyncFromProjectService();
+                NotifyStateChanged();
+            }).ConfigureAwait(false);
         }
 
         try
@@ -11594,7 +11644,19 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
     }
 
-    private void SyncFromProjectService()
+    /// <summary>
+    /// Changes projects on the UI thread. AwAUI installs no synchronization context, so code after an await runs on a
+    /// pool thread, while the project lists and the sidebar are plain collections the UI thread enumerates.
+    /// </summary>
+    private Task ChangeProjectsAsync(Action change) => _platformServices.Dispatcher.InvokeAsync(change);
+
+    /// <inheritdoc cref="ChangeProjectsAsync(Action)"/>
+    private Task<T> ChangeProjectsAsync<T>(Func<T> change) =>
+        _platformServices.Dispatcher.InvokeAsync(() => Task.FromResult(change()));
+
+    private void SyncFromProjectService() => RunOnUi(SyncFromProjectServiceCore);
+
+    private void SyncFromProjectServiceCore()
     {
         if (_disposed)
         {
@@ -12059,6 +12121,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnProjectsChanged(object? sender, ProjectChangedEventArgs e)
     {
+        if (!_platformServices.Dispatcher.CheckAccess())
+        {
+            _platformServices.Dispatcher.Post(() => OnProjectsChanged(sender, e));
+            return;
+        }
+
         if (_disposed || IsSyncingSidebar || e.Kind == ProjectChangeKind.Layout)
         {
             return;
@@ -12982,7 +13050,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 if (removedWorktree)
                 {
                     await CloseWorkspaceItemsAsync(project, chosen.Id).ConfigureAwait(false);
-                    _projects.RemoveWorkspace(project, chosen.Id);
+                    await ChangeProjectsAsync(() => _projects.RemoveWorkspace(project, chosen.Id)).ConfigureAwait(false);
                     if (!isSquash)
                     {
                         // Safe delete (-d) only removes branches fully merged into target; never force-delete silently.
@@ -13045,7 +13113,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             }
 
             await TabRegistry.ReleaseAsync(item.Id).ConfigureAwait(false);
-            _projects.RemoveItem(item.Id);
+            await ChangeProjectsAsync(() => _projects.RemoveItem(item.Id)).ConfigureAwait(false);
         }
     }
 
@@ -13198,8 +13266,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return null;
         }
 
-        _projects.RelocateProject(project.Id, result.NewFolderPath);
-        SyncFromProjectService();
+        await ChangeProjectsAsync(() =>
+        {
+            _projects.RelocateProject(project.Id, result.NewFolderPath);
+            SyncFromProjectService();
+        }).ConfigureAwait(false);
         if (string.Equals(_projects.Current?.Id, project.Id, StringComparison.Ordinal))
         {
             await RefreshExplorerAsync(result.NewFolderPath, cancellationToken).ConfigureAwait(false);
@@ -13236,7 +13307,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (!result.Enabled)
         {
-            _projects.SetProjectSandbox(project.Id, null);
+            await ChangeProjectsAsync(() => _projects.SetProjectSandbox(project.Id, null)).ConfigureAwait(false);
         }
         else
         {
@@ -13253,7 +13324,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 SharedState = existing?.SharedState ?? SandboxInstanceState.NotCreated,
                 SharedPortMappings = existing is not null ? [.. existing.SharedPortMappings] : [],
             };
-            _projects.SetProjectSandbox(project.Id, updated);
+            await ChangeProjectsAsync(() => _projects.SetProjectSandbox(project.Id, updated)).ConfigureAwait(false);
         }
 
         await _projects.FlushAsync().ConfigureAwait(false);
@@ -13603,7 +13674,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        _projects.RenameProject(chip.Id, trimmed);
+        await ChangeProjectsAsync(() => _projects.RenameProject(chip.Id, trimmed)).ConfigureAwait(false);
         await _projects.FlushAsync().ConfigureAwait(false);
         RunOnUi(() =>
         {
@@ -13642,7 +13713,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         var storedImage = StoreIconImageIfNeeded(result.ImagePath, project.Image, "project-" + project.Id);
-        _projects.SetProjectAppearance(project.Id, result.Color, result.Icon, storedImage);
+        await ChangeProjectsAsync(() => _projects.SetProjectAppearance(project.Id, result.Color, result.Icon, storedImage)).ConfigureAwait(false);
         await _projects.FlushAsync().ConfigureAwait(false);
         RunOnUi(() =>
         {
@@ -13766,7 +13837,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        _projects.RenameGroup(group.Id, trimmed);
+        await ChangeProjectsAsync(() => _projects.RenameGroup(group.Id, trimmed)).ConfigureAwait(false);
         await _projects.FlushAsync().ConfigureAwait(false);
         RunOnUi(() =>
         {
@@ -13797,7 +13868,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        _projects.SetGroupColor(group.Id, result.Color);
+        await ChangeProjectsAsync(() => _projects.SetGroupColor(group.Id, result.Color)).ConfigureAwait(false);
         await _projects.FlushAsync().ConfigureAwait(false);
         RunOnUi(() =>
         {
@@ -13878,7 +13949,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        _projects.RemoveGroup(group.Id);
+        await ChangeProjectsAsync(() => _projects.RemoveGroup(group.Id)).ConfigureAwait(false);
         await _projects.FlushAsync().ConfigureAwait(false);
         RunOnUi(() =>
         {
@@ -14009,7 +14080,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         await CloseWorkspaceItemsAsync(project, ws.Id).ConfigureAwait(false);
-        _projects.RemoveWorkspace(project, ws.Id);
+        await ChangeProjectsAsync(() => _projects.RemoveWorkspace(project, ws.Id)).ConfigureAwait(false);
         await _projects.FlushAsync().ConfigureAwait(false);
         RunOnUi(() =>
         {
@@ -14040,8 +14111,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return;
         }
 
-        _projects.RenameItem(session.Id, trimmed);
-        _projects.SetItemTitle(session.Id, trimmed);
+        await ChangeProjectsAsync(() =>
+        {
+            _projects.RenameItem(session.Id, trimmed);
+            _projects.SetItemTitle(session.Id, trimmed);
+        }).ConfigureAwait(false);
         await _projects.FlushAsync().ConfigureAwait(false);
         RunOnUi(() =>
         {
@@ -16366,6 +16440,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnRemoteHostChanged(object? sender, EventArgs e)
     {
+        if (!_platformServices.Dispatcher.CheckAccess())
+        {
+            _platformServices.Dispatcher.Post(() => OnRemoteHostChanged(sender, e));
+            return;
+        }
+
         if (_disposed || IsSyncingSidebar)
         {
             return;
@@ -16474,6 +16554,12 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private void OnSshHostCatalogChanged(object? sender, EventArgs e)
     {
+        if (!_platformServices.Dispatcher.CheckAccess())
+        {
+            _platformServices.Dispatcher.Post(() => OnSshHostCatalogChanged(sender, e));
+            return;
+        }
+
         if (_disposed || IsSyncingSidebar)
         {
             return;

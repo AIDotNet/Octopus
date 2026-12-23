@@ -15,6 +15,7 @@
 @using global::Octopus.Core.Projects
 @using global::Octopus.Core.Settings
 @using global::Octopus.Platform
+@using global::Octopus.Runtime
 @using global::Octopus.Runtime.Import
 @using global::Octopus.Storage
 
@@ -1805,29 +1806,33 @@
 
             if (!string.IsNullOrWhiteSpace(trimmedPath) && EffectiveProjectService is { } projectService)
             {
-                var existing = projectService.Projects.FirstOrDefault(p =>
-                    string.Equals(p.Path, trimmedPath, StringComparison.OrdinalIgnoreCase));
-                if (existing is not null)
+                // The awaits above may have moved this off the UI thread, where project lists must not change.
+                await HostDispatcher.InvokeAsync(() =>
                 {
-                    projectId = existing.Id;
-                    trimmedName = existing.Name;
-                    projectService.SetCurrent(existing.Id);
-                }
-                else if (Directory.Exists(trimmedPath))
-                {
-                    var added = projectService.AddProject(trimmedPath, trimmedName);
-                    projectId = added.Id;
-                    trimmedName = added.Name;
-                    projectService.SetCurrent(added.Id);
-                }
+                    var existing = projectService.Projects.FirstOrDefault(p =>
+                        string.Equals(p.Path, trimmedPath, StringComparison.OrdinalIgnoreCase));
+                    if (existing is not null)
+                    {
+                        projectId = existing.Id;
+                        trimmedName = existing.Name;
+                        projectService.SetCurrent(existing.Id);
+                    }
+                    else if (Directory.Exists(trimmedPath))
+                    {
+                        var added = projectService.AddProject(trimmedPath, trimmedName);
+                        projectId = added.Id;
+                        trimmedName = added.Name;
+                        projectService.SetCurrent(added.Id);
+                    }
 
-                if (!string.IsNullOrWhiteSpace(projectId) && !string.IsNullOrWhiteSpace(backendRef))
-                {
-                    projectService.SetProjectAgentBackend(
-                        projectId,
-                        string.IsNullOrWhiteSpace(SelectedAgentId) ? "claude" : SelectedAgentId,
-                        backendRef);
-                }
+                    if (!string.IsNullOrWhiteSpace(projectId) && !string.IsNullOrWhiteSpace(backendRef))
+                    {
+                        projectService.SetProjectAgentBackend(
+                            projectId,
+                            string.IsNullOrWhiteSpace(SelectedAgentId) ? "claude" : SelectedAgentId,
+                            backendRef);
+                    }
+                }).ConfigureAwait(false);
             }
 
             EffectiveSettings?.Update(s =>

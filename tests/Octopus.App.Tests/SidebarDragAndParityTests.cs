@@ -116,7 +116,7 @@ public sealed class SidebarDragAndParityTests
     }
 
     [Fact]
-    public async Task WorkbenchRuntime_persists_sidebar_drag_reorder_and_grouping_to_project_service()
+    public void WorkbenchRuntime_persists_sidebar_drag_reorder_and_grouping_to_project_service()
     {
         var ct = TestContext.Current.CancellationToken;
         using var session = AwTestApp.Fresh();
@@ -142,7 +142,7 @@ public sealed class SidebarDragAndParityTests
 
             var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
             var projectService = AwAppHost.Get<IProjectService>();
-            await runtime.InitializeAsync(ct);
+            Pump(session, runtime.InitializeAsync(ct));
 
             var dirA = Path.Combine(session.Paths.Root, "proj-a");
             var dirB = Path.Combine(session.Paths.Root, "proj-b");
@@ -151,9 +151,9 @@ public sealed class SidebarDragAndParityTests
             Directory.CreateDirectory(dirB);
             Directory.CreateDirectory(dirC);
 
-            var pA = await runtime.AddProjectAsync(dirA, "Alpha", activate: true, ct);
-            var pB = await runtime.AddProjectAsync(dirB, "Beta", activate: false, ct);
-            var pC = await runtime.AddProjectAsync(dirC, "Gamma", activate: false, ct);
+            var pA = Pump(session, runtime.AddProjectAsync(dirA, "Alpha", activate: true, ct));
+            var pB = Pump(session, runtime.AddProjectAsync(dirB, "Beta", activate: false, ct));
+            var pC = Pump(session, runtime.AddProjectAsync(dirC, "Gamma", activate: false, ct));
 
             // Reorder Gamma before Alpha via SidebarState drag event
             Assert.True(runtime.SidebarState.ReorderProject(pC.Id, pA.Id, insertAfter: false));
@@ -250,7 +250,7 @@ public sealed class SidebarDragAndParityTests
     }
 
     [Fact]
-    public async Task WorkbenchRuntime_selecting_grouped_project_keeps_its_group_expanded_and_collapses_other_groups()
+    public void WorkbenchRuntime_selecting_grouped_project_keeps_its_group_expanded_and_collapses_other_groups()
     {
         var ct = TestContext.Current.CancellationToken;
         using var session = AwTestApp.Fresh();
@@ -273,7 +273,7 @@ public sealed class SidebarDragAndParityTests
 
             var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
             var projectService = AwAppHost.Get<IProjectService>();
-            await runtime.InitializeAsync(ct);
+            Pump(session, runtime.InitializeAsync(ct));
 
             var dirSolo = Path.Combine(session.Paths.Root, "solo");
             var dirA1 = Path.Combine(session.Paths.Root, "a1");
@@ -284,10 +284,10 @@ public sealed class SidebarDragAndParityTests
             Directory.CreateDirectory(dirA2);
             Directory.CreateDirectory(dirB1);
 
-            var pSolo = await runtime.AddProjectAsync(dirSolo, "Solo", activate: true, ct);
-            var pA1 = await runtime.AddProjectAsync(dirA1, "Alpha 1", activate: false, ct);
-            var pA2 = await runtime.AddProjectAsync(dirA2, "Alpha 2", activate: false, ct);
-            var pB1 = await runtime.AddProjectAsync(dirB1, "Beta 1", activate: false, ct);
+            var pSolo = Pump(session, runtime.AddProjectAsync(dirSolo, "Solo", activate: true, ct));
+            var pA1 = Pump(session, runtime.AddProjectAsync(dirA1, "Alpha 1", activate: false, ct));
+            var pA2 = Pump(session, runtime.AddProjectAsync(dirA2, "Alpha 2", activate: false, ct));
+            var pB1 = Pump(session, runtime.AddProjectAsync(dirB1, "Beta 1", activate: false, ct));
 
             var grpA = projectService.AddGroup("Group A", [pA1.Id, pA2.Id]);
             var grpB = projectService.AddGroup("Group B", [pB1.Id]);
@@ -300,28 +300,28 @@ public sealed class SidebarDragAndParityTests
             Assert.False(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
 
             // Selecting a project inside Group A keeps Group A expanded and Group B collapsed
-            await runtime.SelectProjectAsync(pA1.Id, ct);
+            Pump(session, runtime.SelectProjectAsync(pA1.Id, ct));
             Assert.Equal(pA1.Id, projectService.Current?.Id);
             Assert.Equal(grpA.Id, projectService.ExpandedGroupId);
             Assert.True(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
             Assert.False(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
 
             // Selecting another project inside Group A still keeps Group A expanded
-            await runtime.SelectProjectAsync(pA2.Id, ct);
+            Pump(session, runtime.SelectProjectAsync(pA2.Id, ct));
             Assert.Equal(pA2.Id, projectService.Current?.Id);
             Assert.Equal(grpA.Id, projectService.ExpandedGroupId);
             Assert.True(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
             Assert.False(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
 
             // Selecting a project inside Group B expands Group B and collapses Group A
-            await runtime.SelectProjectAsync(pB1.Id, ct);
+            Pump(session, runtime.SelectProjectAsync(pB1.Id, ct));
             Assert.Equal(pB1.Id, projectService.Current?.Id);
             Assert.Equal(grpB.Id, projectService.ExpandedGroupId);
             Assert.False(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
             Assert.True(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
 
             // Selecting an ungrouped project collapses all groups
-            await runtime.SelectProjectAsync(pSolo.Id, ct);
+            Pump(session, runtime.SelectProjectAsync(pSolo.Id, ct));
             Assert.Equal(pSolo.Id, projectService.Current?.Id);
             Assert.Null(projectService.ExpandedGroupId);
             Assert.False(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
@@ -338,7 +338,7 @@ public sealed class SidebarDragAndParityTests
     }
 
     [Fact]
-    public async Task WorkbenchRuntime_group_expansion_persists_across_background_updates_focus_session_and_external_SetCurrent()
+    public void WorkbenchRuntime_group_expansion_persists_across_background_updates_focus_session_and_external_SetCurrent()
     {
         var ct = TestContext.Current.CancellationToken;
         using var session = AwTestApp.Fresh();
@@ -361,7 +361,7 @@ public sealed class SidebarDragAndParityTests
 
             var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
             var projectService = AwAppHost.Get<IProjectService>();
-            await runtime.InitializeAsync(ct);
+            Pump(session, runtime.InitializeAsync(ct));
 
             var dirA1 = Path.Combine(session.Paths.Root, "grp-a1");
             var dirA2 = Path.Combine(session.Paths.Root, "grp-a2");
@@ -374,19 +374,19 @@ public sealed class SidebarDragAndParityTests
             Directory.CreateDirectory(dirB2);
             Directory.CreateDirectory(dirB3);
 
-            var pA1 = await runtime.AddProjectAsync(dirA1, "Alpha 1", activate: true, ct);
-            var pA2 = await runtime.AddProjectAsync(dirA2, "Alpha 2", activate: false, ct);
-            var pB1 = await runtime.AddProjectAsync(dirB1, "Beta 1", activate: false, ct);
-            var pB2 = await runtime.AddProjectAsync(dirB2, "Beta 2", activate: false, ct);
-            var pB3 = await runtime.AddProjectAsync(dirB3, "Beta 3", activate: false, ct);
+            var pA1 = Pump(session, runtime.AddProjectAsync(dirA1, "Alpha 1", activate: true, ct));
+            var pA2 = Pump(session, runtime.AddProjectAsync(dirA2, "Alpha 2", activate: false, ct));
+            var pB1 = Pump(session, runtime.AddProjectAsync(dirB1, "Beta 1", activate: false, ct));
+            var pB2 = Pump(session, runtime.AddProjectAsync(dirB2, "Beta 2", activate: false, ct));
+            var pB3 = Pump(session, runtime.AddProjectAsync(dirB3, "Beta 3", activate: false, ct));
 
             var grpA = projectService.AddGroup("Group A", [pA1.Id, pA2.Id]);
             var grpB = projectService.AddGroup("Group B", [pB1.Id, pB2.Id, pB3.Id]);
 
             var fileA1 = Path.Combine(dirA1, "a1.txt");
             var fileB3 = Path.Combine(dirB3, "b3.txt");
-            await File.WriteAllTextAsync(fileA1, "alpha", ct);
-            await File.WriteAllTextAsync(fileB3, "beta", ct);
+            Pump(session, File.WriteAllTextAsync(fileA1, "alpha", ct));
+            Pump(session, File.WriteAllTextAsync(fileB3, "beta", ct));
 
             var sessionA1 = new ProjectItem { Id = "sess-a1", Kind = ProjectItemKind.File, FilePath = fileA1, Title = "BG A1" };
             var sessionB1 = new ProjectItem { Id = "sess-b1", Kind = ProjectItemKind.Agent, AgentId = "codex", Title = "BG B1" };
@@ -398,7 +398,7 @@ public sealed class SidebarDragAndParityTests
             projectService.AddItem(pB3, sessionB3Alt, activate: false);
 
             // Start with Group A active and expanded.
-            await runtime.SelectProjectAsync(pA1.Id, ct);
+            Pump(session, runtime.SelectProjectAsync(pA1.Id, ct));
             Assert.Equal(grpA.Id, projectService.ExpandedGroupId);
             Assert.True(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
             Assert.False(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
@@ -420,7 +420,7 @@ public sealed class SidebarDragAndParityTests
             Assert.True(runtime.SidebarState.GetProjectGroup(grpB.Id)!.IsExpanded);
 
             // Selecting a project inside Group B keeps Group B expanded and Group A collapsed.
-            await runtime.SelectProjectAsync(pB2.Id, ct);
+            Pump(session, runtime.SelectProjectAsync(pB2.Id, ct));
             Assert.Equal(pB2.Id, projectService.Current?.Id);
             Assert.Equal(grpB.Id, projectService.ExpandedGroupId);
             Assert.False(runtime.SidebarState.GetProjectGroup(grpA.Id)!.IsExpanded);
@@ -461,6 +461,25 @@ public sealed class SidebarDragAndParityTests
             AppLangResources.SetLanguage("zh-CN");
             ArcThemeManager.Apply(ArcThemeState.Default);
         }
+    }
+
+    // Waits on the test thread, which owns the headless dispatcher: awaiting would leave work posted to it unpumped.
+    private static void Pump(AwTestSession session, Task task)
+    {
+        Assert.True(SpinWait.SpinUntil(
+            () =>
+            {
+                session.Platform.RunFrame();
+                return task.IsCompleted;
+            },
+            TimeSpan.FromSeconds(30)));
+        task.GetAwaiter().GetResult();
+    }
+
+    private static T Pump<T>(AwTestSession session, Task<T> task)
+    {
+        Pump(session, (Task)task);
+        return task.GetAwaiter().GetResult();
     }
 
     [Fact]
@@ -1032,7 +1051,7 @@ public sealed class SidebarDragAndParityTests
     }
 
     [Fact]
-    public async Task WorkbenchRuntime_sidebar_session_drag_to_top_persists_in_auto_and_manual_modes_without_reverting()
+    public void WorkbenchRuntime_sidebar_session_drag_to_top_persists_in_auto_and_manual_modes_without_reverting()
     {
         var ct = TestContext.Current.CancellationToken;
         using var session = AwTestApp.Fresh();
@@ -1055,11 +1074,11 @@ public sealed class SidebarDragAndParityTests
 
             var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
             var projectService = AwAppHost.Get<IProjectService>();
-            await runtime.InitializeAsync(ct);
+            Pump(session, runtime.InitializeAsync(ct));
 
             var dirA = Path.Combine(session.Paths.Root, "proj-drag-top");
             Directory.CreateDirectory(dirA);
-            var project = await runtime.AddProjectAsync(dirA, "DragTop", activate: true, ct);
+            var project = Pump(session, runtime.AddProjectAsync(dirA, "DragTop", activate: true, ct));
 
             var t0 = new DateTimeOffset(2026, 6, 1, 10, 0, 0, TimeSpan.Zero);
             var s1 = new ProjectItem { Id = "s1", Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "First", CreatedAt = t0, LastActivityAt = t0 };

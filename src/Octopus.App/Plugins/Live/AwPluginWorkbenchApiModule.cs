@@ -7,6 +7,7 @@ using Octopus.App.Dialogs;
 using Octopus.App.Platform;
 using Octopus.Core.Plugins;
 using Octopus.Plugins.Runtime;
+using Octopus.Runtime;
 using Octopus.Storage;
 
 namespace Octopus.App.Plugins.Live;
@@ -531,11 +532,12 @@ public sealed class AwPluginWorkbenchApiModule : IPluginApiModule, IDisposable
 
             return PluginReply.Of(path);
         });
-        router.Request("workspace.activate", (call, _) =>
+        router.Request("workspace.activate", async (call, ct) =>
         {
             call.Plugin.Grants.Require("workspace");
-            _projects.ActivateItem(call.RequiredString("itemId"));
-            return Task.FromResult(PluginReply.Empty);
+            var itemId = call.RequiredString("itemId");
+            await HostDispatcher.InvokeAsync(() => _projects.ActivateItem(itemId), ct).ConfigureAwait(false);
+            return PluginReply.Empty;
         });
         router.Request("workspace.close", async (call, _) =>
         {
