@@ -11733,7 +11733,9 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
             using (SidebarState.DeferNotifications())
             {
-                SidebarState.SetDevices(devices, activeDeviceId: SidebarState.ActiveDeviceId);
+                SidebarState.SetDevices(
+                    devices,
+                    activeDeviceId: ResolveActiveSidebarDeviceId(devices, _projects.ActiveDeviceKey, SidebarState.ActiveDeviceId));
 
                 var activityService = ActivityService;
                 var chips = new List<AwProjectChipItem>(_projects.Projects.Count);
@@ -14252,6 +14254,24 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     private static bool IsLucideIcon(string? icon) =>
         !string.IsNullOrWhiteSpace(icon)
         && !icon.StartsWith(PixelIcons.Prefix, StringComparison.Ordinal);
+
+    /// <summary>
+    /// The project service owns the active device (a project created on another host switches it), so the sidebar follows it.
+    /// Keeping the sidebar's previous selection hid the new project behind the old device filter (#477). Falls back to the
+    /// sidebar's selection when the service's device is not in the list, for example a host that has not been listed yet.
+    /// </summary>
+    internal static string? ResolveActiveSidebarDeviceId(IEnumerable<AwDeviceEntry> devices, string activeDeviceKey, string? fallback)
+    {
+        foreach (var device in devices)
+        {
+            if (string.Equals(ResolveDeviceKey(device), activeDeviceKey, StringComparison.Ordinal))
+            {
+                return device.Id;
+            }
+        }
+
+        return fallback;
+    }
 
     private static string ResolveDeviceKey(AwDeviceEntry device) => device.Kind switch
     {
