@@ -302,29 +302,53 @@ public sealed class CollabMcpServer : IDisposable
         return false;
     }
 
-    private async Task AcceptLoopAsync(TcpListener listener, CancellationToken ct)
+    private Task AcceptLoopAsync(TcpListener listener, CancellationToken ct) =>
+        AcceptLoopAsync(
+            token => listener.AcceptTcpClientAsync(token),
+            client => _ = Task.Run(() => HandleClientAsync(client, ct), ct),
+            ct);
+
+    /// <summary>
+    /// Accepts until cancelled or the listener is disposed. A transient <see cref="SocketException"/> (for example a connection
+    /// reset before accept completes, or resource exhaustion) must not end the loop: the listener stays bound, so the kernel
+    /// keeps completing handshakes and every later MCP request would hang with nobody to answer it (#481).
+    /// </summary>
+    internal static async Task AcceptLoopAsync(
+        Func<CancellationToken, ValueTask<TcpClient>> accept,
+        Action<TcpClient> onClient,
+        CancellationToken ct,
+        TimeSpan? initialBackoff = null)
     {
+        var maxBackoff = TimeSpan.FromSeconds(2);
+        var backoff = initialBackoff ?? TimeSpan.FromMilliseconds(50);
         while (!ct.IsCancellationRequested)
         {
             TcpClient client;
             try
             {
-                client = await listener.AcceptTcpClientAsync(ct).ConfigureAwait(false);
+                client = await accept(ct).ConfigureAwait(false);
             }
-            catch (OperationCanceledException)
-            {
-                break;
-            }
-            catch (ObjectDisposedException)
+            // InvalidOperationException: the listener was stopped ("Not listening"), so there is nothing left to retry.
+            catch (Exception e) when (e is OperationCanceledException or ObjectDisposedException or InvalidOperationException)
             {
                 break;
             }
             catch (SocketException)
             {
-                break;
+                try
+                {
+                    await Task.Delay(backoff, ct).ConfigureAwait(false);
+                }
+                catch (OperationCanceledException)
+                {
+                    break;
+                }
+                backoff = backoff * 2 > maxBackoff ? maxBackoff : backoff * 2;
+                continue;
             }
 
-            _ = Task.Run(() => HandleClientAsync(client, ct), ct);
+            backoff = initialBackoff ?? TimeSpan.FromMilliseconds(50);
+            onClient(client);
         }
     }
 
