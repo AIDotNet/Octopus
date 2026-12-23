@@ -842,10 +842,16 @@
     color: var(--arc-foreground);
 }
 
+/* ContextMenu wraps children in a .select-none trigger div; re-enable text selection on user message bodies (#469). */
+[data-slot="timeline-user-body"] {
+    user-select: text;
+}
+
 .aw-user-body-plain {
     display: flex;
     flex-direction: column;
     max-width: 100%;
+    user-select: text;
 }
 
 .aw-user-body-text {
@@ -854,6 +860,7 @@
     white-space: pre-wrap;
     word-break: break-word;
     color: var(--arc-foreground);
+    user-select: text;
 }
 
 .aw-user-turn-actions {
@@ -1400,6 +1407,7 @@
     color: var(--arc-accent-strong);
     font-weight: 600;
     font-size: var(--arc-type-xs);
+    user-select: text;
 }
 
 .aw-tool-output {
