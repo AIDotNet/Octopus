@@ -207,6 +207,7 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     {
         if (e.Kind is BotChangeKind.Bots or BotChangeKind.Chats or BotChangeKind.Items or BotChangeKind.Connectors or BotChangeKind.Channels)
         {
+            BotsChanged?.Invoke();
             Changed?.Invoke();
         }
     }
@@ -278,6 +279,9 @@ public sealed partial class HeadlessHostWorkspace : IHostWorkspaceRuntime, IAsyn
     };
 
     public event Action? Changed;
+
+    /// <summary>Raised immediately when bots, chats, work items, connectors, or channels change.</summary>
+    public event Action? BotsChanged;
     public event Action? AgentCatalogChanged;
     public event Action<ItemMessage>? ItemChanged;
 

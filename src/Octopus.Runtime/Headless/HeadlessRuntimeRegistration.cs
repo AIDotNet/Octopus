@@ -337,7 +337,9 @@ public static class HeadlessRuntimeRegistration
             sp.GetRequiredService<IBotService>(),
             sp.GetRequiredService<BotScheduler>(),
             channelRuntime: () => sp.GetService<BotChannelRuntime>(),
-            sessionHost: () => sp.GetService<IRuntimeSessionHost>()));
+            sessionHost: () => sp.GetService<IRuntimeSessionHost>(),
+            agentCatalog: () => sp.GetService<IAgentCatalog>(),
+            agentScanner: () => sp.GetService<IAgentScanner>()));
 
         // Project-level scheduled tasks
         services.AddSingleton(sp => new HeadlessProjectScheduler(

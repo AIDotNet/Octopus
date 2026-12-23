@@ -199,7 +199,9 @@ internal static class AwAppRegistration
             sp.GetRequiredService<IBotService>(),
             sp.GetRequiredService<BotScheduler>(),
             channelRuntime: () => sp.GetService<BotChannelRuntime>(),
-            sessionHost: () => sp.GetService<IRuntimeSessionHost>()));
+            sessionHost: () => sp.GetService<IRuntimeSessionHost>(),
+            agentCatalog: () => sp.GetService<IAgentCatalog>(),
+            agentScanner: () => sp.GetService<IAgentScanner>()));
 
         services.AddSingleton(static sp => new AwBotRuntimeBridge(
             sp.GetRequiredService<IBotService>(),

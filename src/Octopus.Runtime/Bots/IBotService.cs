@@ -37,7 +37,11 @@ public sealed record NewBotRequest(
     string? BackendRef = null,
     bool Activate = true,
     bool LookAroundEnabled = true,
-    bool TidyUpMemoryEnabled = true);
+    bool TidyUpMemoryEnabled = true,
+    string? PermissionMode = null,
+    string? ProviderId = null,
+    string? CreatedByBotId = null,
+    int CreationDepth = 0);
 
 /// <summary>
 /// Manages Bots, Bot mode switching, home directories, chats, connectors, and backing projects for the workspace dock.
@@ -108,6 +112,11 @@ public interface IBotService
     /// <summary>Persists runtime launch overrides (model, effort, fast, permission, backend, account) for a bot chat.</summary>
     /// <returns>false when <paramref name="chatId"/> does not belong to a bot chat.</returns>
     bool UpdateChatLaunch(string chatId, Action<BotChat> mutate) => false;
+    /// <summary>
+    /// Records cross-bot message provenance on <paramref name="chatId"/> inside <paramref name="botId"/>'s own
+    /// workspace, reopens the chat if it was closed, ensures its backing project item exists, and notifies listeners.
+    /// </summary>
+    bool SetChatDelegationOrigin(string botId, string chatId, string fromBotId, string fromBotName, string? fromChatId) => false;
 
     BotConnectorBinding? AddConnector(string botId, string appId);
     Task<BotConnectorBinding?> AddConnectorWithConfigAsync(string botId, string appId, string? variableValue = null, string? bearerToken = null, string? urlOverride = null, CancellationToken ct = default);

@@ -35,6 +35,10 @@ public sealed class BotDefinition
     public bool IsPaused { get; set; }
     /// <summary>Allows other local Bot chats to start dedicated tasks in this Bot. Off by default.</summary>
     public bool AllowLocalBotDelegation { get; set; }
+    /// <summary>Optional id of the bot that dynamically created this bot via <c>bot_create</c>.</summary>
+    public string? CreatedByBotId { get; set; }
+    /// <summary>Dynamic creation depth (0 for user-created bots; caller depth + 1 for bots created via <c>bot_create</c>).</summary>
+    public int CreationDepth { get; set; }
     /// <summary>Manual unread marker toggled from the Bot's right-click menu.</summary>
     public bool IsUnread { get; set; }
     /// <summary>Permission policy: <c>same_as_chat</c>, <c>ask</c>, <c>read_only</c>, <c>auto</c>.</summary>
@@ -143,6 +147,12 @@ public sealed class BotChat
     public string? ChannelConversationKey { get; set; }
     /// <summary>Id of the chat that delegated this task (kept on <see cref="BotChatKind.Chat"/> rows so the Bot panel can nest them).</summary>
     public string? ParentChatId { get; set; }
+    /// <summary>When this chat was created or reused via cross-bot messaging, the sender bot's id.</summary>
+    public string? DelegatedFromBotId { get; set; }
+    /// <summary>When this chat was created or reused via cross-bot messaging, the sender bot's display name.</summary>
+    public string? DelegatedFromBotName { get; set; }
+    /// <summary>When this chat was created or reused via cross-bot messaging, the sender chat's id.</summary>
+    public string? DelegatedFromChatId { get; set; }
     /// <summary>Optional local project this chat runs in; null follows the bot's working directory or home folder.</summary>
     public string? ProjectId { get; set; }
     /// <summary>Directory captured when this chat was bound to a project (or set explicitly); null follows the bot's own directory.</summary>

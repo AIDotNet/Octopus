@@ -307,7 +307,9 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
                     _bots,
                     scheduler,
                     _timeProvider,
-                    () => ChannelRuntime);
+                    () => ChannelRuntime,
+                    agentCatalog: () => AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<Octopus.Agents.IAgentCatalog>() : null,
+                    agentScanner: () => AwAppHost.IsInitialized ? AwAppHost.TryGetExisting<Octopus.Agents.IAgentScanner>() : null);
                 server = _ownedBotScheduleMcp;
             }
 
