@@ -156,9 +156,12 @@ public sealed class ShellCommandBuilder : IShellCommandBuilder
         var result = new List<string>();
         var current = new StringBuilder();
         var inToken = false; // distinguishes an empty quoted argument ('') from no argument
+        var windowsPath = false; // the current token is a Windows path, so backslashes are separators, not escapes
         for (var i = 0; i < commandLine.Length; i++)
         {
             var c = commandLine[i];
+            if (!inToken)
+                windowsPath = StartsWindowsPath(commandLine, i);
             if (c == '\'')
             {
                 inToken = true;
@@ -173,19 +176,19 @@ public sealed class ShellCommandBuilder : IShellCommandBuilder
                 for (i++; i < commandLine.Length && commandLine[i] != '"'; i++)
                 {
                     // Inside double quotes a backslash only escapes ", \, $ and `.
-                    if (commandLine[i] == '\\' && i + 1 < commandLine.Length && commandLine[i + 1] is '"' or '\\' or '$' or '`')
+                    if (!windowsPath && commandLine[i] == '\\' && i + 1 < commandLine.Length && commandLine[i + 1] is '"' or '\\' or '$' or '`')
                         i++;
                     current.Append(commandLine[i]);
                 }
             }
-            else if (c == '\\' && i + 1 < commandLine.Length)
+            else if (c == '\\' && !windowsPath && i + 1 < commandLine.Length)
             {
                 inToken = true;
                 current.Append(commandLine[++i]);
             }
             else if (char.IsWhiteSpace(c))
             {
-                if (inToken) { result.Add(current.ToString()); current.Clear(); inToken = false; }
+                if (inToken) { result.Add(current.ToString()); current.Clear(); inToken = false; windowsPath = false; }
             }
             else
             {
@@ -196,6 +199,17 @@ public sealed class ShellCommandBuilder : IShellCommandBuilder
         if (inToken)
             result.Add(current.ToString());
         return result;
+    }
+
+    // A drive path (C:\x, C:/x) or UNC path (\\host\share), optionally behind an opening double quote. Users paste these
+    // unquoted (npm's codex.cmd), and POSIX escaping would otherwise swallow every backslash.
+    private static bool StartsWindowsPath(string text, int index)
+    {
+        if (index < text.Length && text[index] == '"')
+            index++;
+        if (index + 2 < text.Length && char.IsAsciiLetter(text[index]) && text[index + 1] == ':' && text[index + 2] is '\\' or '/')
+            return true;
+        return index + 1 < text.Length && text[index] == '\\' && text[index + 1] == '\\';
     }
 
     private static bool IsSafe(string s, string extra)

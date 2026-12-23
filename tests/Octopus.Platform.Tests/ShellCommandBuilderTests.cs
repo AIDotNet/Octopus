@@ -88,6 +88,14 @@ public class ShellCommandBuilderTests
     [InlineData("'' x", new[] { "", "x" })]
     [InlineData("   ", new string[0])]
     [InlineData("a'b c'd", new[] { "ab cd" })]
+    // Windows paths keep their separators (#473); POSIX escapes elsewhere are unchanged.
+    [InlineData("C:\\Users\\Example\\AppData\\Roaming\\npm\\codex.cmd", new[] { "C:\\Users\\Example\\AppData\\Roaming\\npm\\codex.cmd" })]
+    [InlineData("C:\\npm\\codex.cmd -m gpt", new[] { "C:\\npm\\codex.cmd", "-m", "gpt" })]
+    [InlineData("\"C:\\Program Files\\nodejs\\codex.cmd\" -m gpt", new[] { "C:\\Program Files\\nodejs\\codex.cmd", "-m", "gpt" })]
+    [InlineData("\\\\server\\share\\codex.cmd x", new[] { "\\\\server\\share\\codex.cmd", "x" })]
+    [InlineData("\"\\\\server\\my share\\codex.cmd\"", new[] { "\\\\server\\my share\\codex.cmd" })]
+    [InlineData("C:/npm/codex.cmd", new[] { "C:/npm/codex.cmd" })]
+    [InlineData("tool a\\ b C:\\x\\y", new[] { "tool", "a b", "C:\\x\\y" })]
     public void Split_cases(string input, string[] expected) => Assert.Equal(expected, _b.Split(input));
 
     [Theory]
