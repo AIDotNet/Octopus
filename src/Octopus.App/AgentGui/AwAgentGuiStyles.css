@@ -4837,7 +4837,7 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     width: 340px;
     display: flex;
     flex-direction: column;
-    background-color: color-mix(in srgb, var(--arc-surface) 55%, transparent);
+    background-color: color-mix(in srgb, var(--arc-surface) 85%, transparent);
     border-left: 1px solid var(--arc-border-subtle);
     padding: 10px 12px 12px 12px;
     z-index: 91;
@@ -4923,7 +4923,8 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
 .aw-prompt-toc-entry-preview {
     flex: 1;
     min-width: 0;
-    font-size: var(--arc-type-sm, 12px);
+    /* Same token and fallback as .aw-user-body-text so TOC entries read at the conversation size. */
+    font-size: var(--arc-type-sm, 13px);
     color: var(--arc-foreground);
     white-space: normal;
     word-break: break-word;

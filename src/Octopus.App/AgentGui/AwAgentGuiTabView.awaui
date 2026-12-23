@@ -1242,10 +1242,13 @@
         var meta = (e.Modifiers & global::AwAUI.Platform.KeyModifiers.Meta) != 0;
         var shift = (e.Modifiers & global::AwAUI.Platform.KeyModifiers.Shift) != 0;
         var alt = (e.Modifiers & global::AwAUI.Platform.KeyModifiers.Alt) != 0;
-        var primary = ctrl || meta;
 
-        if (primary && shift && !alt && (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.KeyO
-            || string.Equals(e.Key, "o", StringComparison.OrdinalIgnoreCase)))
+        // Alt-family TOC shortcuts: Alt+O toggles the directory, Alt+Up/Down jumps between prompts.
+        // Alt+Arrow is safe here: the composer only claims bare arrows for history, and the shell
+        // dispatcher requires Ctrl/Meta, so neither intercepts these combinations.
+        if (alt && !ctrl && !meta && !shift
+            && (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.KeyO
+                || string.Equals(e.Key, "o", StringComparison.OrdinalIgnoreCase)))
         {
             e.PreventDefault();
             e.StopPropagation();
@@ -1253,7 +1256,7 @@
             return;
         }
 
-        if (ctrl && !meta && alt && !shift
+        if (alt && !ctrl && !meta && !shift
             && (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.ArrowUp || string.Equals(e.Key, "ArrowUp", StringComparison.Ordinal)))
         {
             e.PreventDefault();
@@ -1263,7 +1266,7 @@
             return;
         }
 
-        if (ctrl && !meta && alt && !shift
+        if (alt && !ctrl && !meta && !shift
             && (e.PhysicalKey == global::AwAUI.Platform.PhysicalKey.ArrowDown || string.Equals(e.Key, "ArrowDown", StringComparison.Ordinal)))
         {
             e.PreventDefault();
