@@ -133,10 +133,10 @@ RUN mkdir -p "${FNM_DIR}" "${NPM_CONFIG_PREFIX}" "${UV_PYTHON_INSTALL_DIR}" "${P
 
 # Install coding agent CLIs and ACP adapters in a dedicated layer with pinned versions
 # so version bumps deterministically invalidate BuildKit cache without reinstalling Node/Python.
-ARG CLAUDE_CODE_VERSION=2.1.346
-ARG CODEX_VERSION=0.177.4
-ARG CLAUDE_AGENT_ACP_VERSION=0.117.1
-ARG CODEX_ACP_VERSION=2.14.1
+ARG CLAUDE_CODE_VERSION=2.1.357
+ARG CODEX_VERSION=0.180.0
+ARG CLAUDE_AGENT_ACP_VERSION=0.119.2
+ARG CODEX_ACP_VERSION=2.17.0
 ARG DEEPSEEK_HARNESS_VERSION=0.3.0-rc.4
 RUN npm install -g \
         "@anthropic-ai/claude-code@${CLAUDE_CODE_VERSION}" \
