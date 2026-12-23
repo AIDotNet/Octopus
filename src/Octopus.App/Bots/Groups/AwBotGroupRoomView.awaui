@@ -1,5 +1,6 @@
 @using global::System.Collections.Concurrent
 @using global::System.Globalization
+@using global::Octopus.App.Appearance.Overlays
 @using global::Octopus.App.Bots.Live
 @using global::Octopus.App.Composition
 @using global::Octopus.App.Platform
@@ -343,6 +344,16 @@
                 }
 
                 <div class="octo-group-composer-card">
+                    <AwThemeInputGlowOverlay @key="@("composer-glow")"
+                                             CornerRadius="@AwThemeEffectsState.Current.ComposerCornerRadius"
+                                             IsAgentWorking="@isWorking" />
+                    <AwThemeSnowOverlay @key="@("composer-snow")"
+                                        CornerRadius="@AwThemeEffectsState.Current.ComposerCornerRadius"
+                                        IsAgentWorking="@isWorking" />
+                    <AwPluginOverlayLayer @key="@("composer-plugin-overlay")"
+                                          IsComposerHost="true"
+                                          CornerRadius="@AwThemeEffectsState.Current.ComposerCornerRadius"
+                                          IsAgentWorking="@isWorking" />
                     <AwA.Arc.Input Value="@DraftMessage"
                                    ValueChanged="HandleDraftChanged"
                                    Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotGroupComposerPlaceholder)"

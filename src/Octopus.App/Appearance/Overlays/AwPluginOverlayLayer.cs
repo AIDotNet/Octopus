@@ -8,40 +8,29 @@ namespace Octopus.App.Appearance.Overlays;
 
 /// <summary>
 /// Renders plugin-contributed visual overlays (<see cref="PluginOverlaySpec"/>) over a host surface via
-/// <see cref="DrawingSurface"/> + <c>[Motion]</c>. Preserves C# 15 exhaustive closed-hierarchy dispatch over
+/// <see cref="DrawingSurface"/>. Preserves C# 15 exhaustive closed-hierarchy dispatch over
 /// <see cref="OverlayLayerSpec"/> and <see cref="CanvasDrawOp"/>. Allocates no animation when no matching overlays exist.
 /// 1:1 AwAUI counterpart of <c>PluginOverlayLayer</c>.
 /// </summary>
-public sealed partial class AwPluginOverlayLayer : Component
+public sealed class AwPluginOverlayLayer : Component
 {
-    private float _elapsed;
-    private MotionHandle ElapsedMotion => __GetMotionHandle(0, 1);
-
-    protected override void __WriteMotionSlotField(int slot, float value)
-    {
-        if (slot == 0)
-        {
-            _elapsed = value;
-            return;
-        }
-
-        base.__WriteMotionSlotField(slot, value);
-    }
-
-    protected override float __ReadMotionSlotField(int slot) =>
-        slot == 0 ? _elapsed : base.__ReadMotionSlotField(slot);
-
+    private double _elapsed;
     private readonly Action<DrawingSurfacePaintContext> _draw;
+    private readonly AwOverlayTicker _ticker;
     private int _version;
 
     public AwPluginOverlayLayer()
     {
         _draw = DrawCore;
+        _ticker = new AwOverlayTicker(Advance);
     }
 
     public bool IsComposerHost { get; set; } = true;
 
     public bool IsAgentWorking { get; set; }
+
+    /// <summary>False while the host tab is in the background: the overlay then stays mounted but runs no animation.</summary>
+    public bool IsHostVisible { get; set; } = true;
 
     public double CornerRadius { get; set; } = 10.0;
 
@@ -62,7 +51,7 @@ public sealed partial class AwPluginOverlayLayer : Component
     {
         State.PluginOverlaysChanged -= OnOverlaysChanged;
         State.EffectsChanged -= OnOverlaysChanged;
-        ElapsedMotion.Stop();
+        _ticker.Stop();
     }
 
     private void OnOverlaysChanged(object? sender, EventArgs e)
@@ -122,10 +111,40 @@ public sealed partial class AwPluginOverlayLayer : Component
         return false;
     }
 
+    private static AwOverlayBleed ResolveBleed(List<PluginOverlaySpec> overlays)
+    {
+        var top = 0f;
+        var side = 0f;
+        foreach (var spec in overlays)
+        {
+            if (spec.Anchor is not (OverlayAnchor.ComposerBorder or OverlayAnchor.ComposerAbove))
+            {
+                continue;
+            }
+
+            side = 16f;
+            top = MathF.Max(top, side);
+            if (spec.Anchor != OverlayAnchor.ComposerAbove)
+            {
+                continue;
+            }
+
+            foreach (var layer in spec.Layers)
+            {
+                if (layer is ParticleLayerSpec particles)
+                {
+                    top = MathF.Max(top, particles.BandHeight + 12f);
+                }
+            }
+        }
+
+        return new AwOverlayBleed(top, side);
+    }
+
     private bool NeedsAnimation()
     {
         var state = State;
-        if (!IsMounted || !state.IsWindowActive || state.IsReduceMotionEnabled)
+        if (!IsMounted || !IsHostVisible || !state.IsWindowActive || state.IsReduceMotionEnabled)
         {
             return false;
         }
@@ -133,32 +152,21 @@ public sealed partial class AwPluginOverlayLayer : Component
         return RequiresAnimation(CollectMatchingOverlays());
     }
 
-    private void UpdateMotionState()
-    {
-        if (!NeedsAnimation())
-        {
-            ElapsedMotion.Stop();
-            return;
-        }
+    private void UpdateMotionState() => _ticker.Sync(Root, NeedsAnimation());
 
-        if (!ElapsedMotion.IsAnimating)
-        {
-            StartNextCycle();
-        }
-    }
-
-    private void StartNextCycle()
-    {
-        if (!NeedsAnimation())
-        {
-            return;
-        }
-
-        ElapsedMotion.TweenTo(ElapsedMotion.Peek() + 10f, 10f, StartNextCycle);
-    }
+    private void Advance(double seconds) => _elapsed += seconds;
 
     protected override Node Build()
     {
+        var overlays = CollectMatchingOverlays();
+        if (overlays.Count == 0)
+        {
+            var placeholder = new Div { Style = "display: none;" };
+            placeholder.Attributes["data-overlay"] = IsComposerHost ? "plugin-composer" : "plugin-workspace";
+            placeholder.Attributes["aria-hidden"] = "true";
+            return placeholder;
+        }
+
         var paintVersion = HashCode.Combine(
             _version,
             IsComposerHost,
@@ -170,8 +178,9 @@ public sealed partial class AwPluginOverlayLayer : Component
         var surface = new DrawingSurface(_draw)
         {
             PaintVersion = paintVersion,
-            AlwaysRepaint = NeedsAnimation(),
+            Ref = _ticker.Surface,
             ClipToBounds = false,
+            Style = ResolveBleed(overlays).Style,
             Class = Class.IsEmpty ? (ClassValue)"octopus-overlay-layer" : (ClassValue)("octopus-overlay-layer " + Class),
         };
         surface.Attributes["data-overlay"] = IsComposerHost ? "plugin-composer" : "plugin-workspace";
@@ -183,6 +192,7 @@ public sealed partial class AwPluginOverlayLayer : Component
         other is AwPluginOverlayLayer o
         && o.IsComposerHost == IsComposerHost
         && o.IsAgentWorking == IsAgentWorking
+        && o.IsHostVisible == IsHostVisible
         && o.CornerRadius.Equals(CornerRadius)
         && ReferenceEquals(o.EffectsState, EffectsState)
         && o.Class == Class;
@@ -205,6 +215,7 @@ public sealed partial class AwPluginOverlayLayer : Component
 
         IsComposerHost = o.IsComposerHost;
         IsAgentWorking = o.IsAgentWorking;
+        IsHostVisible = o.IsHostVisible;
         CornerRadius = o.CornerRadius;
         Class = o.Class;
         if (IsMounted)
@@ -221,14 +232,14 @@ public sealed partial class AwPluginOverlayLayer : Component
             return;
         }
 
-        var box = ctx.ContentBox;
+        var box = ResolveBleed(overlays).HostRect(ctx.ContentBox);
         if (box.Width < 16f || box.Height < 16f)
         {
             return;
         }
 
         var radius = (float)Math.Clamp(CornerRadius, 0.0, Math.Min(box.Width, box.Height) * 0.5);
-        RenderOverlays(ctx.DrawingContext, box, radius, State.IsDark, IsAgentWorking, ElapsedMotion.Peek(), overlays);
+        RenderOverlays(ctx.DrawingContext, box, radius, State.IsDark, IsAgentWorking, _elapsed, overlays);
     }
 
     internal static void RenderOverlays(

@@ -70,7 +70,7 @@ public sealed class AwPluginUiRenderer
 
         try
         {
-            var rendered = RenderByType(type, props, childrenArray);
+            var rendered = ApplyLeafLayout(type, props, RenderByType(type, props, childrenArray));
             if (Str(props, "tooltip") is { Length: > 0 } tip && type != "Tooltip")
             {
                 return new Div
@@ -101,6 +101,49 @@ public sealed class AwPluginUiRenderer
         {
             return Placeholder($"{type}: {e.Message}");
         }
+    }
+
+    /// <summary>
+    /// Arc's controls take no style of their own, so a leaf that asks for <c>grow</c>, a width or a margin gets a box
+    /// around it that has them; the control fills that box. Without any of these the control is returned as it is.
+    /// </summary>
+    private static Node ApplyLeafLayout(string type, JsonObject p, Node rendered)
+    {
+        if (type is not ("Button" or "IconButton" or "Icon" or "Avatar" or "Badge" or "Kbd" or "Link" or "Stat" or "Meter"
+            or "Alert" or "Input" or "Textarea" or "Password" or "Search" or "NumberField" or "Select" or "Combobox"
+            or "Checkbox" or "Switch" or "RadioGroup" or "Segmented" or "Slider" or "DatePicker" or "TagInput" or "PathPicker"))
+        {
+            return rendered;
+        }
+
+        var layout = BuildCommonStyle(p, includeBoxStyle: false, skipHeight: true);
+        return layout.Length == 0
+            ? rendered
+            : new Div
+            {
+                Attributes = { ["data-plugin-layout-for"] = type },
+                Style = "display: flex; flex-direction: column; align-items: stretch;" + layout,
+                Children = { rendered },
+            };
+    }
+
+    private static bool IsClickable(JsonObject p) => Handler(p, "onClick") is not null || Str(p, "command") is not null;
+
+    /// <summary>Runs a container's own click handler, unless the click was on a control inside it that handles clicks itself.</summary>
+    private void FireContainerClick(JsonObject p, PointerEvent e)
+    {
+        for (var element = e.Target; element is not null && !ReferenceEquals(element, e.CurrentTarget); element = element.Parent)
+        {
+            if (element.GetAttribute("data-plugin-clickable") is not null
+                || element.GetAttribute("data-plugin-type") is "Button" or "IconButton" or "Link" or "Input" or "Textarea" or "Password"
+                    or "Search" or "NumberField" or "Select" or "Checkbox" or "Switch" or "RadioGroup" or "Segmented" or "Slider"
+                    or "DatePicker" or "TagInput" or "PathPicker")
+            {
+                return;
+            }
+        }
+
+        FireEvent(p, "onClick");
     }
 
     private Node RenderByType(string type, JsonObject p, JsonArray? childrenArray) => type switch
@@ -197,12 +240,20 @@ public sealed class AwPluginUiRenderer
             $"display: flex; flex-direction: {dir}; gap: {gapPx}px; align-items: {align}; justify-content: {justify}; flex-wrap: {wrap};")
             + BuildCommonStyle(p, includeBoxStyle: true);
 
-        return new Div
+        var flex = new Div
         {
             Attributes = { ["data-plugin-type"] = vertical ? "Column" : "Row" },
             Style = style,
             Children = RenderChildren(childrenArray),
         };
+        if (IsClickable(p))
+        {
+            flex.Attributes["data-plugin-clickable"] = "true";
+            flex.Style = style + " cursor: pointer;";
+            flex.OnClick = e => FireContainerClick(p, e);
+        }
+
+        return flex;
     }
 
     private Node RenderGrid(JsonObject p, JsonArray? childrenArray)
@@ -252,7 +303,7 @@ public sealed class AwPluginUiRenderer
     {
         var padCss = SpacingCss(p, "padding") ?? string.Create(CultureInfo.InvariantCulture, $"{SpacePx(3)}px");
         var title = Str(p, "title");
-        var hasClick = Handler(p, "onClick") is not null || Str(p, "command") is not null;
+        var hasClick = IsClickable(p);
 
         var innerChildren = new NodeList();
         if (!string.IsNullOrWhiteSpace(title))
@@ -280,7 +331,7 @@ public sealed class AwPluginUiRenderer
                 {
                     Elevated = Bool(p, "elevated") ?? false,
                     Interactive = hasClick,
-                    OnClick = hasClick ? _ => FireEvent(p, "onClick") : null,
+                    OnClick = hasClick ? e => FireContainerClick(p, e) : null,
                     Children = new NodeList
                     {
                         new Div
@@ -575,12 +626,22 @@ public sealed class AwPluginUiRenderer
 
     private static Node RenderIcon(JsonObject p)
     {
-        var size = Math.Clamp((int)(Num(p, "size") ?? 16), 8, 96);
-        return new Icon
+        var size = Num(p, "size") is { } px
+            ? Math.Clamp((int)px, 8, 96)
+            : Str(p, "size") switch { "xs" => 11, "sm" => 14, "lg" => 22, _ => 16 };
+        var icon = new Icon
         {
             Document = AwPluginIconCatalog.Resolve(Str(p, "icon") ?? Str(p, "name")),
             Size = string.Create(CultureInfo.InvariantCulture, $"{size}px"),
         };
+        return Str(p, "color") is { Length: > 0 } color
+            ? new Span
+            {
+                Attributes = { ["data-plugin-type"] = "Icon" },
+                Style = $"display: inline-flex; flex-shrink: 0; color: {MapColorCss(color)};",
+                Children = { icon },
+            }
+            : icon;
     }
 
     private static Node RenderAvatar(JsonObject p) => new Avatar

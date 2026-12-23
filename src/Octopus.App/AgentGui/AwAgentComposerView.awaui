@@ -29,7 +29,25 @@
                           OnDragOver="HandleDragOver"
                           OnDragLeave="HandleDragLeave"
                           OnDrop="HandleDrop">
-        <AwThemeInputGlowOverlay @key="@("composer-glow")" EffectsState="@EffectsState" IsAgentWorking="@(EffectiveHostVisible && State.IsTurnActive)" />
+        <AwThemeInputGlowOverlay @key="@("composer-glow")"
+                                 EffectsState="@EffectsState"
+                                 CornerRadius="@ComposerCornerRadius"
+                                 IsAgentWorking="@(EffectiveHostVisible && State.IsTurnActive)" />
+        <AwThemeSnowOverlay @key="@("composer-snow")"
+                            EffectsState="@EffectsState"
+                            CornerRadius="@ComposerCornerRadius"
+                            IsHostVisible="@EffectiveHostVisible"
+                            IsAgentWorking="@State.IsTurnActive" />
+        <AwPluginOverlayLayer @key="@("composer-plugin-overlay")"
+                              IsComposerHost="true"
+                              EffectsState="@EffectsState"
+                              CornerRadius="@ComposerCornerRadius"
+                              IsHostVisible="@EffectiveHostVisible"
+                              IsAgentWorking="@State.IsTurnActive" />
+        <AwThemeMascotOverlay @key="@("composer-mascot")"
+                              EffectsState="@EffectsState"
+                              IsHostVisible="@EffectiveHostVisible"
+                              IsAgentWorking="@State.IsTurnActive" />
 
         <div @key="@("composer-resize-grip")"
              class="@(_isResizingComposer ? "aw-composer-resize-grip dragging" : "aw-composer-resize-grip")"
@@ -1110,6 +1128,8 @@
         AppLangResources.Format(AppLangResourceKind.AgentGuiPermissionQuickTooltip, State.SelectedPermissionStop.Label);
 
     private string SendButtonTooltip
+
+    private double ComposerCornerRadius => (EffectsState ?? AwThemeEffectsState.Current).ComposerCornerRadius;
     {
         get
         {

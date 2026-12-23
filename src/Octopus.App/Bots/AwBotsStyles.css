@@ -1194,10 +1194,11 @@
 
 .octo-group-composer-card {
     display: flex;
+    position: relative;
     flex-direction: column;
     gap: 8px;
     padding: 10px 12px 8px 12px;
-    border-radius: 10px;
+    border-radius: var(--octopus-theme-composer-corner-radius, 10px);
     background-color: var(--arc-surface);
     border: 1px solid var(--arc-border);
 }

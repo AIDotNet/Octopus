@@ -217,7 +217,7 @@ public static class AwWorkbenchThemeResources
         target["--octopus-theme-island-corner-radius"] = Px(islandRadius);
         target["--octopus-theme-island-border-width"] = floatingIslands ? "1px" : "0px";
 
-        var composerRadius = Math.Clamp(chrome?.ComposerRadius ?? 10.0, 4.0, 28.0);
+        var composerRadius = ResolveComposerCornerRadius(chrome);
         target["--octopus-theme-composer-corner-radius"] = Px(composerRadius);
 
         var defaultRowRadius = tokens.RadiusControl > 0 ? tokens.RadiusControl : 6.0;
@@ -243,6 +243,9 @@ public static class AwWorkbenchThemeResources
 
     private static byte OpacityByte(double opacity) =>
         (byte)Math.Round(Math.Clamp(opacity, 0.0, 1.0) * 255.0);
+
+    /// <summary>Corner radius of the composer cards for a theme's chrome; 10 when the theme does not set one.</summary>
+    public static double ResolveComposerCornerRadius(ThemeChrome? chrome) => Math.Clamp(chrome?.ComposerRadius ?? 10.0, 4.0, 28.0);
 
     private static string Px(double value) =>
         value.ToString("0.##", CultureInfo.InvariantCulture) + "px";

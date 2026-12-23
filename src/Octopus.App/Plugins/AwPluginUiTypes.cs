@@ -2,6 +2,7 @@ using System.Globalization;
 using System.Text.Json.Nodes;
 using AwA.Arc;
 using AwAUI.Svg;
+using Octopus.App.Common.Icons;
 
 namespace Octopus.App.Plugins;
 
@@ -121,7 +122,10 @@ public static class AwPluginUiProps
     }
 }
 
-/// <summary>Zero-reflection static lookup from plugin icon names (with or without <c>lucide:</c> prefix) to <see cref="ArcIcons"/> SVG documents.</summary>
+/// <summary>
+/// Zero-reflection lookup from plugin icon names (with or without <c>lucide:</c> prefix) to <see cref="ArcIcons"/> SVG documents,
+/// falling back to the full Lucide set in <see cref="LucideIconStore"/>.
+/// </summary>
 public static class AwPluginIconCatalog
 {
     public static SvgDocument Resolve(string? name)
@@ -333,7 +337,7 @@ public static class AwPluginIconCatalog
             "zap" => ArcIcons.Zap,
             "zoom-in" => ArcIcons.ZoomIn,
             "zoom-out" => ArcIcons.ZoomOut,
-            _ => ArcIcons.Package,
+            _ => LucideIconStore.Find(key) ?? ArcIcons.Package,
         };
     }
 }

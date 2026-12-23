@@ -29,6 +29,9 @@ public sealed class AwThemeEffectsState
 
     public AwWindowGlassRuntime GlassRuntime => _glassRuntime;
 
+    /// <summary>Corner radius of the composer cards, the same value as <c>--octopus-theme-composer-corner-radius</c>.</summary>
+    public double ComposerCornerRadius { get; private set; } = AwWorkbenchThemeResources.ResolveComposerCornerRadius(null);
+
     public bool IsDark => ArcThemeManager.Current.Appearance == ArcAppearance.Dark;
 
     public bool IsWindowActive => _glassRuntime.WindowActive;
@@ -48,6 +51,7 @@ public sealed class AwThemeEffectsState
     {
         _effects = theme?.Effects;
         _accentHex = theme?.Accent;
+        ComposerCornerRadius = AwWorkbenchThemeResources.ResolveComposerCornerRadius(theme?.Chrome);
         if (glassRuntime is { } runtime)
         {
             _glassRuntime = runtime;

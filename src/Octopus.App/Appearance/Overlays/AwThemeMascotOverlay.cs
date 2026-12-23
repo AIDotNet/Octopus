@@ -9,48 +9,27 @@ namespace Octopus.App.Appearance.Overlays;
 /// <summary>
 /// Non-interactive vector mascot perched on the composer's upper edge (<see cref="MascotEffect"/>).
 /// Replaces the SkiaSharp.Skottie renderer with a lightweight, Skia-free <see cref="DrawingSurface"/> +
-/// <c>[Motion]</c> vector mascot whose bobbing and tentacle cadence smoothly accelerate when an agent is working.
+/// vector mascot whose bobbing and tentacle cadence smoothly accelerate when an agent is working.
 /// Does zero work when no mascot effect is active. 1:1 AwAUI counterpart of <c>ThemeMascotOverlay</c>.
 /// </summary>
-public sealed partial class AwThemeMascotOverlay : Component
+public sealed class AwThemeMascotOverlay : Component
 {
-    private float _cycle;
-    private float _workingBlend;
-    private MotionHandle CycleMotion => __GetMotionHandle(0, 2);
-    private MotionHandle WorkingBlendMotion => __GetMotionHandle(1, 2);
-
-    protected override void __WriteMotionSlotField(int slot, float value)
-    {
-        switch (slot)
-        {
-            case 0:
-                _cycle = value;
-                return;
-            case 1:
-                _workingBlend = value;
-                return;
-            default:
-                base.__WriteMotionSlotField(slot, value);
-                return;
-        }
-    }
-
-    protected override float __ReadMotionSlotField(int slot) => slot switch
-    {
-        0 => _cycle,
-        1 => _workingBlend,
-        _ => base.__ReadMotionSlotField(slot),
-    };
-
+    private double _cycle;
+    private double _workingBlend;
     private readonly Action<DrawingSurfacePaintContext> _draw;
+    private readonly AwOverlayTicker _ticker;
     private int _version;
 
     public AwThemeMascotOverlay()
     {
         _draw = DrawCore;
+        _ticker = new AwOverlayTicker(Advance);
     }
 
     public bool IsAgentWorking { get; set; }
+
+    /// <summary>False while the host tab is in the background: the overlay then stays mounted but runs no animation.</summary>
+    public bool IsHostVisible { get; set; } = true;
 
     public AwThemeEffectsState? EffectsState { get; set; }
 
@@ -67,8 +46,7 @@ public sealed partial class AwThemeMascotOverlay : Component
     protected override void OnUnmount()
     {
         State.EffectsChanged -= OnEffectsChanged;
-        CycleMotion.Stop();
-        WorkingBlendMotion.Stop();
+        _ticker.Stop();
     }
 
     private void OnEffectsChanged(object? sender, EventArgs e)
@@ -84,10 +62,14 @@ public sealed partial class AwThemeMascotOverlay : Component
         return mascot is not null && mascot.Opacity > 0.005 ? mascot : null;
     }
 
+    // The head floats above the card and its working glow reaches 1.08 sizes up from the edge, plus the bob.
+    private static AwOverlayBleed ResolveBleed(MascotEffect effect) =>
+        new(Top: ((float)Math.Clamp(effect.Size, 20.0, 96.0) * 1.08f) + 5f, Side: 4f);
+
     private bool NeedsAnimation()
     {
         var state = State;
-        if (!IsMounted || !state.IsWindowActive || state.IsReduceMotionEnabled)
+        if (!IsMounted || !IsHostVisible || !state.IsWindowActive || state.IsReduceMotionEnabled)
         {
             return false;
         }
@@ -102,38 +84,20 @@ public sealed partial class AwThemeMascotOverlay : Component
         return speed > 0.005;
     }
 
-    private void UpdateMotionState()
+    private void UpdateMotionState() => _ticker.Sync(Root, NeedsAnimation());
+
+    private void Advance(double seconds)
     {
-        if (ResolveEffect() is null)
-        {
-            WorkingBlendMotion.Stop();
-            CycleMotion.Stop();
-            return;
-        }
-
-        WorkingBlendMotion.SpringTo(IsAgentWorking ? 1f : 0f, SpringConfig.Smooth);
-        if (!NeedsAnimation())
-        {
-            CycleMotion.Stop();
-            return;
-        }
-
-        if (!CycleMotion.IsAnimating)
-        {
-            StartNextCycle();
-        }
-    }
-
-    private void StartNextCycle()
-    {
-        if (!NeedsAnimation() || ResolveEffect() is not { } mascot)
+        if (ResolveEffect() is not { } mascot)
         {
             return;
         }
 
-        var speed = Math.Clamp(IsAgentWorking ? mascot.WorkingSpeed : mascot.IdleSpeed, 0.1, 4.0);
-        var duration = (float)(2.4 / speed);
-        CycleMotion.TweenTo(CycleMotion.Peek() + 1f, duration, StartNextCycle);
+        var speed = Math.Clamp(IsAgentWorking ? mascot.WorkingSpeed : mascot.IdleSpeed, 0.0, 4.0);
+
+        // The eyes run at half the cycle, so the phase may only wrap after two turns.
+        _cycle = (_cycle + (seconds * speed / 2.4)) % 2.0;
+        _workingBlend += ((IsAgentWorking ? 1.0 : 0.0) - _workingBlend) * (1.0 - Math.Exp(-seconds * 6.0));
     }
 
     protected override Node Build()
@@ -157,8 +121,9 @@ public sealed partial class AwThemeMascotOverlay : Component
         var surface = new DrawingSurface(_draw)
         {
             PaintVersion = paintVersion,
-            AlwaysRepaint = NeedsAnimation(),
+            Ref = _ticker.Surface,
             ClipToBounds = false,
+            Style = ResolveBleed(effect).Style,
             Class = Class.IsEmpty ? (ClassValue)"octopus-overlay-layer" : (ClassValue)("octopus-overlay-layer " + Class),
         };
         surface.Attributes["data-overlay"] = "mascot";
@@ -169,6 +134,7 @@ public sealed partial class AwThemeMascotOverlay : Component
     protected override bool PropsEqual(Component other) =>
         other is AwThemeMascotOverlay o
         && o.IsAgentWorking == IsAgentWorking
+        && o.IsHostVisible == IsHostVisible
         && ReferenceEquals(o.EffectsState, EffectsState)
         && o.Class == Class;
 
@@ -187,6 +153,7 @@ public sealed partial class AwThemeMascotOverlay : Component
         }
 
         IsAgentWorking = o.IsAgentWorking;
+        IsHostVisible = o.IsHostVisible;
         Class = o.Class;
         if (IsMounted)
         {
@@ -202,7 +169,7 @@ public sealed partial class AwThemeMascotOverlay : Component
             return;
         }
 
-        var box = ctx.ContentBox;
+        var box = ResolveBleed(effect).HostRect(ctx.ContentBox);
         if (box.Width < 24f || box.Height < 12f)
         {
             return;
@@ -210,8 +177,8 @@ public sealed partial class AwThemeMascotOverlay : Component
 
         var size = (float)Math.Clamp(effect.Size, 20.0, 96.0);
         var opacity = (float)Math.Clamp(effect.Opacity, 0.0, 1.0);
-        var phase = CycleMotion.Peek() * MathF.PI * 2f;
-        var blend = Math.Clamp(WorkingBlendMotion.Peek(), 0f, 1f);
+        var phase = (float)_cycle * MathF.PI * 2f;
+        var blend = Math.Clamp((float)_workingBlend, 0f, 1f);
         var bob = MathF.Sin(phase) * (1.8f + 1.4f * blend);
 
         var cx = string.Equals(effect.Placement, "composer-top-left", StringComparison.OrdinalIgnoreCase)

@@ -46,8 +46,6 @@
      data-render-version="@RenderVersion"
      @onkeydown="HandleShellKeyDown">
     <AwThemeAmbientGridOverlay EffectsState="@EffectsState" />
-    <AwThemeSnowOverlay EffectsState="@EffectsState" />
-    <AwThemeMascotOverlay EffectsState="@EffectsState" />
     <AwPluginOverlayLayer IsComposerHost="false" EffectsState="@EffectsState" />
 
     @if (IsSettingsOpen)
@@ -2670,7 +2668,8 @@
             children.Add(new Icon { Document = AwPluginIconCatalog.Resolve(indicator.IconName), Size = "13px" });
         }
 
-        var label = !string.IsNullOrWhiteSpace(indicator.Text) ? indicator.Text : indicator.Title;
+        // A plugin that sets no text wants just its icon or ring; the title only stands in when there is nothing else to show.
+        var label = !string.IsNullOrWhiteSpace(indicator.Text) ? indicator.Text : children.Count == 0 ? indicator.Title : null;
         if (!string.IsNullOrWhiteSpace(label))
         {
             children.Add(new Text(label));
@@ -2679,7 +2678,8 @@
         var indicatorKey = $"indicator:{indicator.PluginId}:{indicator.Id}";
         var isPopoverActive = string.Equals(_activePluginPopoverKey, indicatorKey, StringComparison.Ordinal);
 
-        return new Div
+        var tip = !string.IsNullOrWhiteSpace(indicator.Tooltip) ? indicator.Tooltip : indicator.Title;
+        var pill = new Div
         {
             Key = $"ind-{indicator.PluginId}-{indicator.Id}",
             Class = isPopoverActive ? "octopus-indicator-pill active" : "octopus-indicator-pill",
@@ -2688,7 +2688,7 @@
                 ["data-slot"] = "octopus-plugin-indicator",
                 ["data-indicator-id"] = indicator.Id,
                 ["data-window-region"] = "client",
-                ["aria-label"] = indicator.Tooltip ?? indicator.Title,
+                ["aria-label"] = tip,
             },
             OnPointerDown = e => e.StopPropagation(),
             OnClick = e =>
@@ -2701,6 +2701,15 @@
     }
 
     private static readonly System.Collections.Concurrent.ConcurrentDictionary<(int Percent, string Color), SvgDocument> ProgressRingSvgCache = new();
+
+        return new Tooltip
+        {
+            Key = $"ind-{indicator.PluginId}-{indicator.Id}",
+            Content = isPopoverActive ? null : tip,
+            Side = global::AwAUI.Controls.Primitives.Side.Bottom,
+            SideOffset = 6f,
+            Children = new NodeList { pill },
+        };
 
     private static SvgDocument BuildProgressRingSvg(double fraction, string? level)
     {

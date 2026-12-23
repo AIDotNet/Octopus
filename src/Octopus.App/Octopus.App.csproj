@@ -148,6 +148,8 @@
                           LogicalName="Octopus.App.Assets.AgentLogos.%(Filename)%(Extension)" />
         <EmbeddedResource Include="Assets/PixelIcons/pixel-icons.json"
                           LogicalName="Octopus.App.Assets.PixelIcons.pixel-icons.json" />
+        <EmbeddedResource Include="Assets/LucideIcons/lucide-icons.txt"
+                          LogicalName="Octopus.App.Assets.LucideIcons.lucide-icons.txt" />
         <EmbeddedResource Include="Assets/FileIcons/file-icons.json"
                           LogicalName="Octopus.App.Assets.FileIcons.file-icons.json" />
         <EmbeddedResource Include="Assets/ModelIcons/model-icons.json"

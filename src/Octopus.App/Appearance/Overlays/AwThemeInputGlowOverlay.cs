@@ -11,9 +11,9 @@ namespace Octopus.App.Appearance.Overlays;
 /// sci-fi animated/static border glow (<see cref="InputGlowEffect"/>), HUD corner brackets
 /// (<see cref="ThemeEffects.HudCorners"/>), and Apple Liquid Glass double-rim specular refraction
 /// with calm Apple Intelligence iridescent shimmer while an agent is working.
-/// Uses <c>[Motion]</c> for zero-rebuild animation. 1:1 AwAUI counterpart of <c>ThemeInputGlowOverlay</c>.
+/// Animated by <see cref="AwOverlayTicker"/> without rebuilding. 1:1 AwAUI counterpart of <c>ThemeInputGlowOverlay</c>.
 /// </summary>
-public sealed partial class AwThemeInputGlowOverlay : Component
+public sealed class AwThemeInputGlowOverlay : Component
 {
     private static readonly Color[] AppleIridescentPalette =
     [
@@ -23,30 +23,16 @@ public sealed partial class AwThemeInputGlowOverlay : Component
         Color.FromRgb(0xFF, 0xD6, 0x0A),
     ];
 
-    private float _phase;
-    private MotionHandle PhaseMotion => __GetMotionHandle(0, 1);
-
-    protected override void __WriteMotionSlotField(int slot, float value)
-    {
-        if (slot == 0)
-        {
-            _phase = value;
-            return;
-        }
-
-        base.__WriteMotionSlotField(slot, value);
-    }
-
-    protected override float __ReadMotionSlotField(int slot) =>
-        slot == 0 ? _phase : base.__ReadMotionSlotField(slot);
-
+    private double _phase;
     private readonly Action<DrawingSurfacePaintContext> _draw;
+    private readonly AwOverlayTicker _ticker;
     private int _version;
     private Point? _pointerNorm;
 
     public AwThemeInputGlowOverlay()
     {
         _draw = DrawCore;
+        _ticker = new AwOverlayTicker(Advance);
     }
 
     public bool IsAgentWorking { get; set; }
@@ -82,7 +68,7 @@ public sealed partial class AwThemeInputGlowOverlay : Component
     protected override void OnUnmount()
     {
         State.EffectsChanged -= OnEffectsChanged;
-        PhaseMotion.Stop();
+        _ticker.Stop();
     }
 
     private void OnEffectsChanged(object? sender, EventArgs e)
@@ -91,6 +77,9 @@ public sealed partial class AwThemeInputGlowOverlay : Component
         UpdateMotionState();
         Invalidate();
     }
+
+    // The widest halo stroke reaches 6 px out, the HUD corners about 5.
+    private static readonly AwOverlayBleed Bleed = new(Top: 8f, Side: 8f);
 
     private bool NeedsAnimation()
     {
@@ -126,31 +115,12 @@ public sealed partial class AwThemeInputGlowOverlay : Component
         };
     }
 
-    private void UpdateMotionState()
+    private void UpdateMotionState() => _ticker.Sync(Root, NeedsAnimation());
+
+    private void Advance(double seconds)
     {
-        if (!NeedsAnimation())
-        {
-            PhaseMotion.Stop();
-            return;
-        }
-
-        if (!PhaseMotion.IsAnimating)
-        {
-            StartNextCycle();
-        }
-    }
-
-    private void StartNextCycle()
-    {
-        if (!NeedsAnimation())
-        {
-            return;
-        }
-
         var fast = State.Effects?.InputGlow is { AccelerateOnAgentWorking: true } && IsAgentWorking;
-        var duration = fast ? 1.8f : 3.6f;
-        var current = PhaseMotion.Peek();
-        PhaseMotion.TweenTo(current + 1f, duration, StartNextCycle);
+        _phase = (_phase + (seconds / (fast ? 1.8 : 3.6))) % 1.0;
     }
 
     private bool IsEffectActive() =>
@@ -180,8 +150,9 @@ public sealed partial class AwThemeInputGlowOverlay : Component
         var surface = new DrawingSurface(_draw)
         {
             PaintVersion = paintVersion,
-            AlwaysRepaint = NeedsAnimation(),
+            Ref = _ticker.Surface,
             ClipToBounds = false,
+            Style = Bleed.Style,
             Class = Class.IsEmpty ? (ClassValue)"octopus-overlay-layer" : (ClassValue)("octopus-overlay-layer " + Class),
         };
         surface.Attributes["data-overlay"] = "input-glow";
@@ -230,13 +201,13 @@ public sealed partial class AwThemeInputGlowOverlay : Component
             return;
         }
 
-        var box = ctx.ContentBox;
+        var box = Bleed.HostRect(ctx.ContentBox);
         if (box.Width < 8f || box.Height < 8f)
         {
             return;
         }
 
-        var phase = PhaseMotion.Peek();
+        var phase = (float)_phase;
         var angleDeg = (phase * 360f) % 360f;
         var pulseRad = phase * MathF.PI * 2f;
         var radius = (float)Math.Max(0.0, CornerRadius);

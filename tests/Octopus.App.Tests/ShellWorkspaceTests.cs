@@ -957,14 +957,15 @@ public sealed class ShellWorkspaceTests
 
         // 1. Seasonal / Theme overlays mounted in shell root
         Assert.NotNull(FindByAttr(root, "data-overlay", "ambient-grid"));
-        Assert.NotNull(FindByAttr(root, "data-overlay", "composer-snow"));
-        Assert.NotNull(FindByAttr(root, "data-overlay", "mascot"));
+        Assert.NotNull(FindByAttr(root, "data-overlay", "plugin-workspace"));
 
-        // 2. AwThemeInputGlowOverlay mounted inside AwAgentComposerView
+        // 2. Composer effects belong to the composer card: they are drawn relative to its edges, not the window's.
         var composer = new AwAgentComposerView { State = new AwComposerState(), EffectsState = shell.EffectsState };
         using (var mountedComposer = session.MountNode(composer, new Size(640, 240)))
         {
             Assert.NotNull(FindByAttr(mountedComposer.Root.RootElement, "data-overlay", "input-glow"));
+            Assert.NotNull(FindByAttr(mountedComposer.Root.RootElement, "data-overlay", "composer-snow"));
+            Assert.NotNull(FindByAttr(mountedComposer.Root.RootElement, "data-overlay", "mascot"));
         }
 
         // 3. AccountMenu -> SignIn opens AwAccountSignInOverlay

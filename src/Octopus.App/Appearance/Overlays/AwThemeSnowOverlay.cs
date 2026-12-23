@@ -8,41 +8,33 @@ namespace Octopus.App.Appearance.Overlays;
 
 /// <summary>
 /// Renders declarative winter snowfall, an undulating top-edge snowdrift cap, and inner corner frost crystals
-/// around a composer input card (<see cref="ComposerSnowEffect"/>) using <see cref="DrawingSurface"/> + <c>[Motion]</c>.
+/// around a composer input card (<see cref="ComposerSnowEffect"/>) using <see cref="DrawingSurface"/>.
 /// Does zero work when no active theme enables <c>effects.composerSnow</c>.
 /// 1:1 AwAUI counterpart of <c>ThemeSnowOverlay</c>.
 /// </summary>
-public sealed partial class AwThemeSnowOverlay : Component
+public sealed class AwThemeSnowOverlay : Component
 {
     private const int MaxParticles = 72;
 
-    private float _elapsed;
-    private MotionHandle ElapsedMotion => __GetMotionHandle(0, 1);
-
-    protected override void __WriteMotionSlotField(int slot, float value)
-    {
-        if (slot == 0)
-        {
-            _elapsed = value;
-            return;
-        }
-
-        base.__WriteMotionSlotField(slot, value);
-    }
-
-    protected override float __ReadMotionSlotField(int slot) =>
-        slot == 0 ? _elapsed : base.__ReadMotionSlotField(slot);
-
+    // Travelled time and distance rather than speed times time, so a change of speed or wind never makes the flakes jump.
+    private double _elapsed;
+    private double _fallSeconds;
+    private double _windPx;
     private SnowParticle[]? _particles;
     private readonly Action<DrawingSurfacePaintContext> _draw;
+    private readonly AwOverlayTicker _ticker;
     private int _version;
 
     public AwThemeSnowOverlay()
     {
         _draw = DrawCore;
+        _ticker = new AwOverlayTicker(Advance);
     }
 
     public bool IsAgentWorking { get; set; }
+
+    /// <summary>False while the host tab is in the background: the overlay then stays mounted but runs no animation.</summary>
+    public bool IsHostVisible { get; set; } = true;
 
     public double CornerRadius { get; set; } = 10.0;
 
@@ -61,7 +53,7 @@ public sealed partial class AwThemeSnowOverlay : Component
     protected override void OnUnmount()
     {
         State.EffectsChanged -= OnEffectsChanged;
-        ElapsedMotion.Stop();
+        _ticker.Stop();
         _particles = null;
     }
 
@@ -78,10 +70,13 @@ public sealed partial class AwThemeSnowOverlay : Component
         return snow is { Enabled: true } && ClampFinite(snow.Opacity, 0.0, 1.0, 0.0) > 0.005 ? snow : null;
     }
 
+    private static AwOverlayBleed ResolveBleed(ComposerSnowEffect effect) =>
+        new(Top: (float)ClampFinite(effect.SkyHeight, 24.0, 160.0, 24.0) + 4f, Side: 2f);
+
     private bool NeedsAnimation()
     {
         var state = State;
-        if (!IsMounted || !state.IsWindowActive || state.IsReduceMotionEnabled)
+        if (!IsMounted || !IsHostVisible || !state.IsWindowActive || state.IsReduceMotionEnabled)
         {
             return false;
         }
@@ -92,28 +87,18 @@ public sealed partial class AwThemeSnowOverlay : Component
             && ClampFinite(effect.FallSpeed, 0.0, 3.0, 0.0) > 0.005;
     }
 
-    private void UpdateMotionState()
-    {
-        if (!NeedsAnimation())
-        {
-            ElapsedMotion.Stop();
-            return;
-        }
+    private void UpdateMotionState() => _ticker.Sync(Root, NeedsAnimation());
 
-        if (!ElapsedMotion.IsAnimating)
-        {
-            StartNextCycle();
-        }
-    }
-
-    private void StartNextCycle()
+    private void Advance(double seconds)
     {
-        if (!NeedsAnimation())
+        if (ResolveEffect() is not { } effect)
         {
             return;
         }
 
-        ElapsedMotion.TweenTo(ElapsedMotion.Peek() + 10f, 10f, StartNextCycle);
+        _elapsed += seconds;
+        _fallSeconds += seconds * ClampFinite(effect.FallSpeed, 0.0, 3.0, 0.0) * (IsAgentWorking ? 1.16 : 1.0);
+        _windPx += seconds * ClampFinite(effect.Wind, -1.0, 1.0, 0.0) * 28.0;
     }
 
     protected override Node Build()
@@ -140,8 +125,9 @@ public sealed partial class AwThemeSnowOverlay : Component
         var surface = new DrawingSurface(_draw)
         {
             PaintVersion = paintVersion,
-            AlwaysRepaint = NeedsAnimation(),
+            Ref = _ticker.Surface,
             ClipToBounds = false,
+            Style = ResolveBleed(effect).Style,
             Class = Class.IsEmpty ? (ClassValue)"octopus-overlay-layer" : (ClassValue)("octopus-overlay-layer " + Class),
         };
         surface.Attributes["data-overlay"] = "composer-snow";
@@ -152,6 +138,7 @@ public sealed partial class AwThemeSnowOverlay : Component
     protected override bool PropsEqual(Component other) =>
         other is AwThemeSnowOverlay o
         && o.IsAgentWorking == IsAgentWorking
+        && o.IsHostVisible == IsHostVisible
         && o.CornerRadius.Equals(CornerRadius)
         && ReferenceEquals(o.EffectsState, EffectsState)
         && o.Class == Class;
@@ -171,6 +158,7 @@ public sealed partial class AwThemeSnowOverlay : Component
         }
 
         IsAgentWorking = o.IsAgentWorking;
+        IsHostVisible = o.IsHostVisible;
         CornerRadius = o.CornerRadius;
         Class = o.Class;
         if (IsMounted)
@@ -199,7 +187,7 @@ public sealed partial class AwThemeSnowOverlay : Component
             return;
         }
 
-        var box = ctx.ContentBox;
+        var box = ResolveBleed(effect).HostRect(ctx.ContentBox);
         if (box.Width < 24f || box.Height < 20f)
         {
             return;
@@ -210,8 +198,6 @@ public sealed partial class AwThemeSnowOverlay : Component
         var driftHeight = (float)ClampFinite(effect.DriftHeight, 0.0, 14.0, 0.0);
         var skyHeight = (float)ClampFinite(effect.SkyHeight, 24.0, 160.0, 24.0);
         var frostIntensity = (float)ClampFinite(effect.FrostIntensity, 0.0, 1.0, 0.0);
-        var fallSpeed = (float)ClampFinite(effect.FallSpeed, 0.0, 3.0, 0.0) * (IsAgentWorking ? 1.16f : 1.0f);
-        var windPxPerSec = (float)ClampFinite(effect.Wind, -1.0, 1.0, 0.0) * 28f;
         var isDark = State.IsDark;
         var snowBase = ResolveSnowColor(effect, isDark);
         var frostBase = ResolveFrostColor(effect, isDark);
@@ -227,7 +213,7 @@ public sealed partial class AwThemeSnowOverlay : Component
         var activeCount = ComputeActiveParticleCount(effect.Density, box.Width);
         if (activeCount > 0)
         {
-            RenderFallingSnow(dc, box, skyHeight, driftHeight, fallSpeed, windPxPerSec, activeCount, isDark, opacity, snowBase);
+            RenderFallingSnow(dc, box, skyHeight, driftHeight, activeCount, isDark, opacity, snowBase);
         }
 
         // 3. Undulating top-edge snowdrift cap.
@@ -289,14 +275,12 @@ public sealed partial class AwThemeSnowOverlay : Component
         Rect box,
         float skyHeight,
         float driftHeight,
-        float speedMul,
-        float windPxPerSec,
         int activeCount,
         bool isDark,
         float opacity,
         Color snowColor)
     {
-        var elapsed = ElapsedMotion.Peek();
+        var elapsed = _elapsed;
         var settleSpan = MathF.Max(8f, driftHeight + 6f);
         var marginFade = MathF.Min(22f, box.Width * 0.06f);
         var lightHaloColor = Color.FromRgb(0x7A, 0xAC, 0xDC);
@@ -306,14 +290,14 @@ public sealed partial class AwThemeSnowOverlay : Component
         for (var i = 0; i < activeCount; i++)
         {
             ref readonly var p = ref particles[i];
-            var v = (float)((p.V + (elapsed * p.Speed * speedMul) / skyHeight) % 1.0);
-            var u = (float)((p.U + (elapsed * windPxPerSec * (0.42f + 0.58f * p.DepthFactor)) / MathF.Max(120f, box.Width)) % 1.0);
+            var v = (float)((p.V + (_fallSeconds * p.Speed / skyHeight)) % 1.0);
+            var u = (float)((p.U + (_windPx * (0.42f + 0.58f * p.DepthFactor) / MathF.Max(120f, box.Width))) % 1.0);
             if (u < 0f)
             {
                 u += 1f;
             }
 
-            var sway = MathF.Sin(elapsed * p.SwayFreq + p.Phase) * p.SwayAmp;
+            var sway = (float)Math.Sin((elapsed * p.SwayFreq) + p.Phase) * p.SwayAmp;
             var localX = (u * box.Width + sway) % box.Width;
             if (localX < 0f)
             {
