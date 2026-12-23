@@ -1,0 +1,137 @@
+using Octopus.Acp.Protocol;
+using Octopus.Agents;
+using Octopus.App.AgentGui;
+using Octopus.App.AgentGui.Live;
+using Octopus.App.Collab;
+using Octopus.Core.Agents;
+using Xunit;
+
+namespace Octopus.App.Tests;
+
+public sealed class CollabDeliveryAndPermissionForwardingTests
+{
+    [Fact]
+    public async Task Peer_message_during_a_turn_waits_for_it_and_runs_once()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var firstTurn = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var secondSent = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new List<string>();
+        var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport
+        {
+            OnPrompt = (text, _, _, _) =>
+            {
+                sent.Add(text);
+                if (sent.Count == 1)
+                {
+                    return firstTurn.Task;
+                }
+
+                secondSent.TrySetResult();
+                return Task.FromResult(new AcpPromptResult());
+            },
+        };
+        await using var controller = CreateController(session, transport);
+        await controller.StartAsync(cancellationToken: ct);
+        var bridge = (ICollabSessionBridge)controller;
+
+        var first = bridge.DeliverCollabPromptAsync("first", cancellationToken: ct);
+        var second = await bridge.DeliverCollabPromptAsync("second", cancellationToken: ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        // The running turn keeps its busy state, and the timeline does not show the waiting message as sent.
+        Assert.True(second);
+        Assert.Equal(["first"], sent);
+        Assert.True(controller.IsBusy);
+        Assert.DoesNotContain(controller.State.Messages, m => m.Text == "second");
+
+        firstTurn.SetResult(new AcpPromptResult());
+        Assert.True(await first);
+        await secondSent.Task.WaitAsync(TimeSpan.FromSeconds(10), ct);
+
+        Assert.Equal(["first", "second"], sent);
+        Assert.False(controller.State.QueuedPrompts.HasQueuedPrompts);
+    }
+
+    [Fact]
+    public async Task Peer_message_is_refused_while_the_user_has_paused_the_queue()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var firstTurn = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport { OnPrompt = (_, _, _, _) => firstTurn.Task };
+        await using var controller = CreateController(session, transport);
+        await controller.StartAsync(cancellationToken: ct);
+        var bridge = (ICollabSessionBridge)controller;
+
+        var first = bridge.DeliverCollabPromptAsync("first", cancellationToken: ct);
+        controller.PauseQueue();
+
+        Assert.False(await bridge.DeliverCollabPromptAsync("second", cancellationToken: ct).WaitAsync(TimeSpan.FromSeconds(10), ct));
+        Assert.False(controller.State.QueuedPrompts.HasQueuedPrompts);
+
+        firstTurn.SetResult(new AcpPromptResult());
+        Assert.True(await first);
+    }
+
+    [Theory]
+    [InlineData("read-only")]
+    [InlineData("permission-profile:custom")]
+    public async Task Configured_full_access_reaches_a_codex_session_that_lists_modes_as_a_config_option(string startMode)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport
+        {
+            OmitModes = true,
+            ConfigOptions = [ModeOption(startMode, "read-only", "workspace-write", "agent", "agent-full-access", "permission-profile:custom")],
+        };
+        await using var controller = CreateController(session, transport);
+        controller.State.Composer.SelectPermission("bypassPermissions");
+        controller.ConfiguredInitialPermissionId = PermissionModes.Full;
+
+        await controller.StartAsync(cancellationToken: ct);
+
+        Assert.Equal("agent-full-access", transport.LastSetModeId);
+        Assert.Equal("bypassPermissions", controller.State.Composer.SelectedPermissionId);
+
+        await controller.SelectPermissionAsync("acceptEdits", ct);
+
+        Assert.Equal("workspace-write", transport.LastSetModeId);
+    }
+
+    [Fact]
+    public async Task Full_access_the_agent_does_not_offer_is_not_shown_as_active()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport
+        {
+            OmitModes = true,
+            ConfigOptions = [ModeOption("read-only", "read-only", "workspace-write")],
+        };
+        await using var controller = CreateController(session, transport);
+        controller.State.Composer.SelectPermission("bypassPermissions");
+        controller.ConfiguredInitialPermissionId = PermissionModes.Full;
+
+        await controller.StartAsync(cancellationToken: ct);
+
+        Assert.Null(transport.LastSetModeId);
+        Assert.Equal("default", controller.State.Composer.SelectedPermissionId);
+    }
+
+    private static AwAcpSessionController CreateController(AwTestSession session, LiveAcpSessionTests.InMemoryFakeAgentTransport transport) =>
+        new(
+            new AwAgentGuiTabState { AgentId = "codex", AgentName = "Codex", WorkingDirectory = session.Paths.Root },
+            transport,
+            catalog: new AgentCatalog(session.Paths));
+
+    private static AcpSessionConfigOption ModeOption(string current, params string[] values) => new()
+    {
+        Id = "mode",
+        Name = "Mode",
+        Category = "mode",
+        CurrentValue = current,
+        Options = [.. values.Select(static v => new AcpConfigSelectOption { Value = v, Name = v })],
+    };
+}

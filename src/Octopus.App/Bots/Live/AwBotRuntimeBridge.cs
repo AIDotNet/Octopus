@@ -2258,7 +2258,9 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
 
         lock (_gate)
         {
-            return _remoteHostSyncStates.TryGetValue(normalized, out var state) && (state.HasSynced || state.IsSyncing);
+            // A failed refresh keeps HasSynced from the sync before it; the host must still be asked again once it is back (#476).
+            return _remoteHostSyncStates.TryGetValue(normalized, out var state)
+                && (state.IsSyncing || (state.HasSynced && string.IsNullOrWhiteSpace(state.Error)));
         }
     }
 

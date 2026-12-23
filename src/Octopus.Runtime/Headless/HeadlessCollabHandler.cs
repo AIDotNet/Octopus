@@ -269,6 +269,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         // Reserve the thread before delivering so a reply_thread called during the peer's turn
         // knows both participants and marks the initiator as a recipient.
         var reservation = ReserveThread(threadId, taskId: null, callerItemId, targetId);
+        var queued = bridge.IsBusy;
         var delivered = false;
         try
         {
@@ -302,13 +303,20 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
                 includeSenderAsRecipient: false);
         }
 
-        return Ok(new JsonObject
+        var response = new JsonObject
         {
             ["delivered"] = true,
             ["thread_id"] = threadId,
             ["item_id"] = targetId,
             ["seq"] = seq,
-        });
+        };
+        if (queued)
+        {
+            response["queued"] = true;
+            response["note"] = "The session was busy. The message runs once after its current turn; do not send it again.";
+        }
+
+        return Ok(response);
     }
 
     private async Task<JsonObject> HandleDelegateTaskAsync(string callerItemId, JsonObject? args, CancellationToken ct)

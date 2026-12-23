@@ -332,6 +332,12 @@ public sealed class BotsAndSidebarIssueFixesTests
         var recoveredNode = Assert.IsType<Element>(FindByAttr(root, "data-bot-id", "bot-cloud-recovered"));
         Assert.Contains("Cloud Ops Bot", CollectText(recoveredNode), StringComparison.Ordinal);
         Assert.Contains("Octopus Cloud", CollectText(recoveredNode), StringComparison.Ordinal);
+        Assert.True(bridge.HasSyncedOrSyncingRemoteHost("cloud-dev-2"));
+
+        // A refresh that fails after a good one counts as not synced, so the next connect asks the host again.
+        failFetch = true;
+        Assert.False(await bridge.SyncActiveRemoteHostAsync(ct));
+        Assert.False(bridge.HasSyncedOrSyncingRemoteHost("cloud-dev-2"));
     }
 
     [Fact]

@@ -1716,7 +1716,10 @@ public sealed class LiveAcpSessionTests
 
         public AcpSessionModelState? Models { get; private set; }
 
-        public IReadOnlyList<AcpSessionConfigOption> ConfigOptions => [];
+        public IReadOnlyList<AcpSessionConfigOption> ConfigOptions { get; set; } = [];
+
+        /// <summary>Starts like an ACP v2 session, which reports modes only through <see cref="ConfigOptions"/>.</summary>
+        public bool OmitModes { get; set; }
 
         public IReadOnlyList<AcpAvailableCommand> AvailableCommands => [];
 
@@ -1777,7 +1780,7 @@ public sealed class LiveAcpSessionTests
             SessionId = request.ResumeSessionId ?? "fake-sess-" + Guid.NewGuid().ToString("N")[..6];
             IsConnected = true;
 
-            Modes = BuildModes?.Invoke() ?? new AcpSessionModeState
+            Modes = OmitModes ? null : BuildModes?.Invoke() ?? new AcpSessionModeState
             {
                 CurrentModeId = "default",
                 AvailableModes =
@@ -1803,6 +1806,7 @@ public sealed class LiveAcpSessionTests
                 SessionId = SessionId,
                 Modes = Modes,
                 Models = Models,
+                ConfigOptions = [.. ConfigOptions],
             });
         }
 

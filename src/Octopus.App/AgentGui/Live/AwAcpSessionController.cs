@@ -62,6 +62,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     private Task<AcpSessionStartResult>? _connectTask;
     private AcpSessionStartResult? _lastStartResult;
     private ActiveTurn? _activeTurn;
+    private int _collabDeliveryInFlight;
     private long _lastActivityUtcTicks;
     private bool _isIdleSuspended;
     private bool _keepAlivePinned;
@@ -2962,6 +2963,19 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             return false;
         }
 
+        // Starting a turn over a running one would take over its busy state and stop button, and the agent refuses the
+        // second prompt anyway (#484). IsBusy is only set once the turn begins, so the flag covers the time before that.
+        if (Interlocked.CompareExchange(ref _collabDeliveryInFlight, 1, 0) != 0)
+        {
+            return TryQueueCollabPrompt(promptText);
+        }
+
+        if (IsBusy)
+        {
+            Volatile.Write(ref _collabDeliveryInFlight, 0);
+            return TryQueueCollabPrompt(promptText);
+        }
+
         try
         {
             await SendPromptCoreAsync(promptText, attachments: null, mentions: null, quotes: null, decision.OverrideModelId, cancellationToken)
@@ -2972,6 +2986,48 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         {
             return false;
         }
+        finally
+        {
+            Volatile.Write(ref _collabDeliveryInFlight, 0);
+            ScheduleQueueDrainIfReady();
+        }
+    }
+
+    /// <summary>
+    /// Queues a peer's prompt behind the running turn. A queue the user paused refuses it, because nothing says when
+    /// the prompt would run.
+    /// </summary>
+    private bool TryQueueCollabPrompt(string promptText)
+    {
+        var queued = false;
+        RunOnUi(() =>
+        {
+            if (_disposed || State.QueuedPrompts.IsQueuePaused)
+            {
+                return;
+            }
+
+            State.EnqueuePrompt(new AwComposerSendPayload(
+                Text: promptText,
+                Attachments: [],
+                ModeId: State.Composer.SelectedModeId,
+                CustomAgentId: State.Composer.SelectedCustomAgentId,
+                ModelId: State.Composer.SelectedModelId,
+                PermissionId: State.Composer.SelectedPermissionId,
+                EffortIndex: State.Composer.SelectedEffortIndex,
+                FastMode: State.Composer.FastMode,
+                ThinkingEnabled: State.Composer.ThinkingEnabled,
+                KeepsDraft: true));
+            queued = true;
+        });
+
+        // The turn may have ended meanwhile. A delivery that is still starting drains the queue when it is done.
+        if (queued && Volatile.Read(ref _collabDeliveryInFlight) == 0)
+        {
+            ScheduleQueueDrainIfReady();
+        }
+
+        return queued;
     }
 
     private DiscoveredCustomization? ResolveSelectedCustomAgent()
@@ -3213,11 +3269,12 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
     }
 
-    private async Task ForwardPermissionToTransportAsync(string permissionId, CancellationToken cancellationToken)
+    /// <summary>Returns false when the agent has a native mode for the level but does not offer it in this session.</summary>
+    private async Task<bool> ForwardPermissionToTransportAsync(string permissionId, CancellationToken cancellationToken)
     {
         if (_transport is not { IsConnected: true } transport)
         {
-            return;
+            return true;
         }
 
         var normalized = NormalizePermissionMode(permissionId);
@@ -3245,7 +3302,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             if (!string.IsNullOrWhiteSpace(reportedMode)
                 && string.Equals(reportedMode, nativeDefault, StringComparison.OrdinalIgnoreCase))
             {
-                return;
+                return true;
             }
 
             mappedWireValue = nativeDefault;
@@ -3253,24 +3310,39 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
         if (string.IsNullOrWhiteSpace(mappedWireValue))
         {
-            return;
+            return true;
         }
 
         if (!string.IsNullOrWhiteSpace(Bridge.PermissionConfigId))
         {
             await transport.SetConfigOptionAsync(Bridge.PermissionConfigId, mappedWireValue, cancellationToken).ConfigureAwait(false);
-            return;
+            return true;
         }
 
-        if (transport.Modes?.AvailableModes.Any(m => string.Equals(m.Id, mappedWireValue, StringComparison.OrdinalIgnoreCase)) == true)
+        if (OffersMode(transport, mappedWireValue, StringComparison.OrdinalIgnoreCase))
         {
             await transport.SetModeAsync(mappedWireValue, cancellationToken).ConfigureAwait(false);
+            return true;
         }
-        else if (transport.Modes?.AvailableModes.Any(m => string.Equals(m.Id, permissionId, StringComparison.Ordinal)) == true)
+
+        if (OffersMode(transport, permissionId, StringComparison.Ordinal))
         {
             await transport.SetModeAsync(permissionId, cancellationToken).ConfigureAwait(false);
+            return true;
         }
+
+        return permMap is not { Count: > 0 } || string.IsNullOrWhiteSpace(GetReportedNativePermissionMode(transport));
     }
+
+    /// <summary>ACP v2 sessions have no <c>modes</c>; they list the modes only as a config option (#475).</summary>
+    private static AcpSessionConfigOption? FindModeOption(IAwAgentTransport transport) =>
+        transport.ConfigOptions.FirstOrDefault(static c =>
+            string.Equals(c.Category, "mode", StringComparison.OrdinalIgnoreCase)
+            || string.Equals(c.Id, "mode", StringComparison.OrdinalIgnoreCase));
+
+    private static bool OffersMode(IAwAgentTransport transport, string modeId, StringComparison comparison) =>
+        transport.Modes?.AvailableModes.Any(m => string.Equals(m.Id, modeId, comparison)) == true
+        || FindModeOption(transport)?.Options.Any(o => string.Equals(o.Value, modeId, comparison)) == true;
 
     private string? GetReportedNativePermissionMode(IAwAgentTransport transport)
     {
@@ -3286,8 +3358,13 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             return Bridge.GetReportedNativePermissionMode();
         }
 
-        return !string.IsNullOrWhiteSpace(transport.Modes?.CurrentModeId)
-            ? transport.Modes.CurrentModeId
+        if (!string.IsNullOrWhiteSpace(transport.Modes?.CurrentModeId))
+        {
+            return transport.Modes.CurrentModeId;
+        }
+
+        return FindModeOption(transport)?.CurrentValue is { Length: > 0 } currentMode
+            ? currentMode
             : Bridge.GetReportedNativePermissionMode();
     }
 
@@ -3662,12 +3739,24 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         {
             var targetPerm = NormalizePermissionMode(explicitInitialPermissionId);
             var currentPerm = NormalizePermissionMode(State.Composer.SelectedPermissionId);
-            if (!string.Equals(targetPerm, currentPerm, StringComparison.OrdinalIgnoreCase))
+            var permMap = _catalog?.Find(State.AgentId)?.Acp?.PermissionModes;
+            var targetMode = permMap?.GetValueOrDefault(targetPerm);
+            var reportedMode = GetReportedNativePermissionMode(transport);
+            // The composer starts on the target level and keeps it when the agent reports a mode Octopus cannot map, so
+            // the composer alone does not show that the agent runs on something else.
+            var runsOnOtherMode = !string.IsNullOrWhiteSpace(targetMode)
+                && !string.IsNullOrWhiteSpace(reportedMode)
+                && !string.Equals(targetMode, reportedMode, StringComparison.OrdinalIgnoreCase);
+            if (runsOnOtherMode || !string.Equals(targetPerm, currentPerm, StringComparison.OrdinalIgnoreCase))
             {
                 var uiPerm = ToUiPermissionId(targetPerm);
+                string? failure = null;
                 try
                 {
-                    await ForwardPermissionToTransportAsync(uiPerm, cancellationToken).ConfigureAwait(false);
+                    if (!await ForwardPermissionToTransportAsync(uiPerm, cancellationToken).ConfigureAwait(false))
+                    {
+                        failure = "the agent does not offer it in this session";
+                    }
                 }
                 catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
                 {
@@ -3675,6 +3764,18 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 }
                 catch (Exception ex) when (ex is AcpRpcException or ObjectDisposedException or InvalidOperationException or IOException)
                 {
+                    failure = ex.Message;
+                }
+
+                // Octopus enforces Don't Ask itself by rejecting the requests, so it holds whatever mode the agent runs in.
+                if (failure is not null && runsOnOtherMode && targetPerm != PermissionModes.DontAsk)
+                {
+                    // Show what the agent really runs on, not the level it refused.
+                    var reportedPerm = permMap!
+                        .FirstOrDefault(kv => string.Equals(kv.Value, reportedMode, StringComparison.OrdinalIgnoreCase)).Key;
+                    uiPerm = ToUiPermissionId(reportedPerm);
+                    RunOnUi(() => State.AppendDiagnosticLine(
+                        $"Permission level '{targetPerm}' was not applied: {failure}. The agent runs in mode '{reportedMode}'."));
                 }
 
                 RunOnUi(() =>
