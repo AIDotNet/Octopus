@@ -2940,12 +2940,20 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         {
             mappedWireValue = permissionId;
         }
-        else if (string.Equals(normalized, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
-            && def?.Acp?.FullAccessArgs is { Count: > 0 }
+        else if (((string.Equals(normalized, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
+                    && def?.Acp?.FullAccessArgs is { Count: > 0 })
+                || string.Equals(normalized, PermissionModes.DontAsk, StringComparison.OrdinalIgnoreCase))
             && permMap.TryGetValue(PermissionModes.Default, out var nativeDefault)
             && !string.IsNullOrWhiteSpace(nativeDefault))
         {
-            // Client-side Full approves prompts in Octopus while keeping the adapter on its default native mode.
+            // Client-side Full/DontAsk handle prompts in Octopus while moving the adapter off non-default modes (e.g. plan/accept-edits).
+            var reportedMode = GetReportedNativePermissionMode(transport);
+            if (!string.IsNullOrWhiteSpace(reportedMode)
+                && string.Equals(reportedMode, nativeDefault, StringComparison.OrdinalIgnoreCase))
+            {
+                return;
+            }
+
             mappedWireValue = nativeDefault;
         }
 
@@ -2968,6 +2976,25 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         {
             await transport.SetModeAsync(permissionId, cancellationToken).ConfigureAwait(false);
         }
+    }
+
+    private string? GetReportedNativePermissionMode(IAwAgentTransport transport)
+    {
+        if (!string.IsNullOrWhiteSpace(Bridge.PermissionConfigId))
+        {
+            var opt = transport.ConfigOptions.FirstOrDefault(c =>
+                string.Equals(c.Id, Bridge.PermissionConfigId, StringComparison.OrdinalIgnoreCase));
+            if (!string.IsNullOrWhiteSpace(opt?.CurrentValue))
+            {
+                return opt.CurrentValue;
+            }
+
+            return Bridge.GetReportedNativePermissionMode();
+        }
+
+        return !string.IsNullOrWhiteSpace(transport.Modes?.CurrentModeId)
+            ? transport.Modes.CurrentModeId
+            : Bridge.GetReportedNativePermissionMode();
     }
 
     private async Task ForwardSafelyAsync(Func<Task> action)

@@ -4316,7 +4316,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             {
                 if (TryMapAgentPermissionToUiId(permOpt.CurrentValue, out var uiPerm))
                 {
-                    _state.Composer.SelectPermission(uiPerm);
+                    ApplyReportedPermissionOnUi(uiPerm, permOpt, modeOpt, modes);
                 }
             }
 
@@ -4348,7 +4348,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                     if (permOpt is null && !string.IsNullOrWhiteSpace(modeOpt.CurrentValue)
                         && TryMapAgentPermissionToUiId(modeOpt.CurrentValue, out var uiPerm))
                     {
-                        _state.Composer.SelectPermission(uiPerm);
+                        ApplyReportedPermissionOnUi(uiPerm, permOpt, modeOpt, modes);
                     }
                 }
                 else if (allModesAreEffort)
@@ -4383,7 +4383,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                     if (permOpt is null && !string.IsNullOrWhiteSpace(modes.CurrentModeId)
                         && TryMapAgentPermissionToUiId(modes.CurrentModeId, out var uiPerm))
                     {
-                        _state.Composer.SelectPermission(uiPerm);
+                        ApplyReportedPermissionOnUi(uiPerm, permOpt, modeOpt, modes);
                     }
                 }
                 else if (allModesAreEffort)
@@ -4974,6 +4974,81 @@ public sealed class AwAgentTurnBridge : IDisposable
         {
             _state.ImpactedFiles.Add(rows[i].Item);
         }
+    }
+
+    internal string? GetReportedNativePermissionMode()
+    {
+        if (!string.IsNullOrWhiteSpace(PermissionConfigId))
+        {
+            var opt = _lastConfigOptions.FirstOrDefault(c =>
+                string.Equals(c.Id, PermissionConfigId, StringComparison.OrdinalIgnoreCase));
+            return string.IsNullOrWhiteSpace(opt?.CurrentValue) ? null : opt.CurrentValue;
+        }
+
+        return _lastSessionModes?.CurrentModeId;
+    }
+
+    private void ApplyReportedPermissionOnUi(
+        string uiPermissionId,
+        AcpSessionConfigOption? permOpt,
+        AcpSessionConfigOption? modeOpt,
+        AcpSessionModeState? modes)
+    {
+        var currentNormalized = NormalizePermissionMode(_state.Composer.SelectedPermissionId);
+        var reportedNormalized = NormalizePermissionMode(uiPermissionId);
+        if (string.Equals(reportedNormalized, PermissionModes.Default, StringComparison.OrdinalIgnoreCase)
+            && IsClientSidePermissionMode(currentNormalized, permOpt, modeOpt, modes))
+        {
+            return;
+        }
+
+        _state.Composer.SelectPermission(uiPermissionId);
+    }
+
+    private bool IsClientSidePermissionMode(
+        string permissionMode,
+        AcpSessionConfigOption? permOpt,
+        AcpSessionConfigOption? modeOpt,
+        AcpSessionModeState? modes)
+    {
+        var isClientOnlyCandidate = string.Equals(permissionMode, PermissionModes.Full, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(permissionMode, PermissionModes.DontAsk, StringComparison.OrdinalIgnoreCase);
+        if (!isClientOnlyCandidate)
+        {
+            return false;
+        }
+
+        var permMap = _agentDefinition?.Acp?.PermissionModes;
+        if (permMap is { Count: > 0 })
+        {
+            return !permMap.TryGetValue(permissionMode, out var wireValue)
+                || string.IsNullOrWhiteSpace(wireValue);
+        }
+
+        // Without a catalog permissionModes map, treat full/dontAsk as client-side when the adapter does not advertise it.
+        var uiCandidate = ToUiPermissionId(permissionMode);
+        if (permOpt is { Options.Count: > 0 })
+        {
+            return !permOpt.Options.Any(o =>
+                string.Equals(NormalizePermissionMode(o.Value), permissionMode, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(o.Value, uiCandidate, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (modeOpt is { Options.Count: > 0 })
+        {
+            return !modeOpt.Options.Any(o =>
+                string.Equals(NormalizePermissionMode(o.Value), permissionMode, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(o.Value, uiCandidate, StringComparison.OrdinalIgnoreCase));
+        }
+
+        if (modes is { AvailableModes.Count: > 0 })
+        {
+            return !modes.AvailableModes.Any(m =>
+                string.Equals(NormalizePermissionMode(m.Id), permissionMode, StringComparison.OrdinalIgnoreCase)
+                || string.Equals(m.Id, uiCandidate, StringComparison.OrdinalIgnoreCase));
+        }
+
+        return false;
     }
 
     private bool TryMapAgentPermissionToUiId(string agentPermissionValue, out string uiPermissionId)
@@ -5933,9 +6008,9 @@ public sealed class AwAgentTurnBridge : IDisposable
         ?? options.FirstOrDefault(static o => o.Kind == "reject_always")?.OptionId;
 
     private static string NormalizePermissionMode(string? permissionId) =>
-        permissionId switch
+        permissionId?.Trim() switch
         {
-            "bypassPermissions" => PermissionModes.Full,
+            "bypassPermissions" or "full" => PermissionModes.Full,
             "acceptEdits" => PermissionModes.AcceptEdits,
             "dontAsk" => PermissionModes.DontAsk,
             "plan" => PermissionModes.Plan,
