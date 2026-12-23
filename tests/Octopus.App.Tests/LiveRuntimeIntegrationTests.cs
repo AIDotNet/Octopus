@@ -40,9 +40,7 @@ using Octopus.Core.Agents;
 using Octopus.Core.Bots;
 using Octopus.Core.Projects;
 using Octopus.Platform;
-using Octopus.Plugins.Customizations;
 using Octopus.Plugins.Jaunt;
-using Octopus.Plugins.Security;
 using Octopus.Ssh;
 using Octopus.Storage;
 using Octopus.Terminal;
@@ -2445,41 +2443,6 @@ public sealed class LiveRuntimeIntegrationTests
         AwAppHost.PlatformBackend = null;
         AppLangResources.SetLanguage("zh-CN");
         ArcThemeManager.Apply(ArcThemeState.Default);
-    }
-
-    private sealed class IsolatedHostEnv : IDisposable
-    {
-        public IsolatedHostEnv()
-        {
-            Paths = new TempAppPaths();
-            Directory.CreateDirectory(Paths.DataDirectory);
-            Directory.CreateDirectory(Paths.CacheDirectory);
-            Directory.CreateDirectory(Paths.Home);
-
-            var realOctopus = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.UserProfile), ".octopus");
-            Assert.False(Paths.DataDirectory.StartsWith(realOctopus, StringComparison.OrdinalIgnoreCase));
-        }
-
-        public TempAppPaths Paths { get; }
-
-        public string Root => Paths.Root;
-
-        public void ConfigureHost(PlatformBackend? platform = null, Action<IServiceCollection>? extraOverrides = null)
-        {
-            AwAppHost.Reset();
-            AwAppHost.PlatformBackend = platform;
-            AwAppHost.ConfigureOverrides = services =>
-            {
-                services.Replace(ServiceDescriptor.Singleton<IAppPaths>(Paths));
-                services.Replace(ServiceDescriptor.Singleton<IAutoStartService, NoAutoStartService>());
-                services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new FileSecretStore(Paths)));
-                services.Replace(ServiceDescriptor.Singleton(new UserHome(Paths.Home)));
-                services.Replace(ServiceDescriptor.Singleton(new AgentCustomizationService(Paths.Home)));
-                extraOverrides?.Invoke(services);
-            };
-        }
-
-        public void Dispose() => Paths.Dispose();
     }
 
     private static AwComposerSendPayload CreateSendPayload(string text) => new(

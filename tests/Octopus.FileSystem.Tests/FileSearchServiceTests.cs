@@ -41,6 +41,18 @@ public sealed class FileSearchServiceTests : IDisposable
     }
 
     [Fact]
+    public async Task Hidden_subtrees_do_not_consume_the_name_search_limit()
+    {
+        using var t = new TempTree();
+        for (var i = 0; i < FileSearchService.MaxNameResults; i++) t.File($".cache/target{i}.cs");
+        t.File(".target.cs");
+        t.File("src/deeply/nested/targetVisible.cs");
+
+        var results = await ToListAsync(_service.SearchNamesAsync(t.Root, "target", includeHidden: false, TestContext.Current.CancellationToken));
+        Assert.Equal("targetVisible.cs", Assert.Single(results).Name);
+    }
+
+    [Fact]
     public async Task Content_search_finds_lines_case_insensitively()
     {
         using var t = new TempTree();

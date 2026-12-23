@@ -49,12 +49,15 @@ public sealed class FileSearchService(TimeProvider? timeProvider = null) : IFile
 
     public void Dispose() => _contentIndex.Dispose();
 
+    public IAsyncEnumerable<FileEntry> SearchNamesAsync(string root, string query, CancellationToken cancellationToken = default) =>
+        SearchNamesAsync(root, query, includeHidden: true, cancellationToken);
+
     public async IAsyncEnumerable<FileEntry> SearchNamesAsync(
-        string root, string query, [EnumeratorCancellation] CancellationToken cancellationToken = default)
+        string root, string query, bool includeHidden, [EnumeratorCancellation] CancellationToken cancellationToken = default)
     {
         if (string.IsNullOrEmpty(query)) yield break;
         // Best matches first needs the whole walk: collect on a worker, then order.
-        var found = await Task.Run(() => CollectNames(root, query, cancellationToken), cancellationToken).ConfigureAwait(false);
+        var found = await Task.Run(() => CollectNames(root, query, includeHidden, cancellationToken), cancellationToken).ConfigureAwait(false);
         foreach (var entry in found)
         {
             cancellationToken.ThrowIfCancellationRequested();
@@ -62,10 +65,10 @@ public sealed class FileSearchService(TimeProvider? timeProvider = null) : IFile
         }
     }
 
-    private static List<FileEntry> CollectNames(string root, string query, CancellationToken token)
+    private static List<FileEntry> CollectNames(string root, string query, bool includeHidden, CancellationToken token)
     {
         var matches = new List<(FileEntry Entry, int Rank)>();
-        foreach (var (entry, _) in Walk(root, inspectFileLinks: false, token))
+        foreach (var (entry, _) in Walk(root, inspectFileLinks: false, token, includeHidden: includeHidden))
         {
             var index = entry.Name.IndexOf(query, StringComparison.OrdinalIgnoreCase);
             if (index < 0) continue;
@@ -848,7 +851,8 @@ public sealed class FileSearchService(TimeProvider? timeProvider = null) : IFile
         bool inspectFileLinks,
         CancellationToken cancellationToken,
         List<PathGlob>? includeGlobs = null,
-        List<PathGlob>? excludeGlobs = null)
+        List<PathGlob>? excludeGlobs = null,
+        bool includeHidden = true)
     {
         var queue = new Queue<string>();
         queue.Enqueue(root);
@@ -889,6 +893,7 @@ public sealed class FileSearchService(TimeProvider? timeProvider = null) : IFile
                 {
                     break;
                 }
+                if (!includeHidden && child.Entry.IsHidden) continue;
                 yield return child;
                 if (child.Entry.IsDirectory
                     && !child.IsLink
