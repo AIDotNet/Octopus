@@ -44,7 +44,7 @@ RUN --mount=type=cache,id=octopus-nuget-${TARGETARCH},target=/root/.nuget/packag
 FROM ${RUNTIME_BASE_IMAGE} AS runtime
 ARG DEBIAN_FRONTEND=noninteractive
 ARG APP_VERSION=1.0.0
-ARG BASE_IMAGE_VERSION=2026.12.22
+ARG BASE_IMAGE_VERSION=2026.12.23
 
 LABEL org.octopus.base-image-version="${BASE_IMAGE_VERSION}"
 
