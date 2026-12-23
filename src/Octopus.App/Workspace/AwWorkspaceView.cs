@@ -109,13 +109,19 @@ public sealed class AwWorkspaceView : Component
         ? BotDock?.IsProjectVisible ?? true
         : ProjectDock?.IsProjectVisible ?? true;
 
+    private MotionHandle SwitchMotion => __GetMotionHandle(0, 1);
+
+    protected override void __WriteMotionSlotField(int slot, float value) => _switchMotion?.OnMotionValue(value);
+
+    protected override float __ReadMotionSlotField(int slot) => _switchMotion?.MotionValue ?? 1f;
+
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
         _switchMotion = new AwProjectSwitchMotion.ContentEntranceTransition(
             () => _motionHostRef.Current,
             () => Root,
-            () => ClockOverride,
+            () => SwitchMotion,
             () => AwProjectSwitchMotion.ResolveEffectiveMotionLevel(Root, MotionLevelOverride, ClockOverride));
         _lastContextKey = ResolveContextKey();
         _lastIsBotMode = IsBotMode;

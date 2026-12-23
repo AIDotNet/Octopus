@@ -235,13 +235,19 @@ public sealed class AwExplorerPanelView : Component
 
     public Action? OnTopBarDoubleClick { get; set; }
 
+    private MotionHandle SwitchMotion => __GetMotionHandle(0, 1);
+
+    protected override void __WriteMotionSlotField(int slot, float value) => _stageTransition?.OnMotionValue(value);
+
+    protected override float __ReadMotionSlotField(int slot) => _stageTransition?.MotionValue ?? 1f;
+
     protected override void OnMount()
     {
         AwExplorerStyles.EnsureRegistered();
         _stageTransition = new AwProjectSwitchMotion.ContentEntranceTransition(
             () => _stageMotionRef.Current,
             () => Root,
-            () => ClockOverride,
+            () => SwitchMotion,
             () => AwProjectSwitchMotion.ResolveEffectiveMotionLevel(Root, MotionLevelOverride, ClockOverride));
         _lastProjectPath = State.ProjectPath;
         _lastActiveTabKey = ResolveActiveTabKey(State);

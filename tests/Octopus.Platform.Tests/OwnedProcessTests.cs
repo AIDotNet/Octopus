@@ -1,4 +1,5 @@
 using System.Diagnostics;
+using System.IO.Pipes;
 using System.Runtime.InteropServices;
 using System.Text;
 
@@ -493,8 +494,8 @@ public class OwnedProcessTests
 
     private static void AssertCloseOnExec(Stream stream)
     {
-        var fileStream = Assert.IsType<FileStream>(stream);
-        AssertCloseOnExec((int)fileStream.SafeFileHandle.DangerousGetHandle());
+        var pipe = Assert.IsType<AnonymousPipeClientStream>(stream);
+        AssertCloseOnExec((int)pipe.SafePipeHandle.DangerousGetHandle());
     }
 
     private static void AssertCloseOnExec(int fd)

@@ -296,6 +296,9 @@ public sealed class ExplorerAnimationsTests
         };
 
         using var handle = session.MountNode(view, new Size(420, 720));
+        // Frames read the root clock; the strip's own timers stay on the override so leaks are visible.
+        var frameClock = new ManualUIClock();
+        handle.Root.Clock = frameClock;
         Assert.False(view.IsStageAnimating);
 
         // Tab switch triggers horizontal stage entrance on ArcSpring.Settle.
@@ -303,6 +306,7 @@ public sealed class ExplorerAnimationsTests
         session.PumpFrames(1);
         Assert.True(view.IsStageAnimating);
         AdvanceClock(clock, steps: 75, stepMs: 16);
+        StepFrames(session, frameClock, steps: 75);
         session.PumpFrames(2);
         Assert.False(view.IsStageAnimating);
         Assert.Equal(0, clock.PendingCount);
@@ -312,6 +316,7 @@ public sealed class ExplorerAnimationsTests
         session.PumpFrames(1);
         Assert.True(view.IsStageAnimating);
         AdvanceClock(clock, steps: 75, stepMs: 16);
+        StepFrames(session, frameClock, steps: 75);
         session.PumpFrames(2);
         Assert.False(view.IsStageAnimating);
         Assert.Equal(0, clock.PendingCount);
@@ -319,7 +324,7 @@ public sealed class ExplorerAnimationsTests
         // Unmounting mid-transition cancels all timers.
         state.ProjectPath = "/workspace/third-project";
         session.PumpFrames(1);
-        Assert.True(clock.PendingCount > 0);
+        Assert.True(view.IsStageAnimating);
         handle.Dispose();
         Assert.Equal(0, clock.PendingCount);
     }
@@ -350,63 +355,70 @@ public sealed class ExplorerAnimationsTests
         Assert.Equal(0, AwProjectSwitchMotion.ResolveDirection(sidebar, "p-top", "p-top"));
 
         // 2. Direct ContentEntranceTransition: Full, Reduced, Off, and Dispose mid-flight.
-        var targetEl = new Element("div");
         var level = ArcMotionLevel.Full;
         var settledCount = 0;
-        using (var transition = new AwProjectSwitchMotion.ContentEntranceTransition(
-            () => targetEl,
-            () => null,
-            () => clock,
-            () => level))
+        var transitionHost = new TransitionHostComponent { Level = () => level };
+        using (var transitionHandle = session.MountNode(transitionHost, new Size(200, 200)))
         {
+            transitionHandle.Root.Clock = clock;
+            var transition = transitionHost.Transition!;
+            var targetEl = transitionHost.Target.Current!;
             transition.Settled += () => settledCount++;
 
-            // Full motion: directional offset + opacity.
+            // Full motion: directional offset + opacity, written to the compositor and stepped by frames, never by a timer.
             transition.Play(direction: -1, offset: AwProjectSwitchMotion.WorkspaceEnterOffset);
             Assert.True(transition.IsAnimating);
             Assert.Equal(-16.0, transition.CurrentOffset, precision: 2);
-            Assert.Equal("0", targetEl.GetStyleOverride("opacity"));
-            Assert.Equal("translateY(-16px)", targetEl.GetStyleOverride("transform"));
+            Assert.Equal(0f, targetEl.VisualOverride.Opacity);
+            Assert.Equal(-16f, targetEl.VisualOverride.TranslateY, 0.01f);
+            Assert.Equal(0, clock.PendingCount);
 
-            AdvanceClock(clock, steps: 6, stepMs: 16);
+            StepFrames(session, clock, steps: 6);
             Assert.InRange(transition.Progress, 0.1, 0.98);
             Assert.InRange(transition.CurrentOffset, -15.0, -0.5);
+            Assert.Equal((float)transition.Progress, targetEl.VisualOverride.Opacity, 0.001f);
+            Assert.True(((RenderPipeline)transitionHandle.Root.Pipeline!).LastFramePureComposite);
 
-            AdvanceClock(clock, steps: 70, stepMs: 16);
+            StepFrames(session, clock, steps: 70);
             Assert.False(transition.IsAnimating);
             Assert.Equal(1, settledCount);
-            Assert.Null(targetEl.GetStyleOverride("opacity"));
-            Assert.Null(targetEl.GetStyleOverride("transform"));
-            Assert.Equal(0, clock.PendingCount);
+            Assert.False(targetEl.HasVisualOverride);
+
+            // Replaying mid-flight restarts from invisible and still settles exactly once.
+            transition.Play(direction: 1);
+            StepFrames(session, clock, steps: 4);
+            transition.Play(direction: 1);
+            Assert.Equal(0.0, transition.Progress);
+            StepFrames(session, clock, steps: 75);
+            Assert.False(transition.IsAnimating);
+            Assert.Equal(2, settledCount);
 
             // Reduced motion: 150ms opacity-only (zero translate offset).
             level = ArcMotionLevel.Reduced;
             transition.Play(direction: 1, offset: AwProjectSwitchMotion.SidePanelEnterOffset);
             Assert.True(transition.IsAnimating);
             Assert.Equal(0.0, transition.CurrentOffset);
-            Assert.Null(targetEl.GetStyleOverride("transform"));
+            Assert.Equal(0f, targetEl.VisualOverride.TranslateY);
+            StepFrames(session, clock, steps: 4);
+            Assert.Equal(AwProjectSwitchMotion.EvaluateEnterEasing(64.0 / 150.0), transition.Progress, 0.01);
 
-            AdvanceClock(clock, steps: 12, stepMs: 16);
+            StepFrames(session, clock, steps: 8);
             Assert.False(transition.IsAnimating);
-            Assert.Equal(2, settledCount);
-            Assert.Equal(0, clock.PendingCount);
+            Assert.Equal(3, settledCount);
 
-            // Off motion: immediate snap with zero scheduled timers.
+            // Off motion: immediate snap.
             level = ArcMotionLevel.Off;
             transition.Play(direction: 1, offset: AwProjectSwitchMotion.SidePanelEnterOffset);
             Assert.False(transition.IsAnimating);
-            Assert.Equal(3, settledCount);
-            Assert.Equal(0, clock.PendingCount);
+            Assert.Equal(4, settledCount);
 
-            // Dispose mid-flight cleans up timer and clears overrides.
+            // Dispose mid-flight clears the override.
             level = ArcMotionLevel.Full;
             transition.Play(direction: 1, offset: AwProjectSwitchMotion.SidePanelEnterOffset);
-            Assert.True(clock.PendingCount > 0);
+            Assert.True(targetEl.HasVisualOverride);
+            transition.Dispose();
+            Assert.False(targetEl.HasVisualOverride);
         }
-
-        Assert.Equal(0, clock.PendingCount);
-        Assert.Null(targetEl.GetStyleOverride("opacity"));
-        Assert.Null(targetEl.GetStyleOverride("transform"));
 
         // 3. AwProjectPanelView triggers project-switch motion on SelectProject and cleans up on unmount.
         var projectPanel = new AwProjectPanelView
@@ -417,14 +429,16 @@ public sealed class ExplorerAnimationsTests
         };
         using (var panelHandle = session.MountNode(projectPanel, new Size(260, 600)))
         {
+            panelHandle.Root.Clock = clock;
             Assert.False(projectPanel.IsSwitchAnimating);
             sidebar.SelectProject("p-grp-2");
             session.PumpFrames(1);
             Assert.True(projectPanel.IsSwitchAnimating);
-            Assert.True(clock.PendingCount > 0);
 
-            AdvanceClock(clock, steps: 75, stepMs: 16);
-            session.PumpFrames(1);
+            // A timer here would need the thread pool, which busy agents can exhaust: the panel would stay invisible.
+            Assert.Equal(0, clock.PendingCount);
+
+            StepFrames(session, clock, steps: 75);
             Assert.False(projectPanel.IsSwitchAnimating);
             Assert.Equal(0, clock.PendingCount);
         }
@@ -451,6 +465,7 @@ public sealed class ExplorerAnimationsTests
 
         using (var wsHandle = session.MountNode(wsHarness, new Size(720, 480)))
         {
+            wsHandle.Root.Clock = clock;
             Assert.NotNull(workspaceView);
             Assert.False(workspaceView!.IsSwitchAnimating);
 
@@ -458,8 +473,7 @@ public sealed class ExplorerAnimationsTests
             session.PumpFrames(1);
             Assert.True(workspaceView.IsSwitchAnimating);
 
-            AdvanceClock(clock, steps: 75, stepMs: 16);
-            session.PumpFrames(1);
+            StepFrames(session, clock, steps: 75);
             Assert.False(workspaceView.IsSwitchAnimating);
             Assert.Equal(0, clock.PendingCount);
 
@@ -467,7 +481,6 @@ public sealed class ExplorerAnimationsTests
             wsHarness.SwitchTo(dockB, isBotMode: true);
             session.PumpFrames(1);
             Assert.True(workspaceView.IsSwitchAnimating);
-            Assert.True(clock.PendingCount > 0);
         }
 
         Assert.Equal(0, clock.PendingCount);
@@ -577,6 +590,36 @@ public sealed class ExplorerAnimationsTests
         Assert.Equal("1", outer.GetAttribute("data-collapse-progress"));
         Assert.Contains("opacity:1;", outer.GetAttribute("style") ?? string.Empty, StringComparison.Ordinal);
         Assert.Equal(0, clock.PendingCount);
+    }
+
+    private static void StepFrames(AwTestSession session, ManualUIClock clock, int steps)
+    {
+        for (var i = 0; i < steps; i++)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(16));
+            session.PumpFrames(1);
+        }
+    }
+
+    private sealed class TransitionHostComponent : Component
+    {
+        public Ref<Element> Target { get; } = new();
+
+        public required Func<ArcMotionLevel> Level { get; set; }
+
+        public AwProjectSwitchMotion.ContentEntranceTransition? Transition { get; private set; }
+
+        protected override void __WriteMotionSlotField(int slot, float value) => Transition?.OnMotionValue(value);
+
+        protected override float __ReadMotionSlotField(int slot) => Transition?.MotionValue ?? 1f;
+
+        protected override void OnMount() =>
+            Transition = new AwProjectSwitchMotion.ContentEntranceTransition(
+                () => Target.Current, () => Root, () => __GetMotionHandle(0, 1), Level);
+
+        protected override void OnUnmount() => Transition?.Dispose();
+
+        protected override Node Build() => new Div { Ref = Target, Children = { new Text("content") } };
     }
 
     private static void AdvanceClock(ManualUIClock clock, int steps, double stepMs)

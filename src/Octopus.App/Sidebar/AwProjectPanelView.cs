@@ -122,6 +122,12 @@ public sealed class AwProjectPanelView : Component
         return 1.0;
     }
 
+    private MotionHandle SwitchMotion => __GetMotionHandle(0, 1);
+
+    protected override void __WriteMotionSlotField(int slot, float value) => _switchMotion?.OnMotionValue(value);
+
+    protected override float __ReadMotionSlotField(int slot) => _switchMotion?.MotionValue ?? 1f;
+
     protected override void OnMount()
     {
         AwShellStyles.EnsureRegistered();
@@ -129,7 +135,7 @@ public sealed class AwProjectPanelView : Component
         _switchMotion = new AwProjectSwitchMotion.ContentEntranceTransition(
             () => _contentHostRef.Current,
             () => Root,
-            () => ClockOverride,
+            () => SwitchMotion,
             () => AwProjectSwitchMotion.ResolveEffectiveMotionLevel(Root, MotionLevelOverride, ClockOverride));
         _lastProjectId = State?.CurrentProject?.Id;
         State?.Changed += OnStateChanged;

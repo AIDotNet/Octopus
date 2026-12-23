@@ -109,6 +109,9 @@ public sealed class BotRightPanelParityTests
         };
 
         using var handle = session.MountNode(panel, new Size(380, 760));
+        // The stage is stepped by frames, which read the root clock; the strip's timers stay on the override.
+        var frameClock = new ManualUIClock();
+        handle.Root.Clock = frameClock;
         var strip = panel.TabStrip;
         Assert.NotNull(strip);
 
@@ -142,7 +145,7 @@ public sealed class BotRightPanelParityTests
 
             // Advance to settlement: pill, labels, and stage settle with zero lingering timers.
             AdvanceClock(clock, steps: 80, stepMs: 16);
-            session.PumpFrames(2);
+            StepFrames(session, frameClock, steps: 80);
             Assert.False(strip.IsPillGliding);
             Assert.False(strip.IsLabelAnimating);
             Assert.False(panel.IsStageAnimating);
@@ -213,6 +216,8 @@ public sealed class BotRightPanelParityTests
         };
 
         using var handle = session.MountNode(panel, new Size(360, 720));
+        var frameClock = new ManualUIClock();
+        handle.Root.Clock = frameClock;
         var strip = panel.TabStrip;
         Assert.NotNull(strip);
         var initialX = strip!.IndicatorX;
@@ -229,8 +234,8 @@ public sealed class BotRightPanelParityTests
         if (level == ArcMotionLevel.Reduced)
         {
             // Reduced motion runs 150ms opacity-only stage fade and settles cleanly.
-            AdvanceClock(clock, steps: 15, stepMs: 16);
-            session.PumpFrames(2);
+            Assert.True(panel.IsStageAnimating);
+            StepFrames(session, frameClock, steps: 15);
         }
 
         Assert.False(panel.IsStageAnimating);
@@ -589,6 +594,15 @@ public sealed class BotRightPanelParityTests
         for (var i = 0; i < steps; i++)
         {
             clock.Advance(delta);
+        }
+    }
+
+    private static void StepFrames(AwTestSession session, ManualUIClock clock, int steps)
+    {
+        for (var i = 0; i < steps; i++)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(16));
+            session.PumpFrames(1);
         }
     }
 

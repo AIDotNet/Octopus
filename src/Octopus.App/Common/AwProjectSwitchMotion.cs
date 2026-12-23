@@ -1,4 +1,3 @@
-using System.Globalization;
 using AwA.Arc;
 using AwA.Arc.Motion;
 using AwAUI.Platform;
@@ -10,7 +9,7 @@ namespace Octopus.App.Common;
 /// <summary>
 /// Shared motion language for project switching across the workspace, project panel, right explorer panel,
 /// and explorer tab content stage (1:1 AwAUI counterpart of Avalonia <c>ProjectSwitchMotion</c>).
-/// Runs through <see cref="MotionValue"/> on <see cref="ArcSpring.Settle"/> (<c>0.33s</c>, bounce <c>0</c>)
+/// Runs on the frame pipeline with <see cref="ArcSpring.Settle"/> (<c>0.33s</c>, bounce <c>0</c>)
 /// and honors <see cref="ArcMotionLevel"/> (Full: bounce-free spring glide + fade, Reduced: 150ms opacity-only
 /// enter fade, Off / headless without an explicit manual clock: immediate snap).
 /// </summary>
@@ -30,8 +29,6 @@ public static class AwProjectSwitchMotion
 
     /// <summary>Subtle horizontal entry travel (px) for explorer tab content stage switches.</summary>
     public const double TabStageEnterOffset = 10.0;
-
-    private static readonly TimeSpan ReducedStepInterval = TimeSpan.FromMilliseconds(16);
 
     /// <summary>
     /// Resolves the effective <see cref="ArcMotionLevel"/> for an AwAUI component, snapping immediately when
@@ -241,46 +238,49 @@ public static class AwProjectSwitchMotion
     }
 
     /// <summary>
-    /// Animates a single content host entering after a project/bot/tab switch (fade + optional subtle directional
-    /// glide), clearing <c>opacity</c> and <c>transform</c> style overrides at rest so idle panels carry zero
-    /// compositor-layer overhead.
+    /// Animates a single content host entering after a project/bot/tab switch (fade + optional subtle directional glide).
+    /// The owning component lends one motion slot, so progress is stepped by the frame pipeline and written to the
+    /// compositor. It must not run on <see cref="UIClock"/> timers: those fire on the thread pool, and a busy pool would
+    /// leave the content at opacity 0 while the rest of the window keeps working.
     /// </summary>
     public sealed class ContentEntranceTransition : IDisposable
     {
+        // The engine only paces the frames. It advances at most 50 ms per frame, so progress comes from elapsed time
+        // instead: slow frames on a busy machine must not stretch the time the content stays faded out.
+        private const float MaxSeconds = 2f;
+        private static readonly SpringSpec Spring = ArcMotionPresets.Get(SwitchSpring);
+
         private readonly Func<Element?> _targetProvider;
         private readonly Func<UIRoot?> _rootProvider;
-        private readonly Func<UIClock?>? _clockProvider;
+        private readonly Func<MotionHandle> _motionProvider;
         private readonly Func<ArcMotionLevel>? _motionLevelProvider;
-        private readonly MotionValue _progress;
-        private IDisposable? _reducedTimer;
-        private TimeSpan _reducedStart;
-        private int _generation;
+        private TimeSpan _startTime;
         private double _startOffset;
         private bool _animateOffset;
+        private bool _reduced;
         private bool _horizontal;
         private bool _disposed;
 
         public ContentEntranceTransition(
             Func<Element?> targetProvider,
             Func<UIRoot?> rootProvider,
-            Func<UIClock?>? clockProvider = null,
+            Func<MotionHandle> motionProvider,
             Func<ArcMotionLevel>? motionLevelProvider = null)
         {
             _targetProvider = targetProvider ?? throw new ArgumentNullException(nameof(targetProvider));
             _rootProvider = rootProvider ?? throw new ArgumentNullException(nameof(rootProvider));
-            _clockProvider = clockProvider;
+            _motionProvider = motionProvider ?? throw new ArgumentNullException(nameof(motionProvider));
             _motionLevelProvider = motionLevelProvider;
-            _progress = new MotionValue(1.0)
-            {
-                OnUpdate = ApplyFrame,
-            };
         }
+
+        /// <summary>Raw value of the owner's motion slot; the owner's slot accessors must read and write it.</summary>
+        internal float MotionValue { get; private set; } = 1f;
 
         /// <summary>True while an entrance spring or reduced-motion fade is in flight.</summary>
         public bool IsAnimating { get; private set; }
 
         /// <summary>Current normalized progress in <c>[0, 1]</c>.</summary>
-        public double Progress => Math.Clamp(_progress.Peek(), 0.0, 1.0);
+        public double Progress { get; private set; } = 1.0;
 
         /// <summary>Current animated opacity in <c>[0, 1]</c> (1 at rest).</summary>
         public double CurrentOpacity => IsAnimating ? Progress : 1.0;
@@ -290,9 +290,6 @@ public static class AwProjectSwitchMotion
 
         /// <summary>True when the active entrance glide runs horizontally instead of vertically.</summary>
         public bool IsHorizontal => _horizontal;
-
-        /// <summary>Raised on each animation step and on settlement.</summary>
-        public event Action<double>? Frame;
 
         /// <summary>Raised once when the entrance transition settles (or snaps under Off/headless).</summary>
         public event Action? Settled;
@@ -311,69 +308,89 @@ public static class AwProjectSwitchMotion
                 return;
             }
 
-            var clockOverride = _clockProvider?.Invoke();
             var root = _rootProvider();
-            var level = ResolveEffectiveMotionLevel(root, _motionLevelProvider, clockOverride);
-            var clock = clockOverride ?? root?.Clock;
-
-            if (level == ArcMotionLevel.Off || clock is null)
+            var level = ResolveEffectiveMotionLevel(root, _motionLevelProvider);
+            if (level == ArcMotionLevel.Off || root?.Clock is not { } clock)
             {
                 CancelAndReset();
                 Settled?.Invoke();
                 return;
             }
 
-            CancelReducedTimer();
-            _progress.Stop();
+            var motion = _motionProvider();
+            motion.Stop();
 
             var full = level == ArcMotionLevel.Full;
             var signedDirection = direction == 0 ? 1 : Math.Sign(direction);
+            _reduced = !full;
             _horizontal = horizontal;
             _animateOffset = full && offset > 0.0;
             _startOffset = _animateOffset ? signedDirection * offset : 0.0;
 
-            var generation = ++_generation;
+            _startTime = clock.Now;
             IsAnimating = true;
-            _progress.Jump(0.0);
-            ApplyFrame(0.0);
-
-            if (full)
-            {
-                _progress.AnimateTo(
-                    clock,
-                    1.0,
-                    SwitchSpring,
-                    initialVelocity: null,
-                    onSettled: () =>
-                    {
-                        if (_disposed || generation != _generation)
-                        {
-                            return;
-                        }
-
-                        Rest();
-                        Settled?.Invoke();
-                    });
-            }
-            else
-            {
-                _reducedStart = clock.Now;
-                ScheduleReducedTick(clock, generation);
-            }
+            MotionValue = 0f;
+            Apply(0.0);
+            motion.TweenTo(1f, MaxSeconds);
         }
 
-        /// <summary>Reapplies the current animation frame onto the target element (e.g., after a layout/rebuild).</summary>
-        public void SyncToTarget()
+        /// <summary>Called by the owner's motion slot once per frame while the transition runs.</summary>
+        internal void OnMotionValue(float value)
         {
-            if (_disposed)
+            MotionValue = value;
+            if (_disposed || !IsAnimating)
             {
                 return;
             }
 
-            if (IsAnimating)
+            var elapsed = _rootProvider()?.Clock is { } clock ? (clock.Now - _startTime).TotalSeconds : MaxSeconds;
+            double progress;
+            bool settled;
+            if (_reduced)
             {
-                ApplyToElement(_targetProvider(), Progress);
+                var time = elapsed / ReducedDuration.TotalSeconds;
+                progress = EvaluateEnterEasing(time);
+                settled = time >= 1.0;
             }
+            else
+            {
+                var (distance, velocity) = SpringSolver.Evaluate(Spring, -1.0, 0.0, elapsed);
+                progress = Math.Clamp(1.0 + distance, 0.0, 1.0);
+                settled = Math.Abs(distance) < 0.002 && Math.Abs(velocity) < 0.01;
+            }
+
+            if (!settled && value < 1f)
+            {
+                Apply(progress);
+                return;
+            }
+
+            _motionProvider().Stop();
+            Rest();
+            Settled?.Invoke();
+        }
+
+        private void Apply(double progress)
+        {
+            Progress = progress;
+            if (_targetProvider() is not { } target)
+            {
+                return;
+            }
+
+            var offset = (float)CurrentOffset;
+            var visual = VisualProps.Identity;
+            visual.Opacity = (float)CurrentOpacity;
+            if (_horizontal)
+            {
+                visual.TranslateX = offset;
+            }
+            else
+            {
+                visual.TranslateY = offset;
+            }
+
+            target.SetVisualOverride(in visual);
         }
 
         /// <summary>Stops any running transition and immediately restores the target element to rest.</summary>
@@ -384,10 +401,7 @@ public static class AwProjectSwitchMotion
                 return;
             }
 
-            _generation++;
-            CancelReducedTimer();
-            _progress.Stop();
-            _progress.Jump(1.0);
+            _motionProvider().Stop();
             Rest();
         }
 
@@ -398,84 +412,9 @@ public static class AwProjectSwitchMotion
                 return;
             }
 
+            _motionProvider().Stop();
+            Rest();
             _disposed = true;
-            _generation++;
-            CancelReducedTimer();
-            IsAnimating = false;
-            _progress.OnUpdate = null;
-            _progress.Dispose();
-            ClearElementOverrides(_targetProvider());
-        }
-
-        private void ScheduleReducedTick(UIClock clock, int generation)
-        {
-            CancelReducedTimer();
-            _reducedTimer = clock.Schedule(ReducedStepInterval, () =>
-            {
-                _reducedTimer = null;
-                if (_disposed || generation != _generation || !IsAnimating)
-                {
-                    return;
-                }
-
-                var elapsed = clock.Now - _reducedStart;
-                var raw = ReducedDuration.TotalMilliseconds > 0.0
-                    ? Math.Clamp(elapsed.TotalMilliseconds / ReducedDuration.TotalMilliseconds, 0.0, 1.0)
-                    : 1.0;
-                var eased = EvaluateEnterEasing(raw);
-                _progress.Jump(eased);
-                ApplyFrame(eased);
-
-                if (raw >= 1.0)
-                {
-                    Rest();
-                    Settled?.Invoke();
-                }
-                else
-                {
-                    ScheduleReducedTick(clock, generation);
-                }
-            });
-        }
-
-        private void CancelReducedTimer()
-        {
-            _reducedTimer?.Dispose();
-            _reducedTimer = null;
-        }
-
-        private void ApplyFrame(double value)
-        {
-            if (_disposed || !IsAnimating)
-            {
-                return;
-            }
-
-            var t = Math.Clamp(value, 0.0, 1.0);
-            ApplyToElement(_targetProvider(), t);
-            Frame?.Invoke(t);
-        }
-
-        private void ApplyToElement(Element? el, double t)
-        {
-            if (el is null)
-            {
-                return;
-            }
-
-            el.SetStyleOverride("opacity", t.ToString("0.###", CultureInfo.InvariantCulture));
-            if (_animateOffset)
-            {
-                var delta = _startOffset * (1.0 - t);
-                var transform = _horizontal
-                    ? FormattableString.Invariant($"translateX({delta:0.##}px)")
-                    : FormattableString.Invariant($"translateY({delta:0.##}px)");
-                el.SetStyleOverride("transform", transform);
-            }
-            else
-            {
-                el.SetStyleOverride("transform", null);
-            }
         }
 
         private void Rest()
@@ -483,18 +422,9 @@ public static class AwProjectSwitchMotion
             IsAnimating = false;
             _animateOffset = false;
             _startOffset = 0.0;
-            ClearElementOverrides(_targetProvider());
-        }
-
-        private static void ClearElementOverrides(Element? el)
-        {
-            if (el is null)
-            {
-                return;
-            }
-
-            el.SetStyleOverride("opacity", null);
-            el.SetStyleOverride("transform", null);
+            MotionValue = 1f;
+            Progress = 1.0;
+            _targetProvider()?.ClearVisualOverride();
         }
     }
 }
