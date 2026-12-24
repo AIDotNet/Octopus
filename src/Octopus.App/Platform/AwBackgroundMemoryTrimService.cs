@@ -3,6 +3,7 @@ using AwAUI.Graphics;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.App.Runtime;
+using Octopus.App.Services;
 using Octopus.Platform;
 
 namespace Octopus.App.Platform;
@@ -309,9 +310,13 @@ public sealed class AwBackgroundMemoryTrimService : IDisposable
         catch (OperationCanceledException)
         {
         }
-        catch (Exception)
+        catch (Exception ex) when (AwCrashLog.ShouldRecover(ex))
         {
             // Background memory trimming is best-effort and must never crash the desktop host.
+            if (AwCrashLog.IsInstalled)
+            {
+                _ = AwCrashLog.WriteUnobserved(ex, source: "AwBackgroundMemoryTrimService.PostStartup");
+            }
         }
     }
 
@@ -341,9 +346,13 @@ public sealed class AwBackgroundMemoryTrimService : IDisposable
         catch (OperationCanceledException)
         {
         }
-        catch (Exception)
+        catch (Exception ex) when (AwCrashLog.ShouldRecover(ex))
         {
             // Background memory trimming is best-effort and must never crash the desktop host.
+            if (AwCrashLog.IsInstalled)
+            {
+                _ = AwCrashLog.WriteUnobserved(ex, source: "AwBackgroundMemoryTrimService.BackgroundTrim");
+            }
         }
     }
 

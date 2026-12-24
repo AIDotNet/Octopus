@@ -155,6 +155,7 @@ public sealed class OctopusAwApplication : Application
 
     public override void Initialize()
     {
+        AwCrashLog.RecordBreadcrumb("app:initialize");
         // Register only essential startup stylesheets (primitives, dock, terminal, theme tokens).
         // Editor and QR code controls self-register lazily when mounted; Charts/Tables/Extras are unused.
         ArcControls.RegisterPrimitives();
@@ -194,6 +195,7 @@ public sealed class OctopusAwApplication : Application
 
     public override void OnFrameworkInitializationCompleted()
     {
+        AwCrashLog.RecordBreadcrumb("app:framework-ready");
         var themeService = ThemeService ?? new AwThemeService(_settings);
         var chromeController = new AwWindowChromeController();
         var detachedWindows = new DetachedSessionWindowManager();
@@ -497,6 +499,7 @@ public sealed class OctopusAwApplication : Application
 
     public override void OnExit(int exitCode)
     {
+        AwCrashLog.RecordBreadcrumb("app:exit", exitCode.ToString(CultureInfo.InvariantCulture));
         _subscribedSettings?.Changed -= OnSettingsChanged;
         _subscribedSettings = null;
 
@@ -551,7 +554,7 @@ public sealed class OctopusAwApplication : Application
             }
             catch (Exception ex) when (AwCrashLog.ShouldRecover(ex))
             {
-                _ = AwCrashLog.WriteUnobserved(ex);
+                _ = AwCrashLog.WriteUnobserved(ex, source: "OctopusAwApplication.OnExit");
             }
             finally
             {
@@ -708,6 +711,7 @@ public sealed class OctopusAwApplication : Application
         ApplyWindowGlass();
 
         desktop.MainWindow = mainWindow;
+        AwCrashLog.RecordBreadcrumb("window:created");
         return mainWindow;
     }
 
@@ -850,7 +854,7 @@ public sealed class OctopusAwApplication : Application
             }
             catch (Exception ex) when (AwCrashLog.ShouldRecover(ex))
             {
-                _ = AwCrashLog.WriteUnobserved(ex);
+                _ = AwCrashLog.WriteUnobserved(ex, source: "OctopusAwApplication.SyncAutoStart");
             }
         });
     }
@@ -1015,6 +1019,7 @@ public sealed class OctopusAwApplication : Application
 
     private void OnMainWindowActivated(Window window)
     {
+        AwCrashLog.RecordBreadcrumb("window:activated");
         OnMainWindowVisibilityChanged(window);
         _isMainWindowActive = true;
         if (window.WindowState == WindowState.Minimized)
@@ -1027,12 +1032,14 @@ public sealed class OctopusAwApplication : Application
 
     private void OnMainWindowDeactivated(Window window)
     {
+        AwCrashLog.RecordBreadcrumb("window:deactivated");
         _isMainWindowActive = false;
         ApplyWindowGlass();
     }
 
     private void OnMainWindowClosingRequested(WindowClosingEventArgs e)
     {
+        AwCrashLog.RecordBreadcrumb("window:closing", e.Reason.ToString());
         if (_explicitQuitRequested || e.Reason == WindowCloseReason.ApplicationShutdown)
         {
             return;
@@ -1117,7 +1124,7 @@ public sealed class OctopusAwApplication : Application
         }
         catch (Exception ex) when (AwCrashLog.ShouldRecover(ex))
         {
-            _ = AwCrashLog.WriteUnobserved(ex);
+            _ = AwCrashLog.WriteUnobserved(ex, source: "OctopusAwApplication.CheckForUpdates");
         }
     }
 

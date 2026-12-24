@@ -19,6 +19,9 @@ public static class CrashLogCore
     private const string CrashExtension = ".log";
     private const string UnobservedFileName = "unobserved.log";
     private const string UnobservedPreviousFileName = "unobserved.prev.log";
+    private const string StderrFileName = "stderr.log";
+    private const string StderrPreviousFileName = "stderr.prev.log";
+    private const long MaxStderrLogBytes = 2 * 1024 * 1024;
 
     private const int RecoverLogBurstLimit = 20;
     private const long RecoverLogBurstWindowMs = 10_000;
@@ -30,6 +33,10 @@ public static class CrashLogCore
     private static int s_recoveredSuppressed;
     private static string? s_directory;
     private static Exception? s_lastCrashException;
+    private static TextWriter? s_originalStderr;
+    private static StderrLogMirrorWriter? s_stderrMirror;
+
+    public static bool IsInstalled => Volatile.Read(ref s_installed) != 0;
 
     public static bool HasWrittenTerminatingCrash => Volatile.Read(ref s_wroteTerminatingCrash) != 0;
 
@@ -85,7 +92,8 @@ public static class CrashLogCore
         object? exceptionObject,
         bool isTerminating,
         string? directory = null,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null,
+        bool writeStderr = true)
     {
         try
         {
@@ -115,7 +123,10 @@ public static class CrashLogCore
                 }
 
                 PruneOldCrashFiles(targetDir);
-                TryWriteStderr($"[Octopus] Crash log written to {path}{Environment.NewLine}{report}");
+                if (writeStderr)
+                {
+                    TryWriteStderr($"[Octopus] Crash log written to {path}{Environment.NewLine}{report}");
+                }
                 return path;
             }
         }
@@ -125,23 +136,25 @@ public static class CrashLogCore
         }
     }
 
-    /// <summary>Appends an unobserved task exception to <c>unobserved.log</c> (rotating when over 2 MB). Never throws.</summary>
+    /// <summary>Appends an unobserved or background exception to <c>unobserved.log</c> (rotating when over 2 MB). Never throws.</summary>
     public static string? WriteUnobserved(
         Exception exception,
         string? directory = null,
-        DateTimeOffset? now = null)
+        DateTimeOffset? now = null,
+        string? source = null)
     {
         try
         {
             var timestamp = now ?? DateTimeOffset.Now;
             var targetDir = directory ?? s_directory ?? ResolveLogDirectory();
+            var label = string.IsNullOrWhiteSpace(source) ? "TaskScheduler.UnobservedTaskException" : source;
 
             lock (Gate)
             {
                 Directory.CreateDirectory(targetDir);
                 var path = Path.Combine(targetDir, UnobservedFileName);
-                RotateIfOversized(path, Path.Combine(targetDir, UnobservedPreviousFileName));
-                var entry = FormatReport("TaskScheduler.UnobservedTaskException", exception, isTerminating: false, timestamp)
+                RotateIfOversized(path, Path.Combine(targetDir, UnobservedPreviousFileName), MaxUnobservedLogBytes);
+                var entry = FormatReport(label, exception, isTerminating: false, timestamp)
                     + Environment.NewLine + new string('-', 72) + Environment.NewLine;
                 File.AppendAllText(path, entry, Encoding.UTF8);
                 return path;
@@ -150,6 +163,88 @@ public static class CrashLogCore
         catch
         {
             return null;
+        }
+    }
+
+    /// <summary>Records a single-line runtime breadcrumb in the lock-free ring buffer included in crash reports.</summary>
+    public static void RecordBreadcrumb(string category, string? detail = null) =>
+        CrashBreadcrumbs.Record(category, detail);
+
+    /// <summary>
+    /// Installs a tee on <see cref="Console.Error"/> so platform/native-callback stderr diagnostics (for example
+    /// macOS AppKit callbacks or Win32 WndProc handlers) are persisted to <c>stderr.log</c> even when a GUI app
+    /// runs without an attached terminal. Returns true on first install.
+    /// </summary>
+    public static bool InstallStderrMirror(string? directory = null)
+    {
+        try
+        {
+            lock (Gate)
+            {
+                if (s_stderrMirror is not null)
+                {
+                    return false;
+                }
+
+                var targetDir = directory ?? s_directory ?? ResolveLogDirectory();
+                var original = Console.Error;
+                var mirror = new StderrLogMirrorWriter(original, targetDir);
+                s_originalStderr = original;
+                s_stderrMirror = mirror;
+                Console.SetError(mirror);
+                return true;
+            }
+        }
+        catch
+        {
+            return false;
+        }
+    }
+
+    /// <summary>Flushes any buffered stderr line to <c>stderr.log</c>. Never throws.</summary>
+    public static void FlushStderrMirror()
+    {
+        try
+        {
+            StderrLogMirrorWriter? mirror;
+            lock (Gate)
+            {
+                mirror = s_stderrMirror;
+            }
+
+            mirror?.Flush();
+        }
+        catch
+        {
+        }
+    }
+
+    /// <summary>Restores <see cref="Console.Error"/> and flushes pending buffered stderr output. Intended for shutdown/tests.</summary>
+    internal static void UninstallStderrMirror()
+    {
+        try
+        {
+            StderrLogMirrorWriter? mirror;
+            TextWriter? original;
+            lock (Gate)
+            {
+                mirror = s_stderrMirror;
+                original = s_originalStderr;
+                s_stderrMirror = null;
+                s_originalStderr = null;
+            }
+
+            if (mirror is not null)
+            {
+                mirror.Flush();
+                if (original is not null && ReferenceEquals(Console.Error, mirror))
+                {
+                    Console.SetError(original);
+                }
+            }
+        }
+        catch
+        {
         }
     }
 
@@ -236,8 +331,11 @@ public static class CrashLogCore
     private static void OnAppDomainUnhandledException(object sender, UnhandledExceptionEventArgs e) =>
         WriteCrash("AppDomain.UnhandledException", e.ExceptionObject, e.IsTerminating);
 
-    private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e) =>
+    private static void OnUnobservedTaskException(object? sender, UnobservedTaskExceptionEventArgs e)
+    {
         WriteUnobserved(e.Exception);
+        e.SetObserved();
+    }
 
     private static string AllocateCrashPath(string directory, DateTimeOffset timestamp)
     {
@@ -317,12 +415,12 @@ public static class CrashLogCore
         catch { }
     }
 
-    private static void RotateIfOversized(string path, string previousPath)
+    private static void RotateIfOversized(string path, string previousPath, long maxBytes)
     {
         try
         {
             var info = new FileInfo(path);
-            if (info.Exists && info.Length >= MaxUnobservedLogBytes)
+            if (info.Exists && info.Length >= maxBytes)
             {
                 File.Move(path, previousPath, overwrite: true);
             }
@@ -332,7 +430,188 @@ public static class CrashLogCore
 
     private static void TryWriteStderr(string text)
     {
-        try { Console.Error.WriteLine(text); }
+        try
+        {
+            // Write to the underlying stderr so reports already persisted to crash-*.log are not duplicated into stderr.log.
+            (s_originalStderr ?? Console.Error).WriteLine(text);
+        }
         catch { }
+    }
+
+    internal sealed class StderrLogMirrorWriter : TextWriter
+    {
+        private const int MaxBufferedChars = 4096;
+
+        private readonly Lock _gate = new();
+        private readonly TextWriter _inner;
+        private readonly string _directory;
+        private readonly StringBuilder _lineBuffer = new(256);
+
+        public StderrLogMirrorWriter(TextWriter inner, string directory)
+        {
+            _inner = inner;
+            _directory = directory;
+        }
+
+        public override Encoding Encoding => _inner.Encoding;
+
+        public override void Write(char value)
+        {
+            try { _inner.Write(value); }
+            catch { }
+
+            lock (_gate)
+            {
+                if (value == '\r')
+                {
+                    return;
+                }
+
+                if (value == '\n')
+                {
+                    FlushBufferLocked();
+                    return;
+                }
+
+                _lineBuffer.Append(value);
+                if (_lineBuffer.Length >= MaxBufferedChars)
+                {
+                    FlushBufferLocked();
+                }
+            }
+        }
+
+        public override void Write(char[] buffer, int index, int count)
+        {
+            try { _inner.Write(buffer, index, count); }
+            catch { }
+
+            if (count <= 0)
+            {
+                return;
+            }
+
+            AppendSpan(buffer.AsSpan(index, count));
+        }
+
+        public override void Write(string? value)
+        {
+            try { _inner.Write(value); }
+            catch { }
+
+            if (string.IsNullOrEmpty(value))
+            {
+                return;
+            }
+
+            AppendSpan(value.AsSpan());
+        }
+
+        public override void WriteLine()
+        {
+            try { _inner.WriteLine(); }
+            catch { }
+
+            lock (_gate)
+            {
+                FlushBufferLocked();
+            }
+        }
+
+        public override void WriteLine(string? value)
+        {
+            try { _inner.WriteLine(value); }
+            catch { }
+
+            lock (_gate)
+            {
+                if (!string.IsNullOrEmpty(value))
+                {
+                    AppendSpanLocked(value.AsSpan());
+                }
+
+                FlushBufferLocked();
+            }
+        }
+
+        public override void Flush()
+        {
+            try { _inner.Flush(); }
+            catch { }
+
+            lock (_gate)
+            {
+                FlushBufferLocked();
+            }
+        }
+
+        private void AppendSpan(ReadOnlySpan<char> span)
+        {
+            lock (_gate)
+            {
+                AppendSpanLocked(span);
+            }
+        }
+
+        private void AppendSpanLocked(ReadOnlySpan<char> span)
+        {
+            var start = 0;
+            for (var i = 0; i < span.Length; i++)
+            {
+                var ch = span[i];
+                if (ch is '\r' or '\n')
+                {
+                    if (i > start)
+                    {
+                        _lineBuffer.Append(span[start..i]);
+                    }
+
+                    if (ch == '\n')
+                    {
+                        FlushBufferLocked();
+                    }
+
+                    start = i + 1;
+                }
+            }
+
+            if (start < span.Length)
+            {
+                _lineBuffer.Append(span[start..]);
+            }
+
+            if (_lineBuffer.Length >= MaxBufferedChars)
+            {
+                FlushBufferLocked();
+            }
+        }
+
+        private void FlushBufferLocked()
+        {
+            if (_lineBuffer.Length == 0)
+            {
+                return;
+            }
+
+            var line = _lineBuffer.ToString();
+            _lineBuffer.Clear();
+            if (string.IsNullOrWhiteSpace(line))
+            {
+                return;
+            }
+
+            try
+            {
+                Directory.CreateDirectory(_directory);
+                var path = Path.Combine(_directory, StderrFileName);
+                RotateIfOversized(path, Path.Combine(_directory, StderrPreviousFileName), MaxStderrLogBytes);
+                var timestamp = DateTimeOffset.Now.ToString("O", CultureInfo.InvariantCulture);
+                var entry = $"[{timestamp} pid={Environment.ProcessId}] {line}{Environment.NewLine}";
+                File.AppendAllText(path, entry, Encoding.UTF8);
+            }
+            catch
+            {
+            }
+        }
     }
 }

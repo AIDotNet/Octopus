@@ -1,5 +1,6 @@
 using Octopus.Cli;
 using Octopus.Cli.Commands;
+using Octopus.Runtime.Diagnostics;
 using Octopus.SignalForwarder;
 
 // Multicall fast path (design/cli/01 §1.3): run agent hook/status-line signal forwarding without constructing DI.
@@ -35,6 +36,9 @@ var command = global.CommandArgs[0].ToLowerInvariant();
 var subArgs = global.CommandArgs[1..];
 
 await using var ctx = CliContext.Build(global);
+var logDirectory = CrashLogCore.ResolveLogDirectory(ctx.Paths.DataDirectory);
+_ = CrashLogCore.Install(logDirectory, out _);
+CrashLogCore.RecordBreadcrumb("cli:command", command);
 using var cts = new CancellationTokenSource();
 
 try
@@ -72,6 +76,7 @@ catch (OperationCanceledException)
 }
 catch (Exception ex)
 {
+    _ = CrashLogCore.WriteCrash($"Octopus.Cli.{command}", ex, isTerminating: true, directory: logDirectory, writeStderr: false);
     ctx.Output.Error(ex.Message);
     return CliExitCodes.Error;
 }
