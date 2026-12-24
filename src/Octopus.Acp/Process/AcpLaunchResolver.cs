@@ -44,6 +44,9 @@ public sealed class AcpLaunchResolver(
         || string.Equals(transport, "http", StringComparison.OrdinalIgnoreCase)
         || string.Equals(transport, "streamable-http", StringComparison.OrdinalIgnoreCase);
 
+    public static bool IsPiRpcTransport(string? transport) =>
+        string.Equals(transport, "pi-rpc", StringComparison.OrdinalIgnoreCase);
+
     /// <summary>The login environment this resolver starts every ACP process from, shared with launch preflight.</summary>
     public Task<IReadOnlyDictionary<string, string>> GetLoginEnvironmentAsync(CancellationToken cancellationToken = default) =>
         loginEnvironment.GetAsync(cancellationToken);
@@ -382,6 +385,10 @@ public sealed class AcpLaunchResolver(
         // Ensure the directory of the resolved binary is on PATH (nvm/fnm/volta scripts using #!/usr/bin/env node).
         EnsureDirectoryOnPath(env, Path.GetDirectoryName(executable));
 
+        var transport = string.IsNullOrWhiteSpace(acp.Transport)
+            ? "stdio"
+            : acp.Transport.Trim().ToLowerInvariant();
+
         return new AcpLaunchPlan(
             executable,
             args,
@@ -392,7 +399,8 @@ public sealed class AcpLaunchResolver(
             acp.PermissionStrategy,
             sourceLabel,
             installation?.Version,
-            initTimeout);
+            initTimeout,
+            Transport: transport);
     }
 
     private async Task<string?> TryInstallRegistryBinaryQuietlyAsync(

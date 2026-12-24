@@ -41,15 +41,11 @@
     "note": "Pi >= 0.99.0 supports built-in MCP and pi.registerMcpServer() via --extension without writing ~/.pi/agent/mcp.json."
   },
   "acp": {
-    "mode": "adapter",
+    "mode": "native",
+    "transport": "pi-rpc",
+    "args": ["--mode", "rpc"],
     "dialect": "generic",
-    "adapter": {
-      "registryId": "pi-acp",
-      "executables": [
-        "pi-acp"
-      ],
-      "npxPackage": "pi-acp"
-    }
+    "minVersion": "0.99.0"
   },
   "providerSupport": {
     "protocols": [
