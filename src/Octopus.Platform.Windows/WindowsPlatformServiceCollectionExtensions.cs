@@ -24,6 +24,7 @@ public static class WindowsPlatformServiceCollectionExtensions
         services.AddSingleton<INativeViewRedraw, NoNativeViewRedraw>();
         services.AddSingleton<IWebViewFactory>(sp => new WindowsWebViewFactory(sp.GetRequiredService<IAppPaths>()));
         services.AddSingleton<IMemoryTrimmer, WindowsMemoryTrimmer>();
+        services.AddSingleton<IMemoryPages, WindowsMemoryPages>();
         services.AddSingleton<IAutoStartService>(_ => new WindowsAutoStartService());
         services.AddSingleton<ISleepInhibitor>(_ => new WindowsSleepInhibitor());
         services.AddSingleton<IAppNapInhibitor, NoAppNapInhibitor>();

@@ -26,6 +26,7 @@ public static class MacOSPlatformServiceCollectionExtensions
         services.AddSingleton<INativeViewRedraw, MacNativeViewRedraw>();
         services.AddSingleton<IWebViewFactory, MacWebViewFactory>();
         services.AddSingleton<IMemoryTrimmer, MacMemoryTrimmer>();
+        services.AddSingleton<IMemoryPages, MacMemoryPages>();
         services.AddSingleton<IAutoStartService>(_ => new MacAutoStartService());
         services.AddSingleton<ISleepInhibitor>(_ => new MacSleepInhibitor());
         services.AddSingleton<IAppNapInhibitor>(_ => new MacAppNapInhibitor());

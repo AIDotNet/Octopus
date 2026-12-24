@@ -196,7 +196,7 @@ internal sealed class FleetRoomImage(IUiDispatcher ui, Action ready) : IDisposab
         (Bitmap Room, Bitmap? Sheet)? painted = null;
         try
         {
-            painted = await Task.Run(() => (FleetPainter.Render(room, next.Area.Size, background), parts is null ? null : FleetPainter.Render(parts, sheetSize, default))).ConfigureAwait(false);
+            painted = await Task.Run(() => (FleetPixels.Render(room, next.Area.Size, background), parts is null ? null : FleetPixels.Render(parts, sheetSize, default))).ConfigureAwait(false);
         }
         catch (Exception e) when (AwCrashLog.ShouldRecover(e))
         {
@@ -209,8 +209,8 @@ internal sealed class FleetRoomImage(IUiDispatcher ui, Action ready) : IDisposab
             _isPainting = false;
             if (_isDisposed)
             {
-                painted?.Room.Dispose();
-                painted?.Sheet?.Dispose();
+                FleetPixels.Release(painted?.Room);
+                FleetPixels.Release(painted?.Sheet);
                 return;
             }
 
@@ -240,7 +240,7 @@ internal sealed class FleetRoomImage(IUiDispatcher ui, Action ready) : IDisposab
     private async Task RetireAsync(Bitmap bitmap)
     {
         await Task.Delay(RetireTime).ConfigureAwait(false);
-        ui.Post(bitmap.Dispose);
+        ui.Post(() => FleetPixels.Release(bitmap));
     }
 
     public void Dispose()

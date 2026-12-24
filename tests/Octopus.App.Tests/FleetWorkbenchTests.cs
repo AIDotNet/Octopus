@@ -1,6 +1,7 @@
 using System.Text;
 using AwA.Arc;
 using AwAUI;
+using AwAUI.Graphics;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Microsoft.Extensions.DependencyInjection;
@@ -185,7 +186,8 @@ public sealed class FleetWorkbenchTests
         page.State.SetScene(scene);
         page.Pump();
         var at = new Point(720, 700);
-        string Zoom() => TextOf(page.Need("fleet-zoom"));
+        // Only the number: a test beside this one may change the language in between.
+        string Zoom() => TextOf(page.Need("fleet-zoom")).Split('%')[0];
         var before = Zoom();
 
         page.Wheel(at, 0, -40, KeyModifiers.Control);
@@ -318,9 +320,9 @@ public sealed class FleetWorkbenchTests
 
         page.Click(page.Need("fleet-zoom", action: "fleet-zoom-fit"));
         page.Wheel(new Point(720, 700), 0, -10, KeyModifiers.Control);
-        var held = TextOf(page.Need("fleet-zoom"));
+        var held = TextOf(page.Need("fleet-zoom")).Split('%')[0];
         page.Run(400);
-        Assert.Equal(held, TextOf(page.Need("fleet-zoom")));
+        Assert.Equal(held, TextOf(page.Need("fleet-zoom")).Split('%')[0]);
     }
 
     [Fact]
@@ -335,6 +337,34 @@ public sealed class FleetWorkbenchTests
         Assert.Single(page.Every("fleet-fresh"));
         Assert.False(page.State.TakeFresh("t-new"));
         Assert.False(page.State.TakeFresh("t-run"));
+    }
+
+    [Fact]
+    public void Large_picture_has_the_same_pixels_and_is_gone_after_its_release()
+    {
+        using var dc = new DrawingContext();
+        dc.FillRect(new Rect(3.5f, 2, 20, 9.25f), Color.FromRgba(0xd9, 0x77, 0x57, 0x90));
+        dc.DrawDisplayList(FleetPainterList());
+        var list = dc.Finish();
+        var size = new PixelSize(61, 47);
+
+        using var expected = FleetPainter.Render(list, size, default);
+        var large = FleetPixels.Render(list, size, default);
+        Assert.Contains(expected.ToRgbaUnpremultiplied(), static b => b != 0);
+        Assert.Equal(expected.ToRgbaUnpremultiplied(), large.ToRgbaUnpremultiplied());
+
+        FleetPixels.Release(large);
+        Assert.True(large.IsDisposed);
+        FleetPixels.Release(large);
+        FleetPixels.Release(null);
+
+        static DisplayList FleetPainterList()
+        {
+            using var inner = new DrawingContext();
+            inner.Translate(30, 40);
+            FleetPainter.Device(FleetAssetCatalog.Builtin[0].Asset!, null, new FleetDrawState(true)).Draw(inner);
+            return inner.Finish();
+        }
     }
 
     [Fact]

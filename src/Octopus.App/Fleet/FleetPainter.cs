@@ -2,7 +2,6 @@ using System.Numerics;
 using System.Runtime.CompilerServices;
 using AwAUI;
 using AwAUI.Graphics;
-using AwAUI.Render;
 using Octopus.Core.Fleet;
 
 namespace Octopus.App.Fleet;
@@ -173,12 +172,8 @@ internal static class FleetPainter
     /// <summary>Fills the shapes on the calling thread.</summary>
     public static Bitmap Render(DisplayList list, PixelSize size, Color background)
     {
-        using var backend = new SoftwareRenderBackend { RasterThreads = 2 };
-        using var target = (BitmapRenderTarget)backend.CreateOffscreenTarget(size, 1);
-        target.Render(list, new RenderOptions(background));
-        // The target owns its bitmap, and more memory than that for layers and shapes. A copy lets go of all of it now.
         var bitmap = new Bitmap(size);
-        target.Bitmap.CopyTo(bitmap);
+        FleetPixels.Paint(list, bitmap, background);
         return bitmap;
     }
 
