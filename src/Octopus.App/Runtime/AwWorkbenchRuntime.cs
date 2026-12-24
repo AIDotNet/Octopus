@@ -1620,10 +1620,28 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             return OpenTerminalTab(effectiveCwd, workspaceId, effectiveTitle, targetGroup);
         }
 
-        var profile = _settings.Current.Agents.ProfileOf(def.Id);
-        var installedPath = _agentScanner?.Find(def.Id)?.Path;
         var effectiveLaunch = launch ?? new AgentLaunchOptions();
         effectiveLaunch.Surface = AgentSurface.Terminal;
+
+        if (ItemLaunchService is not null)
+        {
+            var agentItem = new ProjectItem
+            {
+                Id = "agent-" + Guid.NewGuid().ToString("N")[..8],
+                Kind = ProjectItemKind.Agent,
+                Title = effectiveTitle,
+                AgentId = def.Id,
+                Surface = AgentSurface.Terminal,
+                WorkingDirectory = effectiveCwd,
+                WorkspaceId = workspaceId,
+                Launch = effectiveLaunch,
+            };
+
+            return OpenProjectItem(project, agentItem, targetGroup);
+        }
+
+        var profile = _settings.Current.Agents.ProfileOf(def.Id);
+        var installedPath = _agentScanner?.Find(def.Id)?.Path;
 
         var compiler = (AwAppHost.IsInitialized ? AwAppHost.TryGet<IAgentCommandCompiler>() : null)
             ?? new AgentCommandCompiler(
@@ -16044,6 +16062,23 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             Resume = !hasById && hasContinueLatest,
             SessionId = hasById ? sessionId : null,
         };
+
+        if (ItemLaunchService is not null)
+        {
+            var agentItem = new ProjectItem
+            {
+                Id = "agent-" + Guid.NewGuid().ToString("N")[..8],
+                Kind = ProjectItemKind.Agent,
+                Title = $"{def.Name} CLI",
+                AgentId = def.Id,
+                Surface = AgentSurface.Terminal,
+                WorkingDirectory = workingDir,
+                WorkspaceId = sourceItem.WorkspaceId,
+                Launch = launch,
+            };
+
+            return OpenProjectItem(project, agentItem);
+        }
 
         var compiler = (AwAppHost.IsInitialized ? AwAppHost.TryGet<IAgentCommandCompiler>() : null)
             ?? new AgentCommandCompiler(

@@ -1,12 +1,22 @@
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.Acp.Dialects;
 using Octopus.Acp.Process;
 using Octopus.Acp.Protocol;
 using Octopus.Agents;
 using Octopus.App.Collab;
+using Octopus.App.Composition;
+using Octopus.App.Runtime;
+using Octopus.App.Services;
+using Octopus.App.Terminals;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Core.Terminals;
+using Octopus.Platform;
+using Octopus.Storage;
+using Octopus.Terminal;
 using Xunit;
 
 namespace Octopus.App.Tests;
@@ -96,6 +106,159 @@ public sealed class PiCliMcpInjectorTests
         Assert.Null(injector.Plan(pi!, item, fakeForwarder, "pi", installedVersion: "0.98.9"));
         Assert.Null(injector.Plan(pi!, item, fakeForwarder, "pi", installedVersion: null));
         Assert.Null(injector.Plan(pi!, item, fakeForwarder, "not-pi", installedVersion: "1.11.0"));
+    }
+
+    [Fact]
+    public void ItemLaunchService_PlansPiTerminalLaunch_WithExtension_OnCurrentMachine()
+    {
+        var piExe = FindExecutableOnPath("pi");
+        var forwarderExe = FindBuiltSignalForwarder();
+        if (string.IsNullOrWhiteSpace(piExe) || string.IsNullOrWhiteSpace(forwarderExe))
+        {
+            return;
+        }
+
+        var prevForwarder = Environment.GetEnvironmentVariable(ItemLaunchService.ForwarderVariable);
+        Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, forwarderExe);
+        AwAppHost.Reset();
+        using var session = AwTestApp.Fresh();
+        Directory.CreateDirectory(session.Paths.DataDirectory);
+        Directory.CreateDirectory(session.Paths.CacheDirectory);
+        var projectDir = Path.Combine(session.Paths.Root, "proj");
+        Directory.CreateDirectory(projectDir);
+
+        try
+        {
+            AwAppHost.ConfigureOverrides = services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAppPaths>(session.Paths));
+                services.Replace(ServiceDescriptor.Singleton<ISettingsStore>(session.Settings));
+                services.Replace(ServiceDescriptor.Singleton<IAgentScanner>(new FixedPiScanner(piExe, "1.11.0")));
+            };
+            session.Settings.Update(s =>
+            {
+                s.Agents.Collab.Enabled = true;
+                s.Agents.Collab.EnableTerminalBridge = true;
+            });
+
+            var server = AwAppHost.Get<CollabMcpServer>();
+            server.AttachHandler(new StubCollabToolHandler());
+            Assert.True(server.Start());
+
+            var projects = AwAppHost.Get<IProjectService>();
+            var project = projects.AddProject(projectDir, "proj");
+            var item = new ProjectItem
+            {
+                Id = "pi-term-di-test",
+                Kind = ProjectItemKind.Agent,
+                AgentId = "pi",
+                Title = "Pi Terminal",
+                Surface = AgentSurface.Terminal,
+            };
+            projects.AddItem(project, item);
+
+            var launchService = AwAppHost.Get<IItemLaunchService>();
+            var planned = launchService.PlanLaunch(project, item, allowResume: false);
+            using var lease = planned.Lease;
+            var allArgs = string.Join(" ", planned.Spec.Arguments);
+            Assert.Contains("--extension", allArgs, StringComparison.Ordinal);
+            Assert.True(planned.Spec.Environment.ContainsKey(CollabMcpServer.TokenEnvVariable));
+        }
+        finally
+        {
+            AwAppHost.ConfigureOverrides = null;
+            AwAppHost.Reset();
+            Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, prevForwarder);
+        }
+    }
+
+    [Fact]
+    public async Task OpenAgentTerminalTab_UsesItemLaunchService_AndAttachesPiCollabMcpExtension()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        var piExe = FindExecutableOnPath("pi");
+        var forwarderExe = FindBuiltSignalForwarder();
+        if (string.IsNullOrWhiteSpace(piExe) || string.IsNullOrWhiteSpace(forwarderExe))
+        {
+            return;
+        }
+
+        var prevForwarder = Environment.GetEnvironmentVariable(ItemLaunchService.ForwarderVariable);
+        Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, forwarderExe);
+        AwAppHost.Reset();
+        using var session = AwTestApp.Fresh();
+        Directory.CreateDirectory(session.Paths.DataDirectory);
+        Directory.CreateDirectory(session.Paths.CacheDirectory);
+        var projectDir = Path.Combine(session.Paths.Root, "proj-open-term");
+        Directory.CreateDirectory(projectDir);
+
+        try
+        {
+            AwAppHost.ConfigureOverrides = services =>
+            {
+                services.Replace(ServiceDescriptor.Singleton<IAppPaths>(session.Paths));
+                services.Replace(ServiceDescriptor.Singleton<ISettingsStore>(session.Settings));
+                services.Replace(ServiceDescriptor.Singleton<IAgentScanner>(new FixedPiScanner(piExe, "1.11.0")));
+                services.Replace(ServiceDescriptor.Singleton<ITerminalConnectionFactory>(new NoopTerminalConnectionFactory()));
+            };
+            session.Settings.Update(s =>
+            {
+                s.Agents.Collab.Enabled = true;
+                s.Agents.Collab.EnableTerminalBridge = true;
+            });
+
+            var server = AwAppHost.Get<CollabMcpServer>();
+            server.AttachHandler(new StubCollabToolHandler());
+            Assert.True(server.Start());
+
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            await runtime.InitializeAsync(ct);
+            var project = await runtime.AddProjectAsync(projectDir, "Pi Term Project", activate: true, ct);
+
+            var pane = runtime.OpenAgentTerminalTab("pi");
+            Assert.NotNull(pane);
+
+            var created = Assert.Single(project.Items);
+            Assert.Equal(ProjectItemKind.Agent, created.Kind);
+            Assert.Equal("pi", created.AgentId);
+            Assert.Equal(AgentSurface.Terminal, created.Surface);
+            Assert.Null(created.RunCommand);
+
+            var termView = Assert.IsType<AwTerminalTabView>(pane!.Content);
+            Assert.NotNull(termView.State.LaunchSpec);
+            var allArgs = string.Join(" ", termView.State.LaunchSpec!.Arguments);
+            Assert.Contains("--extension", allArgs, StringComparison.Ordinal);
+            Assert.True(termView.State.LaunchSpec.Environment.ContainsKey(CollabMcpServer.TokenEnvVariable));
+            Assert.Contains(termView.State.AttachedMcpServers, static m => m.Name == CollabMcpServer.ServerName);
+        }
+        finally
+        {
+            AwAppHost.ConfigureOverrides = null;
+            AwAppHost.Reset();
+            Environment.SetEnvironmentVariable(ItemLaunchService.ForwarderVariable, prevForwarder);
+        }
+    }
+
+    private sealed class NoopTerminalConnectionFactory : ITerminalConnectionFactory
+    {
+        public ITerminalConnection Start(LaunchSpec spec, int columns, int rows) =>
+            throw new InvalidOperationException("Connection start not expected in this test.");
+    }
+
+    private sealed class FixedPiScanner(string path, string version) : IAgentScanner
+    {
+        private readonly AgentScanResult _result = new()
+        {
+            ScannedAt = DateTimeOffset.UtcNow,
+            Installations = [new AgentInstallation { AgentId = "pi", Path = path, Version = version }],
+        };
+        public AgentScanResult Current => _result;
+        public bool IsScanning => false;
+        public event EventHandler? Changed { add { } remove { } }
+        public Task LoadCacheAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+        public Task<AgentScanResult> ScanAsync(CancellationToken cancellationToken = default) => Task.FromResult(_result);
+        public AgentInstallation? Find(string agentId) =>
+            string.Equals(agentId, "pi", StringComparison.OrdinalIgnoreCase) ? _result.Installations[0] : null;
     }
 
     [Fact]
