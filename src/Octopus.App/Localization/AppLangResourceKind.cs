@@ -1388,6 +1388,7 @@ public enum AppLangResourceKind
     DeviceStatusRelay,
     DeviceStatusOffline,
     DeviceStatusConnecting,
+    DeviceStatusRelayUnreachable,
     DeviceChangeIcon,
     DeviceAppearanceTitle,
     DeviceAppearanceDescription,
