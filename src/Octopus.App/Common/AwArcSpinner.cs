@@ -122,7 +122,7 @@ public sealed class AwArcSpinner : Component
             _pulse = (_pulse + dt) % PulsePeriodSeconds;
         }
 
-        (_surfaceRef.Current as DrawingSurfaceElement)?.InvalidatePaint();
+        _surfaceRef.InvalidateIfRendered();
     }
 
     /// <summary>Arc <c>ArcBusyPulse.Opacity</c>: 1 at 0, 0.45 half a period in, sine ease in and out.</summary>

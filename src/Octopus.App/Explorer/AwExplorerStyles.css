@@ -1264,30 +1264,221 @@
     color: var(--arc-foreground);
 }
 
-.octopus-git-branch-graph-body {
+/* Branch graph: rows touch each other so the lane strokes join up across them. */
+.octopus-git-graph {
     display: flex;
     flex-direction: column;
-    gap: 2px;
-    padding: 4px 4px 6px 4px;
+    width: 100%;
+    min-width: 0;
+    padding: 2px 0 6px 0;
 }
 
 .octopus-git-graph-row {
     display: flex;
     flex-direction: row;
-    align-items: center;
-    gap: 6px;
-    padding: 2px 6px;
-    border-radius: 4px;
-    font-size: 11px;
+    align-items: stretch;
+    width: 100%;
+    min-width: 0;
+    box-sizing: border-box;
+    padding-right: 6px;
+    gap: 4px;
+    border-radius: 5px;
+    color: var(--arc-foreground);
+    cursor: pointer;
+}
+
+.octopus-git-graph-row:hover {
+    background-color: var(--octopus-theme-list-hover-background, var(--arc-border-subtle));
+}
+
+.octopus-git-graph-row.selected {
+    background-color: var(--arc-accent-subtle);
+}
+
+.octopus-git-graph-main {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
     min-width: 0;
 }
 
-.octopus-git-graph-dot {
-    width: 7px;
-    height: 7px;
-    border-radius: 999px;
-    background-color: var(--arc-accent);
+.octopus-git-graph-line {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    height: var(--octopus-git-row-height, 22px);
+    min-width: 0;
+    gap: 6px;
+}
+
+.octopus-git-graph-subject {
+    display: block;
+    flex: 1 1 0;
+    min-width: 0;
+    font-size: 12px;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.octopus-git-graph-row.merge .octopus-git-graph-subject {
+    color: var(--arc-text-secondary);
+}
+
+.octopus-git-graph-row.head .octopus-git-graph-subject {
+    font-weight: 600;
+}
+
+.octopus-git-graph-time {
     flex-shrink: 0;
+    font-size: 10.5px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+}
+
+/* The height is AwGitGraphGutter.RefLineHeight: the gutter centers the node on the line above. */
+.octopus-git-graph-refs {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    height: 20px;
+    min-width: 0;
+    gap: 4px;
+}
+
+.octopus-git-graph-ref {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    flex: 0 1 auto;
+    min-width: 0;
+    height: 16px;
+    padding: 0 6px 0 5px;
+    gap: 4px;
+    border-radius: 4px;
+    border: 1px solid var(--arc-border);
+    box-sizing: border-box;
+    font-size: 10.5px;
+    color: var(--arc-text-secondary);
+}
+
+.octopus-git-graph-ref.current {
+    color: var(--arc-foreground);
+    font-weight: 600;
+}
+
+.octopus-git-graph-ref.more {
+    flex-shrink: 0;
+    padding: 0 5px;
+}
+
+.octopus-git-graph-ref-dot {
+    width: 6px;
+    height: 6px;
+    border-radius: 999px;
+    flex-shrink: 0;
+}
+
+.octopus-git-graph-ref-name {
+    display: block;
+    min-width: 0;
+    white-space: nowrap;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.octopus-git-graph-detail-row {
+    display: flex;
+    flex-direction: row;
+    align-items: stretch;
+    width: 100%;
+    min-width: 0;
+    gap: 4px;
+}
+
+.octopus-git-graph-detail {
+    display: flex;
+    flex-direction: column;
+    flex: 1;
+    min-width: 0;
+    gap: 5px;
+    margin: 3px 6px 6px 0;
+    padding: 8px;
+    border-radius: var(--arc-radius-control, 6px);
+    border: 1px solid var(--arc-border-subtle);
+    background-color: var(--arc-surface);
+    box-sizing: border-box;
+}
+
+.octopus-git-graph-detail-title {
+    font-size: 12px;
+    font-weight: 600;
+    line-height: 1.4;
+    color: var(--arc-foreground);
+    overflow-wrap: anywhere;
+}
+
+.octopus-git-graph-detail-body {
+    font-size: 11.5px;
+    line-height: 1.45;
+    color: var(--arc-text-secondary);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+}
+
+.octopus-git-graph-detail-meta {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 2px 8px;
+    min-width: 0;
+    font-size: 11px;
+    color: var(--arc-text-muted);
+}
+
+.octopus-git-graph-hash {
+    font-family: var(--arc-font-mono);
+    font-size: 10.5px;
+    color: var(--arc-text-secondary);
+}
+
+.octopus-git-graph-hash.link {
+    padding: 0 3px;
+    border-radius: 3px;
+    cursor: pointer;
+}
+
+.octopus-git-graph-hash.link:hover {
+    background-color: var(--arc-border);
+    color: var(--arc-foreground);
+}
+
+.octopus-git-graph-added { color: var(--arc-success); font-family: var(--arc-font-mono); }
+.octopus-git-graph-removed { color: var(--arc-danger); font-family: var(--arc-font-mono); }
+
+.octopus-git-graph-files {
+    display: flex;
+    flex-direction: column;
+    min-width: 0;
+    margin: 0 -4px;
+}
+
+.octopus-git-graph-files .octopus-git-commit-file-row {
+    padding: 0 4px;
+}
+
+/* The folder gives way before the file name does. */
+.octopus-git-graph-files .octopus-tree-name {
+    display: block;
+    flex: 0 1 auto;
+    max-width: 80%;
+}
+
+.octopus-git-graph-files .octopus-tree-subpath {
+    display: block;
+    flex: 1 1 0;
+    min-width: 0;
 }
 
 .octopus-schedule-run-row {

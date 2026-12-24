@@ -263,8 +263,8 @@ internal sealed class TerminalProtocolObserver
 
         if (finalByte == (byte)'c' && (paramsBytes.IsEmpty || (paramsBytes.Length == 1 && paramsBytes[0] == (byte)'0')))
         {
-            // DA1 primary device attributes.
-            var reply = _advertiseOsc52 ? "\x1b[?62;22;52c"u8 : "\x1b[?62;22c"u8;
+            // DA1 primary device attributes: 4 = sixel (drawn by the backend), 22 = ANSI color, 52 = clipboard writes.
+            var reply = _advertiseOsc52 ? "\x1b[?62;4;22;52c"u8 : "\x1b[?62;4;22c"u8;
             _effects?.WriteToPty(reply);
             return;
         }

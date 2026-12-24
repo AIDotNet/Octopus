@@ -478,6 +478,10 @@
     <unit id="ExplorerBranchGraph"><segment><source>Branch graph</source></segment></unit>
     <unit id="ExplorerLoadingBranchGraph"><segment><source>Loading branch graph…</source></segment></unit>
     <unit id="ExplorerBranchGraphSummary"><segment><source>{0} commits · {1} branches</source></segment></unit>
+    <unit id="ExplorerNoChangedFiles"><segment><source>No changed files</source></segment></unit>
+    <unit id="ExplorerMoreCommitFiles"><segment><source>{0} more files</source></segment></unit>
+    <unit id="ExplorerCommitParents"><segment><source>Parents</source></segment></unit>
+    <unit id="ExplorerCopyCommitHash"><segment><source>Copy commit hash</source></segment></unit>
     <unit id="ExplorerCommitMessage"><segment><source>Message (⌘Enter to commit)</source></segment></unit>
     <unit id="ExplorerCommitMessageOther"><segment><source>Message (Ctrl+Enter to commit)</source></segment></unit>
     <unit id="ExplorerCommit"><segment><source>Commit</source></segment></unit>

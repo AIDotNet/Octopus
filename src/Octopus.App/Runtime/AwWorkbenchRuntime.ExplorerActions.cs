@@ -10,6 +10,13 @@ public sealed partial class AwWorkbenchRuntime
 {
     private const int BranchGraphCommitCount = 40;
 
+    private const int BranchGraphPage = 100;
+
+    private const int BranchGraphMaxCount = 400;
+
+    /// <summary>A remote host answers a request for more commits than this with its default of 20.</summary>
+    private const int BranchGraphRemoteMaxCount = 100;
+
     private static PathComparer Paths => AwAppHost.TryGetExisting<PathComparer>() ?? new PathComparer(ignoreCase: false);
 
     /// <summary>Opens the working-tree diff of a changed file from the file tree; null when Git reports no change for it.</summary>
@@ -56,95 +63,108 @@ public sealed partial class AwWorkbenchRuntime
         }
     }
 
-    /// <summary>Loads recent branch-graph commits when the user expands a repository's branch graph.</summary>
-    public async Task ToggleGitBranchGraphAsync(AwGitRepositoryGroup repo, CancellationToken cancellationToken = default)
+    /// <summary>Loads the branch graph when the user expands it.</summary>
+    public Task ToggleGitBranchGraphAsync(AwGitRepositoryGroup repo, CancellationToken cancellationToken = default)
     {
         ObjectDisposedException.ThrowIf(_disposed, this);
         ArgumentNullException.ThrowIfNull(repo);
-        if (!repo.IsBranchGraphVisible || string.IsNullOrWhiteSpace(repo.RootPath))
+        if (!repo.IsBranchGraphVisible)
         {
             NotifyStateChanged();
+            return Task.CompletedTask;
+        }
+
+        return LoadGitBranchGraphAsync(repo, cancellationToken);
+    }
+
+    /// <summary>Extends the branch graph further back in history.</summary>
+    public Task LoadMoreGitBranchGraphAsync(AwGitRepositoryGroup repo, CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(repo);
+        if (repo.IsLoadingBranchGraph)
+        {
+            return Task.CompletedTask;
+        }
+
+        repo.WantedBranchGraphCommits = ((repo.BranchGraphCommits.Count / BranchGraphPage) + 1) * BranchGraphPage;
+        return LoadGitBranchGraphAsync(repo, cancellationToken);
+    }
+
+    /// <summary>Repositories are read again when files change; the graphs the user has open follow.</summary>
+    private void ReloadVisibleBranchGraphs()
+    {
+        foreach (var repo in ExplorerState.GitRepositories)
+        {
+            if (repo.IsBranchGraphVisible)
+            {
+                _ = LoadGitBranchGraphAsync(repo, CancellationToken.None);
+            }
+        }
+    }
+
+    private async Task LoadGitBranchGraphAsync(AwGitRepositoryGroup repo, CancellationToken cancellationToken)
+    {
+        if (_disposed || string.IsNullOrWhiteSpace(repo.RootPath))
+        {
             return;
         }
 
+        var limit = string.IsNullOrWhiteSpace(_projects.Current?.RemoteHost) ? BranchGraphMaxCount : BranchGraphRemoteMaxCount;
+        var count = Math.Clamp(repo.WantedBranchGraphCommits, BranchGraphCommitCount, limit);
+        var load = repo.BeginBranchGraphLoad();
+        // A refresh of commits already on screen stays quiet: it follows every saved file.
+        var isVisibleLoad = repo.BranchGraphCommits.Count == 0
+            || (repo.CanLoadMoreBranchGraph && repo.WantedBranchGraphCommits > repo.BranchGraphCommits.Count);
         RunOnUi(() =>
         {
-            if (!_disposed)
+            if (!_disposed && repo.IsCurrentBranchGraphLoad(load))
             {
-                repo.IsBusy = true;
+                repo.IsLoadingBranchGraph = isVisibleLoad;
                 NotifyStateChanged();
             }
         });
 
         try
         {
-            var commits = await ResolveGitService().GetBranchGraphAsync(repo.RootPath, BranchGraphCommitCount, cancellationToken).ConfigureAwait(false);
-            if (_disposed)
+            var commits = await ResolveGitService().GetBranchGraphAsync(repo.RootPath, count, cancellationToken).ConfigureAwait(false);
+            var branches = commits
+                .SelectMany(static c => c.Branches)
+                .Where(static b => !string.IsNullOrWhiteSpace(b))
+                .Distinct(StringComparer.Ordinal)
+                .Count();
+            Finish(() =>
             {
-                return;
-            }
-
-            var branches = new HashSet<string>(StringComparer.Ordinal);
-            foreach (var commit in commits)
+                repo.BranchGraphCommits = commits;
+                repo.CanLoadMoreBranchGraph = commits.Count >= count && count < limit;
+                repo.BranchGraphSummary = commits.Count > 0
+                    ? AppLangResources.Format(AppLangResourceKind.ExplorerBranchGraphSummary, commits.Count, Math.Max(1, branches))
+                    : null;
+            });
+        }
+        catch (OperationCanceledException)
+        {
+            Finish(static () => { });
+        }
+        catch (Exception e)
+        {
+            // The graph on screen stays: old commits are still true, and an empty graph would claim there are none.
+            Finish(() =>
             {
-                foreach (var branch in commit.Branches)
-                {
-                    if (!string.IsNullOrWhiteSpace(branch))
-                    {
-                        branches.Add(branch);
-                    }
-                }
-            }
+                repo.StatusIsError = true;
+                repo.StatusMessage = FormatGitFailure(e.Message, AppLangResourceKind.ExplorerBranchGraph);
+            });
+        }
 
-            if (branches.Count == 0 && !string.IsNullOrWhiteSpace(repo.Branch))
+        void Finish(Action apply) => RunOnUi(() =>
+        {
+            if (!_disposed && repo.IsCurrentBranchGraphLoad(load))
             {
-                branches.Add(repo.Branch);
-            }
-
-            var summary = commits.Count > 0
-                ? AppLangResources.Format(AppLangResourceKind.ExplorerBranchGraphSummary, commits.Count, Math.Max(1, branches.Count))
-                : null;
-
-            RunOnUi(() =>
-            {
-                if (_disposed)
-                {
-                    return;
-                }
-
-                repo.BranchGraphCommits.Clear();
-                foreach (var commit in commits)
-                {
-                    repo.BranchGraphCommits.Add(commit);
-                }
-
-                repo.BranchGraphSummary = summary;
+                apply();
+                repo.IsLoadingBranchGraph = false;
                 NotifyStateChanged();
-            });
-        }
-        catch (Exception)
-        {
-            RunOnUi(() =>
-            {
-                if (!_disposed)
-                {
-                    repo.BranchGraphCommits.Clear();
-                    repo.BranchGraphSummary = null;
-                    NotifyStateChanged();
-                }
-            });
-        }
-        finally
-        {
-            RunOnUi(() =>
-            {
-                if (!_disposed)
-                {
-                    repo.IsBusy = false;
-                    NotifyStateChanged();
-                }
-            });
-        }
+            }
+        });
     }
 
     /// <summary>Prefills the commit message from HEAD when enabling amend with an empty message box.</summary>

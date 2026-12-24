@@ -2229,6 +2229,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             if (EnsureRemoteProjectsBridge() is { } remoteBridge)
             {
                 await remoteBridge.RefreshRemoteExplorerAsync(remoteProject.RemoteHost, remoteProject.Path, cancellationToken).ConfigureAwait(false);
+                RunOnUi(ReloadVisibleBranchGraphs);
             }
             else
             {
@@ -2384,12 +2385,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
                 using (ExplorerState.BeginBatchUpdate())
                 {
-                    ExplorerState.GitRepositories.Clear();
-                    foreach (var group in scanResult.Groups)
-                    {
-                        ExplorerState.GitRepositories.Add(group);
-                    }
-
+                    ExplorerState.ReplaceGitRepositories(scanResult.Groups);
                     ExplorerState.WorkspaceBranchBanner = scanResult.Groups.FirstOrDefault()?.Branch;
                     ExplorerState.IsLoadingGit = false;
 
@@ -2402,6 +2398,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
                 UpdateProjectFileWatcher(fullRoot);
                 RefreshNameSearchIfActive();
+                ReloadVisibleBranchGraphs();
 
                 SyncRunConfigsForCurrentProject();
                 SyncTunnelsForCurrentProject();
@@ -5507,6 +5504,27 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         }
 
         var entry = repo.CommitEntries.FirstOrDefault(c => string.Equals(c.Hash, commitHash, StringComparison.Ordinal));
+        return await LoadGitCommitFilesAsync(repo, commitHash, entry, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>Loads the changed files of <paramref name="commit"/>, which need not be one of the repository's recent commits.</summary>
+    public Task<IReadOnlyList<GitCommitFile>> LoadGitCommitFilesAsync(
+        AwGitRepositoryGroup repo,
+        AwGitCommitEntry commit,
+        CancellationToken cancellationToken = default)
+    {
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        ArgumentNullException.ThrowIfNull(repo);
+        ArgumentNullException.ThrowIfNull(commit);
+        return LoadGitCommitFilesAsync(repo, commit.Hash, commit, cancellationToken);
+    }
+
+    private async Task<IReadOnlyList<GitCommitFile>> LoadGitCommitFilesAsync(
+        AwGitRepositoryGroup repo,
+        string commitHash,
+        AwGitCommitEntry? entry,
+        CancellationToken cancellationToken)
+    {
         if (entry is not null)
         {
             RunOnUi(() => entry.IsLoadingFiles = true);
@@ -15724,6 +15742,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 isRemote ? NormalizeRemotePathForGit(repo.RootPath) : Path.GetFullPath(repo.RootPath),
                 statusByFullPath,
                 isRemote);
+            if (repo.IsBranchGraphVisible)
+            {
+                _ = LoadGitBranchGraphAsync(repo, CancellationToken.None);
+            }
+
             NotifyStateChanged();
         }, cancellationToken).ConfigureAwait(false);
     }

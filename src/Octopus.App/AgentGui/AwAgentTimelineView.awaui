@@ -189,6 +189,8 @@
     private bool _userInitiatedScroll;
     private bool _afterLayoutSnapQueued;
     private int _settleStableFrames;
+    private double _settleExtentY;
+    private long _settleFrameNumber;
     private bool _isScrolledUp;
     private bool _inProgrammaticJump;
     private bool _wheelScrolling;
@@ -301,11 +303,12 @@
                 {
                     _inProgrammaticJump = false;
                 }
+
+                _settleStableFrames = 0;
             }
 
             _lastObservedOffsetY = _scrollController.OffsetY;
             _lastObservedMaxY = _scrollController.MaxOffset.Y;
-            _settleStableFrames = 0;
         }
     }
 
@@ -691,21 +694,28 @@
             return;
         }
 
-        if (_pendingBottomSnap && !_userInitiatedScroll && !_afterLayoutSnapQueued && maxY > 0.5)
-        {
-            _afterLayoutSnapQueued = true;
-            root.RequestAfterLayout(ApplyInstantJumpToMax);
-        }
-
-        var extentStable = Math.Abs(maxY - _lastObservedMaxY) <= 0.5;
         _lastObservedOffsetY = offsetY;
         _lastObservedMaxY = maxY;
-        if (_pendingBottomSnap && maxY > 0.5 && (maxY - offsetY) <= 0.5)
+        if (_pendingBottomSnap && !_userInitiatedScroll && maxY > 0.5)
         {
-            _settleStableFrames = extentStable ? _settleStableFrames + 1 : 0;
-            if (_settleStableFrames >= RequiredStableLayoutFrames)
+            // Rows have an estimated height until they are measured, so ask for a few more frames until the extent holds still,
+            // then let the window go idle. The snap stays pending: growth that arrives later is laid out in a frame of its own
+            // and caught above. Layout can complete several times within one frame, hence the frame number.
+            if (Math.Abs(maxY - _settleExtentY) > 0.5)
             {
-                _pendingBottomSnap = false;
+                _settleExtentY = maxY;
+                _settleStableFrames = 0;
+            }
+            else if (root.FrameNumber != _settleFrameNumber)
+            {
+                _settleStableFrames++;
+            }
+
+            _settleFrameNumber = root.FrameNumber;
+            if (_settleStableFrames < RequiredStableLayoutFrames && !_afterLayoutSnapQueued)
+            {
+                _afterLayoutSnapQueued = true;
+                root.RequestAfterLayout(ApplyInstantJumpToMax);
             }
         }
     }

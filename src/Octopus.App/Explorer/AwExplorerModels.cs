@@ -246,6 +246,16 @@ public sealed partial class AwGitRepositoryGroup : ObservableObject
     public partial string? BranchGraphSummary { get; set; }
 
     [ObservableProperty]
+    public partial bool IsLoadingBranchGraph { get; set; }
+
+    [ObservableProperty]
+    public partial bool CanLoadMoreBranchGraph { get; set; }
+
+    /// <summary>Commits of the branch graph, newest first. Replaced as a whole, so views can cache the layout by reference.</summary>
+    [ObservableProperty]
+    public partial IReadOnlyList<GitGraphCommit> BranchGraphCommits { get; set; } = [];
+
+    [ObservableProperty]
     public partial AwGitPullRequestSummary? ActivePullRequest { get; set; }
 
     public string? LastStatusMessage
@@ -264,9 +274,17 @@ public sealed partial class AwGitRepositoryGroup : ObservableObject
 
     public ObservableCollection<AwGitCommitEntry> CommitEntries { get; } = [];
 
-    public ObservableCollection<GitGraphCommit> BranchGraphCommits { get; } = [];
-
     public int TotalChangeCount => StagedChanges.Count + UnstagedChanges.Count;
+
+    private int _branchGraphLoad;
+
+    /// <summary>How many commits the branch graph should show. Kept apart from what is loaded, so a refresh cannot undo "load more".</summary>
+    internal int WantedBranchGraphCommits { get; set; }
+
+    /// <summary>Starts a load of the branch graph and makes every earlier one stale.</summary>
+    internal int BeginBranchGraphLoad() => Interlocked.Increment(ref _branchGraphLoad);
+
+    internal bool IsCurrentBranchGraphLoad(int load) => Volatile.Read(ref _branchGraphLoad) == load;
 
     public bool StageChange(string relativePath)
     {
@@ -1012,6 +1030,40 @@ public sealed partial class AwExplorerPanelState : ObservableObject
     public partial IReadOnlyList<AwFileTreeNode> NameSearchResults { get; internal set; } = [];
 
     public ObservableCollection<AwGitRepositoryGroup> GitRepositories { get; } = [];
+
+    /// <summary>Repositories whose branch graph was open when they left the list, by <see cref="AwGitRepositoryGroup.RepoId"/>.</summary>
+    private readonly Dictionary<string, AwGitRepositoryGroup> _openBranchGraphs = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Swaps in freshly read repositories. Every file change reads them again, so an open branch graph carries over; without
+    /// that it would close under the reader each time an agent saves a file.
+    /// </summary>
+    public void ReplaceGitRepositories(IReadOnlyList<AwGitRepositoryGroup> repositories)
+    {
+        ArgumentNullException.ThrowIfNull(repositories);
+        foreach (var old in GitRepositories)
+        {
+            if (old.IsBranchGraphVisible)
+            {
+                _openBranchGraphs[old.RepoId] = old;
+            }
+        }
+
+        GitRepositories.Clear();
+        foreach (var repo in repositories)
+        {
+            if (_openBranchGraphs.Remove(repo.RepoId, out var old))
+            {
+                repo.IsBranchGraphVisible = true;
+                repo.BranchGraphCommits = old.BranchGraphCommits;
+                repo.BranchGraphSummary = old.BranchGraphSummary;
+                repo.CanLoadMoreBranchGraph = old.CanLoadMoreBranchGraph;
+                repo.WantedBranchGraphCommits = old.WantedBranchGraphCommits;
+            }
+
+            GitRepositories.Add(repo);
+        }
+    }
 
     public ObservableCollection<AwSearchResultGroup> SearchResults { get; } = [];
 
