@@ -1711,14 +1711,17 @@ public sealed class LiveRuntimeIntegrationTests
             Assert.Equal(2, forkedView.State.Messages.Count);
             Assert.True(forkedView.State.HasForkBanner);
 
-            // 9. OnContinueInTerminal launches a real CLI terminal tab with RunCommand (not an empty shell)
+            // 9. OnContinueInTerminal launches a real CLI terminal agent tab via ItemLaunchService (not an empty shell)
             Assert.NotNull(view.OnContinueInTerminal);
             view.OnContinueInTerminal!();
             var termPane = runtime.ActiveProjectDock.ActivePane!;
             var termItem = runtime.CurrentProject!.Items.First(i => string.Equals(i.Id, termPane.Id, StringComparison.Ordinal));
-            Assert.Equal(ProjectItemKind.Terminal, termItem.Kind);
-            Assert.False(string.IsNullOrWhiteSpace(termItem.RunCommand));
-            Assert.Contains("claude", termItem.RunCommand!, StringComparison.OrdinalIgnoreCase);
+            Assert.Equal(ProjectItemKind.Agent, termItem.Kind);
+            Assert.Equal(AgentSurface.Terminal, termItem.Surface);
+            Assert.Equal("claude", termItem.AgentId);
+            var termView = Assert.IsType<AwTerminalTabView>(termPane.Content);
+            Assert.NotNull(termView.State.LaunchSpec);
+            Assert.Contains("claude", string.Join(" ", termView.State.LaunchSpec!.Arguments), StringComparison.OrdinalIgnoreCase);
 
             // 10. ReplaceAllInExplorerAsync replaces matches on disk and re-runs search cleanly
             var targetFile = Path.Combine(projectDir, "ReplaceSample.cs");
