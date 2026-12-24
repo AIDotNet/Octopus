@@ -126,26 +126,26 @@ internal sealed class RealPhone : IDisposable
     public void SignIn(FakeRelay relay, string account = "ada")
     {
         var welcome = Model<WelcomeViewModel>();
-        Assert.True(Phone.Until(() => welcome.IsReady), "login providers loaded");
+        Assert.True(Phone.Until(() => welcome.IsReady, 15_000), "login providers loaded");
         welcome.Email = $"{account}@example.com";
         welcome.SendCodeCommand.Execute(null);
-        Assert.True(Phone.Until(() => welcome.IsCodeStep || welcome.HasError), "email code step opened");
+        Assert.True(Phone.Until(() => welcome.IsCodeStep || welcome.HasError, 15_000), "email code step opened");
         Assert.True(welcome.ErrorText is null, "sending email code failed: " + welcome.ErrorText);
         Assert.NotNull(relay.LastEmailCode);
         welcome.Code = relay.LastEmailCode!;
-        Assert.True(Phone.Until(() => Shell.Top is HostsPage && Remote.Account.IsSignedIn), "the host list replaces the login page: " + welcome.ErrorText);
+        Assert.True(Phone.Until(() => Shell.Top is HostsPage && Remote.Account.IsSignedIn, 15_000), "the host list replaces the login page: " + welcome.ErrorText);
     }
 
     /// <summary>Pairs with a computer of the account the way a person does: its row, the number, "Allow" on the computer.</summary>
     public void Pair(Computer computer)
     {
         var hosts = Model<HostsViewModel>();
-        Assert.True(Phone.Until(() => hosts.Unpaired.Any(row => row.Host.Id == computer.Identity.Id && row.IsPairAction)), "the computer is listed as one to pair with");
+        Assert.True(Phone.Until(() => hosts.Unpaired.Any(row => row.Host.Id == computer.Identity.Id && row.IsPairAction), 15_000), "the computer is listed as one to pair with");
         computer.Service.OpenPairing(TimeSpan.FromMinutes(1));
         hosts.Unpaired.Single(row => row.Host.Id == computer.Identity.Id).OpenCommand.Execute(null);
-        Assert.True(Phone.Until(() => Shell.Top is PairingPage && computer.Service.PairingRequests.Count == 1), "the computer is asked");
+        Assert.True(Phone.Until(() => Shell.Top is PairingPage && computer.Service.PairingRequests.Count == 1, 15_000), "the computer is asked");
         computer.Service.PairingRequests[0].Allow();
-        Assert.True(Phone.Until(() => Shell.Top is HostsPage && hosts.Online.Any(row => row.Host.Id == computer.Identity.Id)), "the computer is paired and connected");
+        Assert.True(Phone.Until(() => Shell.Top is HostsPage && hosts.Online.Any(row => row.Host.Id == computer.Identity.Id), 15_000), "the computer is paired and connected");
         computer.Service.ClosePairing();
     }
 
