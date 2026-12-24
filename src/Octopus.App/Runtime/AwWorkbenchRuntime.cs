@@ -11822,6 +11822,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 SidebarState.SetDevices(
                     devices,
                     activeDeviceId: ResolveActiveSidebarDeviceId(devices, _projects.ActiveDeviceKey, SidebarState.ActiveDeviceId));
+                RefreshSessionDevicePickers();
 
                 var activityService = ActivityService;
                 var chips = new List<AwProjectChipItem>(_projects.Projects.Count);

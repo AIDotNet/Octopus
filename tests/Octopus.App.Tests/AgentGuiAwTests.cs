@@ -11,6 +11,7 @@ using Octopus.App.Activity;
 using Octopus.App.AgentGui;
 using Octopus.App.AgentGui.Live;
 using Octopus.App.Localization;
+using Octopus.App.Sidebar;
 using Octopus.App.Terminals;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
@@ -1107,6 +1108,59 @@ public sealed class AgentGuiAwTests
         }
 
         return null;
+    }
+
+    [Fact]
+    public void Composer_device_picker_offers_devices_until_the_session_is_locked()
+    {
+        using var session = AwTestApp.Fresh();
+        var chosen = new List<string>();
+        var opened = 0;
+        var state = new AwComposerState { AgentId = "claude", AgentName = "Claude Code" };
+        var picker = state.DevicePicker;
+        using var mounted = session.MountNode(new AwAgentComposerView { State = state }, new Size(760, 420));
+        session.PumpFrames(2);
+        Assert.Null(FindBySlot(mounted.Root.RootElement, "composer-device"));
+
+        picker.ShowFixed(string.Empty, "This Mac", AwDeviceKind.Local);
+        picker.IsLocked = false;
+        picker.Options =
+        [
+            new AwSessionDeviceOption(string.Empty, "This Mac", string.Empty, AwDeviceKind.Local),
+            new AwSessionDeviceOption("studio", "Studio", "Online", AwDeviceKind.Remote),
+        ];
+        picker.Opening = () => opened++;
+        picker.DeviceChosen = chosen.Add;
+        session.PumpFrames(2);
+        ClickElement(mounted, FindBySlot(mounted.Root.RootElement, "composer-device-trigger")!);
+        session.PumpFrames(3);
+        Assert.Equal(1, opened);
+        ClickElement(mounted, FindDevice("studio")!);
+        session.PumpFrames(3);
+        Assert.Equal(["studio"], chosen);
+
+        // A project that cannot be sent leaves only this computer.
+        picker.UnavailableReason = "not a repository";
+        ClickElement(mounted, FindBySlot(mounted.Root.RootElement, "composer-device-trigger")!);
+        session.PumpFrames(3);
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "composer-device-unavailable"));
+        ClickElement(mounted, FindDevice("studio")!);
+        Assert.Single(chosen);
+
+        picker.ShowFixed("studio", "Studio", AwDeviceKind.Remote);
+        picker.UncommittedCount = 3;
+        session.PumpFrames(2);
+        Assert.Null(FindBySlot(mounted.Root.RootElement, "composer-device-trigger"));
+        Assert.Null(FindBySlot(mounted.Root.RootElement, "composer-device-uncommitted"));
+        Assert.NotNull(FindBySlot(mounted.Root.RootElement, "composer-device-label"));
+
+        picker.IsLocked = false;
+        session.PumpFrames(2);
+        ClickElement(mounted, FindBySlot(mounted.Root.RootElement, "composer-device-uncommitted")!);
+        Assert.True(picker.IncludeUncommitted);
+
+        Element? FindDevice(string id) => FindAllBySlot(mounted.Root.RootElement, "composer-device-option")
+            .FirstOrDefault(e => e.GetAttribute("data-host-id") == id);
     }
 
     private static Element? FindBySlot(Element root, string slotName)

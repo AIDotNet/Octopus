@@ -63,8 +63,7 @@ public sealed partial class AwWorkbenchRuntime
         // A delegate belongs to its parent's computer, and a sandboxed project must not run outside its sandbox.
         if (!ProjectLocation.IsOnThisComputer(project)
             || !string.IsNullOrWhiteSpace(item.ParentItemId)
-            || EffectiveSandboxManager?.IsSandboxed(project, _projects.FindWorkspace(project, item.WorkspaceId)) == true
-            || BuildSessionDeviceOptions().Count < 2)
+            || EffectiveSandboxManager?.IsSandboxed(project, _projects.FindWorkspace(project, item.WorkspaceId)) == true)
         {
             return;
         }
@@ -80,6 +79,20 @@ public sealed partial class AwWorkbenchRuntime
             }
         };
         WireSessionDevicePicker(project, item, state);
+        picker.IsVisible = picker.Options.Count > 1;
+    }
+
+    /// <summary>Shows the picker once there is another computer to choose: tabs are often restored before the devices are known.</summary>
+    private void RefreshSessionDevicePickers()
+    {
+        var hasOther = SidebarState.Devices.Any(static d => d.Kind is AwDeviceKind.Remote or AwDeviceKind.Cloud);
+        foreach (var controller in _agentSessions.Values)
+        {
+            if (controller.State.Composer.DevicePicker is { DeviceChosen: not null } picker)
+            {
+                picker.IsVisible = hasOther;
+            }
+        }
     }
 
     private void WireSessionDevicePicker(Project project, ProjectItem item, AwAgentGuiTabState state)
@@ -393,6 +406,8 @@ public sealed partial class AwWorkbenchRuntime
             picker.Backends.Clear();
             composer.AgentId = state.AgentId;
             composer.AgentName = state.AgentName;
+            // This computer's model means nothing there.
+            composer.SetSelectedModel(string.Empty, state.AgentName, state.AgentId);
             composer.ShowModelSelector = false;
             composer.ShowEffortSelector = false;
             return;
@@ -420,17 +435,19 @@ public sealed partial class AwWorkbenchRuntime
         composer.RunningBackendRef = picker.SelectedBackendRef;
         composer.RunningBackendLabel = picker.SelectedBackendRef.Length == 0
             ? string.Empty
-            : picker.Backends.FirstOrDefault(b => string.Equals(b.BackendRef, picker.SelectedBackendRef, StringComparison.Ordinal))?.Label ?? string.Empty;
+            : picker.Backends.FirstOrDefault(b => string.Equals(b.BackendRef, picker.SelectedBackendRef, StringComparison.Ordinal))?.Label
+                ?? string.Empty;
 
         var models = picker.Models.Where(m => string.Equals(m.EngineId, agent.Id, StringComparison.OrdinalIgnoreCase)).ToList();
         var model = models.FirstOrDefault(m => string.Equals(m.Id, modelId, StringComparison.Ordinal))
             ?? (agent.AllowCustomModel && !string.IsNullOrWhiteSpace(modelId) && string.Equals(agentId, agent.Id, StringComparison.OrdinalIgnoreCase)
-                && models.Count > 0 && composer.SelectedModelId == modelId
+                && composer.SelectedModelId == modelId
                     ? new AwEngineModelItem(modelId, agent.Id, modelId)
                     : null)
             ?? models.FirstOrDefault(m => string.Equals(m.Id, agent.DefaultModel, StringComparison.Ordinal))
-            ?? models.FirstOrDefault();
-        composer.ShowModelSelector = model is not null;
+            // Without a configured default the agent there decides; a provider has no such default, so one must be named.
+            ?? (picker.SelectedBackendRef.Length > 0 ? models.FirstOrDefault() : null);
+        composer.ShowModelSelector = models.Count > 0 || model is not null;
         composer.SetSelectedModel(model?.Id ?? string.Empty, model?.Label ?? state.AgentName, model?.ModelIconKey ?? agent.Id);
         picker.SelectModel(model?.Id ?? string.Empty, agent.Id);
 
@@ -473,12 +490,15 @@ public sealed partial class AwWorkbenchRuntime
         }
 
         var wanted = backendRef ?? agent.DefaultBackend ?? string.Empty;
-        picker.SelectedBackendRef = picker.Backends.Any(b => string.Equals(b.BackendRef, wanted, StringComparison.Ordinal)) ? wanted : string.Empty;
+        picker.SelectedBackendRef = picker.Backends.Any(b => string.Equals(b.BackendRef, wanted, StringComparison.Ordinal))
+            ? wanted
+            : string.Empty;
         picker.Models.Clear();
         foreach (var offered in draft.Agents)
         {
             var provider = ReferenceEquals(offered, agent)
-                ? offered.Providers.FirstOrDefault(p => string.Equals(AgentBackendRefs.Provider(p.Id), picker.SelectedBackendRef, StringComparison.Ordinal))
+                ? offered.Providers.FirstOrDefault(
+                    p => string.Equals(AgentBackendRefs.Provider(p.Id), picker.SelectedBackendRef, StringComparison.Ordinal))
                 : null;
             var models = provider is { Models.Count: > 0 }
                 ? provider.Models.Select(static m => (m.Id, m.Label))
@@ -486,7 +506,10 @@ public sealed partial class AwWorkbenchRuntime
             foreach (var (id, label) in models)
             {
                 picker.Models.Add(new AwEngineModelItem(
-                    id, offered.Id, string.IsNullOrWhiteSpace(label) ? id : label, ModelIconKey: ModelIcons.KeyFor(id) ?? ModelIcons.KeyFor(label) ?? offered.Id));
+                    id,
+                    offered.Id,
+                    string.IsNullOrWhiteSpace(label) ? id : label,
+                    ModelIconKey: ModelIcons.KeyFor(id) ?? ModelIcons.KeyFor(label) ?? offered.Id));
             }
         }
 
@@ -573,8 +596,9 @@ public sealed partial class AwWorkbenchRuntime
         {
             error = AppLangResources.Get(AppLangResourceKind.SessionDeviceCancelled);
         }
-        catch (Exception e) when (IsDeviceSessionFailure(e))
+        catch (Exception e)
         {
+            // Whatever it was, the user gets the draft back together with the reason.
             error = AppLangResources.Format(AppLangResourceKind.SessionDeviceFailed, e.Message);
         }
         finally
@@ -694,7 +718,8 @@ public sealed partial class AwWorkbenchRuntime
                 return;
             }
 
-            var fetched = await devices.FetchBackAsync(project, workspace, commitDirty: status.ChangedFiles > 0, CancellationToken.None).ConfigureAwait(false);
+            var fetched = await devices.FetchBackAsync(
+                project, workspace, commitDirty: status.ChangedFiles > 0, CancellationToken.None).ConfigureAwait(false);
             after = fetched.Succeeded
                 ? AppLangResources.Format(AppLangResourceKind.SessionDeviceFetchDone, fetched.LocalBranch ?? "")
                 : AppLangResources.Format(AppLangResourceKind.SessionDeviceFetchFailed, fetched.Error ?? status.Error ?? "?");

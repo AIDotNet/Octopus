@@ -902,6 +902,10 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             remoteState.HasDeviceWorkspace = true;
             remoteState.WorkspaceBranch = workspace.ShortBranchName;
             remoteState.WorkspaceBaseRef = workspace.InitialHead is { Length: > 8 } sha ? sha[..8] : workspace.InitialHead ?? string.Empty;
+            if (workspace.FetchedLocalBranch is { Length: > 0 } fetchedBranch)
+            {
+                remoteState.WorkspaceSyncStatus = AppLangResources.Format(AppLangResourceKind.SessionDeviceFetchDone, fetchedBranch);
+            }
         }
 
         var sessionKey = (hostId, item.Id);
