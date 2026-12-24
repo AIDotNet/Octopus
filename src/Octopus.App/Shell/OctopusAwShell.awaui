@@ -2495,14 +2495,11 @@
         var items = new NodeList();
         if (LeftTrafficLightInset > 0)
         {
-            items.Add(new Div
+            items.Add(new AwWindowDragStrip
             {
+                Chrome = ChromeController,
                 Style = TrafficInsetStyle,
-                Attributes =
-                {
-                    ["data-slot"] = "octopus-traffic-inset",
-                    ["data-window-region"] = "client",
-                },
+                DataSlot = "octopus-traffic-inset",
             });
         }
         else if (ShowMacCustomCaptions)

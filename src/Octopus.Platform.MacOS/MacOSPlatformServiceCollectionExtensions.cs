@@ -21,6 +21,7 @@ public static class MacOSPlatformServiceCollectionExtensions
         services.AddSingleton<IAppIcon, MacAppIcon>();
         services.AddSingleton<ISystemAppearance>(_ => new MacSystemAppearance());
         services.AddSingleton<IWindowGlass, MacWindowGlass>();
+        services.AddSingleton<ITitleBarDragGuard, MacTitleBarDragGuard>();
         services.AddSingleton<IAppReopenHandler, MacAppReopenHandler>();
         services.AddSingleton<INativeViewRedraw, MacNativeViewRedraw>();
         services.AddSingleton<IWebViewFactory, MacWebViewFactory>();
