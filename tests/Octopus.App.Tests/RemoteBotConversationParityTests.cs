@@ -5,6 +5,7 @@ using AwAUI.UI;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
 using Octopus.App.AgentGui;
+using Octopus.App.Bots.Live;
 using Octopus.App.Bots.Remote;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
@@ -425,6 +426,26 @@ public sealed class RemoteBotConversationParityTests
         return null;
     }
 
+    [Theory]
+    [InlineData(false)]
+    [InlineData(true)]
+    public async Task Switching_off_a_remote_bot_automation_reaches_its_host_or_switches_back(bool hostRefuses)
+    {
+        await using var fixture = await Fixture.CreateAsync();
+        fixture.Host.RefuseBotUpdates = hostRefuses;
+        var bridge = AwAppHost.Get<AwBotRuntimeBridge>();
+        bridge.RemoteHostClientResolver = _ => fixture.Client;
+        bridge.ApplyRemoteHostBots("host-1", [new BotMessage { Id = "bot-1", Name = "Remote helper" }], "Host");
+
+        bridge.UpdateBotSettings("bot-1", b => b.TidyUpMemoryEnabled = false);
+
+        fixture.WaitUntil(() => !fixture.Host.BotUpdates.IsEmpty
+            && bridge.Bots.Single(b => b.Id == "bot-1").TidyUpMemoryEnabled == hostRefuses);
+        var update = Assert.Single(fixture.Host.BotUpdates);
+        Assert.False(update.TidyUpMemoryEnabled);
+        Assert.Null(update.LookAroundEnabled);
+    }
+
     private sealed class HeaderOwner(AwAgentGuiTabState state) : Component
     {
         private Action? _clear;
@@ -463,6 +484,8 @@ public sealed class RemoteBotConversationParityTests
         public AwTestSession Session { get; } = AwTestApp.Fresh();
 
         public FakeHost Host { get; } = new();
+
+        public RemoteHostClient? Client => _client;
 
         public AwRemoteBotConversationView View { get; private set; } = null!;
 
@@ -645,6 +668,23 @@ public sealed class RemoteBotConversationParityTests
         public ConcurrentQueue<(string ItemId, string SubagentId)> StoppedSubagents { get; } = [];
 
         public ConcurrentQueue<(string BotId, string ChatId)> TerminalRequests { get; } = [];
+
+        public ConcurrentQueue<UpdateBotMessage> BotUpdates { get; } = [];
+
+        public bool RefuseBotUpdates { get; set; }
+
+        public Task<BotMessage> UpdateBotAsync(UpdateBotMessage request)
+        {
+            BotUpdates.Enqueue(request);
+            return RefuseBotUpdates
+                ? throw new RemoteException(RemoteProtocol.InvalidParams, "Refused.")
+                : Task.FromResult(new BotMessage
+                {
+                    Id = request.BotId,
+                    Name = "Remote helper",
+                    TidyUpMemoryEnabled = request.TidyUpMemoryEnabled ?? true,
+                });
+        }
 
         public ConcurrentQueue<string> TerminalAttaches { get; } = [];
 

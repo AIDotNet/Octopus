@@ -559,9 +559,142 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         ThrowIfDisposed();
         ArgumentException.ThrowIfNullOrWhiteSpace(botId);
         ArgumentNullException.ThrowIfNull(mutate);
-        _bots.UpdateBotSettings(botId, mutate, modelExplicit);
-        _botStore.Flush();
+        if (_bots.Bots.Any(b => string.Equals(b.Id, botId, StringComparison.Ordinal)))
+        {
+            _bots.UpdateBotSettings(botId, mutate, modelExplicit);
+            _botStore.Flush();
+            SyncSnapshots();
+            return;
+        }
+
+        UpdateRemoteBotSettings(botId, mutate);
+    }
+
+    /// <summary>
+    /// Remote and cloud Bots live on their host, so the local store knows nothing about them: send the edit there.
+    /// Settings the protocol cannot carry are left alone rather than shown as saved.
+    /// </summary>
+    private void UpdateRemoteBotSettings(string botId, Action<BotDefinition> mutate)
+    {
+        BotDefinition? remoteBot;
+        lock (_gate)
+        {
+            remoteBot = FindRemoteBotLocked(botId);
+        }
+
+        if (remoteBot is null || ResolveRemoteClient(remoteBot.HostDeviceKey) is not { } client)
+        {
+            return;
+        }
+
+        var before = CopyRemoteSettings(remoteBot);
+        var after = CopyRemoteSettings(remoteBot);
+        mutate(after);
+        var update = DiffRemoteSettings(before, after);
+        if (update is null)
+        {
+            return;
+        }
+
+        ApplyRemoteSettings(remoteBot, after, update);
         SyncSnapshots();
+        _ = SendRemoteBotSettingsAsync(client, remoteBot, before, update);
+    }
+
+    private async Task SendRemoteBotSettingsAsync(RemoteHostClient client, BotDefinition remoteBot, BotDefinition before, UpdateBotMessage update)
+    {
+        var hostId = NormalizeRemoteHostId(remoteBot.HostDeviceKey);
+        try
+        {
+            // The reply is the host's truth: it resets the model on an agent change, and an old host ignores newer fields.
+            var saved = await client.UpdateBotAsync(update, CancellationToken.None).ConfigureAwait(false);
+            lock (_gate)
+            {
+                if (_remoteBotsByHost.TryGetValue(hostId, out var bots)
+                    && bots.FindIndex(b => string.Equals(b.Id, saved.Id, StringComparison.Ordinal)) is var index and >= 0)
+                {
+                    bots[index] = MapRemoteBot(hostId, saved, bots[index]);
+                }
+            }
+        }
+        catch (Exception ex) when (ex is IOException
+            or InvalidOperationException
+            or TimeoutException
+            or OperationCanceledException
+            or RemoteException)
+        {
+            // Put the control back so it does not claim a change the host never made.
+            lock (_gate)
+            {
+                if (FindRemoteBotLocked(remoteBot.Id) is { } current)
+                {
+                    ApplyRemoteSettings(current, before, update);
+                }
+            }
+        }
+
+        DispatchSync();
+    }
+
+    private static BotDefinition CopyRemoteSettings(BotDefinition bot) => new()
+    {
+        Id = bot.Id,
+        AgentId = bot.AgentId,
+        Model = bot.Model,
+        BackendRef = bot.BackendRef,
+        PermissionMode = bot.PermissionMode,
+        WhoCanAsk = bot.WhoCanAsk,
+        LookAroundEnabled = bot.LookAroundEnabled,
+        LookAroundIntervalHours = bot.LookAroundIntervalHours,
+        TidyUpMemoryEnabled = bot.TidyUpMemoryEnabled,
+        StaleAfterDays = bot.StaleAfterDays,
+        NotifyNeedsPermission = bot.NotifyNeedsPermission,
+        NotifyTaskCompleted = bot.NotifyTaskCompleted,
+        NotifyUnableToComplete = bot.NotifyUnableToComplete,
+    };
+
+    private static UpdateBotMessage? DiffRemoteSettings(BotDefinition before, BotDefinition after)
+    {
+        var update = new UpdateBotMessage
+        {
+            BotId = before.Id,
+            AgentId = after.AgentId != before.AgentId ? after.AgentId : null,
+            // On the wire an empty string clears an override and null leaves it alone.
+            Model = after.Model != before.Model ? after.Model ?? string.Empty : null,
+            BackendRef = after.BackendRef != before.BackendRef ? after.BackendRef ?? string.Empty : null,
+            PermissionMode = after.PermissionMode != before.PermissionMode ? after.PermissionMode : null,
+            WhoCanAsk = after.WhoCanAsk != before.WhoCanAsk ? after.WhoCanAsk : null,
+            LookAroundEnabled = after.LookAroundEnabled != before.LookAroundEnabled ? after.LookAroundEnabled : null,
+            LookAroundIntervalHours = after.LookAroundIntervalHours != before.LookAroundIntervalHours ? after.LookAroundIntervalHours : null,
+            TidyUpMemoryEnabled = after.TidyUpMemoryEnabled != before.TidyUpMemoryEnabled ? after.TidyUpMemoryEnabled : null,
+            StaleAfterDays = after.StaleAfterDays != before.StaleAfterDays ? after.StaleAfterDays : null,
+            NotifyNeedsPermission = after.NotifyNeedsPermission != before.NotifyNeedsPermission ? after.NotifyNeedsPermission : null,
+            NotifyTaskCompleted = after.NotifyTaskCompleted != before.NotifyTaskCompleted ? after.NotifyTaskCompleted : null,
+            NotifyUnableToComplete = after.NotifyUnableToComplete != before.NotifyUnableToComplete ? after.NotifyUnableToComplete : null,
+        };
+
+        var changed = update.AgentId is not null || update.Model is not null || update.BackendRef is not null
+            || update.PermissionMode is not null || update.WhoCanAsk is not null || update.LookAroundEnabled is not null
+            || update.LookAroundIntervalHours is not null || update.TidyUpMemoryEnabled is not null || update.StaleAfterDays is not null
+            || update.NotifyNeedsPermission is not null || update.NotifyTaskCompleted is not null || update.NotifyUnableToComplete is not null;
+        return changed ? update : null;
+    }
+
+    /// <summary>Copies from <paramref name="source"/> only the settings that <paramref name="update"/> changes.</summary>
+    private static void ApplyRemoteSettings(BotDefinition target, BotDefinition source, UpdateBotMessage update)
+    {
+        if (update.AgentId is not null) target.AgentId = source.AgentId;
+        if (update.Model is not null) target.Model = source.Model;
+        if (update.BackendRef is not null) target.BackendRef = source.BackendRef;
+        if (update.PermissionMode is not null) target.PermissionMode = source.PermissionMode;
+        if (update.WhoCanAsk is not null) target.WhoCanAsk = source.WhoCanAsk;
+        if (update.LookAroundEnabled is not null) target.LookAroundEnabled = source.LookAroundEnabled;
+        if (update.LookAroundIntervalHours is not null) target.LookAroundIntervalHours = source.LookAroundIntervalHours;
+        if (update.TidyUpMemoryEnabled is not null) target.TidyUpMemoryEnabled = source.TidyUpMemoryEnabled;
+        if (update.StaleAfterDays is not null) target.StaleAfterDays = source.StaleAfterDays;
+        if (update.NotifyNeedsPermission is not null) target.NotifyNeedsPermission = source.NotifyNeedsPermission;
+        if (update.NotifyTaskCompleted is not null) target.NotifyTaskCompleted = source.NotifyTaskCompleted;
+        if (update.NotifyUnableToComplete is not null) target.NotifyUnableToComplete = source.NotifyUnableToComplete;
     }
 
     public void SetBotAppearance(string botId, string color, string? icon, string? image)
