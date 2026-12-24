@@ -191,8 +191,21 @@ public sealed class TerminalCore : IDisposable
 
         _backend.TitleChanged += (_, title) => _effects?.TitleChanged(title);
         _backend.Bell += (_, _) => _effects?.Bell();
-        _backend.OutputReady += (_, bytes) => _effects?.WriteToPty(bytes);
+        _backend.OutputReady += (_, bytes) =>
+        {
+            if (!IsAnsweredByObserver(bytes)) _effects?.WriteToPty(bytes);
+        };
         _backend.FrameChanged += (_, _) => _dirty = true;
+    }
+
+    /// <summary>
+    /// The backend and <see cref="TerminalProtocolObserver"/> both answer DA1, the Kitty keyboard query and DECRQM 2031. The observer
+    /// knows the state Octopus acts on, so only its answer is sent: a second one is typed into the shell as if the user had entered it.
+    /// </summary>
+    private static bool IsAnsweredByObserver(ReadOnlySpan<byte> reply)
+    {
+        if (!reply.StartsWith("\x1b[?"u8)) return false;
+        return reply[^1] is (byte)'c' or (byte)'u' || reply.StartsWith("\x1b[?2031;"u8);
     }
 
     public static TerminalCore Create(TerminalCoreOptions options, ITerminalEffects? effects = null) =>
