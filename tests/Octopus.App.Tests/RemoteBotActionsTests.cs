@@ -193,10 +193,13 @@ public sealed partial class RemoteBotConversationParityTests
             using var mounted = session.MountNode(shell, new Size(1280, 900));
             session.PumpFrames(2);
 
-            Assert.False(bridge.DeleteBot("bot-1"));
+            var dock = runtime.GetBotDock("bot-1");
+            shell.HandleDeleteBot("bot-1");
             session.PumpFrames(2);
 
             Assert.Equal("Remote helper", Assert.Single(shell.Toasts.Items).Title);
+            // Nothing was deleted, so the open chat stays (#494).
+            Assert.Same(dock, runtime.GetBotDock("bot-1"));
             runtime.Dispose();
         }
         finally

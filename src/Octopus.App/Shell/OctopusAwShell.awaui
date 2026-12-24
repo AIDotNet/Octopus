@@ -5389,11 +5389,15 @@
         BumpRender();
     }
 
-    private void HandleDeleteBot(string botId)
+    internal void HandleDeleteBot(string botId)
     {
         if (Runtime?.BotBridge is { } bridge)
         {
-            bridge.DeleteBot(botId);
+            if (!bridge.DeleteBot(botId))
+            {
+                // The bot is still there (its host cannot be reached), so its open chat stays; the bridge reports why (#494).
+                return;
+            }
         }
         else
         {
