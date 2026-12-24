@@ -1,0 +1,188 @@
+@inherits PageView<WelcomeViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage>
+    <Header>
+        @if (Vm.IsOnTop)
+        {
+            <MNavbar ShowBack="true" BackText="@L(MobileLangResourceKind.Back)" OnBack="@(() => Execute(Vm.BackCommand))" />
+        }
+    </Header>
+    <div class="v" style="align-self: center; max-width: 420px; margin: 28px 20px; gap: 20px;">
+        @* Hero brand header *@
+        <div class="v" style="align-self: center; gap: 12px;">
+            <div class="p authLogoTile" style="align-self: center;">
+                <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; width: 52px; height: 52px; object-fit: contain;" />
+            </div>
+            <div class="v" style="gap: 6px;">
+                <text class="t" style="align-self: center; font-size: var(--type-2xl); font-weight: 700; text-align: center;">@L(MobileLangResourceKind.SignInTitle)</text>
+                <text class="t wrap-text secondary" style="text-align: center;">@L(MobileLangResourceKind.LoginSubtitle)</text>
+            </div>
+        </div>
+        @* Error / session-ended banner *@
+        @if (Vm.HasError)
+        {
+            <div data-name="ErrorCard" class="p alertCard danger">
+                <text data-name="Error" class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm); text-align: center;">@Vm.ErrorText</text>
+            </div>
+        }
+        @* Loading server sign-in methods *@
+        @if (Vm.IsLoadingProviders)
+        {
+            <div data-name="LoadingCard" class="p surfaceCard">
+                <div class="h" style="justify-self: center; margin: 12px 0; gap: 10px;">
+                    <Spinner Size="16" Style="align-self: center;" />
+                    <text class="t trim secondary" style="align-self: center;">@L(MobileLangResourceKind.LoginLoadingMethods)</text>
+                </div>
+            </div>
+        }
+        @* Server unreachable retry card *@
+        @if (Vm.LoadFailed)
+        {
+            <div data-name="LoadFailedCard" class="p surfaceCard">
+                <div class="v" style="gap: 14px;">
+                    <text class="t wrap-text secondary" style="text-align: center;">@L(MobileLangResourceKind.LoginLoadFailed)</text>
+                    <MButton Text="@L(MobileLangResourceKind.LoginRetry)" Name="RetryLoadButton" OnClick="@Run(Vm.RetryLoadProvidersCommand)" Disabled="@Off(Vm.RetryLoadProvidersCommand)" />
+                </div>
+            </div>
+        }
+        @* Server has no enabled sign-in methods *@
+        @if (Vm.HasNoMethods)
+        {
+            <div data-name="NoMethodsCard" class="p surfaceCard">
+                <div class="v" style="gap: 14px;">
+                    <text class="t wrap-text secondary" style="text-align: center;">@L(MobileLangResourceKind.LoginNoMethods)</text>
+                    <MButton Text="@L(MobileLangResourceKind.LoginRetry)" Variant="MVariant.Tinted" Name="RetryNoMethodsButton" OnClick="@Run(Vm.RetryLoadProvidersCommand)" Disabled="@Off(Vm.RetryLoadProvidersCommand)" />
+                </div>
+            </div>
+        }
+        @* Step 1: Email input + third-party sign-in providers *@
+        @if (Vm.IsEmailStep)
+        {
+            <div data-name="LoginMainPanel" class="v" style="gap: 18px;">
+                @* Email sign-in card *@
+                @if (Vm.ShowEmailLogin)
+                {
+                    <div data-name="EmailLoginCard" class="p surfaceCard">
+                        <div class="v" style="gap: 14px;">
+                            <div class="v" style="gap: 6px;">
+                                <text class="t fieldLabel">@L(MobileLangResourceKind.LoginEmailLabel)</text>
+                                <MTextField Value="@Vm.Email" ValueChanged="@(text => Vm.Email = text)" Placeholder="@L(MobileLangResourceKind.LoginEmailPlaceholder)" Disabled="@(!(Vm.CanInteract))" InputType="email" AutoCapitalize="off" Name="EmailInput" Label="@L(MobileLangResourceKind.LoginEmailLabel)" />
+                            </div>
+                            <MButton Text="@Vm.SendCodeButtonText" Name="SendCodeButton" OnClick="@Run(Vm.SendCodeCommand)" Disabled="@Off(Vm.SendCodeCommand)" />
+                        </div>
+                    </div>
+                }
+                @* Divider between email & third-party *@
+                @if (Vm.ShowDivider)
+                {
+                    <div data-name="AuthDivider" class="g" style="grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr); column-gap: 12px;">
+                        <div class="p" style="align-self: center; grid-column: 1; grid-row: 1; height: 1px; background: var(--arc-border);"></div>
+                        <text class="t muted" style="align-self: center; grid-column: 2; grid-row: 1; font-size: var(--arc-type-xs);">@L(MobileLangResourceKind.LoginOrThirdParty)</text>
+                        <div class="p" style="align-self: center; grid-column: 3; grid-row: 1; height: 1px; background: var(--arc-border);"></div>
+                    </div>
+                }
+                @* Third-party sign-in buttons *@
+                @if (Vm.ShowThirdPartySection)
+                {
+                    <div data-name="ThirdPartyPanel" class="v" style="gap: 10px;">
+                        @* iOS Sign in with Apple (shown on iOS when Apple provider is enabled on server) *@
+                        @if (Vm.ShowAppleLogin)
+                        {
+                            <Tap Name="AppleSignInButton" Class="authProviderBtn apple" OnClick="@Run(Vm.SignInWithAppleCommand)" Disabled="@Off(Vm.SignInWithAppleCommand)">
+                                <div class="h" style="gap: 10px;">
+                                    <Glyph Icon="@AuthProviderIcons.Apple" Size="18" Style="align-self: center;" />
+                                    <text class="t" style="align-self: center; font-weight: 600;">@Vm.AppleButtonText</text>
+                                </div>
+                            </Tap>
+                        }
+                        @* GitHub OAuth *@
+                        @if (Vm.ShowGitHubLogin)
+                        {
+                            <Tap Name="GitHubSignInButton" Class="authProviderBtn" OnClick="@Run(Vm.SignInWithGitHubCommand)" Disabled="@Off(Vm.SignInWithGitHubCommand)">
+                                <div class="h" style="gap: 10px;">
+                                    <Glyph Icon="@AuthProviderIcons.GitHub" Size="18" Style="align-self: center;" />
+                                    <text class="t" style="align-self: center; font-weight: 600;">@L(MobileLangResourceKind.LoginWithGitHub)</text>
+                                </div>
+                            </Tap>
+                        }
+                        @* Google OAuth *@
+                        @if (Vm.ShowGoogleLogin)
+                        {
+                            <Tap Name="GoogleSignInButton" Class="authProviderBtn" OnClick="@Run(Vm.SignInWithGoogleCommand)" Disabled="@Off(Vm.SignInWithGoogleCommand)">
+                                <div class="h" style="gap: 10px;">
+                                    <Glyph Icon="@AuthProviderIcons.Google" Size="17" Style="align-self: center;" />
+                                    <text class="t" style="align-self: center; font-weight: 600;">@L(MobileLangResourceKind.LoginWithGoogle)</text>
+                                </div>
+                            </Tap>
+                        }
+                    </div>
+                }
+            </div>
+        }
+        @* Step 2: 6-digit email verification code *@
+        @if (Vm.ShowCodeCard)
+        {
+            <div data-name="EmailCodeCard" class="p surfaceCard">
+                <div class="v" style="gap: 14px;">
+                    <div class="v" style="gap: 4px;">
+                        <text class="t" style="font-size: var(--arc-type-lg); font-weight: 600;">@L(MobileLangResourceKind.LoginCodeTitle)</text>
+                        <text class="t wrap-text secondary">@L(MobileLangResourceKind.LoginCodeSubtitle)</text>
+                    </div>
+                    @* Recipient pill with Change button *@
+                    <div class="p authIdentityPill">
+                        <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                            <text data-name="CodeRecipientText" class="t trim" style="align-self: center; grid-column: 1; grid-row: 1; font-size: var(--arc-type-sm); font-weight: 500;">@Vm.NormalizedEmailDisplay</text>
+                            <Tap Name="ChangeEmailButton" Class="inlineLinkBtn" Style="align-self: center; grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.ChangeEmailCommand)" Disabled="@(!Vm.CanInteract || Off(Vm.ChangeEmailCommand))">
+                                <text class="t">@L(MobileLangResourceKind.LoginChangeEmail)</text>
+                            </Tap>
+                        </div>
+                    </div>
+                    @* 6-digit OTP input *@
+                    <MTextField Value="@Vm.Code" ValueChanged="@(text => Vm.Code = text)" Placeholder="@L(MobileLangResourceKind.LoginCodePlaceholder)" Disabled="@(!(Vm.CanInteract))" InputMode="numeric" MaxLength="6" Name="CodeInput" Class="otpCode" Label="@L(MobileLangResourceKind.LoginCodeTitle)" />
+                    <MButton Text="@Vm.VerifyButtonText" Name="VerifyCodeButton" OnClick="@Run(Vm.VerifyCodeCommand)" Disabled="@Off(Vm.VerifyCodeCommand)" />
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                        @if (Vm.HasNotice)
+                        {
+                            <text data-name="CodeNoticeText" class="t wrap-text muted" style="align-self: center; grid-column: 1; grid-row: 1; font-size: var(--arc-type-xs);">@Vm.NoticeText</text>
+                        }
+                        <Tap Name="ResendCodeButton" Class="inlineLinkBtn" Style="align-self: center; grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.ResendCodeCommand)" Disabled="@Off(Vm.ResendCodeCommand)">
+                            <text class="t">@Vm.ResendButtonText</text>
+                        </Tap>
+                    </div>
+                </div>
+            </div>
+        }
+        @* Waiting for third-party OAuth browser completion *@
+        @if (Vm.IsOAuthWaiting)
+        {
+            <div data-name="OAuthWaitingCard" class="p surfaceCard">
+                <div class="v" style="gap: 16px;">
+                    <div class="h" style="align-self: center; gap: 10px;">
+                        <Spinner Size="16" Style="align-self: center;" />
+                        <text class="t" style="align-self: center; font-size: var(--arc-type-base); font-weight: 500;">@Vm.OAuthWaitingText</text>
+                    </div>
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px;">
+                        <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Tinted" Name="CancelOAuthButton" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(Vm.CancelOAuthCommand)" Disabled="@Off(Vm.CancelOAuthCommand)" />
+                        <MButton Text="@L(MobileLangResourceKind.SignInOpenBrowser)" Name="ReopenBrowserButton" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.ReopenOAuthBrowserCommand)" Disabled="@Off(Vm.ReopenOAuthBrowserCommand)" />
+                    </div>
+                </div>
+            </div>
+        }
+        @* Subtle footer with server host & privacy policy *@
+        <div class="v" style="align-self: center; margin: 4px 0 0; gap: 4px;">
+            @if (Vm.HasPrivacyUrl)
+            {
+                <div class="h" style="align-self: center; gap: 4px;">
+                    <text class="t muted" style="align-self: center; font-size: var(--arc-type-xs);">@L(MobileLangResourceKind.LoginPrivacyNotice)</text>
+                    <Tap Name="PrivacyPolicyButton" Class="inlineLinkBtn" Style="align-self: center; padding: 4px 8px; min-width: 44px; min-height: 44px;" OnClick="@Run(Vm.OpenPrivacyCommand)" Disabled="@Off(Vm.OpenPrivacyCommand)">
+                        <text class="t">@L(MobileLangResourceKind.LoginPrivacyLink)</text>
+                    </Tap>
+                </div>
+            }
+            <text class="t muted" style="align-self: center; font-size: var(--arc-type-xs); opacity: 0.65;">@Vm.ServerHostDisplay</text>
+        </div>
+    </div>
+</MPage>

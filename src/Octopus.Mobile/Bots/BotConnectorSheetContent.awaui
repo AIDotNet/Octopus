@@ -1,0 +1,209 @@
+@inherits ModelView<BotDetailViewModel>
+@{
+    BeginWatch();
+}
+
+<div class="p" style="margin: 4px 0 24px;">
+    @* Step 1: Searchable, categorized catalog with real brand logos *@
+    @if (Vm.IsConnectorCatalogStep)
+    {
+        <div data-name="ConnectorCatalogStep" class="v" style="gap: 12px;">
+            <div class="g" style="margin: 0 16px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                <MTextField Value="@Vm.ConnectorSearchQuery" ValueChanged="@(text => Vm.ConnectorSearchQuery = text)" Placeholder="@L(MobileLangResourceKind.BotsConnectorSearchPlaceholder)" Name="ConnectorSearchField" Class="hostSearch" Style="grid-column: 1; grid-row: 1;" Label="@L(MobileLangResourceKind.BotsConnectorSearchPlaceholder)" />
+                @if (!string.IsNullOrEmpty(Vm.ConnectorSearchQuery))
+                {
+                    <MIconButton Icon="@ArcIcons.X" Name="ConnectorSearchClearButton" Style="justify-self: start; align-self: center; grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.SettingsClearSearch)" OnClick="@Run(Vm.ClearConnectorFiltersCommand)" Disabled="@Off(Vm.ClearConnectorFiltersCommand)" />
+                }
+            </div>
+            @* Horizontal category filter chips *@
+            <div class="scroll-x">
+                <div data-name="ConnectorCategoryChips" class="h" style="margin: 0 16px; gap: 6px;">
+                    @foreach (var botConnectorCategoryItem in Watch(Vm.ConnectorCategories))
+                    {
+                        Watch(botConnectorCategoryItem);
+                        <Tap @key="botConnectorCategoryItem" Class="chipBtn @(botConnectorCategoryItem.IsSelected ? "active" : "")" OnClick="@Run(botConnectorCategoryItem.SelectCommand)" Disabled="@Off(botConnectorCategoryItem.SelectCommand)">
+                            <text class="t">@botConnectorCategoryItem.LabelText</text>
+                        </Tap>
+                    }
+                </div>
+            </div>
+            @* Selectable connector cards *@
+            @if (!Vm.HasNoConnectorResults)
+            {
+                <div data-name="ConnectorCatalogList" class="v" style="margin: 0 16px; gap: 8px;">
+                    @foreach (var botConnectorCatalogItem in Watch(Vm.FilteredConnectorApps))
+                    {
+                        <Tap @key="botConnectorCatalogItem" Class="connectorCardBtn" OnClick="@Run(botConnectorCatalogItem.SelectCommand)" Disabled="@Off(botConnectorCatalogItem.SelectCommand)">
+                            <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px;">
+                                <ConnectorMark AppId="@botConnectorCatalogItem.AppId" CornerRadius="11" FallbackBrush="@botConnectorCatalogItem.BadgeBrush" FallbackText="@botConnectorCatalogItem.BadgeText" IconPadding="8" Size="40" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;" />
+                                <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 3px;">
+                                    <div class="g" style="align-self: start; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                                        <text class="t trim" style="align-self: center; grid-column: 1; grid-row: 1; font-size: 15px; font-weight: 600;">@botConnectorCatalogItem.Name</text>
+                                        <div class="p connectorAuthPill @(botConnectorCatalogItem.IsNoAuth ? "noauth" : "")" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                            <text class="t">@botConnectorCatalogItem.AuthBadgeText</text>
+                                        </div>
+                                    </div>
+                                    <text class="t wrap-text clamp" style="font-size: 12px; color: var(--arc-text-secondary); line-clamp: 2;">@botConnectorCatalogItem.Description</text>
+                                </div>
+                                <div class="h" style="align-self: center; grid-column: 3; grid-row: 1; gap: 6px;">
+                                    @if (botConnectorCatalogItem.IsConnected)
+                                    {
+                                        <div class="p pill success compact" style="align-self: center;">
+                                            <text class="t">@L(MobileLangResourceKind.BotsConnectorStatusConnected)</text>
+                                        </div>
+                                    }
+                                    <Glyph Icon="@ArcIcons.ChevronRight" Size="15" Style="align-self: center; color: var(--arc-text-muted);" />
+                                </div>
+                            </div>
+                        </Tap>
+                    }
+                </div>
+            }
+            @* No matching connectors state *@
+            @if (Vm.HasNoConnectorResults)
+            {
+                <div data-name="ConnectorSearchEmptyCard" class="p emptyCard" style="margin: 4px 16px;">
+                    <div class="v" style="justify-self: center; gap: 10px;">
+                        <Glyph Icon="@ArcIcons.Search" Size="22" Style="align-self: center; color: var(--arc-text-muted);" />
+                        <text class="t muted" style="text-align: center;">@L(MobileLangResourceKind.BotsConnectorSearchEmpty)</text>
+                        @if (Vm.HasActiveConnectorFilter)
+                        {
+                            <MButton Text="@L(MobileLangResourceKind.BotsConnectorClearFilters)" Variant="MVariant.Tinted" Style="align-self: center;" OnClick="@Run(Vm.ClearConnectorFiltersCommand)" Disabled="@Off(Vm.ClearConnectorFiltersCommand)" />
+                        }
+                    </div>
+                </div>
+            }
+            @* Subtle footnote for Desktop OAuth connectors *@
+            <div class="p connectorDesktopHint" style="margin: 2px 16px 0;">
+                <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 8px;">
+                    <Glyph Icon="@ArcIcons.Monitor" Size="14" Style="justify-self: center; align-self: start; grid-column: 1; grid-row: 1; color: var(--arc-text-muted); margin: 2px 0 0;" />
+                    <text class="t wrap-text" style="grid-column: 2; grid-row: 1; font-size: 11.5px; color: var(--arc-text-muted);">@L(MobileLangResourceKind.BotsConnectorDesktopOAuthNote)</text>
+                </div>
+            </div>
+        </div>
+    }
+    @* Step 2: Dedicated configuration view for the selected connector *@
+    @if (Vm.IsConnectorConfigStep)
+    {
+        <div data-name="ConnectorConfigStep" class="v" style="margin: 0 16px; gap: 14px;">
+            @if (Vm.CanReturnToConnectorCatalog)
+            {
+                <Tap Name="ConnectorBackToCatalogButton" Class="connectorBackBtn" Style="align-self: start;" OnClick="@Run(Vm.BackToConnectorCatalogCommand)" Disabled="@Off(Vm.BackToConnectorCatalogCommand)">
+                    <div class="h" style="gap: 5px;">
+                        <Glyph Icon="@ArcIcons.ChevronLeft" Size="14" Style="align-self: center; color: var(--arc-text-secondary);" />
+                        <text class="t" style="align-self: center; font-size: 12.5px; font-weight: 500;">@L(MobileLangResourceKind.BotsConnectorBackToCatalog)</text>
+                    </div>
+                </Tap>
+            }
+            @* Connector Hero Card *@
+            <div class="p connectorHeroCard">
+                <div class="v" style="gap: 10px;">
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+                        <ConnectorMark AppId="@Vm.SelectedConnectorAppId" CornerRadius="13" FallbackBrush="@Vm.SelectedConnectorBadgeBrush" FallbackText="@Vm.SelectedConnectorBadgeText" IconPadding="9" Size="46" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;" />
+                        <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 4px;">
+                            <div class="g" style="align-self: start; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 6px;">
+                                <text class="t trim" style="align-self: center; grid-column: 1; grid-row: 1; font-size: 17px; font-weight: 700;">@Vm.SelectedConnectorName</text>
+                                <div class="p connectorAuthPill @(Vm.IsConnectorNoAuth ? "noauth" : "")" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                    <text class="t">@Vm.SelectedConnectorAuthBadge</text>
+                                </div>
+                                @if (Vm.IsSelectedConnectorConnected)
+                                {
+                                    <div class="p pill success compact" style="align-self: center; grid-column: 3; grid-row: 1;">
+                                        <text class="t">@L(MobileLangResourceKind.BotsConnectorStatusConnected)</text>
+                                    </div>
+                                }
+                            </div>
+                            <text class="t wrap-text" style="font-size: 12.5px; color: var(--arc-text-secondary);">@Vm.ConnectorDescription</text>
+                        </div>
+                    </div>
+                    <div class="p connectorEndpointStrip">
+                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 7px;">
+                            <Glyph Icon="@ArcIcons.Link" Size="12" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-text-muted);" />
+                            <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-family: var(--arc-font-mono); font-size: 11.5px; color: var(--arc-text-secondary);">@Vm.SelectedConnectorEndpointPreview</text>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            @* Official Token / API Key console shortcut *@
+            @if (Vm.HasSelectedConnectorTokenUrl)
+            {
+                <Tap Name="ConnectorTokenUrlButton" Class="connectorTokenLinkBtn" OnClick="@Run(Vm.OpenConnectorTokenUrlCommand)" Disabled="@Off(Vm.OpenConnectorTokenUrlCommand)">
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                        <div class="p settingsIconTile accent" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;">
+                            <Glyph Icon="@ArcIcons.ExternalLink" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                        </div>
+                        <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                            <text class="t" style="font-size: 13.5px; font-weight: 600;">@Vm.SelectedConnectorGetCredentialLabel</text>
+                            <text class="t trim" style="font-family: var(--arc-font-mono); font-size: 11.5px; color: var(--arc-text-muted);">@Vm.SelectedConnectorTokenUrlHost</text>
+                        </div>
+                        <Glyph Icon="@ArcIcons.ChevronRight" Size="15" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1; color: var(--arc-text-muted);" />
+                    </div>
+                </Tap>
+            }
+            @* URL Variable / API Key input *@
+            @if (Vm.ShowConnectorVariable)
+            {
+                <div class="v" style="gap: 8px;">
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                        <text class="t fieldLabel" style="align-self: center; grid-column: 1; grid-row: 1;">@Vm.ConnectorVariableLabel</text>
+                        @if (Vm.IsConnectorVariableRequired)
+                        {
+                            <div class="p pill compact" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                <text class="t">@L(MobileLangResourceKind.BotsConnectorRequiredTag)</text>
+                            </div>
+                        }
+                    </div>
+                    @if (Vm.ShowConnectorVariableAsSecret)
+                    {
+                        <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                            <MTextField Value="@Vm.ConnectorVariable" ValueChanged="@(text => Vm.ConnectorVariable = text)" Placeholder="@Vm.ConnectorVariablePlaceholder" InputType="@(Vm.ConnectorSecretPasswordChar == default ? null : "password")" IsSensitive="true" Name="ConnectorApiKeyField" Style="grid-column: 1; grid-row: 1;" Label="@Vm.ConnectorVariableLabel" />
+                            <MIconButton Icon="@Vm.ConnectorSecretRevealIcon" Name="ConnectorApiKeyRevealButton" Style="justify-self: start; align-self: center; grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.BotsConnectorToggleSecret)" OnClick="@Run(Vm.ToggleConnectorSecretVisibilityCommand)" Disabled="@Off(Vm.ToggleConnectorSecretVisibilityCommand)" />
+                        </div>
+                    }
+                    @if (Vm.ShowConnectorVariableAsPlain)
+                    {
+                        <MTextField Value="@Vm.ConnectorVariable" ValueChanged="@(text => Vm.ConnectorVariable = text)" Placeholder="@Vm.ConnectorVariablePlaceholder" Name="ConnectorVariableField" Label="@Vm.ConnectorVariableLabel" />
+                    }
+                </div>
+            }
+            @* Bearer Token input *@
+            @if (Vm.ShowConnectorToken)
+            {
+                <div class="v" style="gap: 8px;">
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                        <text class="t fieldLabel" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.BotsConnectorAddToken)</text>
+                        @if (Vm.ShowConnectorTokenReplaceHint)
+                        {
+                            <div class="p pill success compact" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                <text class="t">@L(MobileLangResourceKind.BotsConnectorTokenReplaceHint)</text>
+                            </div>
+                        }
+                    </div>
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                        <MTextField Value="@Vm.ConnectorToken" ValueChanged="@(text => Vm.ConnectorToken = text)" Placeholder="@L(MobileLangResourceKind.BotsConnectorAddTokenPlaceholder)" InputType="@(Vm.ConnectorSecretPasswordChar == default ? null : "password")" IsSensitive="true" Name="ConnectorTokenField" Style="grid-column: 1; grid-row: 1;" Label="@L(MobileLangResourceKind.BotsConnectorAddToken)" />
+                        <MIconButton Icon="@Vm.ConnectorSecretRevealIcon" Name="ConnectorTokenRevealButton" Style="justify-self: start; align-self: center; grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.BotsConnectorToggleSecret)" OnClick="@Run(Vm.ToggleConnectorSecretVisibilityCommand)" Disabled="@Off(Vm.ToggleConnectorSecretVisibilityCommand)" />
+                    </div>
+                </div>
+            }
+            @* No-auth ready state *@
+            @if (Vm.IsConnectorNoAuth)
+            {
+                <div data-name="ConnectorNoAuthReadyBanner" class="p connectorReadyBanner">
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 10px;">
+                        <Glyph Icon="@ArcIcons.CircleCheck" Size="17" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-success);" />
+                        <text class="t wrap-text" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 12.5px;">@L(MobileLangResourceKind.BotsConnectorNoAuthReady)</text>
+                    </div>
+                </div>
+            }
+            @* Secret storage assurance note *@
+            @if (Vm.RequiresConnectorSecret)
+            {
+                <div class="g" style="margin: 0 2px; grid-template-columns: auto minmax(0, 1fr); column-gap: 7px;">
+                    <Glyph Icon="@ArcIcons.Lock" Size="13" Style="justify-self: center; align-self: start; grid-column: 1; grid-row: 1; color: var(--arc-text-muted); margin: 2px 0 0;" />
+                    <text class="t wrap-text" style="grid-column: 2; grid-row: 1; font-size: 11.5px; color: var(--arc-text-muted);">@L(MobileLangResourceKind.BotsConnectorSecurityNote)</text>
+                </div>
+            }
+            <MButton Text="@Vm.SaveConnectorButtonText" Name="SaveConnectorButton" OnClick="@Run(Vm.SaveConnectorCommand)" Disabled="@(!Vm.CanSaveConnector || Off(Vm.SaveConnectorCommand))" />
+        </div>
+    }
+</div>

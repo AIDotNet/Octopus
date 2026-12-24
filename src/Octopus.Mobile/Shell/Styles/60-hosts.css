@@ -1,0 +1,325 @@
+/* Computers, cloud, approvals and the Me tab. */
+
+.avatarCircle {
+    width: 46px;
+    height: 46px;
+    border-radius: 23px;
+    background: var(--arc-accent);
+}
+
+.avatarCircle.sm {
+    width: 28px;
+    height: 28px;
+    border-radius: 14px;
+}
+
+.avatarCircle text {
+    color: var(--arc-accent-foreground);
+    font-weight: 700;
+}
+
+.m-item.dimmed {
+    opacity: 0.5;
+}
+
+.updateBanner {
+    border-radius: 16px;
+    padding: 12px 14px;
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    box-shadow: var(--update-banner-shadow);
+}
+
+.updateBanner.ready {
+    border-color: var(--arc-success);
+}
+
+.updateBanner.error {
+    border-color: var(--arc-danger);
+}
+
+.updateIconBadge {
+    width: 34px;
+    height: 34px;
+    border-radius: 10px;
+    background: var(--arc-accent-subtle);
+}
+
+.updateIconBadge.ready {
+    background: var(--arc-success-subtle);
+}
+
+.updateIconBadge.error {
+    background: var(--arc-danger-subtle);
+}
+
+.bannerCloseBtn {
+    width: 44px;
+    height: 44px;
+    border-radius: 22px;
+    background: transparent;
+    justify-items: center;
+    align-items: center;
+}
+
+.bannerCloseBtn:active {
+    background: var(--arc-surface-muted);
+}
+
+.m-meter.updateProgress {
+    height: 6px;
+    min-height: 6px;
+    min-width: 0;
+    border-radius: 3px;
+    background: var(--arc-surface-muted);
+    color: var(--arc-accent);
+    overflow: hidden;
+}
+
+.workspaceQuickCard {
+    border-radius: 16px;
+    padding: 12px 13px;
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+}
+
+.deviceSwitcherPill {
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: 13px;
+    padding: 7px 10px;
+    align-items: center;
+}
+
+.deviceSwitcherPill:active {
+    opacity: 0.76;
+}
+
+.inboxApprovalCard {
+    border-radius: 16px;
+    padding: 11px 13px;
+    background: var(--arc-surface);
+    border-color: var(--arc-warning);
+    border-width: 1.5px;
+}
+
+.inboxApprovalCard.highRisk {
+    border-color: var(--arc-danger);
+}
+
+.inboxApprovalCard.highlighted {
+    border-color: var(--arc-accent);
+    border-width: 2px;
+}
+
+.inboxApprovalCard.dimmed {
+    opacity: 0.58;
+}
+
+.riskPillBtn {
+    border-radius: 99px;
+    padding: 3px 8px;
+    min-height: 24px;
+    font-size: 11px;
+    font-weight: 600;
+    border-width: 1px;
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    color: var(--arc-text-secondary);
+    justify-items: center;
+    align-items: center;
+}
+
+.riskPillBtn.high {
+    background: var(--arc-danger-subtle);
+    border-color: var(--arc-danger);
+    color: var(--arc-danger);
+}
+
+.riskPillBtn.medium {
+    background: var(--arc-warning-subtle);
+    border-color: var(--arc-warning);
+    color: var(--arc-warning);
+}
+
+.riskPillBtn.low {
+    background: var(--arc-success-subtle);
+    border-color: var(--arc-success);
+    color: var(--arc-success);
+}
+
+.approvalCodeBox {
+    border-radius: 10px;
+    padding: 7px 10px;
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border-subtle);
+    border-width: 1px;
+}
+
+.approvalActionBtn {
+    border-radius: 10px;
+    padding: 10px 14px;
+    min-height: 44px;
+    font-size: var(--arc-type-xs);
+    font-weight: 600;
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    color: var(--arc-foreground);
+    justify-items: center;
+    align-items: center;
+}
+
+.approvalActionBtn.allow {
+    background: var(--arc-accent);
+    border-color: var(--arc-accent);
+    color: var(--arc-accent-foreground);
+}
+
+.approvalActionBtn.reject {
+    background: var(--arc-danger-subtle);
+    border-color: var(--arc-danger);
+    color: var(--arc-danger);
+}
+
+.approvalActionBtn:active {
+    opacity: 0.72;
+}
+
+.approvalActionBtn:disabled {
+    opacity: 0.38;
+}
+
+.meModuleTile {
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: 16px;
+    padding: 12px 13px;
+    align-items: center;
+}
+
+.meModuleTile:active {
+    opacity: 0.75;
+}
+
+.meTileIcon {
+    width: 32px;
+    height: 32px;
+    border-radius: 10px;
+    background: var(--arc-accent-subtle);
+}
+
+.compact .updateBanner {
+    border-radius: 14px;
+    padding: 10px 12px;
+}
+
+.compact .workspaceQuickCard {
+    border-radius: 14px;
+    padding: 10px 11px;
+}
+
+.compact .meModuleTile {
+    border-radius: 14px;
+    padding: 10px 11px;
+}
+
+.compact .inboxApprovalCard {
+    border-radius: 14px;
+    padding: 9px 11px;
+}
+
+.cloudHeroCard {
+    border-radius: 18px;
+    padding: 13px 14px;
+    background: var(--bot-home-drawer-hero-brush);
+    border-color: var(--bot-home-brand-border-brush);
+    border-width: 1px;
+}
+
+.deviceCard {
+    border-radius: 16px;
+    padding: 12px 13px;
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+}
+
+.attentionShellCard {
+    border-radius: 16px;
+    background: var(--arc-surface);
+    border-color: var(--arc-warning);
+    border-width: 1.2px;
+    overflow: hidden;
+}
+
+.attentionHeaderBtn {
+    background: var(--arc-warning-subtle);
+    padding: 10px 12px;
+    align-items: center;
+}
+
+.attentionHeaderBtn:active {
+    opacity: 0.82;
+}
+
+.recentActivityCard {
+    border-radius: 16px;
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    overflow: hidden;
+}
+
+.recentActivityHeaderBtn {
+    background: var(--arc-surface-muted);
+    padding: 10px 12px;
+    align-items: center;
+}
+
+.recentActivityHeaderBtn:active {
+    opacity: 0.82;
+}
+
+.recentUnreadDot {
+    width: 8px;
+    height: 8px;
+    border-radius: 4px;
+    background: var(--arc-success);
+    border-color: var(--arc-surface);
+    border-width: 1.5px;
+}
+
+.deviceCardHeaderBtn {
+    background: transparent;
+    padding: 0;
+    align-items: center;
+}
+
+.deviceCardHeaderBtn:active {
+    opacity: 0.78;
+}
+
+.m-meter.cloudMeter {
+    height: 5px;
+    min-height: 5px;
+    min-width: 0;
+    border-radius: 2.5px;
+    background: var(--arc-surface-muted);
+    color: var(--bot-home-brand-brush);
+    overflow: hidden;
+}
+
+.compact .cloudHeroCard {
+    border-radius: 15px;
+    padding: 11px 12px;
+}
+
+.compact .deviceCard {
+    border-radius: 14px;
+    padding: 10px 11px;
+}

@@ -1,0 +1,126 @@
+@inherits PageView<ProviderImportViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage>
+    <Header>
+        <MNavbar Title="@L(MobileLangResourceKind.ProviderImportTitle)" ShowBack="true" OnBack="@(() => Execute(Vm.BackCommand))" />
+    </Header>
+    <div class="v" style="margin: 8px 0 32px; gap: 16px;">
+        @if (Vm.IsInvalid)
+        {
+            <div data-name="ProviderImportInvalidCard" class="p alertCard danger" style="margin: 0 16px;">
+                <text class="t wrap-text" style="color: var(--arc-danger);">@L(MobileLangResourceKind.ProviderImportInvalid)</text>
+            </div>
+        }
+        @if (Vm.IsValid)
+        {
+            @* Where the key goes, first: a link can come from anyone. *@
+            <MListGroup Header="@L(MobileLangResourceKind.ProviderImportSourceHeader)" Footer="@(Vm.IsInsecure ? L(MobileLangResourceKind.ProviderImportInsecure) : null)" Name="ProviderImportSourceGroup">
+                <MListCell>
+                    <div class="g" style="margin: 2px 0; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                        <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                            <text data-name="ProviderImportApiHostText" class="t wrap-text" style="font-weight: 600;">@Vm.ApiHost</text>
+                            <text class="t wrap-text secondary">@L(MobileLangResourceKind.ProviderImportApiHost)</text>
+                        </div>
+                        <div class="p pill compact @(Vm.IsInsecure ? "error" : "success")" style="align-self: center; grid-column: 2; grid-row: 1;">
+                            <text class="t">@Vm.SchemeText</text>
+                        </div>
+                    </div>
+                </MListCell>
+                @if (Vm.HasSource)
+                {
+                    <MListCell>
+                        <div class="g" style="margin: 2px 0; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+                            <text class="t" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.ProviderImportSource)</text>
+                            <text class="t trim secondary" style="align-self: center; text-align: end; grid-column: 2; grid-row: 1;">@Vm.Source</text>
+                        </div>
+                    </MListCell>
+                }
+                @if (Vm.HasApiKey)
+                {
+                    <MListCell>
+                        <div class="g" style="margin: 2px 0; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                            <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                                <text class="t">@L(MobileLangResourceKind.ProviderImportApiKey)</text>
+                                <text data-name="ProviderImportKeyText" class="t wrap-text" style="font-family: var(--arc-font-mono); font-size: var(--arc-type-xs); color: var(--arc-text-secondary); overflow-wrap: anywhere;">@Vm.ApiKeyText</text>
+                            </div>
+                            <Tap Name="ProviderImportKeyToggle" Class="chipBtn" Style="align-self: center; grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.ToggleKeyCommand)">
+                                <text class="t">@Vm.KeyToggleText</text>
+                            </Tap>
+                        </div>
+                    </MListCell>
+                }
+            </MListGroup>
+            <MListGroup Header="@L(MobileLangResourceKind.ProviderImportTargetHeader)" Name="ProviderImportTargetGroup">
+                @if (Vm.HasNoTarget)
+                {
+                    <MListCell>
+                        <div class="v" style="margin: 2px 0; gap: 2px;">
+                            <text class="t wrap-text" style="font-weight: 500;">@L(MobileLangResourceKind.ProviderImportNoTarget)</text>
+                            <text class="t wrap-text secondary">@L(MobileLangResourceKind.ProviderImportNoTargetHint)</text>
+                        </div>
+                    </MListCell>
+                }
+                @if (Vm.ShowCloudMachineRow)
+                {
+                    <MListItem Icon="@ArcIcons.Cloud" Text="@Vm.CloudMachineName" Subtitle="@L(MobileLangResourceKind.ProviderImportHostCloudWakes)">
+                        <Trailing>
+                            <Glyph Icon="@ArcIcons.Check" Size="18" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                        </Trailing>
+                    </MListItem>
+                }
+                @foreach (var target in Vm.Targets)
+                {
+                    <MListItem @key="target.Host.Id" Icon="@target.Icon" Text="@target.Name" Subtitle="@target.Subtitle" OnClick="@Run(Vm.ChooseTargetCommand, target)">
+                        <Trailing>
+                            @if (target.IsSelected)
+                            {
+                                <Glyph Icon="@ArcIcons.Check" Size="18" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                            }
+                        </Trailing>
+                    </MListItem>
+                }
+            </MListGroup>
+            <MListGroup Header="@Vm.EndpointsHeader" Name="ProviderImportEndpointsGroup">
+                @foreach (var item in Vm.Items)
+                {
+                    Watch(item);
+                    <MListCell @key="item">
+                        <div class="g" style="margin: 2px 0; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                            <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                                <text class="t trim" style="font-weight: 500;">@item.Title</text>
+                                <text class="t trim secondary">@item.Subtitle</text>
+                            </div>
+                            <MSwitch Checked="@item.IsSelected" CheckedChanged="@(on => item.IsSelected = on)" Disabled="@Vm.IsImporting" Label="@item.Title" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                        </div>
+                    </MListCell>
+                }
+                <MListCell>
+                    <div class="g" style="margin: 2px 0; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                        <text class="t" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.ProviderImportPin)</text>
+                        <MSwitch Checked="@Vm.PinToLauncher" CheckedChanged="@(on => Vm.PinToLauncher = on)" Disabled="@Vm.IsImporting" Name="ProviderImportPinSwitch" Label="@L(MobileLangResourceKind.ProviderImportPin)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                    </div>
+                </MListCell>
+            </MListGroup>
+            <div class="v" style="margin: 0 16px; gap: 10px;">
+                @if (Vm.HasError)
+                {
+                    <text data-name="ProviderImportErrorText" class="t wrap-text" style="color: var(--arc-danger);">@Vm.ErrorText</text>
+                }
+                @if (Vm.HasStatus)
+                {
+                    <div class="h" style="gap: 8px;">
+                        @if (Vm.IsImporting)
+                        {
+                            <Spinner Size="13" Style="align-self: center;" />
+                        }
+                        <text data-name="ProviderImportStatusText" class="t wrap-text" style="align-self: center; @(Vm.IsDone ? "color: var(--arc-success);" : "color: var(--arc-text-secondary);")">@Vm.StatusText</text>
+                    </div>
+                }
+                <MButton Text="@Vm.ConfirmText" Name="ProviderImportConfirmButton" OnClick="@Run(Vm.ConfirmCommand)" Disabled="@(!Vm.CanConfirm || Off(Vm.ConfirmCommand))" />
+            </div>
+        }
+    </div>
+</MPage>

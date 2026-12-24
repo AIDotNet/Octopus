@@ -1,0 +1,37 @@
+@inherits ModelView<ChangeRowViewModel>
+@{
+    BeginWatch();
+}
+
+<div class="p lbi">
+    <div class="p virtualRow">
+        <MListItem Text="@Vm.Name" Subtitle="@Vm.Subtitle" ShowChevron="@true" OnClick="@Run(Vm.OpenCommand)" Disabled="@Off(Vm.OpenCommand)">
+            <Leading>
+                <div class="p changeBadge @(Vm.IsAdded ? "added" : "") @(Vm.IsModified ? "modified" : "") @(Vm.IsRemoved ? "removed" : "")" style="justify-self: center; align-self: center;">
+                    <text class="t" style="justify-self: center; align-self: center;">@Vm.Badge</text>
+                </div>
+            </Leading>
+            <Trailing>
+                <div class="h" style="align-self: center; gap: 6px;">
+                    @if (Vm.IsSensitive)
+                    {
+                        <Glyph Icon="@ArcIcons.CircleAlert" Size="13" Style="align-self: center; color: var(--arc-warning);" />
+                    }
+                    @if (Vm.HasCounts)
+                    {
+                        <div class="h" style="align-self: center; gap: 6px;">
+                            @if (Vm.HasAdded)
+                            {
+                                <text class="t diffStat added">@Vm.AddedText</text>
+                            }
+                            @if (Vm.HasRemoved)
+                            {
+                                <text class="t diffStat removed">@Vm.RemovedText</text>
+                            }
+                        </div>
+                    }
+                </div>
+            </Trailing>
+        </MListItem>
+    </div>
+</div>

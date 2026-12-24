@@ -124,7 +124,10 @@ public sealed class AwSteppedPillSlider : Component
 
     protected override void OnMount()
     {
+#if !OCTOPUS_MOBILE
+        // The phone app compiles this file too and has no desktop stylesheet to register.
         AwAgentGuiStyles.EnsureRegistered();
+#endif
         ArcThemeManager.Changed += OnThemeChanged;
         _displayFraction = FractionForIndex(ClampedIndex);
         _wasAtMax = IsAtMaxStep;

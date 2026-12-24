@@ -1,0 +1,875 @@
+@inherits PageView<BotDetailViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage>
+    <div class="v" style="margin: 8px 0 32px; gap: 16px;">
+        @* Unified Control Center Hero (图9 ~ 图13) *@
+        <div data-name="BotSettingsHeroCard" class="v" style="margin: 4px 16px 0; gap: 10px;">
+            @* Top Modal Action Bar: Left × Close | Right ↗ Share Persona Card *@
+            <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto;">
+                <MGlass Class="appleGlassCircle" Radius="21" Sheen="0.45" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;">
+                    <Tap Name="ControlCenterCloseButton" Class="appleGlassHit" Label="@L(MobileLangResourceKind.Back)" OnClick="@Run(Vm.BackCommand)" Disabled="@Off(Vm.BackCommand)">
+                        <Glyph Icon="@ArcIcons.X" Size="18" Style="color: var(--arc-foreground);" />
+                    </Tap>
+                </MGlass>
+                <MGlass Class="appleGlassCircle" Radius="21" Sheen="0.45" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1;">
+                    <Tap Name="ControlCenterShareButton" Class="appleGlassHit" Label="@L(MobileLangResourceKind.BotShareCardTitle)" OnClick="@Run(Vm.OpenShareCardCommand)" Disabled="@Off(Vm.OpenShareCardCommand)">
+                        <Glyph Icon="@ArcIcons.Share" Size="18" Style="color: var(--arc-foreground);" />
+                    </Tap>
+                </MGlass>
+            </div>
+            @* Centered Large 84x84 Circular Bot Avatar with Overlapping ✏️ Edit Badge *@
+            <div class="p" style="align-self: center; width: 90px; height: 90px; margin: -24px 0 0;">
+                @if (Vm.UsesAppLogo)
+                {
+                    <div class="p octoLogoTile" style="justify-self: center; align-self: center; width: 84px; height: 84px; border-radius: 42px;">
+                        <img src="@MobileAssets.Logo" data-name="SettingsOctopusLogo" style="justify-self: center; align-self: center; margin: 6px; object-fit: contain;" />
+                    </div>
+                }
+                @if (!Vm.UsesAppLogo)
+                {
+                    <div class="p" style="justify-self: center; align-self: center; width: 84px; height: 84px; border-radius: 42px; @Css("background", Vm.BotAvatarBrush)">
+                        <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 32px; font-weight: 700;">@Vm.BotInitial</text>
+                    </div>
+                }
+                @* Overlapping bottom-right ✏️ edit button *@
+                <Tap Name="RenameBotButton" Class="avatarEditBadge" Style="justify-self: end; align-self: end; margin: 0 1px 1px 0;" Label="@L(MobileLangResourceKind.BotsSettingsRenameTitle)" OnClick="@Run(Vm.OpenRenameBotCommand)" Disabled="@Off(Vm.OpenRenameBotCommand)">
+                    <Glyph Icon="@ArcIcons.PenLine" Size="14" Style="color: var(--arc-foreground);" />
+                </Tap>
+            </div>
+            @* Bot Name + Live ⚡ Connection Status *@
+            <div class="v" style="align-self: center; gap: 6px;">
+                <text class="t trim" style="align-self: center; font-size: 22px; font-weight: 700; text-align: center;">@Vm.BotName</text>
+                <Tap Class="plainHit" Style="align-self: center;" Label="@Vm.ConnectionStatusText" OnClick="@Run(Vm.WakeCloudHostCommand)" Disabled="@Off(Vm.WakeCloudHostCommand)">
+                    <div class="h" style="justify-self: center; align-self: center; gap: 6px;">
+                        @if (Vm.IsBotConnected)
+                        {
+                            <div class="p" style="align-self: center; width: 18px; height: 18px; border-radius: 9px; background: var(--arc-success);">
+                                <Glyph Icon="@ArcIcons.Zap" Size="11" Style="justify-self: center; align-self: center; color: black;" />
+                            </div>
+                        }
+                        @if (!Vm.IsBotConnected)
+                        {
+                            <div class="p" style="align-self: center; width: 10px; height: 10px; border-radius: 5px; background: var(--arc-warning);"></div>
+                        }
+                        <text class="t" style="align-self: center; font-size: 13.5px; font-weight: 500; color: var(--arc-text-secondary);">@Vm.ConnectionStatusText</text>
+                        <text class="t" style="align-self: center; font-size: 13px; color: var(--arc-text-muted);">·</text>
+                        <text class="t trim" style="align-self: center; font-size: 13px; color: var(--arc-text-muted); max-width: 148px;">@Vm.HostName</text>
+                    </div>
+                </Tap>
+            </div>
+        </div>
+        @* Inline error banner *@
+        @if (Vm.HasError)
+        {
+            <div class="p" style="margin: 0 16px; padding: 8px 12px; border-radius: 10px; background: var(--arc-danger-subtle);">
+                <text class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@Vm.ErrorMessage</text>
+            </div>
+        }
+        @* 5-Icon Apple iOS 26 Liquid Glass Segmented Bar (图9 ~ 图13) *@
+        <div data-name="ControlCenterSegBar" class="glass-tabs appleControlSeg" style="margin: 2px 16px 0;">
+            <AwA.Arc.Special.GlassTabBar Tabs="@([new() { Id = "ControlTabActivity", Label = L(MobileLangResourceKind.BotControlTabActivity), Icon = ArcIcons.List }, new() { Id = "ControlTabSecurity", Label = L(MobileLangResourceKind.BotControlTabSecurity), Icon = ArcIcons.ShieldCheck }, new() { Id = "ControlTabEnvironment", Label = L(MobileLangResourceKind.BotControlTabEnvironment), Icon = ArcIcons.Monitor }, new() { Id = "ControlTabIdentity", Label = L(MobileLangResourceKind.BotControlTabIdentity), Icon = ArcIcons.Fingerprint }, new() { Id = "ControlTabInbox", Label = L(MobileLangResourceKind.BotControlTabInbox), Icon = ArcIcons.Mail }])" SelectedIndex="@Vm.ControlCenterTabIndex" OnSelect="@((i, _) => Vm.ControlCenterTabIndex = i)" ShowLabels="@false" />
+        </div>
+        @* 5 Control Center Panels *@
+        <div class="p">
+            @* ICON 0 (☰): Activity Timeline & Sessions (图9) *@
+            @if (Vm.IsActivityControlTab)
+            {
+                <div data-name="BotSessionsTab" class="v" style="gap: 14px;">
+                    @* Collapsible Scheduled Automations Strip ("N 项预定任务 ⌃", 图9) *@
+                    <div class="v" style="margin: 2px 18px 0; gap: 10px;">
+                        <Tap Name="ScheduledTasksToggleBtn" Class="plainHit" Style="padding: 6px 0;" OnClick="@Run(Vm.ToggleScheduledExpandedCommand)" Disabled="@Off(Vm.ToggleScheduledExpandedCommand)">
+                            <div class="g" style="grid-template-columns: minmax(0, 1fr) auto;">
+                                <text class="t" style="align-self: center; grid-column: 1; grid-row: 1; font-size: 16px; font-weight: 600;">@Vm.ScheduledCountText</text>
+                                <div class="p" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                    @if (Vm.IsScheduledExpanded)
+                                    {
+                                        <Glyph Icon="@ArcIcons.ChevronUp" Size="17" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                    }
+                                    @if (!Vm.IsScheduledExpanded)
+                                    {
+                                        <Glyph Icon="@ArcIcons.ChevronDown" Size="17" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                    }
+                                </div>
+                            </div>
+                        </Tap>
+                        @if (Vm.IsScheduledExpanded)
+                        {
+                            <div class="p surfaceCard" style="padding: 12px 14px;">
+                                <div class="v" style="gap: 12px;">
+                                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px;">
+                                        <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                                            <text class="t" style="font-size: 14px; font-weight: 600;">@L(MobileLangResourceKind.BotTasksAutoLookAroundTitle)</text>
+                                            <text class="t wrap-text secondary" style="font-size: 12px;">@Vm.LookAroundScheduleSubtitle</text>
+                                        </div>
+                                        <MSwitch Checked="@Vm.LookAroundEnabled" CheckedChanged="@(on => Vm.LookAroundEnabled = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                                    </div>
+                                    <div class="p" style="height: 1px; background: var(--arc-border-subtle);"></div>
+                                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px;">
+                                        <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                                            <text class="t" style="font-size: 14px; font-weight: 600;">@L(MobileLangResourceKind.BotTasksAutoMemoryTitle)</text>
+                                            <text class="t wrap-text secondary" style="font-size: 12px;">@Vm.MemoryScheduleSubtitle</text>
+                                        </div>
+                                        <MSwitch Checked="@Vm.TidyUpMemoryEnabled" CheckedChanged="@(on => Vm.TidyUpMemoryEnabled = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                    @* Search + "+ New chat" *@
+                    <div class="g" style="margin: 0 16px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                        <MTextField Value="@Vm.ChatSearchQuery" ValueChanged="@(text => Vm.ChatSearchQuery = text)" Placeholder="@L(MobileLangResourceKind.BotsSessionsSearchPlaceholder)" Name="BotChatSearchField" Class="hostSearch" Style="grid-column: 1; grid-row: 1;" Label="@L(MobileLangResourceKind.BotsSessionsSearchPlaceholder)" />
+                        <MButton Text="@L(MobileLangResourceKind.BotsNewChatShort)" Name="BotNewChatInlineButton" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.OpenNewChatCommand)" Disabled="@Off(Vm.OpenNewChatCommand)" />
+                    </div>
+                    @* Filter chips *@
+                    <div class="scroll-x" style="margin: 0 16px;">
+                        <div class="h" style="gap: 6px;">
+                            <Tap Name="ChatFilterAllChip" Class="chipBtn @(Vm.IsChatFilterAll ? "active" : "")" OnClick="@Run(Vm.SelectChatFilterAllCommand)" Disabled="@Off(Vm.SelectChatFilterAllCommand)">
+                                <text class="t">@Vm.FilterAllText</text>
+                            </Tap>
+                            <Tap Name="ChatFilterActiveChip" Class="chipBtn @(Vm.IsChatFilterActive ? "active" : "")" OnClick="@Run(Vm.SelectChatFilterActiveCommand)" Disabled="@Off(Vm.SelectChatFilterActiveCommand)">
+                                <text class="t">@Vm.FilterActiveText</text>
+                            </Tap>
+                            <Tap Name="ChatFilterClosedChip" Class="chipBtn @(Vm.IsChatFilterClosed ? "active" : "")" OnClick="@Run(Vm.SelectChatFilterClosedCommand)" Disabled="@Off(Vm.SelectChatFilterClosedCommand)">
+                                <text class="t">@Vm.FilterClosedText</text>
+                            </Tap>
+                        </div>
+                    </div>
+                    @* Date-Grouped Activity Timeline (图9: 昨天 / 星期五 / YYYY年M月D日) *@
+                    @if (Vm.HasActivityGroups)
+                    {
+                        <div data-name="ActivityGroupsList" class="v" style="margin: 0 18px; gap: 14px;">
+                            @foreach (var botActivityGroup in Watch(Vm.ActivityGroups))
+                            {
+                                Watch(botActivityGroup);
+                                <div @key="botActivityGroup" class="v" style="gap: 8px;">
+                                    <Tap Class="plainHit" Style="padding: 4px 0;" OnClick="@Run(botActivityGroup.ToggleCommand)" Disabled="@Off(botActivityGroup.ToggleCommand)">
+                                        <div class="g" style="grid-template-columns: minmax(0, 1fr) auto;">
+                                            <text class="t" style="align-self: center; grid-column: 1; grid-row: 1; font-size: 16px; font-weight: 600;">@botActivityGroup.DateHeader</text>
+                                            <div class="p" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                                @if (botActivityGroup.IsExpanded)
+                                                {
+                                                    <Glyph Icon="@ArcIcons.ChevronDown" Size="16" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                                }
+                                                @if (!botActivityGroup.IsExpanded)
+                                                {
+                                                    <Glyph Icon="@ArcIcons.ChevronRight" Size="16" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                                }
+                                            </div>
+                                        </div>
+                                    </Tap>
+                                    @if (botActivityGroup.IsExpanded)
+                                    {
+                                        <div class="v" style="gap: 6px;">
+                                            @foreach (var botChatItem in botActivityGroup.Items)
+                                            {
+                                                Watch(botChatItem);
+                                                <Tap @key="botChatItem" Class="systemFileRow" OnClick="@Run(botChatItem.OpenCommand)" Disabled="@Off(botChatItem.OpenCommand)">
+                                                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px;">
+                                                        <div class="p" style="justify-self: center; align-self: start; grid-column: 1; grid-row: 1; width: 40px; height: 40px; border-radius: 20px; background: var(--arc-surface-muted); margin: 2px 0 0;">
+                                                            <div class="p" style="justify-self: center; align-self: center;">
+                                                                @if (!botChatItem.IsChannel)
+                                                                {
+                                                                    <div class="mark" style="justify-self: center; align-self: center;"><AgentIcon AgentId="@botChatItem.AgentId" AgentName="@botChatItem.AgentName" Size="22" /></div>
+                                                                }
+                                                                @if (botChatItem.IsChannel)
+                                                                {
+                                                                    <text class="t" style="font-size: 12px; font-weight: 700; @Css("color", botChatItem.AgentTint)">@botChatItem.AgentInitial</text>
+                                                                }
+                                                            </div>
+                                                        </div>
+                                                        <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                                            <div class="h" style="gap: 6px;">
+                                                                <text class="t trim" style="font-size: 15.5px; font-weight: 600;">@botChatItem.Title</text>
+                                                                @if (botChatItem.IsHome)
+                                                                {
+                                                                    <div class="p guiTag" style="align-self: center;">
+                                                                        <text class="t">@L(MobileLangResourceKind.BotsHomeChatTag)</text>
+                                                                    </div>
+                                                                }
+                                                            </div>
+                                                            <text class="t trim secondary" style="font-size: 13px;">@botChatItem.Subtitle</text>
+                                                            <text class="t muted" style="font-size: 12px; margin: 1px 0 0;">@botChatItem.TimeText</text>
+                                                        </div>
+                                                        <MIconButton Icon="@ArcIcons.Ellipsis" Style="justify-self: start; align-self: start; grid-column: 3; grid-row: 1;" Label="@L(MobileLangResourceKind.More)" OnClick="@Run(botChatItem.OpenMenuCommand)" Disabled="@Off(botChatItem.OpenMenuCommand)" />
+                                                    </div>
+                                                </Tap>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                    @if (Vm.IsChatsEmpty)
+                    {
+                        <div class="p emptyCard" style="margin: 0 16px;">
+                            <text class="t muted" style="text-align: center;">@L(MobileLangResourceKind.BotsSessionsEmpty)</text>
+                        </div>
+                    }
+                </div>
+            }
+            @* ICON 1 (🛡️): Security, Permissions & Approvals (图10) *@
+            @if (Vm.IsSecurityControlTab)
+            {
+                <div data-name="BotHomeTab" class="v" style="gap: 16px;">
+                    @* Approval History / Pending Decisions (图10: 批准记录) *@
+                    <div class="v" style="margin: 0 18px; gap: 10px;">
+                        <text class="t" style="font-size: 17px; font-weight: 700;">@L(MobileLangResourceKind.BotControlApprovalsHeader)</text>
+                        @if (Vm.HasApprovalRecords)
+                        {
+                            <div data-name="ApprovalRecordsList" class="v" style="gap: 10px;">
+                                @foreach (var botApprovalRecord in Watch(Vm.ApprovalRecords))
+                                {
+                                    <div @key="botApprovalRecord" class="p surfaceCard" style="padding: 14px;">
+                                        <div class="v" style="gap: 8px;">
+                                            <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+                                                <div class="p" style="justify-self: center; align-self: start; grid-column: 1; grid-row: 1; width: 38px; height: 38px; border-radius: 11px; background: var(--arc-surface-muted); border-color: var(--arc-border); border-width: 1px;">
+                                                    <div class="p" style="justify-self: center; align-self: center;">
+                                                        @if (botApprovalRecord.IsPending)
+                                                        {
+                                                            <Glyph Icon="@LucideGlyphs.ShieldAlert" Size="18" Style="justify-self: center; align-self: center; color: var(--arc-warning);" />
+                                                        }
+                                                        @if (botApprovalRecord.IsApproved)
+                                                        {
+                                                            <Glyph Icon="@ArcIcons.ShieldCheck" Size="18" Style="justify-self: center; align-self: center; color: var(--arc-success);" />
+                                                        }
+                                                        @if (botApprovalRecord.IsDeclined)
+                                                        {
+                                                            <Glyph Icon="@LucideGlyphs.ShieldX" Size="18" Style="justify-self: center; align-self: center; color: var(--arc-danger);" />
+                                                        }
+                                                    </div>
+                                                </div>
+                                                <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                                    <text class="t wrap-text" style="font-size: 15.5px; font-weight: 600;">@botApprovalRecord.Title</text>
+                                                    <text class="t wrap-text secondary" style="font-size: 13px;">@botApprovalRecord.DetailText</text>
+                                                    <text class="t muted" style="font-size: 12px; margin: 2px 0 0;">@botApprovalRecord.StatusLine</text>
+                                                </div>
+                                            </div>
+                                            @if (botApprovalRecord.IsPending)
+                                            {
+                                                <div class="wrap" style="margin: 2px 0 0 50px; gap: 6px 8px;">
+                                                    @foreach (var botWorkItemOption in botApprovalRecord.Options)
+                                                    {
+                                                        Watch(botWorkItemOption);
+                                                        <Tap @key="botWorkItemOption" Class="botOptionBtn" OnClick="@Run(botWorkItemOption.ChooseCommand)" Disabled="@(botWorkItemOption.IsBusy || Off(botWorkItemOption.ChooseCommand))">
+                                                            <text class="t">@botWorkItemOption.Label</text>
+                                                        </Tap>
+                                                    }
+                                                </div>
+                                            }
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                        @if (Vm.HasNoApprovalRecords)
+                        {
+                            <div class="p emptyCard">
+                                <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.BotControlApprovalsEmpty)</text>
+                            </div>
+                        }
+                    </div>
+                    @* Permission Policy *@
+                    <MListGroup Header="@L(MobileLangResourceKind.BotsSettingsPermission)">
+                        <MListCell Name="BotPermissionCell">
+                            <div class="v" style="margin: 2px 0; gap: 10px;">
+                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+                                    <div class="p settingsIconTile brand" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;">
+                                        <Glyph Icon="@ArcIcons.Lock" Size="16" Style="justify-self: center; align-self: center; color: var(--bot-home-brand-brush);" />
+                                    </div>
+                                    <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                        <text class="t" style="font-weight: 500;">@L(MobileLangResourceKind.BotsSettingsPermission)</text>
+                                        <text class="t wrap-text secondary" style="font-size: 11.5px;">@Vm.PermissionModeHint</text>
+                                    </div>
+                                </div>
+                                <MSegmented Items="@Vm.PermissionModeLabels" SelectedIndex="@Vm.SelectedPermissionIndex" SelectedIndexChanged="@(i => Vm.SelectedPermissionIndex = i)" Name="BotPermissionSegmented" />
+                            </div>
+                        </MListCell>
+                    </MListGroup>
+                    @* Autonomy Controls *@
+                    <MListGroup Header="@L(MobileLangResourceKind.BotsSettingsSectionAutonomy)">
+                        <MListCell>
+                            <div class="g" style="margin: 2px 0; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px;">
+                                <div class="p settingsIconTile success" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;">
+                                    <Glyph Icon="@ArcIcons.Zap" Size="16" Style="justify-self: center; align-self: center; color: var(--arc-success);" />
+                                </div>
+                                <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                                    <text class="t" style="font-weight: 500;">@L(MobileLangResourceKind.BotsSettingsEnabled)</text>
+                                    <text class="t wrap-text secondary" style="font-size: 11.5px;">@L(MobileLangResourceKind.BotsSettingsEnabledHint)</text>
+                                </div>
+                                <MSwitch Checked="@Vm.IsBotEnabled" CheckedChanged="@(on => Vm.IsBotEnabled = on)" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1;" />
+                            </div>
+                        </MListCell>
+                        <MListCell>
+                            <div class="g" style="margin: 2px 0; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px;">
+                                <div class="p settingsIconTile accent" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;">
+                                    <Glyph Icon="@ArcIcons.Eye" Size="16" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                </div>
+                                <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                                    <text class="t" style="font-weight: 500;">@L(MobileLangResourceKind.BotsSettingsLookAround)</text>
+                                    <text class="t wrap-text secondary" style="font-size: 11.5px;">@Vm.LookAroundHintText</text>
+                                </div>
+                                <MSwitch Checked="@Vm.LookAroundEnabled" CheckedChanged="@(on => Vm.LookAroundEnabled = on)" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1;" />
+                            </div>
+                        </MListCell>
+                        <MListCell>
+                            <div class="g" style="margin: 2px 0; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px;">
+                                <div class="p settingsIconTile warning" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;">
+                                    <Glyph Icon="@ArcIcons.Sparkles" Size="16" Style="justify-self: center; align-self: center; color: var(--arc-warning);" />
+                                </div>
+                                <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                                    <text class="t" style="font-weight: 500;">@L(MobileLangResourceKind.BotsSettingsTidyMemory)</text>
+                                    <text class="t wrap-text secondary" style="font-size: 11.5px;">@L(MobileLangResourceKind.BotsSettingsTidyMemoryHint)</text>
+                                </div>
+                                <MSwitch Checked="@Vm.TidyUpMemoryEnabled" CheckedChanged="@(on => Vm.TidyUpMemoryEnabled = on)" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1;" />
+                            </div>
+                        </MListCell>
+                    </MListGroup>
+                    @* Notifications *@
+                    <MListGroup Header="@L(MobileLangResourceKind.BotControlNotifySection)">
+                        <MListCell>
+                            <div class="g" style="margin: 2px 0; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                                <text class="t" style="align-self: center; grid-column: 1; grid-row: 1; font-weight: 500;">@L(MobileLangResourceKind.BotControlNotifyPermission)</text>
+                                <MSwitch Checked="@Vm.NotifyNeedsPermission" CheckedChanged="@(on => Vm.NotifyNeedsPermission = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                            </div>
+                        </MListCell>
+                        <MListCell>
+                            <div class="g" style="margin: 2px 0; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                                <text class="t" style="align-self: center; grid-column: 1; grid-row: 1; font-weight: 500;">@L(MobileLangResourceKind.BotControlNotifyCompleted)</text>
+                                <MSwitch Checked="@Vm.NotifyTaskCompleted" CheckedChanged="@(on => Vm.NotifyTaskCompleted = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                            </div>
+                        </MListCell>
+                        <MListCell>
+                            <div class="g" style="margin: 2px 0; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                                <text class="t" style="align-self: center; grid-column: 1; grid-row: 1; font-weight: 500;">@L(MobileLangResourceKind.BotControlNotifyUnable)</text>
+                                <MSwitch Checked="@Vm.NotifyUnableToComplete" CheckedChanged="@(on => Vm.NotifyUnableToComplete = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                            </div>
+                        </MListCell>
+                    </MListGroup>
+                </div>
+            }
+            @* ICON 2 (🖥️): Environment, Engine & Model (图11 — Default Settings) *@
+            @if (Vm.IsEnvironmentControlTab)
+            {
+                <div data-name="BotSettingsTab" class="v" style="gap: 16px;">
+                    @* Stylized Virtual Sandbox / Host Preview Card (exact 图11 aesthetic!) *@
+                    <div data-name="EnvironmentPreviewCard" class="p envPreviewCanvas" style="margin: 0 16px;">
+                        <div class="p">
+                            @* Subtle top-left host label *@
+                            <div class="h" style="justify-self: start; align-self: start; margin: 12px 0 0 14px; gap: 6px;">
+                                <Glyph Icon="@Vm.HostIcon" Size="12" Style="align-self: center; color: #1e3a5f;" />
+                                <text class="t" style="align-self: center; font-size: 11.5px; font-weight: 600; color: #1e3a5f;">@Vm.HostName</text>
+                            </div>
+                            @* Miniature Browser / Workspace Window Mockup *@
+                            <div class="p" style="justify-self: center; align-self: center; width: 228px; height: 118px; border-radius: 12px; background: #fffffffa; box-shadow: var(--bot-share-bubble-shadow); margin: -6px 0 0;">
+                                <div class="v" style="margin: 10px 12px; gap: 12px;">
+                                    @* Traffic-light window dots *@
+                                    <div class="h" style="gap: 5px;">
+                                        <div class="p" style="align-self: center; width: 6px; height: 6px; border-radius: 3px; background: #ff5f56;"></div>
+                                        <div class="p" style="align-self: center; width: 6px; height: 6px; border-radius: 3px; background: #ffbd2e;"></div>
+                                        <div class="p" style="align-self: center; width: 6px; height: 6px; border-radius: 3px; background: #27c93f;"></div>
+                                    </div>
+                                    @* Centered Bot Emblem *@
+                                    <div class="p" style="align-self: center; width: 34px; height: 34px;">
+                                        @if (Vm.UsesAppLogo)
+                                        {
+                                            <div class="p" style="justify-self: center; align-self: center; width: 34px; height: 34px; border-radius: 10px; background: #fff3e6;">
+                                                <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; margin: 4px; object-fit: contain;" />
+                                            </div>
+                                        }
+                                        @if (!Vm.UsesAppLogo)
+                                        {
+                                            <div class="p" style="justify-self: center; align-self: center; width: 34px; height: 34px; border-radius: 17px; @Css("background", Vm.BotAvatarBrush)">
+                                                <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 14px; font-weight: 700;">@Vm.BotInitial</text>
+                                            </div>
+                                        }
+                                    </div>
+                                    @* Subtle address / runtime bar *@
+                                    <div class="p" style="height: 16px; border-radius: 8px; background: #eff2f7; margin: 0 12px;">
+                                        <text class="t trim" style="justify-self: center; align-self: center; font-family: var(--arc-font-mono); font-size: 9px; color: #64748b; margin: 0 8px;">@Vm.HomePath</text>
+                                    </div>
+                                </div>
+                            </div>
+                            @* Bottom-Right Floating Frosted Pill CTA ("打开工作空间 ↗" / "唤醒云主机 ↗", 图11) *@
+                            <Tap Name="EnvironmentPrimaryCta" Class="envPreviewCta" Style="justify-self: end; align-self: end; margin: 0 12px 12px 0;" OnClick="@Run(Vm.EnvironmentPrimaryActionCommand)" Disabled="@Off(Vm.EnvironmentPrimaryActionCommand)">
+                                <div class="h" style="gap: 6px;">
+                                    @if (Vm.IsWakingCloud)
+                                    {
+                                        <Spinner Size="12" Style="align-self: center;" />
+                                    }
+                                    <text class="t" style="align-self: center; font-size: 12.5px; font-weight: 600; color: white;">@Vm.EnvironmentActionLabel</text>
+                                    <Glyph Icon="@ArcIcons.Maximize2" Size="12" Style="align-self: center; color: white;" />
+                                </div>
+                            </Tap>
+                        </div>
+                    </div>
+                    @if (Vm.CanOpenCloudDesktop)
+                    {
+                        <MListGroup Name="BotDesktopGroup">
+                            <MListItem Icon="@ArcIcons.Monitor" Text="@L(MobileLangResourceKind.CloudDesktopTitle)" Subtitle="@L(MobileLangResourceKind.CloudDesktopSubtitle)" ShowChevron="@true" Name="BotDesktopRow" OnClick="@Run(Vm.OpenCloudDesktopCommand)" Disabled="@Off(Vm.OpenCloudDesktopCommand)" />
+                        </MListGroup>
+                    }
+                    @* Engine & Default Model Section (keeps DefaultAgentRow for full test & UX compatibility) *@
+                    <MListGroup Header="@L(MobileLangResourceKind.BotsSettingsSectionEngine)">
+                        <MListItem ShowChevron="@Vm.CanSelectDefaultAgent" Name="DefaultAgentRow" OnClick="@Run(Vm.OpenDefaultAgentPickerCommand)" Disabled="@Off(Vm.OpenDefaultAgentPickerCommand)">
+                            <Trailing>
+                                @if (Vm.ShowDefaultModels)
+                                {
+                                    <div class="p modelPillBadge" style="justify-self: center; width: 100%; align-self: center; max-width: 156px;">
+                                        <div class="h" style="align-self: center; gap: 5px;">
+                                            @if (Vm.HasCurrentModelIcon)
+                                            {
+                                                <div class="mark" style="align-self: center;"><ModelIconView IconKey="@Vm.CurrentModelIconKey" Size="13" /></div>
+                                            }
+                                            <text class="t trim" style="font-size: 11.5px; font-weight: 500; color: var(--arc-text-secondary);">@Vm.CurrentModelDisplayText</text>
+                                        </div>
+                                    </div>
+                                }
+                            </Trailing>
+                            <div class="g" style="margin: 3px 0; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+                                <div class="p settingsIconTile" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;">
+                                    <div class="mark" style="justify-self: center; align-self: center;"><AgentIcon AgentId="@Vm.AgentId" AgentName="@Vm.AgentName" Size="20" /></div>
+                                </div>
+                                <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                                    <text class="t" style="font-weight: 500;">@L(MobileLangResourceKind.BotsSettingsAgent)</text>
+                                    <text class="t trim secondary">@Vm.AgentName</text>
+                                </div>
+                            </div>
+                        </MListItem>
+                        <MListItem ShowChevron="@true" OnClick="@Run(Vm.BrowseFilesCommand)" Disabled="@Off(Vm.BrowseFilesCommand)">
+                            <div class="g" style="margin: 2px 0; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+                                <div class="p settingsIconTile" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;">
+                                    <Glyph Icon="@ArcIcons.Folder" Size="16" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                </div>
+                                <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                                    <text class="t trim" style="font-weight: 500;">@L(MobileLangResourceKind.BotsHomeBrowseFiles)</text>
+                                    <text class="t trim secondary" style="font-family: var(--arc-font-mono); font-size: 11.5px;">@Vm.HomePath</text>
+                                </div>
+                            </div>
+                        </MListItem>
+                        @if (Vm.HasShareLink)
+                        {
+                            <MListItem ShowChevron="@true" Name="ShareLinkRow" OnClick="@Run(Vm.OpenShareCardCommand)" Disabled="@Off(Vm.OpenShareCardCommand)">
+                                <div class="g" style="margin: 2px 0; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+                                    <div class="p settingsIconTile brand" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;">
+                                        <Glyph Icon="@ArcIcons.Share" Size="15" Style="justify-self: center; align-self: center; color: var(--bot-home-brand-brush);" />
+                                    </div>
+                                    <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                                        <text class="t" style="font-weight: 500;">@L(MobileLangResourceKind.BotShareCardTitle)</text>
+                                        <text class="t trim secondary">@Vm.ShareLinkText</text>
+                                    </div>
+                                </div>
+                            </MListItem>
+                        }
+                    </MListGroup>
+                    @* Danger Zone *@
+                    <div class="v" style="margin: 2px 16px 4px; gap: 8px;">
+                        <text class="t sectionHeader">@L(MobileLangResourceKind.BotsSettingsSectionDanger)</text>
+                        <Tap Name="DeleteBotButton" Class="dangerCardBtn" OnClick="@Run(Vm.AskDeleteBotCommand)" Disabled="@Off(Vm.AskDeleteBotCommand)">
+                            <div class="h" style="gap: 8px;">
+                                <Glyph Icon="@ArcIcons.Trash2" Size="16" Style="align-self: center; color: var(--arc-danger);" />
+                                <text class="t" style="align-self: center; font-size: 14px; font-weight: 600; color: var(--arc-danger);">@L(MobileLangResourceKind.BotsSettingsDelete)</text>
+                            </div>
+                        </Tap>
+                    </div>
+                </div>
+            }
+            @* ICON 3 (👆): Identity, Persona & Memory (图12) *@
+            @if (Vm.IsIdentityControlTab)
+            {
+                <div data-name="BotIdentityTab" class="v" style="margin: 4px 18px 0; gap: 16px;">
+                    <text class="t" style="font-size: 22px; font-weight: 700;">@Vm.BotName</text>
+                    @* Wide Capsule "✏️ 编辑" Pill (图12) *@
+                    <Tap Name="IdentityEditProfileButton" Class="controlWideEditPill" OnClick="@Run(Vm.OpenRenameBotCommand)" Disabled="@Off(Vm.OpenRenameBotCommand)">
+                        <div class="h" style="gap: 8px;">
+                            <Glyph Icon="@ArcIcons.PenLine" Size="16" Style="align-self: center; color: var(--arc-foreground);" />
+                            <text class="t" style="align-self: center; font-size: 15px; font-weight: 600;">@L(MobileLangResourceKind.BotControlEditProfile)</text>
+                        </div>
+                    </Tap>
+                    @* Side-by-Side Gradient Cards: 人设 (SOUL.md) & 记忆 (MEMORY.md) — exact 图12! *@
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 12px;">
+                        <Tap Name="PersonaGradientCard" Class="personaGradientCard" Style="align-self: center; grid-column: 1; grid-row: 1;" OnClick="@Run(Vm.OpenSoulEditorCommand)" Disabled="@Off(Vm.OpenSoulEditorCommand)">
+                            <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;">
+                                <div class="v" style="grid-column: 1; grid-row: 1; gap: 3px;">
+                                    <text class="t" style="font-size: 19px; font-weight: 700; color: white;">@L(MobileLangResourceKind.BotControlPersonaTitle)</text>
+                                    <text class="t" style="font-size: 12px; color: #ffffffd6;">@L(MobileLangResourceKind.BotControlCautionAccess)</text>
+                                </div>
+                                @if (Vm.HasSoul)
+                                {
+                                    <text class="t wrap-text clamp" style="align-self: center; grid-column: 1; grid-row: 2; font-size: 11.5px; color: #ffffffc4; line-clamp: 2;">@Vm.SoulSummary</text>
+                                }
+                                <div class="g" style="grid-column: 1; grid-row: 3; grid-template-columns: minmax(0, 1fr) auto;">
+                                    <text class="t" style="align-self: end; grid-column: 1; grid-row: 1; font-family: var(--arc-font-mono); font-size: 12.5px; color: #ffffffcc;">@Vm.PersonaDateStamp</text>
+                                    <Glyph Icon="@ArcIcons.Heart" Size="22" Style="justify-self: center; align-self: end; grid-column: 2; grid-row: 1; color: #ffffffd6;" />
+                                </div>
+                            </div>
+                        </Tap>
+                        <Tap Name="MemoryGradientCard" Class="memoryGradientCard" Style="align-self: center; grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.OpenMemoryEditorCommand)" Disabled="@Off(Vm.OpenMemoryEditorCommand)">
+                            <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;">
+                                <div class="v" style="grid-column: 1; grid-row: 1; gap: 3px;">
+                                    <text class="t" style="font-size: 19px; font-weight: 700; color: white;">@L(MobileLangResourceKind.BotControlMemoryTitle)</text>
+                                    <text class="t trim" style="font-size: 12px; color: #ffffffd6;">@Vm.MemoryCardSubtitle</text>
+                                </div>
+                                <text class="t" style="align-self: center; grid-column: 1; grid-row: 2; font-family: var(--arc-font-mono); font-size: 11px; color: #ffffff9e;">MEMORY.md</text>
+                                <div class="g" style="grid-column: 1; grid-row: 3; grid-template-columns: minmax(0, 1fr) auto;">
+                                    <text class="t" style="align-self: end; grid-column: 1; grid-row: 1; font-family: var(--arc-font-mono); font-size: 12.5px; color: #ffffffcc;">@Vm.MemoryDateStamp</text>
+                                    <Glyph Icon="@ArcIcons.MessageCircle" Size="22" Style="justify-self: center; align-self: end; grid-column: 2; grid-row: 1; color: #ffffffd6;" />
+                                </div>
+                            </div>
+                        </Tap>
+                    </div>
+                </div>
+            }
+            @* ICON 4 (✉️): Channels Inbox & External Connections (图13) *@
+            @if (Vm.IsInboxControlTab)
+            {
+                <div data-name="BotConnectorsTab" class="v" style="gap: 14px;">
+                    @* Inbox Header + Mode Toggle + Gear Button (图13) *@
+                    <div class="g" style="margin: 0 18px; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                        @if (Vm.IsInboxMessagesView)
+                        {
+                            <text class="t" style="align-self: center; grid-column: 1; grid-row: 1; font-size: 20px; font-weight: 700;">@L(MobileLangResourceKind.BotControlInboxHeader)</text>
+                        }
+                        @if (Vm.IsInboxConnectorsView)
+                        {
+                            <text class="t" style="align-self: center; grid-column: 1; grid-row: 1; font-size: 20px; font-weight: 700;">@L(MobileLangResourceKind.BotsTabConnectors)</text>
+                        }
+                        <div class="h" style="justify-self: end; align-self: center; grid-column: 2; grid-row: 1; gap: 6px;">
+                            <Tap Class="chipBtn @(Vm.IsInboxMessagesView ? "active" : "")" OnClick="@Run(Vm.SelectInboxMessagesViewCommand)" Disabled="@Off(Vm.SelectInboxMessagesViewCommand)">
+                                <text class="t">@L(MobileLangResourceKind.BotControlInboxHeader)</text>
+                            </Tap>
+                            <Tap Class="chipBtn @(Vm.IsInboxConnectorsView ? "active" : "")" OnClick="@Run(Vm.SelectInboxConnectorsViewCommand)" Disabled="@Off(Vm.SelectInboxConnectorsViewCommand)">
+                                <text class="t">@L(MobileLangResourceKind.BotsTabConnectors)</text>
+                            </Tap>
+                        </div>
+                        <MGlass Class="appleGlassCircle sm" Radius="19" Sheen="0.45" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1;">
+                            <Tap Name="InboxSettingsButton" Class="appleGlassHit" Label="@L(MobileLangResourceKind.BotControlInboxSettingsTitle)" OnClick="@Run(Vm.OpenInboxSettingsCommand)" Disabled="@Off(Vm.OpenInboxSettingsCommand)">
+                                <Glyph Icon="@ArcIcons.Settings" Size="17" Style="color: var(--arc-foreground);" />
+                            </Tap>
+                        </MGlass>
+                    </div>
+                    @* 4A: External Channels Inbox (图13) *@
+                    @if (Vm.IsInboxMessagesView)
+                    {
+                        <div class="v" style="margin: 0 18px; gap: 10px;">
+                            @if (Vm.HasChannelChats)
+                            {
+                                <div data-name="ChannelInboxList" class="v" style="gap: 4px;">
+                                    @foreach (var botChatItem in Watch(Vm.ChannelChats))
+                                    {
+                                        Watch(botChatItem);
+                                        <Tap @key="botChatItem" Class="systemFileRow" OnClick="@Run(botChatItem.OpenCommand)" Disabled="@Off(botChatItem.OpenCommand)">
+                                            <div class="v" style="gap: 4px;">
+                                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+                                                    <Glyph Icon="@ArcIcons.ArrowUpRight" Size="14" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-text-secondary);" />
+                                                    <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 15.5px; font-weight: 600;">@botChatItem.Title</text>
+                                                    <text class="t muted" style="align-self: center; grid-column: 3; grid-row: 1; font-size: 12.5px;">@botChatItem.TimeText</text>
+                                                </div>
+                                                <text class="t wrap-text clamp secondary" style="font-size: 13.5px; line-clamp: 2;">@botChatItem.Subtitle</text>
+                                            </div>
+                                        </Tap>
+                                    }
+                                </div>
+                            }
+                            @if (Vm.HasNoChannelChats)
+                            {
+                                <div class="p connectorEmptyHero">
+                                    <div class="v" style="justify-self: center; gap: 10px;">
+                                        <div class="p" style="align-self: center; width: 48px; height: 48px; border-radius: 15px; background: var(--arc-surface-muted);">
+                                            <Glyph Icon="@ArcIcons.Mail" Size="22" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                        </div>
+                                        <text class="t" style="font-size: 16px; font-weight: 600; text-align: center;">@L(MobileLangResourceKind.BotControlInboxEmptyTitle)</text>
+                                        <text class="t wrap-text secondary" style="text-align: center;">@L(MobileLangResourceKind.BotControlInboxEmptyBody)</text>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    }
+                    @* 4B: Remote MCP Connectors View (preserving BotDetailTab.Connectors seamlessly) *@
+                    @if (Vm.IsInboxConnectorsView)
+                    {
+                        <div class="v" style="gap: 12px;">
+                            @if (Vm.HasConnectors)
+                            {
+                                <MListGroup Header="@L(MobileLangResourceKind.BotsConnectorsHeader)" Footer="@L(MobileLangResourceKind.BotsConnectorsHint)">
+                                    @foreach (var botConnectorRow in Watch(Vm.Connectors))
+                                    {
+                                        Watch(botConnectorRow);
+                                        <MListItem @key="botConnectorRow" ShowChevron="@botConnectorRow.CanEdit" OnClick="@Run(botConnectorRow.EditCommand)" Disabled="@Off(botConnectorRow.EditCommand)">
+                                            <Trailing>
+                                                <MSwitch Checked="@botConnectorRow.IsEnabled" CheckedChanged="@(on => botConnectorRow.IsEnabled = on)" Style="justify-self: center; align-self: center;" />
+                                            </Trailing>
+                                            <div class="g" style="margin: 4px 0; grid-template-columns: auto minmax(0, 1fr); column-gap: 11px;">
+                                                <ConnectorMark AppId="@botConnectorRow.AppId" CornerRadius="10" FallbackBrush="@botConnectorRow.BadgeBrush" FallbackText="@botConnectorRow.BadgeText" IconPadding="7" Size="36" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;" />
+                                                <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 3px;">
+                                                    <div class="g" style="align-self: start; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 6px;">
+                                                        <text class="t trim sessionTitle" style="align-self: center; grid-column: 1; grid-row: 1;">@botConnectorRow.Name</text>
+                                                        <div class="p guiTag" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                                            <text class="t">@botConnectorRow.TransportBadge</text>
+                                                        </div>
+                                                        <div class="p pill compact @(botConnectorRow.IsConfigured ? "success" : "") @(botConnectorRow.NeedsSetup ? "waiting" : "")" style="align-self: center; grid-column: 3; grid-row: 1;">
+                                                            <text class="t">@botConnectorRow.StatusBadgeText</text>
+                                                        </div>
+                                                    </div>
+                                                    <text class="t trim preview">@botConnectorRow.Url</text>
+                                                </div>
+                                            </div>
+                                        </MListItem>
+                                    }
+                                </MListGroup>
+                            }
+                            @if (Vm.HasNoConnectors)
+                            {
+                                <div data-name="ConnectorsEmptyHero" class="p connectorEmptyHero" style="margin: 0 16px;">
+                                    <div class="v" style="gap: 10px;">
+                                        <div class="p" style="align-self: center; width: 48px; height: 48px; border-radius: 15px; background: var(--bot-home-brand-subtle-brush); border-color: var(--bot-home-brand-border-brush); border-width: 1px;">
+                                            <Glyph Icon="@ArcIcons.Link" Size="22" Style="justify-self: center; align-self: center; color: var(--bot-home-brand-brush);" />
+                                        </div>
+                                        <text class="t" style="font-size: 16px; font-weight: 600; text-align: center;">@L(MobileLangResourceKind.BotsConnectorsEmptyTitle)</text>
+                                        <text class="t wrap-text secondary" style="text-align: center;">@L(MobileLangResourceKind.BotsConnectorsEmpty)</text>
+                                        <MButton Text="@L(MobileLangResourceKind.BotsConnectorsAdd)" Style="margin: 6px 0 0;" OnClick="@Run(Vm.OpenAddConnectorCommand)" Disabled="@Off(Vm.OpenAddConnectorCommand)" />
+                                    </div>
+                                </div>
+                            }
+                            @if (Vm.HasConnectors)
+                            {
+                                <MButton Text="@L(MobileLangResourceKind.BotsConnectorsAdd)" Name="AddConnectorButton" Style="margin: 0 16px;" OnClick="@Run(Vm.OpenAddConnectorCommand)" Disabled="@Off(Vm.OpenAddConnectorCommand)" />
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    </div>
+    @* Overlays: Engine/Model Picker, SOUL/MEMORY Editor, Share Card, Connectors & Chats *@
+    <Overlay>
+        @* Default Agent & Model Picker Sheet *@
+        @if (Once(Vm.IsDefaultAgentPickerOpen, "DefaultAgentSheet"))
+        {
+            <MSheet Name="DefaultAgentSheet" Open="@Vm.IsDefaultAgentPickerOpen" OpenChanged="@(open => Vm.IsDefaultAgentPickerOpen = open)" Title="@L(MobileLangResourceKind.BotsSettingsAgent)">
+                <div class="v" style="margin: 4px 16px 20px; gap: 12px;">
+                    @if (Vm.ShowDefaultModels)
+                    {
+                        <div class="v" style="gap: 6px;">
+                            <text class="t wrap-text secondary">@Vm.DefaultModelSummary</text>
+                        </div>
+                    }
+                    <div data-name="DefaultAgentOptions" class="wrap chipPicker">
+                        @foreach (var (botAgentChoiceItem, botAgentChoiceItemIndex) in (Vm.DefaultAgentItems).Select((x, i) => (x, i)))
+                        {
+                            <Tap @key="botAgentChoiceItemIndex" Class="lbi @(botAgentChoiceItemIndex == Vm.SelectedDefaultAgentIndex ? "selected" : "")" OnClick="@(_ => Vm.SelectedDefaultAgentIndex = botAgentChoiceItemIndex)">
+                                <div class="h" style="align-self: center; gap: 6px;">
+                                    <div class="mark" style="align-self: center;"><AgentIcon AgentId="@botAgentChoiceItem.Id" AgentName="@botAgentChoiceItem.Name" Size="16" /></div>
+                                    <text class="t" style="align-self: center;">@botAgentChoiceItem.Name</text>
+                                </div>
+                            </Tap>
+                        }
+                    </div>
+                    @if (Vm.ShowDefaultProviders)
+                    {
+                        <div class="v" style="gap: 6px;">
+                            <text class="t fieldLabel">@L(MobileLangResourceKind.BotsSettingsProvider)</text>
+                            <div data-name="DefaultProviderOptions" class="wrap chipPicker">
+                                @foreach (var providerItem in Vm.DefaultProviderItems)
+                                {
+                                    <Tap @key="providerItem.Id" Class="lbi @(providerItem.Id == Vm.SelectedDefaultProviderRef ? "selected" : "")" OnClick="@(_ => Vm.SelectedDefaultProviderRef = providerItem.Id)">
+                                        <text class="t" style="align-self: center;">@providerItem.Name</text>
+                                    </Tap>
+                                }
+                            </div>
+                        </div>
+                    }
+                    @if (Vm.ShowDefaultModels)
+                    {
+                        <div class="v" style="gap: 6px;">
+                            <text class="t fieldLabel">@L(MobileLangResourceKind.BotsSettingsModel)</text>
+                            @if (Vm.IsLoadingDefaultModels)
+                            {
+                                <text class="t trim secondary">@L(MobileLangResourceKind.BotsModelLoading)</text>
+                            }
+                            @if (Vm.HasDefaultModelError)
+                            {
+                                <text class="t wrap-text secondary" style="color: var(--arc-danger);">@Vm.DefaultModelError</text>
+                            }
+                            <MButton Variant="MVariant.Tinted" Name="DefaultModelButton" Style="justify-items: stretch; min-height: 44px; padding: 0 12px;" Label="@L(MobileLangResourceKind.BotsSettingsModel)" OnClick="@(_ => SetModelMenuOpen(true))" Ref="@_modelButton" Disabled="@(!Vm.CanOpenDefaultModelPicker)">
+                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+                                    @if (Vm.HasSelectedDefaultModelIcon)
+                                    {
+                                        <div class="mark" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;"><ModelIconView IconKey="@Vm.SelectedDefaultModelIconKey" Size="16" /></div>
+                                    }
+                                    <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1;">@Vm.DefaultModelButtonText</text>
+                                    <Glyph Icon="@ArcIcons.ChevronDown" Size="14" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1; margin: 0 0 0 4px; color: var(--arc-text-secondary);" />
+                                </div>
+                            </MButton>
+                        </div>
+                    }
+                    <MButton Text="@L(MobileLangResourceKind.Save)" Name="SaveDefaultAgentButton" OnClick="@Run(Vm.ConfirmDefaultAgentCommand)" Disabled="@(!Vm.CanSaveDefaultSettings || Off(Vm.ConfirmDefaultAgentCommand))" />
+                </div>
+            </MSheet>
+        }
+        @* Keep list gestures outside the sheet's touch-drag route, including on Android's overlay popup. *@
+        <MMenu Name="DefaultModelMenu" Open="@_isModelMenuOpen" OpenChanged="@SetModelMenuOpen" Anchor="@_modelButton">
+            @foreach (var (botModelChoiceItem, botModelChoiceItemIndex) in (Vm.DefaultModelItems).Select((x, i) => (x, i)))
+            {
+                <Tap @key="botModelChoiceItemIndex" Class="lbi @(botModelChoiceItemIndex == Vm.SelectedDefaultModelIndex ? "selected" : "")" OnClick="@(_ => ChooseModel(botModelChoiceItemIndex))">
+                    <div class="h" style="align-self: center; gap: 8px;">
+                        @if (botModelChoiceItem.HasIcon)
+                        {
+                            <div class="mark" style="align-self: center;"><ModelIconView IconKey="@botModelChoiceItem.IconKey" Size="16" /></div>
+                        }
+                        <text class="t trim" style="align-self: center;">@botModelChoiceItem.Label</text>
+                    </div>
+                </Tap>
+            }
+        </MMenu>
+        @* SOUL.md / MEMORY.md Live Editor Sheet (from 图12 Persona & Memory Gradient Cards) *@
+        @if (Once(Vm.IsDocEditorOpen, "BotDocEditorSheet"))
+        {
+            <MSheet Name="BotDocEditorSheet" Open="@Vm.IsDocEditorOpen" OpenChanged="@(open => Vm.IsDocEditorOpen = open)" Title="@Vm.DocEditorTitle" MaxHeightFraction="0.88">
+                <div class="g" style="margin: 4px 16px 20px; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; row-gap: 12px;">
+                    <div class="v" style="grid-column: 1; grid-row: 1; gap: 8px;">
+                        @if (Vm.HasDocEditorError)
+                        {
+                            <div class="p" style="padding: 8px 10px; border-radius: 10px; background: var(--arc-danger-subtle);">
+                                <text class="t wrap-text" style="color: var(--arc-danger); font-size: 12.5px;">@Vm.DocEditorError</text>
+                            </div>
+                        }
+                        @if (Vm.IsDocEditorLoading)
+                        {
+                            <div class="h" style="align-self: center; gap: 8px;">
+                                <Spinner Size="16" Style="align-self: center;" />
+                                <text class="t trim secondary" style="align-self: center;">@L(MobileLangResourceKind.BotHomeLoadingSyncing)</text>
+                            </div>
+                        }
+                    </div>
+                    <MTextArea Value="@Vm.DocEditorContent" ValueChanged="@(text => Vm.DocEditorContent = text)" Placeholder="@L(MobileLangResourceKind.BotControlDocEditorPlaceholder)" Name="BotDocEditorField" Style="grid-column: 1; grid-row: 2; min-height: 240px; font-size: 14px; line-height: 21px; background: var(--arc-surface-muted); border-color: var(--arc-border); border-width: 1px; border-radius: 14px; padding: 10px 12px;" />
+                    <div class="v" style="grid-column: 1; grid-row: 3; gap: 8px;">
+                        <MButton Text="@L(MobileLangResourceKind.BotControlDocEditorSave)" Name="SaveBotDocButton" OnClick="@Run(Vm.SaveDocEditorCommand)" Disabled="@(!Vm.CanSaveDocEditor || Off(Vm.SaveDocEditorCommand))" />
+                        @if (Vm.IsEditingMemoryDoc)
+                        {
+                            <MButton Text="@L(MobileLangResourceKind.BotControlDocEditorBrowseMemory)" Variant="MVariant.Tinted" OnClick="@Run(Vm.BrowseMemoryFolderCommand)" Disabled="@Off(Vm.BrowseMemoryFolderCommand)" />
+                        }
+                    </div>
+                </div>
+            </MSheet>
+        }
+        @* Channel Access Settings Sheet (from 图13 Inbox gear button) *@
+        @if (Once(Vm.IsInboxSettingsOpen, "InboxSettingsSheet"))
+        {
+            <MSheet Name="InboxSettingsSheet" Open="@Vm.IsInboxSettingsOpen" OpenChanged="@(open => Vm.IsInboxSettingsOpen = open)" Title="@L(MobileLangResourceKind.BotControlInboxSettingsTitle)">
+                <div class="v" style="margin: 4px 16px 24px; gap: 12px;">
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotControlWhoCanAskLabel)</text>
+                    <MSegmented Items="@Vm.WhoCanAskLabels" SelectedIndex="@Vm.SelectedWhoCanAskIndex" SelectedIndexChanged="@(i => Vm.SelectedWhoCanAskIndex = i)" Name="WhoCanAskSegmented" />
+                </div>
+            </MSheet>
+        }
+        @* Virtual Persona Share Card Sheet (图14) *@
+        @if (Once(Vm.IsShareCardOpen, "BotShareCardSheet"))
+        {
+            <MSheet Name="BotShareCardSheet" Open="@Vm.IsShareCardOpen" OpenChanged="@(open => Vm.IsShareCardOpen = open)" Title="@L(MobileLangResourceKind.BotShareCardTitle)" MaxHeightFraction="0.9">
+                <BotShareCardView Vm="@Vm" />
+            </MSheet>
+        }
+        @* New sub-chat Sheet *@
+        @if (Once(Vm.IsNewChatOpen, "NewBotChatSheet"))
+        {
+            <MSheet Name="NewBotChatSheet" Open="@Vm.IsNewChatOpen" OpenChanged="@(open => Vm.IsNewChatOpen = open)" Title="@L(MobileLangResourceKind.BotsNewChatTitle)">
+                <div class="v" style="margin: 4px 16px 20px; gap: 12px;">
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotsNewChatAgentLabel)</text>
+                    <div class="wrap chipPicker">
+                        @foreach (var (botAgentChoiceItem, botAgentChoiceItemIndex) in (Watch(Vm.AgentItems)).Select((x, i) => (x, i)))
+                        {
+                            <Tap @key="botAgentChoiceItemIndex" Class="lbi @(botAgentChoiceItemIndex == Vm.SelectedAgentIndex ? "selected" : "")" OnClick="@(_ => Vm.SelectedAgentIndex = botAgentChoiceItemIndex)">
+                                <div class="h" style="align-self: center; gap: 6px;">
+                                    <div class="mark" style="align-self: center;"><AgentIcon AgentId="@botAgentChoiceItem.Id" AgentName="@botAgentChoiceItem.Name" Size="16" /></div>
+                                    <text class="t" style="align-self: center;">@botAgentChoiceItem.Name</text>
+                                </div>
+                            </Tap>
+                        }
+                    </div>
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotsNewChatTitleLabel)</text>
+                    <MTextField Value="@Vm.NewChatTitle" ValueChanged="@(text => Vm.NewChatTitle = text)" Placeholder="@L(MobileLangResourceKind.BotsNewChatTitlePlaceholder)" Label="@L(MobileLangResourceKind.BotsNewChatTitleLabel)" />
+                    <MButton Text="@L(MobileLangResourceKind.BotsNewChatStart)" OnClick="@Run(Vm.ConfirmCreateChatCommand)" Disabled="@Off(Vm.ConfirmCreateChatCommand)" />
+                </div>
+            </MSheet>
+        }
+        @* Per-chat ActionSheet *@
+        @if (Once(Vm.IsChatMenuOpen, "BotChatMenuSheet"))
+        {
+            <MActionSheet Name="BotChatMenuSheet" Open="@Vm.IsChatMenuOpen" OpenChanged="@(open => Vm.IsChatMenuOpen = open)" Title="@Vm.MenuChatTitle" CancelText="@L(MobileLangResourceKind.Cancel)">
+                <MActionItem Text="@L(MobileLangResourceKind.BotsSessionsOpenChat)" OnClick="@Run(Vm.OpenMenuChatCommand)" Disabled="@Off(Vm.OpenMenuChatCommand)" />
+                <MActionItem Text="@L(MobileLangResourceKind.BotsSessionsRename)" OnClick="@Run(Vm.StartRenameMenuChatCommand)" Disabled="@Off(Vm.StartRenameMenuChatCommand)" />
+                @if (Vm.MenuChatIsOpen)
+                {
+                    <MActionItem Text="@L(MobileLangResourceKind.BotsSessionsCloseKeepHistory)" OnClick="@Run(Vm.CloseMenuChatCommand)" Disabled="@Off(Vm.CloseMenuChatCommand)" />
+                }
+                @if (Vm.MenuChatIsClosed)
+                {
+                    <MActionItem Text="@L(MobileLangResourceKind.BotsSessionsReopen)" OnClick="@Run(Vm.ReopenMenuChatCommand)" Disabled="@Off(Vm.ReopenMenuChatCommand)" />
+                }
+                <MActionItem Text="@L(MobileLangResourceKind.BotsSessionsClear)" OnClick="@Run(Vm.RequestClearMenuChatCommand)" Disabled="@Off(Vm.RequestClearMenuChatCommand)" />
+                @if (Vm.MenuChatCanDelete)
+                {
+                    <MActionItem Text="@L(MobileLangResourceKind.BotsSessionsDelete)" IsDestructive="true" OnClick="@Run(Vm.RequestDeleteMenuChatCommand)" Disabled="@Off(Vm.RequestDeleteMenuChatCommand)" />
+                }
+            </MActionSheet>
+        }
+        @* 2-Step Add / Configure Connector Sheet *@
+        @if (Once(Vm.IsAddConnectorOpen, "AddBotConnectorSheet"))
+        {
+            <MSheet Name="AddBotConnectorSheet" Open="@Vm.IsAddConnectorOpen" OpenChanged="@(open => Vm.IsAddConnectorOpen = open)" Title="@Vm.ConnectorSheetTitle" MaxHeightFraction="0.88">
+                <BotConnectorSheetContent Vm="@Vm" />
+            </MSheet>
+        }
+        @* Rename Bot Sheet *@
+        @if (Once(Vm.IsRenameBotOpen, "RenameBotSheet"))
+        {
+            <MSheet Name="RenameBotSheet" Open="@Vm.IsRenameBotOpen" OpenChanged="@(open => Vm.IsRenameBotOpen = open)" Title="@L(MobileLangResourceKind.BotsSettingsRenameTitle)">
+                <div class="v" style="margin: 4px 16px 20px; gap: 12px;">
+                    <MTextField Value="@Vm.RenameBotName" ValueChanged="@(text => Vm.RenameBotName = text)" Placeholder="@L(MobileLangResourceKind.BotsSettingsRenamePlaceholder)" Label="@L(MobileLangResourceKind.BotsSettingsRenameTitle)" />
+                    <MButton Text="@L(MobileLangResourceKind.Save)" OnClick="@Run(Vm.ConfirmRenameBotCommand)" Disabled="@Off(Vm.ConfirmRenameBotCommand)" />
+                </div>
+            </MSheet>
+        }
+        @* Rename chat Sheet *@
+        @if (Once(Vm.IsRenameOpen, "RenameBotChatSheet"))
+        {
+            <MSheet Name="RenameBotChatSheet" Open="@Vm.IsRenameOpen" OpenChanged="@(open => Vm.IsRenameOpen = open)" Title="@L(MobileLangResourceKind.BotsSessionsRenameTitle)">
+                <div class="v" style="margin: 4px 16px 20px; gap: 12px;">
+                    <MTextField Value="@Vm.RenameTitle" ValueChanged="@(text => Vm.RenameTitle = text)" Placeholder="@L(MobileLangResourceKind.BotsSessionsRenamePlaceholder)" Label="@L(MobileLangResourceKind.BotsSessionsRenameTitle)" />
+                    <MButton Text="@L(MobileLangResourceKind.Save)" OnClick="@Run(Vm.ConfirmRenameChatCommand)" Disabled="@Off(Vm.ConfirmRenameChatCommand)" />
+                </div>
+            </MSheet>
+        }
+        @* Delete Bot confirmation ActionSheet *@
+        @if (Once(Vm.IsDeleteConfirmOpen, "DeleteBotConfirmSheet"))
+        {
+            <MActionSheet Name="DeleteBotConfirmSheet" Open="@Vm.IsDeleteConfirmOpen" OpenChanged="@(open => Vm.IsDeleteConfirmOpen = open)" Title="@Vm.DeleteConfirmTitle" CancelText="@L(MobileLangResourceKind.Cancel)">
+                <MActionItem Text="@L(MobileLangResourceKind.BotsSettingsDelete)" IsDestructive="true" OnClick="@Run(Vm.ConfirmDeleteBotCommand)" Disabled="@Off(Vm.ConfirmDeleteBotCommand)" />
+            </MActionSheet>
+        }
+        @if (Once(Vm.IsClearChatConfirmOpen, "ClearBotChatConfirmDialog"))
+        {
+            <MDialog Name="ClearBotChatConfirmDialog" Open="@Vm.IsClearChatConfirmOpen" OpenChanged="@(open => Vm.IsClearChatConfirmOpen = open)" Title="@L(MobileLangResourceKind.BotsClearChatConfirmTitle)" Message="@Vm.ClearChatConfirmBody">
+                <Actions>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                    <MButton Text="@L(MobileLangResourceKind.BotsSessionsClear)" Name="ConfirmClearBotChatButton" IsDestructive="true" OnClick="@Run(Vm.ClearMenuChatCommand)" Disabled="@Off(Vm.ClearMenuChatCommand)" />
+                </Actions>
+            </MDialog>
+        }
+        @* Delete Bot chat confirmation Dialog *@
+        @if (Once(Vm.IsDeleteChatConfirmOpen, "DeleteBotChatConfirmDialog"))
+        {
+            <MDialog Name="DeleteBotChatConfirmDialog" Open="@Vm.IsDeleteChatConfirmOpen" OpenChanged="@(open => Vm.IsDeleteChatConfirmOpen = open)" Title="@L(MobileLangResourceKind.BotsDeleteChatConfirmTitle)" Message="@Vm.DeleteChatConfirmBody">
+                <Actions>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                    <MButton Text="@L(MobileLangResourceKind.BotsSessionsDelete)" Name="ConfirmDeleteBotChatButton" IsDestructive="true" OnClick="@Run(Vm.DeleteMenuChatCommand)" Disabled="@Off(Vm.DeleteMenuChatCommand)" />
+                </Actions>
+            </MDialog>
+        }
+        <MToast Queue="@Toasts" Name="BotDetailToast" />
+    </Overlay>
+</MPage>

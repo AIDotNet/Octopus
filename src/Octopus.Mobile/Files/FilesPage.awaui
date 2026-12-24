@@ -1,0 +1,197 @@
+@inherits PageView<FilesViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage Scrollable="false">
+    <Header>
+        <MNavbar Title="@Vm.Title" ShowBack="true" OnBack="@(() => Execute(Vm.BackCommand))">
+            <Trailing>
+                <div class="h" style="align-self: center; gap: 2px;">
+                    <MIconButton Icon="@ArcIcons.RefreshCw" Name="RefreshFilesButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.Refresh)" OnClick="@Run(Vm.RetryCommand)" Disabled="@(Vm.IsLoading || Off(Vm.RetryCommand))" />
+                    @if (Vm.CanEditFiles)
+                    {
+                        <MIconButton Icon="@ArcIcons.Plus" Variant="MVariant.Tinted" Name="NewEntryButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.FilesNewAction)" OnClick="@Run(Vm.OpenCreateSheetCommand)" Disabled="@(Vm.IsMutating || Off(Vm.OpenCreateSheetCommand))" />
+                    }
+                </div>
+            </Trailing>
+        </MNavbar>
+    </Header>
+    <div class="p fill">
+        <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr) auto auto;">
+            @* Breadcrumb trail: sleek compact pills with chevron separators *@
+            <div class="scroll-x" style="grid-column: 1; grid-row: 1; margin: 8px 14px 4px;">
+                <div data-name="Crumbs" class="h" style="gap: 4px;">
+                    @foreach (var fileCrumb in Watch(Vm.Crumbs))
+                    {
+                        Watch(fileCrumb);
+                        <div @key="fileCrumb" class="h" style="align-self: center; gap: 4px;">
+                            @if (fileCrumb.ShowSeparator)
+                            {
+                                <Glyph Icon="@ArcIcons.ChevronRight" Size="12" Style="align-self: center; color: var(--arc-text-muted);" />
+                            }
+                            <Tap Class="fileCrumbBtn @(fileCrumb.IsCurrent ? "current" : "")" OnClick="@Run(fileCrumb.OpenCommand)" Disabled="@Off(fileCrumb.OpenCommand)">
+                                <div class="h" style="gap: 5px;">
+                                    @if (fileCrumb.IsRoot)
+                                    {
+                                        <Glyph Icon="@ArcIcons.FolderOpen" Size="13" Style="align-self: center;" />
+                                    }
+                                    <text class="t" style="align-self: center; font-size: 12.5px; font-weight: 600;">@fileCrumb.Name</text>
+                                </div>
+                            </Tap>
+                        </div>
+                    }
+                </div>
+            </div>
+            @* Client-side instant search field *@
+            @if (Vm.ShowSearch)
+            {
+                <MTextField Value="@Vm.SearchQuery" ValueChanged="@(text => Vm.SearchQuery = text)" Placeholder="@L(MobileLangResourceKind.FilesSearchPlaceholder)" Name="SearchField" Class="hostSearch" Style="grid-column: 1; grid-row: 2; margin: 4px 14px 6px;" />
+            }
+            @* Directory stats + Hidden-files / Sort filter bar *@
+            @if (Vm.HasSummary)
+            {
+                <div class="g" style="grid-column: 1; grid-row: 3; margin: 0 14px 8px 16px; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 6px;">
+                    <text data-name="SummaryText" class="t trim" style="align-self: center; grid-column: 1; grid-row: 1; font-size: 11.5px; font-weight: 500; color: var(--arc-text-muted);">@Vm.SummaryText</text>
+                    <Tap Name="ToggleHiddenButton" Class="fileFilterChip @(Vm.ShowHiddenFiles ? "active" : "")" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.ToggleHiddenFilesCommand)" Disabled="@Off(Vm.ToggleHiddenFilesCommand)">
+                        <div class="h" style="gap: 4px;">
+                            <Glyph Icon="@ArcIcons.Eye" Size="12" Style="align-self: center;" />
+                            <text class="t" style="align-self: center; font-size: 11.5px; font-weight: 500;">@L(MobileLangResourceKind.FilesShowHidden)</text>
+                        </div>
+                    </Tap>
+                    <Tap Name="ToggleSortButton" Class="fileFilterChip @(Vm.SortByType ? "active" : "")" Style="grid-column: 3; grid-row: 1;" OnClick="@Run(Vm.ToggleSortOrderCommand)" Disabled="@Off(Vm.ToggleSortOrderCommand)">
+                        <text class="t" style="font-size: 11.5px; font-weight: 500;">@Vm.SortChipText</text>
+                    </Tap>
+                </div>
+            }
+            @* Main virtualized file & folder list *@
+            <div class="p fill" style="grid-column: 1; grid-row: 4;">
+                @if (Vm.HasEntries)
+                {
+                    <MVirtualList Name="Entries" Class="virtualList" Style="padding: 0 0 18px;" Items="@Vm.Entries" Row="@EntryRow" RowHeight="62" />
+                }
+                @if (Vm.IsLoading)
+                {
+                    <MobileLoadingView Label="@L(MobileLangResourceKind.LoadingFiles)" Variant="MobileLoadingVariant.List" Name="LoadingView" />
+                }
+                @if (Vm.HasError)
+                {
+                    <div data-name="ErrorCard" class="p alertCard danger" style="align-self: start; margin: 12px 16px;">
+                        <div class="v" style="gap: 8px;">
+                            <text data-name="ErrorText" class="t wrap-text">@Vm.ErrorText</text>
+                            <MButton Text="@L(MobileLangResourceKind.SessionLoadingRetry)" Variant="MVariant.Tinted" Style="align-self: start;" OnClick="@Run(Vm.RetryCommand)" Disabled="@Off(Vm.RetryCommand)" />
+                        </div>
+                    </div>
+                }
+                @* Friendly empty folder state with quick create buttons *@
+                @if (Vm.IsEmpty)
+                {
+                    <div class="v" style="justify-self: center; align-self: center; margin: 24px; gap: 12px;">
+                        <div class="p" style="align-self: center; width: 52px; height: 52px; border-radius: 16px; background: var(--arc-surface-muted);">
+                            <Glyph Icon="@ArcIcons.FolderOpen" Size="24" Style="justify-self: center; align-self: center; color: var(--arc-text-muted);" />
+                        </div>
+                        <text data-name="EmptyText" class="t wrap-text muted" style="align-self: center; text-align: center;">@L(MobileLangResourceKind.FilesEmpty)</text>
+                        @if (Vm.CanEditFiles)
+                        {
+                            <div class="h" style="align-self: center; gap: 8px;">
+                                <MButton Text="@L(MobileLangResourceKind.FilesNewFile)" OnClick="@Run(Vm.OpenCreateFileCommand)" Disabled="@Off(Vm.OpenCreateFileCommand)" />
+                                <MButton Text="@L(MobileLangResourceKind.FilesNewFolder)" Variant="MVariant.Tinted" OnClick="@Run(Vm.OpenCreateFolderCommand)" Disabled="@Off(Vm.OpenCreateFolderCommand)" />
+                            </div>
+                        }
+                    </div>
+                }
+                @if (Vm.IsSearchEmpty)
+                {
+                    <text data-name="SearchEmptyText" class="t wrap-text muted" style="justify-self: center; align-self: center; margin: 24px 20px; text-align: center;">@L(MobileLangResourceKind.FilesSearchEmpty)</text>
+                }
+            </div>
+            @if (Vm.IsDownloading)
+            {
+                <div data-name="DownloadBar" class="p strip" style="grid-column: 1; grid-row: 5; padding: 8px 14px;">
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                        <Spinner Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;" />
+                        <text data-name="DownloadingText" class="t trim secondary" style="align-self: center; grid-column: 2; grid-row: 1;">@Vm.DownloadingLabel</text>
+                        <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" Name="CancelDownloadButton" Style="grid-column: 3; grid-row: 1;" OnClick="@Run(Vm.CancelDownloadCommand)" Disabled="@Off(Vm.CancelDownloadCommand)" />
+                    </div>
+                </div>
+            }
+            @if (Vm.IsCapped)
+            {
+                <div class="p strip" style="grid-column: 1; grid-row: 6; padding: 6px 14px;">
+                    <text data-name="CappedText" class="t wrap-text muted" style="justify-self: center;">@Vm.CappedText</text>
+                </div>
+            }
+        </div>
+        <MToast Queue="@Toasts" Name="FilesToast" />
+    </div>
+    @* Overlays: Create File/Folder, Row Actions, Rename, Delete Confirm *@
+    <Overlay>
+        @* Create New File / Folder Sheet *@
+        @if (Once(Vm.IsCreateSheetOpen, "CreateEntrySheet"))
+        {
+            <MSheet Name="CreateEntrySheet" Open="@Vm.IsCreateSheetOpen" OpenChanged="@(open => Vm.IsCreateSheetOpen = open)" Title="@L(MobileLangResourceKind.FilesNewAction)">
+                <div class="v" style="margin: 4px 16px 22px; gap: 12px;">
+                    <MSegmented Items="@Vm.CreateKindLabels" SelectedIndex="@Vm.CreateKindIndex" SelectedIndexChanged="@(i => Vm.CreateKindIndex = i)" Name="CreateKindSegmented" />
+                    <div class="v" style="gap: 6px;">
+                        <text class="t fieldLabel">@L(MobileLangResourceKind.FilesNameLabel)</text>
+                        <MTextField Value="@Vm.CreateName" ValueChanged="@(text => Vm.CreateName = text)" Placeholder="@Vm.CreateNamePlaceholder" Name="CreateNameField" Label="@L(MobileLangResourceKind.FilesNameLabel)" />
+                    </div>
+                    @if (Vm.IsCreatingFile)
+                    {
+                        <div class="v" style="gap: 6px;">
+                            <text class="t fieldLabel">@L(MobileLangResourceKind.FilesInitialContentLabel)</text>
+                            <MTextArea Value="@Vm.CreateInitialContent" ValueChanged="@(text => Vm.CreateInitialContent = text)" Placeholder="@L(MobileLangResourceKind.FilesInitialContentPlaceholder)" MinLines="3" Name="CreateContentField" Style="min-height: 84px; max-height: 180px;" />
+                        </div>
+                    }
+                    @if (Vm.HasCreateError)
+                    {
+                        <text class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@Vm.CreateError</text>
+                    }
+                    <MButton Text="@L(MobileLangResourceKind.FilesCreateAction)" Name="ConfirmCreateButton" OnClick="@Run(Vm.ConfirmCreateCommand)" Disabled="@(Vm.IsMutating || Off(Vm.ConfirmCreateCommand))" />
+                </div>
+            </MSheet>
+        }
+        @* Per-row ActionSheet *@
+        @if (Once(Vm.IsRowMenuOpen, "FileRowMenuSheet"))
+        {
+            <MActionSheet Name="FileRowMenuSheet" Open="@Vm.IsRowMenuOpen" OpenChanged="@(open => Vm.IsRowMenuOpen = open)" Title="@Vm.MenuRowTitle" CancelText="@L(MobileLangResourceKind.Cancel)">
+                <MActionItem Text="@L(MobileLangResourceKind.FilesOpenAction)" OnClick="@Run(Vm.OpenMenuRowCommand)" Disabled="@Off(Vm.OpenMenuRowCommand)" />
+                @if (Vm.MenuRowCanEdit)
+                {
+                    <MActionItem Text="@L(MobileLangResourceKind.FilesEditAction)" OnClick="@Run(Vm.EditMenuRowCommand)" Disabled="@Off(Vm.EditMenuRowCommand)" />
+                }
+                <MActionItem Text="@L(MobileLangResourceKind.FilesRenameTitle)" OnClick="@Run(Vm.StartRenameMenuRowCommand)" Disabled="@Off(Vm.StartRenameMenuRowCommand)" />
+                <MActionItem Text="@L(MobileLangResourceKind.FilesCopyPath)" OnClick="@Run(Vm.CopyMenuRowPathCommand)" Disabled="@Off(Vm.CopyMenuRowPathCommand)" />
+                @if (Vm.MenuRowIsFile)
+                {
+                    <MActionItem Text="@L(MobileLangResourceKind.FileDownload)" OnClick="@Run(Vm.DownloadMenuRowCommand)" Disabled="@Off(Vm.DownloadMenuRowCommand)" />
+                }
+                <MActionItem Text="@L(MobileLangResourceKind.FilesDeleteAction)" IsDestructive="true" OnClick="@Run(Vm.RequestDeleteMenuRowCommand)" Disabled="@Off(Vm.RequestDeleteMenuRowCommand)" />
+            </MActionSheet>
+        }
+        @* Rename Sheet *@
+        @if (Once(Vm.IsRenameSheetOpen, "RenameEntrySheet"))
+        {
+            <MSheet Name="RenameEntrySheet" Open="@Vm.IsRenameSheetOpen" OpenChanged="@(open => Vm.IsRenameSheetOpen = open)" Title="@L(MobileLangResourceKind.FilesRenameTitle)">
+                <div class="v" style="margin: 4px 16px 22px; gap: 12px;">
+                    <MTextField Value="@Vm.RenameNewName" ValueChanged="@(text => Vm.RenameNewName = text)" Placeholder="@L(MobileLangResourceKind.FilesRenamePlaceholder)" Name="RenameEntryField" Label="@L(MobileLangResourceKind.FilesRenameTitle)" />
+                    @if (Vm.HasRenameError)
+                    {
+                        <text class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@Vm.RenameError</text>
+                    }
+                    <MButton Text="@L(MobileLangResourceKind.Save)" Name="ConfirmRenameButton" OnClick="@Run(Vm.ConfirmRenameCommand)" Disabled="@(Vm.IsMutating || Off(Vm.ConfirmRenameCommand))" />
+                </div>
+            </MSheet>
+        }
+        @* Delete Confirmation Dialog *@
+        @if (Once(Vm.IsDeleteConfirmOpen, "DeleteEntryConfirmDialog"))
+        {
+            <MDialog Name="DeleteEntryConfirmDialog" Open="@Vm.IsDeleteConfirmOpen" OpenChanged="@(open => Vm.IsDeleteConfirmOpen = open)" Title="@Vm.DeleteConfirmTitle" Message="@Vm.DeleteConfirmBody">
+                <Actions>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                    <MButton Text="@L(MobileLangResourceKind.FilesDeleteAction)" Name="ConfirmDeleteEntryButton" IsDestructive="true" OnClick="@Run(Vm.ConfirmDeleteCommand)" Disabled="@Off(Vm.ConfirmDeleteCommand)" />
+                </Actions>
+            </MDialog>
+        }
+    </Overlay>
+</MPage>

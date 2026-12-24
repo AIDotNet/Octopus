@@ -1,0 +1,149 @@
+@inherits PageView<DiagnosticsViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage>
+    <Header>
+        <MNavbar Title="@L(MobileLangResourceKind.DiagnosticsTitle)" ShowBack="true" BackText="@L(MobileLangResourceKind.Back)" OnBack="@(() => Execute(Vm.BackCommand))">
+            <Trailing>
+                <MIconButton Icon="@ArcIcons.RefreshCw" Name="DiagRefreshButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.Refresh)" OnClick="@Run(Vm.ReloadCommand)" Disabled="@Off(Vm.ReloadCommand)" />
+            </Trailing>
+        </MNavbar>
+    </Header>
+    <div class="v" style="margin: 8px 0 32px; gap: 16px;">
+        @* 1. Explicit Opt-in Consent (OFF by default) *@
+        <MListGroup Header="@L(MobileLangResourceKind.DiagnosticsConsentHeader)">
+            <MListCell Name="DiagConsentRow">
+                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                    <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                        <text class="t wrap-text">@L(MobileLangResourceKind.DiagnosticsConsentToggle)</text>
+                        <text class="t wrap-text secondary">@L(MobileLangResourceKind.DiagnosticsConsentToggleHint)</text>
+                    </div>
+                    <div class="h" style="align-self: center; grid-column: 2; grid-row: 1; gap: 8px;">
+                        <MBadge Text="@Vm.ConsentBadgeText" IsSmall="true" Variant="@Vm.ConsentBadgeVariant" Name="DiagConsentBadge" Style="align-self: center;" />
+                        <MSwitch Checked="@Vm.IsCollectionEnabled" CheckedChanged="@(on => Vm.IsCollectionEnabled = on)" Name="DiagConsentSwitch" Style="align-self: center;" />
+                    </div>
+                </div>
+            </MListCell>
+            <MListCell>
+                <div class="v" style="gap: 4px;">
+                    <text data-name="DiagEnvSummary" class="t wrap-text secondary">@Vm.EnvironmentSummary</text>
+                    <text data-name="DiagStorageSummary" class="t wrap-text muted" style="font-size: var(--arc-type-xs);">@Vm.StorageSummary</text>
+                </div>
+            </MListCell>
+        </MListGroup>
+        @* Opt-in empty state when collection is disabled (default) *@
+        @if (Vm.IsCollectionDisabled)
+        {
+            <MEmptyState Description="@L(MobileLangResourceKind.DiagnosticsDisabledDesc)" Icon="@ArcIcons.FileText" Title="@L(MobileLangResourceKind.DiagnosticsDisabledTitle)" Name="DiagConsentEmptyState" Style="margin: 4px 16px;">
+                <MButton Text="@L(MobileLangResourceKind.DiagnosticsEnableAction)" Name="DiagEnableButton" OnClick="@Run(Vm.RequestEnableCollectionCommand)" Disabled="@Off(Vm.RequestEnableCollectionCommand)" />
+            </MEmptyState>
+        }
+        @* Active collection UI (visible only after explicit user consent) *@
+        @if (Vm.IsCollectionEnabled)
+        {
+            <div class="v" style="gap: 16px;">
+                @* Privacy guarantee alert *@
+                <MAlert Text="@L(MobileLangResourceKind.DiagnosticsPrivacyHint)" Tone="AlertTone.Info" Name="DiagPrivacyAlert" Style="margin: 0 16px;" />
+                @* Export & Send to Developers *@
+                <div class="v" style="gap: 10px;">
+                    <MListGroup Header="@L(MobileLangResourceKind.DiagnosticsSectionSend)">
+                        <MListCell>
+                            <div class="v" style="gap: 8px;">
+                                <text class="t fieldLabel">@L(MobileLangResourceKind.DiagnosticsUserNoteLabel)</text>
+                                <MTextField Value="@Vm.UserNote" ValueChanged="@(text => Vm.UserNote = text)" Placeholder="@L(MobileLangResourceKind.DiagnosticsUserNotePlaceholder)" Name="DiagUserNoteField" Label="@L(MobileLangResourceKind.DiagnosticsUserNoteLabel)" />
+                            </div>
+                        </MListCell>
+                        <MListCell Name="DiagMaskIdentifiersRow">
+                            <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                                <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                                    <text class="t wrap-text">@L(MobileLangResourceKind.DiagnosticsMaskIdentifiers)</text>
+                                    <text class="t wrap-text secondary">@L(MobileLangResourceKind.DiagnosticsMaskIdentifiersHint)</text>
+                                </div>
+                                <MSwitch Checked="@Vm.MaskIdentifiers" CheckedChanged="@(on => Vm.MaskIdentifiers = on)" Name="DiagMaskIdentifiersSwitch" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                            </div>
+                        </MListCell>
+                        <MListItem Icon="@ArcIcons.FileText" Text="@L(MobileLangResourceKind.DiagnosticsPreviewAction)" Subtitle="@L(MobileLangResourceKind.DiagnosticsPreviewHint)" ShowChevron="@true" Name="DiagPreviewRow" OnClick="@Run(Vm.OpenPreviewCommand)" Disabled="@Off(Vm.OpenPreviewCommand)" />
+                    </MListGroup>
+                    <div class="v" style="margin: 0 16px; gap: 10px;">
+                        <MButton Text="@L(MobileLangResourceKind.DiagnosticsExportZip)" Name="DiagShareBundleButton" OnClick="@Run(Vm.ShareBundleCommand)" Disabled="@(Vm.IsBusy || Off(Vm.ShareBundleCommand))" />
+                        <div class="g" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px;">
+                            <MCopyButton CopiedLabel="@L(MobileLangResourceKind.DiagnosticsCopiedShort)" Label="@L(MobileLangResourceKind.DiagnosticsCopySummary)" Value="@Vm.CopyableSummary" Name="DiagCopySummaryButton" Style="grid-column: 1; grid-row: 1;" />
+                            <MButton Text="@L(MobileLangResourceKind.DiagnosticsOpenIssue)" Variant="MVariant.Tinted" Name="DiagGitHubIssueButton" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.OpenGitHubIssueCommand)" Disabled="@Off(Vm.OpenGitHubIssueCommand)" />
+                        </div>
+                    </div>
+                </div>
+                @* Recent crash & native-exit records *@
+                @if (Vm.ShowRecordsList)
+                {
+                    <MListGroup Header="@L(MobileLangResourceKind.DiagnosticsSectionRecords)" Name="DiagRecordsGroup">
+                        @foreach (var diagnosticRecordRow in Watch(Vm.Records))
+                        {
+                            Watch(diagnosticRecordRow);
+                            <MListItem @key="diagnosticRecordRow" Icon="@ArcIcons.FileText" Text="@diagnosticRecordRow.Title" Subtitle="@diagnosticRecordRow.Subtitle" ShowChevron="@true" OnClick="@Run(diagnosticRecordRow.SelectCommand)" Disabled="@Off(diagnosticRecordRow.SelectCommand)">
+                                <Trailing>
+                                    <MBadge Text="@diagnosticRecordRow.BadgeText" IsSmall="true" Variant="@diagnosticRecordRow.BadgeVariant" Style="justify-self: center; align-self: center;" />
+                                </Trailing>
+                            </MListItem>
+                        }
+                    </MListGroup>
+                }
+                @if (Vm.ShowEmptyRecords)
+                {
+                    <MEmptyState Description="@L(MobileLangResourceKind.DiagnosticsEmpty)" Icon="@ArcIcons.Check" Title="@L(MobileLangResourceKind.DiagnosticsEmptyTitle)" Name="DiagEmptyState" Style="margin: 0 16px;" />
+                }
+            </div>
+        }
+        @* Maintenance: always allow clearing previously stored logs *@
+        @if (Vm.CanClearLogs)
+        {
+            <div class="p" style="margin: 0 16px;">
+                <MButton Text="@L(MobileLangResourceKind.DiagnosticsClearLogs)" Variant="MVariant.Tinted" Name="DiagClearLogsButton" Style="color: var(--arc-danger);" OnClick="@Run(Vm.RequestClearLogsCommand)" Disabled="@Off(Vm.RequestClearLogsCommand)" />
+            </div>
+        }
+    </div>
+    <Overlay>
+        @* Log content preview sheet *@
+        @if (Once(Vm.IsPreviewOpen, "DiagPreviewSheet"))
+        {
+            <MSheet Name="DiagPreviewSheet" Open="@Vm.IsPreviewOpen" OpenChanged="@(open => Vm.IsPreviewOpen = open)" Title="@Vm.PreviewTitle" MaxHeightFraction="0.86">
+                <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto;">
+                    <div class="p scroll-y" style="grid-column: 1; grid-row: 1;">
+                        <div class="p" style="margin: 4px 16px 16px; padding: 12px; border-radius: 10px; background: var(--arc-surface-muted);">
+                            <text data-name="DiagPreviewTextBlock" class="t selectable wrap-text" style="font-family: var(--arc-font-mono); font-size: var(--arc-type-xs);">@Vm.PreviewText</text>
+                        </div>
+                    </div>
+                    <div class="p sheetFooter" style="grid-column: 1; grid-row: 2;">
+                        <div class="v" style="gap: 8px;">
+                            <MButton Text="@L(MobileLangResourceKind.DiagnosticsExportZip)" OnClick="@Run(Vm.ShareBundleCommand)" Disabled="@(Vm.IsBusy || Off(Vm.ShareBundleCommand))" />
+                            <MCopyButton CopiedLabel="@L(MobileLangResourceKind.DiagnosticsCopiedShort)" Label="@L(MobileLangResourceKind.DiagnosticsCopySummary)" Value="@Vm.CopyableSummary" />
+                        </div>
+                    </div>
+                </div>
+            </MSheet>
+        }
+        @* Informed opt-in consent dialog *@
+        @if (Once(Vm.IsConsentDialogOpen, "DiagConsentDialog"))
+        {
+            <MDialog Name="DiagConsentDialog" Open="@Vm.IsConsentDialogOpen" OpenChanged="@(open => Vm.IsConsentDialogOpen = open)" Title="@L(MobileLangResourceKind.DiagnosticsConsentDialogTitle)" Message="@L(MobileLangResourceKind.DiagnosticsConsentDialogBody)">
+                <Actions>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                    <MButton Text="@L(MobileLangResourceKind.DiagnosticsConsentConfirm)" Name="DiagConsentConfirmButton" OnClick="@Run(Vm.ConfirmEnableCollectionCommand)" Disabled="@Off(Vm.ConfirmEnableCollectionCommand)" />
+                </Actions>
+            </MDialog>
+        }
+        @* Destructive clear-logs confirmation dialog *@
+        @if (Once(Vm.IsClearDialogOpen, "DiagClearDialog"))
+        {
+            <MDialog Name="DiagClearDialog" Open="@Vm.IsClearDialogOpen" OpenChanged="@(open => Vm.IsClearDialogOpen = open)" Title="@L(MobileLangResourceKind.DiagnosticsClearDialogTitle)" Message="@L(MobileLangResourceKind.DiagnosticsClearDialogBody)">
+                <Actions>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                    <MButton Text="@L(MobileLangResourceKind.DiagnosticsClearLogs)" Name="DiagClearConfirmButton" IsDestructive="true" OnClick="@Run(Vm.ConfirmClearLogsCommand)" Disabled="@Off(Vm.ConfirmClearLogsCommand)" />
+                </Actions>
+            </MDialog>
+        }
+        @* Native Arc.Mobile toast feedback *@
+        <MToast Queue="@Toasts" Name="DiagToast" />
+    </Overlay>
+</MPage>

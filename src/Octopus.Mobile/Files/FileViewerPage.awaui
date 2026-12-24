@@ -1,0 +1,255 @@
+@inherits PageView<FileViewerViewModel>
+@{
+    BeginWatch();
+    UseEffect(PlaceCaret, EveryBuild);
+}
+
+<MPage Scrollable="false">
+    <Header>
+        <MNavbar Title="@Vm.Title" ShowBack="true" OnBack="@(() => Execute(Vm.BackCommand))">
+            <Trailing>
+                <div class="h" style="align-self: center; gap: 4px;">
+                    @* Read-mode actions *@
+                    @if (Vm.ShowViewToolbar)
+                    {
+                        <div class="h" style="align-self: center; gap: 4px;">
+                            @if (Vm.ShowEditButton)
+                            {
+                                <MIconButton Icon="@ArcIcons.PenLine" Variant="MVariant.Tinted" Name="EditButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.FilesEditAction)" OnClick="@Run(Vm.EnterEditModeCommand)" Disabled="@Off(Vm.EnterEditModeCommand)" />
+                            }
+                            @if (Vm.ShowPreviewToggle)
+                            {
+                                <MIconButton Icon="@ArcIcons.Eye" Name="PreviewToggleButton" Variant="@(Vm.IsMarkdownPreview ? MVariant.Tinted : MVariant.Plain)" Style="align-self: center;" Label="@L(MobileLangResourceKind.FilePreviewToggle)" OnClick="@Run(Vm.TogglePreviewCommand)" Disabled="@Off(Vm.TogglePreviewCommand)" />
+                            }
+                            @if (Vm.ShowWrapButton)
+                            {
+                                <MIconButton Icon="@LucideGlyphs.WrapText" Name="WrapButton" Variant="@(Vm.IsWrapped ? MVariant.Tinted : MVariant.Plain)" Style="align-self: center;" Label="@L(MobileLangResourceKind.WrapLines)" OnClick="@Run(Vm.ToggleWrapCommand)" Disabled="@Off(Vm.ToggleWrapCommand)" />
+                            }
+                            <MIconButton Icon="@ArcIcons.Download" Name="DownloadButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.FileDownload)" OnClick="@Run(Vm.DownloadCommand)" Disabled="@(!Vm.CanDownload || Off(Vm.DownloadCommand))" />
+                            @if (Vm.CanManageFile)
+                            {
+                                <MIconButton Icon="@ArcIcons.Ellipsis" Name="FileMoreButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.More)" OnClick="@Run(Vm.OpenFileMenuCommand)" Disabled="@Off(Vm.OpenFileMenuCommand)" />
+                            }
+                        </div>
+                    }
+                    @* Edit-mode actions: Preview (Markdown), Cancel, Save *@
+                    @if (Vm.ShowEditToolbar)
+                    {
+                        <div class="h" style="align-self: center; gap: 6px;">
+                            @if (Vm.ShowPreviewToggle)
+                            {
+                                <MIconButton Icon="@ArcIcons.Eye" Name="EditPreviewToggleButton" Variant="@(Vm.IsMarkdownPreview ? MVariant.Tinted : MVariant.Plain)" Style="align-self: center;" Label="@L(MobileLangResourceKind.FilePreviewToggle)" OnClick="@Run(Vm.TogglePreviewCommand)" Disabled="@Off(Vm.TogglePreviewCommand)" />
+                            }
+                            <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" Name="CancelEditButton" OnClick="@Run(Vm.CancelEditCommand)" Disabled="@(Vm.IsSaving || Off(Vm.CancelEditCommand))" />
+                            <MButton Text="@L(MobileLangResourceKind.Save)" Name="SaveFileButton" OnClick="@Run(Vm.SaveCommand)" Disabled="@(!Vm.CanSave || Off(Vm.SaveCommand))" />
+                        </div>
+                    }
+                </div>
+            </Trailing>
+        </MNavbar>
+    </Header>
+    <div class="p fill">
+        <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto auto;">
+            @* Status & Location Metadata Strip *@
+            <div class="p strip" style="grid-column: 1; grid-row: 1; padding: 6px 14px;">
+                <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+                    @if (Vm.IsDirty)
+                    {
+                        <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 7px; height: 7px; border-radius: 4px; background: var(--arc-warning);"></div>
+                    }
+                    <text data-name="SubtitleText" class="t trim secondary" style="align-self: center; grid-column: 2; grid-row: 1;">@Vm.LocationText</text>
+                    <div class="h" style="align-self: center; grid-column: 3; grid-row: 1; gap: 6px;">
+                        @if (Vm.IsSaving)
+                        {
+                            <Spinner Size="11" Style="align-self: center;" />
+                        }
+                        @if (Vm.HasMetaText)
+                        {
+                            <text data-name="MetaText" class="t muted" style="align-self: center; font-size: var(--arc-type-xs);">@Vm.MetaText</text>
+                        }
+                    </div>
+                </div>
+            </div>
+            @* Main Content Surface *@
+            <div class="p fill" style="grid-column: 1; grid-row: 2;">
+                @* Image preview: pinch-to-zoom, double-tap zoom, pan when zoomed, and quick zoom bar. *@
+                @if (Vm.ShowImage)
+                {
+                    <div data-name="ImagePreviewHost" class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto;">
+                        <MobileImageCanvas Source="@Vm.ImageBitmap" Viewport="@Vm.ImageViewport" Name="ImageCanvas" Style="grid-column: 1; grid-row: 1;" />
+                        <div class="p bar" style="grid-column: 1; grid-row: 2; padding: 8px 12px;">
+                            <div class="h" style="justify-self: center; align-self: center; gap: 8px;">
+                                <MIconButton Icon="@ArcIcons.ZoomOut" Variant="MVariant.Tinted" Name="ZoomOutButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.FileImageZoomOut)" OnClick="@Run(Vm.ZoomOutCommand)" Disabled="@(!Vm.CanZoomOut || Off(Vm.ZoomOutCommand))" />
+                                <MButton Text="@Vm.ZoomLabel" Variant="MVariant.Tinted" Name="ZoomFitButton" Label="@L(MobileLangResourceKind.FileImageZoomFit)" OnClick="@Run(Vm.ResetZoomCommand)" Disabled="@Off(Vm.ResetZoomCommand)" />
+                                <MIconButton Icon="@ArcIcons.ZoomIn" Variant="MVariant.Tinted" Name="ZoomInButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.FileImageZoomIn)" OnClick="@Run(Vm.ZoomInCommand)" Disabled="@(!Vm.CanZoomIn || Off(Vm.ZoomInCommand))" />
+                            </div>
+                        </div>
+                    </div>
+                }
+                @* Video playback: Arc VideoPlayer with touch transport bar, captions, speed and full screen. *@
+                @if (Vm.ShowVideo)
+                {
+                    <div data-name="VideoPreviewHost" class="p" style="background: var(--arc-surface-muted); padding: 12px;">
+                        @if (!_isVideoFullScreen)
+                        {
+                            <VideoStage Player="@Player" Source="@Vm.VideoSource" OnPlayerChanged="@UpdateVideoInfo" Name="VideoPlayerControl" />
+                            <MIconButton Icon="@LucideGlyphs.Maximize" Name="VideoFullScreenButton" Class="video-corner" Label="@L(MobileLangResourceKind.VideoFullScreen)" OnClick="@(_ => SetFullScreen(true))" />
+                        }
+                    </div>
+                }
+                @* Rendered Markdown preview for .md files (works in both Read mode and live Edit preview) *@
+                <div data-name="MarkdownPreviewScroll" class="@(Vm.ShowMarkdownPreview ? "" : "hidden") p scroll-y">
+                    <MobileMarkdownView ImageContext="@Vm.MarkdownImageContext" LinkTargetCommand="@Vm.OpenLinkCommand" Markdown="@Vm.MarkdownText" Name="MarkdownPreview" Style="margin: 12px 16px 24px;" />
+                </div>
+                @* Full Mobile Text & Code Editor *@
+                @if (Vm.ShowEditor)
+                {
+                    <MTextArea Value="@Vm.EditorText" ValueChanged="@(text => Vm.EditorText = text)" Wrap="@Vm.IsWrapped" Ref="@_editor" Name="FileEditorBox" Class="fileCodeEditor" />
+                }
+                @* Virtualized line list for fast read-only browsing *@
+                @if (Vm.ShowCodeLines)
+                {
+                    <MVirtualList Name="CodeLines" Class="codeList" Items="@Vm.Lines" Row="@CodeRow" RowHeight="21" ContentWidth="@CodeWidth()" />
+                }
+                @if (Vm.IsLoading)
+                {
+                    <MobileLoadingView Label="@Vm.LoadingLabel" Variant="MobileLoadingVariant.Code" Name="LoadingView" />
+                }
+                @if (Vm.HasMessage)
+                {
+                    <div data-name="MessageCard" class="p emptyCard" style="align-self: center; margin: 20px;">
+                        <div class="v" style="justify-self: center; gap: 12px;">
+                            <text data-name="MessageText" class="t wrap-text secondary" style="text-align: center;">@Vm.Message</text>
+                            @if (Vm.ShowRetryButton)
+                            {
+                                <MButton Text="@L(MobileLangResourceKind.SessionLoadingRetry)" Variant="MVariant.Tinted" Name="MessageRetryButton" Style="align-self: center;" OnClick="@Run(Vm.RetryCommand)" Disabled="@Off(Vm.RetryCommand)" />
+                            }
+                            @if (Vm.ShowMessageDownloadButton)
+                            {
+                                <MButton Text="@L(MobileLangResourceKind.FileDownloadButton)" Variant="MVariant.Tinted" Name="MessageDownloadButton" Style="align-self: center;" OnClick="@Run(Vm.DownloadCommand)" Disabled="@(!Vm.CanDownload || Off(Vm.DownloadCommand))" />
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+            @* Mobile Coding Accessory Bar (visible in Edit Mode) *@
+            @if (Vm.ShowEditor)
+            {
+                <div data-name="EditorAccessoryBar" class="p bar" style="grid-column: 1; grid-row: 3; padding: 7px 10px;">
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                        <div class="scroll-x" style="grid-column: 1; grid-row: 1;">
+                            <div class="h" style="gap: 6px;">
+                                <Tap Class="editorKeyChip" OnClick="@Run(Vm.InsertSnippetCommand, "  ")" Disabled="@Off(Vm.InsertSnippetCommand, "  ")">
+                                    <text class="t">Tab</text>
+                                </Tap>
+                                <Tap Class="editorKeyChip" OnClick="@Run(Vm.InsertSnippetCommand, "# ")" Disabled="@Off(Vm.InsertSnippetCommand, "# ")">
+                                    <text class="t"># </text>
+                                </Tap>
+                                <Tap Class="editorKeyChip" OnClick="@Run(Vm.InsertSnippetCommand, "- ")" Disabled="@Off(Vm.InsertSnippetCommand, "- ")">
+                                    <text class="t">- </text>
+                                </Tap>
+                                <Tap Class="editorKeyChip" OnClick="@Run(Vm.InsertSnippetCommand, "{}")" Disabled="@Off(Vm.InsertSnippetCommand, "{}")">
+                                    <text class="t">{}</text>
+                                </Tap>
+                                <Tap Class="editorKeyChip" OnClick="@Run(Vm.InsertSnippetCommand, "[]")" Disabled="@Off(Vm.InsertSnippetCommand, "[]")">
+                                    <text class="t">[]</text>
+                                </Tap>
+                                <Tap Class="editorKeyChip" OnClick="@Run(Vm.InsertSnippetCommand, "()")" Disabled="@(Off(Vm.InsertSnippetCommand, "()"))">
+                                    <text class="t">()</text>
+                                </Tap>
+                                <Tap Class="editorKeyChip" OnClick="@Run(Vm.InsertSnippetCommand, "`")" Disabled="@Off(Vm.InsertSnippetCommand, "`")">
+                                    <text class="t">`</text>
+                                </Tap>
+                                <Tap Class="editorKeyChip" OnClick="@Run(Vm.InsertSnippetCommand, "\"")" Disabled="@Off(Vm.InsertSnippetCommand, "\"")">
+                                    <text class="t">"</text>
+                                </Tap>
+                            </div>
+                        </div>
+                        <div class="h" style="align-self: center; grid-column: 2; grid-row: 1; gap: 4px;">
+                            <MIconButton Icon="@LucideGlyphs.WrapText" Variant="@(Vm.IsWrapped ? MVariant.Tinted : MVariant.Plain)" Style="align-self: center;" Label="@L(MobileLangResourceKind.WrapLines)" OnClick="@Run(Vm.ToggleWrapCommand)" Disabled="@Off(Vm.ToggleWrapCommand)" />
+                            <MButton Text="@L(MobileLangResourceKind.FileRevertAction)" Variant="MVariant.Plain" Name="RevertEditsButton" OnClick="@Run(Vm.RevertEditsCommand)" Disabled="@(!Vm.IsDirty || Off(Vm.RevertEditsCommand))" />
+                        </div>
+                    </div>
+                </div>
+            }
+            @if (Vm.IsDownloading)
+            {
+                <div data-name="DownloadBar" class="p strip" style="grid-column: 1; grid-row: 4; padding: 8px 14px;">
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                        <Spinner Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;" />
+                        <text data-name="DownloadingText" class="t trim secondary" style="align-self: center; grid-column: 2; grid-row: 1;">@Vm.DownloadingLabel</text>
+                        <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" Name="CancelDownloadButton" Style="grid-column: 3; grid-row: 1;" OnClick="@Run(Vm.CancelDownloadCommand)" Disabled="@Off(Vm.CancelDownloadCommand)" />
+                    </div>
+                </div>
+            }
+            @if (Vm.IsCapped)
+            {
+                <div data-name="CappedBanner" class="p strip" style="grid-column: 1; grid-row: 5; padding: 6px 14px;">
+                    <text data-name="CappedText" class="t wrap-text muted" style="justify-self: center;">@Vm.CappedText</text>
+                </div>
+            }
+        </div>
+        <MToast Queue="@Toasts" Name="ViewerToast" />
+    </div>
+    @* Overlays: File Actions, Rename, Delete, Discard Changes *@
+    <Overlay>
+        @if (_isVideoFullScreen)
+        {
+            <div data-name="VideoFullScreen" class="p video-full">
+                <VideoStage Player="@Player" Source="@Vm.VideoSource" Title="@Vm.Title" OnPlayerChanged="@UpdateVideoInfo" />
+                <MIconButton Icon="@LucideGlyphs.Minimize" Name="VideoLeaveFullScreenButton" Class="video-corner" Label="@L(MobileLangResourceKind.VideoLeaveFullScreen)" OnClick="@(_ => SetFullScreen(false))" />
+            </div>
+        }
+        @if (Once(Vm.IsFileMenuOpen, "FileActionsSheet"))
+        {
+            <MActionSheet Name="FileActionsSheet" Open="@Vm.IsFileMenuOpen" OpenChanged="@(open => Vm.IsFileMenuOpen = open)" Title="@Vm.Title" CancelText="@L(MobileLangResourceKind.Cancel)">
+                @if (Vm.ShowEditButton)
+                {
+                    <MActionItem Text="@L(MobileLangResourceKind.FilesEditAction)" OnClick="@Run(Vm.EnterEditModeCommand)" Disabled="@Off(Vm.EnterEditModeCommand)" />
+                }
+                @if (Vm.CanCopyContent)
+                {
+                    <MActionItem Text="@L(MobileLangResourceKind.FilesCopyContent)" OnClick="@Run(Vm.CopyContentCommand)" Disabled="@Off(Vm.CopyContentCommand)" />
+                }
+                <MActionItem Text="@L(MobileLangResourceKind.FilesCopyPath)" OnClick="@Run(Vm.CopyPathCommand)" Disabled="@Off(Vm.CopyPathCommand)" />
+                <MActionItem Text="@L(MobileLangResourceKind.FilesRenameTitle)" OnClick="@Run(Vm.OpenRenameSheetCommand)" Disabled="@Off(Vm.OpenRenameSheetCommand)" />
+                @if (Vm.CanDownload)
+                {
+                    <MActionItem Text="@L(MobileLangResourceKind.FileDownload)" OnClick="@Run(Vm.DownloadCommand)" Disabled="@Off(Vm.DownloadCommand)" />
+                }
+                <MActionItem Text="@L(MobileLangResourceKind.FilesDeleteAction)" IsDestructive="true" OnClick="@Run(Vm.RequestDeleteFileCommand)" Disabled="@Off(Vm.RequestDeleteFileCommand)" />
+            </MActionSheet>
+        }
+        @if (Once(Vm.IsRenameSheetOpen, "RenameFileSheet"))
+        {
+            <MSheet Name="RenameFileSheet" Open="@Vm.IsRenameSheetOpen" OpenChanged="@(open => Vm.IsRenameSheetOpen = open)" Title="@L(MobileLangResourceKind.FilesRenameTitle)">
+                <div class="v" style="margin: 4px 16px 22px; gap: 12px;">
+                    <MTextField Value="@Vm.RenameNewName" ValueChanged="@(text => Vm.RenameNewName = text)" Placeholder="@L(MobileLangResourceKind.FilesRenamePlaceholder)" Name="RenameFileField" Label="@L(MobileLangResourceKind.FilesRenameTitle)" />
+                    @if (Vm.HasRenameError)
+                    {
+                        <text class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@Vm.RenameError</text>
+                    }
+                    <MButton Text="@L(MobileLangResourceKind.Save)" OnClick="@Run(Vm.ConfirmRenameCommand)" Disabled="@(Vm.IsMutating || Off(Vm.ConfirmRenameCommand))" />
+                </div>
+            </MSheet>
+        }
+        @if (Once(Vm.IsDeleteConfirmOpen, "DeleteFileConfirmDialog"))
+        {
+            <MDialog Name="DeleteFileConfirmDialog" Open="@Vm.IsDeleteConfirmOpen" OpenChanged="@(open => Vm.IsDeleteConfirmOpen = open)" Title="@Vm.DeleteConfirmTitle" Message="@L(MobileLangResourceKind.FilesDeleteFileConfirmBody)">
+                <Actions>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                    <MButton Text="@L(MobileLangResourceKind.FilesDeleteAction)" Name="ConfirmDeleteFileButton" IsDestructive="true" OnClick="@Run(Vm.ConfirmDeleteFileCommand)" Disabled="@Off(Vm.ConfirmDeleteFileCommand)" />
+                </Actions>
+            </MDialog>
+        }
+        @if (Once(Vm.IsDiscardConfirmOpen, "DiscardChangesDialog"))
+        {
+            <MDialog Name="DiscardChangesDialog" Open="@Vm.IsDiscardConfirmOpen" OpenChanged="@(open => Vm.IsDiscardConfirmOpen = open)" Title="@L(MobileLangResourceKind.FileDiscardConfirmTitle)" Message="@Vm.DiscardConfirmBody">
+                <Actions>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                    <MButton Text="@L(MobileLangResourceKind.FileDiscardConfirmAction)" Name="ConfirmDiscardButton" IsDestructive="true" OnClick="@Run(Vm.ConfirmDiscardCommand)" Disabled="@Off(Vm.ConfirmDiscardCommand)" />
+                </Actions>
+            </MDialog>
+        }
+    </Overlay>
+</MPage>

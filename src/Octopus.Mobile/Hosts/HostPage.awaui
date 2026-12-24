@@ -1,0 +1,1708 @@
+@inherits PageView<HostViewModel>
+@{
+    BeginWatch();
+    var newSession = Watch(Vm.NewSession);
+    var groupEditor = Watch(Vm.GroupEditor);
+    var actions = Watch(Vm.Actions);
+    _rows.Clear();
+    UseEffect(AttachHold, EveryBuild);
+}
+
+<MPage>
+    <Header>
+        @* Scheme A Floating Liquid Glass Top Header with Centered Device Switcher Pill *@
+        <div class="g" style="margin: 8px 12px; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+            <Tap Name="HostBackButton" Class="glassCircleBtn sm" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;" Label="@L(MobileLangResourceKind.Hosts)" OnClick="@Run(Vm.BackCommand)" Disabled="@Off(Vm.BackCommand)">
+                <Glyph Icon="@ArcIcons.ChevronLeft" Size="18" Style="color: var(--arc-foreground);" />
+            </Tap>
+            @* Centered Floating Liquid Glass Device Switcher Pill (matches BotHomePage Scheme B) *@
+            <Tap Name="SwitchDeviceButton" Class="glassBotPill" Style="justify-self: center; grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.HostSwitchDevice)" OnClick="@Run(Vm.OpenDeviceSwitcherCommand)" Disabled="@Off(Vm.OpenDeviceSwitcherCommand)">
+                <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+                    <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 28px; height: 28px;">
+                        @if (Vm.IsCloudHost)
+                        {
+                            <div class="p" style="justify-self: center; align-self: center; width: 28px; height: 28px; border-radius: 14px; background: var(--cloud-icon-badge-brush);">
+                                <Glyph Icon="@ArcIcons.Cloud" Size="14" Style="justify-self: center; align-self: center; color: white;" />
+                            </div>
+                        }
+                        @if (!Vm.IsCloudHost)
+                        {
+                            <div class="p" style="justify-self: center; align-self: center; width: 28px; height: 28px; border-radius: 14px; background: var(--arc-surface-muted); border-color: var(--arc-border); border-width: 1px;">
+                                <Glyph Icon="@ArcIcons.Monitor" Size="14" Style="justify-self: center; align-self: center; color: var(--arc-foreground);" />
+                            </div>
+                        }
+                    </div>
+                    <div class="v" style="align-self: center; grid-column: 2; grid-row: 1;">
+                        <text data-name="HostPillTitleText" class="t trim" style="font-size: 13.5px; font-weight: 600; color: var(--arc-foreground);">@Vm.Title</text>
+                        <text data-name="HostPillSubtitleText" class="t trim" style="font-size: 10.5px; color: var(--arc-text-muted);">@Vm.HostHeaderSubtitle</text>
+                    </div>
+                    @if (Vm.CanSwitchDevices)
+                    {
+                        <Glyph Icon="@ArcIcons.ChevronDown" Size="13" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1; color: var(--arc-text-muted);" />
+                    }
+                </div>
+            </Tap>
+            <div class="h" style="align-self: center; grid-column: 3; grid-row: 1; gap: 6px;">
+                <Tap Name="HostSearchToggleButton" Class="glassCircleBtn sm" Style="align-self: center;" Label="@L(MobileLangResourceKind.DevicesHostSearchToggle)" OnClick="@Run(Vm.ToggleSearchCommand)" Disabled="@Off(Vm.ToggleSearchCommand)">
+                    <Glyph Icon="@ArcIcons.Search" Size="15" Style="color: var(--arc-foreground);" />
+                </Tap>
+                <Tap Name="NewButton" Class="glassCircleBtn sm accent" Style="align-self: center;" Label="@L(MobileLangResourceKind.NewSession)" OnClick="@Run(Vm.OpenAddMenuCommand)" Disabled="@Off(Vm.OpenAddMenuCommand)">
+                    <Glyph Icon="@ArcIcons.Plus" Size="16" Style="color: var(--bot-home-brand-brush);" />
+                </Tap>
+            </div>
+        </div>
+    </Header>
+    <MArea Class="p" Style="margin: 4px 0 28px;" Ref="@_content" OnPress="@_hold.OnPointerDownCapture" OnLongPress="@_hold.OnLongPress">
+        @if (Vm.ShowControls)
+        {
+            <div class="v" style="gap: 10px;">
+                @* Collapsible Search Bar (hidden by default so project cards appear immediately at top) *@
+                @if (Vm.ShowSearchBar)
+                {
+                    <div class="g" style="margin: 0 16px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                        <MTextField Value="@Vm.SearchQuery" ValueChanged="@(text => Vm.SearchQuery = text)" Placeholder="@L(MobileLangResourceKind.HostSearchPlaceholder)" Name="SearchField" Class="hostSearch" Style="grid-column: 1; grid-row: 1;" />
+                        @if (Vm.HasSearchQuery)
+                        {
+                            <MIconButton Icon="@ArcIcons.X" Name="ClearSearchButton" Style="justify-self: start; align-self: center; grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.HostClearFilters)" OnClick="@Run(Vm.ClearSearchCommand)" Disabled="@Off(Vm.ClearSearchCommand)" />
+                        }
+                    </div>
+                }
+                @* Unified Compact Filter + Project Groups + Expand/Collapse Strip (replaces 3 stacked legacy rows) *@
+                <div class="g" style="margin: 0 16px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                    <div class="scroll-x" style="grid-column: 1; grid-row: 1;">
+                        <div class="h" style="gap: 6px;">
+                            <Tap Name="FilterAllChip" Class="chipBtn @(Vm.IsFilterAll ? "active" : "")" OnClick="@Run(Vm.SelectFilterAllCommand)" Disabled="@Off(Vm.SelectFilterAllCommand)">
+                                <text class="t">@Vm.FilterAllText</text>
+                            </Tap>
+                            <Tap Name="FilterAttentionChip" Class="chipBtn attention @(Vm.IsFilterAttention ? "active" : "")" OnClick="@Run(Vm.SelectFilterAttentionCommand)" Disabled="@Off(Vm.SelectFilterAttentionCommand)">
+                                <div class="h" style="gap: 5px;">
+                                    <div class="p statusDot warning" style="align-self: center;"></div>
+                                    <text class="t">@Vm.FilterAttentionText</text>
+                                </div>
+                            </Tap>
+                            <Tap Name="FilterWorkingChip" Class="chipBtn @(Vm.IsFilterWorking ? "active" : "")" OnClick="@Run(Vm.SelectFilterWorkingCommand)" Disabled="@Off(Vm.SelectFilterWorkingCommand)">
+                                <div class="h" style="gap: 5px;">
+                                    <div class="p statusDot accent" style="align-self: center;"></div>
+                                    <text class="t">@Vm.FilterWorkingText</text>
+                                </div>
+                            </Tap>
+                            <Tap Name="FilterSessionsChip" Class="chipBtn @(Vm.IsFilterWithSessions ? "active" : "")" OnClick="@Run(Vm.SelectFilterWithSessionsCommand)" Disabled="@Off(Vm.SelectFilterWithSessionsCommand)">
+                                <text class="t">@Vm.FilterWithSessionsText</text>
+                            </Tap>
+                            <Tap Name="SessionSortToggleChip" Class="chipBtn" Label="@L(MobileLangResourceKind.SessionSortToggleTip)" OnClick="@Run(Vm.ToggleSessionSortOrderCommand)" Disabled="@Off(Vm.ToggleSessionSortOrderCommand)">
+                                <div class="h" style="gap: 4px;">
+                                    <Glyph Icon="@Vm.SessionSortIcon" Size="11" Style="align-self: center;" />
+                                    <text class="t" style="align-self: center;">@Vm.SessionSortLabel</text>
+                                </div>
+                            </Tap>
+                            @* Inline Desktop Project Group Chips *@
+                            @if (Vm.HasProjectGroups)
+                            {
+                                <div data-name="ProjectGroupsFilterBar" class="h" style="gap: 6px;">
+                                    <div class="p" style="align-self: center; width: 1px; height: 16px; background: var(--arc-border); margin: 0 2px;"></div>
+                                    <div class="h" style="gap: 6px;">
+                                        @foreach (var projectGroupFilterChip in Watch(Vm.GroupFilterChips))
+                                        {
+                                            Watch(projectGroupFilterChip);
+                                            <Tap @key="projectGroupFilterChip" Class="chipBtn @(projectGroupFilterChip.IsSelected ? "active" : "")" OnClick="@Run(projectGroupFilterChip.SelectCommand)" Disabled="@Off(projectGroupFilterChip.SelectCommand)">
+                                                <div class="h" style="gap: 5px;">
+                                                    @if (projectGroupFilterChip.HasColorDot)
+                                                    {
+                                                        <div class="p" style="align-self: center; width: 7px; height: 7px; border-radius: 3.5px; @Css("background", projectGroupFilterChip.ColorBrush)"></div>
+                                                    }
+                                                    <text class="t" style="align-self: center;">@projectGroupFilterChip.Label</text>
+                                                    @if (projectGroupFilterChip.IsMerged)
+                                                    {
+                                                        <Glyph Icon="@ArcIcons.Link" Size="10" Style="align-self: center;" />
+                                                    }
+                                                    <text class="t monoCount" style="align-self: center; opacity: 0.72;">@projectGroupFilterChip.CountText</text>
+                                                </div>
+                                            </Tap>
+                                        }
+                                    </div>
+                                    @if (Vm.CanManageProjectGroups)
+                                    {
+                                        <Tap Name="NewProjectGroupChip" Class="chipBtn" OnClick="@Run(Vm.OpenNewProjectGroupCommand)" Disabled="@Off(Vm.OpenNewProjectGroupCommand)">
+                                            <div class="h" style="gap: 4px;">
+                                                <Glyph Icon="@ArcIcons.Plus" Size="11" Style="align-self: center;" />
+                                                <text class="t" style="align-self: center;">@L(MobileLangResourceKind.ProjectGroupNewShort)</text>
+                                            </div>
+                                        </Tap>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    </div>
+                    <Tap Name="ToggleAllButton" Class="inlineLinkBtn" Style="align-self: center; grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.ToggleAllExpandedCommand)" Disabled="@Off(Vm.ToggleAllExpandedCommand)">
+                        <text class="t">@Vm.ToggleAllExpandedText</text>
+                    </Tap>
+                </div>
+                @* Single-group focused banner (when a specific Desktop group chip is selected) *@
+                @if (Vm.ShowSingleGroupBanner)
+                {
+                    <div data-name="SingleGroupBanner" class="p groupBanner" style="margin: 0 16px; @Css("background", Vm.ActiveGroupBannerBg) @Css("border-color", Vm.ActiveGroupBannerBorder)">
+                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                            <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 36px; height: 36px; border-radius: 10px; @Css("background", Vm.ActiveGroupOpenBg)">
+                                <Glyph Icon="@ArcIcons.FolderOpen" Size="18" Style="justify-self: center; align-self: center; @Css("color", Vm.ActiveGroupTintBrush)" />
+                            </div>
+                            <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                <div class="g" style="align-self: start; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 6px;">
+                                    <text class="t trim projectCardTitle" style="align-self: center; grid-column: 1; grid-row: 1;">@Vm.ActiveGroupName</text>
+                                    <div class="p branchTag" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                        <text class="t" style="align-self: center;">@Vm.ActiveGroupCountText</text>
+                                    </div>
+                                    @if (Vm.ActiveGroupIsMerged)
+                                    {
+                                        <div class="p groupMergeTag" style="align-self: center; grid-column: 3; grid-row: 1; @Css("background", Vm.ActiveGroupOpenBg)">
+                                            <div class="h" style="gap: 3px;">
+                                                <Glyph Icon="@ArcIcons.Link" Size="10" Style="align-self: center; @Css("color", Vm.ActiveGroupTintBrush)" />
+                                                <text class="t" style="@Css("color", Vm.ActiveGroupTintBrush)">@L(MobileLangResourceKind.ProjectGroupMergeBadge)</text>
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                                <text class="t trim secondary">@Vm.ActiveGroupSubtitle</text>
+                            </div>
+                            @if (Vm.CanManageProjectGroups)
+                            {
+                                <Tap Name="ManageActiveGroupButton" Class="chipBtn" Style="align-self: center; grid-column: 3; grid-row: 1;" OnClick="@Run(Vm.OpenManageActiveGroupCommand)" Disabled="@Off(Vm.OpenManageActiveGroupCommand)">
+                                    <text class="t">@L(MobileLangResourceKind.ProjectGroupManageButton)</text>
+                                </Tap>
+                            }
+                        </div>
+                    </div>
+                }
+                @* Desktop-Faithful Grouped View: Ungrouped Projects first, then Collapsible Tinted Group Capsules *@
+                @if (Vm.ShowGroupedLayout)
+                {
+                    <div data-name="GroupedProjectsPanel" class="v" style="gap: 12px;">
+                        @* Ungrouped projects first (matching Desktop rail order) *@
+                        @if (Vm.HasUngroupedSections)
+                        {
+                            <div class="v" style="gap: 8px;">
+                                <text class="t sectionHeader" style="margin: 0 18px;">@L(MobileLangResourceKind.ProjectGroupUngroupedHeader)</text>
+                                <div data-name="UngroupedSectionsList" class="v" style="margin: 0 16px; gap: 12px;">
+                                    @foreach (var projectSection in Watch(Vm.UngroupedSections))
+                                    {
+                                        Watch(projectSection);
+                                        var project = Watch(projectSection.Project);
+                                        <div @key="projectSection" class="p projectCard @(projectSection.HasAttention ? "attention" : "") @(projectSection.HasErrorTone ? "error" : "")">
+                                            <div class="v">
+                                                @* Project card header: badge + title/branch/path + summary pill + quick "+" + chevron *@
+                                                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 4px;">
+                                                    <Tap Class="cardHeaderBtn" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(projectSection.ToggleExpandedCommand)" Disabled="@Off(projectSection.ToggleExpandedCommand)">
+                                                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 11px;">
+                                                            <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 38px; height: 38px;">
+                                                                <ProjectBadgeView BadgeCornerRadius="10" BadgeSize="38" IconSize="18" InitialFontSize="15" PixelSize="22" Project="@project" Style="justify-self: center; align-self: center;" />
+                                                                @if (projectSection.HasCornerBadge)
+                                                                {
+                                                                    <div class="p cornerBadge @(projectSection.CornerIsWaiting ? "waiting" : "") @(projectSection.CornerIsError ? "error" : "") @(projectSection.CornerIsWorking ? "working" : "")" style="justify-self: end; align-self: start;">
+                                                                        <text class="t" style="justify-self: center; align-self: center;">@projectSection.CornerBadgeText</text>
+                                                                    </div>
+                                                                }
+                                                            </div>
+                                                            <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                                                <div class="g" style="align-self: start; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                                                                    <text class="t trim projectCardTitle" style="align-self: center; grid-column: 1; grid-row: 1;">@projectSection.Name</text>
+                                                                    @if (projectSection.HasDefaultBranch)
+                                                                    {
+                                                                        <div class="p branchTag" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                                                            <div class="h" style="gap: 3px;">
+                                                                                <Glyph Icon="@ArcIcons.GitBranch" Size="10" Style="align-self: center; color: var(--arc-text-secondary);" />
+                                                                                <text class="t trim" style="align-self: center; max-width: 84px;">@projectSection.DefaultBranch</text>
+                                                                            </div>
+                                                                        </div>
+                                                                    }
+                                                                </div>
+                                                                <text class="t trim projectCardPath">@projectSection.SubtitleText</text>
+                                                            </div>
+                                                        </div>
+                                                    </Tap>
+                                                    <div class="h" style="align-self: center; grid-column: 2; grid-row: 1; margin: 0 10px 0 0; gap: 6px;">
+                                                        @if (!projectSection.IsExpanded)
+                                                        {
+                                                            <div class="p pill @(projectSection.SummaryIsWaiting ? "waiting" : "") @(projectSection.SummaryIsWorking ? "working" : "") @(projectSection.SummaryIsError ? "error" : "")" style="align-self: center;">
+                                                                <div class="h" style="gap: 4px;">
+                                                                    @if (projectSection.SummaryIsWorking)
+                                                                    {
+                                                                        <Spinner Style="align-self: center;" />
+                                                                    }
+                                                                    <text class="t">@projectSection.SummaryPillText</text>
+                                                                </div>
+                                                            </div>
+                                                        }
+                                                        @if (projectSection.IsExpanded)
+                                                        {
+                                                            <text class="t muted monoCount" style="align-self: center;">@projectSection.ExpandedCountText</text>
+                                                        }
+                                                        <Tap Class="projectPlusBtn" Style="align-self: center;" Label="@L(MobileLangResourceKind.NewSession)" OnClick="@Run(projectSection.AddSessionCommand)" Disabled="@Off(projectSection.AddSessionCommand)">
+                                                            <div class="p in">
+                                                                <Glyph Icon="@ArcIcons.Plus" Size="14" Style="color: var(--arc-accent);" />
+                                                            </div>
+                                                        </Tap>
+                                                        <Tap Class="projectChevronBtn" Style="align-self: center;" Label="@L(MobileLangResourceKind.ToggleExpand)" OnClick="@Run(projectSection.ToggleExpandedCommand)" Disabled="@Off(projectSection.ToggleExpandedCommand)">
+                                                            <div class="p in">
+                                                                <Glyph Icon="@ArcIcons.ChevronDown" Size="15" Class="disclosure-chevron @(projectSection.IsExpanded ? "expanded" : "")" Style="color: var(--arc-text-muted);" />
+                                                            </div>
+                                                        </Tap>
+                                                    </div>
+                                                </div>
+                                                @* Collapsible body: inline workspace tabs, session list, and project footer actions *@
+                                                @if (projectSection.IsExpanded)
+                                                {
+                                                    <div class="v">
+                                                        @if (projectSection.HasWorkspaces)
+                                                        {
+                                                            <div class="p projectWsBar">
+                                                                <div class="scroll-x">
+                                                                    <div class="h" style="gap: 6px;">
+                                                                        <div class="h" style="gap: 6px;">
+                                                                            @foreach (var workspaceTab in Watch(projectSection.WorkspaceTabs))
+                                                                            {
+                                                                                Watch(workspaceTab);
+                                                                                <Tap @key="workspaceTab" Class="wsTabBtn @(workspaceTab.IsSelected ? "active" : "") @(workspaceTab.IsWorktree ? "worktree" : "")" OnClick="@Run(workspaceTab.SelectCommand)" Disabled="@Off(workspaceTab.SelectCommand)">
+                                                                                    <div class="h" style="gap: 4px;">
+                                                                                        @if (workspaceTab.IsDefault)
+                                                                                        {
+                                                                                            <Glyph Icon="@ArcIcons.Folder" Size="11" Style="align-self: center;" />
+                                                                                        }
+                                                                                        @if (workspaceTab.IsWorktree)
+                                                                                        {
+                                                                                            <Glyph Icon="@ArcIcons.GitBranch" Size="11" Style="align-self: center;" />
+                                                                                        }
+                                                                                        @if (workspaceTab.IsDelegated)
+                                                                                        {
+                                                                                            <Glyph Icon="@ArcIcons.Sparkles" Size="11" Style="align-self: center;" />
+                                                                                        }
+                                                                                        <text class="t trim" style="max-width: 136px;">@workspaceTab.Label</text>
+                                                                                    </div>
+                                                                                </Tap>
+                                                                            }
+                                                                        </div>
+                                                                        <Tap Class="wsTabBtn newBranch" OnClick="@Run(projectSection.NewBranchCommand)" Disabled="@Off(projectSection.NewBranchCommand)">
+                                                                            <div class="h" style="gap: 4px;">
+                                                                                <Glyph Icon="@ArcIcons.Plus" Size="11" Style="align-self: center;" />
+                                                                                <text class="t">@L(MobileLangResourceKind.WorkspaceNewBranchShort)</text>
+                                                                            </div>
+                                                                        </Tap>
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        }
+                                                        <div class="p projectSessionList">
+                                                            <div class="p">
+                                                                @if (projectSection.HasDisplayedSessions)
+                                                                {
+                                                                    <div class="v">
+                                                                        @foreach (var sessionRow in Watch(projectSection.DisplayedSessions))
+                                                                        {
+                                                                            Watch(sessionRow);
+                                                                            var inlineApproval = Watch(sessionRow.InlineApproval);
+                                                                            <MListItem @key="sessionRow" HoldKey="@HoldKey(sessionRow)" ShowChevron="@true" Class="cardSessionRow @(sessionRow.IsChildRow ? "childRow" : "")" OnClick="@Run(sessionRow.OpenCommand)" Disabled="@Off(sessionRow.OpenCommand)">
+                                                                                <Trailing>
+                                                                                    <div class="h" style="align-self: center; gap: 5px;">
+                                                                                        @if (sessionRow.HasStatus)
+                                                                                        {
+                                                                                            <div class="p pill compact @(sessionRow.IsWaiting ? "waiting" : "") @(sessionRow.IsWorking ? "working" : "") @(sessionRow.IsError ? "error" : "")" style="align-self: center;">
+                                                                                                <div class="h" style="gap: 4px;">
+                                                                                                    @if (sessionRow.IsWorking)
+                                                                                                    {
+                                                                                                        <Spinner Style="align-self: center;" />
+                                                                                                    }
+                                                                                                    <text class="t">@sessionRow.StatusText</text>
+                                                                                                </div>
+                                                                                            </div>
+                                                                                        }
+                                                                                    </div>
+                                                                                </Trailing>
+                                                                                <div class="g" style="margin: 4px 0; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px;">
+                                                                                    <div class="p" style="align-self: start; grid-column: 1; grid-row: 1; margin: 2px 0 0;">
+                                                                                        @if (sessionRow.IsAgent)
+                                                                                        {
+                                                                                            <div class="mark" style="justify-self: center; align-self: center;"><AgentIcon AgentId="@sessionRow.AgentId" AgentName="@sessionRow.AgentName" Size="28" /></div>
+                                                                                        }
+                                                                                        @if (sessionRow.IsTerminal)
+                                                                                        {
+                                                                                            <div class="p badge" style="justify-self: center; align-self: center;">
+                                                                                                <Glyph Icon="@ArcIcons.Terminal" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                                                                            </div>
+                                                                                        }
+                                                                                    </div>
+                                                                                    <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 3px;">
+                                                                                        <div class="g" style="align-self: start; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 5px;">
+                                                                                            <text class="t trim sessionTitle" style="align-self: center; grid-column: 1; grid-row: 1;">@sessionRow.Title</text>
+                                                                                            @if (sessionRow.IsGui)
+                                                                                            {
+                                                                                                <div class="p guiTag" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                                                                                    <text class="t">@L(MobileLangResourceKind.GuiBadge)</text>
+                                                                                                </div>
+                                                                                            }
+                                                                                            @if (sessionRow.HasWorkspace)
+                                                                                            {
+                                                                                                <div class="p wsPill" style="align-self: center; grid-column: 3; grid-row: 1;">
+                                                                                                    <text class="t trim" style="max-width: 92px;">@sessionRow.WorkspaceBadgeText</text>
+                                                                                                </div>
+                                                                                            }
+                                                                                        </div>
+                                                                                        @if (sessionRow.HasExecutionDevice)
+                                                                                        {
+                                                                                            <div class="h" style="gap: 6px;">
+                                                                                                <div class="p" style="border-radius: 5px; padding: 1px 5px; background: var(--arc-accent-subtle);">
+                                                                                                    <div class="h" style="gap: 3px;">
+                                                                                                        <Glyph Icon="@sessionRow.ExecutionDeviceIcon" Size="10" Style="align-self: center; color: var(--arc-accent);" />
+                                                                                                        <text class="t trim" style="font-size: 10.5px; font-weight: 600; color: var(--arc-accent); max-width: 116px;">@sessionRow.ExecutionDeviceName</text>
+                                                                                                    </div>
+                                                                                                </div>
+                                                                                            </div>
+                                                                                        }
+                                                                                        @if (!string.IsNullOrEmpty(sessionRow.Detail))
+                                                                                        {
+                                                                                            <text class="t trim secondary">@sessionRow.Detail</text>
+                                                                                        }
+                                                                                        @if (sessionRow.HasOrigin)
+                                                                                        {
+                                                                                            <text class="t trim secondary" style="color: var(--arc-accent);">@sessionRow.OriginText</text>
+                                                                                        }
+                                                                                        @if (sessionRow.HasPreview)
+                                                                                        {
+                                                                                            <text class="t trim preview @(sessionRow.IsWaiting ? "waiting" : "") @(sessionRow.IsError ? "error" : "")">@sessionRow.Preview</text>
+                                                                                        }
+                                                                                        @* Inline 1-tap ACP approval bar directly inside waiting session rows *@
+                                                                                        @if (inlineApproval is not null && inlineApproval is not null)
+                                                                                        {
+                                                                                            <div class="p sessionInlineApproval">
+                                                                                                <div class="v" style="gap: 6px;">
+                                                                                                    @if (inlineApproval.HasDetail)
+                                                                                                    {
+                                                                                                        <div class="p approvalCodeBox">
+                                                                                                            <text class="t wrap-text clamp" style="font-family: var(--arc-font-mono); font-size: 11px; line-clamp: 2;">@inlineApproval.Detail</text>
+                                                                                                        </div>
+                                                                                                    }
+                                                                                                    @if (inlineApproval.HasWarning)
+                                                                                                    {
+                                                                                                        <text class="t wrap-text" style="color: var(--arc-danger); font-size: 11px;">@inlineApproval.Warning</text>
+                                                                                                    }
+                                                                                                    <div class="@(!inlineApproval.IsBusy ? "" : "off") wrap" style="gap: 6px;">
+                                                                                                        @foreach (var inboxApprovalOption in inlineApproval.Options)
+                                                                                                        {
+                                                                                                            Watch(inboxApprovalOption);
+                                                                                                            <Tap @key="inboxApprovalOption" Class="approvalActionBtn @(inboxApprovalOption.IsAllow ? "allow" : "") @(inboxApprovalOption.IsReject ? "reject" : "")" OnClick="@Run(inboxApprovalOption.ChooseCommand)" Disabled="@Off(inboxApprovalOption.ChooseCommand)">
+                                                                                                                <text class="t">@inboxApprovalOption.Label</text>
+                                                                                                            </Tap>
+                                                                                                        }
+                                                                                                    </div>
+                                                                                                </div>
+                                                                                            </div>
+                                                                                        }
+                                                                                        @* Sub-agent children toggle pill *@
+                                                                                        @if (sessionRow.HasChildren)
+                                                                                        {
+                                                                                            <Tap Class="childrenToggleBtn" Style="align-self: start; min-height: 30px;" Label="@sessionRow.ChildrenCountLabel" OnClick="@Run(sessionRow.ToggleChildrenCommand)" Disabled="@Off(sessionRow.ToggleChildrenCommand)">
+                                                                                                <div class="p in">
+                                                                                                    <div class="h" style="gap: 4px;">
+                                                                                                        <Glyph Icon="@sessionRow.ChildrenBadgeIcon" Size="10" Style="align-self: center; color: var(--arc-text-secondary);" />
+                                                                                                        <text class="t" style="align-self: center;">@sessionRow.ChildrenCountLabel</text>
+                                                                                                    </div>
+                                                                                                </div>
+                                                                                            </Tap>
+                                                                                        }
+                                                                                    </div>
+                                                                                </div>
+                                                                            </MListItem>
+                                                                        }
+                                                                    </div>
+                                                                }
+                                                                @if (projectSection.IsDisplayedEmpty)
+                                                                {
+                                                                    <div class="g" style="margin: 11px 14px; grid-template-columns: minmax(0, 1fr) auto;">
+                                                                        <text class="t muted" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.WorkspaceEmpty)</text>
+                                                                        <Tap Class="inlineLinkBtn" Style="align-self: center; grid-column: 2; grid-row: 1;" OnClick="@Run(projectSection.AddSessionCommand)" Disabled="@Off(projectSection.AddSessionCommand)">
+                                                                            <text class="t">@L(MobileLangResourceKind.ProjectStartSession)</text>
+                                                                        </Tap>
+                                                                    </div>
+                                                                }
+                                                            </div>
+                                                        </div>
+                                                        <div class="p projectCardFooter">
+                                                            <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                                                                <div class="scroll-x" style="grid-column: 1; grid-row: 1;">
+                                                                    <div class="h" style="gap: 6px;">
+                                                                        <Tap Class="projectFooterBtn" OnClick="@Run(projectSection.OpenHubCommand)" Disabled="@Off(projectSection.OpenHubCommand)">
+                                                                            <div class="h" style="gap: 4px;">
+                                                                                <Glyph Icon="@ArcIcons.Sparkles" Size="12" Style="align-self: center;" />
+                                                                                <text class="t">@L(MobileLangResourceKind.ProjectHubAction)</text>
+                                                                            </div>
+                                                                        </Tap>
+                                                                        @if (projectSection.CanBrowseFiles)
+                                                                        {
+                                                                            <Tap Class="projectFooterBtn" OnClick="@Run(projectSection.BrowseFilesCommand)" Disabled="@Off(projectSection.BrowseFilesCommand)">
+                                                                                <div class="h" style="gap: 4px;">
+                                                                                    <Glyph Icon="@ArcIcons.Folder" Size="12" Style="align-self: center;" />
+                                                                                    <text class="t">@L(MobileLangResourceKind.ProjectActionFiles)</text>
+                                                                                </div>
+                                                                            </Tap>
+                                                                        }
+                                                                        @if (projectSection.CanViewChanges)
+                                                                        {
+                                                                            <Tap Class="projectFooterBtn" OnClick="@Run(projectSection.ViewChangesCommand)" Disabled="@Off(projectSection.ViewChangesCommand)">
+                                                                                <div class="h" style="gap: 4px;">
+                                                                                    <Glyph Icon="@ArcIcons.FileText" Size="12" Style="align-self: center;" />
+                                                                                    <text class="t">@L(MobileLangResourceKind.ProjectActionChanges)</text>
+                                                                                </div>
+                                                                            </Tap>
+                                                                        }
+                                                                        @if (projectSection.IsGitRepository)
+                                                                        {
+                                                                            <Tap Class="projectFooterBtn" OnClick="@Run(projectSection.NewBranchCommand)" Disabled="@Off(projectSection.NewBranchCommand)">
+                                                                                <div class="h" style="gap: 4px;">
+                                                                                    <Glyph Icon="@ArcIcons.GitBranch" Size="12" Style="align-self: center;" />
+                                                                                    <text class="t">@L(MobileLangResourceKind.WorkspaceNewBranchShort)</text>
+                                                                                </div>
+                                                                            </Tap>
+                                                                        }
+                                                                        @if (projectSection.CanMoveToGroup)
+                                                                        {
+                                                                            <Tap Class="projectFooterBtn" OnClick="@Run(projectSection.MoveToGroupCommand)" Disabled="@Off(projectSection.MoveToGroupCommand)">
+                                                                                <div class="h" style="gap: 4px;">
+                                                                                    @if (projectSection.HasGroupDot)
+                                                                                    {
+                                                                                        <div class="p" style="align-self: center; width: 7px; height: 7px; border-radius: 3.5px; @Css("background", projectSection.GroupDotBrush)"></div>
+                                                                                    }
+                                                                                    @if (!projectSection.HasGroupDot)
+                                                                                    {
+                                                                                        <Glyph Icon="@ArcIcons.FolderOpen" Size="12" Style="align-self: center;" />
+                                                                                    }
+                                                                                    <text class="t trim" style="max-width: 86px;">@projectSection.GroupActionLabel</text>
+                                                                                </div>
+                                                                            </Tap>
+                                                                        }
+                                                                    </div>
+                                                                </div>
+                                                                <Tap Class="projectFooterBtn primary" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(projectSection.AddSessionCommand)" Disabled="@Off(projectSection.AddSessionCommand)">
+                                                                    <div class="h" style="gap: 4px;">
+                                                                        <Glyph Icon="@ArcIcons.Plus" Size="12" Style="align-self: center;" />
+                                                                        <text class="t">@L(MobileLangResourceKind.ProjectActionSession)</text>
+                                                                    </div>
+                                                                </Tap>
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                }
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                        }
+                        @* Collapsible Desktop Project Groups *@
+                        @if (Vm.HasVisibleProjectGroups)
+                        {
+                            <div class="v" style="gap: 8px;">
+                                <div class="g" style="margin: 0 18px; grid-template-columns: minmax(0, 1fr) auto;">
+                                    <text class="t sectionHeader" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.ProjectGroupsHeader)</text>
+                                    @if (Vm.CanManageProjectGroups)
+                                    {
+                                        <Tap Class="inlineLinkBtn" Style="align-self: center; grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.OpenNewProjectGroupCommand)" Disabled="@Off(Vm.OpenNewProjectGroupCommand)">
+                                            <div class="h" style="gap: 4px;">
+                                                <Glyph Icon="@ArcIcons.Plus" Size="11" Style="align-self: center; color: var(--arc-accent);" />
+                                                <text class="t">@L(MobileLangResourceKind.ProjectGroupNewShort)</text>
+                                            </div>
+                                        </Tap>
+                                    }
+                                </div>
+                                <div data-name="ProjectGroupsList" class="v" style="margin: 0 16px; gap: 12px;">
+                                    @foreach (var projectGroupCard in Watch(Vm.VisibleProjectGroups))
+                                    {
+                                        Watch(projectGroupCard);
+                                        <div @key="projectGroupCard" class="p groupCapsule @(projectGroupCard.IsExpanded ? "open" : "")" style="@Css("border-color", projectGroupCard.ActiveBorderBrush)">
+                                            <div class="p">
+                                                @* Subtle group-tinted wash when expanded (matches Desktop ProjectGroupView) *@
+                                                @if (projectGroupCard.IsExpanded)
+                                                {
+                                                    <div class="p" style="@Css("background", projectGroupCard.ExpandedCapsuleBg)"></div>
+                                                }
+                                                <div class="v">
+                                                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 4px;">
+                                                        <Tap Class="cardHeaderBtn" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(projectGroupCard.ToggleExpandedCommand)" Disabled="@Off(projectGroupCard.ToggleExpandedCommand)">
+                                                            <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 11px;">
+                                                                @* Collapsed: Desktop 2x2 preview square; Expanded: Open folder in group color *@
+                                                                <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 38px; height: 38px;">
+                                                                    @if (!projectGroupCard.IsExpanded)
+                                                                    {
+                                                                        <ProjectGroup2x2View GroupColor="@projectGroupCard.GroupColor" HasError="@projectGroupCard.HasError" HasWaiting="@projectGroupCard.HasWaiting" HasWorking="@projectGroupCard.HasWorking" Members="@projectGroupCard.MemberProjects" />
+                                                                    }
+                                                                    @if (projectGroupCard.IsExpanded)
+                                                                    {
+                                                                        <div class="p" style="justify-self: center; align-self: center; width: 38px; height: 38px; border-radius: 10px; @Css("background", projectGroupCard.OpenFolderBg)">
+                                                                            <Glyph Icon="@ArcIcons.FolderOpen" Size="19" Style="justify-self: center; align-self: center; @Css("color", projectGroupCard.TintBrush)" />
+                                                                        </div>
+                                                                    }
+                                                                </div>
+                                                                <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                                                    <div class="g" style="align-self: start; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 6px;">
+                                                                        <text class="t trim projectCardTitle" style="align-self: center; grid-column: 1; grid-row: 1;">@projectGroupCard.Name</text>
+                                                                        <text class="t muted monoCount" style="align-self: center; grid-column: 2; grid-row: 1;">@projectGroupCard.CountText</text>
+                                                                        @if (projectGroupCard.IsMerged)
+                                                                        {
+                                                                            <div class="p groupMergeTag" style="align-self: center; grid-column: 3; grid-row: 1; @Css("background", projectGroupCard.OpenFolderBg)">
+                                                                                <div class="h" style="gap: 3px;">
+                                                                                    <Glyph Icon="@ArcIcons.Link" Size="10" Style="align-self: center; @Css("color", projectGroupCard.TintBrush)" />
+                                                                                    <text class="t" style="@Css("color", projectGroupCard.TintBrush)">@L(MobileLangResourceKind.ProjectGroupMergeBadge)</text>
+                                                                                </div>
+                                                                            </div>
+                                                                        }
+                                                                    </div>
+                                                                    <text class="t trim projectCardPath">@projectGroupCard.MemberPreviewText</text>
+                                                                </div>
+                                                            </div>
+                                                        </Tap>
+                                                        <div class="h" style="align-self: center; grid-column: 2; grid-row: 1; margin: 0 8px 0 0; gap: 4px;">
+                                                            @if (!projectGroupCard.IsExpanded)
+                                                            {
+                                                                <div class="p pill @(projectGroupCard.StatusIsWaiting ? "waiting" : "") @(projectGroupCard.StatusIsWorking ? "working" : "") @(projectGroupCard.StatusIsError ? "error" : "")" style="align-self: center;">
+                                                                    <div class="h" style="gap: 4px;">
+                                                                        @if (projectGroupCard.StatusIsWorking)
+                                                                        {
+                                                                            <Spinner Style="align-self: center;" />
+                                                                        }
+                                                                        <text class="t">@projectGroupCard.StatusPillText</text>
+                                                                    </div>
+                                                                </div>
+                                                            }
+                                                            @if (projectGroupCard.CanManage)
+                                                            {
+                                                                <Tap Class="projectChevronBtn" Style="align-self: center;" Label="@L(MobileLangResourceKind.ProjectGroupManageTitle)" OnClick="@Run(projectGroupCard.ManageCommand)" Disabled="@Off(projectGroupCard.ManageCommand)">
+                                                                    <div class="p in">
+                                                                        <Glyph Icon="@ArcIcons.Ellipsis" Size="15" Style="color: var(--arc-text-secondary);" />
+                                                                    </div>
+                                                                </Tap>
+                                                            }
+                                                            <Tap Class="projectChevronBtn" Style="align-self: center;" Label="@L(MobileLangResourceKind.ToggleExpand)" OnClick="@Run(projectGroupCard.ToggleExpandedCommand)" Disabled="@Off(projectGroupCard.ToggleExpandedCommand)">
+                                                                <div class="p in">
+                                                                    <Glyph Icon="@ArcIcons.ChevronDown" Size="15" Class="disclosure-chevron @(projectGroupCard.IsExpanded ? "expanded" : "")" Style="color: var(--arc-text-muted);" />
+                                                                </div>
+                                                            </Tap>
+                                                        </div>
+                                                    </div>
+                                                    @* Expanded body: MergeWorkspaces bar + lazily mounted member project cards (0 controls while collapsed) *@
+                                                    @if (projectGroupCard.IsExpanded)
+                                                    {
+                                                        <div class="v" style="margin: 0 10px 10px; gap: 9px;">
+                                                            @if (projectGroupCard.IsMerged)
+                                                            {
+                                                                <Tap Class="cardHeaderBtn" Style="padding: 0;" OnClick="@Run(projectGroupCard.ManageCommand)" Disabled="@Off(projectGroupCard.ManageCommand)">
+                                                                    <div class="p" style="border-radius: 10px; padding: 7px 10px; border-width: 1px; @Css("background", projectGroupCard.MergeBarBg) @Css("border-color", projectGroupCard.MergeBarBorder)">
+                                                                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 7px;">
+                                                                            <Glyph Icon="@ArcIcons.Link" Size="12" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; @Css("color", projectGroupCard.TintBrush)" />
+                                                                            <text class="t trim secondary" style="align-self: center; grid-column: 2; grid-row: 1;">@projectGroupCard.MergeBarText</text>
+                                                                            <Glyph Icon="@ArcIcons.ChevronRight" Size="12" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1; color: var(--arc-text-muted);" />
+                                                                        </div>
+                                                                    </div>
+                                                                </Tap>
+                                                            }
+                                                            @if (projectGroupCard.HasMembers)
+                                                            {
+                                                                <div class="v" style="gap: 10px;">
+                                                                    @foreach (var projectSection in Watch(projectGroupCard.MountedSections))
+                                                                    {
+                                                                        Watch(projectSection);
+                                                                        var project = Watch(projectSection.Project);
+                                                                        <div @key="projectSection" class="p projectCard @(projectSection.HasAttention ? "attention" : "") @(projectSection.HasErrorTone ? "error" : "")">
+                                                                            <div class="v">
+                                                                                @* Project card header: badge + title/branch/path + summary pill + quick "+" + chevron *@
+                                                                                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 4px;">
+                                                                                    <Tap Class="cardHeaderBtn" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(projectSection.ToggleExpandedCommand)" Disabled="@Off(projectSection.ToggleExpandedCommand)">
+                                                                                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 11px;">
+                                                                                            <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 38px; height: 38px;">
+                                                                                                <ProjectBadgeView BadgeCornerRadius="10" BadgeSize="38" IconSize="18" InitialFontSize="15" PixelSize="22" Project="@project" Style="justify-self: center; align-self: center;" />
+                                                                                                @if (projectSection.HasCornerBadge)
+                                                                                                {
+                                                                                                    <div class="p cornerBadge @(projectSection.CornerIsWaiting ? "waiting" : "") @(projectSection.CornerIsError ? "error" : "") @(projectSection.CornerIsWorking ? "working" : "")" style="justify-self: end; align-self: start;">
+                                                                                                        <text class="t" style="justify-self: center; align-self: center;">@projectSection.CornerBadgeText</text>
+                                                                                                    </div>
+                                                                                                }
+                                                                                            </div>
+                                                                                            <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                                                                                <div class="g" style="align-self: start; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                                                                                                    <text class="t trim projectCardTitle" style="align-self: center; grid-column: 1; grid-row: 1;">@projectSection.Name</text>
+                                                                                                    @if (projectSection.HasDefaultBranch)
+                                                                                                    {
+                                                                                                        <div class="p branchTag" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                                                                                            <div class="h" style="gap: 3px;">
+                                                                                                                <Glyph Icon="@ArcIcons.GitBranch" Size="10" Style="align-self: center; color: var(--arc-text-secondary);" />
+                                                                                                                <text class="t trim" style="align-self: center; max-width: 84px;">@projectSection.DefaultBranch</text>
+                                                                                                            </div>
+                                                                                                        </div>
+                                                                                                    }
+                                                                                                </div>
+                                                                                                <text class="t trim projectCardPath">@projectSection.SubtitleText</text>
+                                                                                            </div>
+                                                                                        </div>
+                                                                                    </Tap>
+                                                                                    <div class="h" style="align-self: center; grid-column: 2; grid-row: 1; margin: 0 10px 0 0; gap: 6px;">
+                                                                                        @if (!projectSection.IsExpanded)
+                                                                                        {
+                                                                                            <div class="p pill @(projectSection.SummaryIsWaiting ? "waiting" : "") @(projectSection.SummaryIsWorking ? "working" : "") @(projectSection.SummaryIsError ? "error" : "")" style="align-self: center;">
+                                                                                                <div class="h" style="gap: 4px;">
+                                                                                                    @if (projectSection.SummaryIsWorking)
+                                                                                                    {
+                                                                                                        <Spinner Style="align-self: center;" />
+                                                                                                    }
+                                                                                                    <text class="t">@projectSection.SummaryPillText</text>
+                                                                                                </div>
+                                                                                            </div>
+                                                                                        }
+                                                                                        @if (projectSection.IsExpanded)
+                                                                                        {
+                                                                                            <text class="t muted monoCount" style="align-self: center;">@projectSection.ExpandedCountText</text>
+                                                                                        }
+                                                                                        <Tap Class="projectPlusBtn" Style="align-self: center;" Label="@L(MobileLangResourceKind.NewSession)" OnClick="@Run(projectSection.AddSessionCommand)" Disabled="@Off(projectSection.AddSessionCommand)">
+                                                                                            <div class="p in">
+                                                                                                <Glyph Icon="@ArcIcons.Plus" Size="14" Style="color: var(--arc-accent);" />
+                                                                                            </div>
+                                                                                        </Tap>
+                                                                                        <Tap Class="projectChevronBtn" Style="align-self: center;" Label="@L(MobileLangResourceKind.ToggleExpand)" OnClick="@Run(projectSection.ToggleExpandedCommand)" Disabled="@Off(projectSection.ToggleExpandedCommand)">
+                                                                                            <div class="p in">
+                                                                                                <Glyph Icon="@ArcIcons.ChevronDown" Size="15" Class="disclosure-chevron @(projectSection.IsExpanded ? "expanded" : "")" Style="color: var(--arc-text-muted);" />
+                                                                                            </div>
+                                                                                        </Tap>
+                                                                                    </div>
+                                                                                </div>
+                                                                                @* Collapsible body: inline workspace tabs, session list, and project footer actions *@
+                                                                                @if (projectSection.IsExpanded)
+                                                                                {
+                                                                                    <div class="v">
+                                                                                        @if (projectSection.HasWorkspaces)
+                                                                                        {
+                                                                                            <div class="p projectWsBar">
+                                                                                                <div class="scroll-x">
+                                                                                                    <div class="h" style="gap: 6px;">
+                                                                                                        <div class="h" style="gap: 6px;">
+                                                                                                            @foreach (var workspaceTab in Watch(projectSection.WorkspaceTabs))
+                                                                                                            {
+                                                                                                                Watch(workspaceTab);
+                                                                                                                <Tap @key="workspaceTab" Class="wsTabBtn @(workspaceTab.IsSelected ? "active" : "") @(workspaceTab.IsWorktree ? "worktree" : "")" OnClick="@Run(workspaceTab.SelectCommand)" Disabled="@Off(workspaceTab.SelectCommand)">
+                                                                                                                    <div class="h" style="gap: 4px;">
+                                                                                                                        @if (workspaceTab.IsDefault)
+                                                                                                                        {
+                                                                                                                            <Glyph Icon="@ArcIcons.Folder" Size="11" Style="align-self: center;" />
+                                                                                                                        }
+                                                                                                                        @if (workspaceTab.IsWorktree)
+                                                                                                                        {
+                                                                                                                            <Glyph Icon="@ArcIcons.GitBranch" Size="11" Style="align-self: center;" />
+                                                                                                                        }
+                                                                                                                        @if (workspaceTab.IsDelegated)
+                                                                                                                        {
+                                                                                                                            <Glyph Icon="@ArcIcons.Sparkles" Size="11" Style="align-self: center;" />
+                                                                                                                        }
+                                                                                                                        <text class="t trim" style="max-width: 136px;">@workspaceTab.Label</text>
+                                                                                                                    </div>
+                                                                                                                </Tap>
+                                                                                                            }
+                                                                                                        </div>
+                                                                                                        <Tap Class="wsTabBtn newBranch" OnClick="@Run(projectSection.NewBranchCommand)" Disabled="@Off(projectSection.NewBranchCommand)">
+                                                                                                            <div class="h" style="gap: 4px;">
+                                                                                                                <Glyph Icon="@ArcIcons.Plus" Size="11" Style="align-self: center;" />
+                                                                                                                <text class="t">@L(MobileLangResourceKind.WorkspaceNewBranchShort)</text>
+                                                                                                            </div>
+                                                                                                        </Tap>
+                                                                                                    </div>
+                                                                                                </div>
+                                                                                            </div>
+                                                                                        }
+                                                                                        <div class="p projectSessionList">
+                                                                                            <div class="p">
+                                                                                                @if (projectSection.HasDisplayedSessions)
+                                                                                                {
+                                                                                                    <div class="v">
+                                                                                                        @foreach (var sessionRow in Watch(projectSection.DisplayedSessions))
+                                                                                                        {
+                                                                                                            Watch(sessionRow);
+                                                                                                            var inlineApproval = Watch(sessionRow.InlineApproval);
+                                                                                                            <MListItem @key="sessionRow" HoldKey="@HoldKey(sessionRow)" ShowChevron="@true" Class="cardSessionRow @(sessionRow.IsChildRow ? "childRow" : "")" OnClick="@Run(sessionRow.OpenCommand)" Disabled="@Off(sessionRow.OpenCommand)">
+                                                                                                                <Trailing>
+                                                                                                                    <div class="h" style="align-self: center; gap: 5px;">
+                                                                                                                        @if (sessionRow.HasStatus)
+                                                                                                                        {
+                                                                                                                            <div class="p pill compact @(sessionRow.IsWaiting ? "waiting" : "") @(sessionRow.IsWorking ? "working" : "") @(sessionRow.IsError ? "error" : "")" style="align-self: center;">
+                                                                                                                                <div class="h" style="gap: 4px;">
+                                                                                                                                    @if (sessionRow.IsWorking)
+                                                                                                                                    {
+                                                                                                                                        <Spinner Style="align-self: center;" />
+                                                                                                                                    }
+                                                                                                                                    <text class="t">@sessionRow.StatusText</text>
+                                                                                                                                </div>
+                                                                                                                            </div>
+                                                                                                                        }
+                                                                                                                    </div>
+                                                                                                                </Trailing>
+                                                                                                                <div class="g" style="margin: 4px 0; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px;">
+                                                                                                                    <div class="p" style="align-self: start; grid-column: 1; grid-row: 1; margin: 2px 0 0;">
+                                                                                                                        @if (sessionRow.IsAgent)
+                                                                                                                        {
+                                                                                                                            <div class="mark" style="justify-self: center; align-self: center;"><AgentIcon AgentId="@sessionRow.AgentId" AgentName="@sessionRow.AgentName" Size="28" /></div>
+                                                                                                                        }
+                                                                                                                        @if (sessionRow.IsTerminal)
+                                                                                                                        {
+                                                                                                                            <div class="p badge" style="justify-self: center; align-self: center;">
+                                                                                                                                <Glyph Icon="@ArcIcons.Terminal" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                                                                                                            </div>
+                                                                                                                        }
+                                                                                                                    </div>
+                                                                                                                    <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 3px;">
+                                                                                                                        <div class="g" style="align-self: start; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 5px;">
+                                                                                                                            <text class="t trim sessionTitle" style="align-self: center; grid-column: 1; grid-row: 1;">@sessionRow.Title</text>
+                                                                                                                            @if (sessionRow.IsGui)
+                                                                                                                            {
+                                                                                                                                <div class="p guiTag" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                                                                                                                    <text class="t">@L(MobileLangResourceKind.GuiBadge)</text>
+                                                                                                                                </div>
+                                                                                                                            }
+                                                                                                                            @if (sessionRow.HasWorkspace)
+                                                                                                                            {
+                                                                                                                                <div class="p wsPill" style="align-self: center; grid-column: 3; grid-row: 1;">
+                                                                                                                                    <text class="t trim" style="max-width: 92px;">@sessionRow.WorkspaceBadgeText</text>
+                                                                                                                                </div>
+                                                                                                                            }
+                                                                                                                        </div>
+                                                                                                                        @if (sessionRow.HasExecutionDevice)
+                                                                                                                        {
+                                                                                                                            <div class="h" style="gap: 6px;">
+                                                                                                                                <div class="p" style="border-radius: 5px; padding: 1px 5px; background: var(--arc-accent-subtle);">
+                                                                                                                                    <div class="h" style="gap: 3px;">
+                                                                                                                                        <Glyph Icon="@sessionRow.ExecutionDeviceIcon" Size="10" Style="align-self: center; color: var(--arc-accent);" />
+                                                                                                                                        <text class="t trim" style="font-size: 10.5px; font-weight: 600; color: var(--arc-accent); max-width: 116px;">@sessionRow.ExecutionDeviceName</text>
+                                                                                                                                    </div>
+                                                                                                                                </div>
+                                                                                                                            </div>
+                                                                                                                        }
+                                                                                                                        @if (!string.IsNullOrEmpty(sessionRow.Detail))
+                                                                                                                        {
+                                                                                                                            <text class="t trim secondary">@sessionRow.Detail</text>
+                                                                                                                        }
+                                                                                                                        @if (sessionRow.HasOrigin)
+                                                                                                                        {
+                                                                                                                            <text class="t trim secondary" style="color: var(--arc-accent);">@sessionRow.OriginText</text>
+                                                                                                                        }
+                                                                                                                        @if (sessionRow.HasPreview)
+                                                                                                                        {
+                                                                                                                            <text class="t trim preview @(sessionRow.IsWaiting ? "waiting" : "") @(sessionRow.IsError ? "error" : "")">@sessionRow.Preview</text>
+                                                                                                                        }
+                                                                                                                        @* Inline 1-tap ACP approval bar directly inside waiting session rows *@
+                                                                                                                        @if (inlineApproval is not null && inlineApproval is not null)
+                                                                                                                        {
+                                                                                                                            <div class="p sessionInlineApproval">
+                                                                                                                                <div class="v" style="gap: 6px;">
+                                                                                                                                    @if (inlineApproval.HasDetail)
+                                                                                                                                    {
+                                                                                                                                        <div class="p approvalCodeBox">
+                                                                                                                                            <text class="t wrap-text clamp" style="font-family: var(--arc-font-mono); font-size: 11px; line-clamp: 2;">@inlineApproval.Detail</text>
+                                                                                                                                        </div>
+                                                                                                                                    }
+                                                                                                                                    @if (inlineApproval.HasWarning)
+                                                                                                                                    {
+                                                                                                                                        <text class="t wrap-text" style="color: var(--arc-danger); font-size: 11px;">@inlineApproval.Warning</text>
+                                                                                                                                    }
+                                                                                                                                    <div class="@(!inlineApproval.IsBusy ? "" : "off") wrap" style="gap: 6px;">
+                                                                                                                                        @foreach (var inboxApprovalOption in inlineApproval.Options)
+                                                                                                                                        {
+                                                                                                                                            Watch(inboxApprovalOption);
+                                                                                                                                            <Tap @key="inboxApprovalOption" Class="approvalActionBtn @(inboxApprovalOption.IsAllow ? "allow" : "") @(inboxApprovalOption.IsReject ? "reject" : "")" OnClick="@Run(inboxApprovalOption.ChooseCommand)" Disabled="@Off(inboxApprovalOption.ChooseCommand)">
+                                                                                                                                                <text class="t">@inboxApprovalOption.Label</text>
+                                                                                                                                            </Tap>
+                                                                                                                                        }
+                                                                                                                                    </div>
+                                                                                                                                </div>
+                                                                                                                            </div>
+                                                                                                                        }
+                                                                                                                        @* Sub-agent children toggle pill *@
+                                                                                                                        @if (sessionRow.HasChildren)
+                                                                                                                        {
+                                                                                                                            <Tap Class="childrenToggleBtn" Style="align-self: start; min-height: 30px;" Label="@sessionRow.ChildrenCountLabel" OnClick="@Run(sessionRow.ToggleChildrenCommand)" Disabled="@Off(sessionRow.ToggleChildrenCommand)">
+                                                                                                                                <div class="p in">
+                                                                                                                                    <div class="h" style="gap: 4px;">
+                                                                                                                                        <Glyph Icon="@sessionRow.ChildrenBadgeIcon" Size="10" Style="align-self: center; color: var(--arc-text-secondary);" />
+                                                                                                                                        <text class="t" style="align-self: center;">@sessionRow.ChildrenCountLabel</text>
+                                                                                                                                    </div>
+                                                                                                                                </div>
+                                                                                                                            </Tap>
+                                                                                                                        }
+                                                                                                                    </div>
+                                                                                                                </div>
+                                                                                                            </MListItem>
+                                                                                                        }
+                                                                                                    </div>
+                                                                                                }
+                                                                                                @if (projectSection.IsDisplayedEmpty)
+                                                                                                {
+                                                                                                    <div class="g" style="margin: 11px 14px; grid-template-columns: minmax(0, 1fr) auto;">
+                                                                                                        <text class="t muted" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.WorkspaceEmpty)</text>
+                                                                                                        <Tap Class="inlineLinkBtn" Style="align-self: center; grid-column: 2; grid-row: 1;" OnClick="@Run(projectSection.AddSessionCommand)" Disabled="@Off(projectSection.AddSessionCommand)">
+                                                                                                            <text class="t">@L(MobileLangResourceKind.ProjectStartSession)</text>
+                                                                                                        </Tap>
+                                                                                                    </div>
+                                                                                                }
+                                                                                            </div>
+                                                                                        </div>
+                                                                                        <div class="p projectCardFooter">
+                                                                                            <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                                                                                                <div class="scroll-x" style="grid-column: 1; grid-row: 1;">
+                                                                                                    <div class="h" style="gap: 6px;">
+                                                                                                        <Tap Class="projectFooterBtn" OnClick="@Run(projectSection.OpenHubCommand)" Disabled="@Off(projectSection.OpenHubCommand)">
+                                                                                                            <div class="h" style="gap: 4px;">
+                                                                                                                <Glyph Icon="@ArcIcons.Sparkles" Size="12" Style="align-self: center;" />
+                                                                                                                <text class="t">@L(MobileLangResourceKind.ProjectHubAction)</text>
+                                                                                                            </div>
+                                                                                                        </Tap>
+                                                                                                        @if (projectSection.CanBrowseFiles)
+                                                                                                        {
+                                                                                                            <Tap Class="projectFooterBtn" OnClick="@Run(projectSection.BrowseFilesCommand)" Disabled="@Off(projectSection.BrowseFilesCommand)">
+                                                                                                                <div class="h" style="gap: 4px;">
+                                                                                                                    <Glyph Icon="@ArcIcons.Folder" Size="12" Style="align-self: center;" />
+                                                                                                                    <text class="t">@L(MobileLangResourceKind.ProjectActionFiles)</text>
+                                                                                                                </div>
+                                                                                                            </Tap>
+                                                                                                        }
+                                                                                                        @if (projectSection.CanViewChanges)
+                                                                                                        {
+                                                                                                            <Tap Class="projectFooterBtn" OnClick="@Run(projectSection.ViewChangesCommand)" Disabled="@Off(projectSection.ViewChangesCommand)">
+                                                                                                                <div class="h" style="gap: 4px;">
+                                                                                                                    <Glyph Icon="@ArcIcons.FileText" Size="12" Style="align-self: center;" />
+                                                                                                                    <text class="t">@L(MobileLangResourceKind.ProjectActionChanges)</text>
+                                                                                                                </div>
+                                                                                                            </Tap>
+                                                                                                        }
+                                                                                                        @if (projectSection.IsGitRepository)
+                                                                                                        {
+                                                                                                            <Tap Class="projectFooterBtn" OnClick="@Run(projectSection.NewBranchCommand)" Disabled="@Off(projectSection.NewBranchCommand)">
+                                                                                                                <div class="h" style="gap: 4px;">
+                                                                                                                    <Glyph Icon="@ArcIcons.GitBranch" Size="12" Style="align-self: center;" />
+                                                                                                                    <text class="t">@L(MobileLangResourceKind.WorkspaceNewBranchShort)</text>
+                                                                                                                </div>
+                                                                                                            </Tap>
+                                                                                                        }
+                                                                                                        @if (projectSection.CanMoveToGroup)
+                                                                                                        {
+                                                                                                            <Tap Class="projectFooterBtn" OnClick="@Run(projectSection.MoveToGroupCommand)" Disabled="@Off(projectSection.MoveToGroupCommand)">
+                                                                                                                <div class="h" style="gap: 4px;">
+                                                                                                                    @if (projectSection.HasGroupDot)
+                                                                                                                    {
+                                                                                                                        <div class="p" style="align-self: center; width: 7px; height: 7px; border-radius: 3.5px; @Css("background", projectSection.GroupDotBrush)"></div>
+                                                                                                                    }
+                                                                                                                    @if (!projectSection.HasGroupDot)
+                                                                                                                    {
+                                                                                                                        <Glyph Icon="@ArcIcons.FolderOpen" Size="12" Style="align-self: center;" />
+                                                                                                                    }
+                                                                                                                    <text class="t trim" style="max-width: 86px;">@projectSection.GroupActionLabel</text>
+                                                                                                                </div>
+                                                                                                            </Tap>
+                                                                                                        }
+                                                                                                    </div>
+                                                                                                </div>
+                                                                                                <Tap Class="projectFooterBtn primary" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(projectSection.AddSessionCommand)" Disabled="@Off(projectSection.AddSessionCommand)">
+                                                                                                    <div class="h" style="gap: 4px;">
+                                                                                                        <Glyph Icon="@ArcIcons.Plus" Size="12" Style="align-self: center;" />
+                                                                                                        <text class="t">@L(MobileLangResourceKind.ProjectActionSession)</text>
+                                                                                                    </div>
+                                                                                                </Tap>
+                                                                                            </div>
+                                                                                        </div>
+                                                                                    </div>
+                                                                                }
+                                                                            </div>
+                                                                        </div>
+                                                                    }
+                                                                </div>
+                                                            }
+                                                            @if (projectGroupCard.IsEmptyGroup)
+                                                            {
+                                                                <div class="p emptyCard">
+                                                                    <text class="t wrap-text muted">@L(MobileLangResourceKind.ProjectGroupEmptyHint)</text>
+                                                                </div>
+                                                            }
+                                                        </div>
+                                                    }
+                                                </div>
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+                @* Flat project cards (used in zero-group degradation mode OR single-group/ungrouped focused view) *@
+                @if (Vm.ShowFlatSections)
+                {
+                    <div data-name="Sections" class="v" style="margin: 0 16px; gap: 12px;">
+                        @foreach (var projectSection in Watch(Vm.FlatDisplayedSections))
+                        {
+                            Watch(projectSection);
+                            var project = Watch(projectSection.Project);
+                            <div @key="projectSection" class="p projectCard @(projectSection.HasAttention ? "attention" : "") @(projectSection.HasErrorTone ? "error" : "")">
+                                <div class="v">
+                                    @* Project card header: badge + title/branch/path + summary pill + quick "+" + chevron *@
+                                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 4px;">
+                                        <Tap Class="cardHeaderBtn" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(projectSection.ToggleExpandedCommand)" Disabled="@Off(projectSection.ToggleExpandedCommand)">
+                                            <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 11px;">
+                                                <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 38px; height: 38px;">
+                                                    <ProjectBadgeView BadgeCornerRadius="10" BadgeSize="38" IconSize="18" InitialFontSize="15" PixelSize="22" Project="@project" Style="justify-self: center; align-self: center;" />
+                                                    @if (projectSection.HasCornerBadge)
+                                                    {
+                                                        <div class="p cornerBadge @(projectSection.CornerIsWaiting ? "waiting" : "") @(projectSection.CornerIsError ? "error" : "") @(projectSection.CornerIsWorking ? "working" : "")" style="justify-self: end; align-self: start;">
+                                                            <text class="t" style="justify-self: center; align-self: center;">@projectSection.CornerBadgeText</text>
+                                                        </div>
+                                                    }
+                                                </div>
+                                                <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                                    <div class="g" style="align-self: start; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                                                        <text class="t trim projectCardTitle" style="align-self: center; grid-column: 1; grid-row: 1;">@projectSection.Name</text>
+                                                        @if (projectSection.HasDefaultBranch)
+                                                        {
+                                                            <div class="p branchTag" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                                                <div class="h" style="gap: 3px;">
+                                                                    <Glyph Icon="@ArcIcons.GitBranch" Size="10" Style="align-self: center; color: var(--arc-text-secondary);" />
+                                                                    <text class="t trim" style="align-self: center; max-width: 84px;">@projectSection.DefaultBranch</text>
+                                                                </div>
+                                                            </div>
+                                                        }
+                                                    </div>
+                                                    <text class="t trim projectCardPath">@projectSection.SubtitleText</text>
+                                                </div>
+                                            </div>
+                                        </Tap>
+                                        <div class="h" style="align-self: center; grid-column: 2; grid-row: 1; margin: 0 10px 0 0; gap: 6px;">
+                                            @if (!projectSection.IsExpanded)
+                                            {
+                                                <div class="p pill @(projectSection.SummaryIsWaiting ? "waiting" : "") @(projectSection.SummaryIsWorking ? "working" : "") @(projectSection.SummaryIsError ? "error" : "")" style="align-self: center;">
+                                                    <div class="h" style="gap: 4px;">
+                                                        @if (projectSection.SummaryIsWorking)
+                                                        {
+                                                            <Spinner Style="align-self: center;" />
+                                                        }
+                                                        <text class="t">@projectSection.SummaryPillText</text>
+                                                    </div>
+                                                </div>
+                                            }
+                                            @if (projectSection.IsExpanded)
+                                            {
+                                                <text class="t muted monoCount" style="align-self: center;">@projectSection.ExpandedCountText</text>
+                                            }
+                                            <Tap Class="projectPlusBtn" Style="align-self: center;" Label="@L(MobileLangResourceKind.NewSession)" OnClick="@Run(projectSection.AddSessionCommand)" Disabled="@Off(projectSection.AddSessionCommand)">
+                                                <div class="p in">
+                                                    <Glyph Icon="@ArcIcons.Plus" Size="14" Style="color: var(--arc-accent);" />
+                                                </div>
+                                            </Tap>
+                                            <Tap Class="projectChevronBtn" Style="align-self: center;" Label="@L(MobileLangResourceKind.ToggleExpand)" OnClick="@Run(projectSection.ToggleExpandedCommand)" Disabled="@Off(projectSection.ToggleExpandedCommand)">
+                                                <div class="p in">
+                                                    <Glyph Icon="@ArcIcons.ChevronDown" Size="15" Class="disclosure-chevron @(projectSection.IsExpanded ? "expanded" : "")" Style="color: var(--arc-text-muted);" />
+                                                </div>
+                                            </Tap>
+                                        </div>
+                                    </div>
+                                    @* Collapsible body: inline workspace tabs, session list, and project footer actions *@
+                                    @if (projectSection.IsExpanded)
+                                    {
+                                        <div class="v">
+                                            @if (projectSection.HasWorkspaces)
+                                            {
+                                                <div class="p projectWsBar">
+                                                    <div class="scroll-x">
+                                                        <div class="h" style="gap: 6px;">
+                                                            <div class="h" style="gap: 6px;">
+                                                                @foreach (var workspaceTab in Watch(projectSection.WorkspaceTabs))
+                                                                {
+                                                                    Watch(workspaceTab);
+                                                                    <Tap @key="workspaceTab" Class="wsTabBtn @(workspaceTab.IsSelected ? "active" : "") @(workspaceTab.IsWorktree ? "worktree" : "")" OnClick="@Run(workspaceTab.SelectCommand)" Disabled="@Off(workspaceTab.SelectCommand)">
+                                                                        <div class="h" style="gap: 4px;">
+                                                                            @if (workspaceTab.IsDefault)
+                                                                            {
+                                                                                <Glyph Icon="@ArcIcons.Folder" Size="11" Style="align-self: center;" />
+                                                                            }
+                                                                            @if (workspaceTab.IsWorktree)
+                                                                            {
+                                                                                <Glyph Icon="@ArcIcons.GitBranch" Size="11" Style="align-self: center;" />
+                                                                            }
+                                                                            @if (workspaceTab.IsDelegated)
+                                                                            {
+                                                                                <Glyph Icon="@ArcIcons.Sparkles" Size="11" Style="align-self: center;" />
+                                                                            }
+                                                                            <text class="t trim" style="max-width: 136px;">@workspaceTab.Label</text>
+                                                                        </div>
+                                                                    </Tap>
+                                                                }
+                                                            </div>
+                                                            <Tap Class="wsTabBtn newBranch" OnClick="@Run(projectSection.NewBranchCommand)" Disabled="@Off(projectSection.NewBranchCommand)">
+                                                                <div class="h" style="gap: 4px;">
+                                                                    <Glyph Icon="@ArcIcons.Plus" Size="11" Style="align-self: center;" />
+                                                                    <text class="t">@L(MobileLangResourceKind.WorkspaceNewBranchShort)</text>
+                                                                </div>
+                                                            </Tap>
+                                                        </div>
+                                                    </div>
+                                                </div>
+                                            }
+                                            <div class="p projectSessionList">
+                                                <div class="p">
+                                                    @if (projectSection.HasDisplayedSessions)
+                                                    {
+                                                        <div class="v">
+                                                            @foreach (var sessionRow in Watch(projectSection.DisplayedSessions))
+                                                            {
+                                                                Watch(sessionRow);
+                                                                var inlineApproval = Watch(sessionRow.InlineApproval);
+                                                                <MListItem @key="sessionRow" HoldKey="@HoldKey(sessionRow)" ShowChevron="@true" Class="cardSessionRow @(sessionRow.IsChildRow ? "childRow" : "")" OnClick="@Run(sessionRow.OpenCommand)" Disabled="@Off(sessionRow.OpenCommand)">
+                                                                    <Trailing>
+                                                                        <div class="h" style="align-self: center; gap: 5px;">
+                                                                            @if (sessionRow.HasStatus)
+                                                                            {
+                                                                                <div class="p pill compact @(sessionRow.IsWaiting ? "waiting" : "") @(sessionRow.IsWorking ? "working" : "") @(sessionRow.IsError ? "error" : "")" style="align-self: center;">
+                                                                                    <div class="h" style="gap: 4px;">
+                                                                                        @if (sessionRow.IsWorking)
+                                                                                        {
+                                                                                            <Spinner Style="align-self: center;" />
+                                                                                        }
+                                                                                        <text class="t">@sessionRow.StatusText</text>
+                                                                                    </div>
+                                                                                </div>
+                                                                            }
+                                                                        </div>
+                                                                    </Trailing>
+                                                                    <div class="g" style="margin: 4px 0; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px;">
+                                                                        <div class="p" style="align-self: start; grid-column: 1; grid-row: 1; margin: 2px 0 0;">
+                                                                            @if (sessionRow.IsAgent)
+                                                                            {
+                                                                                <div class="mark" style="justify-self: center; align-self: center;"><AgentIcon AgentId="@sessionRow.AgentId" AgentName="@sessionRow.AgentName" Size="28" /></div>
+                                                                            }
+                                                                            @if (sessionRow.IsTerminal)
+                                                                            {
+                                                                                <div class="p badge" style="justify-self: center; align-self: center;">
+                                                                                    <Glyph Icon="@ArcIcons.Terminal" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                                                                </div>
+                                                                            }
+                                                                        </div>
+                                                                        <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 3px;">
+                                                                            <div class="g" style="align-self: start; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 5px;">
+                                                                                <text class="t trim sessionTitle" style="align-self: center; grid-column: 1; grid-row: 1;">@sessionRow.Title</text>
+                                                                                @if (sessionRow.IsGui)
+                                                                                {
+                                                                                    <div class="p guiTag" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                                                                        <text class="t">@L(MobileLangResourceKind.GuiBadge)</text>
+                                                                                    </div>
+                                                                                }
+                                                                                @if (sessionRow.HasWorkspace)
+                                                                                {
+                                                                                    <div class="p wsPill" style="align-self: center; grid-column: 3; grid-row: 1;">
+                                                                                        <text class="t trim" style="max-width: 92px;">@sessionRow.WorkspaceBadgeText</text>
+                                                                                    </div>
+                                                                                }
+                                                                            </div>
+                                                                            @if (sessionRow.HasExecutionDevice)
+                                                                            {
+                                                                                <div class="h" style="gap: 6px;">
+                                                                                    <div class="p" style="border-radius: 5px; padding: 1px 5px; background: var(--arc-accent-subtle);">
+                                                                                        <div class="h" style="gap: 3px;">
+                                                                                            <Glyph Icon="@sessionRow.ExecutionDeviceIcon" Size="10" Style="align-self: center; color: var(--arc-accent);" />
+                                                                                            <text class="t trim" style="font-size: 10.5px; font-weight: 600; color: var(--arc-accent); max-width: 116px;">@sessionRow.ExecutionDeviceName</text>
+                                                                                        </div>
+                                                                                    </div>
+                                                                                </div>
+                                                                            }
+                                                                            @if (!string.IsNullOrEmpty(sessionRow.Detail))
+                                                                            {
+                                                                                <text class="t trim secondary">@sessionRow.Detail</text>
+                                                                            }
+                                                                            @if (sessionRow.HasOrigin)
+                                                                            {
+                                                                                <text class="t trim secondary" style="color: var(--arc-accent);">@sessionRow.OriginText</text>
+                                                                            }
+                                                                            @if (sessionRow.HasPreview)
+                                                                            {
+                                                                                <text class="t trim preview @(sessionRow.IsWaiting ? "waiting" : "") @(sessionRow.IsError ? "error" : "")">@sessionRow.Preview</text>
+                                                                            }
+                                                                            @* Inline 1-tap ACP approval bar directly inside waiting session rows *@
+                                                                            @if (inlineApproval is not null && inlineApproval is not null)
+                                                                            {
+                                                                                <div class="p sessionInlineApproval">
+                                                                                    <div class="v" style="gap: 6px;">
+                                                                                        @if (inlineApproval.HasDetail)
+                                                                                        {
+                                                                                            <div class="p approvalCodeBox">
+                                                                                                <text class="t wrap-text clamp" style="font-family: var(--arc-font-mono); font-size: 11px; line-clamp: 2;">@inlineApproval.Detail</text>
+                                                                                            </div>
+                                                                                        }
+                                                                                        @if (inlineApproval.HasWarning)
+                                                                                        {
+                                                                                            <text class="t wrap-text" style="color: var(--arc-danger); font-size: 11px;">@inlineApproval.Warning</text>
+                                                                                        }
+                                                                                        <div class="@(!inlineApproval.IsBusy ? "" : "off") wrap" style="gap: 6px;">
+                                                                                            @foreach (var inboxApprovalOption in inlineApproval.Options)
+                                                                                            {
+                                                                                                Watch(inboxApprovalOption);
+                                                                                                <Tap @key="inboxApprovalOption" Class="approvalActionBtn @(inboxApprovalOption.IsAllow ? "allow" : "") @(inboxApprovalOption.IsReject ? "reject" : "")" OnClick="@Run(inboxApprovalOption.ChooseCommand)" Disabled="@Off(inboxApprovalOption.ChooseCommand)">
+                                                                                                    <text class="t">@inboxApprovalOption.Label</text>
+                                                                                                </Tap>
+                                                                                            }
+                                                                                        </div>
+                                                                                    </div>
+                                                                                </div>
+                                                                            }
+                                                                            @* Sub-agent children toggle pill *@
+                                                                            @if (sessionRow.HasChildren)
+                                                                            {
+                                                                                <Tap Class="childrenToggleBtn" Style="align-self: start; min-height: 30px;" Label="@sessionRow.ChildrenCountLabel" OnClick="@Run(sessionRow.ToggleChildrenCommand)" Disabled="@Off(sessionRow.ToggleChildrenCommand)">
+                                                                                    <div class="p in">
+                                                                                        <div class="h" style="gap: 4px;">
+                                                                                            <Glyph Icon="@sessionRow.ChildrenBadgeIcon" Size="10" Style="align-self: center; color: var(--arc-text-secondary);" />
+                                                                                            <text class="t" style="align-self: center;">@sessionRow.ChildrenCountLabel</text>
+                                                                                        </div>
+                                                                                    </div>
+                                                                                </Tap>
+                                                                            }
+                                                                        </div>
+                                                                    </div>
+                                                                </MListItem>
+                                                            }
+                                                        </div>
+                                                    }
+                                                    @if (projectSection.IsDisplayedEmpty)
+                                                    {
+                                                        <div class="g" style="margin: 11px 14px; grid-template-columns: minmax(0, 1fr) auto;">
+                                                            <text class="t muted" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.WorkspaceEmpty)</text>
+                                                            <Tap Class="inlineLinkBtn" Style="align-self: center; grid-column: 2; grid-row: 1;" OnClick="@Run(projectSection.AddSessionCommand)" Disabled="@Off(projectSection.AddSessionCommand)">
+                                                                <text class="t">@L(MobileLangResourceKind.ProjectStartSession)</text>
+                                                            </Tap>
+                                                        </div>
+                                                    }
+                                                </div>
+                                            </div>
+                                            <div class="p projectCardFooter">
+                                                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                                                    <div class="scroll-x" style="grid-column: 1; grid-row: 1;">
+                                                        <div class="h" style="gap: 6px;">
+                                                            <Tap Class="projectFooterBtn" OnClick="@Run(projectSection.OpenHubCommand)" Disabled="@Off(projectSection.OpenHubCommand)">
+                                                                <div class="h" style="gap: 4px;">
+                                                                    <Glyph Icon="@ArcIcons.Sparkles" Size="12" Style="align-self: center;" />
+                                                                    <text class="t">@L(MobileLangResourceKind.ProjectHubAction)</text>
+                                                                </div>
+                                                            </Tap>
+                                                            @if (projectSection.CanBrowseFiles)
+                                                            {
+                                                                <Tap Class="projectFooterBtn" OnClick="@Run(projectSection.BrowseFilesCommand)" Disabled="@Off(projectSection.BrowseFilesCommand)">
+                                                                    <div class="h" style="gap: 4px;">
+                                                                        <Glyph Icon="@ArcIcons.Folder" Size="12" Style="align-self: center;" />
+                                                                        <text class="t">@L(MobileLangResourceKind.ProjectActionFiles)</text>
+                                                                    </div>
+                                                                </Tap>
+                                                            }
+                                                            @if (projectSection.CanViewChanges)
+                                                            {
+                                                                <Tap Class="projectFooterBtn" OnClick="@Run(projectSection.ViewChangesCommand)" Disabled="@Off(projectSection.ViewChangesCommand)">
+                                                                    <div class="h" style="gap: 4px;">
+                                                                        <Glyph Icon="@ArcIcons.FileText" Size="12" Style="align-self: center;" />
+                                                                        <text class="t">@L(MobileLangResourceKind.ProjectActionChanges)</text>
+                                                                    </div>
+                                                                </Tap>
+                                                            }
+                                                            @if (projectSection.IsGitRepository)
+                                                            {
+                                                                <Tap Class="projectFooterBtn" OnClick="@Run(projectSection.NewBranchCommand)" Disabled="@Off(projectSection.NewBranchCommand)">
+                                                                    <div class="h" style="gap: 4px;">
+                                                                        <Glyph Icon="@ArcIcons.GitBranch" Size="12" Style="align-self: center;" />
+                                                                        <text class="t">@L(MobileLangResourceKind.WorkspaceNewBranchShort)</text>
+                                                                    </div>
+                                                                </Tap>
+                                                            }
+                                                            @if (projectSection.CanMoveToGroup)
+                                                            {
+                                                                <Tap Class="projectFooterBtn" OnClick="@Run(projectSection.MoveToGroupCommand)" Disabled="@Off(projectSection.MoveToGroupCommand)">
+                                                                    <div class="h" style="gap: 4px;">
+                                                                        @if (projectSection.HasGroupDot)
+                                                                        {
+                                                                            <div class="p" style="align-self: center; width: 7px; height: 7px; border-radius: 3.5px; @Css("background", projectSection.GroupDotBrush)"></div>
+                                                                        }
+                                                                        @if (!projectSection.HasGroupDot)
+                                                                        {
+                                                                            <Glyph Icon="@ArcIcons.FolderOpen" Size="12" Style="align-self: center;" />
+                                                                        }
+                                                                        <text class="t trim" style="max-width: 86px;">@projectSection.GroupActionLabel</text>
+                                                                    </div>
+                                                                </Tap>
+                                                            }
+                                                        </div>
+                                                    </div>
+                                                    <Tap Class="projectFooterBtn primary" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(projectSection.AddSessionCommand)" Disabled="@Off(projectSection.AddSessionCommand)">
+                                                        <div class="h" style="gap: 4px;">
+                                                            <Glyph Icon="@ArcIcons.Plus" Size="12" Style="align-self: center;" />
+                                                            <text class="t">@L(MobileLangResourceKind.ProjectActionSession)</text>
+                                                        </div>
+                                                    </Tap>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+                @* Empty state when search/filter hides all projects *@
+                @if (Vm.IsFilteredEmpty)
+                {
+                    <div data-name="FilteredEmptyState" class="v" style="margin: 32px 24px; gap: 12px;">
+                        <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.HostFilterEmpty)</text>
+                        <MButton Text="@L(MobileLangResourceKind.HostClearFilters)" Variant="MVariant.Tinted" Name="ResetFiltersButton" Style="align-self: center;" OnClick="@Run(Vm.ResetFiltersCommand)" Disabled="@Off(Vm.ResetFiltersCommand)" />
+                    </div>
+                }
+            </div>
+        }
+        @* Empty state when the computer has no projects yet *@
+        @if (Vm.IsEmpty)
+        {
+            <div class="v" style="margin: 48px 24px; gap: 12px;">
+                <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.HostEmpty)</text>
+                <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.HostEmptyAction)</text>
+                <MButton Text="@L(MobileLangResourceKind.NewProject)" Name="EmptyNewProjectButton" Style="align-self: center;" OnClick="@Run(Vm.NewProjectCommand)" Disabled="@Off(Vm.NewProjectCommand)" />
+            </div>
+        }
+    </MArea>
+    <Overlay>
+        @* "+": a session in a project, a new project, or a new Desktop project group. *@
+        @if (Once(Vm.IsAddMenuOpen, "AddMenu"))
+        {
+            <MActionSheet Name="AddMenu" Open="@Vm.IsAddMenuOpen" OpenChanged="@(open => Vm.IsAddMenuOpen = open)" CancelText="@L(MobileLangResourceKind.Cancel)" />
+        }
+        @* New: project, optional branch workspace (existing or new), what to run, and agent options. *@
+        @if (Once(newSession.IsOpen, "NewSheet"))
+        {
+            <MSheet Name="NewSheet" Open="@newSession.IsOpen" OpenChanged="@(open => newSession.IsOpen = open)" Title="@L(MobileLangResourceKind.NewSession)" MaxHeightFraction="0.92">
+                <div class="v" style="margin: 4px 0 16px; gap: 10px;">
+                    <MListGroup Header="@L(MobileLangResourceKind.NewSessionProject)" Name="ProjectChoices">
+                        @foreach (var projectChoice in Watch(newSession.Projects))
+                        {
+                            Watch(projectChoice);
+                            var project = Watch(projectChoice.Project);
+                            <MListItem @key="projectChoice" Text="@projectChoice.Name" Subtitle="@projectChoice.Path" OnClick="@Run(projectChoice.ChooseCommand)" Disabled="@Off(projectChoice.ChooseCommand)">
+                                <Leading>
+                                    <ProjectBadgeView BadgeCornerRadius="7" BadgeSize="28" IconSize="14" InitialFontSize="12" PixelSize="16" Project="@project" Style="justify-self: center; align-self: center;" />
+                                </Leading>
+                                <Trailing>
+                                    @if (projectChoice.IsSelected)
+                                    {
+                                        <Glyph Icon="@ArcIcons.Check" Size="18" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                    }
+                                </Trailing>
+                            </MListItem>
+                        }
+                    </MListGroup>
+                    @* Target workspace: Default directory, existing branch worktrees, or "+ New branch workspace" *@
+                    @if (newSession.ShowWorkspaces)
+                    {
+                        <MListGroup Header="@L(MobileLangResourceKind.WorkspaceSection)" Name="WorkspaceChoices">
+                            @foreach (var workspaceChoice in Watch(newSession.Workspaces))
+                            {
+                                Watch(workspaceChoice);
+                                <MListItem @key="workspaceChoice" Text="@workspaceChoice.Title" Subtitle="@workspaceChoice.Subtitle" OnClick="@Run(workspaceChoice.ChooseCommand)" Disabled="@Off(workspaceChoice.ChooseCommand)">
+                                    <Leading>
+                                        <div class="p" style="align-self: center;">
+                                            @if (workspaceChoice.IsDefault)
+                                            {
+                                                <Glyph Icon="@ArcIcons.Folder" Size="16" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                            }
+                                            @if (workspaceChoice.IsWorktree)
+                                            {
+                                                <Glyph Icon="@ArcIcons.GitBranch" Size="16" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                            }
+                                            @if (workspaceChoice.IsCreateNew)
+                                            {
+                                                <Glyph Icon="@ArcIcons.Plus" Size="16" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                            }
+                                        </div>
+                                    </Leading>
+                                    <Trailing>
+                                        @if (workspaceChoice.IsSelected)
+                                        {
+                                            <Glyph Icon="@ArcIcons.Check" Size="18" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                        }
+                                    </Trailing>
+                                </MListItem>
+                            }
+                        </MListGroup>
+                    }
+                    @* Inline new branch workspace builder *@
+                    @if (newSession.IsCreatingWorkspace)
+                    {
+                        <div data-name="NewWorkspacePanel" class="v" style="gap: 10px;">
+                            <MSegmented Items="@newSession.BranchModes" SelectedIndex="@newSession.SelectedBranchMode" SelectedIndexChanged="@(i => newSession.SelectedBranchMode = i)" Name="BranchModeChoice" Style="margin: 0 16px;" />
+                            @* New branch fields *@
+                            @if (newSession.IsNewBranchMode)
+                            {
+                                <div class="v" style="gap: 10px;">
+                                    <MListGroup>
+                                        <MListItem Text="@L(MobileLangResourceKind.WorkspaceBaseBranch)" ShowChevron="@true" Name="BaseBranchRow" OnClick="@Run(newSession.OpenBaseBranchMenuCommand)" Disabled="@Off(newSession.OpenBaseBranchMenuCommand)">
+                                            <Trailing>
+                                                <text class="t trim" style="align-self: center; max-width: 180px;">@newSession.BaseBranchText</text>
+                                            </Trailing>
+                                        </MListItem>
+                                    </MListGroup>
+                                    <text class="t fieldLabel" style="margin: 0 16px 0 32px;">@L(MobileLangResourceKind.WorkspaceBranchName)</text>
+                                    <MTextField Value="@newSession.NewBranchName" ValueChanged="@(text => newSession.NewBranchName = text)" Placeholder="@L(MobileLangResourceKind.WorkspaceBranchNamePlaceholder)" Name="NewBranchNameField" Style="margin: 0 16px;" />
+                                </div>
+                            }
+                            @* Existing branch picker *@
+                            @if (newSession.IsExistingBranchMode)
+                            {
+                                <div class="v" style="gap: 10px;">
+                                    <MListGroup>
+                                        <MListItem Text="@L(MobileLangResourceKind.WorkspaceExistingBranch)" ShowChevron="@newSession.HasAvailableExistingBranches" Name="ExistingBranchRow" OnClick="@Run(newSession.OpenExistingBranchMenuCommand)" Disabled="@Off(newSession.OpenExistingBranchMenuCommand)">
+                                            <Trailing>
+                                                <text class="t trim" style="align-self: center; max-width: 180px;">@newSession.ExistingBranchText</text>
+                                            </Trailing>
+                                        </MListItem>
+                                    </MListGroup>
+                                </div>
+                            }
+                            @* Worktree directory preview *@
+                            <div class="p pathPreview" style="margin: 0 16px;">
+                                <text class="t wrap-text preview" style="margin: 0;">@newSession.WorkspacePathPreview</text>
+                            </div>
+                            @* Optional task link *@
+                            <text class="t fieldLabel" style="margin: 0 16px 0 32px;">@L(MobileLangResourceKind.WorkspaceTaskSection)</text>
+                            <MSegmented Items="@newSession.TaskModes" SelectedIndex="@newSession.SelectedTaskMode" SelectedIndexChanged="@(i => newSession.SelectedTaskMode = i)" Name="TaskModeChoice" Style="margin: 0 16px;" />
+                            @if (newSession.IsRemoteTaskMode)
+                            {
+                                <MListGroup>
+                                    <MListItem Text="@L(MobileLangResourceKind.WorkspaceTaskPicker)" ShowChevron="@newSession.HasCurrentTaskOptions" Name="TaskPickerRow" OnClick="@Run(newSession.OpenTaskMenuCommand)" Disabled="@Off(newSession.OpenTaskMenuCommand)">
+                                        <Trailing>
+                                            <div class="h" style="align-self: center; gap: 6px;">
+                                                @if (newSession.IsLoadingWorkspaceOptions)
+                                                {
+                                                    <Spinner Size="12" Style="align-self: center;" />
+                                                }
+                                                <text class="t trim" style="align-self: center; max-width: 180px;">@newSession.TaskPickerText</text>
+                                            </div>
+                                        </Trailing>
+                                    </MListItem>
+                                </MListGroup>
+                            }
+                            @if (newSession.IsNoteTaskMode)
+                            {
+                                <div class="v" style="gap: 8px;">
+                                    <MTextField Value="@newSession.TaskNote" ValueChanged="@(text => newSession.TaskNote = text)" Placeholder="@L(MobileLangResourceKind.WorkspaceTaskNotePlaceholder)" Name="TaskNoteField" Style="margin: 0 16px;" />
+                                    <MTextField Value="@newSession.TaskUrl" ValueChanged="@(text => newSession.TaskUrl = text)" Placeholder="@L(MobileLangResourceKind.WorkspaceTaskUrlPlaceholder)" Name="TaskUrlField" Style="margin: 0 16px;" />
+                                </div>
+                            }
+                        </div>
+                    }
+                    <text class="t fieldLabel" style="margin: 0 16px 0 32px;">@L(MobileLangResourceKind.NewSessionKind)</text>
+                    <div data-name="KindChoice" class="wrap chipPicker" style="margin: 0 8px -8px 16px;">
+                        @foreach (var (newSessionKindItem, newSessionKindItemIndex) in (Watch(newSession.KindItems)).Select((x, i) => (x, i)))
+                        {
+                            <Tap @key="newSessionKindItemIndex" Class="lbi @(newSessionKindItemIndex == newSession.SelectedKind ? "selected" : "")" OnClick="@(_ => newSession.SelectedKind = newSessionKindItemIndex)">
+                                <div class="h" style="align-self: center; gap: 6px;">
+                                    @if (newSessionKindItem.IsAgent)
+                                    {
+                                        <div class="mark" style="align-self: center;"><AgentIcon AgentId="@newSessionKindItem.AgentId" AgentName="@newSessionKindItem.Name" Size="16" /></div>
+                                    }
+                                    @if (newSessionKindItem.IsTerminal)
+                                    {
+                                        <Glyph Icon="@ArcIcons.Terminal" Size="14" Style="align-self: center;" />
+                                    }
+                                    <text class="t" style="align-self: center;">@newSessionKindItem.Name</text>
+                                </div>
+                            </Tap>
+                        }
+                    </div>
+                    @if (newSession.IsAgent)
+                    {
+                        <div class="v" style="gap: 10px;">
+                            <MListGroup>
+                                <MListCell Name="LaunchAsGuiRow">
+                                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                                        <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                                            <text class="t wrap-text">@L(MobileLangResourceKind.NewSessionLaunchGui)</text>
+                                            <text class="t wrap-text secondary">@newSession.LaunchAsGuiSubtitle</text>
+                                        </div>
+                                        <MSwitch Checked="@newSession.LaunchAsGui" CheckedChanged="@(on => newSession.LaunchAsGui = on)" Name="LaunchAsGuiSwitch" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" Disabled="@(!newSession.CanLaunchAsGui)" />
+                                    </div>
+                                </MListCell>
+                            </MListGroup>
+                            @if (newSession.ShowCloudProvider)
+                            {
+                                <MListGroup>
+                                    <MListCell Name="CloudProviderRow">
+                                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px;">
+                                            <Glyph Icon="@ArcIcons.Zap" Size="18" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-accent);" />
+                                            <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                                <text class="t">CoWork</text>
+                                                <text class="t wrap-text secondary">@newSession.CloudProviderText</text>
+                                            </div>
+                                            <MSwitch Checked="@newSession.UseCloudCoWork" CheckedChanged="@(on => newSession.UseCloudCoWork = on)" Name="UseCloudCoWorkSwitch" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1;" />
+                                        </div>
+                                    </MListCell>
+                                </MListGroup>
+                            }
+                            <MListGroup>
+                                <MListItem Text="@L(MobileLangResourceKind.NewSessionModel)" ShowChevron="@true" Name="ModelRow" OnClick="@Run(newSession.OpenModelMenuCommand)" Disabled="@Off(newSession.OpenModelMenuCommand)">
+                                    <Trailing>
+                                        <text class="t trim" style="align-self: center; max-width: 180px;">@newSession.ModelText</text>
+                                    </Trailing>
+                                </MListItem>
+                            </MListGroup>
+                            @if (newSession.HasEfforts)
+                            {
+                                <text class="t fieldLabel" style="margin: 0 16px 0 32px;">@L(MobileLangResourceKind.NewSessionEffort)</text>
+                            }
+                            @if (newSession.HasEfforts)
+                            {
+                                <div data-name="EffortChoice" class="wrap chipPicker" style="margin: 0 8px -8px 16px;">
+                                    @foreach (var (item, itemIndex) in (Watch(newSession.Efforts)).Select((x, i) => (x, i)))
+                                    {
+                                        <Tap @key="itemIndex" Class="lbi @(itemIndex == newSession.SelectedEffort ? "selected" : "")" OnClick="@(_ => newSession.SelectedEffort = itemIndex)">
+                                            <text class="t">@item</text>
+                                        </Tap>
+                                    }
+                                </div>
+                            }
+                            @if (newSession.ShowInjectTaskPrompt)
+                            {
+                                <MListGroup>
+                                    <MListCell Name="InjectTaskRow">
+                                        <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                                            <text class="t wrap-text" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.WorkspaceTaskInjectPrompt)</text>
+                                            <MSwitch Checked="@newSession.InjectTaskPrompt" CheckedChanged="@(on => newSession.InjectTaskPrompt = on)" Name="InjectTaskSwitch" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                                        </div>
+                                    </MListCell>
+                                </MListGroup>
+                            }
+                            <text class="t fieldLabel" style="margin: 0 16px 0 32px;">@L(MobileLangResourceKind.NewSessionPrompt)</text>
+                            <MTextArea Value="@newSession.Prompt" ValueChanged="@(text => newSession.Prompt = text)" Placeholder="@L(MobileLangResourceKind.NewSessionPromptPlaceholder)" MinLines="4" Name="PromptField" Style="margin: 0 16px; font-size: 15px; line-height: 22px; min-height: 96px; max-height: 164px;" />
+                        </div>
+                    }
+                    @if (newSession.HasError)
+                    {
+                        <text data-name="NewSessionError" class="t wrap-text" style="margin: 0 16px 0 32px; color: var(--arc-danger);">@newSession.ErrorText</text>
+                    }
+                    <MButton Text="@newSession.StartButtonText" Name="StartButton" Style="margin: 6px 16px 0;" OnClick="@Run(newSession.CreateCommand)" Disabled="@Off(newSession.CreateCommand)" />
+                </div>
+            </MSheet>
+        }
+        @* The models of the chosen agent; filled from the view model in the code-behind. *@
+        @if (Once(newSession.IsModelMenuOpen, "ModelSheet"))
+        {
+            <MActionSheet Name="ModelSheet" Open="@newSession.IsModelMenuOpen" OpenChanged="@(open => newSession.IsModelMenuOpen = open)" Title="@L(MobileLangResourceKind.NewSessionModel)" CancelText="@L(MobileLangResourceKind.Cancel)">
+                @foreach (var (choice, choiceIndex) in (ModelChoices(newSession)).Select((x, i) => (x, i)))
+                {
+                    <MActionItem @key="choiceIndex" Text="@choice.Label" IsChecked="@choice.IsChecked" OnClick="@(_ => choice.Run())" />
+                }
+            </MActionSheet>
+        }
+        @if (Once(newSession.IsBaseBranchMenuOpen, "BaseBranchSheet"))
+        {
+            <MActionSheet Name="BaseBranchSheet" Open="@newSession.IsBaseBranchMenuOpen" OpenChanged="@(open => newSession.IsBaseBranchMenuOpen = open)" Title="@L(MobileLangResourceKind.WorkspaceBaseBranch)" CancelText="@L(MobileLangResourceKind.Cancel)">
+                @foreach (var (choice, choiceIndex) in (BaseBranchChoices(newSession)).Select((x, i) => (x, i)))
+                {
+                    <MActionItem @key="choiceIndex" Text="@choice.Label" IsChecked="@choice.IsChecked" OnClick="@(_ => choice.Run())" />
+                }
+            </MActionSheet>
+        }
+        @if (Once(newSession.IsExistingBranchMenuOpen, "ExistingBranchSheet"))
+        {
+            <MActionSheet Name="ExistingBranchSheet" Open="@newSession.IsExistingBranchMenuOpen" OpenChanged="@(open => newSession.IsExistingBranchMenuOpen = open)" Title="@L(MobileLangResourceKind.WorkspaceExistingBranch)" CancelText="@L(MobileLangResourceKind.Cancel)">
+                @foreach (var (choice, choiceIndex) in (ExistingBranchChoices(newSession)).Select((x, i) => (x, i)))
+                {
+                    <MActionItem @key="choiceIndex" Text="@choice.Label" IsChecked="@choice.IsChecked" OnClick="@(_ => choice.Run())" />
+                }
+            </MActionSheet>
+        }
+        @if (Once(newSession.IsTaskMenuOpen, "TaskSheet"))
+        {
+            <MActionSheet Name="TaskSheet" Open="@newSession.IsTaskMenuOpen" OpenChanged="@(open => newSession.IsTaskMenuOpen = open)" Title="@L(MobileLangResourceKind.WorkspaceTaskPicker)" CancelText="@L(MobileLangResourceKind.Cancel)">
+                @foreach (var (choice, choiceIndex) in (TaskChoices(newSession)).Select((x, i) => (x, i)))
+                {
+                    <MActionItem @key="choiceIndex" Text="@choice.Label" IsChecked="@choice.IsChecked" OnClick="@(_ => choice.Run())" />
+                }
+            </MActionSheet>
+        }
+        @* Manage Desktop Project Group Sheet (Rename, Color, MergeWorkspaces, Members, Dissolve) *@
+        @if (Once(groupEditor.IsManageOpen, "ManageProjectGroupSheet"))
+        {
+            <MSheet Name="ManageProjectGroupSheet" Open="@groupEditor.IsManageOpen" OpenChanged="@(open => groupEditor.IsManageOpen = open)" Title="@groupEditor.ManageTitle" MaxHeightFraction="0.88">
+                <div class="v" style="margin: 4px 16px 24px; gap: 12px;">
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.ProjectGroupNameLabel)</text>
+                    <MTextField Value="@groupEditor.EditName" ValueChanged="@(text => groupEditor.EditName = text)" Placeholder="@L(MobileLangResourceKind.ProjectGroupNamePlaceholder)" Name="ManageGroupNameField" />
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.ProjectGroupColorLabel)</text>
+                    <div class="wrap" style="gap: 10px;">
+                        @foreach (var projectGroupColorSwatch in Watch(groupEditor.EditSwatches))
+                        {
+                            Watch(projectGroupColorSwatch);
+                            <Tap @key="projectGroupColorSwatch" Class="groupSwatchBtn @(projectGroupColorSwatch.IsSelected ? "selected" : "")" Style="align-self: center;" Label="@projectGroupColorSwatch.Hex" OnClick="@Run(projectGroupColorSwatch.SelectCommand)" Disabled="@Off(projectGroupColorSwatch.SelectCommand)">
+                                <div class="p in" style="@Css("background", projectGroupColorSwatch.Brush)">
+                                    @if (projectGroupColorSwatch.IsSelected)
+                                    {
+                                        <Glyph Icon="@ArcIcons.Check" Size="13" Style="color: white;" />
+                                    }
+                                </div>
+                            </Tap>
+                        }
+                    </div>
+                    <MListGroup>
+                        <MListCell>
+                            <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                                <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                                    <text class="t wrap-text">@L(MobileLangResourceKind.ProjectGroupMergeTitle)</text>
+                                    <text class="t wrap-text secondary">@L(MobileLangResourceKind.ProjectGroupMergeHint)</text>
+                                </div>
+                                <MSwitch Checked="@groupEditor.EditMergeWorkspaces" CheckedChanged="@(on => groupEditor.EditMergeWorkspaces = on)" Name="ManageGroupMergeSwitch" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                            </div>
+                        </MListCell>
+                    </MListGroup>
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.ProjectGroupMembersLabel)</text>
+                    <MListGroup>
+                        @foreach (var projectGroupMemberToggle in Watch(groupEditor.MemberToggles))
+                        {
+                            Watch(projectGroupMemberToggle);
+                            var project = Watch(projectGroupMemberToggle.Project);
+                            <MListItem @key="projectGroupMemberToggle" Text="@projectGroupMemberToggle.Name" Subtitle="@projectGroupMemberToggle.Subtitle" OnClick="@Run(projectGroupMemberToggle.ToggleCommand)" Disabled="@Off(projectGroupMemberToggle.ToggleCommand)">
+                                <Leading>
+                                    <ProjectBadgeView BadgeCornerRadius="7" BadgeSize="28" IconSize="14" InitialFontSize="12" PixelSize="16" Project="@project" Style="justify-self: center; align-self: center;" />
+                                </Leading>
+                                <Trailing>
+                                    <div class="p pill @(projectGroupMemberToggle.IsInGroup ? "action" : "")" style="align-self: center;">
+                                        <text class="t">@projectGroupMemberToggle.ActionLabel</text>
+                                    </div>
+                                </Trailing>
+                            </MListItem>
+                        }
+                    </MListGroup>
+                    @if (groupEditor.HasError)
+                    {
+                        <text class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@groupEditor.ErrorMessage</text>
+                    }
+                    <MButton Text="@L(MobileLangResourceKind.ProjectGroupSaveConfirm)" Name="SaveGroupButton" OnClick="@Run(groupEditor.SaveCommand)" Disabled="@Off(groupEditor.SaveCommand)" />
+                    <MButton Text="@L(MobileLangResourceKind.ProjectGroupDissolve)" Variant="MVariant.Tinted" Name="DissolveGroupButton" Style="color: var(--arc-danger);" OnClick="@Run(groupEditor.RequestDissolveCommand)" Disabled="@Off(groupEditor.RequestDissolveCommand)" />
+                </div>
+            </MSheet>
+        }
+        @* Dissolve group confirmation dialog (projects stay intact on host) *@
+        @if (Once(groupEditor.IsDissolveConfirmOpen, "DissolveGroupDialog"))
+        {
+            <MDialog Name="DissolveGroupDialog" Open="@groupEditor.IsDissolveConfirmOpen" OpenChanged="@(open => groupEditor.IsDissolveConfirmOpen = open)" Title="@L(MobileLangResourceKind.ProjectGroupDissolveTitle)">
+                <div class="v" style="gap: 16px;">
+                    <text class="t wrap-text secondary">@groupEditor.DissolveConfirmBody</text>
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px;">
+                        <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Tinted" Name="CancelDissolveButton" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(groupEditor.CancelDissolveCommand)" Disabled="@Off(groupEditor.CancelDissolveCommand)" />
+                        <MButton Text="@L(MobileLangResourceKind.ProjectGroupDissolveConfirm)" Name="ConfirmDissolveButton" Style="grid-column: 2; grid-row: 1; background: var(--arc-danger); color: var(--arc-accent-foreground);" IsDestructive="true" OnClick="@Run(groupEditor.DissolveCommand)" Disabled="@Off(groupEditor.DissolveCommand)" />
+                    </div>
+                </div>
+                <Actions>
+                </Actions>
+            </MDialog>
+        }
+        @* Quick per-project "Move to group" action sheet *@
+        @if (Once(groupEditor.IsMoveSheetOpen, "MoveProjectGroupSheet"))
+        {
+            <MActionSheet Name="MoveProjectGroupSheet" Open="@groupEditor.IsMoveSheetOpen" OpenChanged="@(open => groupEditor.IsMoveSheetOpen = open)" Title="@groupEditor.MoveSheetTitle" CancelText="@L(MobileLangResourceKind.Cancel)">
+                @foreach (var (choice, choiceIndex) in (GroupChoices(groupEditor)).Select((x, i) => (x, i)))
+                {
+                    <MActionItem @key="choiceIndex" Text="@choice.Label" IsChecked="@choice.IsChecked" OnClick="@(_ => choice.Run())" />
+                }
+            </MActionSheet>
+        }
+        @* New Desktop Project Group Sheet (with optional initial member project picks) *@
+        @if (Once(groupEditor.IsNewOpen, "NewProjectGroupSheet"))
+        {
+            <MSheet Name="NewProjectGroupSheet" Open="@groupEditor.IsNewOpen" OpenChanged="@(open => groupEditor.IsNewOpen = open)" Title="@L(MobileLangResourceKind.ProjectGroupNewTitle)" MaxHeightFraction="0.88">
+                <div class="v" style="margin: 4px 16px 24px; gap: 12px;">
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.ProjectGroupNameLabel)</text>
+                    <MTextField Value="@groupEditor.NewName" ValueChanged="@(text => groupEditor.NewName = text)" Placeholder="@L(MobileLangResourceKind.ProjectGroupNamePlaceholder)" Name="NewGroupNameField" />
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.ProjectGroupColorLabel)</text>
+                    <div class="wrap" style="gap: 10px;">
+                        @foreach (var projectGroupColorSwatch in Watch(groupEditor.NewSwatches))
+                        {
+                            Watch(projectGroupColorSwatch);
+                            <Tap @key="projectGroupColorSwatch" Class="groupSwatchBtn @(projectGroupColorSwatch.IsSelected ? "selected" : "")" Style="align-self: center;" Label="@projectGroupColorSwatch.Hex" OnClick="@Run(projectGroupColorSwatch.SelectCommand)" Disabled="@Off(projectGroupColorSwatch.SelectCommand)">
+                                <div class="p in" style="@Css("background", projectGroupColorSwatch.Brush)">
+                                    @if (projectGroupColorSwatch.IsSelected)
+                                    {
+                                        <Glyph Icon="@ArcIcons.Check" Size="13" Style="color: white;" />
+                                    }
+                                </div>
+                            </Tap>
+                        }
+                    </div>
+                    <MListGroup>
+                        <MListCell>
+                            <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                                <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                                    <text class="t wrap-text">@L(MobileLangResourceKind.ProjectGroupMergeTitle)</text>
+                                    <text class="t wrap-text secondary">@L(MobileLangResourceKind.ProjectGroupMergeHint)</text>
+                                </div>
+                                <MSwitch Checked="@groupEditor.NewMergeWorkspaces" CheckedChanged="@(on => groupEditor.NewMergeWorkspaces = on)" Name="NewGroupMergeSwitch" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                            </div>
+                        </MListCell>
+                    </MListGroup>
+                    @if (groupEditor.HasNewMemberChoices)
+                    {
+                        <div class="v" style="gap: 8px;">
+                            <text class="t fieldLabel">@L(MobileLangResourceKind.ProjectGroupInitialMembersLabel)</text>
+                            <MListGroup>
+                                @foreach (var projectGroupMemberToggle in Watch(groupEditor.NewMemberToggles))
+                                {
+                                    Watch(projectGroupMemberToggle);
+                                    var project = Watch(projectGroupMemberToggle.Project);
+                                    <MListItem @key="projectGroupMemberToggle" Text="@projectGroupMemberToggle.Name" Subtitle="@projectGroupMemberToggle.Subtitle" OnClick="@Run(projectGroupMemberToggle.ToggleCommand)" Disabled="@Off(projectGroupMemberToggle.ToggleCommand)">
+                                        <Leading>
+                                            <ProjectBadgeView BadgeCornerRadius="7" BadgeSize="28" IconSize="14" InitialFontSize="12" PixelSize="16" Project="@project" Style="justify-self: center; align-self: center;" />
+                                        </Leading>
+                                        <Trailing>
+                                            <div class="p pill @(projectGroupMemberToggle.IsInGroup ? "action" : "")" style="align-self: center;">
+                                                <text class="t">@projectGroupMemberToggle.ActionLabel</text>
+                                            </div>
+                                        </Trailing>
+                                    </MListItem>
+                                }
+                            </MListGroup>
+                        </div>
+                    }
+                    @if (groupEditor.HasError)
+                    {
+                        <text class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@groupEditor.ErrorMessage</text>
+                    }
+                    <MButton Text="@L(MobileLangResourceKind.ProjectGroupCreateConfirm)" Name="CreateGroupButton" OnClick="@Run(groupEditor.CreateCommand)" Disabled="@Off(groupEditor.CreateCommand)" />
+                </div>
+            </MSheet>
+        }
+        @* In-page Device Switcher Sheet (switch devices without popping back to HostsPage) *@
+        @if (Once(Vm.IsDeviceSwitcherOpen, "HostDeviceSwitcherSheet"))
+        {
+            <MSheet Name="HostDeviceSwitcherSheet" Open="@Vm.IsDeviceSwitcherOpen" OpenChanged="@(open => Vm.IsDeviceSwitcherOpen = open)" Title="@L(MobileLangResourceKind.WorkspaceSwitchDevice)">
+                <div class="v" style="margin: 4px 0 20px; gap: 12px;">
+                    <MListGroup>
+                        @foreach (var deviceSwitcherRow in Watch(Vm.SwitcherDevices))
+                        {
+                            Watch(deviceSwitcherRow);
+                            <MListItem @key="deviceSwitcherRow" Icon="@deviceSwitcherRow.RowIcon" Text="@deviceSwitcherRow.Name" Subtitle="@deviceSwitcherRow.Subtitle" OnClick="@Run(deviceSwitcherRow.SelectCommand)" Disabled="@Off(deviceSwitcherRow.SelectCommand)">
+                                <Trailing>
+                                    <div class="p">
+                                        @if (deviceSwitcherRow.IsSelected)
+                                        {
+                                            <Glyph Icon="@ArcIcons.Check" Size="17" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                        }
+                                        @if (deviceSwitcherRow.ShowWakePill)
+                                        {
+                                            <div class="p pill action" style="align-self: center;">
+                                                <text class="t">@deviceSwitcherRow.WakePillText</text>
+                                            </div>
+                                        }
+                                    </div>
+                                </Trailing>
+                            </MListItem>
+                        }
+                    </MListGroup>
+                </div>
+            </MSheet>
+        }
+        <SessionActionOverlays Vm="@actions" />
+    </Overlay>
+</MPage>

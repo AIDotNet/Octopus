@@ -1,0 +1,139 @@
+@inherits PageView<UsageViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage>
+    <Header>
+        <MNavbar Title="@L(MobileLangResourceKind.UsageTitle)" ShowBack="true" BackText="@L(MobileLangResourceKind.TabMe)" OnBack="@(() => Execute(Vm.BackCommand))">
+            <Trailing>
+                @if (Vm.HasHosts)
+                {
+                    <MIconButton Icon="@ArcIcons.RefreshCw" Name="UsageRefreshButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.Refresh)" OnClick="@Run(Vm.RefreshCommand)" Disabled="@(Vm.IsLoading || Off(Vm.RefreshCommand))" />
+                }
+            </Trailing>
+        </MNavbar>
+    </Header>
+    <div class="v" style="margin: 8px 0 32px; gap: 14px;">
+        @* Multi-host selector *@
+        @if (Vm.ShowHostPicker)
+        {
+            <div class="v" style="margin: 0 16px; gap: 6px;">
+                <text class="t sectionHeader" style="margin: 0 2px;">@L(MobileLangResourceKind.HostPickerLabel)</text>
+                <div data-name="UsageHostPicker" class="wrap chipPicker">
+                    @foreach (var (item, itemIndex) in (Vm.HostNames).Select((x, i) => (x, i)))
+                    {
+                        <Tap @key="itemIndex" Class="lbi @(itemIndex == Vm.SelectedHostIndex ? "selected" : "")" OnClick="@(_ => Vm.SelectedHostIndex = itemIndex)">
+                            <text class="t">@item</text>
+                        </Tap>
+                    }
+                </div>
+            </div>
+        }
+        @if (Vm.HasNoHost)
+        {
+            <div class="p emptyCard" style="margin: 12px 16px;">
+                <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.UsageNoHost)</text>
+            </div>
+        }
+        @if (Vm.ShowLoadingPlaceholder)
+        {
+            <MobileLoadingView Label="@L(MobileLangResourceKind.UsageLoading)" Variant="MobileLoadingVariant.List" Name="UsageLoadingView" />
+        }
+        @if (Vm.HasUpdatedAt)
+        {
+            <text data-name="UsageUpdatedAtText" class="t muted" style="margin: 0 18px; font-size: var(--arc-type-xs);">@Vm.UpdatedAtLabel</text>
+        }
+        @if (Vm.HasError)
+        {
+            <div class="p alertCard danger" style="margin: 0 16px;">
+                <div class="v" style="gap: 8px;">
+                    <text class="t wrap-text" style="color: var(--arc-danger);">@Vm.ErrorMessage</text>
+                    <MButton Text="@L(MobileLangResourceKind.SessionLoadingRetry)" Variant="MVariant.Tinted" Style="align-self: start;" OnClick="@Run(Vm.RefreshCommand)" Disabled="@(Vm.IsLoading || Off(Vm.RefreshCommand))" />
+                </div>
+            </div>
+        }
+        @* Agent Quota Cards *@
+        @if (Vm.HasAgents)
+        {
+            <div data-name="UsageAgentsList" class="v" style="margin: 0 16px; gap: 12px;">
+                @foreach (var usageAgentCard in Watch(Vm.Agents))
+                {
+                    <div @key="usageAgentCard" class="p usageCard">
+                        <div class="v" style="gap: 10px;">
+                            <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                                <div class="mark" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;"><AgentIcon AgentId="@usageAgentCard.AgentId" AgentName="@usageAgentCard.AgentName" Size="28" /></div>
+                                <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                    <text class="t trim" style="font-size: var(--arc-type-base); font-weight: 600;">@usageAgentCard.AgentName</text>
+                                    @if (usageAgentCard.HasSubtitle)
+                                    {
+                                        <text class="t trim secondary" style="font-size: var(--arc-type-xs);">@usageAgentCard.Subtitle</text>
+                                    }
+                                </div>
+                                @if (usageAgentCard.IsStale)
+                                {
+                                    <div class="p pill waiting" style="align-self: start; grid-column: 3; grid-row: 1;">
+                                        <text class="t">@L(MobileLangResourceKind.UsageStaleBadge)</text>
+                                    </div>
+                                }
+                            </div>
+                            @if (usageAgentCard.HasMetaLine)
+                            {
+                                <text class="t wrap-text secondary" style="font-family: var(--arc-font-mono); font-size: var(--arc-type-xs);">@usageAgentCard.MetaLine</text>
+                            }
+                            @if (usageAgentCard.HasUnavailable)
+                            {
+                                <text class="t wrap-text" style="color: var(--arc-warning); font-size: var(--arc-type-xs);">@usageAgentCard.UnavailableText</text>
+                            }
+                            @if (usageAgentCard.HasWindows)
+                            {
+                                <div class="v" style="gap: 8px;">
+                                    @foreach (var usageWindowRow in usageAgentCard.Windows)
+                                    {
+                                        <div @key="usageWindowRow" class="v" style="gap: 4px;">
+                                            <MUsageMeter Label="@usageWindowRow.Label" Percent="@usageWindowRow.Percent" WarnAt="85" />
+                                            @if (usageWindowRow.HasResetText)
+                                            {
+                                                <text class="t wrap-text muted" style="font-size: var(--arc-type-xs);">@usageWindowRow.ResetText</text>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+        @* Configured Multi-Accounts *@
+        @if (Vm.HasAccounts)
+        {
+            <MListGroup Header="@L(MobileLangResourceKind.UsageAccountsHeader)">
+                @foreach (var usageAccountRow in Watch(Vm.Accounts))
+                {
+                    <MListCell @key="usageAccountRow">
+                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px;">
+                            <Glyph Icon="@ArcIcons.User" Size="18" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-text-secondary);" />
+                            <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                <text class="t trim">@usageAccountRow.Title</text>
+                                <text class="t trim secondary">@usageAccountRow.Subtitle</text>
+                            </div>
+                            @if (usageAccountRow.IsActive)
+                            {
+                                <div class="p pill success" style="align-self: center; grid-column: 3; grid-row: 1;">
+                                    <text class="t">@L(MobileLangResourceKind.UsageActiveBadge)</text>
+                                </div>
+                            }
+                        </div>
+                    </MListCell>
+                }
+            </MListGroup>
+        }
+        @if (Vm.IsEmpty)
+        {
+            <div class="p emptyCard" style="margin: 0 16px;">
+                <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.UsageEmpty)</text>
+            </div>
+        }
+    </div>
+</MPage>

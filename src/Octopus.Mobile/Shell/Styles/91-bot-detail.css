@@ -1,0 +1,15 @@
+/* Styles only BotDetailPage uses. */
+
+[data-name="DefaultModelOptions"] > .lbi {
+    min-height: 44px;
+    background: transparent;
+    align-items: center;
+    padding: 8px 12px;
+}
+[data-name="DefaultModelOptions"] > .lbi.selected {
+    background: var(--arc-surface-muted);
+    font-weight: 600;
+}
+[data-name="DefaultModelOptions"] > .lbi:active {
+    opacity: 0.72;
+}

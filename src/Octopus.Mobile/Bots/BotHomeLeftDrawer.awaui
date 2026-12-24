@@ -1,0 +1,189 @@
+@inherits ModelView<BotHomeViewModel>
+@{
+    BeginWatch();
+}
+
+<div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto;">
+    <div class="p scroll-y" style="grid-column: 1; grid-row: 1;">
+        <div class="v" style="margin: 12px 12px 16px; gap: 14px;">
+            @* 1. Merged User Profile + Wallet + Octopus Cloud Hero Card *@
+            <div class="p drawerHeroCard">
+                <div class="v" style="gap: 10px;">
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                        <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 38px; height: 38px; border-radius: 19px; background: var(--arc-foreground);">
+                            <text class="t" style="justify-self: center; align-self: center; color: var(--arc-background); font-size: 15px; font-weight: 700;">@Vm.AccountInitial</text>
+                        </div>
+                        <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                            <text data-name="DrawerAccountNameText" class="t trim" style="font-size: 14px; font-weight: 600;">@Vm.AccountName</text>
+                            <text class="t trim" style="font-size: 11px; color: var(--arc-text-secondary);">@Vm.AccountServerDisplay</text>
+                        </div>
+                        @if (Vm.HasWalletBalance)
+                        {
+                            <Tap Class="drawerMiniChip" Style="grid-column: 3; grid-row: 1; padding: 4px 8px; min-height: 26px;" OnClick="@Run(Vm.OpenWalletCommand)" Disabled="@Off(Vm.OpenWalletCommand)">
+                                <text class="t" style="font-family: var(--arc-font-mono); font-size: 11px; font-weight: 600; color: var(--arc-success);">@Vm.WalletBalanceText</text>
+                            </Tap>
+                        }
+                    </div>
+                    @if (Vm.ShowCloudStrip)
+                    {
+                        <Tap Name="DrawerCloudButton" Class="drawerCloudStrip" OnClick="@Run(Vm.ActOnCloudCommand)" Disabled="@Off(Vm.ActOnCloudCommand)">
+                            <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+                                <Glyph Icon="@ArcIcons.Cloud" Size="15" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-accent);" />
+                                <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 12px; font-weight: 600;">@Vm.CloudDisplayName</text>
+                                <div class="h" style="align-self: center; grid-column: 3; grid-row: 1; gap: 5px;">
+                                    @if (Vm.IsCloudOnline)
+                                    {
+                                        <div class="p" style="align-self: center; width: 6px; height: 6px; border-radius: 3px; background: var(--arc-success);"></div>
+                                    }
+                                    @if (Vm.IsCloudActionBusy)
+                                    {
+                                        <Spinner Size="10" Style="align-self: center;" />
+                                    }
+                                    <text class="t" style="align-self: center; font-size: 11px; font-weight: 600; color: var(--arc-text-secondary);">@Vm.CloudStatusText</text>
+                                </div>
+                            </div>
+                        </Tap>
+                    }
+                </div>
+            </div>
+            @* 2. My Bots *@
+            <div class="v" style="gap: 4px;">
+                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 4px;">
+                    <text class="t drawerSectionHeader" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.BotHomeDrawerBots)</text>
+                    <Tap Class="drawerMiniChip" Style="grid-column: 2; grid-row: 1; padding: 3px 7px; min-height: 26px;" Label="@L(MobileLangResourceKind.BotsImportButton)" OnClick="@Run(Vm.OpenImportBotCommand)" Disabled="@Off(Vm.OpenImportBotCommand)">
+                        <Glyph Icon="@ArcIcons.ExternalLink" Size="12" Style="color: var(--arc-text-secondary);" />
+                    </Tap>
+                    <Tap Class="drawerMiniChip" Style="grid-column: 3; grid-row: 1; padding: 3px 7px; min-height: 26px;" Label="@L(MobileLangResourceKind.BotsNewButton)" OnClick="@Run(Vm.OpenNewBotCommand)" Disabled="@Off(Vm.OpenNewBotCommand)">
+                        <Glyph Icon="@ArcIcons.Plus" Size="12" Style="color: var(--arc-text-secondary);" />
+                    </Tap>
+                </div>
+                @if (Vm.HasDrawerBots)
+                {
+                    <div data-name="DrawerBotsList" class="v" style="gap: 2px;">
+                        @foreach (var botHomeDrawerItem in Watch(Vm.DrawerBots))
+                        {
+                            Watch(botHomeDrawerItem);
+                            <Tap @key="botHomeDrawerItem" Class="drawerRow @(botHomeDrawerItem.IsActive ? "active" : "")" OnClick="@Run(botHomeDrawerItem.SelectCommand)" Disabled="@Off(botHomeDrawerItem.SelectCommand)">
+                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                                    <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 32px; height: 32px;">
+                                        @if (botHomeDrawerItem.UsesAppLogo)
+                                        {
+                                            <div class="p octoLogoTile" style="justify-self: center; align-self: center; width: 32px; height: 32px; border-radius: 16px;">
+                                                <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; object-fit: contain;" />
+                                            </div>
+                                        }
+                                        @if (!botHomeDrawerItem.UsesAppLogo)
+                                        {
+                                            <div class="p" style="justify-self: center; align-self: center; width: 32px; height: 32px; border-radius: 16px; @Css("background", botHomeDrawerItem.AvatarBrush)">
+                                                <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 12px; font-weight: 700;">@botHomeDrawerItem.Initial</text>
+                                            </div>
+                                        }
+                                    </div>
+                                    <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                                        <div class="h" style="gap: 5px;">
+                                            <text class="t trim" style="font-size: 13px; font-weight: 600;">@botHomeDrawerItem.Name</text>
+                                            @if (botHomeDrawerItem.IsDefault)
+                                            {
+                                                <div class="p" style="align-self: center; border-radius: 6px; padding: 1px 5px; background: var(--bot-home-brand-subtle-brush);">
+                                                    <text class="t" style="font-size: 9.5px; font-weight: 600; color: var(--bot-home-brand-brush);">@L(MobileLangResourceKind.BotHomeDefaultTag)</text>
+                                                </div>
+                                            }
+                                        </div>
+                                        <text class="t trim" style="font-size: 11px; color: var(--arc-text-muted);">@botHomeDrawerItem.HostName</text>
+                                    </div>
+                                    <div class="h" style="align-self: center; grid-column: 3; grid-row: 1; gap: 5px;">
+                                        @if (botHomeDrawerItem.HasBadge)
+                                        {
+                                            <div class="p" style="border-radius: 99px; padding: 1px 6px; background: var(--arc-warning-subtle);">
+                                                <text class="t" style="font-size: 10px; font-weight: 700; color: var(--arc-warning);">@botHomeDrawerItem.BadgeText</text>
+                                            </div>
+                                        }
+                                        @if (botHomeDrawerItem.IsHostOnline)
+                                        {
+                                            <div class="p" style="align-self: center; width: 6px; height: 6px; border-radius: 3px; background: var(--arc-success);"></div>
+                                        }
+                                    </div>
+                                </div>
+                            </Tap>
+                        }
+                    </div>
+                }
+            </div>
+            @* 3. Bot Groups *@
+            @if (Vm.HasDrawerGroups)
+            {
+                <div class="v" style="gap: 4px;">
+                    <text class="t drawerSectionHeader">@L(MobileLangResourceKind.BotHomeDrawerGroups)</text>
+                    <div class="v" style="gap: 2px;">
+                        @foreach (var botGroupCard in Watch(Vm.DrawerGroups))
+                        {
+                            Watch(botGroupCard);
+                            <Tap @key="botGroupCard" Class="drawerRow" OnClick="@Run(botGroupCard.OpenCommand)" Disabled="@Off(botGroupCard.OpenCommand)">
+                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 10px;">
+                                    <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 30px; height: 30px; border-radius: 10px; background: var(--arc-accent-subtle);">
+                                        <Glyph Icon="@ArcIcons.Users" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                    </div>
+                                    <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                                        <text class="t trim" style="font-size: 13px; font-weight: 600;">@botGroupCard.Name</text>
+                                        <text class="t trim" style="font-size: 11px; color: var(--arc-text-muted);">@botGroupCard.MemberCountText</text>
+                                    </div>
+                                </div>
+                            </Tap>
+                        }
+                    </div>
+                </div>
+            }
+            @* 4. Global Navigation Menu *@
+            <div class="v" style="gap: 2px;">
+                <text class="t drawerSectionHeader">@L(MobileLangResourceKind.BotHomeDrawerMenu)</text>
+                <Tap Name="DrawerHostsButton" Class="drawerRow" OnClick="@Run(Vm.OpenHostsDashboardCommand)" Disabled="@Off(Vm.OpenHostsDashboardCommand)">
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                        <Glyph Icon="@ArcIcons.Monitor" Size="16" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-text-secondary);" />
+                        <text class="t" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 13px; font-weight: 500;">@L(MobileLangResourceKind.BotHomeDrawerHosts)</text>
+                        <div class="h" style="align-self: center; grid-column: 3; grid-row: 1; gap: 6px;">
+                            @if (Vm.HasAttention)
+                            {
+                                <div class="p" style="border-radius: 99px; padding: 1px 6px; background: var(--arc-warning-subtle);">
+                                    <text class="t" style="font-size: 10.5px; font-weight: 700; color: var(--arc-warning);">@Vm.AttentionBadgeText</text>
+                                </div>
+                            }
+                            <text class="t" style="align-self: center; font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted);">@Vm.HostsSummaryText</text>
+                        </div>
+                    </div>
+                </Tap>
+                <Tap Name="DrawerWorkspacesButton" Class="drawerRow" OnClick="@Run(Vm.OpenWorkspacesCommand)" Disabled="@Off(Vm.OpenWorkspacesCommand)">
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 10px;">
+                        <Glyph Icon="@ArcIcons.Folder" Size="16" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-text-secondary);" />
+                        <text class="t" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 13px; font-weight: 500;">@L(MobileLangResourceKind.BotHomeDrawerWorkspaces)</text>
+                    </div>
+                </Tap>
+                <Tap Name="DrawerPairHostButton" Class="drawerRow" OnClick="@Run(Vm.PairHostCommand)" Disabled="@Off(Vm.PairHostCommand)">
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 10px;">
+                        <Glyph Icon="@ArcIcons.Plus" Size="16" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-text-secondary);" />
+                        <text class="t" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 13px; font-weight: 500;">@L(MobileLangResourceKind.BotHomeDrawerPairHost)</text>
+                    </div>
+                </Tap>
+            </div>
+        </div>
+    </div>
+    @* Bottom Utility Bar inside Floating Left Drawer *@
+    <div class="p" style="grid-column: 1; grid-row: 2; border-color: var(--arc-border); border-width: 1px 0 0; padding: 9px 10px;">
+        <div class="g" style="grid-template-columns: auto auto minmax(0, 1fr) auto; column-gap: 6px;">
+            <Tap Name="DrawerSettingsButton" Class="drawerMiniChip" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(Vm.OpenSettingsCommand)" Disabled="@Off(Vm.OpenSettingsCommand)">
+                <div class="h" style="gap: 5px;">
+                    <Glyph Icon="@ArcIcons.Settings" Size="13" Style="align-self: center; color: var(--arc-text-secondary);" />
+                    <text class="t" style="font-size: 11.5px; font-weight: 600;">@L(MobileLangResourceKind.SettingsTitle)</text>
+                </div>
+            </Tap>
+            <Tap Name="DrawerAccountButton" Class="drawerMiniChip" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.OpenAccountCommand)" Disabled="@Off(Vm.OpenAccountCommand)">
+                <div class="h" style="gap: 5px;">
+                    <Glyph Icon="@ArcIcons.User" Size="13" Style="align-self: center; color: var(--arc-text-secondary);" />
+                    <text class="t" style="font-size: 11.5px; font-weight: 600;">@L(MobileLangResourceKind.BotHomeDrawerAccount)</text>
+                </div>
+            </Tap>
+            <Tap Class="drawerMiniChip" Style="grid-column: 4; grid-row: 1;" OnClick="@Run(Vm.CloseLeftDrawerCommand)" Disabled="@Off(Vm.CloseLeftDrawerCommand)">
+                <text class="t" style="font-size: 11.5px; font-weight: 600;">@L(MobileLangResourceKind.BotHomeDrawerCollapse)</text>
+            </Tap>
+        </div>
+    </div>
+</div>

@@ -1,0 +1,143 @@
+/* Sign-in, settings, wallet and other rare pages. */
+
+.featureIcon {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: var(--arc-accent-subtle);
+}
+
+.featureIcon.success {
+    background: var(--arc-success-subtle);
+}
+
+.featureIcon.muted {
+    background: var(--arc-surface-muted);
+}
+
+.codeCard {
+    border-radius: 16px;
+    padding: 16px 18px;
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+}
+
+.lockBadge {
+    width: 20px;
+    height: 20px;
+    border-radius: 10px;
+    background: var(--arc-accent-subtle);
+}
+
+.m-field.accessPassword {
+    font-family: var(--arc-font-mono);
+    font-size: var(--arc-type-xl);
+    font-weight: 500;
+    letter-spacing: 2px;
+}
+
+.terminalFontPreview {
+    border-radius: 12px;
+    padding: 10px 12px;
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+}
+
+.usageCard {
+    border-radius: 16px;
+    padding: 15px 16px;
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+}
+
+.tunnelCard {
+    border-radius: 16px;
+    padding: 12px 14px;
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+}
+
+.tunnelCard.active {
+    border-color: var(--arc-success);
+}
+
+.tunnelCard.failed {
+    border-color: var(--arc-danger);
+}
+
+.tunnelLogBox {
+    border-radius: 10px;
+    padding: 8px 10px;
+    background: var(--arc-surface-muted);
+}
+
+.authLogoTile {
+    width: 76px;
+    height: 76px;
+    border-radius: 22px;
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+}
+
+.authIdentityPill {
+    border-radius: 12px;
+    padding: 4px 6px 4px 12px;
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+}
+
+.m-field.otpCode {
+    font-family: var(--arc-font-mono);
+    font-size: var(--type-2xl);
+    font-weight: 700;
+    letter-spacing: 6px;
+    justify-items: center;
+}
+
+.authProviderBtn {
+    min-height: 48px;
+    padding: 12px 16px;
+    border-radius: 14px;
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    color: var(--arc-foreground);
+    font-size: var(--arc-type-base);
+    justify-items: center;
+    align-items: center;
+}
+
+.authProviderBtn:active {
+    opacity: 0.78;
+}
+
+.authProviderBtn:disabled {
+    opacity: 0.45;
+}
+
+.authProviderBtn.apple {
+    background: var(--arc-foreground);
+    border-color: var(--arc-foreground);
+    color: var(--arc-background);
+}
+
+.compact .usageCard {
+    border-radius: 14px;
+    padding: 12px 13px;
+}
+
+.compact .tunnelCard {
+    border-radius: 14px;
+    padding: 10px 12px;
+}
+
+.compact .codeCard {
+    border-radius: 14px;
+    padding: 12px 14px;
+}

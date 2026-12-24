@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Runtime.CompilerServices;
 using System.Runtime.InteropServices;
 using System.Text;
@@ -14,7 +13,8 @@ using AwAUI.Text;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Demo;
-using Octopus.Mobile.Notifications;
+using Octopus.Mobile.Diagnostics;
+using Octopus.Mobile.Remote;
 using Octopus.Mobile.Updates;
 using Octopus.Mobile.Voice;
 using Octopus.Remote.Desktop.Odp;
@@ -34,10 +34,6 @@ public sealed class OctopusOhosHostBridge : OhosHostBridge
     public Action<OhosSystemBarsState>? SystemBarsApplied { get; set; }
     public Action<HapticFeedbackKind>? HapticsPerformed { get; set; }
     public Func<Uri, Task<bool>>? LaunchUriHandler { get; set; }
-    public Action<MobileNotificationItem>? NotificationDispatched { get; set; }
-    public Action<MobileLiveActivitySnapshot>? LiveActivitySynced { get; set; }
-    public Func<string, CancellationToken, Task<string>>? RecognizeSpeechHandler { get; set; }
-    public Func<CancellationToken, Task<byte[]>>? CaptureAudioHandler { get; set; }
     public Action? ExitRequested { get; set; }
 
     public override void RequestWakeup() => WakeupRequested?.Invoke();
@@ -137,11 +133,6 @@ public sealed class OhosAwHost : IDisposable
 
     public static bool IsDemoModeEnabled()
     {
-        if (MobileHost.IsDemoEnvironmentRequested())
-        {
-            return true;
-        }
-
         var raw = Environment.GetEnvironmentVariable(DemoModeEnvVar)?.Trim();
         return string.Equals(raw, "1", StringComparison.Ordinal)
             || string.Equals(raw, "true", StringComparison.OrdinalIgnoreCase)
@@ -161,15 +152,15 @@ public sealed class OhosAwHost : IDisposable
         var dataDirectory = ResolveDataDirectory();
         Directory.CreateDirectory(dataDirectory);
 
-        var store = new OhosMobileStore(dataDirectory);
-        MobilePreferences.Current.Load(dataDirectory);
-        _ = OhosTlsTrust.Configure();
-
-        var bridge = hostBridge ?? new OctopusOhosHostBridge();
-        var platform = new OhosPlatform(bridge, width, height, density);
+        var platform = new OhosPlatform(hostBridge ?? new OctopusOhosHostBridge(), width, height, density);
         OhosNativeHost.Attach(platform);
 
-        ConfigureMobileHost(platform, store, dataDirectory, bridge as OctopusOhosHostBridge);
+        // First, so that a failure while starting is recorded.
+        OhosDiagnosticsPlatform.Install(dataDirectory, platform.StorageProvider);
+        MobilePreferences.Current.Load(dataDirectory);
+        _ = OhosTlsTrust.Configure();
+        var store = new OhosMobileStore(dataDirectory);
+        ConfigureMobileHost(platform, store, dataDirectory);
         OdpVideoDecoderRegistry.RegisterFactory(OhosAvCodecH264Decoder.TryCreate);
 
         var window = platform.MainWindow ?? (OhosWindow)platform.CreateWindow(new WindowOptions
@@ -209,44 +200,39 @@ public sealed class OhosAwHost : IDisposable
                 }
 
                 host.LifecycleChanged += state => OnLifecycleChanged(window, state);
-                window.PrefersDarkChanged += prefersDark => MobilePreferences.Current.ApplyTheme(prefersDark);
             },
         };
 
         var attachment = lifetime.Attach(application);
+        MobileDiagnostics.AttachDispatcher();
         return new OhosAwHost(platform, window, application, lifetime, renderer, store, attachment);
     }
 
-    private static void ConfigureMobileHost(
-        OhosPlatform platform,
-        OhosMobileStore store,
-        string dataDirectory,
-        OctopusOhosHostBridge? hostBridge)
+    private static void ConfigureMobileHost(OhosPlatform platform, OhosMobileStore store, string dataDirectory)
     {
-        MobileHost.DeviceName = OhosDeviceInfo.GetDeviceDisplayName();
         if (IsDemoModeEnabled())
         {
+            MobileDiagnostics.Info("LIFE", $"{DemoModeEnvVar} is enabled; launching with DemoWorkspace.");
             MobileHost.Workspace = new DemoWorkspace();
             MobileHost.Account = new DemoAccount();
         }
         else
         {
-            MobileHost.RemoteStore = store;
+            var remote = new MobileRemote(store, OhosDeviceInfo.GetDeviceDisplayName());
+            remote.Load();
+            MobileHost.Workspace = remote.Workspace;
+            MobileHost.Account = remote.Account;
         }
 
-        var notifications = new OhosNotificationBridge(dataDirectory, hostBridge);
-        var liveActivity = new OhosLiveActivityBridge(dataDirectory, hostBridge);
-        var voiceBridge = new OhosVoiceBridge(hostBridge);
-
+        MobileHost.HasSystemBackGesture = true;
         MobileHost.SupportsAppleSignIn = false;
         MobileHost.SupportsExternalTopUp = true;
         MobileHost.Updater = MobileUpdater.Unsupported;
-        MobileHost.OnNotificationDispatched = notifications.Dispatch;
-        MobileHost.OnLiveActivitySync = liveActivity.Sync;
-        MobileHost.Voice = new MobileVoiceService { IsAvailable = voiceBridge.IsAvailable };
-        MobileHost.NativeVoiceRecognizer = voiceBridge.RecognizeAsync;
-        MobileHost.CaptureAudioAsync = voiceBridge.CaptureAudioAsync;
+        // The HAP has no recorder, speech or scan kit bridge yet: without an engine those buttons stay hidden.
+        MobileHost.Voice = new VoiceService();
         MobileHost.ScanQrCode = null;
+        MobileHost.SaveDownloadedFile = (storage, sourcePath, fileName, _, ct) =>
+            OhosFileDownload.SaveAsync(storage ?? platform.StorageProvider, dataDirectory, sourcePath, fileName, ct);
         MobileHost.OpenBrowser = uri =>
         {
             if (uri.Scheme is not ("https" or "http") || platform.Launcher is not { } launcher) return;
@@ -255,7 +241,7 @@ public sealed class OhosAwHost : IDisposable
                 {
                     if (task.Exception is { } ex)
                     {
-                        Debug.WriteLine($"[OHOS] OpenBrowser failed: {ex.GetBaseException().Message}");
+                        MobileDiagnostics.Warn("LINK", $"OpenBrowser failed: {ex.GetBaseException().Message}");
                     }
                 },
                 TaskScheduler.Default);
@@ -317,7 +303,7 @@ public static class OhosNativeEntry
             }
             catch (Exception ex)
             {
-                Debug.WriteLine($"[OHOS] octopus_ohos_init failed: {ex}");
+                MobileDiagnostics.Error("LIFE", "octopus_ohos_init failed", ex);
                 return 0;
             }
         }

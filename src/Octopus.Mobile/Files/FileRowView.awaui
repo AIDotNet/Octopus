@@ -1,0 +1,29 @@
+@inherits ModelView<FileRowViewModel>
+@{
+    BeginWatch();
+}
+
+<div class="p lbi">
+    <div class="p fileRowCard @(Vm.IsHidden ? "dotfile" : "")">
+        <MListItem ShowChevron="@Vm.IsDirectory" OnClick="@Run(Vm.OpenCommand)" Disabled="@Off(Vm.OpenCommand)">
+            <Trailing>
+                <div class="h" style="align-self: center; gap: 2px;">
+                    @if (Vm.CanDownload)
+                    {
+                        <MIconButton Icon="@ArcIcons.Download" Name="DownloadRowButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.FileDownload)" OnClick="@Run(Vm.DownloadCommand)" Disabled="@(IsDownloading || Off(Vm.DownloadCommand))" />
+                    }
+                    <MIconButton Icon="@ArcIcons.Ellipsis" Name="RowMoreButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.More)" OnClick="@Run(Vm.OpenMenuCommand)" Disabled="@Off(Vm.OpenMenuCommand)" />
+                </div>
+            </Trailing>
+            <div class="g" style="margin: 3px 0; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+                <div class="p fileTypeTile @(Vm.IsFolderKind ? "folder" : "") @(Vm.IsMarkdownKind ? "markdown" : "") @(Vm.IsConfigKind ? "config" : "") @(Vm.IsCodeKind ? "code" : "") @(Vm.IsImageKind ? "image" : "") @(Vm.IsVideoKind ? "video" : "")" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;">
+                    <Glyph Icon="@Vm.Icon" Size="17" Style="justify-self: center; align-self: center; @Css("color", Vm.IconTint)" />
+                </div>
+                <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                    <text class="t trim" style="font-size: 14px; font-weight: 600;">@Vm.Name</text>
+                    <text class="t trim" style="font-size: 11.5px; color: var(--arc-text-muted);">@Vm.TypeLabel</text>
+                </div>
+            </div>
+        </MListItem>
+    </div>
+</div>

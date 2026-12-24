@@ -1,0 +1,276 @@
+/* Files, code and changes. */
+
+.changeBadge {
+    width: 28px;
+    height: 28px;
+    border-radius: 8px;
+    background: var(--arc-surface-muted);
+}
+
+.changeBadge text {
+    font-family: var(--arc-font-mono);
+    font-size: var(--arc-type-sm);
+    font-weight: 700;
+    color: var(--arc-text-secondary);
+}
+
+.changeBadge.added {
+    background: var(--arc-success-subtle);
+}
+
+.changeBadge.added text {
+    color: var(--arc-success);
+}
+
+.changeBadge.modified {
+    background: var(--arc-warning-subtle);
+}
+
+.changeBadge.modified text {
+    color: var(--arc-warning);
+}
+
+.changeBadge.removed {
+    background: var(--arc-danger-subtle);
+}
+
+.changeBadge.removed text {
+    color: var(--arc-danger);
+}
+
+.diffStat {
+    font-family: var(--arc-font-mono);
+    font-size: var(--arc-type-xs);
+    font-weight: 600;
+}
+
+.diffStat.added {
+    color: var(--arc-success);
+}
+
+.diffStat.removed {
+    color: var(--arc-danger);
+}
+
+.virtualList {
+    background: transparent;
+    border-width: 0;
+    padding: 0;
+}
+
+.virtualList .lbi {
+    padding: 0;
+    margin: 0;
+    min-height: 0;
+}
+
+.virtualRow {
+    background: var(--arc-surface);
+    border-color: var(--arc-border-subtle);
+    border-width: 0 0 1px;
+}
+
+.codeList {
+    background: var(--arc-surface);
+    border-width: 0;
+    padding: 6px 0;
+}
+
+.codeList .lbi {
+    padding: 0;
+    margin: 0;
+    min-height: 0;
+}
+
+.codeRow {
+    padding: 1px 10px;
+    grid-template-columns: auto minmax(0, 1fr);
+    column-gap: 10px;
+}
+
+.codeRow.diff {
+    grid-template-columns: auto auto minmax(0, 1fr);
+    column-gap: 6px;
+}
+
+.codeNum {
+    font-family: var(--arc-font-mono);
+    font-size: 12px;
+    line-height: 19px;
+    color: var(--arc-text-muted);
+    text-align: right;
+}
+
+.codeText {
+    font-family: var(--arc-font-mono);
+    font-size: 12px;
+    line-height: 19px;
+    color: var(--arc-foreground);
+}
+
+.diffMarker {
+    font-family: var(--arc-font-mono);
+    font-size: 12px;
+    line-height: 19px;
+    width: 10px;
+    color: var(--arc-text-muted);
+}
+
+.diffLine {
+    background: transparent;
+}
+
+.diffLine.added {
+    background: var(--arc-success-subtle);
+}
+
+.diffLine.added .diffMarker {
+    color: var(--arc-success);
+}
+
+.diffLine.removed {
+    background: var(--arc-danger-subtle);
+}
+
+.diffLine.removed .diffMarker {
+    color: var(--arc-danger);
+}
+
+.diffLine.hunk {
+    background: var(--arc-accent-subtle);
+    padding: 3px 0;
+}
+
+.diffLine.hunk .codeText {
+    color: var(--arc-accent);
+    font-weight: 600;
+}
+
+.diffLine.note .codeText {
+    color: var(--arc-text-muted);
+    font-style: italic;
+}
+
+.fileCrumbBtn {
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: 9px;
+    padding: 5px 10px;
+    min-height: 30px;
+    color: var(--arc-text-secondary);
+    justify-items: center;
+    align-items: center;
+}
+
+.fileCrumbBtn.current {
+    background: var(--arc-accent-subtle);
+    border-color: var(--arc-accent);
+    color: var(--arc-accent);
+}
+
+.fileCrumbBtn:active {
+    opacity: 0.72;
+}
+
+.fileFilterChip {
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: 99px;
+    padding: 4px 10px;
+    min-height: 28px;
+    color: var(--arc-text-secondary);
+    justify-items: center;
+    align-items: center;
+}
+
+.fileFilterChip.active {
+    background: var(--arc-accent-subtle);
+    border-color: var(--arc-accent);
+    color: var(--arc-accent);
+}
+
+.fileFilterChip:active {
+    opacity: 0.72;
+}
+
+.fileRowCard {
+    margin: 3px 14px;
+    border-radius: 14px;
+    background: var(--arc-surface);
+    border-color: var(--arc-border-subtle);
+    border-width: 1px;
+    overflow: hidden;
+}
+
+.fileRowCard.dotfile {
+    opacity: 0.76;
+}
+
+.fileTypeTile {
+    width: 36px;
+    height: 36px;
+    border-radius: 10px;
+    background: var(--arc-surface-muted);
+}
+
+.fileTypeTile.folder {
+    background: #f59e0b24;
+}
+
+.fileTypeTile.markdown {
+    background: #3b82f622;
+}
+
+.fileTypeTile.config {
+    background: #10b98122;
+}
+
+.fileTypeTile.code {
+    background: #8b5cf624;
+}
+
+.fileTypeTile.image {
+    background: #ec489924;
+}
+
+.fileTypeTile.video {
+    background: #a855f724;
+}
+
+.m-area.fileCodeEditor {
+    font-family: var(--arc-font-mono);
+    font-size: 13.5px;
+    line-height: 21px;
+    background: var(--arc-surface);
+    color: var(--arc-foreground);
+    border-color: transparent;
+    border-width: 0;
+    border-radius: 0;
+    padding: 14px 16px 32px;
+}
+
+.m-area.fileCodeEditor:focus-within {
+    border-color: transparent;
+}
+
+.editorKeyChip {
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: 8px;
+    padding: 5px 10px;
+    min-width: 34px;
+    min-height: 32px;
+    font-family: var(--arc-font-mono);
+    font-size: 12.5px;
+    font-weight: 600;
+    color: var(--arc-foreground);
+    justify-items: center;
+    align-items: center;
+}
+
+.editorKeyChip:active {
+    opacity: 0.68;
+}

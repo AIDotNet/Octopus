@@ -1,0 +1,267 @@
+@inherits PageView<DesktopSettingsViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage>
+    <Header>
+        <MNavbar Title="@L(MobileLangResourceKind.DesktopSettingsTitle)" ShowBack="true" BackText="@L(MobileLangResourceKind.TabMe)" OnBack="@(() => Execute(Vm.BackCommand))">
+            <Trailing>
+                @if (Vm.HasHosts)
+                {
+                    <MIconButton Icon="@ArcIcons.RefreshCw" Name="DesktopSettingsRefreshButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.Refresh)" OnClick="@Run(Vm.RefreshCommand)" Disabled="@(Vm.IsLoading || Off(Vm.RefreshCommand))" />
+                }
+            </Trailing>
+        </MNavbar>
+    </Header>
+    <div class="v" style="margin: 8px 0 32px; gap: 16px;">
+        @if (Vm.ShowHostPicker)
+        {
+            <div class="v" style="margin: 0 16px; gap: 6px;">
+                <text class="t sectionHeader" style="margin: 0 2px;">@L(MobileLangResourceKind.HostPickerLabel)</text>
+                <div data-name="DesktopSettingsHostPicker" class="wrap chipPicker">
+                    @foreach (var (item, itemIndex) in (Vm.HostNames).Select((x, i) => (x, i)))
+                    {
+                        <Tap @key="itemIndex" Class="lbi @(itemIndex == Vm.SelectedHostIndex ? "selected" : "")" OnClick="@(_ => Vm.SelectedHostIndex = itemIndex)">
+                            <text class="t">@item</text>
+                        </Tap>
+                    }
+                </div>
+            </div>
+        }
+        @if (Vm.IsLoaded)
+        {
+            <MTextField Value="@Vm.SearchQuery" ValueChanged="@(text => Vm.SearchQuery = text)" Placeholder="@L(MobileLangResourceKind.DesktopSettingsSearchPlaceholder)" Name="DesktopSettingsSearchField" Class="hostSearch" Style="margin: 0 16px;" />
+        }
+        @if (Vm.ShowLoadingPlaceholder)
+        {
+            <MobileLoadingView Label="@L(MobileLangResourceKind.DesktopSettingsLoading)" Variant="MobileLoadingVariant.List" Name="DesktopSettingsLoadingView" />
+        }
+        @if (Vm.HasNoHost)
+        {
+            <div class="p emptyCard" style="margin: 12px 16px;">
+                <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.DesktopSettingsNoHost)</text>
+            </div>
+        }
+        @if (Vm.HasError)
+        {
+            <div class="p alertCard danger" style="margin: 0 16px;">
+                <div class="v" style="gap: 8px;">
+                    <text class="t wrap-text" style="color: var(--arc-danger);">@Vm.ErrorMessage</text>
+                    <MButton Text="@L(MobileLangResourceKind.SessionLoadingRetry)" Variant="MVariant.Tinted" Style="align-self: start;" OnClick="@Run(Vm.RefreshCommand)" Disabled="@(Vm.IsLoading || Off(Vm.RefreshCommand))" />
+                </div>
+            </div>
+        }
+        @if (Vm.IsSearchEmpty)
+        {
+            <div class="p emptyCard" style="margin: 0 16px;">
+                <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.SettingsSearchEmpty)</text>
+            </div>
+        }
+        @* 1. Agents & Multi-Agent Collaboration *@
+        @if (Vm.ShowAgentsSection)
+        {
+            <div class="v" style="gap: 10px;">
+                <MListGroup Header="@L(MobileLangResourceKind.DesktopSettingsSectionAgents)">
+                    <MListCell>
+                        <div class="v" style="gap: 8px;">
+                            <text class="t" style="font-size: var(--arc-type-sm); font-weight: 600;">@L(MobileLangResourceKind.DesktopSettingsDefaultSurface)</text>
+                            <MSegmented Items="@Vm.SurfaceLabels" SelectedIndex="@Vm.SelectedSurfaceIndex" SelectedIndexChanged="@(i => Vm.SelectedSurfaceIndex = i)" />
+                        </div>
+                    </MListCell>
+                    <MListCell>
+                        <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                            <text class="t wrap-text" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.DesktopSettingsSystemProxy)</text>
+                            <MSwitch Checked="@Vm.UseSystemProxy" CheckedChanged="@(on => Vm.UseSystemProxy = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                        </div>
+                    </MListCell>
+                    <MListCell>
+                        <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                            <text class="t wrap-text" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.DesktopSettingsCollab)</text>
+                            <MSwitch Checked="@Vm.CollabEnabled" CheckedChanged="@(on => Vm.CollabEnabled = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                        </div>
+                    </MListCell>
+                    <MListCell>
+                        <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                            <text class="t wrap-text" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.DesktopSettingsCollabRemote)</text>
+                            <MSwitch Checked="@Vm.AllowRemoteHosts" CheckedChanged="@(on => Vm.AllowRemoteHosts = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                        </div>
+                    </MListCell>
+                </MListGroup>
+                @if (Vm.HasAgents)
+                {
+                    <MListGroup Header="@L(MobileLangResourceKind.DesktopSettingsInstalledAgents)">
+                        @foreach (var desktopAgentRow in Watch(Vm.Agents))
+                        {
+                            Watch(desktopAgentRow);
+                            <MListCell @key="desktopAgentRow">
+                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px;">
+                                    <div class="mark" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;"><AgentIcon AgentId="@desktopAgentRow.Id" AgentName="@desktopAgentRow.Name" Size="24" /></div>
+                                    <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                        <text class="t trim">@desktopAgentRow.Name</text>
+                                        <text class="t trim secondary">@desktopAgentRow.Subtitle</text>
+                                    </div>
+                                    <MSwitch Checked="@desktopAgentRow.IsEnabled" CheckedChanged="@(on => desktopAgentRow.IsEnabled = on)" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1;" />
+                                </div>
+                            </MListCell>
+                        }
+                    </MListGroup>
+                }
+            </div>
+        }
+        @* 2. Model Providers *@
+        @if (Vm.ShowProvidersSection)
+        {
+            <div class="v" style="gap: 10px;">
+                @if (Vm.HasProviders)
+                {
+                    <MListGroup Header="@L(MobileLangResourceKind.DesktopSettingsSectionProviders)">
+                        @foreach (var desktopProviderRow in Watch(Vm.Providers))
+                        {
+                            Watch(desktopProviderRow);
+                            <MListCell @key="desktopProviderRow">
+                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px;">
+                                    <Glyph Icon="@ArcIcons.Server" Size="18" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-text-secondary);" />
+                                    <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                        <text class="t trim">@desktopProviderRow.Name</text>
+                                        <text class="t trim secondary">@desktopProviderRow.Subtitle</text>
+                                    </div>
+                                    <MSwitch Checked="@desktopProviderRow.IsEnabled" CheckedChanged="@(on => desktopProviderRow.IsEnabled = on)" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1;" />
+                                </div>
+                            </MListCell>
+                        }
+                    </MListGroup>
+                }
+                @if (Vm.HasNoProviders)
+                {
+                    <div class="p emptyCard" style="margin: 0 16px;">
+                        <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.DesktopSettingsProvidersEmpty)</text>
+                    </div>
+                }
+            </div>
+        }
+        @* 3. Desktop General & Terminal *@
+        @if (Vm.ShowGeneralSection)
+        {
+            <MListGroup Header="@L(MobileLangResourceKind.DesktopSettingsSectionGeneral)">
+                <MListCell>
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                        <text class="t wrap-text" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.DesktopSettingsLaunchAtLogin)</text>
+                        <MSwitch Checked="@Vm.LaunchAtLogin" CheckedChanged="@(on => Vm.LaunchAtLogin = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                    </div>
+                </MListCell>
+                <MListCell>
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                        <text class="t wrap-text" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.DesktopSettingsCloseToTray)</text>
+                        <MSwitch Checked="@Vm.CloseToTray" CheckedChanged="@(on => Vm.CloseToTray = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                    </div>
+                </MListCell>
+                <MListCell>
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                        <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                            <text class="t trim">@L(MobileLangResourceKind.DesktopSettingsTerminalFont)</text>
+                            <text class="t trim secondary">@Vm.DesktopTerminalFontText</text>
+                        </div>
+                        <div class="h" style="align-self: center; grid-column: 2; grid-row: 1; gap: 6px;">
+                            <MIconButton Icon="@ArcIcons.Minus" Variant="MVariant.Tinted" Style="align-self: center;" Label="@L(MobileLangResourceKind.FontSmaller)" OnClick="@Run(Vm.SmallerDesktopFontCommand)" Disabled="@(!Vm.CanSmallerDesktopFont || Off(Vm.SmallerDesktopFontCommand))" />
+                            <MIconButton Icon="@ArcIcons.Plus" Variant="MVariant.Tinted" Style="align-self: center;" Label="@L(MobileLangResourceKind.FontLarger)" OnClick="@Run(Vm.LargerDesktopFontCommand)" Disabled="@(!Vm.CanLargerDesktopFont || Off(Vm.LargerDesktopFontCommand))" />
+                        </div>
+                    </div>
+                </MListCell>
+                <MListCell>
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                        <text class="t wrap-text" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.DesktopSettingsRestoreItems)</text>
+                        <MSwitch Checked="@Vm.RestoreItemsOnStartup" CheckedChanged="@(on => Vm.RestoreItemsOnStartup = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                    </div>
+                </MListCell>
+                <MListCell>
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                        <text class="t wrap-text" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.DesktopSettingsResumeAgents)</text>
+                        <MSwitch Checked="@Vm.ResumeAgentsOnRestart" CheckedChanged="@(on => Vm.ResumeAgentsOnRestart = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                    </div>
+                </MListCell>
+                <MListCell>
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                        <text class="t wrap-text" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.DesktopSettingsConfirmPaste)</text>
+                        <MSwitch Checked="@Vm.ConfirmMultilinePaste" CheckedChanged="@(on => Vm.ConfirmMultilinePaste = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                    </div>
+                </MListCell>
+            </MListGroup>
+        }
+        @* 4. Workspace Auto-Cleanup *@
+        @if (Vm.ShowCleanupSection)
+        {
+            <MListGroup Header="@L(MobileLangResourceKind.DesktopSettingsSectionCleanup)">
+                <MListCell>
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                        <text class="t wrap-text" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.DesktopSettingsCleanupMerged)</text>
+                        <MSwitch Checked="@Vm.CleanupDeleteMerged" CheckedChanged="@(on => Vm.CleanupDeleteMerged = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                    </div>
+                </MListCell>
+                <MListCell>
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                        <text class="t wrap-text" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.DesktopSettingsCleanupUnchanged)</text>
+                        <MSwitch Checked="@Vm.CleanupDeleteUnchanged" CheckedChanged="@(on => Vm.CleanupDeleteUnchanged = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                    </div>
+                </MListCell>
+                <MListCell>
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                        <text class="t wrap-text" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.DesktopSettingsCleanupInactive)</text>
+                        <MSwitch Checked="@Vm.CleanupDeleteInactive" CheckedChanged="@(on => Vm.CleanupDeleteInactive = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                    </div>
+                </MListCell>
+                <MListItem Icon="@ArcIcons.Trash2" Subtitle="@Vm.CleanupSubtitle" Name="RunCleanupRow" OnClick="@Run(Vm.RequestRunCleanupCommand)" Disabled="@(!Vm.CanRunCleanup || Off(Vm.RequestRunCleanupCommand))">
+                    <Trailing>
+                        @if (Vm.IsRunningCleanup)
+                        {
+                            <Spinner Style="justify-self: center; align-self: center;" />
+                        }
+                    </Trailing>
+                    <text class="t" style="color: var(--arc-danger);">@L(MobileLangResourceKind.DesktopSettingsCleanupRunNow)</text>
+                </MListItem>
+            </MListGroup>
+        }
+        @* 5. Desktop Plugins *@
+        @if (Vm.ShowPluginsSection)
+        {
+            <div class="v" style="gap: 10px;">
+                @if (Vm.HasPlugins)
+                {
+                    <MListGroup Header="@L(MobileLangResourceKind.DesktopSettingsSectionPlugins)">
+                        @foreach (var desktopPluginRow in Watch(Vm.Plugins))
+                        {
+                            Watch(desktopPluginRow);
+                            <MListCell @key="desktopPluginRow">
+                                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                                    <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                                        <text class="t trim">@desktopPluginRow.Name</text>
+                                        <text class="t trim secondary">@desktopPluginRow.Subtitle</text>
+                                    </div>
+                                    <MSwitch Checked="@desktopPluginRow.IsEnabled" CheckedChanged="@(on => desktopPluginRow.IsEnabled = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                                </div>
+                            </MListCell>
+                        }
+                    </MListGroup>
+                }
+                @if (Vm.HasNoPlugins)
+                {
+                    <div class="p emptyCard" style="margin: 0 16px;">
+                        <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.DesktopSettingsPluginsEmpty)</text>
+                    </div>
+                }
+            </div>
+        }
+    </div>
+    <Overlay>
+        @if (Once(Vm.IsCleanupConfirmOpen, "DesktopCleanupConfirmDialog"))
+        {
+            <MDialog Name="DesktopCleanupConfirmDialog" Open="@Vm.IsCleanupConfirmOpen" OpenChanged="@(open => Vm.IsCleanupConfirmOpen = open)" Title="@L(MobileLangResourceKind.DesktopSettingsCleanupConfirmTitle)" Message="@Vm.CleanupConfirmBody">
+                <Actions>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                    <MButton Text="@L(MobileLangResourceKind.DesktopSettingsCleanupRunNow)" Name="ConfirmRunCleanupButton" IsDestructive="true" OnClick="@Run(Vm.RunCleanupNowCommand)" Disabled="@Off(Vm.RunCleanupNowCommand)" />
+                </Actions>
+            </MDialog>
+        }
+        <MToast Queue="@Toasts" Name="DesktopSettingsToast" />
+    </Overlay>
+</MPage>

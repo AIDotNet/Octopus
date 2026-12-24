@@ -1,0 +1,601 @@
+@inherits PageView<HostsViewModel>
+@{
+    BeginWatch();
+    var bots = Watch(Vm.Bots);
+    var account = Watch(Vm.Account);
+    var quickDispatch = Watch(Vm.QuickDispatch);
+    var quickSearch = Watch(Vm.QuickSearch);
+    var quickSearch2 = Watch(account.QuickSearch);
+    var updater = Watch(Vm.Updater);
+}
+
+<MPage Scrollable="false">
+    <Header>
+        @* Floating Liquid Glass Header matching active primary tab *@
+        <div class="g" style="margin: 8px 12px 8px 16px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px;">
+            <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 1px;">
+                <text data-name="MainTabsHeaderTitle" class="t trim" style="font-size: var(--arc-type-lg); font-weight: 700;">@Vm.CurrentTabTitle</text>
+                @if (Vm.HasCurrentTabSubtitle)
+                {
+                    <text data-name="MainTabsHeaderSubtitle" class="t trim secondary" style="font-size: 11.5px;">@Vm.CurrentTabSubtitle</text>
+                }
+            </div>
+            <div class="h" style="align-self: center; grid-column: 2; grid-row: 1; gap: 8px;">
+                @* Search button on Activity & Devices tabs (Bots tab has its own inline search bar) *@
+                @if (Vm.ShowSearchAction)
+                {
+                    <Tap Name="MainTabsSearchButton" Class="glassCircleBtn sm" Style="align-self: center;" Label="@L(MobileLangResourceKind.GlobalSearchTitle)" OnClick="@Run(Vm.OpenQuickSearchCommand)" Disabled="@Off(Vm.OpenQuickSearchCommand)">
+                        <Glyph Icon="@ArcIcons.Search" Size="16" Style="color: var(--arc-foreground);" />
+                    </Tap>
+                }
+                @* Bots tab actions: Calendar & unified '+' menu (New Bot / New Group / Import Bot) *@
+                @if (Vm.IsBotsTab)
+                {
+                    <Tap Name="MainTabsBotCalendarButton" Class="glassCircleBtn sm" Style="align-self: center;" Label="@L(MobileLangResourceKind.BotCalendarTitle)" OnClick="@Run(Vm.OpenBotCalendarCommand)" Disabled="@Off(Vm.OpenBotCalendarCommand)">
+                        <Glyph Icon="@ArcIcons.Clock" Size="15" Style="color: var(--arc-foreground);" />
+                    </Tap>
+                }
+                @if (Vm.IsBotsTab)
+                {
+                    <Tap Name="MainTabsNewBotButton" Class="glassCircleBtn sm accent" Style="align-self: center;" Label="@L(MobileLangResourceKind.BotsAddMenuTitle)" OnClick="@Run(bots.OpenAddMenuCommand)" Disabled="@Off(bots.OpenAddMenuCommand)">
+                        <Glyph Icon="@ArcIcons.Plus" Size="17" Style="color: var(--bot-home-brand-brush);" />
+                    </Tap>
+                }
+                @* Devices tab action: Add Host *@
+                @if (Vm.IsHostsTab)
+                {
+                    <Tap Name="MainTabsAddHostButton" Class="glassCircleBtn sm accent" Style="align-self: center;" Label="@L(MobileLangResourceKind.AddHost)" OnClick="@Run(Vm.AddHostCommand)" Disabled="@Off(Vm.AddHostCommand)">
+                        <Glyph Icon="@ArcIcons.Plus" Size="17" Style="color: var(--bot-home-brand-brush);" />
+                    </Tap>
+                }
+                @* Me tab status badge *@
+                @if (Vm.IsAccountTab)
+                {
+                    <div data-name="MainTabsAccountStatusPill" class="p pill @(account.IsSignedIn ? "success" : "")" style="align-self: center;">
+                        <text class="t">@account.AccountStatusBadge</text>
+                    </div>
+                }
+            </div>
+        </div>
+    </Header>
+    @* Primary 4-Tab Content Surface + Floating Liquid Glass Bottom Bar *@
+    <div class="p fill">
+        @* TAB 0: 动态 (Activity) *@
+        <div data-name="ActivityTabScroll" class="@(Vm.IsActivityTab ? "" : "hidden") p scroll-y">
+            <div data-name="ActivityTabFeed" class="v" style="margin: @(Vm.ShowCrashNotice ? "4px" : "18px") 0 92px; gap: 14px;">
+                @* Non-blocking foreground resume sync capsule *@
+                @if (Vm.IsResuming)
+                {
+                    <div data-name="ActivityResumeSyncPill" class="p resumeSyncPill" style="align-self: center; margin: 0 16px;">
+                        <div class="h" style="align-self: center; gap: 8px;">
+                            <Spinner Size="12" Style="align-self: center;" />
+                            <text class="t" style="font-size: var(--arc-type-xs); font-weight: 600; color: var(--arc-accent);">@L(MobileLangResourceKind.ResumeSyncing)</text>
+                        </div>
+                    </div>
+                }
+                @* Post-crash or recovered-exception alert (pinned at top of Activity) *@
+                <MAlert IsDismissible="true" IsOpen="@Vm.ShowCrashNotice" Title="@Vm.CrashNoticeTitle" Tone="@Vm.CrashNoticeTone" Name="CrashNoticeBanner" Style="margin: 0 16px;">
+                    <div class="v" style="gap: 10px;">
+                        <text data-name="CrashNoticeSubtitleText" class="t wrap-text clamp secondary" style="line-clamp: 2;">@Vm.CrashNoticeSubtitle</text>
+                        <div class="g" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 8px;">
+                            <MButton Text="@L(MobileLangResourceKind.DiagnosticsBannerIgnore)" Variant="MVariant.Tinted" Name="CrashNoticeIgnoreButton" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(Vm.DismissCrashNoticeCommand)" Disabled="@Off(Vm.DismissCrashNoticeCommand)" />
+                            <MButton Text="@L(MobileLangResourceKind.DiagnosticsBannerSend)" Name="CrashNoticeSendButton" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.OpenDiagnosticsCommand)" Disabled="@Off(Vm.OpenDiagnosticsCommand)" />
+                        </div>
+                    </div>
+                </MAlert>
+                <ActivityTabView Vm="@Vm" ShowEmptyStates="@true" />
+            </div>
+        </div>
+        @* TAB 1: Bot *@
+        <div data-name="BotsTabScroll" class="@(Vm.IsBotsTab ? "" : "hidden") p scroll-y">
+            <div class="v" style="margin: 4px 0 92px; gap: 14px;">
+                <BotsTabView Vm="@bots" />
+            </div>
+        </div>
+        @* TAB 2: 设备 (Devices) *@
+        <div data-name="DevicesTabScroll" class="@(Vm.IsHostsTab ? "" : "hidden") p scroll-y">
+            <div class="v" style="margin: 4px 0 92px; gap: 14px;">
+                @if (Vm.IsResuming)
+                {
+                    <div class="p resumeSyncPill" style="align-self: center; margin: 0 16px;">
+                        <div class="h" style="align-self: center; gap: 8px;">
+                            <Spinner Size="12" Style="align-self: center;" />
+                            <text class="t" style="font-size: var(--arc-type-xs); font-weight: 600; color: var(--arc-accent);">@L(MobileLangResourceKind.ResumeSyncing)</text>
+                        </div>
+                    </div>
+                }
+                <DevicesTabView Vm="@Vm" />
+            </div>
+        </div>
+        @* TAB 3: 我的 (Me / Account) *@
+        <div data-name="AccountTabScroll" class="@(Vm.IsAccountTab ? "" : "hidden") p scroll-y">
+            <div class="v" style="margin: 4px 0 84px; gap: 14px;">
+                <AccountTabView Vm="@account" />
+            </div>
+        </div>
+        @* Floating Global Quick Dispatch Pill (Activity Tab, Phase 2) *@
+        @if (Vm.IsActivityTab)
+        {
+            <MGlass Name="QuickDispatchFabCard" Class="appleGlassNameCapsule" Radius="9999" Sheen="0.35" Style="justify-self: end; align-self: end; margin: 0 16px 74px 0;">
+                <Tap Name="QuickDispatchFabButton" Class="quickDispatchFabBtn" Label="@L(MobileLangResourceKind.QuickDispatchSheetTitle)" OnClick="@Run(quickDispatch.OpenCommand)" Disabled="@Off(quickDispatch.OpenCommand)">
+                    <div class="h" style="gap: 6px;">
+                        <Glyph Icon="@ArcIcons.Mic" Size="16" Style="align-self: center; color: var(--arc-accent-foreground);" />
+                        <text class="t" style="align-self: center; font-size: 13.5px; font-weight: 600; color: var(--arc-accent-foreground);">@L(MobileLangResourceKind.QuickDispatchFabLabel)</text>
+                    </div>
+                </Tap>
+            </MGlass>
+        }
+        @* Primary 4-Tab Liquid Glass Bottom Navigation *@
+        <div data-name="MainTabbar" class="glass-tabs appleMainTabs" style="align-self: end; margin: 0 14px 10px;">
+            <AwA.Arc.Special.GlassTabBar Tabs="@([new() { Id = "ActivityTab", Label = L(MobileLangResourceKind.TabActivity), Icon = ArcIcons.Sparkles, Badge = Vm.ActivityTabBadge }, new() { Id = "BotsTab", Label = L(MobileLangResourceKind.TabBots), Icon = ArcIcons.MessageSquare, Badge = Vm.BotsTabBadge }, new() { Id = "HostsTab", Label = L(MobileLangResourceKind.TabHosts), Icon = ArcIcons.Monitor }, new() { Id = "AccountTab", Label = L(MobileLangResourceKind.TabMe), Icon = ArcIcons.User, Badge = Vm.MeTabBadge }])" SelectedIndex="@Vm.SelectedTab" OnSelect="@((i, _) => Vm.SelectedTab = i)" ShowLabels="@true" />
+        </div>
+    </div>
+    <Overlay>
+        @* Account overlays (bound to AccountPageViewModel) *@
+        @if (Once(account.IsAccountOpen, "AccountSheet"))
+        {
+            <MActionSheet Name="AccountSheet" Open="@account.IsAccountOpen" OpenChanged="@(open => account.IsAccountOpen = open)" Title="@account.AccountName" CancelText="@L(MobileLangResourceKind.Cancel)">
+                <MActionItem Text="@L(MobileLangResourceKind.SignOut)" IsDestructive="true" OnClick="@Run(account.SignOutCommand)" Disabled="@Off(account.SignOutCommand)" />
+                <MActionItem Text="@L(MobileLangResourceKind.DeleteAccount)" IsDestructive="true" OnClick="@Run(account.RequestDeleteAccountCommand)" Disabled="@Off(account.RequestDeleteAccountCommand)" />
+            </MActionSheet>
+        }
+        @if (Once(account.IsDeleteAccountConfirmOpen, "DeleteAccountConfirmDialog"))
+        {
+            <MDialog Name="DeleteAccountConfirmDialog" Open="@account.IsDeleteAccountConfirmOpen" OpenChanged="@(open => account.IsDeleteAccountConfirmOpen = open)" Title="@L(MobileLangResourceKind.DeleteAccountConfirmTitle)" Message="@L(MobileLangResourceKind.DeleteAccountConfirmBody)">
+                <Actions>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                    <MButton Text="@account.DeleteAccountConfirmActionText" Name="ConfirmDeleteAccountButton" IsDestructive="true" OnClick="@Run(account.ConfirmDeleteAccountCommand)" Disabled="@Off(account.ConfirmDeleteAccountCommand)" />
+                </Actions>
+            </MDialog>
+        }
+        @* Devices Cloud overlays *@
+        @if (Once(Vm.IsStopCloudConfirmOpen, "StopCloudConfirmDialog"))
+        {
+            <MDialog Name="StopCloudConfirmDialog" Open="@Vm.IsStopCloudConfirmOpen" OpenChanged="@(open => Vm.IsStopCloudConfirmOpen = open)" Title="@L(MobileLangResourceKind.CloudStopConfirmTitle)" Message="@L(MobileLangResourceKind.CloudStopConfirmBody)">
+                <Actions>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                    <MButton Text="@L(MobileLangResourceKind.CloudStopButton)" Name="ConfirmStopCloudButton" IsDestructive="true" OnClick="@Run(Vm.StopCloudCommand)" Disabled="@Off(Vm.StopCloudCommand)" />
+                </Actions>
+            </MDialog>
+        }
+        @if (Once(Vm.IsCloudPreviewOpen, "CloudPreviewSheet"))
+        {
+            <MSheet Name="CloudPreviewSheet" Open="@Vm.IsCloudPreviewOpen" OpenChanged="@(open => Vm.IsCloudPreviewOpen = open)" Title="@L(MobileLangResourceKind.CloudPortPreviewTitle)">
+                <div class="v" style="margin: 4px 16px 24px; gap: 12px;">
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.CloudPortPreviewLabel)</text>
+                    <MTextField Value="@Vm.CloudPreviewPortText" ValueChanged="@(text => Vm.CloudPreviewPortText = text)" Placeholder="@L(MobileLangResourceKind.CloudPortPreviewPlaceholder)" Name="CloudPreviewPortField" Label="@L(MobileLangResourceKind.CloudPortPreviewLabel)" />
+                    <div class="h" style="gap: 8px;">
+                        <Tap Class="chipBtn" OnClick="@Run(Vm.PickCloudPreviewPortCommand, "3000")" Disabled="@Off(Vm.PickCloudPreviewPortCommand, "3000")">
+                            <text class="t">3000</text>
+                        </Tap>
+                        <Tap Class="chipBtn" OnClick="@Run(Vm.PickCloudPreviewPortCommand, "5173")" Disabled="@Off(Vm.PickCloudPreviewPortCommand, "5173")">
+                            <text class="t">5173</text>
+                        </Tap>
+                        <Tap Class="chipBtn" OnClick="@Run(Vm.PickCloudPreviewPortCommand, "8080")" Disabled="@Off(Vm.PickCloudPreviewPortCommand, "8080")">
+                            <text class="t">8080</text>
+                        </Tap>
+                        <Tap Class="chipBtn" OnClick="@Run(Vm.PickCloudPreviewPortCommand, "5237")" Disabled="@Off(Vm.PickCloudPreviewPortCommand, "5237")">
+                            <text class="t">5237</text>
+                        </Tap>
+                    </div>
+                    @if (Vm.HasCloudPreviewError)
+                    {
+                        <text class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@Vm.CloudPreviewError</text>
+                    }
+                    <MButton Text="@Vm.CloudPreviewCreateButtonText" Name="CreateCloudPreviewButton" OnClick="@Run(Vm.CreateCloudPreviewCommand)" Disabled="@(Vm.IsCreatingCloudPreview || Off(Vm.CreateCloudPreviewCommand))" />
+                    @if (Vm.HasCloudPreviewResult)
+                    {
+                        <div class="p surfaceCard">
+                            <div class="v" style="gap: 8px;">
+                                <text class="t" style="font-weight: 600; font-size: var(--arc-type-sm);">@Vm.CloudPreviewReadyText</text>
+                                <text class="t wrap-text projectCardPath">@Vm.CloudPreviewUrl</text>
+                                <MButton Text="@L(MobileLangResourceKind.CloudPortPreviewOpen)" Variant="MVariant.Tinted" OnClick="@Run(Vm.OpenCloudPreviewUrlCommand)" Disabled="@Off(Vm.OpenCloudPreviewUrlCommand)" />
+                            </div>
+                        </div>
+                    }
+                </div>
+            </MSheet>
+        }
+        @* Global Quick Dispatch Sheet (Phase 2) *@
+        @if (Once(quickDispatch.IsOpen, "QuickDispatchSheet"))
+        {
+            <MSheet Name="QuickDispatchSheet" Open="@quickDispatch.IsOpen" OpenChanged="@(open => quickDispatch.IsOpen = open)" Title="@L(MobileLangResourceKind.QuickDispatchSheetTitle)" MaxHeightFraction="0.86">
+                <div class="v" style="margin: 4px 16px 24px; gap: 12px;">
+                    @if (quickDispatch.HasNoTargets)
+                    {
+                        <text class="t wrap-text secondary">@L(MobileLangResourceKind.QuickDispatchNoTargets)</text>
+                    }
+                    @if (quickDispatch.HasTargets)
+                    {
+                        <div class="v" style="gap: 6px;">
+                            <text class="t fieldLabel">@L(MobileLangResourceKind.QuickDispatchTargetLabel)</text>
+                            <div data-name="QuickDispatchTargetsList" class="wrap chipPicker">
+                                @foreach (var (quickDispatchTargetItem, quickDispatchTargetItemIndex) in (Watch(quickDispatch.Targets)).Select((x, i) => (x, i)))
+                                {
+                                    <Tap @key="quickDispatchTargetItemIndex" Class="lbi @(quickDispatchTargetItemIndex == quickDispatch.SelectedTargetIndex ? "selected" : "")" OnClick="@(_ => quickDispatch.SelectedTargetIndex = quickDispatchTargetItemIndex)">
+                                        <div class="h" style="align-self: center; gap: 5px;">
+                                            <Glyph Icon="@quickDispatchTargetItem.Icon" Size="12" Style="align-self: center;" />
+                                            <text class="t" style="align-self: center;">@quickDispatchTargetItem.DisplayText</text>
+                                        </div>
+                                    </Tap>
+                                }
+                            </div>
+                        </div>
+                    }
+                    <MTextArea Value="@quickDispatch.Prompt" ValueChanged="@(text => quickDispatch.Prompt = text)" Placeholder="@L(MobileLangResourceKind.QuickDispatchPromptPlaceholder)" MinLines="3" Name="QuickDispatchPromptField" Style="min-height: 88px; max-height: 160px;" Label="@L(MobileLangResourceKind.QuickDispatchSheetTitle)" />
+                    @* High-frequency quick prompt chips *@
+                    <div class="scroll-x">
+                        <div data-name="QuickDispatchChipsList" class="h" style="gap: 6px;">
+                            @foreach (var (item, itemIndex) in (quickDispatch.QuickPrompts).Select((x, i) => (x, i)))
+                            {
+                                <Tap @key="itemIndex" Class="chipBtn" OnClick="@Run(quickDispatch.ApplyQuickPromptCommand, item)" Disabled="@Off(quickDispatch.ApplyQuickPromptCommand, item)">
+                                    <text class="t">@item</text>
+                                </Tap>
+                            }
+                        </div>
+                    </div>
+                    @if (quickDispatch.HasError)
+                    {
+                        <text class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@quickDispatch.ErrorText</text>
+                    }
+                    @if (quickDispatch.ShowSaveOfflineButton)
+                    {
+                        <MButton Text="@L(MobileLangResourceKind.QuickDispatchSaveOfflineAction)" Variant="MVariant.Tinted" Name="QuickDispatchSaveOfflineButton" OnClick="@Run(quickDispatch.SaveToOutboxCommand)" Disabled="@Off(quickDispatch.SaveToOutboxCommand)" />
+                    }
+                    <MButton Text="@quickDispatch.SendButtonText" Name="QuickDispatchSendButton" OnClick="@Run(quickDispatch.DispatchCommand)" Disabled="@(!quickDispatch.CanDispatch || Off(quickDispatch.DispatchCommand))" />
+                </div>
+            </MSheet>
+        }
+        @* Global Quick Search Sheets (Header & Account tile) *@
+        @if (Once(quickSearch.IsOpen, "GlobalSearchSheet"))
+        {
+            <MSheet Name="GlobalSearchSheet" Open="@quickSearch.IsOpen" OpenChanged="@(open => quickSearch.IsOpen = open)" Title="@L(MobileLangResourceKind.GlobalSearchTitle)" MaxHeightFraction="0.88">
+                <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);">
+                    <div class="g" style="grid-column: 1; grid-row: 1; margin: 4px 16px 10px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                        <MTextField Value="@quickSearch.Query" ValueChanged="@(text => quickSearch.Query = text)" Placeholder="@L(MobileLangResourceKind.GlobalSearchPlaceholder)" Name="GlobalSearchField" Class="hostSearch" Style="grid-column: 1; grid-row: 1;" />
+                        @if (!string.IsNullOrEmpty(quickSearch.Query))
+                        {
+                            <MIconButton Icon="@ArcIcons.X" Style="justify-self: start; align-self: center; grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.SettingsClearSearch)" OnClick="@Run(quickSearch.ClearCommand)" Disabled="@Off(quickSearch.ClearCommand)" />
+                        }
+                    </div>
+                    <div class="p scroll-y" style="grid-column: 1; grid-row: 2;">
+                        <div class="v" style="margin: 0 0 24px; gap: 10px;">
+                            @if (quickSearch.HasResults)
+                            {
+                                <MListGroup>
+                                    @foreach (var quickSearchHit in Watch(quickSearch.Results))
+                                    {
+                                        Watch(quickSearchHit);
+                                        <MListItem @key="quickSearchHit" Text="@quickSearchHit.Title" Subtitle="@quickSearchHit.Subtitle" ShowChevron="@true" OnClick="@Run(quickSearchHit.OpenCommand)" Disabled="@Off(quickSearchHit.OpenCommand)">
+                                            <Leading>
+                                                @if (quickSearchHit.HasColorDot)
+                                                {
+                                                    <div class="p" style="justify-self: center; align-self: center; width: 10px; height: 10px; border-radius: 5px; @Css("background", quickSearchHit.DotBrush)"></div>
+                                                }
+                                            </Leading>
+                                            <Trailing>
+                                                <div class="p pill" style="align-self: center;">
+                                                    <text class="t">@quickSearchHit.Badge</text>
+                                                </div>
+                                            </Trailing>
+                                        </MListItem>
+                                    }
+                                </MListGroup>
+                            }
+                            @if (quickSearch.IsEmpty)
+                            {
+                                <div class="p emptyCard" style="margin: 8px 16px;">
+                                    <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.GlobalSearchEmpty)</text>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                </div>
+            </MSheet>
+        }
+        @if (Once(quickSearch2.IsOpen, "AccountGlobalSearchSheet"))
+        {
+            <MSheet Name="AccountGlobalSearchSheet" Open="@quickSearch2.IsOpen" OpenChanged="@(open => quickSearch2.IsOpen = open)" Title="@L(MobileLangResourceKind.GlobalSearchTitle)" MaxHeightFraction="0.88">
+                <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);">
+                    <div class="g" style="grid-column: 1; grid-row: 1; margin: 4px 16px 10px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                        <MTextField Value="@quickSearch2.Query" ValueChanged="@(text => quickSearch2.Query = text)" Placeholder="@L(MobileLangResourceKind.GlobalSearchPlaceholder)" Class="hostSearch" Style="grid-column: 1; grid-row: 1;" />
+                        @if (!string.IsNullOrEmpty(quickSearch2.Query))
+                        {
+                            <MIconButton Icon="@ArcIcons.X" Style="justify-self: start; align-self: center; grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.SettingsClearSearch)" OnClick="@Run(quickSearch2.ClearCommand)" Disabled="@Off(quickSearch2.ClearCommand)" />
+                        }
+                    </div>
+                    <div class="p scroll-y" style="grid-column: 1; grid-row: 2;">
+                        <div class="v" style="margin: 0 0 24px; gap: 10px;">
+                            @if (quickSearch2.HasResults)
+                            {
+                                <MListGroup>
+                                    @foreach (var quickSearchHit in Watch(quickSearch2.Results))
+                                    {
+                                        Watch(quickSearchHit);
+                                        <MListItem @key="quickSearchHit" Text="@quickSearchHit.Title" Subtitle="@quickSearchHit.Subtitle" ShowChevron="@true" OnClick="@Run(quickSearchHit.OpenCommand)" Disabled="@Off(quickSearchHit.OpenCommand)">
+                                            <Leading>
+                                                @if (quickSearchHit.HasColorDot)
+                                                {
+                                                    <div class="p" style="justify-self: center; align-self: center; width: 10px; height: 10px; border-radius: 5px; @Css("background", quickSearchHit.DotBrush)"></div>
+                                                }
+                                            </Leading>
+                                            <Trailing>
+                                                <div class="p pill" style="align-self: center;">
+                                                    <text class="t">@quickSearchHit.Badge</text>
+                                                </div>
+                                            </Trailing>
+                                        </MListItem>
+                                    }
+                                </MListGroup>
+                            }
+                            @if (quickSearch2.IsEmpty)
+                            {
+                                <div class="p emptyCard" style="margin: 8px 16px;">
+                                    <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.GlobalSearchEmpty)</text>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                </div>
+            </MSheet>
+        }
+        @* Bots Tab Sheets (Add Menu, New Group, New Bot, Import Link, Quick New Chat) *@
+        @if (Once(bots.IsAddMenuOpen, "BotsAddActionSheet"))
+        {
+            <MActionSheet Name="BotsAddActionSheet" Open="@bots.IsAddMenuOpen" OpenChanged="@(open => bots.IsAddMenuOpen = open)" Title="@L(MobileLangResourceKind.BotsAddMenuTitle)" CancelText="@L(MobileLangResourceKind.Cancel)">
+                <MActionItem Text="@L(MobileLangResourceKind.BotsNewButton)" OnClick="@Run(bots.OpenNewBotCommand)" Disabled="@Off(bots.OpenNewBotCommand)" />
+                <MActionItem Text="@L(MobileLangResourceKind.BotGroupsNewButton)" OnClick="@Run(bots.OpenNewGroupCommand)" Disabled="@Off(bots.OpenNewGroupCommand)" />
+                <MActionItem Text="@L(MobileLangResourceKind.BotsImportButton)" OnClick="@Run(bots.OpenImportBotCommand)" Disabled="@Off(bots.OpenImportBotCommand)" />
+            </MActionSheet>
+        }
+        @if (Once(bots.IsNewGroupOpen, "NewBotGroupSheet"))
+        {
+            <MSheet Name="NewBotGroupSheet" Open="@bots.IsNewGroupOpen" OpenChanged="@(open => bots.IsNewGroupOpen = open)" Title="@L(MobileLangResourceKind.BotGroupsNewTitle)" MaxHeightFraction="0.88">
+                <div class="v" style="margin: 4px 16px 24px; gap: 12px;">
+                    @if (bots.HasNoOnlineHosts)
+                    {
+                        <text class="t wrap-text secondary">@L(MobileLangResourceKind.BotsNoOnlineHostHint)</text>
+                    }
+                    @if (bots.HasOnlineHosts)
+                    {
+                        <div class="v" style="gap: 6px;">
+                            <text class="t fieldLabel">@L(MobileLangResourceKind.BotsNewBotHostLabel)</text>
+                            <div class="wrap chipPicker">
+                                @foreach (var (item, itemIndex) in (Watch(bots.OnlineHostNames)).Select((x, i) => (x, i)))
+                                {
+                                    <Tap @key="itemIndex" Class="lbi @(itemIndex == bots.SelectedGroupHostIndex ? "selected" : "")" OnClick="@(_ => bots.SelectedGroupHostIndex = itemIndex)">
+                                        <text class="t">@item</text>
+                                    </Tap>
+                                }
+                            </div>
+                        </div>
+                    }
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotGroupsNewNameLabel)</text>
+                    <MTextField Value="@bots.NewGroupName" ValueChanged="@(text => bots.NewGroupName = text)" Placeholder="@L(MobileLangResourceKind.BotGroupsNewNamePlaceholder)" Label="@L(MobileLangResourceKind.BotGroupsNewNameLabel)" />
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotGroupsNewMembersLabel)</text>
+                    @if (bots.HasNewGroupMemberChoices)
+                    {
+                        <MListGroup>
+                            @foreach (var botGroupMemberToggle in Watch(bots.NewGroupMemberChoices))
+                            {
+                                Watch(botGroupMemberToggle);
+                                <MListCell @key="botGroupMemberToggle">
+                                    <div class="g" style="margin: 3px 0; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                                        <div class="p badge @(botGroupMemberToggle.AvatarBrush is not null ? "tinted" : "")" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; @Css("background", botGroupMemberToggle.AvatarBrush)">
+                                            <text class="t" style="justify-self: center; align-self: center;">@botGroupMemberToggle.Initial</text>
+                                        </div>
+                                        <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                                            <text class="t trim sessionTitle">@botGroupMemberToggle.BotName</text>
+                                            <text class="t trim secondary">@botGroupMemberToggle.AgentLabel</text>
+                                        </div>
+                                        <MSwitch Checked="@botGroupMemberToggle.IsSelected" CheckedChanged="@(on => botGroupMemberToggle.IsSelected = on)" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1;" />
+                                    </div>
+                                </MListCell>
+                            }
+                        </MListGroup>
+                    }
+                    @if (bots.HasNoNewGroupMemberChoices)
+                    {
+                        <div class="p emptyCard">
+                            <text class="t wrap-text muted">@L(MobileLangResourceKind.BotGroupsNewMembersEmpty)</text>
+                        </div>
+                    }
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotGroupsNewReplyModeLabel)</text>
+                    <MSegmented Items="@bots.GroupReplyModeLabels" SelectedIndex="@bots.SelectedGroupReplyModeIndex" SelectedIndexChanged="@(i => bots.SelectedGroupReplyModeIndex = i)" />
+                    @if (bots.HasError)
+                    {
+                        <text class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@bots.ErrorMessage</text>
+                    }
+                    <MButton Text="@L(MobileLangResourceKind.BotGroupsNewCreate)" OnClick="@Run(bots.ConfirmCreateGroupCommand)" Disabled="@Off(bots.ConfirmCreateGroupCommand)" />
+                </div>
+            </MSheet>
+        }
+        @if (Once(bots.IsNewBotOpen, "NewBotSheet"))
+        {
+            <MSheet Name="NewBotSheet" Open="@bots.IsNewBotOpen" OpenChanged="@(open => bots.IsNewBotOpen = open)" Title="@L(MobileLangResourceKind.BotsNewBotTitle)" MaxHeightFraction="0.88">
+                <div class="v" style="margin: 4px 16px 24px; gap: 12px;">
+                    @if (bots.HasNoOnlineHosts)
+                    {
+                        <text class="t wrap-text secondary">@L(MobileLangResourceKind.BotsNoOnlineHostHint)</text>
+                    }
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotsNewBotNameLabel)</text>
+                    <MTextField Value="@bots.NewBotName" ValueChanged="@(text => bots.NewBotName = text)" Placeholder="@L(MobileLangResourceKind.BotsNewBotNamePlaceholder)" Label="@L(MobileLangResourceKind.BotsNewBotNameLabel)" />
+                    @if (bots.HasOnlineHosts)
+                    {
+                        <div class="v" style="gap: 6px;">
+                            <text class="t fieldLabel">@L(MobileLangResourceKind.BotsNewBotHostLabel)</text>
+                            <div class="wrap chipPicker">
+                                @foreach (var (item, itemIndex) in (Watch(bots.OnlineHostNames)).Select((x, i) => (x, i)))
+                                {
+                                    <Tap @key="itemIndex" Class="lbi @(itemIndex == bots.SelectedHostIndex ? "selected" : "")" OnClick="@(_ => bots.SelectedHostIndex = itemIndex)">
+                                        <text class="t">@item</text>
+                                    </Tap>
+                                }
+                            </div>
+                        </div>
+                    }
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotsNewBotAgentLabel)</text>
+                    <div class="wrap chipPicker">
+                        @foreach (var (item, itemIndex) in (Watch(bots.AvailableAgentNames)).Select((x, i) => (x, i)))
+                        {
+                            <Tap @key="itemIndex" Class="lbi @(itemIndex == bots.SelectedAgentIndex ? "selected" : "")" OnClick="@(_ => bots.SelectedAgentIndex = itemIndex)">
+                                <text class="t">@item</text>
+                            </Tap>
+                        }
+                    </div>
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotsNewBotTemplateLabel)</text>
+                    <div class="wrap chipPicker">
+                        @foreach (var (item, itemIndex) in (bots.TemplateLabels).Select((x, i) => (x, i)))
+                        {
+                            <Tap @key="itemIndex" Class="lbi @(itemIndex == bots.SelectedTemplateIndex ? "selected" : "")" OnClick="@(_ => bots.SelectedTemplateIndex = itemIndex)">
+                                <text class="t">@item</text>
+                            </Tap>
+                        }
+                    </div>
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotsNewBotSoulLabel)</text>
+                    <MTextArea Value="@bots.NewBotSoul" ValueChanged="@(text => bots.NewBotSoul = text)" Placeholder="@L(MobileLangResourceKind.BotsNewBotSoulPlaceholder)" MinLines="3" Style="min-height: 84px; max-height: 160px;" Label="@L(MobileLangResourceKind.BotsNewBotSoulLabel)" />
+                    @if (bots.HasError)
+                    {
+                        <text class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@bots.ErrorMessage</text>
+                    }
+                    <MButton Text="@L(MobileLangResourceKind.BotsNewBotCreate)" OnClick="@Run(bots.ConfirmCreateBotCommand)" Disabled="@Off(bots.ConfirmCreateBotCommand)" />
+                </div>
+            </MSheet>
+        }
+        @if (Once(bots.IsImportOpen, "ImportBotSheet"))
+        {
+            <MSheet Name="ImportBotSheet" Open="@bots.IsImportOpen" OpenChanged="@(open => bots.IsImportOpen = open)" Title="@L(MobileLangResourceKind.BotsImportTitle)">
+                <div class="v" style="margin: 4px 16px 24px; gap: 12px;">
+                    @if (bots.HasOnlineHosts)
+                    {
+                        <div class="v" style="gap: 6px;">
+                            <text class="t fieldLabel">@L(MobileLangResourceKind.BotsNewBotHostLabel)</text>
+                            <div class="wrap chipPicker">
+                                @foreach (var (item, itemIndex) in (Watch(bots.OnlineHostNames)).Select((x, i) => (x, i)))
+                                {
+                                    <Tap @key="itemIndex" Class="lbi @(itemIndex == bots.SelectedHostIndex ? "selected" : "")" OnClick="@(_ => bots.SelectedHostIndex = itemIndex)">
+                                        <text class="t">@item</text>
+                                    </Tap>
+                                }
+                            </div>
+                        </div>
+                    }
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotsImportLinkLabel)</text>
+                    <MTextField Value="@bots.ImportLink" ValueChanged="@(text => bots.ImportLink = text)" Placeholder="@L(MobileLangResourceKind.BotsImportLinkPlaceholder)" Label="@L(MobileLangResourceKind.BotsImportLinkLabel)" />
+                    @if (bots.HasError)
+                    {
+                        <text class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@bots.ErrorMessage</text>
+                    }
+                    <MButton Text="@L(MobileLangResourceKind.BotsImportConfirm)" OnClick="@Run(bots.ConfirmImportBotCommand)" Disabled="@(!bots.CanImportBot || Off(bots.ConfirmImportBotCommand))" />
+                </div>
+            </MSheet>
+        }
+        @if (Once(bots.IsNewChatOpen, "QuickNewBotChatSheet"))
+        {
+            <MSheet Name="QuickNewBotChatSheet" Open="@bots.IsNewChatOpen" OpenChanged="@(open => bots.IsNewChatOpen = open)" Title="@bots.QuickChatSheetTitle">
+                <div class="v" style="margin: 4px 16px 24px; gap: 12px;">
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotsNewChatAgentLabel)</text>
+                    <div class="wrap chipPicker">
+                        @foreach (var (item, itemIndex) in (Watch(bots.QuickChatAgentNames)).Select((x, i) => (x, i)))
+                        {
+                            <Tap @key="itemIndex" Class="lbi @(itemIndex == bots.SelectedQuickChatAgentIndex ? "selected" : "")" OnClick="@(_ => bots.SelectedQuickChatAgentIndex = itemIndex)">
+                                <text class="t">@item</text>
+                            </Tap>
+                        }
+                    </div>
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotsNewChatTitleLabel)</text>
+                    <MTextField Value="@bots.QuickChatTitle" ValueChanged="@(text => bots.QuickChatTitle = text)" Placeholder="@L(MobileLangResourceKind.BotsNewChatTitlePlaceholder)" Label="@L(MobileLangResourceKind.BotsNewChatTitleLabel)" />
+                    @if (bots.HasError)
+                    {
+                        <text class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@bots.ErrorMessage</text>
+                    }
+                    <MButton Text="@L(MobileLangResourceKind.BotsNewChatStart)" OnClick="@Run(bots.ConfirmQuickNewChatCommand)" Disabled="@Off(bots.ConfirmQuickNewChatCommand)" />
+                </div>
+            </MSheet>
+        }
+        @* Update release-notes & deferral sheets *@
+        @if (Once(updater.IsNotesOpen, "UpdateNotesSheet"))
+        {
+            <MSheet Name="UpdateNotesSheet" Open="@updater.IsNotesOpen" OpenChanged="@(open => updater.IsNotesOpen = open)" Title="@updater.NotesModalTitle" MaxHeightFraction="0.86">
+                <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;">
+                    <div class="p" style="grid-column: 1; grid-row: 1; margin: 2px 16px 10px; padding: 10px 12px; border-radius: 12px; background: var(--arc-surface-muted);">
+                        <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                            <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 3px;">
+                                <text class="t trim" style="font-family: var(--arc-font-mono); font-size: var(--arc-type-sm); font-weight: 600;">@updater.VersionTransitionText</text>
+                                @if (!string.IsNullOrEmpty(updater.OfferedMetaText))
+                                {
+                                    <text class="t trim secondary" style="font-size: var(--arc-type-xs);">@updater.OfferedMetaText</text>
+                                }
+                            </div>
+                            @if (updater.HasNotesUrl)
+                            {
+                                <Tap Class="inlineLinkBtn" Style="align-self: center; grid-column: 2; grid-row: 1;" OnClick="@Run(updater.OpenNotesInBrowserCommand)" Disabled="@Off(updater.OpenNotesInBrowserCommand)">
+                                    <div class="h" style="gap: 4px;">
+                                        <text class="t">@L(MobileLangResourceKind.UpdateOpenInBrowser)</text>
+                                        <Glyph Icon="@ArcIcons.ExternalLink" Size="12" Style="align-self: center; color: var(--arc-accent);" />
+                                    </div>
+                                </Tap>
+                            }
+                        </div>
+                    </div>
+                    <div class="p scroll-y" style="grid-column: 1; grid-row: 2;">
+                        <div class="v" style="margin: 2px 16px 16px; gap: 10px;">
+                            @if (updater.HasOfferedNotes)
+                            {
+                                <MobileMarkdownView LinkCommand="@updater.OpenLinkCommand" Markdown="@updater.OfferedNotes" />
+                            }
+                            @if (!updater.HasOfferedNotes)
+                            {
+                                <div class="p emptyCard">
+                                    <text class="t wrap-text secondary">@L(MobileLangResourceKind.UpdateNotesEmpty)</text>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                    <div class="p sheetFooter" style="grid-column: 1; grid-row: 3;">
+                        <div class="v" style="gap: 10px;">
+                            @if (updater.IsDownloading)
+                            {
+                                <div class="v" style="gap: 6px;">
+                                    <text class="t trim secondary">@updater.ProgressDetailText</text>
+                                    <Meter Value="@updater.ProgressPercent" Class="updateProgress" />
+                                </div>
+                            }
+                            @if (updater.IsDownloading)
+                            {
+                                <div class="g" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px;">
+                                    <MButton Text="@L(MobileLangResourceKind.UpdateLater)" Variant="MVariant.Tinted" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(updater.CloseNotesCommand)" Disabled="@Off(updater.CloseNotesCommand)" />
+                                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Tinted" Style="grid-column: 2; grid-row: 1; color: var(--arc-danger);" OnClick="@Run(updater.CancelDownloadCommand)" Disabled="@Off(updater.CancelDownloadCommand)" />
+                                </div>
+                            }
+                            @if (updater.HasPrimaryModalAction)
+                            {
+                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr);">
+                                    @if (updater.CanDefer)
+                                    {
+                                        <MButton Text="@L(MobileLangResourceKind.UpdateDefer)" Variant="MVariant.Tinted" Style="grid-column: 1; grid-row: 1; margin: 0 10px 0 0;" OnClick="@Run(updater.OpenDeferCommand)" Disabled="@Off(updater.OpenDeferCommand)" />
+                                    }
+                                    <MButton Text="@updater.PrimaryModalActionText" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(updater.ActCommand)" Disabled="@Off(updater.ActCommand)" />
+                                </div>
+                            }
+                        </div>
+                    </div>
+                </div>
+            </MSheet>
+        }
+        @if (Once(updater.IsDeferOpen, "UpdateDeferSheet"))
+        {
+            <MSheet Name="UpdateDeferSheet" Open="@updater.IsDeferOpen" OpenChanged="@(open => updater.IsDeferOpen = open)" Title="@L(MobileLangResourceKind.UpdateDeferTitle)">
+                <div class="v" style="margin: 4px 0 20px; gap: 10px;">
+                    <MListGroup>
+                        <MListItem Text="@L(MobileLangResourceKind.UpdateDefer1Day)" OnClick="@Run(updater.DeferCommand, "1")" Disabled="@Off(updater.DeferCommand, "1")" />
+                        <MListItem Text="@L(MobileLangResourceKind.UpdateDefer3Days)" OnClick="@Run(updater.DeferCommand, "3")" Disabled="@Off(updater.DeferCommand, "3")" />
+                        <MListItem Text="@L(MobileLangResourceKind.UpdateDefer7Days)" OnClick="@Run(updater.DeferCommand, "7")" Disabled="@Off(updater.DeferCommand, "7")" />
+                    </MListGroup>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Tinted" Style="margin: 0 16px;" OnClick="@Run(updater.CloseDeferCommand)" Disabled="@Off(updater.CloseDeferCommand)" />
+                </div>
+            </MSheet>
+        }
+        <MToast Queue="@Toasts" Name="MainTabsToast" />
+    </Overlay>
+</MPage>

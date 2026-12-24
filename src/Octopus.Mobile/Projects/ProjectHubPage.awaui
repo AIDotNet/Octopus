@@ -1,0 +1,342 @@
+@inherits PageView<ProjectHubViewModel>
+@{
+    BeginWatch();
+    var project = Watch(Vm.Project);
+}
+
+<MPage>
+    <Header>
+        <MNavbar Title="@Vm.Title" ShowBack="true" OnBack="@(() => Execute(Vm.BackCommand))">
+            <Trailing>
+                @if (Vm.ShowRefreshButton)
+                {
+                    <MIconButton Icon="@ArcIcons.RefreshCw" Name="HubRefreshButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.Refresh)" OnClick="@Run(Vm.RefreshActiveTabCommand)" Disabled="@(Vm.IsRefreshingTab || Off(Vm.RefreshActiveTabCommand))" />
+                }
+            </Trailing>
+        </MNavbar>
+    </Header>
+    <div class="v" style="margin: 8px 0 32px; gap: 14px;">
+        @* Project Hero Summary Card *@
+        <div class="p surfaceCard" style="margin: 0 16px;">
+            <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px;">
+                <ProjectBadgeView BadgeCornerRadius="11" BadgeSize="40" IconSize="20" InitialFontSize="16" PixelSize="24" Project="@project" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;" />
+                <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 3px;">
+                    <div class="g" style="align-self: start; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                        <text class="t trim" style="grid-column: 1; grid-row: 1; font-size: var(--arc-type-lg); font-weight: 600;">@Vm.Title</text>
+                        @if (Vm.HasDefaultBranch)
+                        {
+                            <div class="p branchTag" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                <text class="t trim" style="align-self: center; max-width: 100px;">@Vm.DefaultBranch</text>
+                            </div>
+                        }
+                    </div>
+                    <text class="t trim projectCardPath">@Vm.Subtitle</text>
+                </div>
+                <Tap Class="chipBtn active" Style="align-self: center; grid-column: 3; grid-row: 1;" OnClick="@Run(Vm.QuickNewTerminalCommand)" Disabled="@(Vm.IsCreatingSession || Off(Vm.QuickNewTerminalCommand))">
+                    <div class="h" style="gap: 4px;">
+                        <Glyph Icon="@ArcIcons.Plus" Size="12" Style="align-self: center;" />
+                        <text class="t" style="align-self: center;">@L(MobileLangResourceKind.ProjectActionSession)</text>
+                    </div>
+                </Tap>
+            </div>
+        </div>
+        @* Session creation error notice *@
+        @if (Vm.HasSessionError)
+        {
+            <div class="p alertCard danger" style="margin: 0 16px;">
+                <text class="t wrap-text" style="color: var(--arc-danger);">@Vm.SessionError</text>
+            </div>
+        }
+        @* 4-tab Hub Segmented Switcher (Sessions | Files | Git | Branches) *@
+        <MSegmented Items="@Vm.TabLabels" SelectedIndex="@Vm.SelectedTab" SelectedIndexChanged="@(i => Vm.SelectedTab = i)" Name="ProjectHubTabs" Style="margin: 0 16px;" />
+        @* Tab 0: Sessions *@
+        @if (Vm.IsSessionsTab)
+        {
+            <div data-name="HubSessionsTab" class="v" style="gap: 10px;">
+                @if (Vm.HasSessions)
+                {
+                    <div class="g" style="margin: 0 16px; grid-template-columns: minmax(0, 1fr) auto;">
+                        <Tap Name="HubSessionSortToggleChip" Class="chipBtn" Style="grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.SessionSortToggleTip)" OnClick="@Run(Vm.ToggleSessionSortOrderCommand)" Disabled="@Off(Vm.ToggleSessionSortOrderCommand)">
+                            <div class="h" style="gap: 4px;">
+                                <Glyph Icon="@Vm.SessionSortIcon" Size="11" Style="align-self: center;" />
+                                <text class="t" style="align-self: center;">@Vm.SessionSortLabel</text>
+                            </div>
+                        </Tap>
+                    </div>
+                }
+                @if (Vm.HasSessions)
+                {
+                    <MListGroup>
+                        @foreach (var sessionRow in Watch(Vm.Sessions))
+                        {
+                            Watch(sessionRow);
+                            <MListItem @key="sessionRow" ShowChevron="@true" Class="cardSessionRow @(sessionRow.IsChildRow ? "childRow" : "")" OnClick="@Run(sessionRow.OpenCommand)" Disabled="@Off(sessionRow.OpenCommand)">
+                                <Trailing>
+                                    @if (sessionRow.HasStatus)
+                                    {
+                                        <div class="p pill @(sessionRow.IsWaiting ? "waiting" : "") @(sessionRow.IsWorking ? "working" : "") @(sessionRow.IsError ? "error" : "")" style="align-self: center;">
+                                            <div class="h" style="gap: 5px;">
+                                                @if (sessionRow.IsWorking)
+                                                {
+                                                    <Spinner Style="align-self: center;" />
+                                                }
+                                                <text class="t">@sessionRow.StatusText</text>
+                                            </div>
+                                        </div>
+                                    }
+                                </Trailing>
+                                <div class="g" style="margin: 3px 0; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px;">
+                                    <div class="p" style="align-self: center; grid-column: 1; grid-row: 1;">
+                                        @if (sessionRow.IsAgent)
+                                        {
+                                            <div class="mark" style="justify-self: center; align-self: center;"><AgentIcon AgentId="@sessionRow.AgentId" AgentName="@sessionRow.AgentName" Size="28" /></div>
+                                        }
+                                        @if (sessionRow.IsTerminal)
+                                        {
+                                            <div class="p badge" style="justify-self: center; align-self: center;">
+                                                <Glyph Icon="@ArcIcons.Terminal" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                            </div>
+                                        }
+                                    </div>
+                                    <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                        <div class="g" style="align-self: start; grid-template-columns: minmax(0, 1fr) auto; column-gap: 5px;">
+                                            <text class="t trim sessionTitle" style="align-self: center; grid-column: 1; grid-row: 1;">@sessionRow.Title</text>
+                                            @if (sessionRow.HasWorkspace)
+                                            {
+                                                <div class="p wsPill" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                                    <text class="t trim" style="max-width: 92px;">@sessionRow.WorkspaceBadgeText</text>
+                                                </div>
+                                            }
+                                        </div>
+                                        @if (sessionRow.HasExecutionDevice)
+                                        {
+                                            <div class="h" style="gap: 5px;">
+                                                <div class="p" style="border-radius: 5px; padding: 1px 5px; background: var(--arc-accent-subtle);">
+                                                    <div class="h" style="gap: 3px;">
+                                                        <Glyph Icon="@sessionRow.ExecutionDeviceIcon" Size="10" Style="align-self: center; color: var(--arc-accent);" />
+                                                        <text class="t" style="font-size: 10.5px; font-weight: 600; color: var(--arc-accent);">@sessionRow.ExecutionDeviceName</text>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        }
+                                        @if (!string.IsNullOrEmpty(sessionRow.Detail))
+                                        {
+                                            <text class="t trim secondary">@sessionRow.Detail</text>
+                                        }
+                                        @if (sessionRow.HasOrigin)
+                                        {
+                                            <text class="t trim secondary" style="color: var(--arc-accent);">@sessionRow.OriginText</text>
+                                        }
+                                        @if (sessionRow.HasPreview)
+                                        {
+                                            <text class="t trim preview">@sessionRow.Preview</text>
+                                        }
+                                    </div>
+                                </div>
+                            </MListItem>
+                        }
+                    </MListGroup>
+                }
+                @if (Vm.IsSessionsEmpty)
+                {
+                    <div class="p emptyCard" style="margin: 0 16px;">
+                        <text class="t muted" style="text-align: center;">@L(MobileLangResourceKind.WorkspaceEmpty)</text>
+                    </div>
+                }
+            </div>
+        }
+        @* Tab 1: Files *@
+        @if (Vm.IsFilesTab)
+        {
+            <div data-name="HubFilesTab" class="v" style="gap: 10px;">
+                @if (Vm.IsLoadingFiles)
+                {
+                    <MobileLoadingView Label="@L(MobileLangResourceKind.LoadingFiles)" Variant="MobileLoadingVariant.List" />
+                }
+                @if (Vm.HasFilesError)
+                {
+                    <div class="p alertCard danger" style="margin: 0 16px;">
+                        <div class="v" style="gap: 8px;">
+                            <text class="t wrap-text" style="color: var(--arc-danger);">@Vm.FilesError</text>
+                            <MButton Text="@L(MobileLangResourceKind.SessionLoadingRetry)" Variant="MVariant.Tinted" Style="align-self: start;" OnClick="@Run(Vm.RefreshActiveTabCommand)" Disabled="@Off(Vm.RefreshActiveTabCommand)" />
+                        </div>
+                    </div>
+                }
+                @if (Vm.HasFiles)
+                {
+                    <MListGroup>
+                        @foreach (var projectHubFileRow in Watch(Vm.Files))
+                        {
+                            Watch(projectHubFileRow);
+                            <MListItem @key="projectHubFileRow" Text="@projectHubFileRow.Name" ShowChevron="@true" OnClick="@Run(projectHubFileRow.OpenCommand)" Disabled="@Off(projectHubFileRow.OpenCommand)">
+                                <Leading>
+                                    <div class="p" style="align-self: center;">
+                                        @if (projectHubFileRow.IsDirectory)
+                                        {
+                                            <Glyph Icon="@ArcIcons.Folder" Size="16" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                        }
+                                        @if (!projectHubFileRow.IsDirectory)
+                                        {
+                                            <Glyph Icon="@ArcIcons.FileText" Size="16" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                        }
+                                    </div>
+                                </Leading>
+                            </MListItem>
+                        }
+                    </MListGroup>
+                }
+                @if (Vm.IsFilesEmpty)
+                {
+                    <div class="p emptyCard" style="margin: 0 16px;">
+                        <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.FilesEmpty)</text>
+                    </div>
+                }
+                @if (Vm.CanBrowseFiles)
+                {
+                    <MButton Text="@L(MobileLangResourceKind.ProjectHubOpenFullFiles)" Variant="MVariant.Tinted" Style="margin: 0 16px;" OnClick="@Run(Vm.OpenFullFilesCommand)" Disabled="@Off(Vm.OpenFullFilesCommand)" />
+                }
+            </div>
+        }
+        @* Tab 2: Git Changes *@
+        @if (Vm.IsChangesTab)
+        {
+            <div data-name="HubChangesTab" class="v" style="gap: 10px;">
+                @if (Vm.IsLoadingChanges)
+                {
+                    <MobileLoadingView Label="@L(MobileLangResourceKind.LoadingChanges)" Variant="MobileLoadingVariant.List" />
+                }
+                @if (Vm.HasChangesError)
+                {
+                    <div class="p alertCard danger" style="margin: 0 16px;">
+                        <div class="v" style="gap: 8px;">
+                            <text class="t wrap-text" style="color: var(--arc-danger);">@Vm.ChangesError</text>
+                            <MButton Text="@L(MobileLangResourceKind.SessionLoadingRetry)" Variant="MVariant.Tinted" Style="align-self: start;" OnClick="@Run(Vm.RefreshActiveTabCommand)" Disabled="@Off(Vm.RefreshActiveTabCommand)" />
+                        </div>
+                    </div>
+                }
+                @if (Vm.HasChanges)
+                {
+                    <MListGroup>
+                        @foreach (var projectHubChangeRow in Watch(Vm.Changes))
+                        {
+                            Watch(projectHubChangeRow);
+                            <MListItem @key="projectHubChangeRow" Text="@projectHubChangeRow.Name" Subtitle="@projectHubChangeRow.Subtitle" ShowChevron="@true" OnClick="@Run(projectHubChangeRow.OpenCommand)" Disabled="@Off(projectHubChangeRow.OpenCommand)">
+                                <Trailing>
+                                    <div class="p pill" style="align-self: center;">
+                                        <text class="t" style="font-family: var(--arc-font-mono);">@projectHubChangeRow.StatText</text>
+                                    </div>
+                                </Trailing>
+                            </MListItem>
+                        }
+                    </MListGroup>
+                }
+                @if (Vm.IsChangesClean)
+                {
+                    <div class="p emptyCard" style="margin: 0 16px;">
+                        <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.ProjectHubNoChanges)</text>
+                    </div>
+                }
+                @if (Vm.IsChangesNotRepo)
+                {
+                    <div class="p emptyCard" style="margin: 0 16px;">
+                        <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.ChangesNotRepository)</text>
+                    </div>
+                }
+                @if (Vm.CanViewChanges)
+                {
+                    <MButton Text="@L(MobileLangResourceKind.ProjectHubOpenFullChanges)" Variant="MVariant.Tinted" Style="margin: 0 16px;" OnClick="@Run(Vm.OpenFullChangesCommand)" Disabled="@Off(Vm.OpenFullChangesCommand)" />
+                }
+            </div>
+        }
+        @* Tab 3: Branch Workspaces & SSH Tunnels *@
+        @if (Vm.IsWorkspacesTab)
+        {
+            <div data-name="HubWorkspacesTab" class="v" style="gap: 10px;">
+                @if (Vm.HasWorkspaceNotice)
+                {
+                    <div class="p alertCard" style="margin: 0 16px;">
+                        <text class="t wrap-text" style="font-size: 12px;">@Vm.WorkspaceNotice</text>
+                    </div>
+                }
+                @if (Vm.HasWorkspaces)
+                {
+                    <div class="v" style="margin: 0 16px; gap: 8px;">
+                        @foreach (var projectHubWorkspaceRow in Watch(Vm.Workspaces))
+                        {
+                            Watch(projectHubWorkspaceRow);
+                            <div @key="projectHubWorkspaceRow" class="p surfaceCard">
+                                <div class="v" style="gap: 8px;">
+                                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 9px;">
+                                        <Glyph Icon="@ArcIcons.GitBranch" Size="16" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-accent);" />
+                                        <div class="v" style="grid-column: 2; grid-row: 1; gap: 2px;">
+                                            <text class="t trim" style="font-family: var(--arc-font-mono); font-size: 13px; font-weight: 600;">@projectHubWorkspaceRow.Title</text>
+                                            <text class="t trim projectCardPath">@projectHubWorkspaceRow.Subtitle</text>
+                                            <div class="wrap" style="gap: 4px 5px;">
+                                                @if (projectHubWorkspaceRow.HasDevice)
+                                                {
+                                                    <div class="p" style="border-radius: 5px; padding: 1px 5px; background: var(--arc-accent-subtle);">
+                                                        <div class="h" style="gap: 3px;">
+                                                            <Glyph Icon="@projectHubWorkspaceRow.DeviceIcon" Size="10" Style="align-self: center; color: var(--arc-accent);" />
+                                                            <text class="t" style="font-size: 10.5px; font-weight: 600; color: var(--arc-accent);">@projectHubWorkspaceRow.DeviceName</text>
+                                                        </div>
+                                                    </div>
+                                                }
+                                                @if (projectHubWorkspaceRow.HasSyncBadge)
+                                                {
+                                                    <div class="p pill @(projectHubWorkspaceRow.IsSyncSuccess ? "success" : "") @(!projectHubWorkspaceRow.IsSyncSuccess ? "waiting" : "")" style="align-self: center;">
+                                                        <text class="t">@projectHubWorkspaceRow.SyncBadgeText</text>
+                                                    </div>
+                                                }
+                                            </div>
+                                        </div>
+                                    </div>
+                                    <div class="wrap" style="gap: 6px;">
+                                        <Tap Class="chipBtn" OnClick="@Run(projectHubWorkspaceRow.OpenFilesCommand)" Disabled="@Off(projectHubWorkspaceRow.OpenFilesCommand)">
+                                            <text class="t">@L(MobileLangResourceKind.ProjectActionFiles)</text>
+                                        </Tap>
+                                        <Tap Class="chipBtn" OnClick="@Run(projectHubWorkspaceRow.OpenChangesCommand)" Disabled="@Off(projectHubWorkspaceRow.OpenChangesCommand)">
+                                            <text class="t">@L(MobileLangResourceKind.ProjectActionChanges)</text>
+                                        </Tap>
+                                        @if (projectHubWorkspaceRow.CanFetchBack)
+                                        {
+                                            <Tap Class="chipBtn active" OnClick="@Run(projectHubWorkspaceRow.FetchBackCommand)" Disabled="@(projectHubWorkspaceRow.IsFetchingBack || Off(projectHubWorkspaceRow.FetchBackCommand))">
+                                                <text class="t">@projectHubWorkspaceRow.FetchBackLabel</text>
+                                            </Tap>
+                                        }
+                                        @if (projectHubWorkspaceRow.CanRemove)
+                                        {
+                                            <Tap Class="chipBtn" OnClick="@Run(projectHubWorkspaceRow.RemoveCommand)" Disabled="@Off(projectHubWorkspaceRow.RemoveCommand)">
+                                                <text class="t" style="color: var(--arc-danger);">@L(MobileLangResourceKind.WorkspaceRemoveAction)</text>
+                                            </Tap>
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+                @if (Vm.IsWorkspacesEmpty)
+                {
+                    <div class="p emptyCard" style="margin: 0 16px;">
+                        <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.ProjectHubNoWorkspaces)</text>
+                    </div>
+                }
+                @if (Vm.CanManageTunnels)
+                {
+                    <MButton Text="@L(MobileLangResourceKind.ProjectHubManageTunnels)" Variant="MVariant.Tinted" Style="margin: 0 16px;" OnClick="@Run(Vm.OpenTunnelsCommand)" Disabled="@Off(Vm.OpenTunnelsCommand)" />
+                }
+            </div>
+        }
+    </div>
+    <Overlay>
+        @if (Once(Vm.IsRemoveWorkspaceConfirmOpen, "HubRemoveWorkspaceDialog"))
+        {
+            <MDialog Name="HubRemoveWorkspaceDialog" Open="@Vm.IsRemoveWorkspaceConfirmOpen" OpenChanged="@(open => Vm.IsRemoveWorkspaceConfirmOpen = open)" Title="@L(MobileLangResourceKind.WorkspaceRemoveConfirmTitle)" Message="@Vm.RemoveWorkspaceConfirmBody">
+                <Actions>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" OnClick="@Run(Vm.CancelRemoveWorkspaceCommand)" Disabled="@Off(Vm.CancelRemoveWorkspaceCommand)" />
+                    <MButton Text="@L(MobileLangResourceKind.WorkspaceRemoveAction)" Name="HubConfirmRemoveWorkspaceButton" IsDestructive="true" OnClick="@Run(Vm.ConfirmRemoveWorkspaceCommand)" Disabled="@(Vm.IsRemovingWorkspace || Off(Vm.ConfirmRemoveWorkspaceCommand))" />
+                </Actions>
+            </MDialog>
+        }
+    </Overlay>
+</MPage>

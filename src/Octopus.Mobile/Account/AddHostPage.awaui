@@ -1,0 +1,35 @@
+@inherits PageView<AddHostViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage>
+    <Header>
+        <MNavbar Title="@L(MobileLangResourceKind.AddHost)" ShowBack="true" BackText="@L(MobileLangResourceKind.Back)" OnBack="@(() => Execute(Vm.BackCommand))" />
+    </Header>
+    <div class="v" style="margin: 24px 32px; gap: 18px;">
+        <text class="t wrap-text secondary">@L(MobileLangResourceKind.AddHostHint)</text>
+        @if (Vm.CanScanQr)
+        {
+            <MButton Text="@L(MobileLangResourceKind.ScanQrCode)" Name="ScanQrButton" OnClick="@Run(Vm.ScanQrCommand)" Disabled="@Off(Vm.ScanQrCommand)" />
+        }
+        <div class="v" style="gap: 8px;">
+            <text class="t fieldLabel">@L(MobileLangResourceKind.AddHostTarget)</text>
+            <MTextField Value="@Vm.Target" ValueChanged="@(text => Vm.Target = text)" Placeholder="192.168.1.20:47600" Disabled="@(Vm.IsConnecting)" InputType="url" AutoCapitalize="off" Name="TargetInput" Label="@L(MobileLangResourceKind.AddHostTarget)" />
+        </div>
+        <MButton Text="@L(MobileLangResourceKind.AddHostConnect)" Name="ConnectButton" OnClick="@Run(Vm.ConnectCommand)" Disabled="@Off(Vm.ConnectCommand)" />
+        @if (Vm.IsConnecting)
+        {
+            <div class="h" style="align-self: center; gap: 8px;">
+                <Spinner Size="12" Style="align-self: center;" />
+                <text class="t muted">@L(MobileLangResourceKind.PairingContacting)</text>
+            </div>
+        }
+        @if (Vm.HasError)
+        {
+            <text data-name="Error" class="t wrap-text" style="color: var(--arc-danger);">@Vm.ErrorText</text>
+        }
+        @* A link carries the computer's fingerprint and a one-time token: nothing to compare. *@
+        <text class="t wrap-text muted">@L(MobileLangResourceKind.AddHostLinkHint)</text>
+    </div>
+</MPage>

@@ -344,6 +344,9 @@ public sealed class TerminalControl : Component
     public bool PathLinksEnabled { get; set; } = true;
     public bool IsMirror { get; set; }
 
+    /// <summary>Asked for typed text before it goes to the program; true when it was dealt with (a phone's sticky Ctrl).</summary>
+    public Func<string, bool>? TypedTextInterceptor { get; set; }
+
     public bool IsDarkTheme
     {
         get => _dark;
@@ -1046,7 +1049,7 @@ public sealed class TerminalControl : Component
             && !string.IsNullOrEmpty(e.Text)
             && !char.IsControl(e.Text[0]))
         {
-            _router?.HandleText(e.Text);
+            TypeText(e.Text);
             e.PreventDefault();
             e.StopPropagation();
         }
@@ -1249,6 +1252,25 @@ public sealed class TerminalControl : Component
         UpdateScrollbarDrag(local.Y);
         e.PreventDefault();
         e.StopPropagation();
+        return true;
+    }
+
+    private void TypeText(string text)
+    {
+        if (TypedTextInterceptor?.Invoke(text) != true) _router?.HandleText(text);
+    }
+
+    /// <summary>
+    /// Moves the view through the scrollback, up for a negative <paramref name="lines"/>. False where there is none, as
+    /// on the alternate screen: the program there scrolls by itself.
+    /// </summary>
+    public bool ScrollByLines(int lines)
+    {
+        if (_frame is not { } frame || _session is not { } session) return false;
+        var maxOffset = frame.Scrollbar.TotalRows - frame.Scrollbar.VisibleRows;
+        if (maxOffset <= 0) return false;
+        var row = Math.Clamp(frame.Scrollbar.Offset + lines, 0, maxOffset);
+        if (row != frame.Scrollbar.Offset) session.Use(c => c.ScrollViewport(ViewportScroll.ToRow(row)));
         return true;
     }
 
@@ -2169,7 +2191,7 @@ public sealed class TerminalControl : Component
             owner.InvalidateSurface();
             if (!string.IsNullOrEmpty(text) && owner.IsRunning)
             {
-                owner._router?.HandleText(text);
+                owner.TypeText(text);
             }
         }
 

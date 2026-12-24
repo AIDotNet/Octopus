@@ -138,7 +138,7 @@ public sealed class ConnectorIconView : Component
         var radius = Math.Clamp(CornerRadius, 0, side / 2.0);
         var label = string.IsNullOrWhiteSpace(FallbackText) ? "URL" : FallbackText.Trim();
         var fontSize = Math.Max(9, Math.Round(side * (label.Length > 2 ? 0.30 : 0.36)));
-        var bgHex = Appearance.AwThemeChoices.ToCssHex(FallbackColor ?? DefaultFallbackColor);
+        var bgHex = (FallbackColor ?? DefaultFallbackColor).ToString();
 
         var badge = new Div
         {

@@ -1,0 +1,699 @@
+/* Styles only ConversationPage uses. */
+
+.userBubble {
+    background: var(--arc-accent);
+    border-radius: 16px 16px 4px 16px;
+    padding: 8px 12px;
+}
+.attachChip {
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: var(--arc-radius-pill);
+    padding: 3px 8px;
+}
+.plainHit {
+    background: transparent;
+    border-width: 0;
+    padding: 0;
+    justify-items: stretch;
+}
+.plainHit:active {
+    opacity: 0.65;
+}
+.tickerVerb {
+    flex-shrink: 0;
+    white-space: nowrap;
+    font-size: 12.5px;
+    font-weight: 500;
+    color: var(--arc-text-secondary);
+}
+.tickerVerb.failed {
+    color: var(--arc-danger);
+}
+.ticker {
+    position: relative;
+    overflow: hidden;
+    min-width: 0;
+    margin: 2px 0 0 14px;
+}
+.tickerRow {
+    position: absolute;
+    left: 0;
+    right: 0;
+    height: 19px;
+    padding: 1px 0;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    min-width: 0;
+    overflow: hidden;
+    pointer-events: none;
+}
+.tickerMark {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 12px;
+    height: 12px;
+    margin-right: 2px;
+    flex-shrink: 0;
+    color: var(--arc-text-muted);
+}
+.tickerMark.failed {
+    color: var(--arc-danger);
+}
+.aw-work-ticker-target {
+    display: block;
+    flex: 1 1 auto;
+    min-width: 0;
+    font-family: var(--arc-font-mono);
+    font-size: 12px;
+    color: var(--arc-text-secondary);
+}
+.aw-work-ticker-target.thought {
+    font-family: var(--arc-font-body);
+    font-size: 12.5px;
+    color: var(--arc-text-muted);
+}
+.aw-work-ticker-target.failed {
+    color: var(--arc-danger);
+}
+.tickerStat {
+    font-family: var(--arc-font-mono);
+    font-size: 11px;
+    color: var(--arc-text-muted);
+    white-space: nowrap;
+    flex-shrink: 0;
+}
+.stepVerb {
+    font-size: 12.5px;
+    color: var(--arc-text-muted);
+}
+.stepVerb.failed {
+    color: var(--arc-danger);
+}
+.stepTarget {
+    font-size: 12.5px;
+    color: var(--arc-text-muted);
+    line-clamp: 1;
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+.stepTarget:not(.thought) {
+    font-family: var(--arc-font-mono);
+    font-size: 12px;
+    color: var(--arc-text-secondary);
+}
+.stepTarget.failed {
+    color: var(--arc-danger);
+}
+.diffAddedCount {
+    font-family: var(--arc-font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--arc-success);
+}
+.diffRemovedCount {
+    font-family: var(--arc-font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--arc-danger);
+}
+.stepDiff {
+    overflow-x: auto;
+    overflow-y: hidden;
+    min-width: 0;
+}
+.stepDiffLines {
+    display: flex;
+    flex-direction: column;
+    width: max-content;
+    min-width: 100%;
+}
+.stepDiffLine {
+    padding: 1px 6px;
+}
+.stepDiffLine.added {
+    background: var(--arc-success-subtle);
+}
+.stepDiffLine.removed {
+    background: var(--arc-danger-subtle);
+}
+.diffText {
+    white-space: pre;
+    font-family: var(--arc-font-mono);
+    font-size: 11.5px;
+    color: var(--arc-text-secondary);
+}
+.diffText.added {
+    color: var(--arc-success);
+}
+.diffText.removed {
+    color: var(--arc-danger);
+}
+.monoOutput {
+    font-family: var(--arc-font-mono);
+    font-size: 11.5px;
+    color: var(--arc-text-secondary);
+    line-height: 17px;
+}
+.permStrip {
+    border-color: var(--arc-warning);
+    border-width: 0 0 0 2px;
+    padding: 4px 0 4px 10px;
+}
+.permStrip.resolved {
+    border-color: var(--arc-border);
+}
+.permTitle {
+    font-size: 13.5px;
+    font-weight: 600;
+    color: var(--arc-warning);
+}
+.permStrip.resolved .permTitle {
+    color: var(--arc-text-secondary);
+}
+.m-btn.permOption {
+    justify-items: center;
+}
+.m-btn.permOption.reject {
+    color: var(--arc-danger);
+}
+.questionStrip {
+    border-color: var(--arc-accent);
+    border-width: 0 0 0 2px;
+    padding: 4px 0 4px 10px;
+}
+.questionStrip.resolved {
+    border-color: var(--arc-border);
+}
+.choiceRow {
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: 10px;
+    padding: 8px 10px;
+    justify-items: stretch;
+}
+.choiceRow.selected {
+    background: var(--arc-accent-subtle);
+    border-color: var(--arc-accent);
+}
+.choiceRow:active {
+    opacity: 0.72;
+}
+.choiceMark {
+    width: 18px;
+    height: 18px;
+    border-radius: 9px;
+    border-color: var(--arc-border);
+    border-width: 1.5px;
+}
+.multi .choiceMark {
+    border-radius: 4px;
+}
+.choiceMark.selected {
+    background: var(--arc-accent);
+    border-color: var(--arc-accent);
+}
+.choiceMark .radioDot {
+    width: 7px;
+    height: 7px;
+    border-radius: 3.5px;
+    background: var(--arc-accent-foreground);
+}
+.multi .choiceMark .radioDot {
+    display: none;
+}
+.choiceMark .checkGlyph {
+    display: none;
+}
+.holdToTalk {
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: 12px;
+    min-height: 44px;
+}
+.holdToTalk.pressed {
+    background: var(--arc-border);
+}
+.holdToTalk text {
+    font-size: 15px;
+    font-weight: 500;
+}
+.voiceProblem {
+    background: var(--arc-warning-subtle);
+    border-radius: 12px;
+    padding: 6px 6px 6px 12px;
+}
+.voiceBackdrop {
+    background: #000000a6;
+}
+.voiceBubble {
+    background: var(--arc-surface);
+    border-color: var(--arc-accent);
+    border-width: 2px;
+    border-radius: 18px;
+    padding: 12px 16px;
+}
+.cancel .voiceBubble {
+    border-color: var(--arc-danger);
+}
+.voiceMeta {
+    font-size: 11.5px;
+    color: var(--arc-text-muted);
+}
+.voiceMeta.warn {
+    color: var(--arc-warning);
+}
+.voiceText {
+    font-size: 16px;
+    line-height: 24px;
+}
+span.voiceFaint {
+    color: var(--arc-text-muted);
+}
+.voiceTarget {
+    width: 68px;
+    height: 68px;
+    border-radius: 34px;
+    background: var(--arc-surface);
+    transform: scale(1);
+    transition: transform 0.15s ease;
+}
+.voiceTarget text {
+    font-size: 11px;
+    color: var(--arc-text-secondary);
+}
+.voiceTarget .glyph {
+    color: var(--arc-text-secondary);
+}
+.cancel .cancelTarget {
+    background: var(--arc-danger);
+    transform: scale(1.2);
+}
+.send .sendTarget {
+    background: var(--arc-accent);
+    transform: scale(1.2);
+}
+.cancel .cancelTarget text,
+.send .sendTarget text {
+    color: var(--arc-accent-foreground);
+}
+.cancel .cancelTarget .glyph,
+.send .sendTarget .glyph {
+    color: var(--arc-accent-foreground);
+}
+.voiceArc {
+    background: var(--arc-surface);
+    border-radius: 220px 220px 0 0;
+    margin: 0 -80px;
+    height: 140px;
+}
+[data-name="VoiceReleaseHint"] {
+    font-weight: 500;
+    font-size: 14px;
+}
+.cancel [data-name="VoiceReleaseHint"] {
+    color: var(--arc-danger);
+}
+.send [data-name="VoiceReleaseHint"] {
+    color: var(--arc-accent);
+}
+.mentionCategoryChip {
+    background: transparent;
+    border-color: transparent;
+    border-width: 1px;
+    border-radius: var(--arc-radius-pill);
+    padding: 4px 8px;
+    min-height: 27px;
+    color: var(--arc-text-secondary);
+    justify-items: center;
+    align-items: center;
+}
+.mentionCategoryChip.active {
+    background: var(--arc-accent-subtle);
+    border-color: var(--arc-accent);
+    color: var(--arc-accent);
+}
+.mentionCategoryChip:active {
+    opacity: 0.72;
+}
+.mentionRow {
+    background: transparent;
+    border-width: 0;
+    border-radius: 12px;
+    padding: 7px 8px;
+    min-height: 42px;
+    color: var(--arc-foreground);
+    align-items: center;
+}
+.mentionRow:active {
+    background: var(--arc-surface-muted);
+}
+.mentionIconTile {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    background: var(--arc-surface-muted);
+}
+.mentionKindBadge {
+    border-radius: var(--arc-radius-pill);
+    padding: 2px 7px;
+    background: var(--arc-surface-muted);
+}
+.mentionKindBadge text {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--arc-text-secondary);
+}
+.mentionKindBadge.device {
+    background: #3b82f624;
+}
+.mentionKindBadge.device text {
+    color: #60a5fa;
+}
+.mentionKindBadge.session {
+    background: var(--arc-success-subtle);
+}
+.mentionKindBadge.session text {
+    color: var(--arc-success);
+}
+.mentionKindBadge.agent {
+    background: var(--arc-warning-subtle);
+}
+.mentionKindBadge.agent text {
+    color: var(--arc-warning);
+}
+.dispatchBanner {
+    border-radius: 13px;
+    padding: 7px 10px;
+    background: var(--arc-accent-subtle);
+    border-color: var(--arc-border);
+    border-width: 1px;
+}
+.dispatchBanner.done {
+    background: var(--arc-success-subtle);
+    border-color: var(--arc-success);
+}
+.m-area.composerPromptField {
+    background: transparent;
+    border-color: transparent;
+    border-width: 0;
+    padding: 6px 0;
+}
+.m-area.composerPromptField:focus-within {
+    border-color: transparent;
+}
+.m-area.composerPromptField.multiline {
+    padding: 6px 32px 6px 0;
+}
+.composerExpandBtn {
+    width: 36px;
+    height: 36px;
+    border-radius: 9px;
+    background: transparent;
+    border-width: 0;
+    padding: 0;
+    justify-items: center;
+    align-items: center;
+}
+.composerExpandBtn:active {
+    background: var(--arc-surface-muted);
+}
+.promptSuggestionBtn {
+    background: var(--arc-accent-subtle);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: var(--arc-radius-pill);
+    padding: 4px 10px;
+    min-height: 32px;
+    justify-items: center;
+    align-items: center;
+}
+.promptSuggestionBtn:active {
+    opacity: 0.72;
+}
+.inlineModelPill {
+    background: transparent;
+    border-width: 0;
+    border-radius: var(--arc-radius-pill);
+    padding: 6px 7px;
+    min-height: 34px;
+    justify-items: center;
+    align-items: center;
+}
+.inlineModelPill:active {
+    background: var(--arc-surface-muted);
+}
+.inlinePermissionIcon {
+    background: transparent;
+    color: var(--arc-text-secondary);
+    border-width: 0;
+    border-radius: var(--arc-radius-pill);
+    width: 30px;
+    height: 30px;
+    padding: 0;
+    justify-items: center;
+    align-items: center;
+}
+.inlinePermissionIcon:active {
+    background: var(--arc-surface-muted);
+}
+.inlinePermissionIcon.active {
+    background: var(--arc-accent-subtle);
+    color: var(--arc-accent);
+}
+.inlinePermissionIcon.active:active {
+    opacity: 0.72;
+}
+.inlinePermissionIcon.danger {
+    background: var(--arc-danger-subtle);
+    color: var(--arc-danger);
+}
+.inlinePermissionIcon.danger:active {
+    opacity: 0.72;
+}
+.scrollDownCircle {
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    justify-items: center;
+    align-items: center;
+    box-shadow: 0 2px 8px 0 #00000020;
+}
+.scrollDownCircle:active {
+    opacity: 0.72;
+}
+.effortSliderCard {
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border-subtle);
+    border-width: 1px;
+    border-radius: 18px;
+    padding: 12px 14px 10px;
+}
+.effortActiveBadge {
+    background: var(--arc-accent-subtle);
+    border-radius: var(--arc-radius-pill);
+    padding: 2px 8px;
+}
+.modelSheetGroup {
+    background: var(--arc-surface-muted);
+    border-radius: 18px;
+    padding: 4px;
+}
+.modelSheetRow {
+    background: transparent;
+    border-width: 0;
+    border-radius: 14px;
+    padding: 10px 11px;
+    align-items: center;
+}
+.modelSheetRow:active {
+    background: var(--arc-surface);
+}
+.modelSheetRow.selected {
+    background: var(--arc-surface);
+}
+.optionChip {
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: var(--arc-radius-pill);
+    padding: 6px 10px;
+    min-height: 36px;
+}
+.optionChip:active {
+    opacity: 0.72;
+}
+.pendingAttachChip {
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: 10px;
+    padding: 4px 8px;
+}
+.queueTray {
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: 16px;
+}
+.queueRow {
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border-subtle);
+    border-width: 1px;
+    border-radius: 10px;
+    padding: 8px 10px;
+}
+.queueIndex {
+    width: 20px;
+    height: 20px;
+    border-radius: 5px;
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+}
+.queueIndex.next {
+    background: var(--arc-accent-subtle);
+    border-color: var(--arc-accent);
+}
+.queueIndex text {
+    font-family: var(--arc-font-mono);
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--arc-text-secondary);
+}
+.queueIndex.next text {
+    color: var(--arc-accent);
+}
+.queueChipBtn {
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: var(--arc-radius-pill);
+    padding: 6px 10px;
+    min-height: 34px;
+    justify-items: center;
+    align-items: center;
+}
+.queueChipBtn:active {
+    opacity: 0.7;
+}
+.queueSendNowBtn {
+    background: var(--arc-accent-subtle);
+    border-color: var(--arc-accent);
+    border-width: 1px;
+    border-radius: var(--arc-radius-pill);
+    padding: 6px 10px;
+    min-height: 34px;
+    justify-items: center;
+    align-items: center;
+}
+.queueSendNowBtn:active {
+    opacity: 0.7;
+}
+.queueDangerBtn {
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: var(--arc-radius-pill);
+    padding: 6px 10px;
+    min-height: 34px;
+    justify-items: center;
+    align-items: center;
+}
+.queueDangerBtn:active {
+    opacity: 0.7;
+}
+.taskTray {
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: 16px;
+    overflow: hidden;
+}
+.m-meter.taskHairline {
+    height: 2px;
+    min-height: 2px;
+    border-width: 0;
+    border-radius: 0;
+    background: var(--arc-surface-muted);
+    color: var(--arc-accent);
+}
+.m-meter.taskHairline.done {
+    color: var(--arc-success);
+}
+.taskRatioBadge {
+    border-radius: var(--arc-radius-pill);
+    padding: 2px 7px;
+    background: var(--arc-surface-muted);
+}
+.taskRatioBadge text {
+    font-family: var(--arc-font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--arc-text-secondary);
+}
+.taskRatioBadge.done {
+    background: var(--arc-success-subtle);
+}
+.taskRatioBadge.done text {
+    color: var(--arc-success);
+}
+.taskRow {
+    border-radius: 8px;
+    padding: 6px 6px;
+    border-width: 1px;
+    border-color: transparent;
+    background: transparent;
+}
+.taskRow.active {
+    background: var(--arc-accent-subtle);
+    border-color: var(--arc-accent);
+}
+.taskRow.failed {
+    background: var(--arc-danger-subtle);
+}
+.taskRail {
+    width: 2.5px;
+    border-radius: 2px;
+    margin: 2px 0;
+    background: transparent;
+}
+.taskRail.active {
+    background: var(--arc-accent);
+}
+.taskRail.done {
+    background: var(--arc-success);
+}
+.taskRail.failed {
+    background: var(--arc-danger);
+}
+.taskIndex {
+    font-family: var(--arc-font-mono);
+    font-size: 11.5px;
+    color: var(--arc-text-muted);
+}
+.taskIndex.active {
+    color: var(--arc-foreground);
+    font-weight: 600;
+}
+.taskTitle {
+    font-size: 13px;
+    color: var(--arc-foreground);
+}
+.taskTitle.active {
+    font-weight: 600;
+}
+.taskTitle.done {
+    color: var(--arc-text-muted);
+}
+.taskTitle.failed {
+    color: var(--arc-danger);
+}

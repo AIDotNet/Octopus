@@ -1,4 +1,3 @@
-using System.Diagnostics;
 using System.Text;
 using AuthenticationServices;
 
@@ -64,7 +63,7 @@ internal static class IosAuth
             }
             catch (Exception ex) when (ex is InvalidOperationException or NSErrorException)
             {
-                Debug.WriteLine($"[iOS AUTH] Native Apple Sign In could not start: {ex.Message}");
+                Diagnostics.MobileDiagnostics.Warn("AUTH", $"Native Apple Sign In could not start: {ex.Message}");
                 tcs.TrySetResult(new NativeAppleSignInResult(NativeAppleSignInStatus.Unavailable, ErrorMessage: ex.Message));
             }
         });
@@ -235,7 +234,7 @@ internal static class IosAuth
 
             if (code is ASAuthorizationError.Unknown or ASAuthorizationError.NotHandled or ASAuthorizationError.Failed or ASAuthorizationError.NotInteractive)
             {
-                Debug.WriteLine($"[iOS AUTH] Native Apple Sign In unavailable ({code}: {error.LocalizedDescription}).");
+                Diagnostics.MobileDiagnostics.Warn("AUTH", $"Native Apple Sign In unavailable ({code}: {error.LocalizedDescription}).");
                 tcs.TrySetResult(new NativeAppleSignInResult(NativeAppleSignInStatus.Unavailable, ErrorMessage: error.LocalizedDescription));
                 return;
             }

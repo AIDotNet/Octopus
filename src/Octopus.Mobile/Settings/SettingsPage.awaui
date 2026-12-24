@@ -1,0 +1,350 @@
+@inherits PageView<SettingsViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage>
+    <Header>
+        <MNavbar Title="@L(MobileLangResourceKind.SettingsTitle)" ShowBack="true" BackText="@L(MobileLangResourceKind.TabMe)" OnBack="@(() => Execute(Vm.BackCommand))" />
+    </Header>
+    <div class="v" style="margin: 8px 0 32px; gap: 16px;">
+        @* 1. Appearance (Theme + Density in one clean ListGroup) *@
+        <MListGroup Header="@L(MobileLangResourceKind.SettingsSectionAppearance)">
+            <MListCell>
+                <div class="v" style="gap: 10px;">
+                    <text class="t" style="font-size: var(--arc-type-sm); font-weight: 600;">@L(MobileLangResourceKind.SettingsTheme)</text>
+                    <MSegmented Items="@Vm.ThemeLabels" SelectedIndex="@Vm.SelectedThemeIndex" SelectedIndexChanged="@(i => Vm.SelectedThemeIndex = i)" Name="ThemeSegmented" />
+                </div>
+            </MListCell>
+            <MListCell Name="LanguageRow">
+                <div class="v" style="gap: 10px;">
+                    <text class="t" style="font-size: var(--arc-type-sm); font-weight: 600;">@L(MobileLangResourceKind.SettingsLanguage)</text>
+                    <MSegmented Items="@Vm.LanguageLabels" SelectedIndex="@Vm.SelectedLanguageIndex" SelectedIndexChanged="@(i => Vm.SelectedLanguageIndex = i)" Name="LanguageSegmented" />
+                </div>
+            </MListCell>
+            <MListCell Name="CompactDensityRow">
+                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                    <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                        <text class="t wrap-text">@L(MobileLangResourceKind.SettingsCompactDensity)</text>
+                        <text class="t wrap-text secondary">@L(MobileLangResourceKind.SettingsCompactDensityHint)</text>
+                    </div>
+                    <MSwitch Checked="@Vm.CompactDensity" CheckedChanged="@(on => Vm.CompactDensity = on)" Name="CompactDensitySwitch" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                </div>
+            </MListCell>
+        </MListGroup>
+        @* 2. Terminal & Input *@
+        <MListGroup Header="@L(MobileLangResourceKind.SettingsSectionTerminal)">
+            @if (Vm.IsVoiceSupported)
+            {
+                <MListItem Icon="@ArcIcons.Mic" Text="@L(MobileLangResourceKind.MeVoiceInput)" Subtitle="@Vm.VoiceEngineName" ShowChevron="@true" Name="SettingsVoiceRow" OnClick="@Run(Vm.OpenVoiceSettingsCommand)" Disabled="@Off(Vm.OpenVoiceSettingsCommand)" />
+            }
+            <MListCell Name="TerminalFontSizeRow">
+                <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px;">
+                    <Glyph Icon="@ArcIcons.Terminal" Size="18" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-text-secondary);" />
+                    <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                        <text class="t trim">@L(MobileLangResourceKind.SettingsTerminalFontSize)</text>
+                        <text class="t trim secondary">@Vm.TerminalFontSizeText</text>
+                    </div>
+                    <div class="h" style="align-self: center; grid-column: 3; grid-row: 1; gap: 6px;">
+                        <MIconButton Icon="@ArcIcons.Minus" Variant="MVariant.Tinted" Name="SmallerFontBtn" Style="align-self: center;" Label="@L(MobileLangResourceKind.FontSmaller)" OnClick="@Run(Vm.SmallerFontCommand)" Disabled="@(!Vm.CanSmallerFont || Off(Vm.SmallerFontCommand))" />
+                        <MIconButton Icon="@ArcIcons.Plus" Variant="MVariant.Tinted" Name="LargerFontBtn" Style="align-self: center;" Label="@L(MobileLangResourceKind.FontLarger)" OnClick="@Run(Vm.LargerFontCommand)" Disabled="@(!Vm.CanLargerFont || Off(Vm.LargerFontCommand))" />
+                    </div>
+                </div>
+            </MListCell>
+            <MListCell>
+                <text data-name="TerminalFontPreviewLabel" class="t trim" style="font-family: var(--arc-font-mono); color: var(--arc-text-secondary); @Css("font-size", Vm.TerminalFontSize)">@Vm.TerminalFontPreviewText</text>
+            </MListCell>
+            <MListCell Name="PasteConfirmRow">
+                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                    <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                        <text class="t wrap-text">@L(MobileLangResourceKind.SettingsTerminalPasteConfirm)</text>
+                        <text class="t wrap-text secondary">@L(MobileLangResourceKind.SettingsTerminalPasteConfirmHint)</text>
+                    </div>
+                    <MSwitch Checked="@Vm.TerminalPasteConfirm" CheckedChanged="@(on => Vm.TerminalPasteConfirm = on)" Name="PasteConfirmSwitch" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                </div>
+            </MListCell>
+        </MListGroup>
+        @* 3. Notifications *@
+        <MListGroup Header="@L(MobileLangResourceKind.SettingsSectionNotifications)">
+            <MListCell Name="BackgroundNotificationsRow">
+                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                    <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                        <text class="t wrap-text">@L(MobileLangResourceKind.SettingsBackgroundNotifications)</text>
+                        <text class="t wrap-text secondary">@L(MobileLangResourceKind.SettingsBackgroundNotificationsHint)</text>
+                    </div>
+                    <MSwitch Checked="@Vm.BackgroundNotificationsEnabled" CheckedChanged="@(on => Vm.BackgroundNotificationsEnabled = on)" Name="BackgroundNotificationsSwitch" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                </div>
+            </MListCell>
+            @if (Vm.IsNotificationPermissionDenied)
+            {
+                <MListCell Name="NotificationPermissionDeniedRow">
+                    <text class="t wrap-text" style="color: var(--arc-warning); font-size: var(--arc-type-xs);">@L(MobileLangResourceKind.SettingsNotificationPermissionDenied)</text>
+                </MListCell>
+            }
+            @if (Vm.BackgroundNotificationsEnabled)
+            {
+                <MListCell Name="NotificationTierRow">
+                    <div class="v" style="gap: 10px;">
+                        <text class="t" style="font-size: var(--arc-type-sm); font-weight: 600;">@L(MobileLangResourceKind.SettingsNotificationTier)</text>
+                        <MSegmented Items="@Vm.NotificationTierLabels" SelectedIndex="@Vm.SelectedNotificationTierIndex" SelectedIndexChanged="@(i => Vm.SelectedNotificationTierIndex = i)" Name="NotificationTierSegmented" />
+                    </div>
+                </MListCell>
+            }
+            @if (Vm.BackgroundNotificationsEnabled)
+            {
+                <MListCell Name="QuietHoursRow">
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                        <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                            <text class="t wrap-text">@L(MobileLangResourceKind.SettingsQuietHours)</text>
+                            <text class="t wrap-text secondary">@Vm.QuietHoursHintText</text>
+                        </div>
+                        <MSwitch Checked="@Vm.QuietHoursEnabled" CheckedChanged="@(on => Vm.QuietHoursEnabled = on)" Name="QuietHoursSwitch" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                    </div>
+                </MListCell>
+            }
+            @if (Vm.ShowQuietHoursWindow)
+            {
+                <MListCell Name="QuietHoursWindowRow">
+                    <div class="v" style="gap: 10px;">
+                        <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                            <text class="t" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.SettingsQuietHoursStart)</text>
+                            <div class="h" style="align-self: center; grid-column: 2; grid-row: 1; gap: 8px;">
+                                <MIconButton Icon="@ArcIcons.Minus" Variant="MVariant.Tinted" Name="QuietHoursStartMinusBtn" Style="align-self: center;" Label="@L(MobileLangResourceKind.SettingsQuietHoursStart)" OnClick="@Run(Vm.StepQuietHoursStartBackwardCommand)" Disabled="@Off(Vm.StepQuietHoursStartBackwardCommand)" />
+                                <text data-name="QuietHoursStartTextBlock" class="t" style="align-self: center; font-family: var(--arc-font-mono); font-weight: 600;">@Vm.QuietHoursStartText</text>
+                                <MIconButton Icon="@ArcIcons.Plus" Variant="MVariant.Tinted" Name="QuietHoursStartPlusBtn" Style="align-self: center;" Label="@L(MobileLangResourceKind.SettingsQuietHoursStart)" OnClick="@Run(Vm.StepQuietHoursStartForwardCommand)" Disabled="@Off(Vm.StepQuietHoursStartForwardCommand)" />
+                            </div>
+                        </div>
+                        <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                            <text class="t" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.SettingsQuietHoursEnd)</text>
+                            <div class="h" style="align-self: center; grid-column: 2; grid-row: 1; gap: 8px;">
+                                <MIconButton Icon="@ArcIcons.Minus" Variant="MVariant.Tinted" Name="QuietHoursEndMinusBtn" Style="align-self: center;" Label="@L(MobileLangResourceKind.SettingsQuietHoursEnd)" OnClick="@Run(Vm.StepQuietHoursEndBackwardCommand)" Disabled="@Off(Vm.StepQuietHoursEndBackwardCommand)" />
+                                <text data-name="QuietHoursEndTextBlock" class="t" style="align-self: center; font-family: var(--arc-font-mono); font-weight: 600;">@Vm.QuietHoursEndText</text>
+                                <MIconButton Icon="@ArcIcons.Plus" Variant="MVariant.Tinted" Name="QuietHoursEndPlusBtn" Style="align-self: center;" Label="@L(MobileLangResourceKind.SettingsQuietHoursEnd)" OnClick="@Run(Vm.StepQuietHoursEndForwardCommand)" Disabled="@Off(Vm.StepQuietHoursEndForwardCommand)" />
+                            </div>
+                        </div>
+                    </div>
+                </MListCell>
+            }
+            @if (Vm.ShowHostMuteSection)
+            {
+                <MListCell Name="PerHostMuteRow">
+                    <div class="v" style="gap: 10px;">
+                        <div class="v" style="gap: 2px;">
+                            <text class="t" style="font-size: var(--arc-type-sm); font-weight: 600;">@L(MobileLangResourceKind.SettingsMutedHostsHeader)</text>
+                            <text class="t wrap-text secondary">@L(MobileLangResourceKind.SettingsMutedHostsHint)</text>
+                        </div>
+                        <div data-name="PerHostMuteList" class="v" style="gap: 8px;">
+                            @foreach (var mutedHostToggle in Watch(Vm.HostMuteRows))
+                            {
+                                Watch(mutedHostToggle);
+                                <div @key="mutedHostToggle" class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                                    <Glyph Icon="@mutedHostToggle.Icon" Size="16" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-text-secondary);" />
+                                    <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1;">@mutedHostToggle.HostName</text>
+                                    <MSwitch Checked="@mutedHostToggle.IsMuted" CheckedChanged="@(on => mutedHostToggle.IsMuted = on)" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1;" />
+                                </div>
+                            }
+                        </div>
+                    </div>
+                </MListCell>
+            }
+            @if (Vm.ShowApprovalFailedToggles)
+            {
+                <MListCell Name="NotifyApprovalsRow">
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                        <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                            <text class="t wrap-text">@L(MobileLangResourceKind.SettingsNotifyApprovals)</text>
+                            <text class="t wrap-text secondary">@L(MobileLangResourceKind.SettingsNotifyApprovalsHint)</text>
+                        </div>
+                        <MSwitch Checked="@Vm.NotifyApprovals" CheckedChanged="@(on => Vm.NotifyApprovals = on)" Name="NotifyApprovalsSwitch" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                    </div>
+                </MListCell>
+            }
+            @if (Vm.ShowCompletedToggle)
+            {
+                <MListCell Name="NotifyCompletedRow">
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                        <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                            <text class="t wrap-text">@L(MobileLangResourceKind.SettingsNotifyCompleted)</text>
+                            <text class="t wrap-text secondary">@L(MobileLangResourceKind.SettingsNotifyCompletedHint)</text>
+                        </div>
+                        <MSwitch Checked="@Vm.NotifyCompleted" CheckedChanged="@(on => Vm.NotifyCompleted = on)" Name="NotifyCompletedSwitch" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                    </div>
+                </MListCell>
+            }
+            @if (Vm.ShowApprovalFailedToggles)
+            {
+                <MListCell Name="NotifyFailedRow">
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                        <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                            <text class="t wrap-text">@L(MobileLangResourceKind.SettingsNotifyFailed)</text>
+                            <text class="t wrap-text secondary">@L(MobileLangResourceKind.SettingsNotifyFailedHint)</text>
+                        </div>
+                        <MSwitch Checked="@Vm.NotifyFailed" CheckedChanged="@(on => Vm.NotifyFailed = on)" Name="NotifyFailedSwitch" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                    </div>
+                </MListCell>
+            }
+        </MListGroup>
+        @* 4. Widgets & Control Center (Android/Xiaomi home cards & tiles, iOS 18+ Control Center & WidgetKit) *@
+        @if (Vm.ShowSystemToolsSection)
+        {
+            <MListGroup Header="@L(MobileLangResourceKind.SettingsSectionSystemTools)" Name="SystemToolsGroup">
+                @* Android / Xiaomi: 1-tap Pin Home Screen Widget cards *@
+                @if (Vm.CanPinWidgets)
+                {
+                    <MListItem Icon="@ArcIcons.Sparkles" Text="@L(MobileLangResourceKind.SettingsPinQuickToolsWidget)" Subtitle="@L(MobileLangResourceKind.WidgetCardQuickToolsSubtitle)" ShowChevron="@true" Name="PinQuickToolsWidgetRow" OnClick="@Run(Vm.PinQuickToolsWidgetCommand)" Disabled="@Off(Vm.PinQuickToolsWidgetCommand)" />
+                }
+                @if (Vm.CanPinWidgets)
+                {
+                    <MListItem Icon="@ArcIcons.Layers" Text="@L(MobileLangResourceKind.SettingsPinDashboardWidget)" Subtitle="@L(MobileLangResourceKind.WidgetCardDashboardSubtitle)" ShowChevron="@true" Name="PinDashboardWidgetRow" OnClick="@Run(Vm.PinDashboardWidgetCommand)" Disabled="@Off(Vm.PinDashboardWidgetCommand)" />
+                }
+                @if (Vm.CanPinWidgets)
+                {
+                    <MListItem Icon="@ArcIcons.Smartphone" Text="@L(MobileLangResourceKind.SettingsPinStatusWidget)" Subtitle="@L(MobileLangResourceKind.WidgetCardStatusBarSubtitle)" ShowChevron="@true" Name="PinStatusWidgetRow" OnClick="@Run(Vm.PinStatusWidgetCommand)" Disabled="@Off(Vm.PinStatusWidgetCommand)" />
+                }
+                @* Android / Xiaomi: 1-tap Add Control Center Quick Settings Tiles *@
+                @if (Vm.CanAddControlTiles)
+                {
+                    <MListItem Icon="@ArcIcons.Zap" Text="@L(MobileLangResourceKind.SettingsAddDispatchTile)" ShowChevron="@true" Name="AddDispatchTileRow" OnClick="@Run(Vm.AddDispatchTileCommand)" Disabled="@Off(Vm.AddDispatchTileCommand)" />
+                }
+                @if (Vm.CanAddControlTiles)
+                {
+                    <MListItem Icon="@ArcIcons.CircleDot" Text="@L(MobileLangResourceKind.SettingsAddStatusTile)" ShowChevron="@true" Name="AddStatusTileRow" OnClick="@Run(Vm.AddStatusTileCommand)" Disabled="@Off(Vm.AddStatusTileCommand)" />
+                }
+                @if (Vm.CanAddControlTiles)
+                {
+                    <MListItem Icon="@ArcIcons.SlidersHorizontal" Text="@L(MobileLangResourceKind.SettingsAddMuteTile)" ShowChevron="@true" Name="AddMuteTileRow" OnClick="@Run(Vm.AddMuteTileCommand)" Disabled="@Off(Vm.AddMuteTileCommand)" />
+                }
+                @* iOS: Control Center & Home/Lock Screen Widget guide *@
+                @if (Vm.SupportsControlCenterGuide)
+                {
+                    <MListCell Name="IosControlCenterGuideRow">
+                        <div class="v" style="gap: 4px;">
+                            <text class="t" style="font-size: var(--arc-type-sm); font-weight: 600;">@L(MobileLangResourceKind.SettingsIosControlCenterTitle)</text>
+                            <text class="t wrap-text secondary">@L(MobileLangResourceKind.SettingsIosControlCenterHint)</text>
+                        </div>
+                    </MListCell>
+                }
+                @if (Vm.SupportsControlCenterGuide)
+                {
+                    <MListCell Name="IosHomeWidgetGuideRow">
+                        <div class="v" style="gap: 4px;">
+                            <text class="t" style="font-size: var(--arc-type-sm); font-weight: 600;">@L(MobileLangResourceKind.SettingsIosHomeWidgetTitle)</text>
+                            <text class="t wrap-text secondary">@L(MobileLangResourceKind.SettingsIosHomeWidgetHint)</text>
+                        </div>
+                    </MListCell>
+                }
+                <MListItem Icon="@ArcIcons.RefreshCw" Text="@L(MobileLangResourceKind.SettingsSystemToolsRefreshNow)" Name="RefreshSystemToolsRow" OnClick="@Run(Vm.RefreshSystemToolsCommand)" Disabled="@Off(Vm.RefreshSystemToolsCommand)" />
+            </MListGroup>
+        }
+        @* 5. Background & Connection Recovery *@
+        <MListGroup Header="@L(MobileLangResourceKind.SettingsSectionPerformance)">
+            @if (Vm.HasLanHosts)
+            {
+                <MListCell Name="PreferLanRow">
+                    <div class="v" style="gap: 8px;">
+                        <text class="t wrap-text">@L(MobileLangResourceKind.SettingsPreferLan)</text>
+                        <text class="t wrap-text secondary">@L(MobileLangResourceKind.SettingsPreferLanHint)</text>
+                        <div class="v">
+                            @foreach (var lanPreference in Vm.LanHosts)
+                            {
+                                Watch(lanPreference);
+                                <div @key="lanPreference" class="g" style="min-height: 44px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                                    <text class="t trim" style="align-self: center; grid-column: 1; grid-row: 1;">@lanPreference.HostName</text>
+                                    <MSwitch Checked="@lanPreference.PreferLan" CheckedChanged="@(on => lanPreference.PreferLan = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" Label="@lanPreference.HostName" />
+                                </div>
+                            }
+                        </div>
+                    </div>
+                </MListCell>
+            }
+            <MListCell Name="BackgroundAntiFreezeRow">
+                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                    <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                        <text class="t wrap-text">@L(MobileLangResourceKind.SettingsSuspendStream)</text>
+                        <text class="t wrap-text secondary">@L(MobileLangResourceKind.SettingsSuspendStreamHint)</text>
+                    </div>
+                    <MSwitch Checked="@Vm.BackgroundAntiFreezeProtection" CheckedChanged="@(on => Vm.BackgroundAntiFreezeProtection = on)" Name="BackgroundAntiFreezeSwitch" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                </div>
+            </MListCell>
+            <MListItem Icon="@ArcIcons.RefreshCw" Text="@L(MobileLangResourceKind.SettingsProbeNow)" Subtitle="@L(MobileLangResourceKind.SettingsProbeNowHint)" Name="ProbeHostsRow" OnClick="@Run(Vm.ProbeHostsNowCommand)" Disabled="@(Vm.IsProbing || Off(Vm.ProbeHostsNowCommand))">
+                <Trailing>
+                    @if (Vm.IsProbing)
+                    {
+                        <Spinner Style="justify-self: center; align-self: center;" />
+                    }
+                </Trailing>
+            </MListItem>
+        </MListGroup>
+        @* 4. Storage & Image Cache *@
+        <MListGroup Header="@L(MobileLangResourceKind.SettingsSectionStorage)">
+            <MListItem Icon="@ArcIcons.Image" Text="@L(MobileLangResourceKind.SettingsCacheUsage)" Subtitle="@Vm.CacheUsageSummary" Name="ImageCacheUsageRow" OnClick="@Run(Vm.RefreshCacheUsageCommand)" Disabled="@(Vm.IsLoadingCacheUsage || Off(Vm.RefreshCacheUsageCommand))">
+                <Trailing>
+                    @if (Vm.IsLoadingCacheUsage)
+                    {
+                        <Spinner Style="justify-self: center; align-self: center;" />
+                    }
+                </Trailing>
+            </MListItem>
+            <MListCell>
+                <div class="v" style="gap: 10px;">
+                    <text class="t" style="font-size: var(--arc-type-sm); font-weight: 600;">@L(MobileLangResourceKind.SettingsCacheLimit)</text>
+                    <MSegmented Items="@Vm.CacheLimitLabels" SelectedIndex="@Vm.SelectedCacheLimitIndex" SelectedIndexChanged="@(i => Vm.SelectedCacheLimitIndex = i)" Name="ImageCacheLimitSegmented" />
+                </div>
+            </MListCell>
+            <MListItem Icon="@ArcIcons.Trash2" Subtitle="@L(MobileLangResourceKind.SettingsCacheClearHint)" Name="ClearImageCacheRow" OnClick="@Run(Vm.RequestClearImageCacheCommand)" Disabled="@(!Vm.CanClearCache || Off(Vm.RequestClearImageCacheCommand))">
+                <Trailing>
+                    @if (Vm.IsClearingCache)
+                    {
+                        <Spinner Style="justify-self: center; align-self: center;" />
+                    }
+                </Trailing>
+                <text class="t" style="color: var(--arc-danger);">@L(MobileLangResourceKind.SettingsCacheClear)</text>
+            </MListItem>
+        </MListGroup>
+        @* 5. App Updates (Android self-updater) *@
+        @if (Vm.IsUpdateSupported)
+        {
+            <MListGroup Header="@L(MobileLangResourceKind.SettingsSectionUpdates)" Name="SettingsUpdatesGroup">
+                <MListCell Name="SettingsUpdateDeferRow">
+                    <div class="v" style="gap: 10px;">
+                        <div class="v" style="gap: 2px;">
+                            <text class="t" style="font-size: var(--arc-type-sm); font-weight: 600;">@L(MobileLangResourceKind.SettingsUpdateDefer)</text>
+                            <text class="t wrap-text secondary">@L(MobileLangResourceKind.SettingsUpdateDeferHint)</text>
+                        </div>
+                        <MSegmented Items="@Vm.UpdateDeferLabels" SelectedIndex="@Vm.SelectedUpdateDeferIndex" SelectedIndexChanged="@(i => Vm.SelectedUpdateDeferIndex = i)" Name="UpdateDeferSegmented" />
+                        @if (Vm.HasUpdateDeferHint)
+                        {
+                            <text data-name="UpdateDeferStatusHint" class="t wrap-text secondary" style="color: var(--arc-accent);">@Vm.UpdateDeferHintText</text>
+                        }
+                    </div>
+                </MListCell>
+            </MListGroup>
+        }
+        @* Quiet footer: Reset preferences + Version *@
+        <div class="v" style="align-self: center; margin: 4px 16px 0; gap: 6px;">
+            <MButton Text="@L(MobileLangResourceKind.SettingsResetDefaults)" Variant="MVariant.Plain" Name="ResetDefaultsButton" Style="align-self: center; color: var(--arc-danger);" OnClick="@Run(Vm.RequestResetDefaultsCommand)" Disabled="@Off(Vm.RequestResetDefaultsCommand)" />
+            <text class="t muted" style="align-self: center; font-size: var(--arc-type-xs);">@Vm.VersionFooterText</text>
+        </div>
+    </div>
+    <Overlay>
+        @if (Once(Vm.IsClearCacheConfirmOpen, "ClearCacheConfirmDialog"))
+        {
+            <MDialog Name="ClearCacheConfirmDialog" Open="@Vm.IsClearCacheConfirmOpen" OpenChanged="@(open => Vm.IsClearCacheConfirmOpen = open)" Title="@L(MobileLangResourceKind.SettingsCacheClearConfirmTitle)" Message="@L(MobileLangResourceKind.SettingsCacheClearConfirmBody)">
+                <Actions>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                    <MButton Text="@L(MobileLangResourceKind.SettingsCacheClear)" Name="ConfirmClearCacheButton" IsDestructive="true" OnClick="@Run(Vm.ClearImageCacheCommand)" Disabled="@Off(Vm.ClearImageCacheCommand)" />
+                </Actions>
+            </MDialog>
+        }
+        @if (Once(Vm.IsResetConfirmOpen, "ResetDefaultsConfirmDialog"))
+        {
+            <MDialog Name="ResetDefaultsConfirmDialog" Open="@Vm.IsResetConfirmOpen" OpenChanged="@(open => Vm.IsResetConfirmOpen = open)" Title="@L(MobileLangResourceKind.SettingsResetConfirmTitle)" Message="@L(MobileLangResourceKind.SettingsResetConfirmBody)">
+                <Actions>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                    <MButton Text="@L(MobileLangResourceKind.SettingsResetDefaults)" Name="ConfirmResetDefaultsButton" IsDestructive="true" OnClick="@Run(Vm.ResetDefaultsCommand)" Disabled="@Off(Vm.ResetDefaultsCommand)" />
+                </Actions>
+            </MDialog>
+        }
+        <MToast Queue="@Toasts" Name="SettingsToast" />
+    </Overlay>
+</MPage>

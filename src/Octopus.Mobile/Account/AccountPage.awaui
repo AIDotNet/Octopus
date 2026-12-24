@@ -1,0 +1,156 @@
+@inherits PageView<AccountPageViewModel>
+@{
+    BeginWatch();
+    var quickSearch = Watch(Vm.QuickSearch);
+    var updater = Watch(Vm.Updater);
+}
+
+<MPage>
+    <Header>
+        @* Floating Liquid Glass Header consistent with BotHomePage & Scheme A Devices *@
+        <div class="g" style="margin: 8px 12px; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+            <Tap Name="AccountBackButton" Class="glassCircleBtn sm" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;" Label="@L(MobileLangResourceKind.Back)" OnClick="@Run(Vm.BackCommand)" Disabled="@Off(Vm.BackCommand)">
+                <Glyph Icon="@ArcIcons.ChevronLeft" Size="18" Style="color: var(--arc-foreground);" />
+            </Tap>
+            <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                <text class="t trim" style="font-size: var(--arc-type-lg); font-weight: 700;">@L(MobileLangResourceKind.DevicesAccountTitle)</text>
+                <text class="t trim secondary" style="font-size: 11px;">@Vm.AccountHostSummary</text>
+            </div>
+            <div class="p pill @(Vm.IsSignedIn ? "success" : "")" style="align-self: center; grid-column: 3; grid-row: 1;">
+                <text class="t">@Vm.AccountStatusBadge</text>
+            </div>
+        </div>
+    </Header>
+    @* Account / Me content (extracted to AccountTabView; same bindings and names). *@
+    <AccountTabView Vm="@Vm" />
+    <Overlay>
+        @if (Once(Vm.IsAccountOpen, "AccountSheet"))
+        {
+            <MActionSheet Name="AccountSheet" Open="@Vm.IsAccountOpen" OpenChanged="@(open => Vm.IsAccountOpen = open)" Title="@Vm.AccountName" CancelText="@L(MobileLangResourceKind.Cancel)">
+                <MActionItem Text="@L(MobileLangResourceKind.SignOut)" IsDestructive="true" OnClick="@Run(Vm.SignOutCommand)" Disabled="@Off(Vm.SignOutCommand)" />
+                <MActionItem Text="@L(MobileLangResourceKind.DeleteAccount)" IsDestructive="true" OnClick="@Run(Vm.RequestDeleteAccountCommand)" Disabled="@Off(Vm.RequestDeleteAccountCommand)" />
+            </MActionSheet>
+        }
+        @if (Once(Vm.IsDeleteAccountConfirmOpen, "DeleteAccountConfirmDialog"))
+        {
+            <MDialog Name="DeleteAccountConfirmDialog" Open="@Vm.IsDeleteAccountConfirmOpen" OpenChanged="@(open => Vm.IsDeleteAccountConfirmOpen = open)" Title="@L(MobileLangResourceKind.DeleteAccountConfirmTitle)" Message="@L(MobileLangResourceKind.DeleteAccountConfirmBody)">
+                <Actions>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                    <MButton Text="@Vm.DeleteAccountConfirmActionText" Name="ConfirmDeleteAccountButton" IsDestructive="true" OnClick="@Run(Vm.ConfirmDeleteAccountCommand)" Disabled="@Off(Vm.ConfirmDeleteAccountCommand)" />
+                </Actions>
+            </MDialog>
+        }
+        @if (Once(quickSearch.IsOpen, "GlobalSearchSheet"))
+        {
+            <MSheet Name="GlobalSearchSheet" Open="@quickSearch.IsOpen" OpenChanged="@(open => quickSearch.IsOpen = open)" Title="@L(MobileLangResourceKind.GlobalSearchTitle)" MaxHeightFraction="0.88">
+                <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);">
+                    <div class="g" style="grid-column: 1; grid-row: 1; margin: 4px 16px 10px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                        <MTextField Value="@quickSearch.Query" ValueChanged="@(text => quickSearch.Query = text)" Placeholder="@L(MobileLangResourceKind.GlobalSearchPlaceholder)" Name="GlobalSearchField" Class="hostSearch" Style="grid-column: 1; grid-row: 1;" />
+                        @if (!string.IsNullOrEmpty(quickSearch.Query))
+                        {
+                            <MIconButton Icon="@ArcIcons.X" Style="justify-self: start; align-self: center; grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.SettingsClearSearch)" OnClick="@Run(quickSearch.ClearCommand)" Disabled="@Off(quickSearch.ClearCommand)" />
+                        }
+                    </div>
+                    <div class="p scroll-y" style="grid-column: 1; grid-row: 2;">
+                        <div class="v" style="margin: 0 0 24px; gap: 10px;">
+                            @if (quickSearch.HasResults)
+                            {
+                                <MListGroup>
+                                    @foreach (var quickSearchHit in Watch(quickSearch.Results))
+                                    {
+                                        Watch(quickSearchHit);
+                                        <MListItem @key="quickSearchHit" Text="@quickSearchHit.Title" Subtitle="@quickSearchHit.Subtitle" ShowChevron="@true" OnClick="@Run(quickSearchHit.OpenCommand)" Disabled="@Off(quickSearchHit.OpenCommand)">
+                                            <Leading>
+                                                @if (quickSearchHit.HasColorDot)
+                                                {
+                                                    <div class="p" style="justify-self: center; align-self: center; width: 10px; height: 10px; border-radius: 5px; @Css("background", quickSearchHit.DotBrush)"></div>
+                                                }
+                                            </Leading>
+                                            <Trailing>
+                                                <div class="p pill" style="align-self: center;">
+                                                    <text class="t">@quickSearchHit.Badge</text>
+                                                </div>
+                                            </Trailing>
+                                        </MListItem>
+                                    }
+                                </MListGroup>
+                            }
+                            @if (quickSearch.IsEmpty)
+                            {
+                                <div class="p emptyCard" style="margin: 8px 16px;">
+                                    <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.GlobalSearchEmpty)</text>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                </div>
+            </MSheet>
+        }
+        @if (Once(updater.IsNotesOpen, "UpdateNotesSheet"))
+        {
+            <MSheet Name="UpdateNotesSheet" Open="@updater.IsNotesOpen" OpenChanged="@(open => updater.IsNotesOpen = open)" Title="@updater.NotesModalTitle" MaxHeightFraction="0.86">
+                <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;">
+                    <div class="p" style="grid-column: 1; grid-row: 1; margin: 2px 16px 10px; padding: 10px 12px; border-radius: 12px; background: var(--arc-surface-muted);">
+                        <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                            <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 3px;">
+                                <text class="t trim" style="font-family: var(--arc-font-mono); font-size: var(--arc-type-sm); font-weight: 600;">@updater.VersionTransitionText</text>
+                                @if (!string.IsNullOrEmpty(updater.OfferedMetaText))
+                                {
+                                    <text class="t trim secondary" style="font-size: var(--arc-type-xs);">@updater.OfferedMetaText</text>
+                                }
+                            </div>
+                            @if (updater.HasNotesUrl)
+                            {
+                                <Tap Class="inlineLinkBtn" Style="align-self: center; grid-column: 2; grid-row: 1;" OnClick="@Run(updater.OpenNotesInBrowserCommand)" Disabled="@Off(updater.OpenNotesInBrowserCommand)">
+                                    <div class="h" style="gap: 4px;">
+                                        <text class="t">@L(MobileLangResourceKind.UpdateOpenInBrowser)</text>
+                                        <Glyph Icon="@ArcIcons.ExternalLink" Size="12" Style="align-self: center; color: var(--arc-accent);" />
+                                    </div>
+                                </Tap>
+                            }
+                        </div>
+                    </div>
+                    <div class="p scroll-y" style="grid-column: 1; grid-row: 2;">
+                        <div class="v" style="margin: 2px 16px 16px; gap: 10px;">
+                            @if (updater.HasOfferedNotes)
+                            {
+                                <MobileMarkdownView LinkCommand="@updater.OpenLinkCommand" Markdown="@updater.OfferedNotes" />
+                            }
+                            @if (!updater.HasOfferedNotes)
+                            {
+                                <div class="p emptyCard">
+                                    <text class="t wrap-text secondary">@L(MobileLangResourceKind.UpdateNotesEmpty)</text>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                    <div class="p sheetFooter" style="grid-column: 1; grid-row: 3;">
+                        @if (updater.HasPrimaryModalAction)
+                        {
+                            <div class="g" style="grid-template-columns: auto minmax(0, 1fr);">
+                                @if (updater.CanDefer)
+                                {
+                                    <MButton Text="@L(MobileLangResourceKind.UpdateDefer)" Variant="MVariant.Tinted" Name="AccountNotesDeferButton" Style="grid-column: 1; grid-row: 1; margin: 0 10px 0 0;" OnClick="@Run(updater.OpenDeferCommand)" Disabled="@Off(updater.OpenDeferCommand)" />
+                                }
+                                <MButton Text="@updater.PrimaryModalActionText" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(updater.ActCommand)" Disabled="@Off(updater.ActCommand)" />
+                            </div>
+                        }
+                    </div>
+                </div>
+            </MSheet>
+        }
+        @if (Once(updater.IsDeferOpen, "AccountUpdateDeferSheet"))
+        {
+            <MSheet Name="AccountUpdateDeferSheet" Open="@updater.IsDeferOpen" OpenChanged="@(open => updater.IsDeferOpen = open)" Title="@L(MobileLangResourceKind.UpdateDeferTitle)">
+                <div class="v" style="margin: 4px 0 20px; gap: 10px;">
+                    <MListGroup>
+                        <MListItem Text="@L(MobileLangResourceKind.UpdateDefer1Day)" OnClick="@Run(updater.DeferCommand, "1")" Disabled="@Off(updater.DeferCommand, "1")" />
+                        <MListItem Text="@L(MobileLangResourceKind.UpdateDefer3Days)" OnClick="@Run(updater.DeferCommand, "3")" Disabled="@Off(updater.DeferCommand, "3")" />
+                        <MListItem Text="@L(MobileLangResourceKind.UpdateDefer7Days)" OnClick="@Run(updater.DeferCommand, "7")" Disabled="@Off(updater.DeferCommand, "7")" />
+                    </MListGroup>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Tinted" Style="margin: 0 16px;" OnClick="@Run(updater.CloseDeferCommand)" Disabled="@Off(updater.CloseDeferCommand)" />
+                </div>
+            </MSheet>
+        }
+    </Overlay>
+</MPage>

@@ -1,6 +1,6 @@
 <Project Sdk="Microsoft.NET.Sdk">
-    <!-- Headless AwAUI.Arc.Mobile + xUnit v3 test suite: deterministic software rendering,
-         simulated phone viewport (390x844), zero dependency on Android/iOS workloads or ~/.octopus. -->
+    <!-- Tests that run the phone app on AwAUI's headless platform, on made-up hosts and on a real host service behind a
+         stand-in relay: no window, no network, no Android or iOS workload, never ~/.octopus. -->
     <PropertyGroup>
         <OutputType>Exe</OutputType>
         <IsPackable>false</IsPackable>
@@ -17,5 +17,11 @@
 
     <ItemGroup>
         <ProjectReference Include="../../src/Octopus.Mobile/Octopus.Mobile.csproj" />
+        <ProjectReference Include="../../src/Octopus.Remote.Host/Octopus.Remote.Host.csproj" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- The stand-in relay of the remote library's tests: the phone runs against the same one. -->
+        <Compile Include="../Octopus.Remote.Tests/FakeRelay.cs" Link="FakeRelay.cs" />
     </ItemGroup>
 </Project>

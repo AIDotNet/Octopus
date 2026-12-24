@@ -6,8 +6,12 @@
         <!-- RootNamespace omits '.AwAUI' so AwAUI.Markup.Generator's emitted `using AwAUI.UI;` resolves cleanly. -->
         <RootNamespace>Octopus.Mobile</RootNamespace>
         <IsAotCompatible>true</IsAotCompatible>
+        <!-- For the few desktop files linked below. -->
+        <DefineConstants>$(DefineConstants);OCTOPUS_MOBILE</DefineConstants>
         <!-- Disable AwAUI.Controls built-in tag namespace so Arc & Arc.Mobile controls resolve unambiguously. -->
         <AwAUIMarkupBuiltInNamespaces>none</AwAUIMarkupBuiltInNamespaces>
+        <!-- MobileAwApplication registers the app's stylesheet itself, after the ones of the controls it overrides. -->
+        <AwAUIGlobalStylesRegister>false</AwAUIGlobalStylesRegister>
     </PropertyGroup>
 
     <ItemGroup>
@@ -18,6 +22,9 @@
         <!-- AwAUI core, markup, MVVM, platform, vector/icon, and media stack (never AwAUI.Shadcn). -->
         <PackageReference Include="AwAUI.UI" />
         <PackageReference Include="AwAUI.Markup" />
+        <!-- Writes PropsEqual/AdoptProps of the C# components (Common/Ui/Kit). Without it a component keeps the props it
+             was first built with: nothing its parent changes later shows. -->
+        <PackageReference Include="AwAUI.Generators" PrivateAssets="all" />
         <PackageReference Include="AwAUI.Mvvm" />
         <PackageReference Include="AwAUI.Platform" />
         <PackageReference Include="AwAUI.Svg" />
@@ -35,6 +42,7 @@
         <PackageReference Include="AwAUI.Arc.Fonts" />
         <PackageReference Include="AwAUI.Arc.Themes.Corners" />
         <PackageReference Include="AwAUI.Arc.QrCode" />
+        <PackageReference Include="AwAUI.Arc.Video" />
 
         <PackageReference Include="CommunityToolkit.Mvvm" />
     </ItemGroup>
@@ -58,21 +66,35 @@
     </ItemGroup>
 
     <ItemGroup>
-        <!-- Shared assets linked from Octopus.App without duplicating files. -->
+        <!-- Icon stores and small controls shared with the desktop app, so both show the same marks. -->
+        <Compile Include="../Octopus.App/Common/Icons/*.cs" Exclude="../Octopus.App/Common/Icons/FileIcon*.cs" Link="Common/Icons/%(Filename)%(Extension)" />
+        <Compile Include="../Octopus.App/AgentGui/AwSteppedPillSlider.cs" Link="Common/AwSteppedPillSlider.cs" />
+        <Compile Include="../Octopus.App/AgentGui/AwTickerTargetText.cs" Link="Common/AwTickerTargetText.cs" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- Shared assets linked from Octopus.App without duplicating files. The names are the desktop's: the linked
+             stores read them from their own assembly. -->
         <EmbeddedResource Include="../Octopus.App/Assets/Icon/logo.png"
                           Link="Assets/logo.png"
                           LogicalName="Octopus.Mobile.Assets.logo.png" />
         <EmbeddedResource Include="../Octopus.App/Assets/PixelIcons/pixel-icons.json"
                           Link="Assets/PixelIcons/pixel-icons.json"
-                          LogicalName="Octopus.Mobile.Assets.PixelIcons.pixel-icons.json" />
+                          LogicalName="Octopus.App.Assets.PixelIcons.pixel-icons.json" />
         <EmbeddedResource Include="../Octopus.App/Assets/ModelIcons/model-icons.json"
                           Link="Assets/ModelIcons/model-icons.json"
-                          LogicalName="Octopus.Mobile.Assets.ModelIcons.model-icons.json" />
+                          LogicalName="Octopus.App.Assets.ModelIcons.model-icons.json" />
         <EmbeddedResource Include="../Octopus.App/Assets/ConnectorIcons/connector-icons.json"
                           Link="Assets/ConnectorIcons/connector-icons.json"
-                          LogicalName="Octopus.Mobile.Assets.ConnectorIcons.connector-icons.json" />
+                          LogicalName="Octopus.App.Assets.ConnectorIcons.connector-icons.json" />
         <EmbeddedResource Include="../Octopus.App/Assets/AgentLogos/*.json"
                           Link="Assets/AgentLogos/%(Filename)%(Extension)"
-                          LogicalName="Octopus.Mobile.Assets.AgentLogos.%(Filename)%(Extension)" />
+                          LogicalName="Octopus.App.Assets.AgentLogos.%(Filename)%(Extension)" />
+    </ItemGroup>
+
+    <ItemGroup>
+        <!-- One app stylesheet. The generator joins the files in the order of their paths, whatever the order here, and later
+             rules win over earlier ones at the same specificity: hence the numbers in the names (the basics come first). -->
+        <AwAUIGlobalStylesheet Include="Shell/Styles/*.css" />
     </ItemGroup>
 </Project>

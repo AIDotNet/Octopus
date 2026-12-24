@@ -7,6 +7,7 @@ using Android.Runtime;
 using Android.Util;
 using AwA.Arc;
 using AwA.Arc.Fonts;
+using AwA.Arc.Video;
 using AwAUI.Android;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
@@ -15,8 +16,10 @@ using AwAUI.Rhi.Gles;
 using AwAUI.Text;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
-using Octopus.Mobile.Demo;
+using Octopus.Mobile.Diagnostics;
+using Octopus.Mobile.Notifications;
 using Octopus.Mobile.Platform;
+using Octopus.Mobile.Remote;
 using Octopus.Mobile.Updates;
 using Octopus.Mobile.Voice;
 using Octopus.Remote.Desktop.Odp;
@@ -28,83 +31,23 @@ using SystemUri = System.Uri;
 namespace Octopus.Mobile.Android;
 
 /// <summary>
-/// Android runtime permission helper coordinated with <see cref="MainActivity.OnRequestPermissionsResult"/>.
-/// </summary>
-internal static class AndroidPermissions
-{
-    private static readonly Lock Gate = new();
-    private static readonly Dictionary<int, (string Permission, TaskCompletionSource<bool> Asked)> Pending = [];
-    private static readonly Dictionary<string, TaskCompletionSource<bool>> InFlight = new(StringComparer.Ordinal);
-    private static int s_nextCode = 48100;
-
-    public static Task<bool> EnsureAsync(string permission)
-    {
-        if (MainActivity.Current is not { } current || !current.TryGetTarget(out var activity))
-        {
-            return Task.FromResult(false);
-        }
-
-        if (activity.CheckSelfPermission(permission) == Permission.Granted)
-        {
-            return Task.FromResult(true);
-        }
-
-        TaskCompletionSource<bool> asked;
-        int code;
-        lock (Gate)
-        {
-            if (InFlight.TryGetValue(permission, out var existing))
-            {
-                return existing.Task;
-            }
-
-            asked = new TaskCompletionSource<bool>(TaskCreationOptions.RunContinuationsAsynchronously);
-            code = s_nextCode++;
-            Pending[code] = (permission, asked);
-            InFlight[permission] = asked;
-        }
-
-        activity.RunOnUiThread(() => activity.RequestPermissions([permission], code));
-        return asked.Task;
-    }
-
-    public static void Complete(int requestCode, Permission[] results)
-    {
-        (string Permission, TaskCompletionSource<bool> Asked) entry;
-        lock (Gate)
-        {
-            if (!Pending.Remove(requestCode, out entry))
-            {
-                return;
-            }
-
-            InFlight.Remove(entry.Permission);
-        }
-
-        entry.Asked.TrySetResult(results.Length > 0 && results.All(static result => result == Permission.Granted));
-    }
-}
-
-/// <summary>
 /// Android process entry point: initializes bundled TLS roots, hardware-backed Android Keystore secret store,
 /// preferences, and <see cref="MobileHost"/> platform hooks before <see cref="MainActivity"/> mounts AwAUI.
 /// </summary>
 [global::Android.App.Application]
 public sealed class AndroidApp : global::Android.App.Application
 {
-    private const string LogTag = "OctopusApp";
-
     public AndroidApp(IntPtr handle, JniHandleOwnership ownership)
         : base(handle, ownership)
     {
     }
 
-    public static KeystoreMobileStore? SecretStore { get; private set; }
-
     public override void OnCreate()
     {
         base.OnCreate();
 
+        // First, so that crashes while starting, native exits and early network errors are recorded.
+        AndroidDiagnosticsPlatform.Install(this);
         ConfigureBundledRoots();
 
         RelayHttp.HandlerFactory = static automaticDecompression => new BundledRootsAndroidMessageHandler
@@ -115,6 +58,12 @@ public sealed class AndroidApp : global::Android.App.Application
 
         ConfigureHost(this);
         OdpVideoDecoderRegistry.RegisterFactory(static () => new AndroidMediaCodecH264Decoder());
+    }
+
+    public override void OnTrimMemory([GeneratedEnum] TrimMemory level)
+    {
+        base.OnTrimMemory(level);
+        if (level >= TrimMemory.RunningLow) MobileDiagnostics.NoteMemoryWarning($"Android.OnTrimMemory.{level}");
     }
 
     private void ConfigureBundledRoots()
@@ -134,48 +83,50 @@ public sealed class AndroidApp : global::Android.App.Application
         }
         catch (Exception ex) when (ex is IOException or Java.Lang.Exception)
         {
-            Log.Warn(LogTag, $"Could not load bundled root CAs: {ex.Message}");
+            MobileDiagnostics.Warn("NET", $"Could not load bundled root CAs: {ex.Message}");
         }
     }
 
     private static void ConfigureHost(AndroidContext context)
     {
+        // The app's own files folder: no other app can read it, and it goes with the app when it is removed.
         var directory = Path.Combine(context.FilesDir!.AbsolutePath, "octopus");
         Directory.CreateDirectory(directory);
 
-        SecretStore = new KeystoreMobileStore(directory);
-        MobilePreferences.Current.Load(directory);
+        var store = new KeystoreMobileStore(directory);
+        var remote = new MobileRemote(store, DeviceName());
+        remote.Load();
+        MobileHost.Workspace = remote.Workspace;
+        MobileHost.Account = remote.Account;
+        WifiNetworkObserver.Register(context, remote, MainActivity.EnsureLanAccessAsync);
 
-        var deviceName = $"{AndroidBuild.Manufacturer} {AndroidBuild.Model}".Trim();
-        MobileHost.DeviceName = string.IsNullOrWhiteSpace(deviceName) ? "Android Phone" : deviceName;
-
-        if (MobileHost.IsDemoEnvironmentRequested())
-        {
-            MobileHost.Workspace = new DemoWorkspace();
-            MobileHost.Account = new DemoAccount();
-        }
-        else
-        {
-            MobileHost.RemoteStore = SecretStore;
-        }
-
-        var notifications = new AndroidNotificationBridge(context);
-        var liveActivity = new AndroidLiveActivityBridge(context, directory);
-
+        ArcVideo.Backend = AndroidVideoBackend.Instance;
         MobileHost.OpenBrowser = address => OpenBrowser(context, address);
         MobileHost.SupportsAppleSignIn = false;
         MobileHost.SupportsExternalTopUp = true;
         MobileHost.ScanQrCode = () => AndroidQrScanner.ScanAsync(context);
-        MobileHost.ShrinkImage = AndroidPhotoCodec.Shrink;
-        MobileHost.Updater = new MobileUpdater(new AndroidUpdatePlatform(context), MobilePreferences.Current);
-        MobileHost.OnNotificationDispatched = notifications.Dispatch;
-        MobileHost.OnLiveActivitySync = liveActivity.Sync;
-        MobileHost.Voice = new MobileVoiceService
-        {
-            IsAvailable = AndroidVoiceBridge.IsSpeechRecognitionAvailable(context),
-        };
-        MobileHost.NativeVoiceRecognizer = (language, ct) => AndroidVoiceBridge.RecognizeAsync(context, language, ct);
-        MobileHost.CaptureAudioAsync = ct => AndroidVoiceBridge.CaptureWavAsync(context, ct);
+        MobileHost.SuppressBackgroundTransition = static () => AndroidQrScanner.IsActive;
+        MobileHost.Voice = new VoiceService(store, new AndroidSpeechDictation(context), () => new AndroidAudioCapture(),
+            account: remote.GetServerAsync, signedIn: () => remote.Account.IsSignedIn);
+        MobileHost.Haptic = AndroidHaptics.Perform;
+        MobileHost.Notifications = new AndroidNotificationPlatform(context);
+        MobileHost.LiveStatus = new AndroidLiveStatusPlatform(context);
+        MobileHost.PushTokens = new AndroidPushTokenProvider(directory);
+        MobileHost.SystemTools = new AndroidSystemToolsPlatform(context);
+        MobileHost.WidgetSnapshot = new JsonMobileWidgetSnapshotStore(directory, _ => MobileHost.SystemTools.RefreshSystemTools());
+        MobileHost.Updater = MobileUpdater.Create(new AndroidUpdatePlatform(context), MobileHost.OpenBrowser);
+        MobileHost.SaveDownloadedFile = (storage, sourcePath, fileName, mimeType, ct) =>
+            AndroidFileDownload.SaveAsync(context, storage, sourcePath, fileName, mimeType, ct);
+    }
+
+    /// <summary>What a computer shows for this phone: "Google Pixel 9", the maker and the model.</summary>
+    private static string DeviceName()
+    {
+        var maker = AndroidBuild.Manufacturer ?? "";
+        var model = AndroidBuild.Model ?? "Android";
+        return model.StartsWith(maker, StringComparison.OrdinalIgnoreCase) || maker.Length == 0
+            ? model
+            : $"{char.ToUpperInvariant(maker[0])}{maker[1..]} {model}";
     }
 
     private static void OpenBrowser(AndroidContext context, SystemUri address)
@@ -298,17 +249,12 @@ public sealed class MainActivity : AwAUIAndroidActivity
                     SyncSystemBarInsets(bridge);
                 }
 
-                window.PrefersDarkChanged += isDark =>
-                {
-                    MobilePreferences.Current.ApplyTheme(isDark);
-                    _platformBridge?.SyncSystemBars(isDark);
-                };
-                MobilePreferences.Current.ApplyTheme(window.PrefersDark);
-                _platformBridge?.SyncSystemBars(window.PrefersDark);
+                // The application follows the window's dark mode and sets the system bars by itself.
             },
         };
 
         var attachment = lifetime.Attach(application);
+        MobileDiagnostics.AttachDispatcher();
         Window?.DecorView?.Post(() =>
         {
             Window?.DecorView?.RequestApplyInsets();
@@ -548,11 +494,7 @@ public sealed class MainActivity : AwAUIAndroidActivity
             var subject = intent.GetStringExtra(Intent.ExtraSubject);
             if (!string.IsNullOrWhiteSpace(sharedText) || !string.IsNullOrWhiteSpace(subject))
             {
-                var query = SystemUri.EscapeDataString(string.IsNullOrWhiteSpace(subject) ? sharedText! : $"{subject}\n{sharedText}");
-                if (SystemUri.TryCreate($"octopus://dispatch?text={query}", UriKind.Absolute, out var dispatchUri))
-                {
-                    MobileHost.HandleDeepLink(dispatchUri);
-                }
+                MobileHost.HandleDeepLink(ShareDispatchDeepLink.BuildDispatchUri(sharedText, subject));
             }
 
             return;

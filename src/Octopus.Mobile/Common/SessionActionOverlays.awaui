@@ -1,0 +1,47 @@
+@inherits ModelView<SessionActionsViewModel>
+@{
+    BeginWatch();
+}
+
+@* Goes into a page's Overlay: the session menu, renaming, the close confirmation and the notices. *@
+<div class="p">
+    @* Rows come from SessionActionsViewModel.ShowMenu; filled in the code-behind. *@
+    @if (Once(_isMenuOpen, "Menu"))
+    {
+        <MActionSheet Name="Menu" Open="@_isMenuOpen" OpenChanged="@SetMenuOpen" Title="@_menuTitle" Message="@_menuMessage" CancelText="@L(MobileLangResourceKind.Cancel)">
+            @foreach (var (entry, entryIndex) in (_menu).Select((x, i) => (x, i)))
+            {
+                <MActionItem @key="entryIndex" Text="@entry.Label" IsDestructive="@entry.IsDestructive" OnClick="@Run(entry.Command)" Disabled="@Off(entry.Command)" />
+            }
+        </MActionSheet>
+    }
+    @if (Once(Vm.IsRenameOpen, "RenameSheet"))
+    {
+        <MSheet Name="RenameSheet" Open="@Vm.IsRenameOpen" OpenChanged="@(open => Vm.IsRenameOpen = open)" Title="@L(MobileLangResourceKind.SessionRename)">
+            <div class="v" style="margin: 4px 16px 16px; gap: 10px;">
+                <MTextField Value="@Vm.RenameText" ValueChanged="@(text => Vm.RenameText = text)" Placeholder="@L(MobileLangResourceKind.SessionRenamePlaceholder)" Name="RenameField" Label="@L(MobileLangResourceKind.SessionRename)" />
+                <text class="t wrap-text muted" style="margin: 0 4px;">@L(MobileLangResourceKind.SessionRenameHint)</text>
+                <MButton Text="@L(MobileLangResourceKind.Save)" Name="RenameSaveButton" OnClick="@Run(Vm.ConfirmRenameCommand)" Disabled="@(!Vm.CanSaveRename || Off(Vm.ConfirmRenameCommand))" />
+            </div>
+        </MSheet>
+    }
+    @if (Once(Vm.IsRestartOpen, "RestartDialog"))
+    {
+        <MDialog Name="RestartDialog" Open="@Vm.IsRestartOpen" OpenChanged="@(open => Vm.IsRestartOpen = open)" Title="@Vm.RestartTitle" Message="@L(MobileLangResourceKind.SessionRestartConfirmBody)">
+            <Actions>
+                <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                <MButton Text="@L(MobileLangResourceKind.SessionRestart)" Name="RestartConfirmButton" IsDestructive="true" OnClick="@Run(Vm.RestartCommand)" Disabled="@Off(Vm.RestartCommand)" />
+            </Actions>
+        </MDialog>
+    }
+    @if (Once(Vm.IsCloseOpen, "CloseDialog"))
+    {
+        <MDialog Name="CloseDialog" Open="@Vm.IsCloseOpen" OpenChanged="@(open => Vm.IsCloseOpen = open)" Title="@Vm.CloseTitle" Message="@L(MobileLangResourceKind.SessionCloseMessage)">
+            <Actions>
+                <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                <MButton Text="@L(MobileLangResourceKind.SessionClose)" Name="CloseConfirmButton" IsDestructive="true" OnClick="@Run(Vm.ConfirmCloseCommand)" Disabled="@Off(Vm.ConfirmCloseCommand)" />
+            </Actions>
+        </MDialog>
+    }
+    <MToast Queue="@Toasts" Name="Notices" />
+</div>

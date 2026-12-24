@@ -1,0 +1,224 @@
+@inherits PageView<TunnelsViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage>
+    <Header>
+        <MNavbar Title="@L(MobileLangResourceKind.TunnelsTitle)" ShowBack="true" OnBack="@(() => Execute(Vm.BackCommand))">
+            <Trailing>
+                <div class="h" style="align-self: center; gap: 4px;">
+                    @if (Vm.HasHosts)
+                    {
+                        <MIconButton Icon="@ArcIcons.RefreshCw" Name="TunnelsRefreshButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.Refresh)" OnClick="@Run(Vm.RefreshCommand)" Disabled="@(Vm.IsLoading || Off(Vm.RefreshCommand))" />
+                    }
+                    @if (Vm.HasHosts)
+                    {
+                        <MIconButton Icon="@ArcIcons.Plus" Name="NewTunnelButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.TunnelsNew)" OnClick="@Run(Vm.OpenNewTunnelCommand)" Disabled="@Off(Vm.OpenNewTunnelCommand)" />
+                    }
+                </div>
+            </Trailing>
+        </MNavbar>
+    </Header>
+    <div class="v" style="margin: 8px 0 32px; gap: 16px;">
+        @if (Vm.ShowHostPicker)
+        {
+            <div class="v" style="margin: 0 16px; gap: 6px;">
+                <text class="t sectionHeader" style="margin: 0 2px;">@L(MobileLangResourceKind.HostPickerLabel)</text>
+                <div data-name="TunnelsHostPicker" class="wrap chipPicker">
+                    @foreach (var (item, itemIndex) in (Vm.HostNames).Select((x, i) => (x, i)))
+                    {
+                        <Tap @key="itemIndex" Class="lbi @(itemIndex == Vm.SelectedHostIndex ? "selected" : "")" OnClick="@(_ => Vm.SelectedHostIndex = itemIndex)">
+                            <text class="t">@item</text>
+                        </Tap>
+                    }
+                </div>
+            </div>
+        }
+        @if (Vm.ShowLoadingPlaceholder)
+        {
+            <MobileLoadingView Label="@L(MobileLangResourceKind.TunnelsLoading)" Variant="MobileLoadingVariant.List" Name="TunnelsLoadingView" />
+        }
+        @if (Vm.HasNoHost)
+        {
+            <div class="p emptyCard" style="margin: 12px 16px;">
+                <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.TunnelsNoHost)</text>
+            </div>
+        }
+        @if (Vm.HasError)
+        {
+            <div class="p alertCard danger" style="margin: 0 16px;">
+                <div class="v" style="gap: 8px;">
+                    <text class="t wrap-text" style="color: var(--arc-danger);">@Vm.ErrorMessage</text>
+                    <MButton Text="@L(MobileLangResourceKind.SessionLoadingRetry)" Variant="MVariant.Tinted" Style="align-self: start;" OnClick="@Run(Vm.RefreshCommand)" Disabled="@(Vm.IsLoading || Off(Vm.RefreshCommand))" />
+                </div>
+            </div>
+        }
+        @* Port Forwarding Tunnels *@
+        @if (Vm.HasHosts)
+        {
+            <div class="v" style="margin: 0 16px; gap: 10px;">
+                <text class="t sectionHeader" style="margin: 0 2px;">@L(MobileLangResourceKind.TunnelsListHeader)</text>
+                @if (Vm.HasTunnels)
+                {
+                    <div data-name="TunnelsList" class="v" style="gap: 10px;">
+                        @foreach (var tunnelRow in Watch(Vm.Tunnels))
+                        {
+                            Watch(tunnelRow);
+                            <div @key="tunnelRow" class="p tunnelCard @(tunnelRow.IsRunning ? "active" : "") @(tunnelRow.IsFailed ? "failed" : "")">
+                                <div class="v" style="gap: 8px;">
+                                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                                        <div class="v" style="grid-column: 1; grid-row: 1; gap: 2px;">
+                                            <text class="t trim" style="font-size: var(--arc-type-base); font-weight: 600;">@tunnelRow.Name</text>
+                                            <text class="t trim secondary" style="font-size: var(--arc-type-xs);">@tunnelRow.HostSubtitle</text>
+                                        </div>
+                                        <div class="p pill @(tunnelRow.IsRunning ? "success" : "") @(tunnelRow.IsFailed ? "error" : "")" style="align-self: start; grid-column: 2; grid-row: 1;">
+                                            <text class="t">@tunnelRow.StateLabel</text>
+                                        </div>
+                                    </div>
+                                    <div class="wrap" style="gap: 4px 5px;">
+                                        <div class="p guiTag" style="align-self: center;">
+                                            <text class="t">@tunnelRow.DirectionLabel</text>
+                                        </div>
+                                        <text class="t" style="align-self: center; font-family: var(--arc-font-mono); font-size: var(--arc-type-xs); color: var(--arc-accent);">@tunnelRow.SourceEndpoint</text>
+                                        <Glyph Icon="@ArcIcons.ArrowRight" Size="12" Style="align-self: center; color: var(--arc-text-muted);" />
+                                        <text class="t" style="align-self: center; font-family: var(--arc-font-mono); font-size: var(--arc-type-xs); color: var(--arc-accent);">@tunnelRow.TargetEndpoint</text>
+                                    </div>
+                                    @if (tunnelRow.HasDetail)
+                                    {
+                                        <text class="t wrap-text secondary" style="color: var(--arc-warning);">@tunnelRow.DetailText</text>
+                                    }
+                                    <div class="wrap" style="gap: 6px 8px;">
+                                        <Tap Class="chipBtn @(!tunnelRow.IsActive ? "active" : "")" OnClick="@Run(tunnelRow.ToggleCommand)" Disabled="@(tunnelRow.IsBusy || Off(tunnelRow.ToggleCommand))">
+                                            <text class="t">@tunnelRow.ToggleLabel</text>
+                                        </Tap>
+                                        @if (tunnelRow.HasLogs)
+                                        {
+                                            <Tap Class="chipBtn" OnClick="@Run(tunnelRow.ToggleLogsCommand)" Disabled="@Off(tunnelRow.ToggleLogsCommand)">
+                                                <text class="t">@tunnelRow.LogToggleLabel</text>
+                                            </Tap>
+                                        }
+                                        <Tap Class="chipBtn" OnClick="@Run(tunnelRow.RequestDeleteCommand)" Disabled="@(tunnelRow.IsBusy || Off(tunnelRow.RequestDeleteCommand))">
+                                            <text class="t" style="color: var(--arc-danger);">@L(MobileLangResourceKind.TunnelsDelete)</text>
+                                        </Tap>
+                                    </div>
+                                    @if (tunnelRow.IsLogsExpanded)
+                                    {
+                                        <div class="p fill tunnelLogBox">
+                                            <div class="p scroll-y" style="max-height: 180px;">
+                                                <text class="t selectable wrap-text" style="font-family: var(--arc-font-mono); font-size: var(--arc-type-xs);">@tunnelRow.LogText</text>
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+                @if (Vm.IsTunnelsEmpty)
+                {
+                    <div class="p emptyCard">
+                        <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.TunnelsEmpty)</text>
+                    </div>
+                }
+            </div>
+        }
+        @* SSH Hosts from ~/.ssh/config with 1-tap Test & New Tunnel *@
+        @if (Vm.HasSshHosts)
+        {
+            <MListGroup Header="@L(MobileLangResourceKind.TunnelsSshHostsHeader)">
+                @foreach (var sshHostRow in Watch(Vm.SshHosts))
+                {
+                    Watch(sshHostRow);
+                    <MListItem @key="sshHostRow" Icon="@ArcIcons.Server" ShowChevron="@true" OnClick="@Run(sshHostRow.NewTunnelForHostCommand)" Disabled="@Off(sshHostRow.NewTunnelForHostCommand)">
+                        <Trailing>
+                            <Tap Class="chipBtn" OnClick="@Run(sshHostRow.TestCommand)" Disabled="@(sshHostRow.IsTesting || Off(sshHostRow.TestCommand))">
+                                <div class="h" style="gap: 4px;">
+                                    @if (sshHostRow.IsTesting)
+                                    {
+                                        <Spinner Size="11" Style="align-self: center;" />
+                                    }
+                                    <text class="t">@L(MobileLangResourceKind.TunnelsTestHost)</text>
+                                </div>
+                            </Tap>
+                        </Trailing>
+                        <div class="v" style="margin: 2px 0; gap: 2px;">
+                            <text class="t trim" style="font-weight: 600;">@sshHostRow.Alias</text>
+                            <text class="t trim secondary" style="font-size: var(--arc-type-xs);">@sshHostRow.Subtitle</text>
+                            @if (sshHostRow.ShowTestSuccess)
+                            {
+                                <text class="t wrap-text" style="font-size: var(--arc-type-xs); color: var(--arc-success);">@sshHostRow.TestStatus</text>
+                            }
+                            @if (sshHostRow.ShowTestFailure)
+                            {
+                                <text class="t wrap-text" style="font-size: var(--arc-type-xs); color: var(--arc-danger);">@sshHostRow.TestStatus</text>
+                            }
+                        </div>
+                    </MListItem>
+                }
+            </MListGroup>
+        }
+    </div>
+    <Overlay>
+        @if (Once(Vm.IsNewOpen, "NewTunnelSheet"))
+        {
+            <MSheet Name="NewTunnelSheet" Open="@Vm.IsNewOpen" OpenChanged="@(open => Vm.IsNewOpen = open)" Title="@L(MobileLangResourceKind.TunnelsNew)" MaxHeightFraction="0.88">
+                <div class="v" style="margin: 4px 16px 24px; gap: 10px;">
+                    <MSegmented Items="@Vm.KindLabels" SelectedIndex="@Vm.SelectedKindIndex" SelectedIndexChanged="@(i => Vm.SelectedKindIndex = i)" />
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.TunnelsHostAliasLabel)</text>
+                    <MTextField Value="@Vm.NewSshHost" ValueChanged="@(text => Vm.NewSshHost = text)" Placeholder="gpu-prod" Name="NewTunnelHostField" Label="@L(MobileLangResourceKind.TunnelsHostAliasLabel)" />
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.TunnelsNameLabel)</text>
+                    <MTextField Value="@Vm.NewName" ValueChanged="@(text => Vm.NewName = text)" Placeholder="@L(MobileLangResourceKind.TunnelsNamePlaceholder)" Name="NewTunnelNameField" Label="@L(MobileLangResourceKind.TunnelsNameLabel)" />
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px;">
+                        <div class="v" style="grid-column: 1; grid-row: 1; gap: 4px;">
+                            <text class="t fieldLabel">@L(MobileLangResourceKind.TunnelsBindLabel)</text>
+                            <MTextField Value="@Vm.NewBindAddress" ValueChanged="@(text => Vm.NewBindAddress = text)" Label="@L(MobileLangResourceKind.TunnelsBindLabel)" />
+                        </div>
+                        <div class="v" style="grid-column: 2; grid-row: 1; gap: 4px;">
+                            <text class="t fieldLabel">@L(MobileLangResourceKind.TunnelsListenPortLabel)</text>
+                            <MTextField Value="@Vm.NewListenPort" ValueChanged="@(text => Vm.NewListenPort = text)" InputMode="numeric" Name="NewTunnelListenPortField" Label="@L(MobileLangResourceKind.TunnelsListenPortLabel)" />
+                        </div>
+                    </div>
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px;">
+                        <div class="v" style="grid-column: 1; grid-row: 1; gap: 4px;">
+                            <text class="t fieldLabel">@L(MobileLangResourceKind.TunnelsTargetHostLabel)</text>
+                            <MTextField Value="@Vm.NewTargetHost" ValueChanged="@(text => Vm.NewTargetHost = text)" Label="@L(MobileLangResourceKind.TunnelsTargetHostLabel)" />
+                        </div>
+                        <div class="v" style="grid-column: 2; grid-row: 1; gap: 4px;">
+                            <text class="t fieldLabel">@L(MobileLangResourceKind.TunnelsTargetPortLabel)</text>
+                            <MTextField Value="@Vm.NewTargetPort" ValueChanged="@(text => Vm.NewTargetPort = text)" InputMode="numeric" Name="NewTunnelTargetPortField" Label="@L(MobileLangResourceKind.TunnelsTargetPortLabel)" />
+                        </div>
+                    </div>
+                    <MListGroup>
+                        <MListCell>
+                            <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                                <text class="t" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.TunnelsAutoStart)</text>
+                                <MSwitch Checked="@Vm.NewAutoStart" CheckedChanged="@(on => Vm.NewAutoStart = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                            </div>
+                        </MListCell>
+                        <MListCell>
+                            <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                                <text class="t" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.TunnelsAutoReconnect)</text>
+                                <MSwitch Checked="@Vm.NewAutoReconnect" CheckedChanged="@(on => Vm.NewAutoReconnect = on)" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                            </div>
+                        </MListCell>
+                    </MListGroup>
+                    @if (Vm.HasCreateError)
+                    {
+                        <text class="t wrap-text" style="color: var(--arc-danger);">@Vm.CreateError</text>
+                    }
+                    <MButton Text="@L(MobileLangResourceKind.TunnelsCreateConfirm)" Name="CreateTunnelConfirmButton" OnClick="@Run(Vm.CreateTunnelCommand)" Disabled="@(Vm.IsCreating || Off(Vm.CreateTunnelCommand))" />
+                </div>
+            </MSheet>
+        }
+        @if (Once(Vm.IsDeleteConfirmOpen, "DeleteTunnelConfirmDialog"))
+        {
+            <MDialog Name="DeleteTunnelConfirmDialog" Open="@Vm.IsDeleteConfirmOpen" OpenChanged="@(open => Vm.IsDeleteConfirmOpen = open)" Title="@L(MobileLangResourceKind.TunnelsDeleteConfirmTitle)" Message="@Vm.DeleteConfirmBody">
+                <Actions>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                    <MButton Text="@L(MobileLangResourceKind.TunnelsDelete)" Name="ConfirmDeleteTunnelButton" IsDestructive="true" OnClick="@Run(Vm.ConfirmDeleteTunnelCommand)" Disabled="@Off(Vm.ConfirmDeleteTunnelCommand)" />
+                </Actions>
+            </MDialog>
+        }
+    </Overlay>
+</MPage>

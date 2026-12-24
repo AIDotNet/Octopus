@@ -416,6 +416,8 @@
     <unit id="SettingsUpdateDeferredHint"><segment><source>Automatic checks paused until {0}</source><target state="translated">已推迟自动检查至 {0}</target></segment></unit>
     <unit id="FileImageInvalid"><segment><source>This image could not be decoded.</source><target state="translated">无法解析这张图片。</target></segment></unit>
     <unit id="FileImageZoomIn"><segment><source>Zoom in</source><target state="translated">放大</target></segment></unit>
+    <unit id="VideoFullScreen"><segment><source>Full screen</source><target state="translated">全屏</target></segment></unit>
+    <unit id="VideoLeaveFullScreen"><segment><source>Exit full screen</source><target state="translated">退出全屏</target></segment></unit>
     <unit id="FileImageZoomOut"><segment><source>Zoom out</source><target state="translated">缩小</target></segment></unit>
     <unit id="FileImageZoomFit"><segment><source>Fit</source><target state="translated">适应</target></segment></unit>
     <unit id="FilePreviewToggle"><segment><source>Toggle preview</source><target state="translated">切换预览</target></segment></unit>
@@ -1020,14 +1022,6 @@
     <unit id="FileShareCancelled"><segment><source>Share cancelled</source><target state="translated">已取消分享</target></segment></unit>
     <unit id="PhotoPickerOpenFailed"><segment><source>Could not open the photo picker.</source><target state="translated">无法打开图片选择器。</target></segment></unit>
     <unit id="PhotoPickerReadFailed"><segment><source>Could not read the chosen picture.</source><target state="translated">无法读取所选图片。</target></segment></unit>
-    <unit id="ConversationLoadEarlier"><segment><source>Load earlier messages</source><target state="translated">载入更早的消息</target></segment></unit>
-    <unit id="ConversationAgentMode"><segment><source>Mode</source><target state="translated">模式</target></segment></unit>
-    <unit id="ConversationFastMode"><segment><source>Fast mode</source><target state="translated">快速模式</target></segment></unit>
-    <unit id="ConversationThinkingMode"><segment><source>Extended thinking</source><target state="translated">深度思考</target></segment></unit>
-    <unit id="ConversationModelSearch"><segment><source>Search models…</source><target state="translated">搜索模型…</target></segment></unit>
-    <unit id="ConversationFileTooLarge"><segment><source>The file is too large: at most {0} MB.</source><target state="translated">文件过大，最多 {0} MB。</target></segment></unit>
-    <unit id="ConversationFileFailed"><segment><source>The file was not sent: {0}</source><target state="translated">文件没有发出：{0}</target></segment></unit>
-    <unit id="ConversationFileUploading"><segment><source>Uploading file… {0}%</source><target state="translated">正在上传文件… {0}%</target></segment></unit>
     <unit id="FileShareUnavailable"><segment><source>Unable to open the system share sheet.</source><target state="translated">无法打开系统分享面板。</target></segment></unit>
     <unit id="FileDownloadWriteFailed"><segment><source>Could not write the downloaded file.</source><target state="translated">无法写入下载文件。</target></segment></unit>
     <unit id="TimeRelativeJustNow"><segment><source>Just now</source><target state="translated">刚刚</target></segment></unit>
@@ -1604,7 +1598,6 @@
     <unit id="CloudDesktopInputPlaceholder"><segment><source>Type text to send (supports Chinese IME)…</source><target state="translated">输入文字发送到远程桌面（支持中文）…</target></segment></unit>
     <unit id="CloudDesktopSendText"><segment><source>Send</source><target state="translated">发送</target></segment></unit>
     <unit id="CloudDesktopRightClick"><segment><source>Right Click</source><target state="translated">右键</target></segment></unit>
-    <unit id="CloudDesktopTrafficNotice"><segment><source>Remote desktop traffic counts toward your plan's cloud and relay traffic usage.</source><target state="translated">远程桌面流量将正常计入当前套餐的云端与中继流量用量。</target></segment></unit>
     <unit id="TeamsTitle"><segment><source>Teams</source><target state="translated">团队</target></segment></unit>
     <unit id="TeamsSpacesHeader"><segment><source>Team Spaces</source><target state="translated">团队空间</target></segment></unit>
     <unit id="TeamsCountFormat"><segment><source>{0} teams</source><target state="translated">{0} 个团队</target></segment></unit>
@@ -1647,6 +1640,54 @@
     <unit id="TeamsSessionStatusClosed"><segment><source>Closed</source><target state="translated">已关闭</target></segment></unit>
     <unit id="TeamsSessionStatusError"><segment><source>Error</source><target state="translated">错误</target></segment></unit>
     <unit id="WalletStatusLoading"><segment><source>Loading…</source><target state="translated">加载中…</target></segment></unit>
+    <unit id="ClearText"><segment><source>Clear text</source><target state="translated">清除文字</target></segment></unit>
+    <unit id="UsageMeterFree"><segment><source>Free</source><target state="translated">剩余</target></segment></unit>
+    <unit id="UsageMeterFreeBadge"><segment><source>{0} free</source><target state="translated">剩余 {0}</target></segment></unit>
+    <unit id="UsageMeterNearBadge"><segment><source>Near the limit</source><target state="translated">即将用尽</target></segment></unit>
+    <unit id="UsageMeterCaption"><segment><source>{0} / {1} used</source><target state="translated">{0} / {1} 已用</target></segment></unit>
+    <unit id="HostMenuRemove"><segment><source>Remove this computer</source><target state="translated">移除这台电脑</target></segment></unit>
+    <unit id="HostMenuMute"><segment><source>Mute its notifications</source><target state="translated">关闭它的通知</target></segment></unit>
+    <unit id="HostMenuUnmute"><segment><source>Turn on its notifications</source><target state="translated">打开它的通知</target></segment></unit>
+    <unit id="HostRemoveConfirmTitle"><segment><source>Remove {0}?</source><target state="translated">移除「{0}」？</target></segment></unit>
+    <unit id="HostRemoveConfirmBody"><segment><source>This phone forgets the computer and its pairing. Its projects and sessions stay as they are; to use it here again, pair it again.</source><target state="translated">这部手机会忘掉这台电脑和配对关系，电脑上的项目和会话不受影响。以后要再用，需要重新配对。</target></segment></unit>
+    <unit id="HostRemoveConfirmAction"><segment><source>Remove</source><target state="translated">移除</target></segment></unit>
+    <unit id="HostRemoveFailed"><segment><source>Could not remove the computer: {0}</source><target state="translated">移除失败：{0}</target></segment></unit>
+    <unit id="BotsClearChatConfirmTitle"><segment><source>Clear this chat?</source><target state="translated">清空这个会话？</target></segment></unit>
+    <unit id="BotsClearChatConfirmBody"><segment><source>All messages of "{0}" are deleted on the computer. The chat itself stays.</source><target state="translated">「{0}」的全部消息会在电脑上删除，会话本身保留。</target></segment></unit>
+    <unit id="BotsSettingsProvider"><segment><source>Model provider</source><target state="translated">模型提供商</target></segment></unit>
+    <unit id="BotsProviderFollowAgent"><segment><source>Agent default</source><target state="translated">跟随 Agent 默认</target></segment></unit>
+    <unit id="CloudDesktopKeyboard"><segment><source>Keyboard</source><target state="translated">键盘</target></segment></unit>
+    <unit id="CloudDesktopScrollUp"><segment><source>Scroll up</source><target state="translated">向上滚动</target></segment></unit>
+    <unit id="CloudDesktopScrollDown"><segment><source>Scroll down</source><target state="translated">向下滚动</target></segment></unit>
+    <unit id="CloudDesktopZoomIn"><segment><source>Zoom in</source><target state="translated">放大</target></segment></unit>
+    <unit id="CloudDesktopZoomOut"><segment><source>Zoom out</source><target state="translated">缩小</target></segment></unit>
+    <unit id="CloudDesktopFailed"><segment><source>Could not open the desktop: {0}</source><target state="translated">无法打开桌面：{0}</target></segment></unit>
+    <unit id="ProviderImportTitle"><segment><source>Import Model Provider</source><target state="translated">导入模型提供商</target></segment></unit>
+    <unit id="ProviderImportInvalid"><segment><source>This provider import link cannot be read.</source><target state="translated">无法解析提供商导入链接。</target></segment></unit>
+    <unit id="ProviderImportSourceHeader"><segment><source>Source and credentials</source><target state="translated">导入来源与凭据</target></segment></unit>
+    <unit id="ProviderImportApiHost"><segment><source>API host · check the domain before you import</source><target state="translated">API 主机 · 导入前请核实域名</target></segment></unit>
+    <unit id="ProviderImportInsecure"><segment><source>This address uses HTTP: the key travels unencrypted.</source><target state="translated">这个地址使用 HTTP，密钥会以明文传输。</target></segment></unit>
+    <unit id="ProviderImportSource"><segment><source>Source</source><target state="translated">来源</target></segment></unit>
+    <unit id="ProviderImportApiKey"><segment><source>API key</source><target state="translated">API 密钥</target></segment></unit>
+    <unit id="ProviderImportShowKey"><segment><source>Show</source><target state="translated">显示</target></segment></unit>
+    <unit id="ProviderImportHideKey"><segment><source>Hide</source><target state="translated">隐藏</target></segment></unit>
+    <unit id="ProviderImportTargetHeader"><segment><source>Import to</source><target state="translated">导入到</target></segment></unit>
+    <unit id="ProviderImportNoTarget"><segment><source>No computer to import to</source><target state="translated">没有可以导入的电脑</target></segment></unit>
+    <unit id="ProviderImportNoTargetHint"><segment><source>Create an Octopus Cloud computer on the Devices tab, or connect a paired computer first.</source><target state="translated">请先在「设备」页创建云主机，或连接一台已配对的电脑。</target></segment></unit>
+    <unit id="ProviderImportHostCloudOnline"><segment><source>Octopus Cloud · online</source><target state="translated">Octopus Cloud · 在线</target></segment></unit>
+    <unit id="ProviderImportHostCloudWakes"><segment><source>Octopus Cloud · wakes up when you confirm</source><target state="translated">Octopus Cloud · 确认后自动唤醒</target></segment></unit>
+    <unit id="ProviderImportHostOnline"><segment><source>Paired computer · online</source><target state="translated">已配对电脑 · 在线</target></segment></unit>
+    <unit id="ProviderImportEndpointsHeader"><segment><source>Endpoints ({0})</source><target state="translated">协议端点（{0}）</target></segment></unit>
+    <unit id="ProviderImportPin"><segment><source>Pin to the quick-launch menu</source><target state="translated">置顶到快捷启动菜单</target></segment></unit>
+    <unit id="ProviderImportSelectOne"><segment><source>Select at least one endpoint.</source><target state="translated">请至少选择一个协议端点。</target></segment></unit>
+    <unit id="ProviderImportWaking"><segment><source>Waking the cloud computer…</source><target state="translated">正在唤醒云主机…</target></segment></unit>
+    <unit id="ProviderImportSending"><segment><source>Sending to "{0}" over the encrypted connection…</source><target state="translated">正在通过加密连接发送到「{0}」…</target></segment></unit>
+    <unit id="ProviderImportSucceeded"><segment><source>{0} model provider(s) configured on "{1}".</source><target state="translated">已在「{1}」上配置 {0} 个模型提供商。</target></segment></unit>
+    <unit id="ProviderImportFailed"><segment><source>Import failed: {0}</source><target state="translated">导入失败：{0}</target></segment></unit>
+    <unit id="ProviderImportWorking"><segment><source>Importing…</source><target state="translated">正在导入…</target></segment></unit>
+    <unit id="ProviderImportConfirm"><segment><source>Import</source><target state="translated">确认导入</target></segment></unit>
+    <unit id="ProviderImportDone"><segment><source>Done</source><target state="translated">完成</target></segment></unit>
+    <unit id="CloudDesktopTrafficNotice"><segment><source>Remote desktop traffic counts toward your plan's cloud and relay traffic usage.</source><target state="translated">远程桌面流量将正常计入当前套餐的云端与中继流量用量。</target></segment></unit>
     <unit id="ConversationPeerMessageFrom"><segment><source>Message from</source><target state="translated">来自会话</target></segment></unit>
     <unit id="ConversationPeerTaskFrom"><segment><source>Task delegated by</source><target state="translated">委派任务，来自</target></segment></unit>
     <unit id="ConversationPeerReplyFrom"><segment><source>Reply from</source><target state="translated">协作回复，来自</target></segment></unit>
