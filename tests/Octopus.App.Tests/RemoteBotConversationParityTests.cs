@@ -325,11 +325,40 @@ public sealed partial class RemoteBotConversationParityTests
         fixture.Host.Push(new AcpUpdateMessage
         {
             ItemId = ChatId,
-            Telemetry = new AcpTelemetryMessage { ContextUsed = 100_000, ContextSize = 200_000, TurnCount = 4 },
+            Telemetry = new AcpTelemetryMessage
+            {
+                ContextUsed = 100_000,
+                ContextSize = 200_000,
+                TurnCount = 4,
+                CurrentTps = 42.5,
+                AverageTps = 30,
+                CacheHitRate = 0.875,
+                SessionCacheHitRate = 0.5,
+                InputTokens = 1_200,
+                OutputTokens = 340,
+                ThoughtTokens = 56,
+                CachedTokens = 12_000,
+                LastTurnDurationSeconds = 8.25,
+                CostAmount = 0.12m,
+                CostCurrency = "USD",
+            },
         });
 
         fixture.WaitUntil(() => fixture.State.SessionTurnCount == 4);
         Assert.Equal(50.0, fixture.State.ContextUsagePercent);
+
+        // The telemetry card shows everything the host reports, not only speed and context (#487).
+        var composer = fixture.State.Composer;
+        Assert.Equal("42.5 tok/s", composer.TelemetrySpeedText);
+        Assert.Equal("30 tok/s", composer.TelemetryAverageTpsText);
+        Assert.Equal("87.5%", composer.TelemetryCacheHitText);
+        Assert.Equal("50%", composer.TelemetrySessionCacheHitText);
+        Assert.Equal("1200 tok", composer.TelemetryInputTokensText);
+        Assert.Equal("340 tok", composer.TelemetryOutputTokensText);
+        Assert.Equal("56 tok", composer.TelemetryThoughtTokensText);
+        Assert.Equal("12k tok", composer.TelemetryCacheReadText);
+        Assert.Equal("USD 0.12", composer.TelemetrySessionCostText);
+        Assert.NotEmpty(composer.TelemetryLastDurationText);
     }
 
     [Fact]

@@ -27,12 +27,19 @@ public sealed class OpenAndSendTests
         phone.SignIn(relay);
         phone.Pair(studio);
         var screen = phone.Screen;
+        // Pairing finishes before the project snapshot can arrive. A project opened with no sessions starts collapsed.
+        var hosts = phone.Model<HostsViewModel>();
+        Assert.True(Phone.Until(() => phone.Shell.Stack is { IsTransitioning: false } && hosts.Online
+            .Any(row => row.Host.Id == studio.Identity.Id && row.Host.Projects.SelectMany(p => p.Sessions).Any(s => s.Id == item.Id)), 15_000),
+            "the paired computer has synced the session");
+        // The activity section above the card animates into place after the first snapshot.
         Phone.Settle();
-
-        screen.Tap(screen.FindText("Studio")!);
-        Assert.True(Phone.Until(() => phone.Shell.Top is HostPage && screen.FindText("接口文档") is not null), "the computer's page opens");
-        Phone.Settle();
-        screen.Tap(screen.FindText("接口文档")!);
+        screen.TapWhenReady(() => screen.Root.WithClass("deviceCardHeaderBtn")
+            .FirstOrDefault(e => e.TextElements().Any(t => t.TextContent == "Studio")));
+        Assert.True(Phone.Until(() => phone.Shell.Top is HostPage), $"Expected the computer page, got {phone.Shell.Top?.GetType().Name}");
+        Assert.True(Phone.Until(() => phone.Shell.Stack is { IsTransitioning: false }));
+        Assert.NotNull(screen.FindText("接口文档"));
+        screen.TapWhenReady(() => screen.Root.WithClass("cardSessionRow").FirstOrDefault(e => e.GetAttribute("data-hold") == item.Id));
         Assert.True(Phone.Until(() => phone.Shell.Top is ConversationPage && screen.Find("PromptField") is not null), "the conversation opens");
         var vm = phone.Model<ConversationViewModel>();
         Assert.True(Phone.Until(() => vm.IsLoaded), "the conversation is loaded: " + vm.ErrorText);
@@ -67,7 +74,8 @@ public sealed class OpenAndSendTests
         var screen = phone.Screen;
         phone.Top<MainTabsPage>().Vm.SelectedTab = 2;
         Phone.Settle();
-        screen.Tap(screen.FindText("MacBook Pro")!);
+        screen.TapWhenReady(() => screen.Root.WithClass("deviceCardHeaderBtn")
+            .FirstOrDefault(e => e.TextElements().Any(t => t.TextContent == "MacBook Pro")));
         Assert.True(Phone.Until(() => phone.Shell.Top is HostPage), "the computer's page opens");
         Phone.Settle();
         phone.Shell.ShowConversation(phone.Workspace.Hosts.SelectMany(h => h.Projects).SelectMany(p => p.Sessions).First(s => s.IsGui && s.Project.Host.IsOnline));

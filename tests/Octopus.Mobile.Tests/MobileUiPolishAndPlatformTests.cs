@@ -195,8 +195,7 @@ public sealed class MobileUiPolishAndPlatformTests
         using var pairingScreen = new Screen(pairingPage);
 
         pairingWorkspace.CurrentAttemptCompletion!.SetResult(PairingOutcome.Unreachable);
-        Assert.True(Phone.Until(() => pairingVm.HasFailed && pairingVm.CanRetry));
-        Assert.True(pairingScreen.Find("RetryButton") is not null);
+        Assert.True(Phone.Until(() => pairingVm.HasFailed && pairingVm.CanRetry && pairingScreen.Find("RetryButton") is not null));
         Assert.Equal(1, pairingWorkspace.PairingAttempts);
 
         pairingScreen.TapWhenReady("RetryButton");

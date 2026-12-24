@@ -41,6 +41,8 @@ public partial class RemoteHostConnections : IDisposable
     private bool _retriesPaused;
     private bool _disposed;
     private bool _followPairedHosts;
+    /// <summary>Hosts the user disconnected; nothing dials them again until a connection is asked for.</summary>
+    private readonly HashSet<string> _heldOff = new(StringComparer.Ordinal);
 
     private sealed class Link
     {
@@ -373,7 +375,19 @@ public partial class RemoteHostConnections : IDisposable
             if (_disposed || _followPairedHosts) return;
             _followPairedHosts = true;
         }
-        foreach (var peer in Hosts.Peers) _ = StartFollowingAsync(peer.Id);
+        foreach (var peer in Hosts.Peers)
+        {
+            if (ShouldFollow(peer.Id) && !IsHeldOff(peer.Id)) _ = StartFollowingAsync(peer.Id);
+        }
+    }
+
+    /// <summary>False for a host whose connection is started by something else.</summary>
+    protected virtual bool ShouldFollow(string hostId) => true;
+
+    /// <summary>True after <see cref="DisconnectAsync"/>, until the host is connected to again.</summary>
+    public bool IsHeldOff(string hostId)
+    {
+        lock (_gate) return _heldOff.Contains(hostId);
     }
 
     private async Task StartFollowingAsync(string hostId)
@@ -395,6 +409,7 @@ public partial class RemoteHostConnections : IDisposable
         lock (_gate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
+            _heldOff.Remove(hostId);
             if (!_links.TryGetValue(hostId, out var link)) _links[hostId] = link = new Link();
             link.Wanted = true;
             if (link.Client is { } client) return Task.FromResult(client);
@@ -799,6 +814,7 @@ public partial class RemoteHostConnections : IDisposable
         RemoteHostClient? client;
         lock (_gate)
         {
+            _heldOff.Add(hostId);
             if (!_links.Remove(hostId, out var link)) return;
             link.Wanted = false;
             link.Retrying = false;
@@ -1111,6 +1127,7 @@ public partial class RemoteHostConnections : IDisposable
             if (!link.IsEphemeralTeam)
             {
                 link.Wanted |= _followPairedHosts;
+                _heldOff.Remove(hostId);
             }
             link.ThroughRelay = throughRelay;
             link.Connecting = null;

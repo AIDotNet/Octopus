@@ -39,6 +39,17 @@
                 }
             </div>
 
+            @if (EffectiveBridge is not null)
+            {
+                <div class="octo-row-inline" style="gap: 6px;" data-slot="remote-hosts-allow-reverse">
+                    <AwA.Arc.Checkbox Checked="@AllowReverse"
+                                      CheckedChanged="@(v => AllowReverse = v)"
+                                      Disabled="@IsPairing"
+                                      Label="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsAllowReverse)" />
+                    <AwSettingHelpTip Tip="@AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsAllowReverseHint)" />
+                </div>
+            }
+
             @if (IsPairing && string.IsNullOrWhiteSpace(SasCode))
             {
                 <text class="octo-settings-row-desc">@AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsConnecting)</text>
@@ -165,6 +176,11 @@
 
     [State]
     private string _pairingUriInput = "";
+
+    // On by default: the person at this computer owns both ends in the usual case, and can untick it for a computer
+    // that should only be used from here.
+    [State]
+    private bool _allowReverse = true;
 
     [State]
     private string _sasCode = "";
@@ -349,17 +365,26 @@
         IsPairing = true;
         try
         {
-            await client.PairAsync(target, digits =>
+            var paired = await client.PairAsync(target, digits =>
             {
                 if (_mounted)
                 {
                     SasCode = digits.Length == 6 ? digits[..3] + " " + digits[3..] : digits;
                 }
             }, ct).ConfigureAwait(false);
+            var reverse = AllowReverse && EffectiveBridge is { } bridge
+                ? await TryGrantReverseAsync(bridge, paired.Id, ct).ConfigureAwait(false)
+                : AwReverseAccessResult.NotApplicable;
             if (_mounted)
             {
                 PairingUriInput = "";
                 SasCode = "";
+                ErrorBanner = reverse switch
+                {
+                    AwReverseAccessResult.HostTooOld => AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsReverseOldHost),
+                    AwReverseAccessResult.Refused => AppLangResources.Get(AppLangResourceKind.SettingsRemoteHostsReverseFailed),
+                    _ => "",
+                };
                 ReloadHosts();
             }
         }
@@ -401,6 +426,19 @@
             {
                 IsPairing = false;
             }
+        }
+    }
+
+    // The pairing itself succeeded: a failure to open the way back is reported, not thrown.
+    private static async Task<AwReverseAccessResult> TryGrantReverseAsync(AwRemoteHostBridge bridge, string hostId, CancellationToken ct)
+    {
+        try
+        {
+            return await bridge.GrantReverseAccessAsync(hostId, ct).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is IOException or RemoteException or System.Net.Sockets.SocketException)
+        {
+            return AwReverseAccessResult.Refused;
         }
     }
 

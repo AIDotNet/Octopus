@@ -122,6 +122,7 @@ public static class HeadlessHostHello
             RemoteMethods.CapabilityBotWorkItems,
             RemoteMethods.CapabilityBotChannels,
             RemoteMethods.CapabilityCrossHostBotGroups,
+            RemoteMethods.CapabilityPeerReverse,
         ],
         TerminalBuild = null,
         Transport = TransportNegotiation.CreateDefault(),
@@ -405,7 +406,12 @@ public static class HeadlessRuntimeRegistration
             hello: HeadlessHostHello.Build(),
             isDark: static () => true,
             appNapInhibitor: sp.GetService<IAppNapInhibitor>(),
-            connectivityMonitor: sp.GetService<SystemConnectivityMonitor>()));
+            connectivityMonitor: sp.GetService<SystemConnectivityMonitor>())
+        {
+            // Resolved at the first offer, not now: the host runtime is made lazily and must not drag the client in.
+            ReverseAccessOffered = (key, description, addresses) =>
+                sp.GetRequiredService<RemoteClientRuntime>().AcceptReverseAccess(key, description, addresses),
+        });
         services.AddSingleton<HeadlessRuntimeBootstrapper>();
 
         return services;

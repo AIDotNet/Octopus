@@ -949,6 +949,10 @@
     <unit id="SettingsRemoteHostsViaRelay"><segment><source>Through the relay</source></segment></unit>
     <unit id="SettingsRemoteHostsPreferLan"><segment><source>Prefer direct LAN connections</source></segment></unit>
     <unit id="SettingsRemoteHostsPreferLanHint"><segment><source>Try a verified local connection over Wi-Fi or Ethernet. If unavailable, use the configured route. Turn off to use only configured routes on the next connection.</source></segment></unit>
+    <unit id="SettingsRemoteHostsAllowReverse"><segment><source>Also let that computer use this one</source></segment></unit>
+    <unit id="SettingsRemoteHostsAllowReverseHint"><segment><source>Turns on this computer's local network access and lets the computer you pair with open terminals, files and agents here, the same way you can there. You can remove it later under Remote access.</source></segment></unit>
+    <unit id="SettingsRemoteHostsReverseOldHost"><segment><source>Paired, but that computer's Octopus is too old to connect back. Update it, then pair again.</source></segment></unit>
+    <unit id="SettingsRemoteHostsReverseFailed"><segment><source>Paired, but that computer did not accept connecting back to this one.</source></segment></unit>
     <unit id="NewProjectRemoteDescription"><segment><source>Add a folder on {0} as a project. Terminals and agents of the project start on that computer.</source></segment></unit>
     <unit id="NewProjectSshDescription"><segment><source>Add a folder on {0} as a project. Terminals of the project open there over SSH.</source></segment></unit>
     <unit id="FolderBrowserTitle"><segment><source>Choose folder</source></segment></unit>
@@ -3456,6 +3460,7 @@
     <unit id="BotCrossHostStatusAuthorized"><segment><source>Authorized</source></segment></unit>
     <unit id="BotCrossHostStatusUnauthorized"><segment><source>Unauthorized</source></segment></unit>
     <unit id="BotCrossHostStatusOffline"><segment><source>Offline</source></segment></unit>
+    <unit id="BotCrossHostStatusNotConnected"><segment><source>Not connected</source></segment></unit>
     <unit id="BotCrossHostStatusUnsupported"><segment><source>Unsupported</source></segment></unit>
     <unit id="BotCrossHostScopeReadOnly"><segment><source>Read-only</source></segment></unit>
     <unit id="BotCrossHostScopeWorkspace"><segment><source>Workspace</source></segment></unit>

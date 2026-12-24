@@ -10,11 +10,14 @@ public sealed class AwPlatformServices : IDisposable
     private UIRoot? _root;
     private bool _attachedNotified;
 
-    public AwPlatformServices(PlatformBackend? platform, UIRoot? root = null)
+    public AwPlatformServices(
+        PlatformBackend? platform,
+        UIRoot? root = null,
+        Action<Exception>? onDispatcherPostException = null)
     {
         _platform = platform;
         _root = root;
-        Dispatcher = new AwUiDispatcher(platform?.Dispatcher);
+        Dispatcher = new AwUiDispatcher(platform?.Dispatcher, onDispatcherPostException);
         Clipboard = new AwClipboard(() => _root?.Input.Clipboard ?? _platform?.Clipboard);
         StoragePicker = new AwStoragePicker(() =>
             _root?.Platform.Files is { IsSupported: true } rootFiles ? rootFiles : _platform?.StorageProvider);

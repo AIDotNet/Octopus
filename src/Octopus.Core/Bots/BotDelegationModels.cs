@@ -51,6 +51,8 @@ public enum RemoteBotDiscoveryStatus
     Unauthorized,
     HostOffline,
     Unsupported,
+    /// <summary>This computer has no connection to the host and must not open one by itself; the host may well be online.</summary>
+    HostNotConnected,
 }
 
 /// <summary>

@@ -3,6 +3,7 @@ using CommunityToolkit.Mvvm.ComponentModel;
 using Octopus.App.Localization;
 using Octopus.App.Platform;
 using Octopus.App.Sidebar;
+using Octopus.Core.Settings;
 using Octopus.Remote.Client;
 using Octopus.Remote.Host;
 using Octopus.Remote.Protocol;
@@ -300,6 +301,54 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
         }
 
         await DispatchAsync(SyncSnapshots, cancellationToken).ConfigureAwait(false);
+    }
+
+    /// <summary>
+    /// After this computer paired with <paramref name="hostId"/> (a desktop), lets that computer connect back: turns on
+    /// local network access, puts the computer on this host's list of allowed devices, and tells it where to dial.
+    /// Meant to run right after the person agreed to it in the pairing form, and only then.
+    /// </summary>
+    public async Task<AwReverseAccessResult> GrantReverseAccessAsync(string hostId, CancellationToken cancellationToken = default)
+    {
+        ThrowIfDisposed();
+        if (_clientRuntime is not { } client
+            || client.Hosts.Find(hostId) is not { Kind: DeviceKind.Desktop } peer
+            || peer.Key() is not { } key)
+        {
+            return AwReverseAccessResult.NotApplicable;
+        }
+
+        if (client.ClientOf(hostId) is not { SupportsPeerReverse: true } connection) return AwReverseAccessResult.HostTooOld;
+
+        var service = await GetOrStartHostServiceAsync(cancellationToken).ConfigureAwait(false);
+        if (EnsureHostRuntime() is { } hostRuntime)
+        {
+            _settings?.Update(static s => s.Remote.LanEnabled = true);
+            await hostRuntime.ApplyAsync().ConfigureAwait(false);
+        }
+        else if (service.LanPort is null)
+        {
+            service.StartLan(RemoteSettings.DefaultLanPort);
+        }
+
+        // Let the device in before telling it where to dial, so its first attempt is not turned away.
+        var wasKnown = service.Devices.Find(key) is not null;
+        if (!wasKnown) service.Devices.Add(key, new DeviceDescription(peer.Name, peer.Kind));
+        var addresses = HostRuntime?.LanAddresses() ?? [];
+        bool accepted;
+        try
+        {
+            accepted = await connection.OfferReverseAccessAsync(addresses, cancellationToken).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or RemoteException or OperationCanceledException)
+        {
+            if (!wasKnown) service.Devices.Remove(peer.Id);
+            throw;
+        }
+
+        if (!accepted && !wasKnown) service.Devices.Remove(peer.Id);
+        await DispatchAsync(SyncSnapshots, cancellationToken).ConfigureAwait(false);
+        return accepted ? AwReverseAccessResult.Granted : AwReverseAccessResult.Refused;
     }
 
     /// <summary>Returns reachable LAN + relay addresses for pairing links.</summary>
@@ -863,4 +912,17 @@ public sealed partial class AwRemoteHostBridge : ObservableObject, IDisposable
     }
 
     private void ThrowIfDisposed() => ObjectDisposedException.ThrowIf(_disposed, this);
+}
+
+/// <summary>Outcome of <see cref="AwRemoteHostBridge.GrantReverseAccessAsync"/>.</summary>
+public enum AwReverseAccessResult
+{
+    /// <summary>The other computer can now connect to this one.</summary>
+    Granted,
+    /// <summary>The paired device is not a desktop that can connect back (a phone, a cloud host).</summary>
+    NotApplicable,
+    /// <summary>The other computer runs an Octopus that cannot take the offer.</summary>
+    HostTooOld,
+    /// <summary>The other computer declined; this one was left as it was.</summary>
+    Refused,
 }

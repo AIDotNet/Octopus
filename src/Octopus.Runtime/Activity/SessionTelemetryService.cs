@@ -94,6 +94,10 @@ public interface ISessionTelemetryService
     void RecordContextUsage(string itemId, long used, long size, double? costAmount, string? costCurrency);
     /// <summary>Records authoritative cumulative token totals reported by the agent itself (rather than summing per-turn usage locally).</summary>
     void RecordCumulativeUsage(string itemId, AcpUsage usage);
+    /// <summary>Takes finished figures for a session that runs on another computer, which measured them itself.</summary>
+    void ReportSnapshot(SessionTelemetrySnapshot snapshot);
+    /// <summary>Reads the active tab again, for callers that change it without an <see cref="IProjectService"/> event.</summary>
+    void RefreshActiveItem();
     void Remove(string itemId);
 }
 
@@ -109,6 +113,9 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
         public string AgentId { get; set; }
         public string AgentName { get; set; }
         public string? ModelId { get; set; }
+
+        /// <summary>Figures measured on another computer; they replace everything counted here.</summary>
+        public SessionTelemetrySnapshot? Reported { get; set; }
 
         public bool IsStreaming { get; set; }
         public long TurnStartTimestamp { get; set; }
@@ -174,6 +181,11 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
 
         public SessionTelemetrySnapshot ToSnapshot()
         {
+            if (Reported is { } reported)
+            {
+                return reported;
+            }
+
             var averageTps = TotalGenerationSeconds > 0.05 && TotalOutputTokens > 0
                 ? TotalOutputTokens / TotalGenerationSeconds
                 : CurrentTps;
@@ -248,17 +260,7 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
         SessionTelemetrySnapshot? toEmit = null;
         lock (_gate)
         {
-            if (!_sessions.TryGetValue(itemId, out var state))
-            {
-                state = new SessionState(itemId, agentId, agentName, modelId);
-                _sessions[itemId] = state;
-            }
-            else
-            {
-                state.AgentId = agentId;
-                state.AgentName = agentName;
-                if (!string.IsNullOrWhiteSpace(modelId)) state.ModelId = modelId;
-            }
+            var state = GetOrCreateLocked(itemId, agentId, agentName, modelId);
             if (IsActiveLocked(itemId))
             {
                 _active = state.ToSnapshot();
@@ -616,6 +618,31 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
         if (toEmit is not null) Changed?.Invoke(this, toEmit);
     }
 
+    public void ReportSnapshot(SessionTelemetrySnapshot snapshot)
+    {
+        ArgumentNullException.ThrowIfNull(snapshot);
+        if (string.IsNullOrEmpty(snapshot.ItemId)) return;
+        var emit = false;
+        lock (_gate)
+        {
+            GetOrCreateLocked(snapshot.ItemId, snapshot.AgentId, snapshot.AgentName, snapshot.ModelId).Reported = snapshot;
+            if (IsActiveLocked(snapshot.ItemId))
+            {
+                _active = snapshot;
+                emit = true;
+            }
+        }
+        if (emit) Changed?.Invoke(this, snapshot);
+    }
+
+    public void RefreshActiveItem()
+    {
+        if (_projects is not null)
+        {
+            SetActiveItem(ResolveActiveItemId(_projects));
+        }
+    }
+
     public void Remove(string itemId)
     {
         if (string.IsNullOrEmpty(itemId)) return;
@@ -699,6 +726,7 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
         }
         else
         {
+            state.Reported = null;
             state.AgentId = agentId;
             state.AgentName = agentName;
             if (!string.IsNullOrWhiteSpace(modelId)) state.ModelId = modelId;
@@ -716,7 +744,7 @@ public sealed class SessionTelemetryService : ISessionTelemetryService, IDisposa
         {
             return;
         }
-        SetActiveItem(ResolveActiveItemId(_projects));
+        RefreshActiveItem();
     }
 
     private static string? ResolveActiveItemId(IProjectService projects)

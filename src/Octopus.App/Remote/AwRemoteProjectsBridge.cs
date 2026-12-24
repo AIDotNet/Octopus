@@ -35,6 +35,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
 {
     private readonly RemoteClientRuntime _clientRuntime;
     private readonly IProjectService _projects;
+    private readonly ISessionTelemetryService? _telemetry;
     private readonly AwExplorerPanelState _explorerState;
     private readonly AwRemoteFileWatchBridge? _fileWatchBridge;
     private readonly AwUiDispatcher? _dispatcher;
@@ -59,8 +60,10 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         AwRemoteFileWatchBridge? fileWatchBridge = null,
         AwUiDispatcher? dispatcher = null,
         IAgentCatalog? agentCatalog = null,
-        IItemActivityService? activityService = null)
+        IItemActivityService? activityService = null,
+        ISessionTelemetryService? telemetry = null)
     {
+        _telemetry = telemetry;
         _clientRuntime = clientRuntime ?? throw new ArgumentNullException(nameof(clientRuntime));
         _projects = projects ?? throw new ArgumentNullException(nameof(projects));
         _explorerState = explorerState ?? throw new ArgumentNullException(nameof(explorerState));
@@ -902,6 +905,10 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             remoteState.HasDeviceWorkspace = true;
             remoteState.WorkspaceBranch = workspace.ShortBranchName;
             remoteState.WorkspaceBaseRef = workspace.InitialHead is { Length: > 8 } sha ? sha[..8] : workspace.InitialHead ?? string.Empty;
+            if (workspace.FetchedLocalBranch is { Length: > 0 } fetchedBranch)
+            {
+                remoteState.WorkspaceSyncStatus = AppLangResources.Format(AppLangResourceKind.SessionDeviceFetchDone, fetchedBranch);
+            }
         }
 
         var sessionKey = (hostId, item.Id);
@@ -953,6 +960,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
                 }
 
                 _remoteSessions.TryRemove(sessionKey, out _);
+                _telemetry?.Remove(item.Id);
                 if (!string.IsNullOrWhiteSpace(hostId) && GetConnectedClient(hostId) is { } activeClient)
                 {
                     try
@@ -2066,7 +2074,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         ApplyRemoteTasks(session, snapshot.Tasks);
         if (snapshot.Telemetry is not null)
         {
-            ApplyRemoteTelemetry(session, snapshot.Telemetry);
+            ApplyRemoteTelemetry(sessionEntry, snapshot.Telemetry);
         }
 
         if (agentChanged || session.Composer.EnginePicker.Engines.Count == 0)
@@ -2149,7 +2157,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
 
         if (update.Telemetry is not null)
         {
-            ApplyRemoteTelemetry(session, update.Telemetry);
+            ApplyRemoteTelemetry(sessionEntry, update.Telemetry);
         }
 
         if (agentChanged)
@@ -2487,8 +2495,9 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         session.ActivityTray.NotifyDerivedChanged();
     }
 
-    private static void ApplyRemoteTelemetry(AwAgentGuiTabState session, AcpTelemetryMessage telemetry)
+    private void ApplyRemoteTelemetry(RemoteAgentSessionEntry sessionEntry, AcpTelemetryMessage telemetry)
     {
+        var session = sessionEntry.State.Session;
         if (telemetry.ContextSize is > 0 && telemetry.ContextUsed is >= 0)
         {
             var percent = Math.Clamp((double)telemetry.ContextUsed.Value / telemetry.ContextSize.Value * 100.0, 0.0, 100.0);
@@ -2498,12 +2507,8 @@ public sealed class AwRemoteProjectsBridge : IDisposable
                 $"{telemetry.ContextUsed.Value / 1000.0:0.#}k / {telemetry.ContextSize.Value / 1000.0:0.#}k");
         }
 
-        if (telemetry.CurrentTps is > 0)
-        {
-            session.Composer.TelemetrySpeedText = string.Create(
-                CultureInfo.InvariantCulture,
-                $"{telemetry.CurrentTps.Value:0.#} tok/s");
-        }
+        AwRemoteTelemetry.Apply(session.Composer, telemetry);
+        _telemetry?.ReportSnapshot(AwRemoteTelemetry.ToSnapshot(sessionEntry.ItemId, session, telemetry));
     }
 
     private static string MapFromCorePermission(string permission) => permission.Trim().ToLowerInvariant() switch

@@ -344,6 +344,50 @@ public sealed partial class RemoteProjectItemLifecycleTests
     }
 
     [Fact]
+    public void Telemetry_of_a_remote_session_reaches_plugins_until_its_tab_closes()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = RemoteHarness.Create(ct);
+        var project = harness.ConnectAndSyncProject(ct);
+        harness.Projects.SetCurrent(project.Id);
+        var opened = WaitFor(
+            harness.Runtime.OpenRemoteItemAsync(project, agentId: "antigravity", title: "Antigravity CLI", cancellationToken: ct),
+            TimeSpan.FromSeconds(5),
+            ct);
+        Assert.NotNull(opened);
+        var view = Assert.IsType<AwRemoteAgentGuiTabView>(opened.Content);
+        WaitUntil(() => view.State.Session.Composer.EnginePicker.Models.Count > 0, TimeSpan.FromSeconds(5), ct);
+        var telemetry = harness.Runtime.PluginHost!.TelemetryService;
+
+        harness.HostWorkspace.PushAcpUpdate(new AcpUpdateMessage
+        {
+            ItemId = opened.Id,
+            Telemetry = new AcpTelemetryMessage
+            {
+                CurrentTps = 42.5,
+                SessionCacheHitRate = 0.8,
+                TotalTokens = 9_000,
+                TurnCount = 3,
+                ContextUsed = 50_000,
+                ContextSize = 200_000,
+                CostAmount = 0.25m,
+            },
+        });
+
+        WaitUntil(() => telemetry.Active?.TotalTokens == 9_000, TimeSpan.FromSeconds(5), ct);
+        var active = telemetry.Active!;
+        Assert.Equal(opened.Id, active.ItemId);
+        Assert.Equal(42.5, active.CurrentTps);
+        Assert.Equal(0.8, active.SessionCacheHitRate);
+        Assert.Equal(3, active.TurnCount);
+        Assert.Equal(50_000, active.ContextUsed);
+        Assert.Equal(0.25, active.CostAmount);
+
+        WaitFor(harness.Runtime.ActiveProjectDock!.CloseTabAsync(opened.Id, force: true), TimeSpan.FromSeconds(5), ct);
+        WaitUntil(() => telemetry.Get(opened.Id) is null, TimeSpan.FromSeconds(5), ct);
+    }
+
+    [Fact]
     public void Closing_and_renaming_remote_tab_forwards_mutations_to_host()
     {
         var ct = TestContext.Current.CancellationToken;

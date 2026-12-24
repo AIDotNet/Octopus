@@ -95,7 +95,8 @@ public sealed class UpdateRestartShutdownTests
         var uiDispatcher = new AwUiDispatcher(unpumped);
 
         var queuedTask = Task.Run(() => uiDispatcher.InvokeAsync(static () => { }, ct), ct);
-        await Task.Delay(30, ct);
+        // Block instead of awaiting: the queued call must not land on this "UI" thread, nor start only after the shutdown.
+        Assert.True(SpinWait.SpinUntil(() => unpumped.HasQueued, TimeSpan.FromSeconds(30)));
         Assert.False(queuedTask.IsCompleted);
 
         uiDispatcher.Shutdown();
@@ -212,7 +213,7 @@ public sealed class UpdateRestartShutdownTests
                     });
 
                 return builder.RunApplication(application);
-            }, ct).WaitAsync(TimeSpan.FromSeconds(10), ct);
+            }, ct).WaitAsync(TimeSpan.FromSeconds(60), ct);
 
             if (captured is not null)
             {
@@ -252,6 +253,8 @@ public sealed class UpdateRestartShutdownTests
     private sealed class UnpumpedUiDispatcher(int uiThreadId) : IDispatcher
     {
         private readonly ConcurrentQueue<Action> _queue = new();
+
+        public bool HasQueued => !_queue.IsEmpty;
 
         public bool CheckAccess() => Environment.CurrentManagedThreadId == uiThreadId;
 

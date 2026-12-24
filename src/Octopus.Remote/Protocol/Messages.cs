@@ -264,6 +264,8 @@ public sealed class HelloMessage
 [JsonSerializable(typeof(ProcessMetricsMessage))]
 [JsonSerializable(typeof(SystemMetricsSnapshotMessage))]
 [JsonSerializable(typeof(SignalProcessMessage))]
+[JsonSerializable(typeof(ReverseAccessOfferMessage))]
+[JsonSerializable(typeof(ReverseAccessResultMessage))]
 [JsonSerializable(typeof(SignalProcessResultMessage))]
 [JsonSerializable(typeof(RemoteProcessRunMessage))]
 [JsonSerializable(typeof(RemoteProcessRunResultMessage))]

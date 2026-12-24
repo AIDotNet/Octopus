@@ -2544,7 +2544,7 @@ public sealed class LiveRuntimeIntegrationTests
 
             public bool IsConnected => _connected;
 
-            public string? SessionId => _connected ? "sess-" + agentId : null;
+            public string? SessionId { get; private set; }
 
             public int ProtocolVersion => 2;
 
@@ -2569,10 +2569,11 @@ public sealed class LiveRuntimeIntegrationTests
                         new FileNotFoundException($"CLI binary for '{agentId}' is not installed on PATH."));
                 }
 
+                SessionId = request.ResumeSessionId ?? "sess-" + agentId;
                 _connected = true;
                 return Task.FromResult(new AcpSessionStartResult
                 {
-                    SessionId = "sess-" + agentId,
+                    SessionId = SessionId,
                 });
             }
 

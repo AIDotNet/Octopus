@@ -352,6 +352,10 @@ public sealed class RemoteHostClient : IAsyncDisposable
     public bool SupportsSystemSignal =>
         _sharedCapabilities.Contains(RemoteMethods.CapabilitySystemSignal);
 
+    /// <summary>The host answers <see cref="RemoteMethods.PeerReverseAccess"/>.</summary>
+    public bool SupportsPeerReverse =>
+        _sharedCapabilities.Contains(RemoteMethods.CapabilityPeerReverse);
+
     /// <summary>The host answers <see cref="RemoteMethods.ProcessRun"/>.</summary>
     public bool SupportsProcessRun =>
         _sharedCapabilities.Contains(RemoteMethods.CapabilityProcessRun);
@@ -1474,6 +1478,13 @@ public sealed class RemoteHostClient : IAsyncDisposable
     /// <summary>Sends a POSIX/termination signal to a process on this remote host.</summary>
     public async Task<bool> SignalProcessAsync(int pid, string signal, CancellationToken cancellationToken = default) =>
         (await CallAsync(RemoteMethods.SystemSignalProcess, new SignalProcessMessage { Pid = pid, Signal = signal }, RemoteJsonContext.Default.SignalProcessMessage, RemoteJsonContext.Default.SignalProcessResultMessage, cancellationToken).ConfigureAwait(false)).Ok;
+
+    /// <summary>
+    /// Tells the host where this computer listens, so the host can connect back to it. The caller has already let the
+    /// host's device in on its own list: the host only remembers where to dial.
+    /// </summary>
+    public async Task<bool> OfferReverseAccessAsync(IReadOnlyList<string> addresses, CancellationToken cancellationToken = default) =>
+        (await CallAsync(RemoteMethods.PeerReverseAccess, new ReverseAccessOfferMessage { Addresses = [.. addresses] }, RemoteJsonContext.Default.ReverseAccessOfferMessage, RemoteJsonContext.Default.ReverseAccessResultMessage, cancellationToken).ConfigureAwait(false)).Accepted;
 
     /// <summary>Runs an allowlisted executable on this remote host without a shell.</summary>
     public Task<RemoteProcessRunResultMessage> RunProcessAsync(RemoteProcessRunMessage request, CancellationToken cancellationToken = default) =>

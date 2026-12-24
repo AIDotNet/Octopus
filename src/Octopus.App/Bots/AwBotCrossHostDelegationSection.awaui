@@ -401,6 +401,7 @@
         RemoteBotDiscoveryStatus.Authorized => AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostStatusAuthorized),
         RemoteBotDiscoveryStatus.Unauthorized => AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostStatusUnauthorized),
         RemoteBotDiscoveryStatus.HostOffline => AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostStatusOffline),
+        RemoteBotDiscoveryStatus.HostNotConnected => AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostStatusNotConnected),
         RemoteBotDiscoveryStatus.Unsupported => AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostStatusUnsupported),
         _ => status.ToString(),
     };
@@ -410,6 +411,7 @@
         RemoteBotDiscoveryStatus.Authorized => BadgeVariant.Success,
         RemoteBotDiscoveryStatus.Unauthorized => BadgeVariant.Warning,
         RemoteBotDiscoveryStatus.HostOffline => BadgeVariant.Secondary,
+        RemoteBotDiscoveryStatus.HostNotConnected => BadgeVariant.Secondary,
         RemoteBotDiscoveryStatus.Unsupported => BadgeVariant.Secondary,
         _ => BadgeVariant.Secondary,
     };

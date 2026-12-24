@@ -25,6 +25,8 @@ internal static class Program
         }
 
         _ = AwCrashLog.Install();
+        _ = AwCrashLog.InstallStderrMirror();
+        AwCrashLog.RecordBreadcrumb("main:enter");
 
         AwSingleInstanceGuard? instanceGuard = null;
         if (!AwSingleInstanceGuard.ShouldBypass(args)
@@ -61,6 +63,7 @@ internal static class Program
             .UseAppId("dev.octopus.desktop")
             .ConfigureHost((host, ctx) =>
             {
+                _ = AwCrashLog.AttachRoot(host.Root);
                 host.Root.UseArcFonts();
                 application.AttachPlatform(ctx.Platform, host.Root, ctx.Renderer);
                 if (application.ThemeService is not null)
@@ -95,6 +98,8 @@ internal static class Program
         }
         finally
         {
+            AwCrashLog.RecordBreadcrumb("main:exit");
+            AwCrashLog.FlushStderrMirror();
             AwAppHost.Reset();
         }
     }

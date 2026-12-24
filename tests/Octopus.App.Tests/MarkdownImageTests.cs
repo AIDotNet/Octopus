@@ -62,7 +62,7 @@ public sealed class MarkdownImageTests : IDisposable
     private (ImagePipeline Images, string Url) ShowAnswer(AwTestSession session, bool localSession)
     {
         var assistant = new AwTimelineMessageItem { Id = "a1", Kind = AwTimelineItemKind.Assistant, AgentId = "codex" };
-        assistant.Text = "![key art](<./design/key art.png>)";
+        assistant.MarkdownText = "![key art](<./design/key art.png>)";
         var state = new AwAgentGuiTabState
         {
             AgentId = "codex",

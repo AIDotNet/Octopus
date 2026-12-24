@@ -269,6 +269,9 @@ public sealed class AwAgentTurnBridge : IDisposable
 
     internal Action? OnPlanCleared { get; set; }
 
+    /// <summary>Receives the speed, token and context figures of this session; null when nothing shows them.</summary>
+    internal AwSessionTelemetryReporter? Telemetry { get; set; }
+
     internal Action? OnContextCompacted { get; set; }
 
     /// <summary>Optional callback invoked when the user requests plan revisions with feedback text.</summary>
@@ -381,6 +384,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _uiActiveTurnEpoch = 0;
             _v2AutonomousTurnActive = false;
             _hasSettledTurn = false;
+            Telemetry?.StopTurn();
             _autonomousTurnTaskIds.Clear();
             _subagents.Reset();
             _spilledToolOutputIds.Clear();
@@ -1313,6 +1317,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _state.Composer.IsTurnActive = true;
             _state.Composer.PromptSuggestion = null;
             _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusThinking);
+            Telemetry?.StartTurn();
             OnActivityChanged?.Invoke(ItemActivity.Working);
         });
 
@@ -1364,6 +1369,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 ApplyTokenUsageOnUi(usage);
             }
 
+            Telemetry?.CompleteTurn(result?.Usage);
             _state.IsBusy = false;
             _state.Composer.IsTurnActive = false;
 
@@ -1482,6 +1488,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _uiActiveTurnEpoch = 0;
             _v2AutonomousTurnActive = false;
             _hasSettledTurn = true;
+            Telemetry?.StopTurn();
             _turnErrorMessage = null;
             _turnProducedVisibleOutput = false;
             CompleteActiveAssistantOnUi(removeIfEmpty: false);
@@ -1551,6 +1558,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             // A cancelled or failed turn sends no end event for the subagents it was still running.
             _subagents.InterruptRunning();
 
+            Telemetry?.StopTurn();
             var summary = FormatErrorBannerSummary(errorMessage);
             _state.Messages.Add(new AwTimelineMessageItem
             {
@@ -2785,7 +2793,9 @@ public sealed class AwAgentTurnBridge : IDisposable
                         }
 
                         var assistant = EnsureActiveAssistantOnUi();
-                        if (string.Equals(delta.Channel, "reasoning", StringComparison.Ordinal))
+                        var isThought = string.Equals(delta.Channel, "reasoning", StringComparison.Ordinal);
+                        Telemetry?.AddText(text, isThought);
+                        if (isThought)
                         {
                             assistant.WorkGroupStartedAtUtc ??= _timeProvider.GetUtcNow();
                             SealActiveMarkdownSegmentOnUi(assistant);
@@ -3029,10 +3039,12 @@ public sealed class AwAgentTurnBridge : IDisposable
 
             case AcpUsageEvent usageEvt:
                 ApplyContextUsageOnUi(usageEvt.Usage);
+                Telemetry?.UpdateContext(usageEvt.Usage);
                 break;
 
             case AcpCumulativeUsageEvent cumUsageEvt:
                 ApplyTokenUsageOnUi(cumUsageEvt.Usage);
+                Telemetry?.UpdateSessionTotals(cumUsageEvt.Usage);
                 break;
 
             case AcpTitleUpdatedEvent titleEvt:
@@ -3155,6 +3167,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 _v2AutonomousTurnActive = false;
                 _autonomousTurnTaskIds.Clear();
                 _uiActiveTurnEpoch = 0;
+                Telemetry?.StopTurn();
                 Volatile.Write(ref _currentTurnEpoch, 0);
                 CancelAllPendingApprovals(AppLangResources.Get(AppLangResourceKind.AgentGuiStatusDisconnected));
                 CompleteActiveAssistantOnUi(removeIfEmpty: false);
@@ -3214,6 +3227,12 @@ public sealed class AwAgentTurnBridge : IDisposable
         {
             Interlocked.Increment(ref _droppedTrailingEventCount);
             return;
+        }
+
+        // Before the subagent tracker takes it: the agent waits for a subagent as it does for any other tool.
+        if (!toolEvt.IsReplay && !_subagents.IsChildSession(toolEvt.SessionId))
+        {
+            Telemetry?.UpdateToolCall(toolEvt);
         }
 
         if (!toolEvt.IsReplay && _subagents.TryHandleToolCall(update, toolEvt.SessionId, out var isSubagentWork))
@@ -3512,6 +3531,7 @@ public sealed class AwAgentTurnBridge : IDisposable
                 _state.IsBusy = true;
                 _state.Composer.IsTurnActive = true;
                 _state.StatusText = AppLangResources.Get(AppLangResourceKind.AgentGuiStatusThinking);
+                Telemetry?.StartTurn();
                 OnActivityChanged?.Invoke(ItemActivity.Working);
             }
 
@@ -3533,6 +3553,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         }
 
         CloseLingeringAssistantOnUi();
+        Telemetry?.CompleteTurn(usage: null);
         _state.ActivityTray.SettleInProgressWorkflowTasks();
         _state.IsBusy = false;
         _state.Composer.IsTurnActive = false;
@@ -3577,9 +3598,14 @@ public sealed class AwAgentTurnBridge : IDisposable
         var isTerminal = update.State is "completed" or "failed" or "stopped";
         if (!isTerminal && string.Equals(update.TaskType, "turn", StringComparison.OrdinalIgnoreCase))
         {
-            _autonomousTurnTaskIds.Add(update.Id);
+            var isFirst = _autonomousTurnTaskIds.Add(update.Id) && _autonomousTurnTaskIds.Count == 1;
             if (_uiActiveTurnEpoch == 0 && Volatile.Read(ref _currentTurnEpoch) == 0)
             {
+                if (isFirst && !_v2AutonomousTurnActive)
+                {
+                    Telemetry?.StartTurn();
+                }
+
                 _state.IsBusy = true;
                 _state.Composer.IsTurnActive = true;
                 OnActivityChanged?.Invoke(ItemActivity.Working);
@@ -3592,6 +3618,7 @@ public sealed class AwAgentTurnBridge : IDisposable
         {
             _hasSettledTurn = true;
             CloseLingeringAssistantOnUi();
+            Telemetry?.CompleteTurn(usage: null);
             _state.ActivityTray.SettleInProgressWorkflowTasks();
             _state.IsBusy = false;
             _state.Composer.IsTurnActive = false;
@@ -5208,7 +5235,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _ => "default",
         };
 
-    private static string FormatTokenCount(long tokens)
+    internal static string FormatTokenCount(long tokens)
     {
         if (tokens >= 1_000_000)
         {

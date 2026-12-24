@@ -7497,6 +7497,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         dock.ActivePaneChanged += (_, pane) =>
         {
+            // The dock writes the active item straight into the project, which raises no project event.
+            _pluginHost?.TelemetryService.RefreshActiveItem();
             if (pane is not null)
             {
                 SidebarState.ActiveSessionId = pane.Id;
@@ -8110,6 +8112,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             ConfiguredInitialPermissionId = initialConfiguredPermission,
             PendingInitialPrompt = pendingInitialPrompt,
             PluginHost = _pluginHost,
+            Telemetry = _pluginHost?.TelemetryService,
             ProjectId = project.Id,
             BudgetGuard = UsageBudget,
             AccountEnvironment = accountEnv,
@@ -11835,6 +11838,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 SidebarState.SetDevices(
                     devices,
                     activeDeviceId: ResolveActiveSidebarDeviceId(devices, _projects.ActiveDeviceKey, SidebarState.ActiveDeviceId));
+                RefreshSessionDevicePickers();
 
                 var activityService = ActivityService;
                 var chips = new List<AwProjectChipItem>(_projects.Projects.Count);
@@ -15194,7 +15198,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                     _fileWatchBridge,
                     _platformServices.Dispatcher,
                     _agentCatalog,
-                    ActivityService);
+                    ActivityService,
+                    _pluginHost?.TelemetryService);
                 bridge.Changed += (sender, args) => RunOnUi(() =>
                 {
                     if (!_disposed)
@@ -17186,10 +17191,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (AwAppHost.IsInitialized)
         {
-            if (AwAppHost.TryGetExisting<RemoteClientRuntime>() is { } client
-                && AwAppHost.TryGetExisting<SystemConnectivityMonitor>() is { } monitor)
+            if (AwAppHost.TryGetExisting<RemoteClientRuntime>() is { } client)
             {
-                _ = Task.Run(() => client.StartNetworkMonitoringAsync(monitor), CancellationToken.None);
+                var monitor = AwAppHost.TryGetExisting<SystemConnectivityMonitor>();
+                _ = Task.Run(() => client.StartDesktopConnectionsAsync(monitor), CancellationToken.None);
             }
 
             if (AwAppHost.TryGetExisting<ISignalHub>() is { } signalHub)

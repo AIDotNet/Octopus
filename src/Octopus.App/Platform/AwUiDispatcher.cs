@@ -7,13 +7,15 @@ namespace Octopus.App.Platform;
 public sealed class AwUiDispatcher
 {
     private readonly ConcurrentDictionary<long, Action> _pendingWaiters = new();
+    private readonly Action<Exception>? _onPostException;
     private IDispatcher? _dispatcher;
     private long _nextWaiterId;
     private int _isShutDown;
 
-    public AwUiDispatcher(IDispatcher? dispatcher)
+    public AwUiDispatcher(IDispatcher? dispatcher, Action<Exception>? onPostException = null)
     {
         _dispatcher = dispatcher;
+        _onPostException = onPostException;
     }
 
     /// <summary>True when backed by a live <see cref="IDispatcher"/>.</summary>
@@ -59,13 +61,38 @@ public sealed class AwUiDispatcher
     {
         ArgumentNullException.ThrowIfNull(action);
         var dispatcher = Volatile.Read(ref _dispatcher);
+        var onError = _onPostException;
         if (dispatcher is null)
         {
-            action();
+            if (onError is null)
+            {
+                action();
+                return;
+            }
+
+            InvokeGuarded(action, onError);
             return;
         }
 
-        dispatcher.Post(action);
+        if (onError is null)
+        {
+            dispatcher.Post(action);
+            return;
+        }
+
+        dispatcher.Post(() => InvokeGuarded(action, onError));
+    }
+
+    private static void InvokeGuarded(Action action, Action<Exception> onError)
+    {
+        try
+        {
+            action();
+        }
+        catch (Exception ex)
+        {
+            onError(ex);
+        }
     }
 
     /// <summary>Invokes <paramref name="action"/> on the UI thread, completing immediately if already on it.</summary>

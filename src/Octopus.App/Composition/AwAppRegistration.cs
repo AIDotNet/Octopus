@@ -105,7 +105,13 @@ internal static class AwAppRegistration
         RegisterUpdates(services);
 
         // AwAUI platform services, dispatcher bridge, theme, and workbench state models.
-        services.AddSingleton(_ => new AwPlatformServices(platformBackend));
+        services.AddSingleton(sp =>
+        {
+            var logDirectory = Path.Combine(sp.GetRequiredService<IAppPaths>().DataDirectory, "logs");
+            return new AwPlatformServices(
+                platformBackend,
+                onDispatcherPostException: ex => AwCrashLog.HandleDispatcherException("Dispatcher.Post", ex, logDirectory));
+        });
         services.AddSingleton<AwHostDispatcherAdapter>(static sp =>
             new AwHostDispatcherAdapter(sp.GetRequiredService<AwPlatformServices>().Dispatcher));
         services.AddSingleton<IUiDispatcher>(static sp => sp.GetRequiredService<AwHostDispatcherAdapter>());

@@ -18,7 +18,11 @@ public sealed record CrossHostPeerInfo(
     string HostId,
     string HostName,
     bool IsCloud,
-    bool IsConnected);
+    bool IsConnected)
+{
+    /// <summary>False when discovery must not dial the host: it is a cloud host (dialing wakes it) or the user disconnected it.</summary>
+    public bool CanConnect { get; init; } = true;
+}
 
 /// <summary>Transport seam over paired <see cref="RemoteHostClient"/> connections.</summary>
 public interface ICrossHostBotPeer
@@ -227,10 +231,16 @@ public sealed class CrossHostBotDelegationService : IDisposable
         var hosts = _transport.ListPairedHosts();
         var results = new List<RemoteBotDiscoveryItem>();
 
+        // Dialed side by side, so that several computers that are off cost one timeout together and not one each.
+        var connections = hosts
+            .Where(static h => h.IsConnected || h.CanConnect)
+            .DistinctBy(static h => h.HostId, StringComparer.Ordinal)
+            .ToDictionary(static h => h.HostId, h => ConnectForDiscoveryAsync(h.HostId, ct), StringComparer.Ordinal);
+
         foreach (var host in hosts)
         {
             ct.ThrowIfCancellationRequested();
-            if (!host.IsConnected)
+            if (!connections.TryGetValue(host.HostId, out var connecting))
             {
                 results.Add(new RemoteBotDiscoveryItem(
                     host.HostId,
@@ -239,17 +249,15 @@ public sealed class CrossHostBotDelegationService : IDisposable
                     BotId: null,
                     BotName: null,
                     AgentId: null,
-                    Status: RemoteBotDiscoveryStatus.HostOffline,
-                    Reason: "Host is paired but currently offline."));
+                    Status: RemoteBotDiscoveryStatus.HostNotConnected,
+                    Reason: "This computer is not connected to the host, which may still be online. Connect to it in Octopus, then discover again."));
                 continue;
             }
 
             ICrossHostBotPeer? peer;
             try
             {
-                using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
-                connectCts.CancelAfter(_connectTimeout);
-                peer = await _transport.TryConnectAsync(host.HostId, connectCts.Token).ConfigureAwait(false);
+                peer = await connecting.ConfigureAwait(false);
             }
             catch (OperationCanceledException) when (ct.IsCancellationRequested)
             {
@@ -379,6 +387,20 @@ public sealed class CrossHostBotDelegationService : IDisposable
         }
 
         return results;
+    }
+
+    private async Task<ICrossHostBotPeer?> ConnectForDiscoveryAsync(string hostId, CancellationToken ct)
+    {
+        using var connectCts = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        connectCts.CancelAfter(_connectTimeout);
+        try
+        {
+            return await _transport.TryConnectAsync(hostId, connectCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException e) when (!ct.IsCancellationRequested)
+        {
+            throw new TimeoutException("the host did not answer in time.", e);
+        }
     }
 
     public async Task<CrossHostBotDelegationResult> DelegateAsync(
@@ -1300,7 +1322,10 @@ internal sealed class RemoteClientCrossHostBotTransport(RemoteClientRuntime runt
                 HostId: p.Id,
                 HostName: string.IsNullOrWhiteSpace(p.Name) ? p.Id : p.Name,
                 IsCloud: runtime.IsCloudHost(p.Id),
-                IsConnected: runtime.StateOf(p.Id) == RemoteHostState.Connected))
+                IsConnected: runtime.StateOf(p.Id) == RemoteHostState.Connected)
+            {
+                CanConnect = !runtime.IsCloudHost(p.Id) && !runtime.IsHeldOff(p.Id),
+            })
             .ToList();
 
     public async Task<ICrossHostBotPeer?> TryConnectAsync(string hostId, CancellationToken ct)

@@ -1301,12 +1301,7 @@ public class AwConversationAdapter : IDisposable
             }
         }
 
-        if (telemetry.CurrentTps is > 0)
-        {
-            State.Composer.TelemetrySpeedText = string.Create(
-                CultureInfo.InvariantCulture,
-                $"{telemetry.CurrentTps.Value:0.#} tok/s");
-        }
+        AwRemoteTelemetry.Apply(State.Composer, telemetry);
     }
 
     private void HandleComposerPropertyChanged(object? sender, PropertyChangedEventArgs e)
