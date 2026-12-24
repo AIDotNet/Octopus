@@ -1,7 +1,11 @@
+using System.Reflection;
 using AwA.Arc;
 using AwAUI;
+using AwAUI.Graphics;
+using AwAUI.Render;
 using AwAUI.UI;
 using Octopus.App.Common;
+using Octopus.App.Shell;
 using Xunit;
 
 namespace Octopus.App.Tests;
@@ -137,6 +141,169 @@ public sealed class ArcPopupSurfaceTests
         host.SetOpen(false, null);
         mounted.Root.RunFrame();
         Assert.Null(FindBySlot(mounted.Root.RootElement, "test-arc-popup"));
+    }
+
+    [Fact]
+    public void AwArcPopupSurface_CheckedSwitchThumb_DoesNotJumpLeft_OnSiblingRepaintsAfterEntrance()
+    {
+        using var session = AwTestApp.Fresh();
+        var clock = new ManualUIClock();
+        var host = new SwitchInPopupHarness
+        {
+            ClockOverride = clock,
+            MotionLevelOverride = static () => ArcMotionLevel.Full,
+        };
+
+        using var mounted = session.MountNode(host, new Size(400, 300));
+        mounted.Root.Clock = clock;
+        var pipeline = Assert.IsType<RenderPipeline>(mounted.Root.Pipeline);
+        typeof(RenderPipeline)
+            .GetProperty("ReuseRootDisplayListBuffer", BindingFlags.Instance | BindingFlags.Public | BindingFlags.NonPublic)!
+            .SetValue(pipeline, true);
+        pipeline.BuildLayerTree = false;
+
+        AwShellStyles.EnsureRegistered();
+        session.ThemeService.Attach(mounted.Root);
+        session.ThemeService.SetTheme("dark");
+        session.ThemeService.SetDensity("compact");
+        mounted.Root.RunFrame();
+
+        // Open popup with Switch already checked, then pump 60Hz frames past arc-menu-in (580ms)
+        // while a sibling overlay invalidates every frame (mirroring AwThemeSnowOverlay).
+        host.SetState(open: true, isChecked: true);
+        clock.Advance(TimeSpan.FromMilliseconds(16));
+        mounted.Root.RunFrame();
+
+        for (var i = 0; i < 45; i++)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(16));
+            host.BumpSibling();
+            mounted.Root.RunFrame();
+        }
+
+        AssertCheckedThumbPaintedOnRight(mounted.Root, pipeline, session.Renderer);
+
+        // Toggle OFF -> settle -> toggle ON -> settle past the 554ms thumb transition + sibling repaints.
+        host.SetState(open: true, isChecked: false);
+        for (var i = 0; i < 40; i++)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(16));
+            host.BumpSibling();
+            mounted.Root.RunFrame();
+        }
+
+        host.SetState(open: true, isChecked: true);
+        for (var i = 0; i < 45; i++)
+        {
+            clock.Advance(TimeSpan.FromMilliseconds(16));
+            host.BumpSibling();
+            mounted.Root.RunFrame();
+        }
+
+        AssertCheckedThumbPaintedOnRight(mounted.Root, pipeline, session.Renderer);
+    }
+
+    private static void AssertCheckedThumbPaintedOnRight(UIRoot root, RenderPipeline pipeline, SoftwareRenderBackend backend)
+    {
+        var sw = FindBySlot(root.RootElement, "arc-switch");
+        Assert.NotNull(sw);
+        Assert.Equal("checked", sw!.GetAttribute("data-state"));
+
+        var swRect = sw.GetBoundingClientRect();
+        using var target = backend.CreateOffscreenTarget(new PixelSize(400, 300), 1f);
+        target.Render(pipeline.Frame, new RenderOptions(Color.FromRgba(31, 31, 31, 255), null, null, null, pipeline.VisualSlots));
+        var rgba = new byte[400 * 300 * 4];
+        target.ReadPixels(new PixelRect(0, 0, 400, 300), rgba, PixelFormat.Rgba8888);
+
+        var midY = Math.Clamp((int)Math.Round(swRect.Y + swRect.Height / 2f), 0, 299);
+        var leftTrackX = Math.Clamp((int)Math.Round(swRect.X + 8f), 0, 399);
+        var rightThumbX = Math.Clamp((int)Math.Round(swRect.X + swRect.Width - 8f), 0, 399);
+
+        var leftR = rgba[(midY * 400 + leftTrackX) * 4];
+        var rightR = rgba[(midY * 400 + rightThumbX) * 4];
+
+        // In dark mode a checked switch has a bright track (~232) on the left and dark thumb (~20) on the right.
+        Assert.True(leftR > 180, $"Expected bright checked track on left (x={leftTrackX}), got R={leftR}.");
+        Assert.True(rightR < 60, $"Expected dark checked thumb on right (x={rightThumbX}), got R={rightR}.");
+    }
+
+    private sealed class SwitchInPopupHarness : Component
+    {
+        private bool _open;
+        private bool _checked = true;
+        private readonly SiblingTickerStub _sibling = new();
+
+        public UIClock? ClockOverride { get; set; }
+        public Func<ArcMotionLevel>? MotionLevelOverride { get; set; }
+
+        public void SetState(bool open, bool isChecked)
+        {
+            _open = open;
+            _checked = isChecked;
+            Invalidate();
+        }
+
+        public void BumpSibling() => _sibling.Bump();
+
+        protected override Node Build() => new Div
+        {
+            Style = "position: relative; width: 400px; height: 300px;",
+            Children =
+            [
+                _sibling,
+                new AwArcPopupSurface
+                {
+                    Key = "workbench-plugin-popover",
+                    Present = _open,
+                    Class = "octopus-plugin-popover",
+                    Side = "bottom",
+                    Origin = "top right",
+                    Slot = "test-switch-popup",
+                    Style = "position: absolute; top: 40px; left: 20px; width: 320px;",
+                    ClockOverride = ClockOverride,
+                    MotionLevelOverride = MotionLevelOverride,
+                    Children =
+                    [
+                        new Div
+                        {
+                            Class = "octopus-plugin-popover-body",
+                            Children =
+                            [
+                                new Div
+                                {
+                                    Style = "display: flex; flex-direction: row; align-items: center; justify-content: space-between;",
+                                    Children =
+                                    [
+                                        new Text("Composer Snow"),
+                                        new Switch
+                                        {
+                                            Key = "cs:pop:enabled",
+                                            Checked = _checked,
+                                        },
+                                    ],
+                                },
+                            ],
+                        },
+                    ],
+                },
+            ],
+        };
+    }
+
+    private sealed class SiblingTickerStub : Component
+    {
+        private int _frame;
+
+        public void Bump()
+        {
+            _frame++;
+            Invalidate();
+        }
+
+        protected override Node Build() => new Div
+        {
+            Style = $"position: absolute; bottom: 0; left: {_frame % 200}px; width: 4px; height: 4px; background-color: #ffffff; pointer-events: none;",
+        };
     }
 
     private sealed class PopupHarness : Component

@@ -299,6 +299,25 @@ public static class OctopusThemeStyles
             padding: 0;
             border-radius: 6px;
         }
+
+        /* Work around AwAUI 0.3.16 RenderPipeline.PaintUnit hit-only replay freeing
+           TranslationSlot (with _dc == null) while an ancestor's cached DisplayList
+           still references the old slot generation, causing translated leaf thumbs
+           inside animated popups to snap back to translateX(0px) on sibling repaints
+           (e.g. composer snow ticking). Identity `scale: 1` opts these leaf thumbs
+           out of the TranslationSlot fast path without changing visuals or motion. */
+        span[data-slot="arc-switch-thumb"],
+        span[data-slot="arc-segmented-thumb"],
+        span[data-slot="arc-tabs-indicator"],
+        span[data-slot="arc-fluid-tab-indicator"],
+        span[data-slot="arc-pagination-indicator"],
+        span[data-slot="arc-toggle-group-indicator"],
+        span[data-slot="arc-billing-thumb"],
+        span[data-slot="arc-button-group-highlight"],
+        span[data-slot="arc-floating-highlight"],
+        span[data-slot="arc-list-highlight"] {
+            scale: 1;
+        }
         """;
 
     /// <summary>Registers the Octopus static token stylesheet once with AwAUI's global <see cref="AppStyleSheets"/>.</summary>
