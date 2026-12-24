@@ -41,6 +41,7 @@ internal sealed class HostConnection : IAsyncDisposable
     private readonly Action<string, string?>? _onPolicyHashObserved;
     private readonly TeamSessionCoordinator? _teamSessions;
     private readonly HostAuditCollector? _auditCollector;
+    private readonly Func<DevicePublicKey, DeviceDescription, IReadOnlyList<string>, bool>? _onReverseAccess;
     private readonly ConcurrentDictionary<string, IDisposable> _sessionPresenceSubs = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, LspSession> _lspBySession = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<uint, LspSession> _lspByChannel = new();
@@ -71,7 +72,8 @@ internal sealed class HostConnection : IAsyncDisposable
         TeamGatewayLoopbackProxy? teamProxy = null,
         Action<string, string?>? onPolicyHashObserved = null,
         TeamSessionCoordinator? teamSessions = null,
-        HostAuditCollector? auditCollector = null)
+        HostAuditCollector? auditCollector = null,
+        Func<DevicePublicKey, DeviceDescription, IReadOnlyList<string>, bool>? onReverseAccess = null)
     {
         _connection = connection;
         _workspace = workspace;
@@ -84,6 +86,7 @@ internal sealed class HostConnection : IAsyncDisposable
         _onPolicyHashObserved = onPolicyHashObserved;
         _teamSessions = teamSessions;
         _auditCollector = auditCollector;
+        _onReverseAccess = onReverseAccess;
     }
 
     public RemoteConnection Connection => _connection;
@@ -395,6 +398,8 @@ internal sealed class HostConnection : IAsyncDisposable
             (request, ct) => _workspace.GetSystemMetricsAsync(request, ct));
         _connection.Handle(RemoteMethods.SystemSignalProcess, json.SignalProcessMessage, json.SignalProcessResultMessage,
             async (request, ct) => new SignalProcessResultMessage { Ok = await _workspace.SignalProcessAsync(request, ct).ConfigureAwait(false) });
+        _connection.Handle(RemoteMethods.PeerReverseAccess, json.ReverseAccessOfferMessage, json.ReverseAccessResultMessage,
+            (request, _) => Task.FromResult(new ReverseAccessResultMessage { Accepted = AcceptReverseAccess(request) }));
         _connection.Handle(RemoteMethods.ProcessRun, json.RemoteProcessRunMessage, json.RemoteProcessRunResultMessage,
             async (request, ct) =>
             {
@@ -965,6 +970,23 @@ internal sealed class HostConnection : IAsyncDisposable
             return new Nothing();
         });
     }
+
+    /// <summary>
+    /// Remembers the connected device as a computer this one can dial back. Only a desktop that came in as a paired
+    /// device is taken (team connections are ephemeral and never remembered), and only the few well-formed addresses.
+    /// </summary>
+    private bool AcceptReverseAccess(ReverseAccessOfferMessage offer)
+    {
+        if (_onReverseAccess is null || _teamAuthenticator is not null) return false;
+        if (PeerDescription.Kind != DeviceKind.Desktop) return false;
+        var addresses = offer.Addresses
+            .Take(MaxReverseAddresses)
+            .Where(static text => Uri.TryCreate(text, UriKind.Absolute, out var uri) && uri.Scheme is "ws" or "wss" && !uri.IsLoopback && uri.Host.Length > 0)
+            .ToList();
+        return _onReverseAccess(Peer, PeerDescription, addresses);
+    }
+
+    private const int MaxReverseAddresses = 8;
 
     private void RegisterPlatform(RemoteJsonContext json)
     {

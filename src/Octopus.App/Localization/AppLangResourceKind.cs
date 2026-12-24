@@ -982,6 +982,10 @@ public enum AppLangResourceKind
     SettingsRemoteHostsViaRelay,
     SettingsRemoteHostsPreferLan,
     SettingsRemoteHostsPreferLanHint,
+    SettingsRemoteHostsAllowReverse,
+    SettingsRemoteHostsAllowReverseHint,
+    SettingsRemoteHostsReverseOldHost,
+    SettingsRemoteHostsReverseFailed,
 
     // Built-in folder browser for New Project (local, Octopus host, SSH host).
     NewProjectRemoteDescription,

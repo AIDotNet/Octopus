@@ -145,6 +145,24 @@ public sealed class RemoteHostRuntime : IDisposable
         }
     }
     private Func<DevicePublicKey, DeviceDescription, CancellationToken, Task<bool>>? _autoTrustPeer;
+
+    /// <summary>
+    /// What to do when a paired desktop offers the addresses it listens at, so this computer can use it too
+    /// (<see cref="RemoteMethods.PeerReverseAccess"/>). Applied to the host service now or when it is first made.
+    /// </summary>
+    public Func<DevicePublicKey, DeviceDescription, IReadOnlyList<string>, bool>? ReverseAccessOffered
+    {
+        get { lock (_autoTrustGate) return _reverseAccessOffered; }
+        set
+        {
+            lock (_autoTrustGate)
+            {
+                _reverseAccessOffered = value;
+                if (_service is { } service) service.ReverseAccessOffered = value;
+            }
+        }
+    }
+    private Func<DevicePublicKey, DeviceDescription, IReadOnlyList<string>, bool>? _reverseAccessOffered;
     private HostTeamAuthenticator? _teamAuthenticator;
     private TeamGatewayLoopbackProxy? _teamGatewayProxy;
 
@@ -242,7 +260,7 @@ public sealed class RemoteHostRuntime : IDisposable
             RemoteMethods.CapabilityBots, RemoteMethods.CapabilityBotGroups, RemoteMethods.CapabilityLlmTunnel,
             RemoteMethods.CapabilityAcpInbox, RemoteMethods.CapabilityUsageSummary,
             RemoteMethods.CapabilitySshTunnels, RemoteMethods.CapabilityHostSettings, RemoteMethods.CapabilityHostConfigSync,
-            RemoteMethods.CapabilityBotCreateModel, RemoteMethods.CapabilityAgentModelDiscovery, RemoteMethods.CapabilityBotAvatars, RemoteMethods.CapabilityConditionalBotFileWrite, RemoteMethods.CapabilityBotWorkItems, RemoteMethods.CapabilityBotChannels, RemoteMethods.CapabilityCrossHostBotGroups,
+            RemoteMethods.CapabilityBotCreateModel, RemoteMethods.CapabilityAgentModelDiscovery, RemoteMethods.CapabilityBotAvatars, RemoteMethods.CapabilityConditionalBotFileWrite, RemoteMethods.CapabilityBotWorkItems, RemoteMethods.CapabilityBotChannels, RemoteMethods.CapabilityCrossHostBotGroups, RemoteMethods.CapabilityPeerReverse,
         ],
         TerminalBuild = null,
         Transport = TransportNegotiation.CreateDefault(),
@@ -303,6 +321,7 @@ public sealed class RemoteHostRuntime : IDisposable
             lock (_autoTrustGate)
             {
                 service.AutoTrustPeer = _autoTrustPeer;
+                service.ReverseAccessOffered = _reverseAccessOffered;
                 service.TeamAuthenticator = _teamAuthenticator;
                 service.TeamGatewayProxy = _teamGatewayProxy;
                 _service = service;

@@ -102,6 +102,13 @@ public static class RemoteMethods
     public const string SystemSignalProcess = "system/signalProcess";
     public const string ProcessRun = "process/run";
 
+    /// <summary>
+    /// A device that just connected to this host offers the addresses where it can be reached, so this computer can
+    /// connect back to it too. Whether the offering device lets this one in is its own person's decision, made before
+    /// the offer is sent.
+    /// </summary>
+    public const string PeerReverseAccess = "peer/reverseAccess";
+
     // Remote Language Server Protocol (stdio bridged over a binary stream channel).
     public const string LspStart = "lsp/start";
     public const string LspStop = "lsp/stop";
@@ -337,6 +344,8 @@ public static class RemoteMethods
     public const string CapabilitySshTunnels = "ssh.tunnels";
     /// <summary>The host enforces team-scoped ECDSA P-256 ticket authentication (<c>team/authenticate</c>, <c>team/refreshTicket</c>).</summary>
     public const string CapabilityTeamAuth = "team.auth";
+    /// <summary>The host answers <see cref="PeerReverseAccess"/>: it remembers the connecting device as one it can connect to.</summary>
+    public const string CapabilityPeerReverse = "peer.reverse";
     /// <summary>The host exposes remote Desktop settings &amp; workspace cleanup controls (<c>host/settings/*</c>).</summary>
     public const string CapabilityHostSettings = "host.settings";
     /// <summary>The host exposes spawned subagent runs on items (<see cref="ItemMessage.Subagents"/>) and ACP snapshots/updates (<see cref="AcpSnapshotMessage.Subagents"/>).</summary>

@@ -4,6 +4,7 @@ using Octopus.Agents.Providers;
 using Octopus.Core.Agents;
 using Octopus.Platform;
 using Octopus.Remote.Client;
+using Octopus.Remote.Protocol;
 using Octopus.Remote.Security;
 using Octopus.Runtime;
 using Octopus.Storage;
@@ -124,6 +125,37 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
         if (providers is not null)
         {
             LlmProxy = new RemoteLlmProxyHandler(new LocalProviderTunnelResolver(providers, cowork), grantStorePath: Path.Combine(identity.Folder, "llm-grants.tsv"));
+        }
+    }
+
+    /// <summary>
+    /// A paired desktop that connected to this computer says where it listens: remember it as a host of this one, so
+    /// the person here can use it too. The other computer has already decided to let this one in; its addresses are
+    /// merged with what is known, so a host paired both ways keeps the ways that worked before. Returns false when the
+    /// device is not one that can be a host (not a desktop, or its key is unreadable).
+    /// </summary>
+    internal bool AcceptReverseAccess(DevicePublicKey key, DeviceDescription description, IReadOnlyList<string> addresses)
+    {
+        if (description.Kind != DeviceKind.Desktop) return false;
+        var known = Hosts.Find(key);
+        // A host that came in through the account or an access password keeps its own way of being reached.
+        if (known is { Via: not null }) return true;
+        var merged = addresses.Concat(known?.Addresses ?? []).Distinct(StringComparer.Ordinal).Take(8).ToList();
+        // Rewriting an entry that already knows these addresses would drop what was learned about it (LAN preference).
+        if (known is null || !merged.SequenceEqual(known.Addresses, StringComparer.Ordinal)) Hosts.Add(key, description, merged);
+        _ = ConnectInBackgroundAsync(key.DeviceId);
+        return true;
+    }
+
+    private async Task ConnectInBackgroundAsync(string hostId)
+    {
+        try
+        {
+            await ConnectAsync(hostId).ConfigureAwait(false);
+        }
+        catch (Exception e) when (e is IOException or RemoteException or HandshakeException or ObjectDisposedException)
+        {
+            // The host may be off or asleep; the retry loop and the person's own click try again.
         }
     }
 

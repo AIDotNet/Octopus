@@ -116,6 +116,12 @@ public sealed class RemoteHostService : IAsyncDisposable
     public Func<DevicePublicKey, DeviceDescription, CancellationToken, Task<bool>>? AutoTrustPeer { get; set; }
 
     /// <summary>
+    /// Called when a connected paired desktop offers the addresses where it listens (<see cref="RemoteMethods.PeerReverseAccess"/>),
+    /// so this computer can connect to it as well. Returns whether the device was remembered. Null: offers are refused.
+    /// </summary>
+    public Func<DevicePublicKey, DeviceDescription, IReadOnlyList<string>, bool>? ReverseAccessOffered { get; set; }
+
+    /// <summary>
     /// When set, runs this host in Team Mode (<c>design/team/04</c> §2): peers are accepted ephemerally without
     /// persisting into <see cref="PairedPeerStore"/> and MUST authenticate inside the E2E channel via
     /// <c>team/authenticate</c> using an ECDSA P-256 <c>HostAccessTicket</c>.
@@ -445,7 +451,9 @@ public sealed class RemoteHostService : IAsyncDisposable
             TeamGatewayProxy,
             (teamId, policyHash) => TeamPolicyHashObserved?.Invoke(teamId, policyHash),
             TeamSessions,
-            AuditCollector);
+            AuditCollector,
+            // Read at the time of the offer, so a handler set after the device connected is still used.
+            (key, description, addresses) => ReverseAccessOffered?.Invoke(key, description, addresses) ?? false);
         lock (_gate) _connections.Add((connection, remote));
         connection.Start();
         Changed?.Invoke();
