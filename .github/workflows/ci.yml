@@ -42,7 +42,8 @@ jobs:
 
   build-test:
     name: build & test (${{ matrix.os }})
-    runs-on: ${{ matrix.runner }}
+    # Restrict the personal self-hosted Mac runner to trusted same-repo refs; external fork PRs fall back to GitHub-hosted macOS.
+    runs-on: ${{ matrix.os == 'macos-arm64' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository) && fromJSON('["self-hosted","macOS","ARM64","octopus-macos"]') || matrix.runner }}
     # The single-process App test run used to stall for hours; fail fast instead of burning runner time.
     timeout-minutes: 60
     strategy:
@@ -52,7 +53,7 @@ jobs:
           - os: ubuntu-latest
             runner: ubuntu-latest
           - os: macos-arm64
-            runner: [self-hosted, macOS, ARM64, octopus-macos]
+            runner: macos-latest
           - os: windows-latest
             runner: windows-latest
     steps:
