@@ -5208,7 +5208,7 @@ public sealed class AwAgentTurnBridge : IDisposable
             _ => "default",
         };
 
-    private static string FormatTokenCount(long tokens)
+    internal static string FormatTokenCount(long tokens)
     {
         if (tokens >= 1_000_000)
         {

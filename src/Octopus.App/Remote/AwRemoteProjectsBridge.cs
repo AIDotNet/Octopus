@@ -2502,12 +2502,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
                 $"{telemetry.ContextUsed.Value / 1000.0:0.#}k / {telemetry.ContextSize.Value / 1000.0:0.#}k");
         }
 
-        if (telemetry.CurrentTps is > 0)
-        {
-            session.Composer.TelemetrySpeedText = string.Create(
-                CultureInfo.InvariantCulture,
-                $"{telemetry.CurrentTps.Value:0.#} tok/s");
-        }
+        AwRemoteTelemetry.Apply(session.Composer, telemetry);
     }
 
     private static string MapFromCorePermission(string permission) => permission.Trim().ToLowerInvariant() switch
