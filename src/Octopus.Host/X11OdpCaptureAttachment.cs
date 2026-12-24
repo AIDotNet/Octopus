@@ -1,7 +1,6 @@
 using System.Buffers;
 using System.Buffers.Binary;
 using System.Diagnostics;
-using System.Globalization;
 using System.IO.Pipelines;
 using System.Runtime.InteropServices;
 using System.Runtime.Versioning;
@@ -40,12 +39,13 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
     private readonly nint _rootWindow;
     private readonly int _damageEventBase;
     private readonly int _screen;
-    private readonly bool _shmSupported;
+    private readonly XrandrDisplayResizer _resizer;
 
     private nint _display;
     private nint _damage;
     private nint _shmImage;
     private XShmSegmentInfo _shmInfo;
+    private bool _shmSupported;
     private bool _shmAttached;
     private int _shmWidth;
     private int _shmHeight;
@@ -53,7 +53,6 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
     private int _height;
     private byte _lastButtonMask;
     private byte[] _framebuffer = [];
-    private (int X, int Y, int W, int H)[] _dirtyScratch = new (int, int, int, int)[64];
     private OdpEncoder? _encoder;
     private FfmpegH264Encoder? _h264Encoder;
     private bool _h264Enabled;
@@ -92,6 +91,7 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
         _onClosed = onClosed;
         _onActivity = onActivity;
         _outputStream = new PipeOutputStream(onOutput);
+        _resizer = new XrandrDisplayResizer(displayName);
     }
 
     public string SessionId { get; }
@@ -115,18 +115,20 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
         try
         {
             _ = XInitThreads();
+            X11ErrorTraps.Install();
             display = XOpenDisplay(displayName);
             if (display == 0) return null;
+            X11ErrorTraps.Watch(display);
 
             if (XDamageQueryExtension(display, out var damageEventBase, out _) == 0)
             {
-                _ = XCloseDisplay(display);
+                CloseDisplay(display);
                 return null;
             }
 
             if (XTestQueryExtension(display, out _, out _, out _, out _) == 0)
             {
-                _ = XCloseDisplay(display);
+                CloseDisplay(display);
                 return null;
             }
 
@@ -134,14 +136,14 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
             var root = XRootWindow(display, screen);
             if (XGetWindowAttributes(display, root, out var attrs) == 0 || attrs.Width <= 0 || attrs.Height <= 0)
             {
-                _ = XCloseDisplay(display);
+                CloseDisplay(display);
                 return null;
             }
 
             damage = XDamageCreate(display, root, DamageReportRawRectangles);
             if (damage == 0)
             {
-                _ = XCloseDisplay(display);
+                CloseDisplay(display);
                 return null;
             }
 
@@ -175,7 +177,7 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
 
             if (display != 0)
             {
-                try { _ = XCloseDisplay(display); } catch { }
+                try { CloseDisplay(display); } catch { }
             }
 
             return null;
@@ -244,8 +246,9 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
 
     private async Task PumpCaptureLoopAsync(CancellationToken ct)
     {
-        var dirtyRects = new List<(int X, int Y, int W, int H)>(32);
-        var needFullFrame = true;
+        // Outlives one iteration on purpose: X11 reports damage once, so it is cleared only after a frame was sent.
+        var damage = new OdpDamageAccumulator();
+        damage.MarkFullFrame();
 
         while (!ct.IsCancellationRequested)
         {
@@ -257,11 +260,10 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
             var resized = false;
             var newW = _width;
             var newH = _height;
-            dirtyRects.Clear();
 
             lock (_x11Gate)
             {
-                if (_display == 0) break;
+                if (!IsDisplayUsable) break;
                 if (XGetWindowAttributes(_display, _rootWindow, out var attrs) != 0
                     && attrs.Width > 0
                     && attrs.Height > 0
@@ -272,11 +274,11 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                     newW = _width;
                     newH = _height;
                     resized = true;
-                    needFullFrame = true;
+                    damage.MarkFullFrame();
                     ReleaseShmLocked();
                 }
 
-                DrainDamageEventsLocked(dirtyRects);
+                DrainDamageEventsLocked(damage);
             }
 
             if (resized)
@@ -288,10 +290,10 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                 await encoder.WriteResizeAsync(_outputStream, newW, newH, ct).ConfigureAwait(false);
             }
 
-            if (needFullFrame || dirtyRects.Count > 0)
+            if (damage.HasDamage)
             {
                 // RDP FrameAck end-to-end backpressure: hold off encoding when client already has >=2 frames in flight.
-                if (!needFullFrame && encoder.ShouldThrottleFrame())
+                if (!damage.IsFullFrame && encoder.ShouldThrottleFrame())
                 {
                     await WaitRemainingFrameBudgetAsync(frameStartTs, ct).ConfigureAwait(false);
                     continue;
@@ -303,58 +305,24 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                 if (_framebuffer.Length != neededBytes)
                 {
                     _framebuffer = new byte[neededBytes];
-                    needFullFrame = true;
+                    damage.MarkFullFrame();
                 }
 
-                int capX, capY, capW, capH;
-                if (needFullFrame)
+                if (!damage.TryGetBounds(w, h, out var capture))
                 {
-                    capX = 0;
-                    capY = 0;
-                    capW = w;
-                    capH = h;
-                    dirtyRects.Clear();
-                }
-                else
-                {
-                    var minX = w;
-                    var minY = h;
-                    var maxX = 0;
-                    var maxY = 0;
-                    for (var i = 0; i < dirtyRects.Count; i++)
-                    {
-                        var r = dirtyRects[i];
-                        var rx0 = Math.Clamp(r.X, 0, w);
-                        var ry0 = Math.Clamp(r.Y, 0, h);
-                        var rx1 = Math.Clamp(r.X + r.W, 0, w);
-                        var ry1 = Math.Clamp(r.Y + r.H, 0, h);
-                        if (rx0 < rx1 && ry0 < ry1)
-                        {
-                            if (rx0 < minX) minX = rx0;
-                            if (ry0 < minY) minY = ry0;
-                            if (rx1 > maxX) maxX = rx1;
-                            if (ry1 > maxY) maxY = ry1;
-                        }
-                    }
-
-                    if (minX >= maxX || minY >= maxY)
-                    {
-                        await WaitRemainingFrameBudgetAsync(frameStartTs, ct).ConfigureAwait(false);
-                        continue;
-                    }
-
-                    capX = minX;
-                    capY = minY;
-                    capW = maxX - minX;
-                    capH = maxY - minY;
+                    // Everything pending lies outside the screen.
+                    damage.Clear();
+                    await WaitRemainingFrameBudgetAsync(frameStartTs, ct).ConfigureAwait(false);
+                    continue;
                 }
 
+                var (capX, capY, capW, capH) = capture;
                 var captured = CaptureRegionToFramebuffer(capX, capY, capW, capH, w, h);
                 if (captured)
                 {
                     var sentH264 = false;
                     var dirtyAreaRatio = (double)(capW * capH) / Math.Max(1, w * h);
-                    if (!needFullFrame && _h264Enabled && _h264Encoder is not null && dirtyAreaRatio >= 0.30)
+                    if (!damage.IsFullFrame && _h264Enabled && _h264Encoder is not null && dirtyAreaRatio >= 0.30)
                     {
                         _consecutiveMotionFrames++;
                         if (_consecutiveMotionFrames >= 2)
@@ -395,32 +363,17 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
 
                     if (!sentH264)
                     {
-                        ReadOnlyMemory<(int X, int Y, int W, int H)> dirtyMemory;
-                        if (needFullFrame)
-                        {
-                            dirtyMemory = ReadOnlyMemory<(int X, int Y, int W, int H)>.Empty;
-                        }
-                        else
-                        {
-                            if (_dirtyScratch.Length < dirtyRects.Count)
-                            {
-                                _dirtyScratch = new (int, int, int, int)[dirtyRects.Count];
-                            }
-
-                            dirtyRects.CopyTo(_dirtyScratch);
-                            dirtyMemory = _dirtyScratch.AsMemory(0, dirtyRects.Count);
-                        }
-
                         await encoder.EncodeFrameAsync(
                             _outputStream,
                             _framebuffer.AsMemory(0, neededBytes),
                             w,
                             h,
-                            dirtyMemory,
+                            damage.Rects,
                             forceLossless: false,
                             ct).ConfigureAwait(false);
-                        needFullFrame = false;
                     }
+
+                    damage.Clear();
                 }
             }
             else if (_needsIdleLosslessRefinement
@@ -457,11 +410,11 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
         return remainingMs > 1 ? Task.Delay(remainingMs, ct) : Task.CompletedTask;
     }
 
-    private unsafe void DrainDamageEventsLocked(List<(int X, int Y, int W, int H)> dirtyRects)
+    private unsafe void DrainDamageEventsLocked(OdpDamageAccumulator damage)
     {
         var hadDamage = false;
         var evBuf = stackalloc byte[192];
-        while (XPending(_display) > 0)
+        while (IsDisplayUsable && XPending(_display) > 0)
         {
             _ = XNextEvent(_display, evBuf);
             var evType = *(int*)evBuf;
@@ -475,13 +428,13 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                 var h = *(ushort*)(evBuf + 70);
                 if (w > 0 && h > 0)
                 {
-                    dirtyRects.Add((x, y, w, h));
+                    damage.Add(x, y, w, h);
                     hadDamage = true;
                 }
             }
         }
 
-        if (hadDamage && _damage != 0)
+        if (hadDamage && _damage != 0 && IsDisplayUsable)
         {
             XDamageSubtract(_display, _damage, 0, 0);
         }
@@ -491,7 +444,7 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
     {
         lock (_x11Gate)
         {
-            if (_display == 0) return false;
+            if (!IsDisplayUsable) return false;
 
             // Fast path: MIT-SHM zero-copy shared memory capture (eliminates Unix socket copy + XImage malloc/free per frame).
             if (_shmSupported && EnsureShmImageLocked(fbW, fbH)
@@ -504,6 +457,8 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                     return true;
                 }
             }
+
+            if (!IsDisplayUsable) return false;
 
             // Fallback path: XGetImage over Unix domain socket for dirty bounding box only.
             var imgPtr = XGetImage(_display, _rootWindow, x, y, (uint)width, (uint)height, AllPlanes, ZPixmap);
@@ -608,16 +563,23 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
         _shmInfo.ReadOnly = 0;
         ((XImageNative*)imgPtr)->Data = shmAddr;
 
-        if (XShmAttach(_display, ref _shmInfo) == 0)
+        // The server reports a refused attach (for example no shared IPC namespace) only on the next round trip.
+        X11ErrorTraps.ResetLastError();
+        if (XShmAttach(_display, ref _shmInfo) == 0
+            || !IsDisplayUsable
+            || XSync(_display, discard: 0) == 0
+            || !IsDisplayUsable
+            || X11ErrorTraps.LastError != 0)
         {
+            _shmSupported = false;
             _ = ShmDt(shmAddr);
+            _shmInfo = default;
             _ = ShmCtl(shmId, IpcRmid, 0);
             ((XImageNative*)imgPtr)->Data = 0;
             _ = XDestroyImage(imgPtr);
             return false;
         }
 
-        _ = XSync(_display, discard: 0);
         // Mark segment for automatic kernel cleanup as soon as both processes detach or exit (prevents container IPC leaks).
         _ = ShmCtl(shmId, IpcRmid, 0);
         _shmImage = imgPtr;
@@ -631,7 +593,7 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
     {
         if (_shmAttached && _display != 0)
         {
-            try { _ = XShmDetach(_display, ref _shmInfo); } catch { }
+            if (IsDisplayUsable) _ = XShmDetach(_display, ref _shmInfo);
             _shmAttached = false;
         }
 
@@ -725,7 +687,7 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
                     await input.ReadExactlyAsync(scratch.AsMemory(0, 4), ct).ConfigureAwait(false);
                     var reqW = BinaryPrimitives.ReadUInt16LittleEndian(scratch.AsSpan(0, 2));
                     var reqH = BinaryPrimitives.ReadUInt16LittleEndian(scratch.AsSpan(2, 2));
-                    _ = ApplyResizeAsync(reqW, reqH);
+                    _ = ApplyResizeAsync(reqW, reqH, ct);
                     break;
                 }
                 case OdpClientMessageType.ClipboardText:
@@ -764,7 +726,7 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
     {
         lock (_x11Gate)
         {
-            if (_display == 0) return;
+            if (!IsDisplayUsable) return;
             _ = XTestFakeMotionEvent(_display, -1, x, y, 0);
             var changed = (byte)(buttonMask ^ _lastButtonMask);
             for (var bit = 0; bit < 7; bit++)
@@ -787,7 +749,7 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
         if (keySym == 0) return;
         lock (_x11Gate)
         {
-            if (_display == 0) return;
+            if (!IsDisplayUsable) return;
             var keycode = XKeysymToKeycode(_display, keySym);
             if (keycode == 0) return;
             _ = XTestFakeKeyEvent(_display, keycode, down ? 1 : 0, 0);
@@ -835,7 +797,7 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
     {
         lock (_x11Gate)
         {
-            return _display == 0 ? 0u : XKeysymToKeycode(_display, keySym);
+            return !IsDisplayUsable ? 0u : XKeysymToKeycode(_display, keySym);
         }
     }
 
@@ -843,7 +805,7 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
     {
         lock (_x11Gate)
         {
-            if (_display == 0 || keycode == 0) return;
+            if (!IsDisplayUsable || keycode == 0) return;
             _ = XTestFakeKeyEvent(_display, keycode, down ? 1 : 0, 0);
             _ = XFlush(_display);
         }
@@ -853,7 +815,7 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
         c is (>= 'A' and <= 'Z') or '!' or '@' or '#' or '$' or '%' or '^' or '&' or '*' or '(' or ')' or '_' or '+'
             or '{' or '}' or '|' or ':' or '"' or '<' or '>' or '?' or '~';
 
-    private async Task ApplyResizeAsync(int width, int height)
+    private async Task ApplyResizeAsync(int width, int height, CancellationToken ct)
     {
         var w = Math.Clamp(width, 640, 2560);
         var h = Math.Clamp(height, 480, 1600);
@@ -861,24 +823,14 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
         h -= h % 2;
         try
         {
-            var psi = new ProcessStartInfo
+            if (!await _resizer.ResizeAsync(w, h, ct).ConfigureAwait(false))
             {
-                FileName = "xrandr",
-                UseShellExecute = false,
-                RedirectStandardOutput = true,
-                RedirectStandardError = true,
-            };
-            psi.Environment["DISPLAY"] = _displayName;
-            psi.ArgumentList.Add("--fb");
-            psi.ArgumentList.Add(string.Create(CultureInfo.InvariantCulture, $"{w}x{h}"));
-            using var proc = Process.Start(psi);
-            if (proc is not null)
-            {
-                await proc.WaitForExitAsync(_cts.Token).ConfigureAwait(false);
+                Console.Error.WriteLine($"[octopus-host] cloud desktop did not accept the size {w}x{h}");
             }
         }
-        catch (Exception ex) when (ex is IOException or System.ComponentModel.Win32Exception or OperationCanceledException)
+        catch (Exception ex) when (ex is OperationCanceledException or ObjectDisposedException)
         {
+            // The session ended while the display was being resized.
         }
     }
 
@@ -912,6 +864,18 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
         }
     }
 
+    /// <summary>False once closed or once the X server is gone; no Xlib call may use the display after that.</summary>
+    private bool IsDisplayUsable => _display != 0 && !X11ErrorTraps.IsBroken(_display);
+
+    private static void CloseDisplay(nint display)
+    {
+        // A call on a lost connection can block forever, closing included. Leaking one dead connection when the
+        // X server crashes is the lesser evil; its entry stays marked broken because the pointer is never reused.
+        if (X11ErrorTraps.IsBroken(display)) return;
+        _ = XCloseDisplay(display);
+        X11ErrorTraps.Forget(display);
+    }
+
     public ValueTask DisposeAsync()
     {
         if (Interlocked.Exchange(ref _disposed, 1) != 0) return ValueTask.CompletedTask;
@@ -926,19 +890,17 @@ internal sealed partial class X11OdpCaptureAttachment : IDesktopStreamAttachment
         lock (_x11Gate)
         {
             ReleaseShmLocked();
-            if (_damage != 0 && _display != 0)
+            if (_damage != 0 && IsDisplayUsable)
             {
                 try { XDamageDestroy(_display, _damage); } catch { }
                 _damage = 0;
             }
 
-            if (_display != 0)
-            {
-                try { _ = XCloseDisplay(_display); } catch { }
-                _display = 0;
-            }
+            if (_display != 0) CloseDisplay(_display);
+            _display = 0;
         }
 
+        _resizer.Dispose();
         _cts.Dispose();
         return ValueTask.CompletedTask;
     }
