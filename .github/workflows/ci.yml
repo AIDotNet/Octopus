@@ -42,13 +42,19 @@ jobs:
 
   build-test:
     name: build & test (${{ matrix.os }})
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
     # The single-process App test run used to stall for hours; fail fast instead of burning runner time.
     timeout-minutes: 60
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, macos-latest, windows-latest]
+        include:
+          - os: ubuntu-latest
+            runner: ubuntu-latest
+          - os: macos-arm64
+            runner: [self-hosted, macOS, ARM64, octopus-macos]
+          - os: windows-latest
+            runner: windows-latest
     steps:
       - uses: actions/checkout@v4
 
