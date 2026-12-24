@@ -19,7 +19,7 @@ public sealed class AwRemoteConversationEndpoint(
 
     public async Task SendPromptAsync(AwComposerSendPayload payload, bool immediate, CancellationToken cancellationToken)
     {
-        var attachments = await UploadAsync(payload.Attachments, cancellationToken).ConfigureAwait(false);
+        var attachments = await UploadAttachmentsAsync(payload.Attachments, cancellationToken).ConfigureAwait(false);
         var text = payload.Text.Trim();
         List<AcpMentionMessage>? mentions = null;
         if (client.SupportsAcpMentions)
@@ -65,7 +65,8 @@ public sealed class AwRemoteConversationEndpoint(
         ? client.RetryTurnAsync(itemId, entryId, cancellationToken)
         : throw new InvalidOperationException(AppLangResources.Get(AppLangResourceKind.AgentGuiRemoteRetryUnsupported));
 
-    private async Task<List<string>> UploadAsync(IReadOnlyList<AwAttachmentChip> chips, CancellationToken cancellationToken)
+    /// <summary>Sends the files of <paramref name="chips"/> to the host and returns where it put them.</summary>
+    public async Task<List<string>> UploadAttachmentsAsync(IReadOnlyList<AwAttachmentChip> chips, CancellationToken cancellationToken)
     {
         var paths = new List<string>(chips.Count);
         foreach (var chip in chips)

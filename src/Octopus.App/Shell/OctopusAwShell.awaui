@@ -296,7 +296,7 @@
                                                             OnConnectorToggled="HandleBotConnectorToggled" />
                                 </div>
                             }
-                            else if (BotSubMode == "roots")
+                            else if (BotSubMode == "roots" && !(SelectedBot is { } rootsBot && AwBotUiHelpers.IsRemote(rootsBot)))
                             {
                                 <div @key="@($"roots-{EffectiveSelectedBotId}")" style="flex: 1; padding: 20px; overflow-y: auto;">
                                     <AwBotAuthorizedRootsView InitialRoots="@GetSelectedBotAuthorizedRoots()"
@@ -891,7 +891,7 @@
                             <AwNewBotDialogView OnCreated="HandleBotCreated" OnClose="@(() => ActiveBotModal = "")" />
                             break;
                         case "new-group":
-                            <AwBotGroupDialogView AvailableBots="@EffectiveBots" OnCreated="HandleBotGroupCreated" OnClose="@(() => ActiveBotModal = "")" />
+                            <AwBotGroupDialogView AvailableBots="@GroupCandidates" OnCreated="HandleBotGroupCreated" OnClose="@(() => ActiveBotModal = "")" />
                             break;
                         case "work-item":
                             <AwBotWorkItemDialogView Bridge="@Runtime?.BotBridge"
@@ -1353,6 +1353,7 @@
     private AwToastService? _toasts;
     private AwToastService? _ownedToasts;
     private AwToastService? _subscribedToasts;
+    private Octopus.App.Bots.Live.AwBotRuntimeBridge? _subscribedRemoteEdits;
     private AwAgentAttentionNotifier? _attentionNotifier;
     private global::AwAUI.UI.InputManager? _boundInputManager;
 
@@ -2345,6 +2346,9 @@
         DispatchUi(() => ClosePluginPopover());
     }
 
+    private void OnRemoteBotActionFailed(string botName, string reason) =>
+        Toasts.Show(reason, title: botName, severity: AwToastSeverity.Error);
+
     private void OnToastsChanged(object? sender, EventArgs e)
     {
         if (_isUnmounted)
@@ -2495,14 +2499,11 @@
         var items = new NodeList();
         if (LeftTrafficLightInset > 0)
         {
-            items.Add(new Div
+            items.Add(new AwWindowDragStrip
             {
+                Chrome = ChromeController,
                 Style = TrafficInsetStyle,
-                Attributes =
-                {
-                    ["data-slot"] = "octopus-traffic-inset",
-                    ["data-window-region"] = "client",
-                },
+                DataSlot = "octopus-traffic-inset",
             });
         }
         else if (ShowMacCustomCaptions)
@@ -3142,6 +3143,11 @@
         var toasts = Toasts;
         _subscribedToasts = toasts;
         toasts.Changed += OnToastsChanged;
+        if (Runtime?.BotBridge is { } remoteEdits)
+        {
+            _subscribedRemoteEdits = remoteEdits;
+            remoteEdits.RemoteActionFailed += OnRemoteBotActionFailed;
+        }
 
         var activityService = ActivityService
             ?? (Runtime is not null && Octopus.App.Composition.AwAppHost.IsInitialized
@@ -3359,6 +3365,12 @@
 
         _attentionNotifier?.Dispose();
         _attentionNotifier = null;
+
+        if (_subscribedRemoteEdits is not null)
+        {
+            _subscribedRemoteEdits.RemoteActionFailed -= OnRemoteBotActionFailed;
+            _subscribedRemoteEdits = null;
+        }
 
         if (_subscribedToasts is not null)
         {
@@ -5166,15 +5178,12 @@
         {
             if (connected)
             {
-                bridge.BotService.AddConnector(bot.Id, appId);
+                bridge.AddConnector(bot.Id, appId);
             }
             else if (bot.Connectors.FirstOrDefault(c => string.Equals(c.AppId, appId, StringComparison.OrdinalIgnoreCase)) is { } existing)
             {
-                bridge.BotService.RemoveConnector(bot.Id, existing.Id);
+                bridge.RemoveConnector(bot.Id, existing.Id);
             }
-
-            bridge.BotStore.Flush();
-            bridge.PassiveSync();
         }
         else
         {
@@ -5271,6 +5280,12 @@
 
     private void HandleSelectBot(string botId)
     {
+        // A group names a remote member by device and Bot; the Bot itself is listed under its own id.
+        if (Octopus.Core.Bots.BotGroupMemberIdentity.TryParse(botId, out _, out var sourceBotId))
+        {
+            botId = sourceBotId;
+        }
+
         SelectedBotId = botId;
         BotSubMode = "bot";
         Runtime?.BotBridge?.SelectBot(botId);
@@ -5567,7 +5582,15 @@
 
     private void HandleOpenBotConnectors() => BotSubMode = "connectors";
 
-    private void HandleOpenBotRoots() => BotSubMode = "roots";
+    private void HandleOpenBotRoots()
+    {
+        if (SelectedBot is { } bot && AwBotUiHelpers.IsRemote(bot))
+        {
+            return;
+        }
+
+        BotSubMode = "roots";
+    }
 
     private void HandleOpenNewBotModal() => ActiveBotModal = "new-bot";
 
@@ -5586,7 +5609,11 @@
 
     private void HandleToggleBotChannel(AwBotChannelEntry entry, bool enabled)
     {
-        if (SelectedBot is { } bot && Runtime?.BotBridge is { } bridge)
+        if (SelectedBot is { } remote && AwBotUiHelpers.IsRemote(remote) && Runtime?.BotBridge is { } host)
+        {
+            _ = host.UpdateChannelAsync(remote.Id, entry.Id, target => target.Enabled = enabled);
+        }
+        else if (SelectedBot is { } bot && Runtime?.BotBridge is { } bridge)
         {
             var changed = bridge.BotService.MutateChannels(bot.Id, channels =>
             {
@@ -5630,7 +5657,11 @@
 
     private void HandleDeleteBotChannel(AwBotChannelEntry entry)
     {
-        if (SelectedBot is { } bot && Runtime?.BotBridge is { } bridge)
+        if (SelectedBot is { } remote && AwBotUiHelpers.IsRemote(remote) && Runtime?.BotBridge is { } host)
+        {
+            _ = host.DeleteChannelAsync(remote.Id, entry.Id);
+        }
+        else if (SelectedBot is { } bot && Runtime?.BotBridge is { } bridge)
         {
             var changed = bridge.BotService.MutateChannels(bot.Id, channels =>
                 channels.RemoveAll(c => string.Equals(c.Id, entry.Id, StringComparison.Ordinal)) > 0);
@@ -6197,7 +6228,12 @@
     private void HandleBotGroupCreated(AwBotGroupEntry group)
     {
         var selectedId = group.Id;
-        if (Runtime?.BotBridge is { } bridge
+        if (Runtime?.BotBridge is { } live && live.GroupService?.FindGroup(group.Id) is not null)
+        {
+            // The dialog has already created it; creating it here made a second group.
+            live.SelectGroup(group.Id);
+        }
+        else if (Runtime?.BotBridge is { } bridge
             && bridge.CreateGroup(new CreateBotGroupRequest(
                 Name: group.Name,
                 BotIds: group.MemberBotIds,
@@ -6219,23 +6255,8 @@
 
     private void HandleBotWorkItemCreated(BotWorkItem item)
     {
-        if (SelectedBot is { } bot && Runtime?.BotBridge is { } bridge)
-        {
-            _ = bridge.AddWorkItem(
-                bot.Id,
-                item.Title,
-                status: item.Status,
-                startAt: item.StartAt,
-                dueAt: item.DueAt,
-                isAllDay: item.IsAllDay,
-                priority: item.Priority,
-                progress: item.Progress,
-                question: item.Question,
-                options: item.Options,
-                chatId: item.ChatId,
-                meta: item.Meta);
-        }
-        else
+        // The dialog saves through the bridge itself; only the bridge-less preview keeps the item here.
+        if (Runtime?.BotBridge is null)
         {
             SelectedBot?.Items.Add(item);
         }
@@ -6289,8 +6310,10 @@
         BumpRender();
     }
 
+    private IReadOnlyList<BotDefinition> GroupCandidates => Runtime?.BotBridge?.BuildGroupCandidates() ?? EffectiveBots;
+
     private IReadOnlyList<BotDefinition> ResolveBotGroupMembers(AwBotGroupEntry group) =>
-        [.. EffectiveBots.Where(b => group.MemberBotIds.Contains(b.Id))];
+        Runtime?.BotBridge?.ResolveGroupMembers(group) ?? [.. EffectiveBots.Where(b => group.MemberBotIds.Contains(b.Id))];
 
     private void CreateSampleFileTab()
     {

@@ -14,6 +14,7 @@
 @using Octopus.App.Platform
 @using Octopus.App.Plugins
 @using Octopus.App.Plugins.Live
+@using Octopus.App.Sidebar
 @using Octopus.Core.Agents
 @using Octopus.Core.Settings
 
@@ -670,6 +671,94 @@
 
     <!-- Minimal Frameless Composer Footer Strip (01, 02, 03a PNGs) -->
     <div class="aw-composer-footer" data-slot="composer-footer-metrics">
+        @if (State.DevicePicker.IsVisible)
+        {
+            <div @key="@("composer-device")" class="aw-composer-device" data-slot="composer-device">
+                @if (State.DevicePicker.CanChoose)
+                {
+                    <Popover Open="@IsDevicePickerOpen" OpenChanged="HandleDevicePickerOpenChanged">
+                        <PopoverTrigger>
+                            <span class="@(IsDevicePickerOpen ? "aw-composer-device-chip open" : "aw-composer-device-chip")"
+                                  data-slot="composer-device-trigger"
+                                  data-host-id="@State.DevicePicker.SelectedHostId"
+                                  title="@AppLangResources.Get(AppLangResourceKind.SessionDeviceTitle)">
+                                <Icon Document="@DeviceIcon(State.DevicePicker.SelectedKind)" Size="11px" />
+                                <text>@State.DevicePicker.SelectedName</text>
+                                <span class="@(IsDevicePickerOpen ? "aw-chevron-pop open" : "aw-chevron-pop")">
+                                    <Icon Document="@ArcIcons.ChevronDown" Size="10px" />
+                                </span>
+                            </span>
+                        </PopoverTrigger>
+                        <PopoverContent Class="@("aw-composer-popover-content")"
+                                        Side="global::AwAUI.Controls.Primitives.Side.Top"
+                                        Align="global::AwAUI.Controls.Primitives.PopperAlign.Start">
+                            <div class="aw-composer-device-popover" data-slot="composer-device-popover">
+                                <text class="aw-composer-device-heading">@AppLangResources.Get(AppLangResourceKind.SessionDeviceTitle)</text>
+                                @foreach (var option in State.DevicePicker.Options)
+                                {
+                                    var captured = option;
+                                    var isSelected = string.Equals(captured.HostId, State.DevicePicker.SelectedHostId, StringComparison.Ordinal);
+                                    var isDisabled = captured.HostId.Length > 0 && State.DevicePicker.UnavailableReason is not null;
+                                    <div @key="@(captured.HostId.Length == 0 ? "this-computer" : captured.HostId)"
+                                         class="@($"aw-mention-row{(isSelected ? " selected" : "")}{(isDisabled ? " disabled" : "")}")"
+                                         data-slot="composer-device-option"
+                                         data-host-id="@captured.HostId"
+                                         aria-disabled="@(isDisabled ? "true" : "false")"
+                                         @onclick="@(_ => HandleDeviceChosen(captured, isDisabled))">
+                                        <div class="aw-composer-device-option">
+                                            <Icon Document="@DeviceIcon(captured.Kind)" Size="13px" />
+                                            <text class="aw-composer-device-option-name">@captured.Name</text>
+                                            <text class="@(captured.IsOnline ? "aw-composer-device-option-state online" : "aw-composer-device-option-state")">@captured.Subtitle</text>
+                                        </div>
+                                        @if (isSelected)
+                                        {
+                                            <Icon Document="@ArcIcons.Check" Size="12px" />
+                                        }
+                                    </div>
+                                }
+                                @if (State.DevicePicker.UnavailableReason is { } reason)
+                                {
+                                    <text class="aw-composer-device-note" data-slot="composer-device-unavailable">@reason</text>
+                                }
+                            </div>
+                        </PopoverContent>
+                    </Popover>
+                }
+                else
+                {
+                    <span class="aw-composer-device-chip locked" data-slot="composer-device-label" data-host-id="@State.DevicePicker.SelectedHostId">
+                        <Icon Document="@DeviceIcon(State.DevicePicker.SelectedKind)" Size="11px" />
+                        <text>@State.DevicePicker.SelectedName</text>
+                    </span>
+                }
+
+                @if (State.DevicePicker.CanChoose && State.DevicePicker.ShowUncommittedChoice)
+                {
+                    <span class="@(State.DevicePicker.IncludeUncommitted ? "aw-composer-device-chip checked" : "aw-composer-device-chip")"
+                          data-slot="composer-device-uncommitted"
+                          role="checkbox"
+                          aria-checked="@(State.DevicePicker.IncludeUncommitted ? "true" : "false")"
+                          title="@AppLangResources.Get(AppLangResourceKind.SessionDeviceIncludeUncommittedTip)"
+                          @onclick="@(_ => State.DevicePicker.IncludeUncommitted = !State.DevicePicker.IncludeUncommitted)">
+                        <Icon Document="@(State.DevicePicker.IncludeUncommitted ? ArcIcons.Check : ArcIcons.Square)" Size="11px" />
+                        <text>@State.DevicePicker.UncommittedText</text>
+                    </span>
+                }
+
+                @if (State.DevicePicker.HasStatus)
+                {
+                    <span class="@(State.DevicePicker.IsError ? "aw-composer-device-status error" : "aw-composer-device-status")"
+                          data-slot="composer-device-status"
+                          title="@State.DevicePicker.StatusText">
+                        @if (State.DevicePicker.IsBusy && EffectiveHostVisible)
+                        {
+                            <ProgressRing Indeterminate="true" Size="10f" />
+                        }
+                        <text>@State.DevicePicker.StatusText</text>
+                    </span>
+                }
+            </div>
+        }
         @if (State.HasDetailedTelemetry)
         {
             <Popover Open="@IsTelemetryOpen" OpenChanged="HandleTelemetryOpenChanged">
@@ -786,7 +875,7 @@
                 </PopoverContent>
             </Popover>
         }
-        else
+        else if (!State.DevicePicker.IsVisible)
         {
             <span></span>
         }
@@ -962,6 +1051,9 @@
 
     [State]
     private bool _isEnginePickerOpen;
+
+    [State]
+    private bool _isDevicePickerOpen;
 
     [State]
     private bool _isTelemetryOpen;
@@ -1758,6 +1850,7 @@
         _subscribedState.HostVisibilityChanged += HandleHostVisibilityChanged;
         _subscribedState.FocusRequested += HandleFocusRequested;
         _subscribedState.MentionPicker.PropertyChanged += HandleMentionPickerChanged;
+        _subscribedState.DevicePicker.PropertyChanged += HandleStateChanged;
         _subscribedState.Attachments.CollectionChanged += HandleCollectionChanged;
         _subscribedState.Quotes.CollectionChanged += HandleCollectionChanged;
         _subscribedState.ModeChoices.CollectionChanged += HandleCollectionChanged;
@@ -1782,6 +1875,7 @@
         _subscribedState.HostVisibilityChanged -= HandleHostVisibilityChanged;
         _subscribedState.FocusRequested -= HandleFocusRequested;
         _subscribedState.MentionPicker.PropertyChanged -= HandleMentionPickerChanged;
+        _subscribedState.DevicePicker.PropertyChanged -= HandleStateChanged;
         _subscribedState.Attachments.CollectionChanged -= HandleCollectionChanged;
         _subscribedState.Quotes.CollectionChanged -= HandleCollectionChanged;
         _subscribedState.ModeChoices.CollectionChanged -= HandleCollectionChanged;
@@ -3271,6 +3365,36 @@
         }
 
         return backendRef.Trim();
+    }
+
+    private static SvgDocument DeviceIcon(AwDeviceKind kind) => kind switch
+    {
+        AwDeviceKind.Local => ArcIcons.Laptop,
+        AwDeviceKind.Cloud => ArcIcons.Cloud,
+        _ => ArcIcons.Monitor,
+    };
+
+    private void HandleDevicePickerOpenChanged(bool open)
+    {
+        if (open)
+        {
+            State.DevicePicker.Opening?.Invoke();
+        }
+
+        IsDevicePickerOpen = open;
+        Invalidate();
+    }
+
+    private void HandleDeviceChosen(AwSessionDeviceOption option, bool isDisabled)
+    {
+        if (isDisabled)
+        {
+            return;
+        }
+
+        IsDevicePickerOpen = false;
+        Invalidate();
+        State.DevicePicker.DeviceChosen?.Invoke(option.HostId);
     }
 
     private void HandleEngineTabSelected(string engineId)

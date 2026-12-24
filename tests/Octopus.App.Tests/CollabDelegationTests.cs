@@ -524,6 +524,16 @@ public sealed class CollabDelegationTests : IDisposable
             CancellationToken cancellationToken) =>
             Task.FromResult(new DeviceWorkspaceCreation(projects.AddWorkspace(project, NewWorkspace("/srv/worktrees/task"))));
 
+        public Task<DeviceWorkspaceCreation> CreateForSessionAsync(
+            Project project,
+            string hostId,
+            string branch,
+            string baseDirectory,
+            bool includeUncommitted,
+            IProgress<DeviceSessionStage>? progress,
+            CancellationToken cancellationToken) =>
+            throw new NotSupportedException();
+
         public Task<DeviceWorkspaceStatus> GetStatusAsync(ProjectWorkspace workspace, CancellationToken cancellationToken) =>
             Task.FromResult(new DeviceWorkspaceStatus(true, true, 0, 0, -1, HeadSha: workspace.InitialHead));
 

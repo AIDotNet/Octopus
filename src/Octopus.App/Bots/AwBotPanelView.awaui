@@ -825,8 +825,8 @@
         return result;
     }
 
-    private static IReadOnlyList<BotDefinition> ResolveGroupMembers(IReadOnlyList<BotDefinition> bots, AwBotGroupEntry group) =>
-        [.. bots.Where(b => group.MemberBotIds.Contains(b.Id, StringComparer.Ordinal))];
+    private IReadOnlyList<BotDefinition> ResolveGroupMembers(IReadOnlyList<BotDefinition> bots, AwBotGroupEntry group) =>
+        Bridge?.ResolveGroupMembers(group) ?? [.. bots.Where(b => group.MemberBotIds.Contains(b.Id, StringComparer.Ordinal))];
 
     private static IReadOnlyList<BotChat> GetVisibleChats(BotDefinition bot) =>
         [.. bot.Chats.Where(c => c.Kind != BotChatKind.GroupMember && c.IsOpen && c.Status != BotChatStatus.Closed)];
@@ -1019,9 +1019,7 @@
         {
             if (Bridge is not null && !string.IsNullOrWhiteSpace(parentId))
             {
-                Bridge.BotService.RenameChat(parentId, id, nextName);
-                Bridge.BotStore.Flush();
-                Bridge.PassiveSync();
+                Bridge.RenameChat(parentId, id, nextName);
             }
             else if (Bots.FirstOrDefault(b => string.Equals(b.Id, parentId, StringComparison.Ordinal))?.Chats
                 .FirstOrDefault(c => string.Equals(c.Id, id, StringComparison.Ordinal)) is { } localChat)
@@ -1158,9 +1156,7 @@
     {
         if (Bridge is not null)
         {
-            Bridge.BotService.DeleteChat(botId, chatId);
-            Bridge.BotStore.Flush();
-            Bridge.PassiveSync();
+            Bridge.DeleteChat(botId, chatId);
         }
         else if (Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal)) is { } localBot)
         {

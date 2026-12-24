@@ -6,6 +6,9 @@
 @{
     var isEdit = ExistingItem is not null;
     var cardClass = Inline ? "octo-bot-dialog-card inline" : "octo-bot-dialog-card";
+    // A host keeps only the title, status and question of an item edited from another device.
+    var isRemote = EffectiveBridge?.Bots.FirstOrDefault(b => string.Equals(b.Id, EffectiveBotId, StringComparison.Ordinal)) is { } target
+        && AwBotUiHelpers.IsRemote(target);
 }
 
 <div class="@cardClass"
@@ -45,41 +48,50 @@
                 <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogStatusLabel)</text>
                 <AwA.Arc.Select Value="@StatusKey" ValueChanged="@(v => StatusKey = v)" Options="@StatusOptions" Size="ControlSize.Small" />
             </div>
-            <div class="octo-bot-form-field">
-                <text class="octo-bot-form-label">@(AwBotUiHelpers.IsZh ? "优先级" : "Priority")</text>
-                <AwA.Arc.Select Value="@PriorityKey" ValueChanged="@(v => PriorityKey = v)" Options="@PriorityOptions" Size="ControlSize.Small" />
-            </div>
+            @if (!isRemote)
+            {
+                <div class="octo-bot-form-field">
+                    <text class="octo-bot-form-label">@(AwBotUiHelpers.IsZh ? "优先级" : "Priority")</text>
+                    <AwA.Arc.Select Value="@PriorityKey" ValueChanged="@(v => PriorityKey = v)" Options="@PriorityOptions" Size="ControlSize.Small" />
+                </div>
+            }
         </div>
 
-        <div class="octo-bot-form-grid-2">
-            <div class="octo-bot-form-field" data-field="work-item-start">
-                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogStartLabel)</text>
-                <AwA.Arc.Input Value="@StartAtText"
-                               ValueChanged="@(v => StartAtText = v)"
-                               Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogStartPlaceholder)"
-                               Size="ControlSize.Small" />
-            </div>
-            <div class="octo-bot-form-field" data-field="work-item-due">
-                <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogDueLabel)</text>
-                <AwA.Arc.Input Value="@DueAtText"
-                               ValueChanged="@(v => DueAtText = v)"
-                               Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogDuePlaceholder)"
-                               Size="ControlSize.Small" />
-            </div>
-        </div>
-
-        <div class="octo-bot-form-slider-row">
-            <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
-                <AwA.Arc.Checkbox Checked="@IsAllDay" CheckedChanged="@(v => IsAllDay = v)" />
-                <text class="octo-bot-form-label" style="color: var(--arc-foreground);">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogAllDayLabel)</text>
-            </div>
-            <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 8px;">
-                <text class="octo-bot-form-label" style="flex-shrink: 0;">@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarInspectorProgressLabel)</text>
-                <div style="flex: 1; min-width: 0;">
-                    <AwA.Arc.Slider Value="@ProgressValue" ValueChanged="@(v => ProgressValue = v)" Min="0" Max="100" Step="5" ShowValue="true" />
+        @if (!isRemote)
+        {
+            <div class="octo-bot-form-grid-2">
+                <div class="octo-bot-form-field" data-field="work-item-start">
+                    <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogStartLabel)</text>
+                    <AwA.Arc.Input Value="@StartAtText"
+                                   ValueChanged="@(v => StartAtText = v)"
+                                   Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogStartPlaceholder)"
+                                   Size="ControlSize.Small" />
+                </div>
+                <div class="octo-bot-form-field" data-field="work-item-due">
+                    <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogDueLabel)</text>
+                    <AwA.Arc.Input Value="@DueAtText"
+                                   ValueChanged="@(v => DueAtText = v)"
+                                   Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogDuePlaceholder)"
+                                   Size="ControlSize.Small" />
                 </div>
             </div>
-        </div>
+        }
+
+        @if (!isRemote)
+        {
+            <div class="octo-bot-form-slider-row">
+                <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
+                    <AwA.Arc.Checkbox Checked="@IsAllDay" CheckedChanged="@(v => IsAllDay = v)" />
+                    <text class="octo-bot-form-label" style="color: var(--arc-foreground);">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogAllDayLabel)</text>
+                </div>
+                <div class="octo-row-inline" style="flex: 1; min-width: 0; gap: 8px;">
+                    <text class="octo-bot-form-label" style="flex-shrink: 0;">@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarInspectorProgressLabel)</text>
+                    <div style="flex: 1; min-width: 0;">
+                        <AwA.Arc.Slider Value="@ProgressValue" ValueChanged="@(v => ProgressValue = v)" Min="0" Max="100" Step="5" ShowValue="true" />
+                    </div>
+                </div>
+            </div>
+        }
 
         <div class="octo-bot-form-field" data-field="work-item-question">
             <text class="octo-bot-form-label">@AwBotUiHelpers.L(AppLangResourceKind.BotWorkItemDialogQuestionLabel)</text>

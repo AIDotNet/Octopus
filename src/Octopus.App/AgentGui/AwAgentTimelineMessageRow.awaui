@@ -612,6 +612,7 @@
                             <Markdown Stream="@markdown.Stream"
                                       Text="@(markdown.Stream is null ? markdown.Text : null)"
                                       Services="@EffectiveServices"
+                                      ImageBaseUri="@MarkdownImageBase"
                                       StreamReveal="@EffectiveReveal"
                                       ShowStreamCaret="false"
                                       IsPaced="@liveMarkdown"
@@ -966,6 +967,7 @@
                                  style="@GetPlanMarkdownHostStyle(approval)">
                                 <Markdown Text="@approval.PlanMarkdown"
                                           Services="@EffectiveServices"
+                                          ImageBaseUri="@MarkdownImageBase"
                                           OpensLinks="false"
                                           OnReady="RegisterPlanMarkdown"
                                           OnLinkClicked="HandleMarkdownLinkClicked" />
@@ -1313,7 +1315,16 @@
     private string? _cachedMenuHoveredLinkUrl;
     private string? _cachedMenuSelectedText;
 
-    private MarkdownServices EffectiveServices => Services ?? AwMarkdownServicesFactory.SharedTimeline;
+    private MarkdownServices EffectiveServices
+    {
+        get
+        {
+            var services = Services ?? AwMarkdownServicesFactory.SharedTimeline;
+            return LocalPathActionsEnabled ? services : AwMarkdownImages.ForRemoteContent(services);
+        }
+    }
+
+    private string? MarkdownImageBase => LocalPathActionsEnabled ? AwMarkdownImages.AllowDirectory(WorkingDirectory) : null;
 
     private StreamRevealOptions EffectiveReveal => StreamReveal ?? AwMarkdownServicesFactory.CreateStreamRevealOptions();
 

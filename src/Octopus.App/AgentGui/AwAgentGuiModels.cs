@@ -4616,6 +4616,8 @@ public sealed partial class AwComposerState : ObservableObject
 
     public AwEnginePickerState EnginePicker { get; } = new();
 
+    public AwComposerDevicePickerState DevicePicker { get; } = new();
+
     public bool HasAttachments => Attachments.Count > 0;
 
     public bool HasQuotes => Quotes.Count > 0;
@@ -6599,6 +6601,9 @@ public sealed partial class AwRemoteAgentGuiTabState : ObservableObject
 
     [ObservableProperty]
     private string _workspaceSyncStatus = string.Empty;
+
+    /// <summary>A fetch of this session's work is running; a second click must not start another.</summary>
+    internal bool IsFetchingBack { get; set; }
 
     [ObservableProperty]
     private string? _errorBanner;

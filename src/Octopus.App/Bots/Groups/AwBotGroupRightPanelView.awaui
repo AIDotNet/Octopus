@@ -354,7 +354,7 @@
     private IReadOnlyList<BotDefinition> EffectiveAvailableBots =>
         AvailableBots is { Count: > 0 } explicitList
             ? explicitList
-            : EffectiveBridge?.Bots ?? Members;
+            : EffectiveBridge?.BuildGroupCandidates() ?? Members;
 
     private IReadOnlyList<SelectOption> ReplyModeOptions =>
     [
@@ -415,8 +415,7 @@
             return Members;
         }
 
-        var memberIds = liveGroup.Members.Select(static m => m.BotId).ToHashSet(StringComparer.Ordinal);
-        return [.. available.Where(b => memberIds.Contains(b.Id))];
+        return AwBotRuntimeBridge.ResolveGroupMembers(liveGroup, available);
     }
 
     private IReadOnlyList<BotDefinition> ResolveAddableMembers(IReadOnlyList<BotDefinition> currentMembers)
@@ -425,8 +424,10 @@
         return [.. EffectiveAvailableBots.Where(b => !currentIds.Contains(b.Id))];
     }
 
-    private static IReadOnlyList<SelectOption> BuildCandidateOptions(IReadOnlyList<BotDefinition> candidates) =>
-        [.. candidates.Select(static b => new SelectOption(b.Id, b.Name))];
+    private IReadOnlyList<SelectOption> BuildCandidateOptions(IReadOnlyList<BotDefinition> candidates) =>
+        [.. candidates.Select(b => new SelectOption(b.Id, AwBotUiHelpers.IsRemote(b) && EffectiveBridge is { } bridge
+            ? $"{b.Name} · {bridge.FormatHostDisplayName(b.HostDeviceKey)}"
+            : b.Name))];
 
     private void HandleInspectMember(BotDefinition member)
     {

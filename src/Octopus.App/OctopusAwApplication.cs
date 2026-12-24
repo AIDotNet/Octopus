@@ -138,6 +138,9 @@ public sealed class OctopusAwApplication : Application
     /// <summary>Optional <see cref="IWindowGlass"/> override used by tests.</summary>
     internal IWindowGlass? WindowGlassOverride { get; set; }
 
+    /// <summary>Optional <see cref="ITitleBarDragGuard"/> override used by tests.</summary>
+    internal ITitleBarDragGuard? TitleBarDragGuardOverride { get; set; }
+
     /// <summary>Optional <see cref="IAppReopenHandler"/> override used by tests.</summary>
     internal IAppReopenHandler? AppReopenHandlerOverride { get; set; }
 
@@ -671,6 +674,9 @@ public sealed class OctopusAwApplication : Application
             return existing;
         }
 
+        // Before any window exists, so tabs in the top row can be dragged without the OS moving the window.
+        _ = ResolveTitleBarDragGuard()?.Install();
+
         var shell = CreateShell(themeService, chromeController, detachedWindows);
         var decorations = AwWindowChromeController.PreferredFramelessDecorations;
         var mainWindow = new Window(new WindowOptions
@@ -961,6 +967,10 @@ public sealed class OctopusAwApplication : Application
         ?? (_useLiveHost && AwAppHost.IsInitialized
             ? AwAppHost.TryGetExisting<IWindowGlass>() ?? AwAppHost.TryGet<IWindowGlass>()
             : null);
+
+    private ITitleBarDragGuard? ResolveTitleBarDragGuard() =>
+        TitleBarDragGuardOverride
+        ?? (_useLiveHost && AwAppHost.IsInitialized ? AwAppHost.TryGet<ITitleBarDragGuard>() : null);
 
     private IAppReopenHandler? ResolveAppReopenHandler() =>
         AppReopenHandlerOverride

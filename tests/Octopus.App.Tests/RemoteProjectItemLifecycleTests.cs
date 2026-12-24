@@ -27,7 +27,7 @@ using Xunit;
 
 namespace Octopus.App.Tests;
 
-public sealed class RemoteProjectItemLifecycleTests
+public sealed partial class RemoteProjectItemLifecycleTests
 {
     [ThreadStatic]
     private static HeadlessPlatform? s_platform;
@@ -679,7 +679,8 @@ public sealed class RemoteProjectItemLifecycleTests
             HostId = hostId;
         }
 
-        public static RemoteHarness Create(CancellationToken ct)
+        public static RemoteHarness Create(
+            CancellationToken ct, Action<IServiceCollection>? configure = null, params string[] extraCapabilities)
         {
             var paths = new TempAppPaths();
             Directory.CreateDirectory(paths.DataDirectory);
@@ -699,6 +700,7 @@ public sealed class RemoteProjectItemLifecycleTests
                 services.Replace(ServiceDescriptor.Singleton<ISecretStore>(new FileSecretStore(paths)));
                 services.Replace(ServiceDescriptor.Singleton(new UserHome(paths.Home)));
                 services.Replace(ServiceDescriptor.Singleton(new AgentCustomizationService(paths.Home)));
+                configure?.Invoke(services);
             };
 
             var cloudHostIdentity = DeviceIdentity.Create();
@@ -713,6 +715,7 @@ public sealed class RemoteProjectItemLifecycleTests
                     RemoteMethods.CapabilityWorkspace,
                     RemoteMethods.CapabilityAcpGui,
                     RemoteMethods.CapabilityProjectGroups,
+                    .. extraCapabilities,
                 ],
             };
 
@@ -823,6 +826,8 @@ public sealed class RemoteProjectItemLifecycleTests
 
         public string? LastCreatedId { get; private set; }
 
+        public IReadOnlyList<AgentMessage>? Agents { get; set; }
+
         public HostInfoMessage Info { get; } = new()
         {
             Name = "Cloud-Host",
@@ -894,7 +899,7 @@ public sealed class RemoteProjectItemLifecycleTests
         }
 
         public Task<IReadOnlyList<AgentMessage>> ListAgentsAsync() =>
-            Task.FromResult<IReadOnlyList<AgentMessage>>(
+            Task.FromResult(Agents ??
             [
                 new AgentMessage { Id = "claude", Name = "Claude Code", SupportsAcp = true, DefaultSurface = ItemSurfaces.Gui },
                 new AgentMessage { Id = "codex", Name = "Codex", SupportsAcp = true, DefaultSurface = ItemSurfaces.Terminal },
@@ -950,6 +955,20 @@ public sealed class RemoteProjectItemLifecycleTests
             return Task.FromResult<ISessionAttachment>(
                 new FakeSessionAttachment(Encoding.UTF8.GetBytes($"ATTACHED:{itemId}\r\n"), columns, rows, claimSize));
         }
+
+        public List<AcpPromptMessage> Prompts { get; } = [];
+
+        public Exception? PromptFailure { get; set; }
+
+        public Task PromptAsync(AcpPromptMessage prompt)
+        {
+            if (PromptFailure is { } failure) return Task.FromException(failure);
+            Prompts.Add(prompt);
+            return Task.CompletedTask;
+        }
+
+        public Task<string?> UploadAsync(string itemId, string upload, string name, byte[] data, bool last) =>
+            Task.FromResult(last ? $"/srv/uploads/{itemId}/{name}" : null);
 
         public Task RestartAsync(string itemId) => Task.CompletedTask;
         public Task<string> ResolveAsync(string path) => Task.FromResult(path);

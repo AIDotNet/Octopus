@@ -10,6 +10,7 @@ using AwAUI.Platform;
 using AwAUI.Svg;
 using AwAUI.UI;
 using Octopus.App.AgentGui;
+using Octopus.App.Common;
 using Octopus.App.Files.Documents;
 using Octopus.App.Localization;
 using Octopus.App.Plugins;
@@ -25,7 +26,8 @@ namespace Octopus.App.Files;
 /// <summary>
 /// Full AwAUI file tab component dispatching by <see cref="AwFileKind"/>:
 /// <see cref="CodeEditor"/> (syntax highlighting, git-gutter, find/replace, minimap, LSP),
-/// <see cref="Markdown"/> (StreamMark + Mermaid + RaTeX + relative local images),
+/// <see cref="AwMarkdownRichEditor"/> (Markdown edited as a rendered document) or its read-only
+/// <see cref="Markdown"/> preview (StreamMark + Mermaid + RaTeX + relative local images),
 /// raster <see cref="Image"/> / <see cref="SvgDocument"/> preview with pan/zoom and checkerboard backdrop,
 /// and responsive <see cref="MediaVideo"/> / <see cref="MediaAudio"/> playback.
 /// </summary>
@@ -169,7 +171,7 @@ public sealed class AwFileTabView : Component
             }
         }
 
-        if (target.Kind == AwFileKind.Markdown && !target.ShowMarkdownSource)
+        if (target.IsMarkdownPreviewActive)
         {
             var offsetY = _markdownScrollController.OffsetY;
             if (double.IsFinite(offsetY) && offsetY >= 0.0 && (offsetY > 0.5 || target.HasSavedMarkdownScrollPosition))
@@ -209,7 +211,7 @@ public sealed class AwFileTabView : Component
 
     private void RestoreMarkdownScrollPosition()
     {
-        if (State.Kind != AwFileKind.Markdown || State.ShowMarkdownSource || !State.HasSavedMarkdownScrollPosition)
+        if (!State.IsMarkdownPreviewActive || !State.HasSavedMarkdownScrollPosition)
         {
             return;
         }
@@ -217,7 +219,7 @@ public sealed class AwFileTabView : Component
         var restoreY = Math.Max(0.0, State.SavedMarkdownScrollOffsetY);
         void Apply()
         {
-            if (!IsMounted || State.Kind != AwFileKind.Markdown || State.ShowMarkdownSource)
+            if (!IsMounted || !State.IsMarkdownPreviewActive)
             {
                 return;
             }
@@ -231,7 +233,7 @@ public sealed class AwFileTabView : Component
 
     private void HandleMarkdownScrolled(ScrollEvent e)
     {
-        if (State.Kind == AwFileKind.Markdown && !State.ShowMarkdownSource && double.IsFinite(e.Offset.Y) && e.Offset.Y >= 0.0)
+        if (State.IsMarkdownPreviewActive && double.IsFinite(e.Offset.Y) && e.Offset.Y >= 0.0)
         {
             State.SavedMarkdownScrollOffsetY = e.Offset.Y;
             State.HasSavedMarkdownScrollPosition = true;
@@ -240,7 +242,7 @@ public sealed class AwFileTabView : Component
 
     private void HandleMarkdownScrollEnd()
     {
-        if (State.Kind == AwFileKind.Markdown && !State.ShowMarkdownSource)
+        if (State.IsMarkdownPreviewActive)
         {
             var offsetY = _markdownScrollController.OffsetY;
             if (double.IsFinite(offsetY) && offsetY >= 0.0)
@@ -732,17 +734,7 @@ public sealed class AwFileTabView : Component
     {
         if (State.Kind == AwFileKind.Markdown)
         {
-            return
-            [
-                new ArcButton
-                {
-                    Variant = State.ShowMarkdownSource ? ButtonVariant.Secondary : ButtonVariant.Ghost,
-                    Size = ControlSize.Small,
-                    OnClick = _ => State.ShowMarkdownSource = !State.ShowMarkdownSource,
-                    Rest = new AttributeDictionary { ["data-slot"] = "markdown-toggle-source" },
-                    Children = new NodeList { new Text(State.ShowMarkdownSource ? "Preview" : "Source") },
-                },
-            ];
+            return State.HasNotice ? null : BuildMarkdownViewModeButtons();
         }
 
         if (State.Kind == AwFileKind.Svg)
@@ -796,6 +788,44 @@ public sealed class AwFileTabView : Component
         }
 
         return null;
+    }
+
+    /// <summary>The rendered view, the preview (a view of its own only beside the editor) and the source.</summary>
+    private List<Node> BuildMarkdownViewModeButtons()
+    {
+        var canEdit = State.CanEditRenderedMarkdown;
+        var mode = State.MarkdownViewMode == AwMarkdownViewMode.Preview && !canEdit ? AwMarkdownViewMode.Rendered : State.MarkdownViewMode;
+
+        ArcButton Button(AwMarkdownViewMode target, string slot, AppLangResourceKind label, SvgDocument icon)
+        {
+            var text = AppLangResources.Get(label);
+            return new ArcButton
+            {
+                Variant = mode == target ? ButtonVariant.Secondary : ButtonVariant.Ghost,
+                Size = ControlSize.Small,
+                OnClick = _ => State.MarkdownViewMode = target,
+                Rest = new AttributeDictionary
+                {
+                    ["data-slot"] = slot,
+                    ["aria-label"] = text,
+                    ["aria-pressed"] = mode == target ? "true" : "false",
+                    ["title"] = text,
+                },
+                Children = new NodeList { new Icon { Document = icon, Size = "14px" } },
+            };
+        }
+
+        var buttons = new List<Node>
+        {
+            Button(AwMarkdownViewMode.Rendered, "markdown-view-rendered", AppLangResourceKind.FileViewRendered, ArcIcons.Eye),
+        };
+        if (canEdit)
+        {
+            buttons.Add(Button(AwMarkdownViewMode.Preview, "markdown-view-preview", AppLangResourceKind.FileViewPreview, ArcIcons.BookOpen));
+        }
+
+        buttons.Add(Button(AwMarkdownViewMode.Source, "markdown-view-source", AppLangResourceKind.FileViewSource, ArcIcons.Code));
+        return buttons;
     }
 
     private void AddZoomToolbarControls(List<Node> controls)
@@ -1137,6 +1167,14 @@ public sealed class AwFileTabView : Component
         };
     }
 
+    /// <summary>Lets a local document show the pictures of its folder and project, and returns its base address.</summary>
+    private static string? AllowDocumentImages(AwFileLocation location)
+    {
+        AwMarkdownImages.AllowDirectory(location.ProjectRoot);
+        AwMarkdownImages.AllowDirectory(Path.GetDirectoryName(location.FilePath));
+        return AwMarkdownDocumentHelpers.ComputeBaseUri(location.FilePath);
+    }
+
     private Node BuildCodeBody()
     {
         return new CodeEditor(State.GetOrCreateEditorDocument())
@@ -1168,11 +1206,35 @@ public sealed class AwFileTabView : Component
             return BuildCodeBody();
         }
 
+        if (State.IsMarkdownEditorActive)
+        {
+            return new AwMarkdownRichEditor { Key = "markdown-rich-editor", State = State };
+        }
+
         var container = new Div
         {
+            Key = "markdown-preview",
             Attributes = { ["data-slot"] = "markdown-preview" },
             Style = "display: flex; flex-direction: column; flex: 1; min-height: 0; width: 100%;",
         };
+
+        if (!State.IsReadOnly && State.IsMarkdownTooLargeToRender)
+        {
+            container.Children.Add(new Div
+            {
+                Attributes = { ["data-slot"] = "markdown-too-large" },
+                Style = "padding: 8px 12px 0 12px;",
+                Children =
+                {
+                    new Alert
+                    {
+                        Tone = AlertTone.Info,
+                        Title = AppLangResources.Get(AppLangResourceKind.MdReadOnlyTitle),
+                        Description = AppLangResources.Format(AppLangResourceKind.MdReadOnlyTooLarge, [State.FormattedFileSize]),
+                    },
+                },
+            });
+        }
 
         if (State.HasMarkdownChecklists)
         {
@@ -1195,8 +1257,10 @@ public sealed class AwFileTabView : Component
                         new Markdown
                         {
                             Text = State.Text,
-                            Services = AwMarkdownServicesFactory.Shared,
-                            ImageBaseUri = State.IsRemoteFile ? null : AwMarkdownDocumentHelpers.ComputeBaseUri(State.Location.FilePath),
+                            Services = State.IsRemoteFile
+                                ? AwMarkdownImages.ForRemoteContent(AwMarkdownServicesFactory.Shared)
+                                : AwMarkdownServicesFactory.Shared,
+                            ImageBaseUri = State.IsRemoteFile ? null : AllowDocumentImages(State.Location),
                             Class = "w-full",
                         },
                     },
@@ -1915,6 +1979,22 @@ public sealed class AwFileTabView : Component
 
     private void HandleRootKeyDownCapture(KeyEvent e)
     {
+        var isS = e.PhysicalKey == PhysicalKey.KeyS || string.Equals(e.Key, "s", StringComparison.OrdinalIgnoreCase);
+        if (isS
+            && State.Kind == AwFileKind.Markdown
+            && (e.Modifiers & (KeyModifiers.Meta | KeyModifiers.Control)) != KeyModifiers.None
+            && (e.Modifiers & (KeyModifiers.Alt | KeyModifiers.Shift)) == KeyModifiers.None)
+        {
+            if (State.CanSave)
+            {
+                _ = State.SaveAsync();
+            }
+
+            e.PreventDefault();
+            e.StopPropagation();
+            return;
+        }
+
         if (!State.IsCodeEditorActive || State.HasNotice)
         {
             return;

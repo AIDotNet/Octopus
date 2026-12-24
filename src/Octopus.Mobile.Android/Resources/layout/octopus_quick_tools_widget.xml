@@ -16,11 +16,11 @@
         android:orientation="horizontal">
 
         <ImageView
-            android:id="@+id/quick_widget_status_dot"
-            android:layout_width="8dp"
-            android:layout_height="8dp"
-            android:contentDescription="Status"
-            android:src="@drawable/octopus_widget_dot_idle" />
+            android:id="@+id/quick_widget_status_icon"
+            android:layout_width="24dp"
+            android:layout_height="24dp"
+            android:contentDescription="Octopus"
+            android:src="@drawable/octopus_status_idle" />
 
         <TextView
             android:id="@+id/quick_widget_headline"

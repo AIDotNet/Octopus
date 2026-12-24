@@ -442,6 +442,26 @@ public static class AwFileStyles
             gap: 6px;
         }
 
+        .octo-md-rich {
+            display: flex;
+            flex-direction: column;
+            flex: 1;
+            min-width: 0;
+            min-height: 0;
+            width: 100%;
+        }
+
+        .octo-md-rich [data-slot="arc-rte-canvas"] {
+            min-height: 0;
+            background-color: transparent;
+        }
+
+        /* The page column: as wide as the reading width, with room below the last line. */
+        .octo-md-rich [data-slot="arc-rte-canvas"] > div {
+            max-width: 900px;
+            margin: 12px auto 48px auto;
+        }
+
         .octo-md-checklist-bar {
             display: flex;
             flex-direction: column;

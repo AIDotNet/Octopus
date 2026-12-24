@@ -76,14 +76,17 @@
                             <div class="octo-row-between" style="gap: 10px;">
                                 <div class="octo-row-inline" style="gap: 10px; min-width: 0;">
                                     <div class="octo-bot-avatar-lg-wrap sm"
-                                         title="@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarPickerTitle)"
-                                         @onclick="@(() => ShowAvatarPicker = !ShowAvatarPicker)">
+                                         title="@(AwBotUiHelpers.IsRemote(bot) ? null : AwBotUiHelpers.L(AppLangResourceKind.BotAvatarPickerTitle))"
+                                         @onclick="@(() => ToggleAvatarPicker(bot))">
                                         <div class="octo-bot-avatar-lg sm"
                                              style="@($"background-color:{AwBotUiHelpers.NormalizeColor(bot.Color)};")">
                                             @BuildAvatarInner(bot, iconSizePx: 19)
-                                            <div class="octo-avatar-edit-overlay">
-                                                <Icon Document="@ArcIcons.Pencil" Size="13px" />
-                                            </div>
+                                            @if (!AwBotUiHelpers.IsRemote(bot))
+                                            {
+                                                <div class="octo-avatar-edit-overlay">
+                                                    <Icon Document="@ArcIcons.Pencil" Size="13px" />
+                                                </div>
+                                            }
                                         </div>
                                     </div>
                                     <text style="font-size: 14px; font-weight: 600; white-space: nowrap; overflow: hidden; text-overflow: ellipsis;">@bot.Name</text>
@@ -96,7 +99,7 @@
                             </div>
                         </div>
 
-                        @if (ShowAvatarPicker)
+                        @if (ShowAvatarPicker && !AwBotUiHelpers.IsRemote(bot))
                         {
                             <div class="octo-bot-card" data-slot="bot-inline-avatar-picker">
                                 <AwBotAvatarPickerView BotId="@bot.Id"
@@ -171,43 +174,49 @@
                                     </div>
                                 </div>
                                 <div class="octo-bot-group-sep" />
-                                <div class="octo-bot-group-row" style="flex-direction: column; align-items: stretch; gap: 5px;" data-slot="bot-setting-workdir">
-                                    <div class="octo-row-inline" style="gap: 8px;">
-                                        <Icon Document="@ArcIcons.FolderOpen" Size="14px" />
-                                        <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel)</text>
-                                    </div>
-                                    <div class="octo-row-inline" style="gap: 4px;">
-                                        <div style="flex: 1; min-width: 0;">
-                                            <AwA.Arc.Input Value="@GetWorkDirDraft(bot)"
-                                                           ValueChanged="@(v => WorkDirDraft = v)"
-                                                           Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryPlaceholder)"
-                                                           Size="ControlSize.Small" />
+                                @if (!AwBotUiHelpers.IsRemote(bot))
+                                {
+                                    <div class="octo-bot-group-row" style="flex-direction: column; align-items: stretch; gap: 5px;" data-slot="bot-setting-workdir">
+                                        <div class="octo-row-inline" style="gap: 8px;">
+                                            <Icon Document="@ArcIcons.FolderOpen" Size="14px" />
+                                            <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel)</text>
                                         </div>
-                                        @if (!AwBotUiHelpers.IsRemote(bot))
-                                        {
-                                            <div class="octo-bots-icon-btn"
-                                                 title="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryChoose)"
-                                                 @onclick="@(() => HandleBrowseWorkingDirectory(bot))">
-                                                <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                                        <div class="octo-row-inline" style="gap: 4px;">
+                                            <div style="flex: 1; min-width: 0;">
+                                                <AwA.Arc.Input Value="@GetWorkDirDraft(bot)"
+                                                               ValueChanged="@(v => WorkDirDraft = v)"
+                                                               Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryPlaceholder)"
+                                                               Size="ControlSize.Small" />
                                             </div>
-                                        }
-                                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
-                                                        Size="ControlSize.Small"
-                                                        OnClick="@(_ => ApplyWorkingDirectory(bot))">
-                                            @AwBotUiHelpers.L(AppLangResourceKind.CommonConfirm)
-                                        </AwA.Arc.Button>
+                                            @if (!AwBotUiHelpers.IsRemote(bot))
+                                            {
+                                                <div class="octo-bots-icon-btn"
+                                                     title="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryChoose)"
+                                                     @onclick="@(() => HandleBrowseWorkingDirectory(bot))">
+                                                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                                                </div>
+                                            }
+                                            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                            Size="ControlSize.Small"
+                                                            OnClick="@(_ => ApplyWorkingDirectory(bot))">
+                                                @AwBotUiHelpers.L(AppLangResourceKind.CommonConfirm)
+                                            </AwA.Arc.Button>
+                                        </div>
                                     </div>
-                                </div>
-                                <div class="octo-bot-group-sep" />
+                                    <div class="octo-bot-group-sep" />
+                                }
                                 <div class="octo-bot-group-row">
                                     <text>@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsEnabled)</text>
                                     <AwA.Arc.Switch Checked="@(!bot.IsPaused)" CheckedChanged="@(enabled => SetPaused(bot, !enabled))" />
                                 </div>
-                                <div class="octo-bot-group-sep" />
-                                <div class="octo-bot-group-row">
-                                    <text style="flex: 1;">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsAllowLocalBotDelegation)</text>
-                                    <AwA.Arc.Switch Checked="@bot.AllowLocalBotDelegation" CheckedChanged="@(v => SetDelegation(bot, v))" />
-                                </div>
+                                @if (!AwBotUiHelpers.IsRemote(bot))
+                                {
+                                    <div class="octo-bot-group-sep" />
+                                    <div class="octo-bot-group-row">
+                                        <text style="flex: 1;">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsAllowLocalBotDelegation)</text>
+                                        <AwA.Arc.Switch Checked="@bot.AllowLocalBotDelegation" CheckedChanged="@(v => SetDelegation(bot, v))" />
+                                    </div>
+                                }
                             </div>
                         </div>
 
@@ -215,47 +224,50 @@
                         @{
                             var currentRoots = ResolveEffectiveAuthorizedRoots(bot);
                         }
-                        <div class="octo-col" style="gap: 6px;" data-slot="bot-setting-authorized-roots">
-                            <text class="octo-settings-group-header">@(AwBotUiHelpers.IsZh ? "授权目录" : "Authorized Roots")</text>
-                            <div class="octo-bot-group-box inset-seps">
-                                @foreach (var root in currentRoots)
-                                {
-                                    var capturedRoot = root;
-                                    <div @key="@capturedRoot.Path" class="octo-bot-group-row" style="gap: 6px;">
-                                        <text class="octo-settings-mono" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@capturedRoot.Path</text>
-                                        <AwA.Arc.Switch Checked="@(!capturedRoot.ReadOnly)"
-                                                        CheckedChanged="@(rw => ToggleAuthorizedRootWritable(bot, capturedRoot.Path, rw))" />
-                                        <div class="octo-bots-icon-btn"
-                                             data-action="remove-authorized-root"
-                                             @onclick="@(() => RemoveAuthorizedRoot(bot, capturedRoot.Path))">
-                                            <Icon Document="@ArcIcons.Trash2" Size="12px" />
-                                        </div>
-                                    </div>
-                                    <div @key="@($"sep-{capturedRoot.Path}")" class="octo-bot-group-sep" />
-                                }
-                                <div class="octo-bot-group-row" style="gap: 5px;">
-                                    <div style="flex: 1; min-width: 0;">
-                                        <AwA.Arc.Input Value="@NewAuthorizedRootDraft"
-                                                       ValueChanged="@(v => NewAuthorizedRootDraft = v)"
-                                                       Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryPlaceholder)"
-                                                       Size="ControlSize.Small" />
-                                    </div>
-                                    @if (!AwBotUiHelpers.IsRemote(bot))
+                        @if (!AwBotUiHelpers.IsRemote(bot))
+                        {
+                            <div class="octo-col" style="gap: 6px;" data-slot="bot-setting-authorized-roots">
+                                <text class="octo-settings-group-header">@(AwBotUiHelpers.IsZh ? "授权目录" : "Authorized Roots")</text>
+                                <div class="octo-bot-group-box inset-seps">
+                                    @foreach (var root in currentRoots)
                                     {
-                                        <div class="octo-bots-icon-btn"
-                                             title="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryChoose)"
-                                             @onclick="@(() => HandleBrowseAuthorizedRoot(bot))">
-                                            <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                                        var capturedRoot = root;
+                                        <div @key="@capturedRoot.Path" class="octo-bot-group-row" style="gap: 6px;">
+                                            <text class="octo-settings-mono" style="flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">@capturedRoot.Path</text>
+                                            <AwA.Arc.Switch Checked="@(!capturedRoot.ReadOnly)"
+                                                            CheckedChanged="@(rw => ToggleAuthorizedRootWritable(bot, capturedRoot.Path, rw))" />
+                                            <div class="octo-bots-icon-btn"
+                                                 data-action="remove-authorized-root"
+                                                 @onclick="@(() => RemoveAuthorizedRoot(bot, capturedRoot.Path))">
+                                                <Icon Document="@ArcIcons.Trash2" Size="12px" />
+                                            </div>
                                         </div>
+                                        <div @key="@($"sep-{capturedRoot.Path}")" class="octo-bot-group-sep" />
                                     }
-                                    <AwA.Arc.Button Variant="ButtonVariant.Secondary"
-                                                    Size="ControlSize.Small"
-                                                    OnClick="@(_ => AddAuthorizedRoot(bot, NewAuthorizedRootDraft))">
-                                        <Icon Document="@ArcIcons.Plus" Size="12px" />
-                                    </AwA.Arc.Button>
+                                    <div class="octo-bot-group-row" style="gap: 5px;">
+                                        <div style="flex: 1; min-width: 0;">
+                                            <AwA.Arc.Input Value="@NewAuthorizedRootDraft"
+                                                           ValueChanged="@(v => NewAuthorizedRootDraft = v)"
+                                                           Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryPlaceholder)"
+                                                           Size="ControlSize.Small" />
+                                        </div>
+                                        @if (!AwBotUiHelpers.IsRemote(bot))
+                                        {
+                                            <div class="octo-bots-icon-btn"
+                                                 title="@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryChoose)"
+                                                 @onclick="@(() => HandleBrowseAuthorizedRoot(bot))">
+                                                <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                                            </div>
+                                        }
+                                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                                        Size="ControlSize.Small"
+                                                        OnClick="@(_ => AddAuthorizedRoot(bot, NewAuthorizedRootDraft))">
+                                            <Icon Document="@ArcIcons.Plus" Size="12px" />
+                                        </AwA.Arc.Button>
+                                    </div>
                                 </div>
                             </div>
-                        </div>
+                        }
 
                         <!-- Automations & Access Settings -->
                         <div class="octo-col" style="gap: 6px;" data-slot="bot-setting-automations">
@@ -350,14 +362,17 @@
                         <div class="octo-bots-identity-header" data-slot="bot-identity-header">
                             <div class="octo-bot-avatar-lg-wrap"
                                  data-action="edit-avatar"
-                                 title="@AwBotUiHelpers.L(AppLangResourceKind.BotAvatarPickerTitle)"
-                                 @onclick="@(() => ShowAvatarPicker = !ShowAvatarPicker)">
+                                 title="@(AwBotUiHelpers.IsRemote(bot) ? null : AwBotUiHelpers.L(AppLangResourceKind.BotAvatarPickerTitle))"
+                                 @onclick="@(() => ToggleAvatarPicker(bot))">
                                 <div class="octo-bot-avatar-lg"
                                      style="@($"background-color:{AwBotUiHelpers.NormalizeColor(bot.Color)};")">
                                     @BuildAvatarInner(bot, iconSizePx: 22)
-                                    <div class="octo-avatar-edit-overlay">
-                                        <Icon Document="@ArcIcons.Pencil" Size="15px" />
-                                    </div>
+                                    @if (!AwBotUiHelpers.IsRemote(bot))
+                                    {
+                                        <div class="octo-avatar-edit-overlay">
+                                            <Icon Document="@ArcIcons.Pencil" Size="15px" />
+                                        </div>
+                                    }
                                 </div>
                                 <div class="@($"octo-bot-status-dot-lg {statusKind}")" data-slot="bot-identity-status-dot" />
                             </div>
@@ -403,10 +418,13 @@
                                         <text>@AwBotUiHelpers.L(AppLangResourceKind.BotMenuEditSoul)</text>
                                     </div>
                                 }
-                                <div class="octo-bots-menu-item" @onclick="@(() => { ShowOverflowMenu = false; OnOpenAuthorizedRoots?.Invoke(); })">
-                                    <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
-                                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel)</text>
-                                </div>
+                                @if (!isRemoteOverflow)
+                                {
+                                    <div class="octo-bots-menu-item" @onclick="@(() => { ShowOverflowMenu = false; OnOpenAuthorizedRoots?.Invoke(); })">
+                                        <Icon Document="@ArcIcons.FolderOpen" Size="13px" />
+                                        <text>@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel)</text>
+                                    </div>
+                                }
                                 <div class="octo-bots-menu-sep" />
                                 <div class="octo-bots-menu-item" @onclick="@(() => { ShowOverflowMenu = false; SetPaused(bot, !bot.IsPaused); })">
                                     <Icon Document="@(bot.IsPaused ? ArcIcons.Play : ArcIcons.Pause)" Size="13px" />
@@ -420,7 +438,7 @@
                         }
 
                         <!-- Inline Avatar Picker when clicked -->
-                        @if (ShowAvatarPicker)
+                        @if (ShowAvatarPicker && !AwBotUiHelpers.IsRemote(bot))
                         {
                             <div class="octo-bot-card" data-slot="bot-inline-avatar-picker">
                                 <AwBotAvatarPickerView BotId="@bot.Id"
@@ -555,12 +573,15 @@
                                             <Icon Document="@AwBotIcons.CalendarRange" Size="13px" />
                                         </div>
                                     }
-                                    <div class="octo-bots-icon-btn"
-                                         data-action="schedule-new"
-                                         title="@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarNewSchedule)"
-                                         @onclick="BeginCreateSchedule">
-                                        <Icon Document="@ArcIcons.Plus" Size="14px" />
-                                    </div>
+                                    @if (!AwBotUiHelpers.IsRemote(bot))
+                                    {
+                                        <div class="octo-bots-icon-btn"
+                                             data-action="schedule-new"
+                                             title="@AwBotUiHelpers.L(AppLangResourceKind.BotCalendarNewSchedule)"
+                                             @onclick="BeginCreateSchedule">
+                                            <Icon Document="@ArcIcons.Plus" Size="14px" />
+                                        </div>
+                                    }
                                 </div>
                             </div>
 
@@ -1212,7 +1233,7 @@
                         <div class="octo-col" style="gap: 6px; margin-top: 6px;">
                             <div class="octo-row-between">
                                 <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsWorkingDirectoryLabel)</text>
-                                @if (OnOpenAuthorizedRoots is not null)
+                                @if (OnOpenAuthorizedRoots is not null && !AwBotUiHelpers.IsRemote(bot))
                                 {
                                     <div class="octo-bots-icon-btn"
                                          data-action="open-authorized-roots"
@@ -2298,9 +2319,7 @@
     {
         if (Bridge is not null)
         {
-            Bridge.BotService.SetConnectorEnabled(bot.Id, conn.Id, enabled);
-            Bridge.BotStore.Flush();
-            Bridge.PassiveSync();
+            Bridge.SetConnectorEnabled(bot.Id, conn.Id, enabled);
         }
         else
         {
@@ -2341,6 +2360,14 @@
         }
 
         Revision++;
+    }
+
+    private void ToggleAvatarPicker(BotDefinition bot)
+    {
+        if (!AwBotUiHelpers.IsRemote(bot))
+        {
+            ShowAvatarPicker = !ShowAvatarPicker;
+        }
     }
 
     private void ApplyAvatarColor(BotDefinition bot, string hex)

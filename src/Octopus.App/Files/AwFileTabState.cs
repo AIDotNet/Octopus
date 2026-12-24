@@ -133,6 +133,18 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
         || (Kind == AwFileKind.Markdown && ShowMarkdownSource)
         || (Kind == AwFileKind.Svg && ShowSvgSource);
 
+    public bool ShowMarkdownSource => MarkdownViewMode == AwMarkdownViewMode.Source;
+
+    /// <summary>True when the rich text editor lays out every block of the file at once and the file is too large for that.</summary>
+    public bool IsMarkdownTooLargeToRender => Kind == AwFileKind.Markdown && FileSizeBytes > AwMarkdownRichDocument.MaxEditBytes;
+
+    /// <summary>Whether the rendered view of this Markdown file is an editor; otherwise it is the read-only preview.</summary>
+    public bool CanEditRenderedMarkdown => Kind == AwFileKind.Markdown && !IsReadOnly && !IsMarkdownTooLargeToRender;
+
+    public bool IsMarkdownEditorActive => CanEditRenderedMarkdown && MarkdownViewMode == AwMarkdownViewMode.Rendered;
+
+    public bool IsMarkdownPreviewActive => Kind == AwFileKind.Markdown && !ShowMarkdownSource && !IsMarkdownEditorActive;
+
     public bool HasBom => _hasBom;
 
     public string LineEnding => _newLine;
@@ -321,8 +333,12 @@ public sealed partial class AwFileTabState : ObservableObject, IDisposable
     public ObservableCollection<AwEditorChatTurn> EditorChatTurns { get; } = [];
 
     [ObservableProperty]
-    [NotifyPropertyChangedFor(nameof(IsCodeEditorActive), nameof(IsGhostCompletionAllowed))]
-    public partial bool ShowMarkdownSource { get; set; }
+    [NotifyPropertyChangedFor(
+        nameof(ShowMarkdownSource),
+        nameof(IsMarkdownEditorActive),
+        nameof(IsCodeEditorActive),
+        nameof(IsGhostCompletionAllowed))]
+    public partial AwMarkdownViewMode MarkdownViewMode { get; set; }
 
     [ObservableProperty]
     [NotifyPropertyChangedFor(nameof(IsCodeEditorActive), nameof(IsGhostCompletionAllowed))]

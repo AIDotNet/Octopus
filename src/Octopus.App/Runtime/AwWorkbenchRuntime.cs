@@ -7910,6 +7910,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
     private IAwTabContent CreateAgentTabContent(Project project, ProjectItem item)
     {
+        if (_deviceDrafts.TryGetValue(item.Id, out var deviceDraft))
+        {
+            return CreateDeviceDraftTabContent(project, item, deviceDraft);
+        }
+
         if (ExecutionTargets.For(project, item).IsRemote
             && EnsureRemoteProjectsBridge() is { } remoteBridge)
         {
@@ -7918,7 +7923,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 item,
                 onSwitchToHostDevice: () => OpenSettings("remote"),
                 onCopyMessageText: text => { _ = _platformServices.Clipboard.SetTextAsync(text); },
-                onLinkClicked: target => HandleAgentLinkClicked(target, project.Path, allowLocalPaths: false));
+                onLinkClicked: target => HandleAgentLinkClicked(target, project.Path, allowLocalPaths: false),
+                onFetchBackWorkspace: remoteState => _ = FetchBackDeviceWorkspaceAsync(project, item, remoteState),
+                onRemoveWorkspace: () =>
+                {
+                    if (ExecutionTargets.FindWorkspace(project, item.WorkspaceId) is { } workspace)
+                    {
+                        _ = ConfirmAndRemoveDeviceWorkspaceAsync(project, workspace);
+                    }
+                });
         }
 
         var isBotProject = TryResolveBotForProject(project, out var botId, out var botDefinition);
@@ -8152,6 +8165,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         controller.SessionStarted += OnSessionStarted;
         controller.SessionTitleUpdated += OnSessionTitleUpdated;
         controller.PermissionChanged += OnPermissionChanged;
+
+        if (!isBotProject)
+        {
+            AttachSessionDevicePicker(project, item, state, isStarted: wasRestored && !string.IsNullOrWhiteSpace(resumeSessionId));
+        }
 
         _agentSessions[item.Id] = controller;
         _mentionPickerAppliedVersions[item.Id] = Volatile.Read(ref _mentionPickerVersion);
@@ -11804,6 +11822,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 SidebarState.SetDevices(
                     devices,
                     activeDeviceId: ResolveActiveSidebarDeviceId(devices, _projects.ActiveDeviceKey, SidebarState.ActiveDeviceId));
+                RefreshSessionDevicePickers();
 
                 var activityService = ActivityService;
                 var chips = new List<AwProjectChipItem>(_projects.Projects.Count);

@@ -212,6 +212,8 @@ public sealed class Phase8DocsAndVoiceTests
         Assert.Equal(1, state.CompletedChecklistCount);
         Assert.False(state.HasUnsavedChanges);
 
+        // The rendered editor has the checkboxes in the text itself; the summary bar belongs to the preview.
+        state.MarkdownViewMode = AwMarkdownViewMode.Preview;
         var view = new AwFileTabView { State = state };
         using var mounted = session.MountNode(view, new Size(960, 720));
         session.PumpFrames(2);

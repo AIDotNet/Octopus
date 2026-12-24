@@ -471,7 +471,7 @@
     private IReadOnlyList<BotDefinition> EffectiveAvailableBots =>
         AvailableBots is { Count: > 0 } explicitList
             ? explicitList
-            : EffectiveBridge?.Bots ?? Members;
+            : EffectiveBridge?.BuildGroupCandidates() ?? Members;
 
     private IReadOnlyList<SelectOption> GroupPermissionOptions =>
     [
@@ -578,8 +578,7 @@
             return Members;
         }
 
-        var ids = liveGroup.Members.Select(static m => m.BotId).ToHashSet(StringComparer.Ordinal);
-        return [.. available.Where(b => ids.Contains(b.Id))];
+        return AwBotRuntimeBridge.ResolveGroupMembers(liveGroup, available);
     }
 
     private static IReadOnlyList<SelectOption> BuildThreadOptions(BotGroupDefinition group)

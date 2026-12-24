@@ -343,6 +343,7 @@
     <unit id="MdIssueNestedBlocks"><segment><source>paragraphs or code inside list items</source></segment></unit>
     <unit id="MdIssueUnrecognized"><segment><source>other constructs</source></segment></unit>
     <unit id="MdIssueReformat"><segment><source>line wrapping, indentation, list and table markers</source></segment></unit>
+    <unit id="MdEditorPlaceholder"><segment><source>Type '/' for commands, or start writing...</source></segment></unit>
     <unit id="AgentDefault"><segment><source>Agent default</source></segment></unit>
     <unit id="UseCustomModel"><segment><source>Use '{0}'</source></segment></unit>
     <unit id="EffortDefault"><segment><source>Default</source></segment></unit>
@@ -3480,5 +3481,29 @@
     <unit id="AgentGuiPeerReplyFrom"><segment><source>Reply from</source></segment></unit>
     <unit id="AgentGuiPeerNotice"><segment><source>Collaboration update</source></segment></unit>
     <unit id="AgentGuiPeerOpenSession"><segment><source>Open this session</source></segment></unit>
+    <unit id="SessionDeviceTitle"><segment><source>Run on</source></segment></unit>
+    <unit id="SessionDeviceLocal"><segment><source>This computer</source></segment></unit>
+    <unit id="SessionDeviceOnline"><segment><source>Online</source></segment></unit>
+    <unit id="SessionDeviceConnecting"><segment><source>Connecting…</source></segment></unit>
+    <unit id="SessionDeviceOffline"><segment><source>Not connected</source></segment></unit>
+    <unit id="SessionDeviceNeedsGit"><segment><source>Only a git repository with at least one commit can run on another device.</source></segment></unit>
+    <unit id="SessionDeviceIncludeUncommitted"><segment><source>Include {0} uncommitted changes</source></segment></unit>
+    <unit id="SessionDeviceIncludeUncommittedTip"><segment><source>Off: the session starts from the last commit. On: it starts from your files as they are now. Your files here are not changed either way.</source></segment></unit>
+    <unit id="SessionDeviceLoadingAgents"><segment><source>Loading agents…</source></segment></unit>
+    <unit id="SessionDeviceNoAgents"><segment><source>No agent on "{0}" can be used here.</source></segment></unit>
+    <unit id="SessionDeviceUnreachable"><segment><source>Could not connect to "{0}": {1}</source></segment></unit>
+    <unit id="SessionDeviceOutdated"><segment><source>Octopus on "{0}" is too old. Update it first.</source></segment></unit>
+    <unit id="SessionDeviceStageRepository"><segment><source>Preparing the repository…</source></segment></unit>
+    <unit id="SessionDeviceStageCommits"><segment><source>Sending commits…</source></segment></unit>
+    <unit id="SessionDeviceStageWorktree"><segment><source>Creating the worktree…</source></segment></unit>
+    <unit id="SessionDeviceStageSession"><segment><source>Starting the session…</source></segment></unit>
+    <unit id="SessionDeviceFailed"><segment><source>Could not start: {0}</source></segment></unit>
+    <unit id="SessionDeviceCancelled"><segment><source>Cancelled</source></segment></unit>
+    <unit id="SessionDeviceFetchDirtyTitle"><segment><source>Fetch Uncommitted Changes Too?</source></segment></unit>
+    <unit id="SessionDeviceFetchDirtyBody"><segment><source>"{0}" has {1} uncommitted changes in this workspace. They will be committed there first, then fetched.</source></segment></unit>
+    <unit id="SessionDeviceFetchDirtyConfirm"><segment><source>Commit and Fetch</source></segment></unit>
+    <unit id="SessionDeviceFetchRunning"><segment><source>Fetching…</source></segment></unit>
+    <unit id="SessionDeviceFetchDone"><segment><source>Fetched into {0}. Nothing was merged.</source></segment></unit>
+    <unit id="SessionDeviceFetchFailed"><segment><source>Fetch failed: {0}</source></segment></unit>
   </file>
 </xliff>

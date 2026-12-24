@@ -74,7 +74,7 @@
                 <AwBotGroupRoomView Bridge="@Bridge"
                                     Group="@grp"
                                     Members="@ResolveGroupMembers(bots, grp)"
-                                    AvailableBots="@bots"
+                                    AvailableBots="@(Bridge?.BuildGroupCandidates() ?? bots)"
                                     OnGroupDeleted="@(_ => { SelectedGroupId = ""; ActiveMode = "bot"; Revision++; })" />
             }
             else
@@ -157,7 +157,7 @@
                     <AwNewBotDialogView OnCreated="OnBotCreated" OnClose="@(() => ActiveModal = "")" />
                     break;
                 case "new-group":
-                    <AwBotGroupDialogView Bridge="@Bridge" AvailableBots="@bots" OnCreated="OnGroupCreated" OnClose="@(() => ActiveModal = "")" />
+                    <AwBotGroupDialogView Bridge="@Bridge" AvailableBots="@(Bridge?.BuildGroupCandidates() ?? bots)" OnCreated="OnGroupCreated" OnClose="@(() => ActiveModal = "")" />
                     break;
                 case "work-item":
                     <AwBotWorkItemDialogView Bridge="@Bridge" BotId="@selectedBot?.Id" OnSaved="OnWorkItemCreated" OnClose="@(() => ActiveModal = "")" />
@@ -457,8 +457,8 @@
         ActiveMode = "channel";
     }
 
-    private static IReadOnlyList<BotDefinition> ResolveGroupMembers(IReadOnlyList<BotDefinition> bots, AwBotGroupEntry grp) =>
-        [.. bots.Where(b => grp.MemberBotIds.Contains(b.Id, StringComparer.Ordinal))];
+    private IReadOnlyList<BotDefinition> ResolveGroupMembers(IReadOnlyList<BotDefinition> bots, AwBotGroupEntry grp) =>
+        Bridge?.ResolveGroupMembers(grp) ?? [.. bots.Where(b => grp.MemberBotIds.Contains(b.Id, StringComparer.Ordinal))];
 
     private static IReadOnlyCollection<string> GetSelectedBotConnectorAppIds(BotDefinition? bot) =>
         bot is null
@@ -603,7 +603,8 @@
         {
             if (Bridge is not null)
             {
-                if (!bot.Items.Any(i => string.Equals(i.Id, item.Id, StringComparison.Ordinal)))
+                // A remote item is created on its host by the dialog and only appears once it is read back.
+                if (!AwBotUiHelpers.IsRemote(bot) && !bot.Items.Any(i => string.Equals(i.Id, item.Id, StringComparison.Ordinal)))
                 {
                     Bridge.AddWorkItem(
                         bot.Id,

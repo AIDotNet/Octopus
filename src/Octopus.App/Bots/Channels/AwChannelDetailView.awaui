@@ -135,7 +135,7 @@
         <div class="octo-col" style="gap: 6px; min-width: 0;" data-slot="channel-detail-access">
             <div class="octo-row-between" style="gap: 6px;">
                 <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotChannelDetailAccessSection)</text>
-                @if (EffectiveBridge is not null && !string.IsNullOrWhiteSpace(EffectiveBotId))
+                @if (!channel.IsRemoteHost && EffectiveBridge is not null && !string.IsNullOrWhiteSpace(EffectiveBotId))
                 {
                     <AwA.Arc.Button Variant="ButtonVariant.Ghost"
                                     Size="ControlSize.Small"
@@ -158,11 +158,14 @@
                                 <text style="font-size: 12px; color: var(--arc-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
                                     @capturedOwner.DisplayLabel
                                 </text>
-                                <div class="octo-bots-icon-btn"
-                                     data-action="channel-remove-owner"
-                                     @onclick="@(() => HandleRemoveUser(channel, capturedOwner.Id, isOwner: true))">
-                                    <Icon Document="@ArcIcons.X" Size="11px" />
-                                </div>
+                                @if (!channel.IsRemoteHost)
+                                {
+                                    <div class="octo-bots-icon-btn"
+                                         data-action="channel-remove-owner"
+                                         @onclick="@(() => HandleRemoveUser(channel, capturedOwner.Id, isOwner: true))">
+                                        <Icon Document="@ArcIcons.X" Size="11px" />
+                                    </div>
+                                }
                             </div>
                         }
                     </div>
@@ -186,28 +189,34 @@
                                 <text style="font-size: 12px; color: var(--arc-foreground); overflow: hidden; text-overflow: ellipsis; white-space: nowrap;">
                                     @capturedUser.DisplayLabel
                                 </text>
-                                <div class="octo-bots-icon-btn"
-                                     data-action="channel-remove-allowed"
-                                     @onclick="@(() => HandleRemoveUser(channel, capturedUser.Id, isOwner: false))">
-                                    <Icon Document="@ArcIcons.X" Size="11px" />
-                                </div>
+                                @if (!channel.IsRemoteHost)
+                                {
+                                    <div class="octo-bots-icon-btn"
+                                         data-action="channel-remove-allowed"
+                                         @onclick="@(() => HandleRemoveUser(channel, capturedUser.Id, isOwner: false))">
+                                        <Icon Document="@ArcIcons.X" Size="11px" />
+                                    </div>
+                                }
                             </div>
                         }
                     }
 
-                    <div class="octo-row-inline" style="gap: 6px;">
-                        <div style="flex: 1; min-width: 0;">
-                            <AwA.Arc.Input Value="@NewAllowedUserId"
-                                           ValueChanged="@(v => NewAllowedUserId = v)"
-                                           Placeholder="@(AwBotUiHelpers.IsZh ? "输入用户 ID 添加白名单…" : "User ID to allow…")"
-                                           Size="ControlSize.Small" />
+                    @if (!channel.IsRemoteHost)
+                    {
+                        <div class="octo-row-inline" style="gap: 6px;">
+                            <div style="flex: 1; min-width: 0;">
+                                <AwA.Arc.Input Value="@NewAllowedUserId"
+                                               ValueChanged="@(v => NewAllowedUserId = v)"
+                                               Placeholder="@(AwBotUiHelpers.IsZh ? "输入用户 ID 添加白名单…" : "User ID to allow…")"
+                                               Size="ControlSize.Small" />
+                            </div>
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary"
+                                            Size="ControlSize.Small"
+                                            OnClick="@(_ => HandleAddAllowedUser(channel))">
+                                <Icon Document="@ArcIcons.Plus" Size="12px" />
+                            </AwA.Arc.Button>
                         </div>
-                        <AwA.Arc.Button Variant="ButtonVariant.Secondary"
-                                        Size="ControlSize.Small"
-                                        OnClick="@(_ => HandleAddAllowedUser(channel))">
-                            <Icon Document="@ArcIcons.Plus" Size="12px" />
-                        </AwA.Arc.Button>
-                    </div>
+                    }
                 </div>
 
                 @if (binding is not null && binding.Access.PendingRequests.Count > 0)

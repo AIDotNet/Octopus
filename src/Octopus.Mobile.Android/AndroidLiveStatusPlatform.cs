@@ -107,7 +107,7 @@ internal sealed class AndroidLiveStatusPlatform : IMobileLiveStatusPlatform
         extras.PutBoolean(ExtraRequestPromotedOngoing, true);
 
         var builder = new Notification.Builder(_context, LiveStatusChannelId)
-            .SetSmallIcon(Resource.Mipmap.octopus)
+            .SetSmallIcon(Resource.Drawable.ic_stat_octopus)
             .SetContentTitle(snapshot.Headline)
             .SetContentText(snapshot.Subtitle)
             .SetShortCriticalText(snapshot.ShortChipText)
@@ -137,7 +137,7 @@ internal sealed class AndroidLiveStatusPlatform : IMobileLiveStatusPlatform
         bool isOngoing)
     {
         var builder = new NotificationCompat.Builder(_context, LiveStatusChannelId);
-        builder.SetSmallIcon(Resource.Mipmap.octopus);
+        builder.SetSmallIcon(Resource.Drawable.ic_stat_octopus);
         builder.SetContentTitle(snapshot.Headline);
         builder.SetContentText(snapshot.Subtitle);
         builder.SetColor(StageColorArgb(snapshot.Stage));

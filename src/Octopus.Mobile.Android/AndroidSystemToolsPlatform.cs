@@ -79,16 +79,16 @@ internal sealed class AndroidSystemToolsPlatform : IMobileSystemToolsPlatform
                 return Task.FromResult(MobileSystemToolActionResult.ManualGuideNeeded);
             }
 
-            var (serviceType, labelResId) = kind switch
+            var (serviceType, labelResId, iconResId) = kind switch
             {
-                MobileControlTileKind.FleetStatus => (typeof(OctopusStatusTileService), Resource.String.tile_status_label),
-                MobileControlTileKind.MuteToggle => (typeof(OctopusMuteTileService), Resource.String.tile_mute_label),
-                _ => (typeof(OctopusDispatchTileService), Resource.String.tile_dispatch_label),
+                MobileControlTileKind.FleetStatus => (typeof(OctopusStatusTileService), Resource.String.tile_status_label, Resource.Drawable.ic_stat_octopus),
+                MobileControlTileKind.MuteToggle => (typeof(OctopusMuteTileService), Resource.String.tile_mute_label, Resource.Drawable.ic_tile_mute),
+                _ => (typeof(OctopusDispatchTileService), Resource.String.tile_dispatch_label, Resource.Drawable.ic_tile_dispatch),
             };
 
             var component = new ComponentName(_context, Java.Lang.Class.FromType(serviceType));
             var label = _context.GetString(labelResId) ?? "Octopus";
-            var icon = Icon.CreateWithResource(_context, Resource.Mipmap.octopus);
+            var icon = Icon.CreateWithResource(_context, iconResId);
             var tcs = new TaskCompletionSource<MobileSystemToolActionResult>(TaskCreationOptions.RunContinuationsAsynchronously);
 
             statusBar.RequestAddTileService(

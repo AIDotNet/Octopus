@@ -85,7 +85,7 @@ struct OctopusActivityControlValue: Sendable {
 @available(iOS 18.0, *)
 struct OctopusActivityControlValueProvider: ControlValueProvider {
     var previewValue: OctopusActivityControlValue {
-        OctopusActivityControlValue(label: "Octopus", symbolName: "sparkles", hasAttention: false)
+        OctopusActivityControlValue(label: "Octopus", symbolName: "tray.full.fill", hasAttention: false)
     }
 
     func currentValue() async throws -> OctopusActivityControlValue {
@@ -96,7 +96,7 @@ struct OctopusActivityControlValueProvider: ControlValueProvider {
         switch snap.stage {
         case "waiting_approval": symbol = "hand.raised.fill"
         case "error": symbol = "exclamationmark.triangle.fill"
-        case "running": symbol = "sparkles"
+        case "running": symbol = "play.circle.fill"
         default: symbol = "tray.full.fill"
         }
         let label = !snap.shortChip.isEmpty

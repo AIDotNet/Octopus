@@ -5,6 +5,7 @@ using System.Text;
 using Octopus.Agents;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
+using Octopus.App.AgentGui.Live;
 using Octopus.App.Common.Icons;
 using Octopus.App.Explorer;
 using Octopus.App.Files.Live;
@@ -753,6 +754,85 @@ public sealed class AwRemoteProjectsBridge : IDisposable
     }
 
     /// <summary>
+    /// Starts an agent session in <paramref name="workspace"/>, a worktree of a local project on another computer, and
+    /// sends its first message. The returned item carries the host's id and is not in the project yet. When it is unknown
+    /// whether the message arrived, <c>DeliveryError</c> says why and the session is kept; any earlier failure removes the
+    /// session again and is thrown.
+    /// </summary>
+    public async Task<(ProjectItem Item, string? DeliveryError)> StartDeviceSessionAsync(
+        ProjectWorkspace workspace,
+        string agentId,
+        AgentLaunchOptions launch,
+        string? title,
+        AwComposerSendPayload payload,
+        CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(workspace);
+        ArgumentNullException.ThrowIfNull(launch);
+        ArgumentNullException.ThrowIfNull(payload);
+        ObjectDisposedException.ThrowIf(_disposed, this);
+        var device = workspace.Device ?? throw new InvalidOperationException("Not a workspace of another computer.");
+        var client = await EnsureConnectedClientAsync(device.HostId, _clientRuntime.IsCloudHost(device.HostId), cancellationToken).ConfigureAwait(false)
+            ?? throw new IOException(_clientRuntime.ErrorOf(device.HostId) ?? "Not connected to the host.");
+        EnsureClientAttached(device.HostId, client);
+
+        var created = await client.CreateItemAsync(new CreateItemMessage
+        {
+            ProjectId = device.RemoteProjectId,
+            WorkspaceId = device.RemoteWorkspaceId,
+            Kind = ItemKinds.Agent,
+            AgentId = agentId,
+            Title = string.IsNullOrWhiteSpace(title) ? null : title.Trim(),
+            Model = launch.Model,
+            Effort = launch.Effort,
+            Permission = launch.Permission,
+            Surface = ItemSurfaces.Gui,
+            BackendRef = HostProviderSettingsHelper.NormalizeHostBackendRef(launch.BackendRef),
+        }, cancellationToken).ConfigureAwait(false);
+
+        string? deliveryError = null;
+        try
+        {
+            var attachments = await UploadAttachmentsAsync(client, created.Id, payload, cancellationToken).ConfigureAwait(false);
+            cancellationToken.ThrowIfCancellationRequested();
+            try
+            {
+                // Not cancellable: from here on the agent may already be at work.
+                await client.SendPromptAsync(created.Id, payload.Text.Trim(), attachments, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is IOException or ObjectDisposedException or TimeoutException)
+            {
+                deliveryError = e.Message;
+            }
+        }
+        catch (Exception)
+        {
+            try
+            {
+                await client.RemoveItemAsync(created.Id, CancellationToken.None).ConfigureAwait(false);
+            }
+            catch (Exception e) when (e is IOException or RemoteException or ObjectDisposedException)
+            {
+                // The caller removes the worktree, which takes the session with it.
+            }
+
+            throw;
+        }
+
+        return (new ProjectItem
+        {
+            Id = created.Id,
+            Kind = ProjectItemKind.Agent,
+            AgentId = agentId,
+            Title = created.Title,
+            Surface = AgentSurface.Gui,
+            WorkspaceId = workspace.Id,
+            WorkingDirectory = workspace.Path,
+            Launch = new AgentLaunchOptions { Model = created.Model ?? launch.Model, Effort = created.Effort ?? launch.Effort, Permission = launch.Permission },
+        }, deliveryError);
+    }
+
+    /// <summary>
     /// Creates an <see cref="ITerminalConnectionFactory"/> for a remote item that attaches to the live
     /// <see cref="RemoteHostClient"/> on each start and triggers background reconnect when the host is offline.
     /// </summary>
@@ -774,7 +854,9 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         ProjectItem item,
         Action? onSwitchToHostDevice = null,
         Action<string>? onCopyMessageText = null,
-        Action<string>? onLinkClicked = null)
+        Action<string>? onLinkClicked = null,
+        Action<AwRemoteAgentGuiTabState>? onFetchBackWorkspace = null,
+        Action? onRemoveWorkspace = null)
     {
         ArgumentNullException.ThrowIfNull(project);
         ArgumentNullException.ThrowIfNull(item);
@@ -811,6 +893,21 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         remoteState.Session.Composer.ShowThinkingToggle = false;
         remoteState.Session.Composer.SetSelectedModel(string.Empty, initialAgentName, initialAgentId, suppressTransportSync: true);
 
+        remoteState.Session.Composer.DevicePicker.ShowFixed(
+            hostId, remoteState.HostName, isCloud ? Sidebar.AwDeviceKind.Cloud : Sidebar.AwDeviceKind.Remote);
+        var workspace = ExecutionTargets.FindWorkspace(project, item.WorkspaceId);
+        var isDeviceWorkspace = workspace?.IsOnOtherDevice() == true;
+        if (workspace is not null && isDeviceWorkspace)
+        {
+            remoteState.HasDeviceWorkspace = true;
+            remoteState.WorkspaceBranch = workspace.ShortBranchName;
+            remoteState.WorkspaceBaseRef = workspace.InitialHead is { Length: > 8 } sha ? sha[..8] : workspace.InitialHead ?? string.Empty;
+            if (workspace.FetchedLocalBranch is { Length: > 0 } fetchedBranch)
+            {
+                remoteState.WorkspaceSyncStatus = AppLangResources.Format(AppLangResourceKind.SessionDeviceFetchDone, fetchedBranch);
+            }
+        }
+
         var sessionKey = (hostId, item.Id);
         var sessionEntry = new RemoteAgentSessionEntry(hostId, item.Id, remoteState);
         sessionEntry.ComposerHandler = (_, e) => HandleRemoteComposerPropertyChanged(sessionEntry, e);
@@ -830,6 +927,8 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             OnLinkClicked = onLinkClicked,
             OnReconnect = () => { _ = AttachRemoteConversationAsync(sessionEntry, reconnect: true); },
             OnReload = () => { _ = AttachRemoteConversationAsync(sessionEntry, reconnect: false); },
+            OnFetchBackWorkspace = isDeviceWorkspace && onFetchBackWorkspace is not null ? () => onFetchBackWorkspace(remoteState) : null,
+            OnRemoveWorkspace = isDeviceWorkspace ? onRemoveWorkspace : null,
             OnSend = payload => { _ = SendRemotePromptAsync(hostId, item.Id, payload, remoteState); },
             OnEnqueue = payload => { _ = SendRemotePromptAsync(hostId, item.Id, payload, remoteState); },
             OnStop = () => { _ = CancelRemoteTurnAsync(hostId, item.Id); },
@@ -1836,7 +1935,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         AwComposerSendPayload payload,
         AwRemoteAgentGuiTabState remoteState)
     {
-        if (_disposed || payload is null || string.IsNullOrWhiteSpace(payload.Text))
+        if (_disposed || payload is null || (string.IsNullOrWhiteSpace(payload.Text) && payload.Attachments.Count == 0))
         {
             return;
         }
@@ -1855,11 +1954,8 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             }
 
             EnsureClientAttached(hostId, client);
-            var attachmentPaths = payload.Attachments
-                .Select(static a => a.FullPath)
-                .OfType<string>()
-                .Where(static p => !string.IsNullOrWhiteSpace(p))
-                .ToList();
+            // The files are on this computer: the host only finds them once they were sent to it.
+            var attachmentPaths = await UploadAttachmentsAsync(client, itemId, payload, ct).ConfigureAwait(false);
             await client.SendPromptAsync(
                 itemId,
                 payload.Text,
@@ -1881,6 +1977,11 @@ public sealed class AwRemoteProjectsBridge : IDisposable
             });
         }
     }
+
+    private static Task<List<string>> UploadAttachmentsAsync(
+        RemoteHostClient client, string itemId, AwComposerSendPayload payload, CancellationToken cancellationToken) =>
+        new AwRemoteConversationEndpoint(client, itemId, static _ => Task.CompletedTask, static _ => Task.CompletedTask)
+            .UploadAttachmentsAsync(payload.Attachments, cancellationToken);
 
     private async Task CancelRemoteTurnAsync(string hostId, string itemId)
     {
@@ -2419,7 +2520,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
         _ => "default",
     };
 
-    private static string MapToCorePermission(string permission) => permission.Trim().ToLowerInvariant() switch
+    internal static string MapToCorePermission(string permission) => permission.Trim().ToLowerInvariant() switch
     {
         "acceptedits" or "accept_edits" or "auto_edit" => PermissionModes.AcceptEdits,
         "plan" => PermissionModes.Plan,
