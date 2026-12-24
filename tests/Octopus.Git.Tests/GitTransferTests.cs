@@ -56,6 +56,47 @@ public class GitTransferTests : IDisposable
         return Git(dir, "rev-parse", "HEAD");
     }
 
+    [Fact]
+    public async Task Snapshot_holds_every_change_and_leaves_the_repository_alone()
+    {
+        Assert.SkipWhen(_git is null, "git is not installed");
+        var repo = Repo("snapshot");
+        Commit(repo, ".gitignore", "ignored.txt\n");
+        Commit(repo, "gone.txt", "bye");
+        var head = Commit(repo, "a.txt", "one");
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "staged");
+        Git(repo, "add", "a.txt");
+        File.WriteAllText(Path.Combine(repo, "a.txt"), "unstaged");
+        File.WriteAllText(Path.Combine(repo, "ignored.txt"), "secret");
+        File.Delete(Path.Combine(repo, "gone.txt"));
+        var folder = Directory.CreateDirectory(Path.Combine(repo, "sub")).FullName;
+        File.WriteAllText(Path.Combine(folder, "new.txt"), "new");
+        var before = Git(repo, "status", "--porcelain");
+        var staged = Git(repo, "rev-parse", ":a.txt");
+
+        // From a subfolder: the whole repository is still what counts.
+        var snapshot = await _service.CreateWorktreeSnapshotAsync(folder, "WIP", _ct);
+
+        Assert.True(snapshot.Succeeded, snapshot.Error);
+        Assert.Equal(head, Git(repo, "rev-parse", snapshot.Sha + "^"));
+        Assert.Equal("unstaged", Git(repo, "show", snapshot.Sha + ":a.txt"));
+        Assert.Equal([".gitignore", "a.txt", "sub/new.txt"], Git(repo, "ls-tree", "-r", "--name-only", snapshot.Sha!).Split('\n'));
+        Assert.Equal(head, Git(repo, "rev-parse", "HEAD"));
+        Assert.Equal(before, Git(repo, "status", "--porcelain"));
+        Assert.Equal(staged, Git(repo, "rev-parse", ":a.txt"));
+        Assert.Empty(Directory.GetFiles(Path.Combine(repo, ".git"), "index.octopus-*"));
+
+        // Another computer that has the last commit gets the snapshot on top of it.
+        var other = Path.Combine(_root, "other");
+        Git(_root, "clone", "-q", repo, other);
+        var carrier = GitService.OutgoingRefPrefix + "snapshot";
+        var bundle = Path.Combine(_root, "snapshot.bundle");
+        Assert.True((await _service.UpdateRefAsync(repo, carrier, snapshot.Sha!, _ct)).Succeeded);
+        Assert.True((await _service.CreateBundleAsync(repo, bundle, [carrier], [head], _ct)).Written);
+        Assert.True((await _service.FetchBundleAsync(other, bundle, _ct)).Succeeded);
+        Assert.True(await _service.HasCommitAsync(other, snapshot.Sha!, _ct));
+    }
+
     [Theory]
     [InlineData("git@github.com:Org/Repo.git", "github.com/org/repo")]
     [InlineData("https://github.com/org/repo", "github.com/org/repo")]

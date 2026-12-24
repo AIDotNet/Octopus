@@ -93,6 +93,7 @@
         <PackageReference Include="AwAUI.Arc.StreamMark" />
         <PackageReference Include="AwAUI.Arc.StreamMark.Mermaid" />
         <PackageReference Include="AwAUI.Arc.StreamMark.RaTeX" />
+        <PackageReference Include="AwAUI.Arc.RichTextEditor" />
         <PackageReference Include="AwAUI.Arc.Editor.Controls" />
         <PackageReference Include="AwAUI.Arc.Editor.Controls.Lsp" />
         <PackageReference Include="AwAUI.Arc.Terminal" />

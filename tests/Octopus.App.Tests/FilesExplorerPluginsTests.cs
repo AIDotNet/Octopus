@@ -91,6 +91,10 @@ public sealed class FilesExplorerPluginsTests
             var root = FindByAttribute(mdHandle.Root.RootElement, "data-slot", "file-tab-view");
             Assert.NotNull(root);
             Assert.Equal("markdown", root!.GetAttribute("data-file-kind"));
+            Assert.NotNull(FindByAttribute(mdHandle.Root.RootElement, "data-slot", "markdown-editor"));
+
+            mdState.MarkdownViewMode = AwMarkdownViewMode.Preview;
+            session.PumpFrames(2);
             Assert.NotNull(FindByAttribute(mdHandle.Root.RootElement, "data-slot", "markdown-preview"));
         }
 

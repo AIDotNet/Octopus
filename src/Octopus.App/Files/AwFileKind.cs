@@ -1,6 +1,19 @@
 
 namespace Octopus.App.Files;
 
+/// <summary>How a Markdown file is shown.</summary>
+public enum AwMarkdownViewMode
+{
+    /// <summary>The rendered document, edited in place (or the preview when the file cannot be edited).</summary>
+    Rendered,
+
+    /// <summary>The read-only preview, with diagrams and formulas drawn.</summary>
+    Preview,
+
+    /// <summary>The raw text in the code editor.</summary>
+    Source,
+}
+
 /// <summary>Supported file preview and editor dispatch kinds for <see cref="AwFileTabView"/>.</summary>
 public enum AwFileKind
 {

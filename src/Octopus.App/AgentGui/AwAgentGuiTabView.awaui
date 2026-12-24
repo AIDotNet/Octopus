@@ -2,6 +2,7 @@
 @using System.Collections.Specialized
 @using System.ComponentModel
 @using ArcButton = global::AwA.Arc.Button
+@using Octopus.App.Common
 @using Octopus.App.Localization
 @using Octopus.App.Plugins.Live
 @using Octopus.Core.Common
@@ -374,7 +375,8 @@
                 </div>
                 <div style="flex: 1; min-height: 240px; max-height: 460px; overflow-y: auto; padding: 14px 16px;">
                     <Markdown Text="@State.ExpandedPlanMarkdown"
-                              Services="@(MarkdownServices ?? AwMarkdownServicesFactory.Shared)"
+                              Services="@PlanMarkdownServices"
+                              ImageBaseUri="@PlanImageBase"
                               OpensLinks="false"
                               OnLinkClicked="@(args => OnLinkClicked?.Invoke(args.Url))" />
                 </div>
@@ -393,6 +395,17 @@
     public AwAgentGuiTabState State { get; set; } = new();
 
     public MarkdownServices? MarkdownServices { get; set; }
+
+    private MarkdownServices PlanMarkdownServices
+    {
+        get
+        {
+            var services = MarkdownServices ?? AwMarkdownServicesFactory.Shared;
+            return State.LocalPathActionsEnabled ? services : AwMarkdownImages.ForRemoteContent(services);
+        }
+    }
+
+    private string? PlanImageBase => State.LocalPathActionsEnabled ? AwMarkdownImages.AllowDirectory(State.WorkingDirectory) : null;
 
     public AwPluginRuntimeHost? PluginHost { get; set; }
 

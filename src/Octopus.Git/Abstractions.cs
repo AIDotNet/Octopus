@@ -501,6 +501,13 @@ public interface IGitService
     Task<GitCommandResult> UpdateRefAsync(string repositoryRoot, string name, string sha, CancellationToken cancellationToken = default) =>
         Task.FromResult(new GitCommandResult(false, "Refs are not supported on this git backend."));
 
+    /// <summary>
+    /// Records the files as they are now (staged, unstaged and untracked, without ignored ones) as a commit on top of
+    /// <c>HEAD</c> that no ref points at. The index, the branch and the files are left alone.
+    /// </summary>
+    Task<GitSnapshotResult> CreateWorktreeSnapshotAsync(string repositoryRoot, string message, CancellationToken cancellationToken = default) =>
+        Task.FromResult(new GitSnapshotResult(false, null, "Snapshots are not supported on this git backend."));
+
     /// <summary>Deletes the ref <paramref name="name"/> (full, under <c>refs/</c>).</summary>
     Task<GitCommandResult> DeleteRefAsync(string repositoryRoot, string name, CancellationToken cancellationToken = default) =>
         Task.FromResult(new GitCommandResult(false, "Refs are not supported on this git backend."));
@@ -516,6 +523,9 @@ public interface IGitService
 
 /// <summary>A branch or tag (<see cref="Name"/> is the full ref) and its commit.</summary>
 public sealed record GitRefTip(string Name, string Sha);
+
+/// <summary>The commit made of the working tree, or git's own words on why there is none.</summary>
+public sealed record GitSnapshotResult(bool Succeeded, string? Sha, string? Error = null);
 
 /// <summary>A bundle written (<see cref="Written"/>), or nothing to send (<see cref="Succeeded"/> without it).</summary>
 public sealed record GitBundleResult(bool Succeeded, bool Written, string? Error = null);

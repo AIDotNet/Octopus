@@ -1,4 +1,5 @@
 using AwA.Arc;
+using Octopus.App.Common;
 using Octopus.Core.Settings;
 using StreamMark.AwAUI;
 using StreamMark.AwAUI.Extensions;
@@ -46,6 +47,7 @@ public static class AwMarkdownServicesFactory
             new RaTeXPlugin(),
         },
         ContextMenu = true,
+        Images = AwMarkdownImages.Local,
     };
 
     /// <summary>Creates timeline <see cref="MarkdownServices"/> with StreamMark's built-in context menu disabled.</summary>
@@ -58,6 +60,7 @@ public static class AwMarkdownServicesFactory
             new RaTeXPlugin(),
         },
         ContextMenu = false,
+        Images = AwMarkdownImages.Local,
     };
 
     /// <summary>Creates a streaming <see cref="MarkdownStream"/> with smooth pacing and optional tail fade-in.</summary>

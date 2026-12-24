@@ -40,6 +40,15 @@ public sealed record DeviceWorkspaceRemoval(
     DeviceWorkspaceStatus? Status = null,
     string? Error = null);
 
+/// <summary>What preparing a session on another computer is busy with.</summary>
+public enum DeviceSessionStage
+{
+    Connecting,
+    Repository,
+    Commits,
+    Worktree,
+}
+
 /// <summary>Branch workspaces of local projects whose git worktree is on another computer running Octopus.</summary>
 public interface IDeviceWorkspaces
 {
@@ -54,6 +63,20 @@ public interface IDeviceWorkspaces
         string baseDirectory,
         string? originSession,
         string? originSessionId,
+        CancellationToken cancellationToken);
+
+    /// <summary>
+    /// Like <see cref="CreateDelegatedAsync"/>, for a session the user starts on <paramref name="hostId"/>.
+    /// <paramref name="includeUncommitted"/> starts it from the files as they are in <paramref name="baseDirectory"/>
+    /// instead of its last commit; nothing changes in that folder.
+    /// </summary>
+    Task<DeviceWorkspaceCreation> CreateForSessionAsync(
+        Project project,
+        string hostId,
+        string branch,
+        string baseDirectory,
+        bool includeUncommitted,
+        IProgress<DeviceSessionStage>? progress,
         CancellationToken cancellationToken);
 
     Task<DeviceWorkspaceStatus> GetStatusAsync(ProjectWorkspace workspace, CancellationToken cancellationToken);
@@ -77,13 +100,36 @@ public sealed class DeviceWorkspaces(IProjectService projects, RemoteClientRunti
 {
     private const int MaxKnownCommits = 2000;
 
-    public async Task<DeviceWorkspaceCreation> CreateDelegatedAsync(
+    public Task<DeviceWorkspaceCreation> CreateDelegatedAsync(
         Project project,
         string hostId,
         string branch,
         string baseDirectory,
         string? originSession,
         string? originSessionId,
+        CancellationToken cancellationToken) =>
+        CreateAsync(project, hostId, branch, baseDirectory, isDelegated: true, includeUncommitted: false, originSession, originSessionId, null, cancellationToken);
+
+    public Task<DeviceWorkspaceCreation> CreateForSessionAsync(
+        Project project,
+        string hostId,
+        string branch,
+        string baseDirectory,
+        bool includeUncommitted,
+        IProgress<DeviceSessionStage>? progress,
+        CancellationToken cancellationToken) =>
+        CreateAsync(project, hostId, branch, baseDirectory, isDelegated: false, includeUncommitted, null, null, progress, cancellationToken);
+
+    private async Task<DeviceWorkspaceCreation> CreateAsync(
+        Project project,
+        string hostId,
+        string branch,
+        string baseDirectory,
+        bool isDelegated,
+        bool includeUncommitted,
+        string? originSession,
+        string? originSessionId,
+        IProgress<DeviceSessionStage>? progress,
         CancellationToken cancellationToken)
     {
         var hostName = runtime.HostName(hostId);
@@ -96,11 +142,26 @@ public sealed class DeviceWorkspaces(IProjectService projects, RemoteClientRunti
                 return new DeviceWorkspaceCreation(null, $"No commit is checked out in {baseDirectory}.");
             }
 
+            if (includeUncommitted)
+            {
+                var snapshot = await git.CreateWorktreeSnapshotAsync(
+                    baseDirectory, $"WIP: uncommitted changes from {runtime.LocalDeviceName}", cancellationToken).ConfigureAwait(false);
+                if (snapshot is not { Succeeded: true, Sha: { Length: > 0 } sha })
+                {
+                    return new DeviceWorkspaceCreation(null, snapshot.Error ?? "The uncommitted changes could not be read.");
+                }
+                baseCommit = sha;
+            }
+
+            progress?.Report(DeviceSessionStage.Connecting);
             var client = await ConnectAsync(hostId, cancellationToken).ConfigureAwait(false);
             if (!client.SupportsWorkspacesV2) return new DeviceWorkspaceCreation(null, OutdatedText(hostName));
 
+            progress?.Report(DeviceSessionStage.Repository);
             var remote = await EnsureRepositoryAsync(project, hostId, client, repoRoot, cancellationToken).ConfigureAwait(false);
+            progress?.Report(DeviceSessionStage.Commits);
             await SendMissingCommitsAsync(client, remote.Id, repoRoot, baseCommit, cancellationToken).ConfigureAwait(false);
+            progress?.Report(DeviceSessionStage.Worktree);
             var created = await client.CreateWorkspaceAsync(
                 new CreateWorkspaceMessage
                 {
@@ -113,6 +174,7 @@ public sealed class DeviceWorkspaces(IProjectService projects, RemoteClientRunti
                     OriginDeviceId = runtime.LocalDeviceId,
                     OriginSession = originSession,
                     OriginSessionId = originSessionId,
+                    // For the device the work is always someone else's: the flag keeps its cleanup off it until it was fetched.
                     IsDelegated = true,
                 },
                 cancellationToken).ConfigureAwait(false);
@@ -124,7 +186,7 @@ public sealed class DeviceWorkspaces(IProjectService projects, RemoteClientRunti
                 Branch = created.Branch.Length > 0 ? created.Branch : branch,
                 BaseRef = baseCommit,
                 Path = created.Path,
-                IsDelegated = true,
+                IsDelegated = isDelegated,
                 InitialHead = baseCommit,
                 OriginDeviceId = runtime.LocalDeviceId,
                 OriginDeviceName = runtime.LocalDeviceName,

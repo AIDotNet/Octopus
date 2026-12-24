@@ -287,6 +287,29 @@ public sealed class AwProjectDockController : IDisposable
         return pane;
     }
 
+    /// <summary>
+    /// Throws away the live content of an open tab and builds it again for the same item. Null when the tab is not open here
+    /// (or is shown in its own window); otherwise the release of the old content, which may still be running.
+    /// </summary>
+    public Task? ReloadItem(string itemId)
+    {
+        if (_disposed
+            || _detachedPlaceholders.ContainsKey(itemId)
+            || !_panes.TryGetValue(itemId, out var pane)
+            || _project.Items.FirstOrDefault(i => string.Equals(i.Id, itemId, StringComparison.Ordinal)) is not { } item)
+        {
+            return null;
+        }
+
+        WarmDocking.Release(itemId);
+        _deferredPaneIds.Remove(itemId);
+        var released = _registry.ReleaseAsync(itemId);
+        pane.Content = ResolveOrCreateContentNode(item);
+        SyncGroupWarmVisibility(pane.Group);
+        Changed?.Invoke(this, EventArgs.Empty);
+        return released;
+    }
+
     public bool ActivateTab(string itemId)
     {
         if (!_panes.TryGetValue(itemId, out var pane))

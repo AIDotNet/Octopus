@@ -94,6 +94,65 @@ public sealed partial class GitService
         return Failure(result) ?? GitCommandResult.Ok;
     }
 
+    public async Task<GitSnapshotResult> CreateWorktreeSnapshotAsync(string repositoryRoot, string message, CancellationToken cancellationToken = default)
+    {
+        var located = await RunAsync(
+            ["-C", repositoryRoot, "rev-parse", "--path-format=absolute", "--show-toplevel", "--git-path", "index"], null, cancellationToken).ConfigureAwait(false);
+        if (Failure(located) is { } notFound) return new GitSnapshotResult(false, null, notFound.Error);
+        var lines = located!.StandardOutput.Split('\n', StringSplitOptions.RemoveEmptyEntries | StringSplitOptions.TrimEntries);
+        if (lines.Length != 2) return new GitSnapshotResult(false, null, "git did not say where the index is.");
+        var (root, index) = (lines[0], lines[1]);
+
+        // A copy of the index keeps what it knows about unchanged files, so only the changed ones are read again. It sits
+        // next to the real one because a split index looks for its shared part there.
+        var copy = index + ".octopus-" + Guid.NewGuid().ToString("N");
+        try
+        {
+            if (File.Exists(index)) File.Copy(index, copy);
+            var environment = new Dictionary<string, string>(GitEnvironment) { ["GIT_INDEX_FILE"] = copy };
+            // From the root: a project may be a subfolder of its repository.
+            var added = await RunAsync(["-C", root, "add", "-A", "--", "."], null, cancellationToken, CommitTimeout, environment).ConfigureAwait(false);
+            if (Failure(added) is { } addFailure) return new GitSnapshotResult(false, null, addFailure.Error);
+            var tree = await RunAsync(["-C", root, "write-tree"], null, cancellationToken, CommitTimeout, environment).ConfigureAwait(false);
+            if (Failure(tree) is { } treeFailure) return new GitSnapshotResult(false, null, treeFailure.Error);
+
+            string[] commit = ["-C", root, "commit-tree", tree!.StandardOutput.Trim(), "-p", "HEAD", "-m", message];
+            var made = await RunAsync(commit, null, cancellationToken).ConfigureAwait(false);
+            if (made is { ExitCode: not 0, TimedOut: false })
+            {
+                // Most often nobody has told git who they are; the snapshot does not need to know.
+                var named = new Dictionary<string, string>(GitEnvironment);
+                foreach (var role in new[] { "AUTHOR", "COMMITTER" })
+                {
+                    named[$"GIT_{role}_NAME"] = "Octopus";
+                    named[$"GIT_{role}_EMAIL"] = "octopus@localhost";
+                }
+                made = await RunAsync(commit, null, cancellationToken, environment: named).ConfigureAwait(false);
+            }
+            return Failure(made) is { } commitFailure
+                ? new GitSnapshotResult(false, null, commitFailure.Error)
+                : new GitSnapshotResult(true, made!.StandardOutput.Trim());
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            return new GitSnapshotResult(false, null, e.Message);
+        }
+        finally
+        {
+            foreach (var leftover in new[] { copy, copy + ".lock" })
+            {
+                try
+                {
+                    File.Delete(leftover);
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+                {
+                    // A stray copy in .git is harmless.
+                }
+            }
+        }
+    }
+
     public async Task<GitCommandResult> DeleteRefAsync(string repositoryRoot, string name, CancellationToken cancellationToken = default)
     {
         if (!name.StartsWith("refs/", StringComparison.Ordinal)) return new GitCommandResult(false, "Not a full ref name.");
