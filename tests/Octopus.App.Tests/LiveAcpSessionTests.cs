@@ -1842,6 +1842,8 @@ public sealed class LiveAcpSessionTests
 
         public bool IsConnected { get; private set; }
 
+        public bool IsAwaitingIdle { get; set; }
+
         public bool IsDisposed { get; private set; }
 
         public string? SessionId { get; private set; }

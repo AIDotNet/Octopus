@@ -1,4 +1,5 @@
 using System.Text.Json.Nodes;
+using Octopus.Acp.Transport;
 using Octopus.Agents;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Remote;
@@ -162,7 +163,7 @@ public sealed class CrossHostBotDelegationTests
         using var service = new CrossHostBotDelegationService(
             store,
             transport,
-            autoReturn: (task, _) =>
+            autoReturn: (task, _, _) =>
             {
                 returned.Add(task);
                 return Task.FromResult(true);
@@ -239,7 +240,7 @@ public sealed class CrossHostBotDelegationTests
         using var service = new CrossHostBotDelegationService(
             store,
             transport,
-            autoReturn: (_, _) =>
+            autoReturn: (_, _, _) =>
             {
                 Interlocked.Increment(ref returnedCount);
                 return Task.FromResult(true);
@@ -286,7 +287,7 @@ public sealed class CrossHostBotDelegationTests
         using var delegationService = new CrossHostBotDelegationService(
             store,
             transport,
-            autoReturn: (task, _) =>
+            autoReturn: (task, _, _) =>
             {
                 autoReturned.TrySetResult(task);
                 return Task.FromResult(true);
@@ -376,6 +377,140 @@ public sealed class CrossHostBotDelegationTests
         Assert.Equal(BotDelegationTaskStatus.Completed, reloadedStore.GetTask(taskId)?.Status);
         Assert.Equal(BotDelegationTaskStatus.Canceled, reloadedStore.GetTask(task2Id)?.Status);
         Assert.NotEmpty(reloadedStore.ListAudit(taskId));
+    }
+
+    [Fact]
+    public async Task Result_waits_for_a_busy_source_chat_and_is_delivered_once()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var dir = new TempDir();
+        var peer = CreateReturnPeer();
+        var busy = true;
+        var delivered = 0;
+        using var service = CreateReturnService(dir, peer, (_, commit, _) =>
+        {
+            if (Volatile.Read(ref busy) || !commit())
+            {
+                return Task.FromResult(false);
+            }
+
+            Interlocked.Increment(ref delivered);
+            return Task.FromResult(true);
+        });
+
+        var taskId = await DelegateForReturnAsync(service, ct);
+        var waiting = await service.WaitForTaskAsync(taskId, ct);
+        Assert.Equal(BotDelegationTaskStatus.Completed, waiting?.Status);
+        Assert.True(waiting?.AutoReturnPending);
+        Assert.False(waiting?.AutoReturnDelivered);
+
+        Volatile.Write(ref busy, false);
+        var returned = await WaitForReturnAsync(service, taskId, ct);
+        await Task.Delay(100, ct);
+
+        Assert.True(returned.AutoReturnDelivered);
+        Assert.Equal(1, Volatile.Read(ref delivered));
+        Assert.Single(peer.SentPrompts);
+        Assert.Single(service.ListAudit(taskId), a => a.Action == BotDelegationAuditAction.ResultReturned);
+    }
+
+    [Fact]
+    public async Task Result_still_waiting_at_shutdown_is_delivered_after_a_restart()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var dir = new TempDir();
+        var peer = CreateReturnPeer();
+        string taskId;
+        using (var service = CreateReturnService(dir, peer, (_, _, _) => Task.FromResult(false)))
+        {
+            taskId = await DelegateForReturnAsync(service, ct);
+            await service.WaitForTaskAsync(taskId, ct);
+        }
+
+        var reports = new List<string?>();
+        using var restarted = CreateReturnService(dir, peer, (task, commit, _) =>
+        {
+            if (commit()) reports.Add(task.RedactedReport);
+            return Task.FromResult(true);
+        });
+        restarted.ResumePendingReturns();
+        restarted.ResumePendingReturns();
+        await WaitForReturnAsync(restarted, taskId, ct);
+        restarted.ResumePendingReturns();
+        await Task.Delay(150, ct);
+
+        Assert.Equal(["Done."], reports);
+        Assert.Single(peer.SentPrompts);
+    }
+
+    [Theory]
+    [InlineData(true, 2)]
+    [InlineData(false, 1)]
+    public async Task Failed_delivery_is_repeated_only_when_the_agent_never_took_the_prompt(bool refusedBeforeSend, int expectedAttempts)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var dir = new TempDir();
+        var attempts = 0;
+        using var service = CreateReturnService(dir, CreateReturnPeer(), (_, commit, _) =>
+        {
+            Assert.True(commit());
+            return Interlocked.Increment(ref attempts) > 1
+                ? Task.FromResult(true)
+                : Task.FromException<bool>(refusedBeforeSend ? new AcpPriorTurnNotIdleException() : new AcpException("Agent crashed mid-turn."));
+        });
+
+        var taskId = await DelegateForReturnAsync(service, ct);
+        await service.WaitForTaskAsync(taskId, ct);
+        await WaitUntilAsync(() => Volatile.Read(ref attempts) >= expectedAttempts, ct);
+        await Task.Delay(150, ct);
+
+        Assert.Equal(expectedAttempts, Volatile.Read(ref attempts));
+        Assert.True(service.GetTask(taskId)?.AutoReturnDelivered);
+        Assert.False(service.GetTask(taskId)?.AutoReturnPending);
+        Assert.Contains(service.ListAudit(taskId), a => a.Action == BotDelegationAuditAction.Failed);
+    }
+
+    private static FakeCrossHostPeer CreateReturnPeer() => new(
+        supportsExecution: true,
+        bots: [new BotMessage { Id = "remote-bot", Name = "Remote", AgentId = "claude" }],
+        agents: [new AgentMessage { Id = "claude", Name = "Claude", SupportsAcp = true, DefaultSurface = ItemSurfaces.Gui }],
+        autoReply: _ => "Done.");
+
+    private static CrossHostBotDelegationService CreateReturnService(TempDir dir, FakeCrossHostPeer peer, CrossHostAutoReturnHandler handler)
+    {
+        var transport = new FakeCrossHostTransport();
+        transport.AddHost(new CrossHostPeerInfo("host-1", "Host", IsCloud: false, IsConnected: true), peer);
+        return new CrossHostBotDelegationService(
+            new BotDelegationStore(Path.Combine(dir.Path, BotDelegationStore.FileName)),
+            transport,
+            handler,
+            pollInterval: TimeSpan.FromMilliseconds(20),
+            returnRetryDelay: TimeSpan.FromMilliseconds(10));
+    }
+
+    private static async Task<string> DelegateForReturnAsync(CrossHostBotDelegationService service, CancellationToken ct)
+    {
+        service.GrantAuthorization("local", "bot-a", "host-1", "remote-bot", BotDelegationScope.ReadOnly);
+        var result = await service.DelegateAsync(
+            new CrossHostBotDelegationRequest("bot-a", "Local Bot", "chat-1", "host-1", "remote-bot", "Check status"), ct);
+        Assert.True(result.Accepted);
+        return result.Task!.TaskId;
+    }
+
+    private static async Task<BotDelegationTask> WaitForReturnAsync(CrossHostBotDelegationService service, string taskId, CancellationToken ct)
+    {
+        await WaitUntilAsync(() => service.GetTask(taskId) is { AutoReturnDelivered: true }, ct);
+        return service.GetTask(taskId)!;
+    }
+
+    private static async Task WaitUntilAsync(Func<bool> condition, CancellationToken ct)
+    {
+        using var timeout = CancellationTokenSource.CreateLinkedTokenSource(ct);
+        timeout.CancelAfter(TimeSpan.FromSeconds(10));
+        while (!condition())
+        {
+            await Task.Delay(10, timeout.Token);
+        }
     }
 
     private sealed class TempDir : IDisposable

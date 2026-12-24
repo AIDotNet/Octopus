@@ -261,6 +261,22 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
     public event Action<AcpRuntimeEvent>? EventReceived;
 
     public bool IsClosed => _peer.IsClosed;
+
+    /// <summary>
+    /// True while an ACP v2 agent has not reported the end of its last turn, including one already cancelled here. It would
+    /// refuse a prompt sent now. ACP v1 agents may never answer a cancelled prompt and are sent the next one anyway.
+    /// </summary>
+    public bool IsAwaitingIdle
+    {
+        get
+        {
+            if (_initialized?.UsesV2WireFormat != true) return false;
+            lock (_terminalTrackingGate)
+            {
+                return _previousPromptServerSettled is { IsCompleted: false };
+            }
+        }
+    }
     public Exception? ClosedError => _peer.ClosedError;
     internal bool IsClosingOrClosed => _peer.IsClosed || _peer.HasObservedEof;
     public AcpInitializeResult? Initialized => _initialized;
@@ -796,7 +812,7 @@ public sealed class AcpSessionRuntime : IAsyncDisposable
                 }
                 catch (TimeoutException)
                 {
-                    if (v2) throw new AcpException("Previous ACP v2 turn has not returned to idle.");
+                    if (v2) throw new AcpPriorTurnNotIdleException();
                     Emit(new AcpDiagnosticEvent("Previous cancelled prompt did not settle within timeout; proceeding with next prompt."));
                     hadRecentCancel = true;
                 }

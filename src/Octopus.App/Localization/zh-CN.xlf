@@ -3463,6 +3463,7 @@
     <unit id="BotCrossHostAuditLog"><segment><source>Audit log</source><target state="translated">审计记录</target></segment></unit>
     <unit id="BotCrossHostCancel"><segment><source>Cancel</source><target state="translated">取消</target></segment></unit>
     <unit id="BotCrossHostAutoReturned"><segment><source>Returned</source><target state="translated">已回传</target></segment></unit>
+    <unit id="BotCrossHostReturnPending"><segment><source>Waiting for this chat</source><target state="translated">等待本地接收</target></segment></unit>
     <unit id="BotCrossHostNoTasks"><segment><source>No cross-host tasks yet.</source><target state="translated">暂无跨主机委派任务。</target></segment></unit>
     <unit id="BotCrossHostNoAudit"><segment><source>No audit records yet.</source><target state="translated">暂无审计记录。</target></segment></unit>
     <unit id="BotCrossHostActiveGrants"><segment><source>Active grants</source><target state="translated">已授权规则</target></segment></unit>

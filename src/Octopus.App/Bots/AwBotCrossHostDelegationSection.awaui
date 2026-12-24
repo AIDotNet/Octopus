@@ -147,6 +147,10 @@
                             {
                                 <AwA.Arc.Badge Variant="BadgeVariant.Success">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostAutoReturned)</AwA.Arc.Badge>
                             }
+                            else if (task.AutoReturnPending)
+                            {
+                                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@AwBotUiHelpers.L(AppLangResourceKind.BotCrossHostReturnPending)</AwA.Arc.Badge>
+                            }
                             <AwA.Arc.Badge Variant="@ResolveTaskBadgeVariant(task.Status)">@task.Status.ToString()</AwA.Arc.Badge>
                             @if (task.Status is BotDelegationTaskStatus.Queued or BotDelegationTaskStatus.Running)
                             {

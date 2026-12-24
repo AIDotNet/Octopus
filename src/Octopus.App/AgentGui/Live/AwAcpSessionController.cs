@@ -234,6 +234,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     public bool IsConnected => _transport?.IsConnected ?? false;
 
+    public bool IsAwaitingIdle => _transport?.IsAwaitingIdle ?? false;
+
     public string? CurrentStatusDetail => State.StatusText;
 
     public string? SessionId => _transport?.SessionId;
@@ -2873,6 +2875,13 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         CancellationToken cancellationToken) =>
         DeliverCollabPromptInternalAsync(promptText, cancellationToken);
 
+    Task<bool> ICollabSessionBridge.DeliverCollabPromptAsync(CollabDeliveryRequest request, CancellationToken cancellationToken) =>
+        request.RequireIdle
+            ? DeliverCollabPromptWhenIdleAsync(request, cancellationToken)
+            : request.ShouldCommit is { } shouldCommit && !shouldCommit()
+                ? Task.FromResult(false)
+                : DeliverCollabPromptInternalAsync(request.PromptText, cancellationToken);
+
     Task ICollabSessionBridge.CancelActiveTurnAsync() => CancelTurnAsync();
 
     public string ReadRecentSummary(int maxTurns = 5)
@@ -3033,6 +3042,56 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         try
         {
             await SendPromptCoreAsync(promptText, attachments: null, mentions: null, quotes: null, decision.OverrideModelId, cancellationToken)
+                .ConfigureAwait(false);
+            return true;
+        }
+        catch (OperationCanceledException)
+        {
+            return false;
+        }
+        finally
+        {
+            Volatile.Write(ref _collabDeliveryInFlight, 0);
+            ScheduleQueueDrainIfReady();
+        }
+    }
+
+    /// <summary>
+    /// Sends the prompt only if a turn can start right now, and refuses it without a trace in the chat otherwise. The
+    /// caller keeps the prompt and tries again, so it is not queued here: the queue does not survive a restart.
+    /// </summary>
+    private async Task<bool> DeliverCollabPromptWhenIdleAsync(CollabDeliveryRequest request, CancellationToken cancellationToken)
+    {
+        if (_disposed || (!IsConnected && !IsIdleSuspended))
+        {
+            return false;
+        }
+
+        var decision = CheckTurnBudget(isBackground: true);
+        if (!decision.Allowed || Interlocked.CompareExchange(ref _collabDeliveryInFlight, 1, 0) != 0)
+        {
+            return false;
+        }
+
+        try
+        {
+            // The sender waits for this session, so a session suspended for being idle has to wake up for it.
+            if (IsIdleSuspended)
+            {
+                await ResumeFromIdleAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            if (IsConnected && !IsBusy)
+            {
+                await EnsurePendingModelAppliedAsync(cancellationToken).ConfigureAwait(false);
+            }
+
+            if (_disposed || !IsConnected || IsBusy || IsAwaitingIdle || request.ShouldCommit?.Invoke() == false)
+            {
+                return false;
+            }
+
+            await SendPromptCoreAsync(request.PromptText, attachments: null, mentions: null, quotes: null, decision.OverrideModelId, cancellationToken)
                 .ConfigureAwait(false);
             return true;
         }

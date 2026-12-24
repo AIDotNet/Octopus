@@ -74,6 +74,50 @@ public sealed class CollabDeliveryAndPermissionForwardingTests
         Assert.True(await first);
     }
 
+    [Fact]
+    public async Task Delivery_that_requires_an_idle_session_leaves_no_trace_until_a_turn_can_start()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var firstTurn = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var sent = new List<string>();
+        var transport = new LiveAcpSessionTests.InMemoryFakeAgentTransport
+        {
+            OnPrompt = (text, _, _, _) =>
+            {
+                sent.Add(text);
+                return sent.Count == 1 ? firstTurn.Task : Task.FromResult(new AcpPromptResult());
+            },
+        };
+        await using var controller = CreateController(session, transport);
+        await controller.StartAsync(cancellationToken: ct);
+        var bridge = (ICollabSessionBridge)controller;
+        var commits = 0;
+        var request = new CollabDeliveryRequest("result", ShouldCommit: () => ++commits > 0, RequireIdle: true);
+
+        // A turn is running.
+        var first = bridge.DeliverCollabPromptAsync("first", cancellationToken: ct);
+        Assert.False(await bridge.DeliverCollabPromptAsync(request, ct));
+
+        // The turn is over here, but the agent has not confirmed it (#486).
+        firstTurn.SetResult(new AcpPromptResult());
+        Assert.True(await first);
+        var timeline = controller.State.Messages.Select(m => m.Id).ToArray();
+        transport.IsAwaitingIdle = true;
+        Assert.False(controller.IsBusy);
+        Assert.False(await bridge.DeliverCollabPromptAsync(request, ct));
+
+        Assert.Equal(0, commits);
+        Assert.Equal(["first"], sent);
+        Assert.False(controller.State.QueuedPrompts.HasQueuedPrompts);
+        Assert.Equal(timeline, controller.State.Messages.Select(m => m.Id));
+
+        transport.IsAwaitingIdle = false;
+        Assert.True(await bridge.DeliverCollabPromptAsync(request, ct));
+        Assert.Equal(1, commits);
+        Assert.Equal(["first", "result"], sent);
+    }
+
     [Theory]
     [InlineData("read-only")]
     [InlineData("permission-profile:custom")]

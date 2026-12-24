@@ -10,6 +10,9 @@ public class AcpException : Exception
     public AcpException(string message, Exception? inner = null) : base(message, inner) { }
 }
 
+/// <summary>The prompt was not sent because the agent has not confirmed the end of the turn before it.</summary>
+public sealed class AcpPriorTurnNotIdleException() : AcpException("Previous ACP v2 turn has not returned to idle.");
+
 /// <summary>A JSON-RPC 2.0 error returned by the ACP agent.</summary>
 public class AcpRpcException : AcpException
 {

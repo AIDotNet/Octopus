@@ -314,6 +314,27 @@ public class AcpV2RegressionTests
     }
 
     [Fact]
+    public async Task Cancelled_v2_turn_is_awaiting_idle_until_the_agent_reports_it()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        await using var harness = await V2RuntimeHarness.StartAsync(ct);
+        Assert.False(harness.Runtime.IsAwaitingIdle);
+
+        using var promptCts = new CancellationTokenSource();
+        var prompt = harness.Runtime.PromptAsync("first turn", cancellationToken: promptCts.Token);
+        var request = await harness.ReadRequestAsync("session/prompt", ct);
+        await harness.RespondAsync(request.Id, new JsonObject { ["messageId"] = "message-1" });
+        await harness.EmitUpdateAsync("""{"sessionUpdate":"state_update","state":"running"}""");
+        await promptCts.CancelAsync();
+        await Assert.ThrowsAnyAsync<OperationCanceledException>(async () => await prompt);
+
+        Assert.True(harness.Runtime.IsAwaitingIdle);
+
+        await harness.EmitUpdateAsync("""{"sessionUpdate":"state_update","state":"idle","stopReason":"cancelled"}""");
+        await WaitUntilAsync(() => !harness.Runtime.IsAwaitingIdle, ct);
+    }
+
+    [Fact]
     public async Task Codex_v2_terminal_output_preserves_split_multibyte_text_resets_snapshots_and_flushes_at_exit()
     {
         var ct = TestContext.Current.CancellationToken;

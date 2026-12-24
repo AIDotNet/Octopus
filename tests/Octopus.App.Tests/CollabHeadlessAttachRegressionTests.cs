@@ -11,6 +11,7 @@ using Octopus.Agents.Providers;
 using Octopus.App.Activity;
 using Octopus.App.AgentGui;
 using Octopus.App.AgentGui.Live;
+using Octopus.App.Collab;
 using Octopus.App.Composition;
 using Octopus.App.Runtime;
 using Octopus.Core.Agents;
@@ -373,6 +374,19 @@ public sealed class CollabHeadlessAttachRegressionTests
             runtime.CancelCollabTask(runningRow);
             WaitUntil(() => headlessSession.CancelCalled && !conversation.IsBusy, ct);
             Assert.Equal(1, headlessFactory.CreateCount);
+
+            // The stopped turn is not confirmed by the agent yet, so a delivery that needs an idle session is refused (#486).
+            var commits = 0;
+            var whenIdle = new CollabDeliveryRequest("Result", ShouldCommit: () => ++commits > 0, RequireIdle: true);
+            headlessSession.NextPromptHandler = null;
+            headlessSession.IsAwaitingIdle = true;
+            Assert.False(await conversation.DeliverCollabPromptAsync(whenIdle, ct));
+            Assert.Equal(0, commits);
+
+            headlessSession.IsAwaitingIdle = false;
+            Assert.True(await conversation.DeliverCollabPromptAsync(whenIdle, ct));
+            Assert.Equal(1, commits);
+            WaitUntil(() => headlessSession.Prompts.Contains("Result"), ct);
         }
         finally
         {
@@ -489,6 +503,8 @@ public sealed class CollabHeadlessAttachRegressionTests
         public string SessionIdToReturn { get; set; } = "sess-headless-1";
 
         public bool CancelCalled { get; private set; }
+
+        public bool IsAwaitingIdle { get; set; }
 
         public bool IsDisposed { get; private set; }
 

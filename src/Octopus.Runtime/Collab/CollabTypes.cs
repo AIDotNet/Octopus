@@ -402,8 +402,15 @@ public sealed record CollabDeliveryRequest(
     string? TaskId = null,
     string? DeliveryId = null,
     bool ExpectReply = false,
+    /// <summary>
+    /// Asked once, last before the prompt is sent; false drops it. A sender that must not deliver twice records the delivery
+    /// here, because the send itself may only return after the whole turn.
+    /// </summary>
     Func<bool>? ShouldCommit = null,
-    /// <summary>A terminal bridge rejects the prompt while its program is working instead of pasting into the turn.</summary>
+    /// <summary>
+    /// The bridge rejects the prompt while it cannot start a turn at once: a terminal instead of pasting into the running
+    /// turn, a GUI tab instead of queueing it. The sender keeps the prompt and tries again.
+    /// </summary>
     bool RequireIdle = false,
     bool CompleteLandedPaste = false,
     /// <summary>

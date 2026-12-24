@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using System.Text;
 using System.Threading.Channels;
+using Octopus.Acp.Transport;
+using Octopus.App.Collab;
 using Octopus.App.Remote;
 using Octopus.Core.Bots;
 using Octopus.Core.Bots.Channels;
@@ -61,6 +63,12 @@ public sealed record CrossHostBotDelegationResult(
     BotDelegationTask? Task);
 
 /// <summary>
+/// Hands a finished delegation to its source chat. The handler calls <paramref name="commit"/> last before it sends and stops
+/// when that returns false; it returns false without calling it while the chat cannot take a prompt, and is then asked again.
+/// </summary>
+public delegate Task<bool> CrossHostAutoReturnHandler(BotDelegationTask task, Func<bool> commit, CancellationToken cancellationToken);
+
+/// <summary>
 /// Manages cross-host Bot discovery, explicit default-deny owner authorization grants, task delegation over
 /// existing paired <see cref="RemoteHostClient"/> RPCs, secret redaction, automatic report return to the
 /// originating Bot chat, and immutable audit logging.
@@ -76,15 +84,21 @@ public sealed class CrossHostBotDelegationService : IDisposable
     public const string ErrorTargetPaused = "target_paused";
     public const string ErrorInvalidRequest = "invalid_request";
 
+    private static readonly TimeSpan MaxReturnRetryDelay = TimeSpan.FromSeconds(30);
+    private static readonly TimeSpan ReturnRetention = TimeSpan.FromDays(7);
+
     private readonly BotDelegationStore _store;
     private readonly ICrossHostBotTransport _transport;
-    private readonly Func<BotDelegationTask, CancellationToken, Task<bool>> _autoReturn;
+    private readonly CrossHostAutoReturnHandler? _autoReturn;
     private readonly TimeProvider _time;
     private readonly TimeSpan _turnTimeout;
     private readonly TimeSpan _pollInterval;
     private readonly TimeSpan _connectTimeout;
+    private readonly TimeSpan _returnRetryDelay;
     private readonly CancellationTokenSource _lifetime = new();
+    private readonly CancellationToken _lifetimeToken;
     private readonly ConcurrentDictionary<string, ActiveRun> _activeRuns = new(StringComparer.Ordinal);
+    private readonly ConcurrentDictionary<string, byte> _activeReturns = new(StringComparer.Ordinal);
     private int _disposed;
 
     public CrossHostBotDelegationService(
@@ -96,7 +110,7 @@ public sealed class CrossHostBotDelegationService : IDisposable
         : this(
             new BotDelegationStore(paths, time),
             new RemoteClientCrossHostBotTransport(remoteClient),
-            bots is null ? null : (task, ct) => DeliverAutoReturnAsync(bots, sessionHost, task, ct),
+            bots is null ? null : (task, commit, ct) => DeliverAutoReturnAsync(bots, sessionHost, task, commit, ct),
             time)
     {
     }
@@ -104,19 +118,22 @@ public sealed class CrossHostBotDelegationService : IDisposable
     public CrossHostBotDelegationService(
         BotDelegationStore store,
         ICrossHostBotTransport transport,
-        Func<BotDelegationTask, CancellationToken, Task<bool>>? autoReturn = null,
+        CrossHostAutoReturnHandler? autoReturn = null,
         TimeProvider? time = null,
         TimeSpan? turnTimeout = null,
         TimeSpan? pollInterval = null,
-        TimeSpan? connectTimeout = null)
+        TimeSpan? connectTimeout = null,
+        TimeSpan? returnRetryDelay = null)
     {
         _store = store ?? throw new ArgumentNullException(nameof(store));
         _transport = transport ?? throw new ArgumentNullException(nameof(transport));
-        _autoReturn = autoReturn ?? (static (_, _) => Task.FromResult(false));
+        _autoReturn = autoReturn;
         _time = time ?? TimeProvider.System;
         _turnTimeout = turnTimeout ?? TimeSpan.FromMinutes(30);
         _pollInterval = pollInterval ?? TimeSpan.FromSeconds(5);
         _connectTimeout = connectTimeout ?? TimeSpan.FromSeconds(5);
+        _returnRetryDelay = returnRetryDelay ?? TimeSpan.FromSeconds(2);
+        _lifetimeToken = _lifetime.Token;
         _store.Changed += OnStoreChanged;
     }
 
@@ -521,8 +538,9 @@ public sealed class CrossHostBotDelegationService : IDisposable
             _activeRuns.TryRemove(task.TaskId, out _);
             await run.CancelRemoteAsync().ConfigureAwait(false);
             run.Dispose();
+            task.AutoReturnPending = _autoReturn is not null;
             var result = FailAndPersist(task, BotDelegationTaskStatus.Failed, ErrorHostOffline, ex.Message, BotDelegationAuditAction.Failed);
-            await TryAutoReturnAsync(task, CancellationToken.None).ConfigureAwait(false);
+            await StartAutoReturnAsync(task.TaskId).ConfigureAwait(false);
             return result;
         }
 
@@ -697,10 +715,11 @@ public sealed class CrossHostBotDelegationService : IDisposable
                 var redactedError = ChannelSecretRedactor.Redact(outcome.Error);
                 run.Task.Status = BotDelegationTaskStatus.Failed;
                 run.Task.Error = redactedError;
+                run.Task.AutoReturnPending = _autoReturn is not null;
                 run.Task.CompletedAt = _time.GetUtcNow();
                 _store.SaveTask(run.Task);
                 AppendAudit(BotDelegationDirection.Outbound, run.Task.TaskId, run.Task.SourceHostId, run.Task.SourceBotId, run.Task.TargetHostId, run.Task.TargetBotId, run.Task.Scope, BotDelegationAuditAction.Failed, redactedError);
-                await TryAutoReturnAsync(run.Task, CancellationToken.None).ConfigureAwait(false);
+                await StartAutoReturnAsync(run.Task.TaskId).ConfigureAwait(false);
                 return;
             }
 
@@ -708,10 +727,11 @@ public sealed class CrossHostBotDelegationService : IDisposable
             run.Task.Status = BotDelegationTaskStatus.Completed;
             run.Task.RedactedReport = redactedReport;
             run.Task.Error = null;
+            run.Task.AutoReturnPending = _autoReturn is not null;
             run.Task.CompletedAt = _time.GetUtcNow();
             _store.SaveTask(run.Task);
             AppendAudit(BotDelegationDirection.Outbound, run.Task.TaskId, run.Task.SourceHostId, run.Task.SourceBotId, run.Task.TargetHostId, run.Task.TargetBotId, run.Task.Scope, BotDelegationAuditAction.Completed, $"Report length={redactedReport.Length}");
-            await TryAutoReturnAsync(run.Task, CancellationToken.None).ConfigureAwait(false);
+            await StartAutoReturnAsync(run.Task.TaskId).ConfigureAwait(false);
         }
         finally
         {
@@ -732,37 +752,142 @@ public sealed class CrossHostBotDelegationService : IDisposable
         task.Error = ChannelSecretRedactor.Redact(reason);
         task.RedactedReport = null;
         task.AutoReturnDelivered = false;
+        task.AutoReturnPending = false;
         task.CompletedAt = _time.GetUtcNow();
         _store.SaveTask(task);
         AppendAudit(BotDelegationDirection.Outbound, task.TaskId, task.SourceHostId, task.SourceBotId, task.TargetHostId, task.TargetBotId, task.Scope, BotDelegationAuditAction.Canceled, task.Error);
     }
 
-    private async Task TryAutoReturnAsync(BotDelegationTask task, CancellationToken ct)
+    /// <summary>
+    /// Goes on delivering results that were still waiting for their source chat when Octopus last stopped. The remote tasks
+    /// are not run again.
+    /// </summary>
+    public void ResumePendingReturns()
     {
-        if (task.Status is BotDelegationTaskStatus.Canceled or BotDelegationTaskStatus.Rejected)
+        if (_autoReturn is null || Volatile.Read(ref _disposed) != 0)
         {
             return;
         }
 
-        bool delivered;
+        foreach (var taskId in _store.ListPendingReturns())
+        {
+            // Wait first, so a chat that was open gets its tab back before the result arrives.
+            _ = StartAutoReturnAsync(taskId, waitFirst: true);
+        }
+    }
+
+    /// <summary>
+    /// Delivers a finished task's result to its source chat in the background, once, retrying until the chat can take it.
+    /// The returned task ends with the first attempt, not with the turn the result starts.
+    /// </summary>
+    private Task StartAutoReturnAsync(string taskId, bool waitFirst = false)
+    {
+        if (_autoReturn is not { } deliver || !_activeReturns.TryAdd(taskId, 0))
+        {
+            return Task.CompletedTask;
+        }
+
+        var firstAttempt = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                await RunAutoReturnAsync(taskId, deliver, waitFirst, firstAttempt).ConfigureAwait(false);
+            }
+            catch (OperationCanceledException) when (_lifetimeToken.IsCancellationRequested)
+            {
+                // Still pending on disk; the next start goes on.
+            }
+            finally
+            {
+                _activeReturns.TryRemove(taskId, out _);
+                firstAttempt.TrySetResult();
+            }
+        }, CancellationToken.None);
+        return firstAttempt.Task;
+    }
+
+    private async Task RunAutoReturnAsync(string taskId, CrossHostAutoReturnHandler deliver, bool waitFirst, TaskCompletionSource firstAttempt)
+    {
+        var delay = _returnRetryDelay;
+        if (waitFirst)
+        {
+            await Task.Delay(delay * 5, _time, _lifetimeToken).ConfigureAwait(false);
+        }
+
+        while (_store.GetTask(taskId) is { AutoReturnPending: true } task)
+        {
+            _lifetimeToken.ThrowIfCancellationRequested();
+            if (_time.GetUtcNow() - (task.CompletedAt ?? task.CreatedAt) > ReturnRetention)
+            {
+                task.AutoReturnPending = false;
+                _store.SaveTask(task);
+                AppendReturnAudit(task, BotDelegationAuditAction.Failed, "Auto-return gave up: the source chat did not become available.");
+                return;
+            }
+
+            if (await AttemptAutoReturnAsync(task, deliver, firstAttempt).ConfigureAwait(false))
+            {
+                return;
+            }
+
+            firstAttempt.TrySetResult();
+            await Task.Delay(delay, _time, _lifetimeToken).ConfigureAwait(false);
+            delay = delay * 2 > MaxReturnRetryDelay ? MaxReturnRetryDelay : delay * 2;
+        }
+    }
+
+    /// <summary>Returns false when the source chat could not take the result and has to be asked again.</summary>
+    private async Task<bool> AttemptAutoReturnAsync(BotDelegationTask task, CrossHostAutoReturnHandler deliver, TaskCompletionSource firstAttempt)
+    {
+        var committed = false;
         try
         {
-            delivered = await _autoReturn(task, ct).ConfigureAwait(false);
+            var accepted = await deliver(task, Commit, CancellationToken.None).ConfigureAwait(false);
+            // Once committed, false means the turn was stopped, and the chat already has the result.
+            return committed || (accepted && Commit());
+        }
+        catch (AcpPriorTurnNotIdleException ex) when (committed)
+        {
+            // The agent refused the prompt before reading it, so this delivery did not happen.
+            task.AutoReturnDelivered = false;
+            task.AutoReturnPending = true;
+            _store.SaveTask(task);
+            AppendReturnAudit(task, BotDelegationAuditAction.Failed, $"The source chat refused the result and is asked again: {ex.Message}");
+            return false;
         }
         catch (Exception ex) when (ex is not OutOfMemoryException)
         {
-            delivered = false;
-            AppendAudit(BotDelegationDirection.Inbound, task.TaskId, task.SourceHostId, task.SourceBotId, task.TargetHostId, task.TargetBotId, task.Scope, BotDelegationAuditAction.Failed, $"Auto-return failed: {ChannelSecretRedactor.Redact(ex.Message)}");
-            return;
+            if (!committed)
+            {
+                System.Diagnostics.Trace.TraceWarning($"[CrossHostDelegation] return of {task.TaskId} deferred: {ChannelSecretRedactor.Redact(ex.Message)}");
+                return false;
+            }
+
+            // The agent may have read the result before the turn failed. Sending it again could run the follow-up work twice.
+            AppendReturnAudit(task, BotDelegationAuditAction.Failed, $"The source turn failed after the result was delivered: {ex.Message}");
+            return true;
         }
 
-        if (delivered)
+        bool Commit()
         {
+            if (committed || _lifetimeToken.IsCancellationRequested || _store.GetTask(task.TaskId) is not { AutoReturnPending: true })
+            {
+                return false;
+            }
+
+            task.AutoReturnPending = false;
             task.AutoReturnDelivered = true;
             _store.SaveTask(task);
-            AppendAudit(BotDelegationDirection.Inbound, task.TaskId, task.SourceHostId, task.SourceBotId, task.TargetHostId, task.TargetBotId, task.Scope, BotDelegationAuditAction.ResultReturned, $"Delivered to chat {task.SourceChatId}");
+            committed = true;
+            AppendReturnAudit(task, BotDelegationAuditAction.ResultReturned, $"Delivered to chat {task.SourceChatId}");
+            firstAttempt.TrySetResult();
+            return true;
         }
     }
+
+    private void AppendReturnAudit(BotDelegationTask task, BotDelegationAuditAction action, string detail) =>
+        AppendAudit(BotDelegationDirection.Inbound, task.TaskId, task.SourceHostId, task.SourceBotId, task.TargetHostId, task.TargetBotId, task.Scope, action, detail);
 
     private CrossHostBotDelegationResult FailAndPersist(
         BotDelegationTask task,
@@ -817,6 +942,7 @@ public sealed class CrossHostBotDelegationService : IDisposable
         IBotService bots,
         Func<IRuntimeSessionHost?>? sessionHostResolver,
         BotDelegationTask task,
+        Func<bool> commit,
         CancellationToken ct)
     {
         var host = sessionHostResolver?.Invoke();
@@ -840,17 +966,19 @@ public sealed class CrossHostBotDelegationService : IDisposable
         }
 
         var bridge = host.GetOrCreateCollabBridge(backingProject, item);
-        if (bridge is null)
+        if (bridge is null || bridge.IsBusy)
         {
             return false;
         }
 
-        var envelope = BuildReturnEnvelope(task);
         return await bridge.DeliverCollabPromptAsync(
-            envelope,
-            threadId: $"cross-host-delegation:{task.TaskId}",
-            taskId: task.TaskId,
-            cancellationToken: ct).ConfigureAwait(false);
+            new CollabDeliveryRequest(
+                BuildReturnEnvelope(task),
+                ThreadId: $"cross-host-delegation:{task.TaskId}",
+                TaskId: task.TaskId,
+                ShouldCommit: commit,
+                RequireIdle: true),
+            ct).ConfigureAwait(false);
     }
 
     private void OnStoreChanged(object? sender, EventArgs e) => Changed?.Invoke(this, EventArgs.Empty);

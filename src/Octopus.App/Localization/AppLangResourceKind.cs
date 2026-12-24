@@ -3518,6 +3518,7 @@ public enum AppLangResourceKind
     BotCrossHostAuditLog,
     BotCrossHostCancel,
     BotCrossHostAutoReturned,
+    BotCrossHostReturnPending,
     BotCrossHostNoTasks,
     BotCrossHostNoAudit,
     BotCrossHostActiveGrants,

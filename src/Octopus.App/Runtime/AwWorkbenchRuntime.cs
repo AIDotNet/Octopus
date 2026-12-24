@@ -17196,6 +17196,17 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             ObserveScheduleStore();
             EnsureSchedulersRunning();
             WorkspaceCleanup?.Start();
+            _ = Task.Run(static () =>
+            {
+                try
+                {
+                    AwAppHost.TryGetExisting<Octopus.App.Bots.Remote.CrossHostBotDelegationService>()?.ResumePendingReturns();
+                }
+                catch (Exception e) when (e is IOException or UnauthorizedAccessException or InvalidOperationException or ObjectDisposedException)
+                {
+                    System.Diagnostics.Trace.TraceWarning($"[CrossHostDelegation] resume failed: {e.Message}");
+                }
+            }, CancellationToken.None);
 
             var hasEnabledChannels = bots.Any(static b =>
                 !b.IsPaused && b.Channels.Any(static c => c.Enabled));

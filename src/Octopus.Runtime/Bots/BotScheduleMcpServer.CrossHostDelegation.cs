@@ -177,6 +177,7 @@ public sealed partial class BotScheduleMcpServer
             ["status"] = task.Status.ToString().ToLowerInvariant(),
             ["created_at"] = task.CreatedAt.ToString("O"),
             ["auto_return_delivered"] = task.AutoReturnDelivered,
+            ["auto_return_pending"] = task.AutoReturnPending,
         };
         if (task.TargetChatId is not null) obj["target_chat_id"] = task.TargetChatId;
         if (task.Title is not null) obj["title"] = task.Title;
@@ -218,7 +219,8 @@ public sealed partial class BotScheduleMcpServer
             }),
         Tool(
             "bot_delegation_status",
-            "Query the status and redacted report of a cross-host delegated task by task_id, or list recent delegated tasks for this Bot.",
+            "Query the status and redacted report of a cross-host delegated task by task_id, or list recent delegated tasks for this Bot. " +
+            "auto_return_pending means the remote task is finished and its result is delivered to the source chat once that chat is idle; do not delegate it again.",
             new JsonObject
             {
                 ["type"] = "object",

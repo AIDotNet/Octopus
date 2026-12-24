@@ -165,6 +165,15 @@ public sealed class BotDelegationStore
         }
     }
 
+    /// <summary>Ids of tasks whose result still has to reach the source chat, oldest first.</summary>
+    public IReadOnlyList<string> ListPendingReturns()
+    {
+        lock (_gate)
+        {
+            return _document.Tasks.Where(static t => t.AutoReturnPending).Select(static t => t.TaskId).ToList();
+        }
+    }
+
     public void AppendAudit(BotDelegationAuditEntry entry)
     {
         ArgumentNullException.ThrowIfNull(entry);
@@ -341,6 +350,7 @@ public sealed class BotDelegationStore
         RedactedReport = t.RedactedReport,
         Error = t.Error,
         AutoReturnDelivered = t.AutoReturnDelivered,
+        AutoReturnPending = t.AutoReturnPending,
         GrantId = t.GrantId,
     };
 }

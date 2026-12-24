@@ -212,6 +212,16 @@ public sealed partial class HeadlessAcpConversation
         {
             return Task.FromResult(false);
         }
+        if (request.RequireIdle)
+        {
+            lock (_gate)
+            {
+                if (_isTurnActive || _queuedPrompts.Count > 0 || _session is { IsAwaitingIdle: true })
+                {
+                    return Task.FromResult(false);
+                }
+            }
+        }
         if (request.ShouldCommit is not null && !request.ShouldCommit())
         {
             return Task.FromResult(false);

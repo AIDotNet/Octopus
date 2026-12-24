@@ -5,6 +5,7 @@ using Octopus.Agents.Signals;
 using Octopus.App.Bots;
 using Octopus.App.Bots.Channels;
 using Octopus.App.Bots.Groups;
+using Octopus.App.Bots.Remote;
 using Octopus.App.Collab;
 using Octopus.App.Plugins;
 using Octopus.App.Remote;
@@ -54,6 +55,7 @@ public sealed class HeadlessRuntimeBootstrapper : IAsyncDisposable
     private readonly IProjectScheduleStore? _projectScheduleStore;
     private readonly RemoteHostRuntime? _hostRuntime;
     private readonly SleepPreventionService? _sleepPrevention;
+    private readonly CrossHostBotDelegationService? _crossHostDelegation;
 
     private CancellationTokenSource? _backgroundCts;
     private IDisposable? _agentRescanTimer;
@@ -85,7 +87,8 @@ public sealed class HeadlessRuntimeBootstrapper : IAsyncDisposable
         IBotChannelStore? botChannelStore = null,
         IProjectScheduleStore? projectScheduleStore = null,
         RemoteHostRuntime? hostRuntime = null,
-        SleepPreventionService? sleepPrevention = null)
+        SleepPreventionService? sleepPrevention = null,
+        CrossHostBotDelegationService? crossHostDelegation = null)
     {
         _projects = projects;
         _scanner = scanner;
@@ -110,6 +113,7 @@ public sealed class HeadlessRuntimeBootstrapper : IAsyncDisposable
         _projectScheduleStore = projectScheduleStore;
         _hostRuntime = hostRuntime;
         _sleepPrevention = sleepPrevention;
+        _crossHostDelegation = crossHostDelegation;
     }
 
     /// <summary>
@@ -214,6 +218,7 @@ public sealed class HeadlessRuntimeBootstrapper : IAsyncDisposable
         {
             TryStart("bot-scheduler", () => _botScheduler?.Start());
             TryStart("project-scheduler", () => _projectScheduler?.Start());
+            TryStart("cross-host-returns", () => _crossHostDelegation?.ResumePendingReturns());
             if (_botGroups is not null)
             {
                 try

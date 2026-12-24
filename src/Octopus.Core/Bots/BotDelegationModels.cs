@@ -171,6 +171,9 @@ public sealed class BotDelegationTask
     public string? RedactedReport { get; set; }
     public string? Error { get; set; }
     public bool AutoReturnDelivered { get; set; }
+
+    /// <summary>The result is final but the source chat has not taken it yet. Kept on disk so a restart does not lose it.</summary>
+    public bool AutoReturnPending { get; set; }
     public string? GrantId { get; set; }
 }
 

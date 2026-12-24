@@ -3462,6 +3462,7 @@
     <unit id="BotCrossHostAuditLog"><segment><source>Audit log</source></segment></unit>
     <unit id="BotCrossHostCancel"><segment><source>Cancel</source></segment></unit>
     <unit id="BotCrossHostAutoReturned"><segment><source>Returned</source></segment></unit>
+    <unit id="BotCrossHostReturnPending"><segment><source>Waiting for this chat</source></segment></unit>
     <unit id="BotCrossHostNoTasks"><segment><source>No cross-host tasks yet.</source></segment></unit>
     <unit id="BotCrossHostNoAudit"><segment><source>No audit records yet.</source></segment></unit>
     <unit id="BotCrossHostActiveGrants"><segment><source>Active grants</source></segment></unit>

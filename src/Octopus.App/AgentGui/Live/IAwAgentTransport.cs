@@ -35,6 +35,9 @@ public interface IAwAgentTransport : IAsyncDisposable
 
     bool IsConnected { get; }
 
+    /// <summary>True while the agent has not confirmed the end of its last turn and would refuse a prompt sent now.</summary>
+    bool IsAwaitingIdle => false;
+
     string? SessionId { get; }
 
     int ProtocolVersion { get; }
@@ -193,6 +196,8 @@ public sealed class AwAcpAgentTransport : IAwAgentTransport
     public event Action<AcpRuntimeEvent>? EventReceived;
 
     public bool IsConnected => _session?.IsConnected ?? false;
+
+    public bool IsAwaitingIdle => _session?.IsAwaitingIdle ?? false;
 
     public string? SessionId => _session?.SessionId;
 
