@@ -204,7 +204,6 @@ public sealed class OhosAwHost : IDisposable
         };
 
         var attachment = lifetime.Attach(application);
-        MobileDiagnostics.AttachDispatcher();
         return new OhosAwHost(platform, window, application, lifetime, renderer, store, attachment);
     }
 

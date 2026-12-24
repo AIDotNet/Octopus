@@ -93,14 +93,14 @@ jobs:
 
   ios:
     name: ios
-    # .NET 11's ios workload (27.2) requires Xcode 27.2; macos-latest (macOS 26) stops at Xcode 26.6. The xcode-27 image
+    # .NET 11's ios workload (27.3) requires Xcode 27.3; macos-latest (macOS 26) stops at Xcode 26.6. The xcode-27 image
     # (a preview, actions/runner-images#14404) has it. Move to macos-latest once that image carries Xcode 27.
     runs-on: xcode-27
     defaults:
       run:
         working-directory: src/Octopus.Mobile.iOS
     env:
-      XCODE: /Applications/Xcode_27.2.app
+      XCODE: /Applications/Xcode_27.3.app
     steps:
       - uses: actions/checkout@v4
 

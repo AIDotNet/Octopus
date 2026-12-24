@@ -1,4 +1,5 @@
 using AwA.Arc.Video;
+using AwAUI;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Files;
 using Octopus.Mobile.Workspace;
@@ -8,6 +9,40 @@ namespace Octopus.Mobile.Tests;
 
 public class VideoViewerTests
 {
+    [Theory]
+    [InlineData(0, 3, "123456")]
+    [InlineData(90, 2, "415263")]
+    [InlineData(180, 3, "654321")]
+    [InlineData(270, 2, "362514")]
+    public void Video_frames_preserve_orientation_and_are_retained_after_lease_disposal(int rotation, int width, string expected)
+    {
+        using var player = new FrameProbe();
+        var pixels = new byte[6 * 4];
+        for (var i = 0; i < 6; i++) pixels[i * 4] = (byte)('1' + i);
+        var frame = player.Frame(pixels, rotation);
+        var bitmap = frame.CpuBitmap;
+        frame.Dispose();
+        Assert.NotNull(bitmap);
+        Assert.False(bitmap.IsDisposed);
+        Assert.Equal(width, bitmap.Width);
+        Assert.Equal(6 / width, bitmap.Height);
+        for (var i = 0; i < expected.Length; i++)
+        {
+            Assert.Equal((byte)expected[i], bitmap.GetRow(i / width)[i % width * 4]);
+        }
+    }
+
+    private sealed class FrameProbe() : MobileVideoPlayer(SimulatedVideoBackend.Instance)
+    {
+        public VideoFrameLease Frame(byte[] pixels, int rotation) => PresentFrame(1, TimeSpan.Zero, new PixelSize(3, 2), pixels, rotation);
+        public override TimeSpan Position => TimeSpan.Zero;
+        public override Task LoadAsync(VideoSource source, CancellationToken cancellationToken = default) => throw new NotSupportedException();
+        public override void Play() => throw new NotSupportedException();
+        public override void Pause() => throw new NotSupportedException();
+        public override void Seek(TimeSpan position, VideoSeekMode mode = VideoSeekMode.Accurate) => throw new NotSupportedException();
+        public override bool TryAcquireFrame(in VideoFrameRequest request, out VideoFrameLease? lease) => throw new NotSupportedException();
+    }
+
     [Theory]
     [InlineData("demo.mp4", true)]
     [InlineData("recording.MOV", true)]

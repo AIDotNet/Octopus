@@ -1,10 +1,5 @@
 using AwA.Arc;
 using AwA.Arc.Motion;
-using AwAUI;
-using AwAUI.Css;
-using AwAUI.Graphics;
-using AwAUI.Graphics.Text;
-using AwAUI.Text;
 using AwAUI.UI;
 using Octopus.App.Common;
 

@@ -208,17 +208,14 @@ public sealed class AppDelegate : AwAUIAppDelegate
         });
 
         var launched = base.FinishedLaunching(application, launchOptions);
-        MobileDiagnostics.AttachDispatcher();
         if (MobileHost.PushTokens is IosPushTokenProvider) application.RegisterForRemoteNotifications();
         return launched;
     }
 
-    [Export("application:didRegisterForRemoteNotificationsWithDeviceToken:")]
-    public void RegisteredForRemoteNotifications(UIApplication application, NSData deviceToken) =>
+    public override void RegisteredForRemoteNotifications(UIApplication application, NSData deviceToken) =>
         (MobileHost.PushTokens as IosPushTokenProvider)?.UpdateApnsDeviceToken(deviceToken);
 
-    [Export("application:didFailToRegisterForRemoteNotificationsWithError:")]
-    public void FailedToRegisterForRemoteNotifications(UIApplication application, NSError error) =>
+    public override void FailedToRegisterForRemoteNotifications(UIApplication application, NSError error) =>
         MobileDiagnostics.Warn("PUSH", $"APNs registration unavailable: {error.LocalizedDescription}");
 
     public override UISceneConfiguration GetConfiguration(

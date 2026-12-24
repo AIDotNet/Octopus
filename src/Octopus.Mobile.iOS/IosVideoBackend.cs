@@ -1,9 +1,10 @@
 using AwAUI;
-using AwAUI.UI;
+using Octopus.Mobile.Common.Ui;
 using AVFoundation;
 using CoreMedia;
 using CoreVideo;
 using AwA.Arc.Video;
+using Octopus.Mobile.Files;
 
 namespace Octopus.Mobile.iOS;
 
@@ -24,11 +25,9 @@ internal sealed class IosVideoBackend : IVideoBackend
 
     public bool IsReal => true;
 
-    public VideoFrameKinds FrameKinds => VideoFrameKinds.CpuBgra;
+    public VideoFrameKinds SupportedFrames => VideoFrameKinds.CpuBgra;
 
-    public IReadOnlyList<string> GpuHandleTypes => [];
-
-    public VideoSupport CanPlay(string mediaType)
+    public VideoSupport CanPlayType(string mediaType)
     {
         if (string.IsNullOrWhiteSpace(mediaType)) return VideoSupport.No;
         var bare = mediaType.Split(';', 2)[0].Trim().ToLowerInvariant();
@@ -40,17 +39,17 @@ internal sealed class IosVideoBackend : IVideoBackend
         };
     }
 
-    public IVideoPlayer CreatePlayer(VideoPlayerOptions? options = null) => new IosVideoPlayer(this);
+    public IVideoPlayer CreatePlayer() => new IosVideoPlayer(this);
 }
 
-internal sealed class IosVideoPlayer : VideoPlayerBase, IVideoFrameOwner
+internal sealed class IosVideoPlayer : MobileVideoPlayer
 {
     private static readonly TimeSpan ActivePollInterval = TimeSpan.FromMilliseconds(16);
     private static readonly TimeSpan LoadingPollInterval = TimeSpan.FromMilliseconds(40);
     private const long PositionReportIntervalMs = 250;
     private const long BufferedReportIntervalMs = 500;
 
-    private readonly DispatcherTimer _pollTimer;
+    private readonly UiTimer _pollTimer;
     private AVPlayer? _player;
     private AVPlayerItem? _item;
     private AVPlayerItemVideoOutput? _output;
@@ -59,7 +58,7 @@ internal sealed class IosVideoPlayer : VideoPlayerBase, IVideoFrameOwner
     private int _loadVersion;
     private bool _isReady;
     private bool _wantPlay;
-    private bool _leased;
+    private VideoFrameTarget? _lastTarget;
     private bool _redeliver;
     private bool _hasPixels;
     private bool _awaitingFrame;
@@ -75,7 +74,7 @@ internal sealed class IosVideoPlayer : VideoPlayerBase, IVideoFrameOwner
 
     public IosVideoPlayer(IosVideoBackend backend) : base(backend)
     {
-        _pollTimer = new DispatcherTimer { Interval = ActivePollInterval };
+        _pollTimer = new UiTimer { Interval = ActivePollInterval };
         _pollTimer.Tick += OnPollTick;
     }
 
@@ -102,7 +101,7 @@ internal sealed class IosVideoPlayer : VideoPlayerBase, IVideoFrameOwner
         Uri uri;
         try
         {
-            uri = await VideoSourceFiles.MaterializeAsync(source, cancellationToken).ConfigureAwait(true);
+            uri = await MaterializeAsync(source, cancellationToken).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
@@ -138,7 +137,7 @@ internal sealed class IosVideoPlayer : VideoPlayerBase, IVideoFrameOwner
         _player = new AVPlayer(_item)
         {
             ActionAtItemEnd = AVPlayerActionAtItemEnd.None,
-            Volume = (float)EffectiveGain,
+            Volume = (float)(IsMuted ? 0 : Volume),
             Muted = IsMuted,
         };
         _endObserver = NSNotificationCenter.DefaultCenter.AddObserver(
@@ -180,7 +179,7 @@ internal sealed class IosVideoPlayer : VideoPlayerBase, IVideoFrameOwner
         {
             _player.Seek(CMTime.Zero);
         }
-        _player.Volume = (float)EffectiveGain;
+        _player.Volume = (float)(IsMuted ? 0 : Volume);
         _player.Muted = IsMuted;
         _player.PlayImmediatelyAtRate((float)PlaybackRate);
         _pollTimer.Interval = ActivePollInterval;
@@ -216,7 +215,7 @@ internal sealed class IosVideoPlayer : VideoPlayerBase, IVideoFrameOwner
         {
             if (finished && !IsDisposed)
             {
-                Dispatcher.UIThread.Post(() =>
+                UiDispatcher.Post(() =>
                 {
                     if (IsDisposed) return;
                     _frameWaitProbes = 0;
@@ -226,7 +225,7 @@ internal sealed class IosVideoPlayer : VideoPlayerBase, IVideoFrameOwner
                         _pollTimer.Start();
                     }
                     RaisePositionChanged();
-                    RaiseFrameAvailable();
+                    RaiseFrameReady();
                 });
             }
         });
@@ -237,31 +236,32 @@ internal sealed class IosVideoPlayer : VideoPlayerBase, IVideoFrameOwner
         RaisePositionChanged();
     }
 
-    public override bool TryAcquireFrame(in VideoFrameRequest request, out VideoFrameLease lease)
+    public override bool TryAcquireFrame(in VideoFrameRequest request, out VideoFrameLease? lease)
     {
-        lease = default;
-        if (IsDisposed || _leased || (request.Accepted & VideoFrameKinds.CpuBgra) == 0 || _output is null || _player is null)
+        lease = null;
+        if (_lastTarget != FrameTarget)
+        {
+            _lastTarget = FrameTarget;
+            _redeliver = true;
+        }
+        if (IsDisposed || _output is null || _player is null)
         {
             return false;
         }
-        var copied = TryCopyCurrentFrame(request.TargetSize);
+        var copied = TryCopyCurrentFrame(FrameTarget?.PreferredSize ?? default);
         if (!copied && !(_redeliver && _hasPixels))
         {
             return false;
         }
         _redeliver = false;
-        _leased = true;
-        var length = _pixelsSize.Width * _pixelsSize.Height * 4;
-        lease = new VideoFrameLease(this, ++_frameToken, _pixelsSize, _pixelsTime, _pixels.AsSpan(0, length), _pixelsSize.Width * 4, _rotationDegrees);
+        lease = PresentFrame(++_frameToken, _pixelsTime, _pixelsSize, _pixels, _rotationDegrees);
         return true;
     }
 
-    void IVideoFrameOwner.ReleaseFrame(long token) => _leased = false;
-
-    protected override void OnOutputGainChanged()
+    protected override void OnVolumeChanged(double volume, bool muted)
     {
         if (IsDisposed || _player is null) return;
-        _player.Volume = (float)EffectiveGain;
+        _player.Volume = (float)(IsMuted ? 0 : Volume);
         _player.Muted = IsMuted;
     }
 
@@ -274,18 +274,17 @@ internal sealed class IosVideoPlayer : VideoPlayerBase, IVideoFrameOwner
         }
     }
 
-    protected override void OnFrameTargetChanged() => _redeliver = true;
-
     protected override void Dispose(bool disposing)
     {
         _loadVersion++;
         _pollTimer.Stop();
         _pollTimer.Tick -= OnPollTick;
+        _pollTimer.Dispose();
         TearDownMedia();
         base.Dispose(disposing);
     }
 
-    private void OnPollTick(object? sender, EventArgs e)
+    private void OnPollTick()
     {
         if (IsDisposed || _item is null || _player is null)
         {
@@ -333,14 +332,14 @@ internal sealed class IosVideoPlayer : VideoPlayerBase, IVideoFrameOwner
             }
         }
 
-        if (_output is not null && !_leased)
+        if (_output is not null)
         {
             var itemTime = _output.GetItemTime(CoreAnimation.CAAnimation.CurrentMediaTime());
             var hasFrame = _output.HasNewPixelBufferForItemTime(itemTime)
                 || (!_wantPlay && _output.HasNewPixelBufferForItemTime(_player.CurrentTime));
             if (hasFrame)
             {
-                RaiseFrameAvailable();
+                RaiseFrameReady();
             }
             else if (!_wantPlay)
             {
@@ -362,7 +361,6 @@ internal sealed class IosVideoPlayer : VideoPlayerBase, IVideoFrameOwner
         var duration = double.IsFinite(durationSec) && durationSec > 0 ? TimeSpan.FromSeconds(durationSec) : TimeSpan.Zero;
         _lastDuration = duration;
         SetDuration(duration);
-        SetSeekable(duration > TimeSpan.Zero);
 
         var (naturalSize, rotation) = ReadVideoGeometry(_item);
         _rotationDegrees = rotation;
@@ -374,7 +372,7 @@ internal sealed class IosVideoPlayer : VideoPlayerBase, IVideoFrameOwner
         SetState(VideoPlaybackState.Paused);
         _readyTcs?.TrySetResult();
         _readyTcs = null;
-        RaiseFrameAvailable();
+        RaiseFrameReady();
 
         if (_wantPlay)
         {
@@ -384,7 +382,7 @@ internal sealed class IosVideoPlayer : VideoPlayerBase, IVideoFrameOwner
 
     private void OnDidPlayToEnd(NSNotification notification)
     {
-        Dispatcher.UIThread.Post(() =>
+        UiDispatcher.Post(() =>
         {
             if (IsDisposed || _player is null) return;
             if (IsLooping)
@@ -500,7 +498,7 @@ internal sealed class IosVideoPlayer : VideoPlayerBase, IVideoFrameOwner
                 ranges.Add(new VideoTimeRange(TimeSpan.FromSeconds(Math.Max(0, start)), TimeSpan.FromSeconds(Math.Max(0, start + dur))));
             }
         }
-        if (ranges.Count > 0) SetBuffered(ranges);
+        if (ranges.Count > 0) Buffered = ranges;
     }
 
     private static (PixelSize NaturalSize, int RotationDegrees) ReadVideoGeometry(AVPlayerItem item)
@@ -583,7 +581,6 @@ internal sealed class IosVideoPlayer : VideoPlayerBase, IVideoFrameOwner
         _item?.Dispose();
         _item = null;
         SetDuration(TimeSpan.Zero);
-        SetBuffered([]);
-        SetSeekable(false);
+        Buffered = [];
     }
 }

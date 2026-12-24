@@ -4,6 +4,7 @@ using Android.OS;
 using Android.Runtime;
 using AwAUI;
 using AwA.Arc.Video;
+using Octopus.Mobile.Files;
 using OperationCanceledException = System.OperationCanceledException;
 using VideoSource = AwA.Arc.Video.VideoSource;
 
@@ -26,11 +27,9 @@ internal sealed class AndroidVideoBackend : IVideoBackend
 
     public bool IsReal => true;
 
-    public VideoFrameKinds FrameKinds => VideoFrameKinds.CpuBgra;
+    public VideoFrameKinds SupportedFrames => VideoFrameKinds.CpuBgra;
 
-    public IReadOnlyList<string> GpuHandleTypes => [];
-
-    public VideoSupport CanPlay(string mediaType)
+    public VideoSupport CanPlayType(string mediaType)
     {
         if (string.IsNullOrWhiteSpace(mediaType)) return VideoSupport.No;
         var bare = mediaType.Split(';', 2)[0].Trim().ToLowerInvariant();
@@ -41,7 +40,7 @@ internal sealed class AndroidVideoBackend : IVideoBackend
         return bare == "video/mp4" && HasDecoder(MediaFormat.MimetypeVideoAvc) ? VideoSupport.Probably : VideoSupport.Maybe;
     }
 
-    public IVideoPlayer CreatePlayer(VideoPlayerOptions? options = null) => new AndroidVideoPlayer(this);
+    public IVideoPlayer CreatePlayer() => new AndroidVideoPlayer(this);
 
     private static bool HasDecoder(string mime)
     {
@@ -65,7 +64,7 @@ internal sealed class AndroidVideoBackend : IVideoBackend
     }
 }
 
-internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IVideoEmbeddedTextTracks
+internal sealed class AndroidVideoPlayer : MobileVideoPlayer, IVideoEmbeddedTextTracks
 {
     private const int MaxImages = 3;
     private static readonly TimeSpan PositionTick = TimeSpan.FromMilliseconds(250);
@@ -83,7 +82,7 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
     private bool _isPrepared;
     private bool _wantPlay;
     private bool _buffering;
-    private bool _leased;
+    private VideoFrameTarget? _lastTarget;
     private bool _frameFailureTraced;
     private TimeSpan _lastPosition;
     private bool _redeliver;
@@ -95,7 +94,7 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
     private int _rotationDegrees;
     private int[] _textIndexes = [];
     private int _selectedText = -1;
-    private IReadOnlyList<VideoEmbeddedTextTrackInfo> _textTracks = [];
+    private IReadOnlyList<VideoTextTrack> _textTracks = [];
 
     public AndroidVideoPlayer(AndroidVideoBackend backend) : base(backend)
     {
@@ -129,11 +128,9 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
         }
     }
 
-    public IReadOnlyList<VideoEmbeddedTextTrackInfo> EmbeddedTextTracks => _textTracks;
+    public IReadOnlyList<VideoTextTrack> EmbeddedTextTracks => _textTracks;
 
     public event EventHandler? EmbeddedTextTracksChanged;
-
-    public event EventHandler<VideoEmbeddedCueEventArgs>? EmbeddedCue;
 
     public override async Task LoadAsync(VideoSource source, CancellationToken cancellationToken = default)
     {
@@ -146,7 +143,7 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
         Uri uri;
         try
         {
-            uri = await VideoSourceFiles.MaterializeAsync(source, cancellationToken).ConfigureAwait(true);
+            uri = await MaterializeAsync(source, cancellationToken).ConfigureAwait(true);
         }
         catch (OperationCanceledException)
         {
@@ -220,6 +217,7 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
                 _player.SeekTo(0);
             }
             ApplyRate();
+            _player.Looping = IsLooping;
             _player.Start();
         }
         catch (Exception exception) when (IsPlatformFailure(exception))
@@ -282,26 +280,27 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
         RaisePositionChanged();
     }
 
-    public override bool TryAcquireFrame(in VideoFrameRequest request, out VideoFrameLease lease)
+    public override bool TryAcquireFrame(in VideoFrameRequest request, out VideoFrameLease? lease)
     {
-        lease = default;
-        if (IsDisposed || _leased || (request.Accepted & VideoFrameKinds.CpuBgra) == 0 || _reader is null)
+        lease = null;
+        if (_lastTarget != FrameTarget)
+        {
+            _lastTarget = FrameTarget;
+            _redeliver = true;
+        }
+        if (IsDisposed || _reader is null)
         {
             return false;
         }
-        var converted = ConvertLatest(request.TargetSize);
+        var converted = ConvertLatest(FrameTarget?.PreferredSize ?? default);
         if (!converted && !(_redeliver && _hasPixels))
         {
             return false;
         }
         _redeliver = false;
-        _leased = true;
-        var length = _pixelsSize.Width * _pixelsSize.Height * 4;
-        lease = new VideoFrameLease(this, ++_frameToken, _pixelsSize, _pixelsTime, _pixels.AsSpan(0, length), _pixelsSize.Width * 4, _rotationDegrees);
+        lease = PresentFrame(++_frameToken, _pixelsTime, _pixelsSize, _pixels, _rotationDegrees);
         return true;
     }
-
-    void IVideoFrameOwner.ReleaseFrame(long token) => _leased = false;
 
     public void SelectEmbeddedTextTrack(int index)
     {
@@ -321,20 +320,7 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
         }
     }
 
-    protected override void OnOutputGainChanged() => ApplyGain();
-
-    protected override void OnLoopingChanged()
-    {
-        if (IsDisposed) return;
-        try
-        {
-            _player.Looping = IsLooping;
-        }
-        catch (Exception exception) when (IsPlatformFailure(exception))
-        {
-            TraceFailure("setting looping", exception);
-        }
-    }
+    protected override void OnVolumeChanged(double volume, bool muted) => ApplyGain();
 
     protected override void OnPlaybackRateChanged(double oldRate)
     {
@@ -343,8 +329,6 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
             ApplyRate();
         }
     }
-
-    protected override void OnFrameTargetChanged() => _redeliver = true;
 
     protected override void Dispose(bool disposing)
     {
@@ -380,7 +364,7 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
 
     private void OnImageAvailable()
     {
-        if (!IsDisposed && !_leased) RaiseFrameAvailable();
+        if (!IsDisposed) RaiseFrameReady();
     }
 
     private void OnPrepared(object? sender, EventArgs e)
@@ -391,7 +375,6 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
             _isPrepared = true;
             var duration = _player.Duration;
             SetDuration(duration > 0 ? TimeSpan.FromMilliseconds(duration) : TimeSpan.Zero);
-            SetSeekable(duration > 0);
             if (_player.VideoWidth > 0 && _player.VideoHeight > 0)
             {
                 EnsureReader(_player.VideoWidth, _player.VideoHeight);
@@ -400,7 +383,7 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
             SetState(VideoPlaybackState.Paused);
             _prepared?.TrySetResult();
             _prepared = null;
-            RaiseFrameAvailable();
+            RaiseFrameReady();
         }
         catch (Exception exception) when (IsPlatformFailure(exception))
         {
@@ -456,7 +439,7 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
     {
         if (!IsDisposed && Duration > TimeSpan.Zero)
         {
-            SetBuffered([new VideoTimeRange(TimeSpan.Zero, Duration * Math.Clamp(e.Percent, 0, 100) / 100.0)]);
+            Buffered = [new VideoTimeRange(TimeSpan.Zero, Duration * Math.Clamp(e.Percent, 0, 100) / 100.0)];
         }
     }
 
@@ -465,7 +448,7 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
         if (!IsDisposed)
         {
             RaisePositionChanged();
-            RaiseFrameAvailable();
+            RaiseFrameReady();
         }
     }
 
@@ -495,8 +478,9 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
             TraceFailure("reading a timed text cue", exception);
             return;
         }
-        var markup = text.Replace("&", "&amp;", StringComparison.Ordinal).Replace("<", "&lt;", StringComparison.Ordinal).Replace(">", "&gt;", StringComparison.Ordinal);
-        EmbeddedCue?.Invoke(this, new VideoEmbeddedCueEventArgs(_selectedText, Position, null, markup));
+        var track = _textTracks[_selectedText];
+        track.SetCues(text.Length == 0 ? [] : [new VideoCue { Start = Position, End = Duration, Text = text }]);
+        EmbeddedTextTracksChanged?.Invoke(this, EventArgs.Empty);
     }
 
     private void EnsureReader(int width, int height)
@@ -613,7 +597,7 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
     private void ReadTextTracks()
     {
         var indexes = new List<int>();
-        var infos = new List<VideoEmbeddedTextTrackInfo>();
+        var infos = new List<VideoTextTrack>();
         try
         {
             var tracks = _player.GetTrackInfo() ?? [];
@@ -621,8 +605,7 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
             {
                 if (tracks[i].TrackType != MediaTrackType.Timedtext) continue;
                 var language = tracks[i].Language;
-                infos.Add(new VideoEmbeddedTextTrackInfo(infos.Count, VideoTextTrackKind.Subtitles,
-                    string.IsNullOrEmpty(language) || language == "und" ? null : language, null));
+                infos.Add(new VideoTextTrack { Kind = VideoTextTrackKind.Subtitles, Language = language == "und" ? null : language });
                 indexes.Add(i);
             }
         }
@@ -663,8 +646,7 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
             TraceFailure("resetting the player", exception);
         }
         SetDuration(TimeSpan.Zero);
-        SetBuffered([]);
-        SetSeekable(false);
+        Buffered = [];
         _textIndexes = [];
         _selectedText = -1;
         if (_textTracks.Count > 0)
@@ -679,7 +661,7 @@ internal sealed class AndroidVideoPlayer : VideoPlayerBase, IVideoFrameOwner, IV
         if (IsDisposed) return;
         try
         {
-            var gain = (float)EffectiveGain;
+            var gain = (float)(IsMuted ? 0 : Volume);
             _player.SetVolume(gain, gain);
         }
         catch (Exception exception) when (IsPlatformFailure(exception))

@@ -15,7 +15,6 @@ using AwAUI.Platform;
 using AwAUI.Rhi.Gles;
 using AwAUI.Text;
 using AwAUI.UI;
-using Octopus.Mobile.Common;
 using Octopus.Mobile.Diagnostics;
 using Octopus.Mobile.Notifications;
 using Octopus.Mobile.Platform;
@@ -173,7 +172,6 @@ public sealed class MainActivity : AwAUIAndroidActivity
 {
     private ConnectivityManager? _connectivityManager;
     private ConnectivityManager.NetworkCallback? _networkCallback;
-    private WifiNetworkObserver? _wifiObserver;
     private RenderBackend? _renderer;
     private MobilePlatformBridge? _platformBridge;
     private AndroidWindow? _window;
@@ -254,7 +252,6 @@ public sealed class MainActivity : AwAUIAndroidActivity
         };
 
         var attachment = lifetime.Attach(application);
-        MobileDiagnostics.AttachDispatcher();
         Window?.DecorView?.Post(() =>
         {
             Window?.DecorView?.RequestApplyInsets();
@@ -444,8 +441,6 @@ public sealed class MainActivity : AwAUIAndroidActivity
 
     private void RegisterNetworkCallback()
     {
-        _wifiObserver ??= WifiNetworkObserver.Register(ApplicationContext ?? this, EnsureLanAccessAsync);
-
         if (_networkCallback is not null || !OperatingSystem.IsAndroidVersionAtLeast(24)) return;
         try
         {
@@ -462,12 +457,6 @@ public sealed class MainActivity : AwAUIAndroidActivity
 
     private void UnregisterNetworkCallback()
     {
-        if (_wifiObserver is { } wifiObserver)
-        {
-            _wifiObserver = null;
-            wifiObserver.Stop();
-        }
-
         if (_connectivityManager is { } manager && _networkCallback is { } callback)
         {
             try
