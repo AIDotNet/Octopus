@@ -155,6 +155,7 @@ public sealed class LivePluginHostTests
             Path.Combine(pluginDir, "plugin.json"),
             """
             { "schema": 1, "id": "demo.popover", "name": "Demo Popover", "version": "1.0.0", "engines": { "api": 0 }, "main": "main.js",
+              "activation": ["onStartup"],
               "contributes": { "indicators": [ { "id": "demo.popover.item", "title": "Demo" } ] } }
             """);
         File.WriteAllText(

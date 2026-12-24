@@ -225,12 +225,12 @@ public class OwnedProcessTests
             thread.Start();
             thread.Join();
 
-            using var process = started!;
-            process.StandardOutput.Dispose();
-            process.StandardInput.WriteByte((byte)'x');
-            process.CloseStandardInput();
-
-            await process.WaitForExitAsync().WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
+            Assert.NotNull(started);
+            using var process = started;
+            // Test the inherited mask directly. A concurrent fork can briefly keep a pipe reader open,
+            // allowing a one-byte write to succeed instead of generating SIGPIPE.
+            Assert.Equal(0, UnixKill(process.Id, 13));
+            await process.WaitForExitAsync(TestContext.Current.CancellationToken).WaitAsync(TimeSpan.FromSeconds(5), TestContext.Current.CancellationToken);
             Assert.Equal(13, process.ExitSignal);
             Assert.Equal(141, process.ExitCode);
         }

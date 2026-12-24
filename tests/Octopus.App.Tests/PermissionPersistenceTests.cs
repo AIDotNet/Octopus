@@ -170,6 +170,7 @@ public sealed class PermissionPersistenceTests
         Assert.Equal("acceptEdits", transports[0].LastSetModeId);
 
         // Idle suspend and resume: restarted adapter again boots on "default", controller must keep "acceptEdits".
+        state.SetHostVisible(false);
         fakeTime.Advance(TimeSpan.FromMinutes(20));
         var suspended = await controller.TrySuspendForIdleAsync(TimeSpan.FromMinutes(10), ct);
         Assert.True(suspended);
