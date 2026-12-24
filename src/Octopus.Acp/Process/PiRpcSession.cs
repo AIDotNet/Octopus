@@ -542,9 +542,35 @@ public sealed class PiRpcSession : IAcpSession
                 continue;
             }
 
-            if (requested is "http" or "streamable-http")
+            var effectiveTransport = requested;
+            if (effectiveTransport is "auto")
             {
-                if (string.IsNullOrWhiteSpace(server.Url))
+                // Pi 0.99.0+ supports both Streamable HTTP and stdio natively. Prefer direct Streamable HTTP when a
+                // valid HTTP(S) endpoint is configured (avoiding an extra stdio bridge process), otherwise fall back
+                // to the stdio bridge command.
+                if (IsValidHttpUrl(server.Url))
+                {
+                    effectiveTransport = "http";
+                }
+                else if (!string.IsNullOrWhiteSpace(server.Command))
+                {
+                    effectiveTransport = "stdio";
+                }
+                else
+                {
+                    report.Add(new AcpMcpAttachmentStatus(
+                        name,
+                        requested,
+                        null,
+                        AcpMcpAttachmentState.SkippedInvalidConfig,
+                        "Missing valid HTTP URL or stdio fallback command."));
+                    continue;
+                }
+            }
+
+            if (effectiveTransport is "http" or "streamable-http")
+            {
+                if (!IsValidHttpUrl(server.Url))
                 {
                     report.Add(new AcpMcpAttachmentStatus(name, requested, null, AcpMcpAttachmentState.SkippedInvalidConfig, "Missing HTTP MCP server URL."));
                     continue;
@@ -552,7 +578,7 @@ public sealed class PiRpcSession : IAcpSession
                 var entry = new JsonObject
                 {
                     ["type"] = "streamable-http",
-                    ["url"] = server.Url.Trim(),
+                    ["url"] = server.Url!.Trim(),
                     ["exposure"] = "direct",
                 };
                 if (server.Headers.Count > 0)
@@ -569,7 +595,7 @@ public sealed class PiRpcSession : IAcpSession
                 continue;
             }
 
-            if (requested is "stdio")
+            if (effectiveTransport is "stdio")
             {
                 if (string.IsNullOrWhiteSpace(server.Command))
                 {
@@ -611,6 +637,12 @@ public sealed class PiRpcSession : IAcpSession
 
         return (root.Count > 0 ? root.ToJsonString() : null, report);
     }
+
+    private static bool IsValidHttpUrl(string? raw) =>
+        !string.IsNullOrWhiteSpace(raw)
+        && Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri)
+        && (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
+            || string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
 
     internal static string GenerateMcpExtensionScript()
     {

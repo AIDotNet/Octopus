@@ -214,8 +214,10 @@ public sealed class PiCliMcpInjectorTests
                 Assert.False(cliDoc.RootElement.GetProperty("collabTokenInEnv").GetBoolean());
             }
 
-            // 2. GUI RPC path: PiRpcSession + AcpSessionCallbacks.McpServers -> pi --mode rpc --extension <temp>
-            Assert.True(server.TryIssueLease("pi-e2e-rpc", "rpc", out var rpcToken, out var rpcUrl, out _));
+            // 2. GUI RPC path: PiRpcSession + production CollabMcpServer.BuildAcpServerConfig (Transport = "auto")
+            var autoCollabConfig = server.BuildAcpServerConfig("pi-e2e-rpc", forwarderExe);
+            Assert.NotNull(autoCollabConfig);
+            Assert.Equal("auto", autoCollabConfig!.Transport);
             var rpcEnv = CloneProcessEnvironment();
             rpcEnv["OCTOPUS_PROBE_REPORT_PATH"] = rpcReportPath;
 
@@ -234,28 +236,17 @@ public sealed class PiCliMcpInjectorTests
 
             var guiCallbacks = new AcpSessionCallbacks
             {
-                McpServers =
-                [
-                    new AcpMcpServerConfig
-                    {
-                        Name = CollabMcpServer.ServerName,
-                        Transport = "stdio",
-                        Command = forwarderExe,
-                        Args = ["--mcp"],
-                        Env = new Dictionary<string, string>(StringComparer.Ordinal)
-                        {
-                            [CollabMcpServer.UrlEnvVariable] = rpcUrl,
-                            [CollabMcpServer.TokenEnvVariable] = rpcToken,
-                            [CollabMcpServer.ItemIdEnvVariable] = "pi-e2e-rpc",
-                        },
-                    },
-                ],
+                McpServers = [autoCollabConfig],
             };
 
             await using (var guiSession = new PiRpcSession(guiPlan, GenericAcpDialect.Instance, guiCallbacks))
             {
                 var started = await guiSession.StartAsync(tempDir, cancellationToken: ct);
-                Assert.Contains(started.McpAttachments, a => a.Name == CollabMcpServer.ServerName && a.State == AcpMcpAttachmentState.Loaded);
+                Assert.Contains(
+                    started.McpAttachments,
+                    a => a.Name == CollabMcpServer.ServerName
+                        && a.State == AcpMcpAttachmentState.Loaded
+                        && a.EffectiveTransport == "http");
                 _ = await guiSession.PromptAsync("/probe-mcp", cancellationToken: ct);
             }
 

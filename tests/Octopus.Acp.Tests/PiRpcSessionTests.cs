@@ -122,6 +122,54 @@ public sealed class PiRpcSessionTests
     }
 
     [Fact]
+    public void BuildMcpPayload_resolves_auto_transport_to_http_or_stdio_fallback()
+    {
+        var servers = new List<AcpMcpServerConfig>
+        {
+            new()
+            {
+                Name = "octopus-collab",
+                Transport = "auto",
+                Url = "http://127.0.0.1:43210/mcp",
+                Headers = new() { ["Authorization"] = "Bearer secret-tok" },
+                Command = "/opt/octopus/octopus-signal",
+                Args = ["--mcp"],
+            },
+            new()
+            {
+                Name = "stdio-only-auto",
+                Transport = "auto",
+                Command = "/opt/octopus/octopus-signal",
+                Args = ["--mcp"],
+            },
+            new()
+            {
+                Name = "broken-auto",
+                Transport = "auto",
+            },
+        };
+
+        var (payloadJson, report) = PiRpcSession.BuildMcpPayload(servers);
+        Assert.NotNull(payloadJson);
+        Assert.Equal(3, report.Count);
+        Assert.Equal(AcpMcpAttachmentState.Loaded, report[0].State);
+        Assert.Equal("http", report[0].EffectiveTransport);
+        Assert.Equal(AcpMcpAttachmentState.Loaded, report[1].State);
+        Assert.Equal("stdio", report[1].EffectiveTransport);
+        Assert.Equal(AcpMcpAttachmentState.SkippedInvalidConfig, report[2].State);
+
+        using var doc = JsonDocument.Parse(payloadJson!);
+        var collab = doc.RootElement.GetProperty("octopus-collab");
+        Assert.Equal("streamable-http", collab.GetProperty("type").GetString());
+        Assert.Equal("http://127.0.0.1:43210/mcp", collab.GetProperty("url").GetString());
+        Assert.Equal("Bearer secret-tok", collab.GetProperty("headers").GetProperty("Authorization").GetString());
+        Assert.Equal("direct", collab.GetProperty("exposure").GetString());
+
+        var stdioFallback = doc.RootElement.GetProperty("stdio-only-auto");
+        Assert.Equal("/opt/octopus/octopus-signal", stdioFallback.GetProperty("command").GetString());
+    }
+
+    [Fact]
     public async Task PiRpcSession_streams_events_injects_mcp_and_handles_controls_against_mock_rpc()
     {
         var ct = TestContext.Current.CancellationToken;
