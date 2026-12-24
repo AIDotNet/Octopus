@@ -1,0 +1,226 @@
+@inherits PageView<WalletViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage>
+    <Header>
+        <MNavbar Title="@L(MobileLangResourceKind.WalletTitle)" ShowBack="true" BackText="@L(MobileLangResourceKind.TabMe)" OnBack="@(() => Execute(Vm.BackCommand))">
+            <Trailing>
+                <MIconButton Icon="@ArcIcons.RefreshCw" Name="WalletRefreshButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.WalletRefresh)" OnClick="@Run(Vm.RefreshCommand)" Disabled="@(Vm.IsBusy || Off(Vm.RefreshCommand))" />
+            </Trailing>
+        </MNavbar>
+    </Header>
+    <div class="p">
+        <div class="v" style="margin: 10px 16px 36px; gap: 16px;">
+            @* Error / Info alerts *@
+            @if (Vm.HasError)
+            {
+                <MAlert Text="@Vm.ErrorText" Tone="AlertTone.Danger" Name="WalletErrorAlert" />
+            }
+            @if (Vm.HasNotice)
+            {
+                <MAlert Text="@Vm.NoticeText" Tone="@Vm.NoticeTone" Name="WalletNoticeAlert" />
+            }
+            @* Loading indicator on first load (hidden during background refreshes when wallet content is already visible) *@
+            @if (Vm.ShowLoadingPlaceholder)
+            {
+                <div data-name="WalletLoadingIndicator" class="h" style="align-self: center; margin: 12px 0 0; gap: 8px;">
+                    <Spinner Style="align-self: center;" />
+                    <text class="t trim secondary" style="align-self: center;">@L(MobileLangResourceKind.WalletMeSubtitleLoading)</text>
+                </div>
+            }
+            @* Not bound state *@
+            @if (Vm.ShowNotBound)
+            {
+                <div data-name="WalletNotBoundCard" class="p surfaceCard">
+                    <div class="v" style="gap: 12px;">
+                        <div class="h" style="gap: 8px;">
+                            <Glyph Icon="@LucideGlyphs.Wallet" Size="18" Style="align-self: center; color: var(--arc-accent);" />
+                            <text class="t" style="align-self: center; font-size: var(--arc-type-lg); font-weight: 600;">@L(MobileLangResourceKind.WalletNotBoundTitle)</text>
+                        </div>
+                        <text class="t wrap-text secondary">@Vm.NotBoundHintText</text>
+                        <MButton Text="@L(MobileLangResourceKind.WalletBindButton)" OnClick="@Run(Vm.OpenBindPageCommand)" Disabled="@Off(Vm.OpenBindPageCommand)" />
+                    </div>
+                </div>
+            }
+            @* Re-authorization required state *@
+            @if (Vm.ShowReauthRequired)
+            {
+                <div data-name="WalletReauthCard" class="p surfaceCard">
+                    <div class="v" style="gap: 12px;">
+                        <div class="h" style="gap: 8px;">
+                            <Glyph Icon="@LucideGlyphs.Wallet" Size="18" Style="align-self: center; color: var(--arc-warning);" />
+                            <text class="t" style="align-self: center; font-size: var(--arc-type-lg); font-weight: 600;">@L(MobileLangResourceKind.WalletReauthTitle)</text>
+                        </div>
+                        <text class="t wrap-text secondary">@Vm.ReauthHintText</text>
+                        <MButton Text="@L(MobileLangResourceKind.WalletBindButton)" OnClick="@Run(Vm.OpenBindPageCommand)" Disabled="@Off(Vm.OpenBindPageCommand)" />
+                    </div>
+                </div>
+            }
+            @* Active Wallet & Recharge *@
+            @if (Vm.ShowWalletContent)
+            {
+                <div class="v" style="gap: 16px;">
+                    @* Hero Balance Card *@
+                    <div data-name="WalletBalanceCard" class="p surfaceCard">
+                        <div class="v" style="gap: 14px;">
+                            <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px;">
+                                <div class="v" style="grid-column: 1; grid-row: 1; gap: 4px;">
+                                    <text class="t trim secondary">@L(MobileLangResourceKind.WalletAvailableBalance)</text>
+                                    <text data-name="WalletAvailableBalanceText" class="t" style="font-size: 32px; font-weight: 700; color: var(--arc-foreground);">@Vm.AvailableBalanceText</text>
+                                </div>
+                                <MBadge Text="@Vm.StatusBadgeText" IsSmall="true" Variant="@Vm.StatusBadgeVariant" Style="justify-self: center; align-self: start; grid-column: 2; grid-row: 1;" />
+                            </div>
+                            <text class="t trim secondary">@Vm.AccountIdentityText</text>
+                            @* 2x2 Balance Breakdown *@
+                            <div class="g" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto; align-content: start; column-gap: 10px; row-gap: 10px;">
+                                <div class="p" style="grid-column: 1; grid-row: 1; background: var(--arc-surface-muted); border-radius: 10px; padding: 10px 12px;">
+                                    <div class="v" style="gap: 2px;">
+                                        <text class="t trim secondary" style="font-size: 11.5px;">@L(MobileLangResourceKind.WalletCashBalance)</text>
+                                        <text class="t" style="font-size: 15px; font-weight: 600;">@Vm.CashBalanceText</text>
+                                    </div>
+                                </div>
+                                <div class="p" style="grid-column: 2; grid-row: 1; background: var(--arc-surface-muted); border-radius: 10px; padding: 10px 12px;">
+                                    <div class="v" style="gap: 2px;">
+                                        <text class="t trim secondary" style="font-size: 11.5px;">@L(MobileLangResourceKind.WalletGiftBalance)</text>
+                                        <text class="t" style="font-size: 15px; font-weight: 600;">@Vm.GiftBalanceText</text>
+                                    </div>
+                                </div>
+                                <div class="p" style="grid-column: 1; grid-row: 2; background: var(--arc-surface-muted); border-radius: 10px; padding: 10px 12px;">
+                                    <div class="v" style="gap: 2px;">
+                                        <text class="t trim secondary" style="font-size: 11.5px;">@L(MobileLangResourceKind.WalletFrozenAmount)</text>
+                                        <text class="t" style="font-size: 15px; font-weight: 600;">@Vm.FrozenAmountText</text>
+                                    </div>
+                                </div>
+                                <div class="p" style="grid-column: 2; grid-row: 2; background: var(--arc-surface-muted); border-radius: 10px; padding: 10px 12px;">
+                                    <div class="v" style="gap: 2px;">
+                                        <text class="t trim secondary" style="font-size: 11.5px;">@L(MobileLangResourceKind.WalletTotalConsumed)</text>
+                                        <text class="t" style="font-size: 15px; font-weight: 600;">@Vm.TotalConsumedText</text>
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    @* Team Switcher (when bound account belongs to multiple CoWork Teams) *@
+                    @if (Vm.HasMultipleTeams)
+                    {
+                        <div class="p surfaceCard">
+                            <div class="v" style="gap: 10px;">
+                                <text class="t" style="font-size: var(--arc-type-sm); font-weight: 600;">@L(MobileLangResourceKind.WalletBillingTeam)</text>
+                                <div class="wrap" style="gap: 8px;">
+                                    @foreach (var mobileWalletTeamOption in Watch(Vm.TeamOptions))
+                                    {
+                                        Watch(mobileWalletTeamOption);
+                                        <MButton @key="mobileWalletTeamOption" Text="@mobileWalletTeamOption.Label" Variant="@mobileWalletTeamOption.ButtonVariant" Style="padding: 8px 12px;" OnClick="@Run(mobileWalletTeamOption.SelectCommand)" Disabled="@Off(mobileWalletTeamOption.SelectCommand)" />
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    }
+                    @* Direct Recharge Card (hidden on iOS for App Store Guideline 3.1.1 compliance) *@
+                    @if (Vm.ShowRechargeCard)
+                    {
+                        <div data-name="WalletRechargeCard" class="p surfaceCard">
+                            <div class="v" style="gap: 14px;">
+                                <div class="v" style="gap: 4px;">
+                                    <div class="h" style="gap: 8px;">
+                                        <Glyph Icon="@ArcIcons.CreditCard" Size="16" Style="align-self: center; color: var(--arc-accent);" />
+                                        <text class="t" style="align-self: center; font-size: var(--arc-type-base); font-weight: 600;">@L(MobileLangResourceKind.WalletTopUpTitle)</text>
+                                    </div>
+                                    <text class="t wrap-text secondary">@L(MobileLangResourceKind.WalletTopUpHint)</text>
+                                </div>
+                                @if (Vm.HasBlockedNotice)
+                                {
+                                    <MAlert Text="@Vm.BlockedNoticeText" Tone="AlertTone.Warning" />
+                                }
+                                @* Currency Selector *@
+                                @if (Vm.HasMultipleCurrencies)
+                                {
+                                    <div class="v" style="gap: 6px;">
+                                        <text class="t trim secondary" style="font-size: 12px;">@L(MobileLangResourceKind.WalletPayCurrency)</text>
+                                        <div class="wrap" style="gap: 8px;">
+                                            @foreach (var mobileWalletCurrencyOption in Watch(Vm.CurrencyOptions))
+                                            {
+                                                Watch(mobileWalletCurrencyOption);
+                                                <MButton @key="mobileWalletCurrencyOption" Text="@mobileWalletCurrencyOption.Label" Variant="@mobileWalletCurrencyOption.ButtonVariant" Style="padding: 6px 12px;" OnClick="@Run(mobileWalletCurrencyOption.SelectCommand)" Disabled="@Off(mobileWalletCurrencyOption.SelectCommand)" />
+                                            }
+                                        </div>
+                                    </div>
+                                }
+                                @* Preset Amount Grid *@
+                                @if (Vm.HasAmountOptions)
+                                {
+                                    <div class="g" style="grid-template-columns: repeat(3, minmax(0, 1fr)); column-gap: 8px; row-gap: 8px;">
+                                        @foreach (var mobileWalletAmountOption in Watch(Vm.AmountOptions))
+                                        {
+                                            Watch(mobileWalletAmountOption);
+                                            <MButton @key="mobileWalletAmountOption" Variant="@mobileWalletAmountOption.ButtonVariant" Style="padding: 10px 8px;" OnClick="@Run(mobileWalletAmountOption.SelectCommand)" Disabled="@Off(mobileWalletAmountOption.SelectCommand)">
+                                                <div class="v" style="gap: 2px;">
+                                                    <text class="t" style="align-self: center; font-size: 15px; font-weight: 600;">@mobileWalletAmountOption.PrimaryText</text>
+                                                    @if (mobileWalletAmountOption.HasSecondaryText)
+                                                    {
+                                                        <text class="t" style="align-self: center; font-size: 10.5px; opacity: 0.8;">@mobileWalletAmountOption.SecondaryText</text>
+                                                    }
+                                                </div>
+                                            </MButton>
+                                        }
+                                    </div>
+                                }
+                                @* Primary Top Up Button *@
+                                <MButton Name="WalletTopUpButton" OnClick="@Run(Vm.StartRechargeCommand)" Disabled="@(!Vm.CanSubmitRecharge || Off(Vm.StartRechargeCommand))">
+                                    <div class="h" style="gap: 8px;">
+                                        @if (Vm.IsCheckingOut)
+                                        {
+                                            <Spinner Style="align-self: center;" />
+                                        }
+                                        <text class="t" style="align-self: center;">@Vm.RechargeButtonText</text>
+                                        @if (!Vm.IsCheckingOut)
+                                        {
+                                            <Glyph Icon="@ArcIcons.ExternalLink" Size="14" Style="align-self: center;" />
+                                        }
+                                    </div>
+                                </MButton>
+                            </div>
+                        </div>
+                    }
+                    @* Recent / Pending Order Status Card *@
+                    @if (Vm.ShowOrderCard)
+                    {
+                        <div data-name="WalletOrderCard" class="p surfaceCard">
+                            <div class="v" style="gap: 10px;">
+                                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                                    <div class="h" style="align-self: center; grid-column: 1; grid-row: 1; gap: 6px;">
+                                        <text class="t" style="align-self: center; font-size: var(--arc-type-sm); font-weight: 600;">@L(MobileLangResourceKind.WalletOrderTitle)</text>
+                                        @if (Vm.IsPollingOrder)
+                                        {
+                                            <Spinner Style="align-self: center;" />
+                                        }
+                                    </div>
+                                    <MBadge Text="@Vm.ActiveOrderStatusText" IsSmall="true" Variant="@Vm.ActiveOrderStatusTone" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                                </div>
+                                <text class="t trim secondary" style="font-size: 12px;">@Vm.ActiveOrderNo</text>
+                                <text class="t" style="font-size: 14px; font-weight: 600;">@Vm.ActiveOrderAmountText</text>
+                                <div class="g" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 8px;">
+                                    <MButton Text="@L(MobileLangResourceKind.WalletCheckPayment)" Variant="MVariant.Tinted" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(Vm.CheckOrderStatusCommand)" Disabled="@Off(Vm.CheckOrderStatusCommand)" />
+                                    @if (Vm.CanReopenCheckout)
+                                    {
+                                        <MButton Text="@L(MobileLangResourceKind.WalletReopenCheckout)" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.ReopenCheckoutCommand)" Disabled="@Off(Vm.ReopenCheckoutCommand)" />
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    }
+                    @* Open CoWork Web Portal (hidden on iOS to avoid external payment steering links) *@
+                    @if (Vm.ShowExternalPortalButton)
+                    {
+                        <MButton Text="@L(MobileLangResourceKind.WalletOpenCoWork)" Variant="MVariant.Tinted" Name="WalletOpenCoWorkButton" OnClick="@Run(Vm.OpenCoWorkSiteCommand)" Disabled="@Off(Vm.OpenCoWorkSiteCommand)" />
+                    }
+                </div>
+            }
+        </div>
+    </div>
+    <Overlay>
+        <MToast Queue="@Toasts" Name="WalletToast" />
+    </Overlay>
+</MPage>

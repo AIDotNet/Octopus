@@ -1,0 +1,230 @@
+@inherits PageView<ChangesViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage Scrollable="false">
+    <Header>
+        <MNavbar Title="@L(MobileLangResourceKind.ChangesTitle)" ShowBack="true" OnBack="@(() => Execute(Vm.BackCommand))">
+            <Trailing>
+                <MIconButton Icon="@ArcIcons.RefreshCw" Name="RefreshButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.Refresh)" OnClick="@Run(Vm.RefreshCommand)" Disabled="@(!Vm.CanRefresh || Off(Vm.RefreshCommand))" />
+            </Trailing>
+        </MNavbar>
+    </Header>
+    <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto auto minmax(0, 1fr) auto;">
+        <div class="p strip" style="grid-column: 1; grid-row: 1; padding: 5px 14px;">
+            <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                <text data-name="SubtitleText" class="t trim secondary" style="align-self: center; grid-column: 1; grid-row: 1;">@Vm.Subtitle</text>
+                @if (Vm.HasAnyRows)
+                {
+                    <text data-name="CountHeaderText" class="t muted" style="align-self: center; grid-column: 2; grid-row: 1; font-size: var(--arc-type-xs);">@Vm.CountText</text>
+                }
+            </div>
+        </div>
+        @* L1 Proof-First Overview + L2 Category Filter Chips (Phase 2 §4.4 + Phase 5 Step 5C) *@
+        @if (Vm.ShowIntentSummary)
+        {
+            <div data-name="ChangesIntentPanel" class="v" style="grid-column: 1; grid-row: 2; margin: 8px 14px 4px; gap: 8px;">
+                @* Proof-First Verification & Visual Artifacts Card *@
+                @if (Vm.ShowProofCard)
+                {
+                    <div data-name="ChangesProofCard" class="p" style="padding: 10px 12px; border-radius: 12px; background: var(--arc-surface-raised); border-color: var(--arc-border-subtle); border-width: 1px;">
+                        <div class="v" style="gap: 6px;">
+                            @* Row 1: Verification proof status capsule + optional "Run tests" action *@
+                            <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                                <div class="h" style="align-self: center; grid-column: 1; grid-row: 1; gap: 6px;">
+                                    @if (Vm.IsProofPassed)
+                                    {
+                                        <div data-name="ChangesProofPassedPill" class="p" style="padding: 3px 8px; border-radius: 999px; background: var(--arc-success-subtle);">
+                                            <div class="h" style="gap: 4px;">
+                                                <Glyph Icon="@ArcIcons.CircleCheck" Size="12" Style="align-self: center; color: var(--arc-success);" />
+                                                <text class="t" style="align-self: center; font-size: 11px; font-weight: 600; color: var(--arc-success);">@Vm.VerificationBadgeText</text>
+                                            </div>
+                                        </div>
+                                    }
+                                    @if (Vm.IsProofFailed)
+                                    {
+                                        <div data-name="ChangesProofFailedPill" class="p" style="padding: 3px 8px; border-radius: 999px; background: var(--arc-danger-subtle);">
+                                            <div class="h" style="gap: 4px;">
+                                                <Glyph Icon="@ArcIcons.CircleAlert" Size="12" Style="align-self: center; color: var(--arc-danger);" />
+                                                <text class="t" style="align-self: center; font-size: 11px; font-weight: 600; color: var(--arc-danger);">@Vm.VerificationBadgeText</text>
+                                            </div>
+                                        </div>
+                                    }
+                                    @if (Vm.IsProofRunning)
+                                    {
+                                        <div data-name="ChangesProofRunningPill" class="p" style="padding: 3px 8px; border-radius: 999px; background: var(--arc-accent-subtle);">
+                                            <div class="h" style="gap: 4px;">
+                                                <Glyph Icon="@ArcIcons.Clock" Size="12" Style="align-self: center; color: var(--arc-accent);" />
+                                                <text class="t" style="align-self: center; font-size: 11px; font-weight: 600; color: var(--arc-accent);">@Vm.VerificationBadgeText</text>
+                                            </div>
+                                        </div>
+                                    }
+                                    @if (Vm.IsProofNotRun)
+                                    {
+                                        <div data-name="ChangesProofNotRunPill" class="p" style="padding: 3px 8px; border-radius: 999px; background: var(--arc-surface-muted);">
+                                            <div class="h" style="gap: 4px;">
+                                                <Glyph Icon="@ArcIcons.Terminal" Size="12" Style="align-self: center; color: var(--arc-text-muted);" />
+                                                <text class="t" style="align-self: center; font-size: 11px; font-weight: 500; color: var(--arc-text-secondary);">@Vm.VerificationBadgeText</text>
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                                @if (Vm.ShowRunTestsAction)
+                                {
+                                    <Tap Name="ChangesProofRunTestsButton" Class="chipBtn" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.RequestRunTestsCommand)" Disabled="@Off(Vm.RequestRunTestsCommand)">
+                                        <text class="t" style="font-size: 11px;">@L(MobileLangResourceKind.ChangesProofRunTestsAction)</text>
+                                    </Tap>
+                                }
+                            </div>
+                            @* Verification command & pass/fail detail *@
+                            @if (Vm.HasVerificationDetail)
+                            {
+                                <text data-name="ChangesProofDetailText" class="t trim" style="font-size: 12px; font-family: var(--arc-font-mono); color: var(--arc-text-secondary);">@Vm.VerificationDetailText</text>
+                            }
+                            @* Agent intent summary (1-2 lines) *@
+                            @if (Vm.HasAgentIntent)
+                            {
+                                <text data-name="ChangesProofIntentText" class="t wrap-text clamp" style="font-size: 12px; color: var(--arc-foreground); line-clamp: 2;">@Vm.AgentIntentSummary</text>
+                            }
+                            @* Visual artifacts (screenshots / diagrams) horizontal strip *@
+                            @if (Vm.HasVisualArtifacts)
+                            {
+                                <div data-name="ChangesVisualArtifactsRow" class="v" style="gap: 4px;">
+                                    <text class="t" style="font-size: 11px; font-weight: 600; color: var(--arc-text-secondary);">@Vm.VisualArtifactsHeader</text>
+                                    <div class="scroll-x">
+                                        <div class="h" style="gap: 6px;">
+                                            @foreach (var changeVisualArtifactItem in Vm.VisualArtifacts)
+                                            {
+                                                Watch(changeVisualArtifactItem);
+                                                <Tap @key="changeVisualArtifactItem" Class="chipBtn" OnClick="@Run(changeVisualArtifactItem.OpenCommand)" Disabled="@Off(changeVisualArtifactItem.OpenCommand)">
+                                                    <div class="h" style="gap: 4px;">
+                                                        <Glyph Icon="@ArcIcons.Eye" Size="12" Style="align-self: center; color: var(--arc-accent);" />
+                                                        <text class="t" style="align-self: center; font-size: 11px;">@changeVisualArtifactItem.Name</text>
+                                                    </div>
+                                                </Tap>
+                                            }
+                                        </div>
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+                @* Sensitive/config file alert *@
+                @if (Vm.HasSensitiveChanges)
+                {
+                    <div data-name="ChangesSensitiveBanner" class="p" style="padding: 8px 10px; border-radius: 10px; background: var(--arc-warning-subtle);">
+                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 8px;">
+                            <Glyph Icon="@ArcIcons.CircleAlert" Size="15" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-warning);" />
+                            <text class="t wrap-text" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 12px; font-weight: 600; color: var(--arc-warning);">@Vm.SensitiveWarningText</text>
+                        </div>
+                    </div>
+                }
+                @* Action status notice (fetch-back / feedback) *@
+                @if (Vm.HasActionNotice)
+                {
+                    <div data-name="ChangesActionNotice" class="p" style="padding: 8px 10px; border-radius: 10px; background: var(--arc-accent-subtle);">
+                        <text class="t wrap-text" style="font-size: 12px; color: var(--arc-accent);">@Vm.ActionNoticeText</text>
+                    </div>
+                }
+                @* Impact module filter pills *@
+                <div class="scroll-x">
+                    <div class="h" style="gap: 6px;">
+                        <Tap Name="ChangesFilterAllChip" Class="chipBtn @(Vm.IsFilterAll ? "active" : "")" OnClick="@Run(Vm.SelectCategoryCommand, "0")" Disabled="@Off(Vm.SelectCategoryCommand, "0")">
+                            <text class="t">@Vm.FilterAllLabel</text>
+                        </Tap>
+                        @if (Vm.HasCoreRows)
+                        {
+                            <Tap Name="ChangesFilterCoreChip" Class="chipBtn @(Vm.IsFilterCore ? "active" : "")" OnClick="@Run(Vm.SelectCategoryCommand, "1")" Disabled="@Off(Vm.SelectCategoryCommand, "1")">
+                                <text class="t">@Vm.FilterCoreLabel</text>
+                            </Tap>
+                        }
+                        @if (Vm.HasTestRows)
+                        {
+                            <Tap Name="ChangesFilterTestsChip" Class="chipBtn @(Vm.IsFilterTests ? "active" : "")" OnClick="@Run(Vm.SelectCategoryCommand, "2")" Disabled="@Off(Vm.SelectCategoryCommand, "2")">
+                                <text class="t">@Vm.FilterTestsLabel</text>
+                            </Tap>
+                        }
+                        @if (Vm.HasSensitiveRows)
+                        {
+                            <Tap Name="ChangesFilterSensitiveChip" Class="chipBtn attention @(Vm.IsFilterSensitive ? "active" : "")" OnClick="@Run(Vm.SelectCategoryCommand, "3")" Disabled="@Off(Vm.SelectCategoryCommand, "3")">
+                                <text class="t">@Vm.FilterSensitiveLabel</text>
+                            </Tap>
+                        }
+                        @if (Vm.HasDocsRows)
+                        {
+                            <Tap Name="ChangesFilterDocsChip" Class="chipBtn @(Vm.IsFilterDocs ? "active" : "")" OnClick="@Run(Vm.SelectCategoryCommand, "4")" Disabled="@Off(Vm.SelectCategoryCommand, "4")">
+                                <text class="t">@Vm.FilterDocsLabel</text>
+                            </Tap>
+                        }
+                    </div>
+                </div>
+            </div>
+        }
+        @* Client-side instant filter for large change sets (hundreds/thousands of changed files). *@
+        @if (Vm.ShowSearch)
+        {
+            <MTextField Value="@Vm.SearchQuery" ValueChanged="@(text => Vm.SearchQuery = text)" Placeholder="@L(MobileLangResourceKind.ChangesSearchPlaceholder)" Name="SearchField" Class="hostSearch" Style="grid-column: 1; grid-row: 3; margin: 4px 16px;" />
+        }
+        <div class="p fill" style="grid-column: 1; grid-row: 4;">
+            <AwA.Arc.Mobile.PullToRefresh IsRefreshing="@Vm.IsRefreshing" OnRefresh="@(() => Execute(Vm.RefreshCommand))" Disabled="@Off(Vm.RefreshCommand)">
+                @* Virtualized change list: handles hundreds or thousands of modified files smoothly. *@
+                @if (Vm.HasRows)
+                {
+                    <MVirtualList Name="ChangeList" Class="virtualList" Items="@Vm.Rows" Row="@ChangeRow" RowHeight="58" />
+                }
+            </AwA.Arc.Mobile.PullToRefresh>
+            @if (Vm.IsLoading)
+            {
+                <MobileLoadingView Label="@L(MobileLangResourceKind.LoadingChanges)" Variant="MobileLoadingVariant.List" Name="LoadingView" />
+            }
+            @if (Vm.HasError)
+            {
+                <div data-name="ErrorCard" class="p alertCard danger" style="align-self: start; margin: 12px 16px;">
+                    <div class="v" style="gap: 8px;">
+                        <text data-name="ErrorText" class="t wrap-text">@Vm.ErrorText</text>
+                        <MButton Text="@L(MobileLangResourceKind.SessionLoadingRetry)" Variant="MVariant.Tinted" Style="align-self: start;" OnClick="@Run(Vm.RefreshCommand)" Disabled="@Off(Vm.RefreshCommand)" />
+                    </div>
+                </div>
+            }
+            @if (Vm.IsEmpty)
+            {
+                <text data-name="EmptyText" class="t wrap-text muted" style="justify-self: center; align-self: center; margin: 36px 20px; text-align: center;">@L(MobileLangResourceKind.ChangesEmpty)</text>
+            }
+            @if (Vm.IsSearchEmpty)
+            {
+                <text data-name="SearchEmptyText" class="t wrap-text muted" style="justify-self: center; align-self: center; margin: 36px 20px; text-align: center;">@L(MobileLangResourceKind.ChangesSearchEmpty)</text>
+            }
+            @if (Vm.IsNotRepository)
+            {
+                <text data-name="NotRepositoryText" class="t wrap-text muted" style="justify-self: center; align-self: center; margin: 36px 20px; text-align: center;">@L(MobileLangResourceKind.ChangesNotRepository)</text>
+            }
+        </div>
+        @* L3 Bottom Review Closure Action Bar (§4.4) *@
+        @if (Vm.ShowReviewActionBar)
+        {
+            <div data-name="ChangesReviewActionBar" class="p strip" style="grid-column: 1; grid-row: 5; padding: 10px 14px;">
+                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 10px;">
+                    <MButton Text="@L(MobileLangResourceKind.ChangesFeedbackAction)" Name="ChangesFeedbackButton" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(Vm.OpenFeedbackCommand)" Disabled="@Off(Vm.OpenFeedbackCommand)" />
+                    @if (Vm.CanFetchBack)
+                    {
+                        <MButton Text="@L(MobileLangResourceKind.WorkspaceFetchBackAction)" Variant="MVariant.Tinted" Name="ChangesFetchBackButton" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.FetchBackCommand)" Disabled="@(Vm.IsFetchingBack || Off(Vm.FetchBackCommand))" />
+                    }
+                </div>
+            </div>
+        }
+    </div>
+    <Overlay>
+        @if (Once(Vm.IsFeedbackOpen, "ChangesFeedbackSheet"))
+        {
+            <MSheet Name="ChangesFeedbackSheet" Open="@Vm.IsFeedbackOpen" OpenChanged="@(open => Vm.IsFeedbackOpen = open)" Title="@L(MobileLangResourceKind.ChangesFeedbackSheetTitle)">
+                <div class="v" style="margin: 4px 16px 24px; gap: 12px;">
+                    <text class="t trim secondary">@Vm.Subtitle</text>
+                    <MTextArea Value="@Vm.FeedbackText" ValueChanged="@(text => Vm.FeedbackText = text)" Placeholder="@L(MobileLangResourceKind.ChangesFeedbackPlaceholder)" MinLines="3" Name="ChangesFeedbackInput" Style="min-height: 88px;" Label="@L(MobileLangResourceKind.ChangesFeedbackSheetTitle)" />
+                    <MButton Text="@L(MobileLangResourceKind.ChangesFeedbackSend)" Name="ChangesFeedbackSendButton" OnClick="@Run(Vm.SendFeedbackCommand)" Disabled="@(!Vm.CanSendFeedback || Off(Vm.SendFeedbackCommand))" />
+                </div>
+            </MSheet>
+        }
+    </Overlay>
+</MPage>

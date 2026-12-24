@@ -1,0 +1,10 @@
+@inherits ModelView<FolderRowViewModel>
+@{
+    BeginWatch();
+}
+
+<div class="p lbi">
+    <div class="p virtualRow">
+        <MListItem Icon="@ArcIcons.Folder" Text="@Vm.Name" Subtitle="@Vm.Subtitle" ShowChevron="@true" OnClick="@Run(Vm.OpenCommand)" Disabled="@Off(Vm.OpenCommand)" />
+    </div>
+</div>

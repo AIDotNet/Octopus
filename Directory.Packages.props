@@ -40,6 +40,7 @@
         <PackageVersion Include="AwAUI.Text" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.UI" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.Markup" Version="$(AwAUIVersion)" />
+        <PackageVersion Include="AwAUI.Generators" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.Mvvm" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.Controls" Version="$(AwAUIVersion)" />
         <PackageVersion Include="AwAUI.Controls.DataGrid" Version="$(AwAUIVersion)" />

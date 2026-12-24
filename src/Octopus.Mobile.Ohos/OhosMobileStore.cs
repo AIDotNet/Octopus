@@ -144,7 +144,7 @@ internal sealed class FileBackedAesGcmSecretCipher(string secretsDirectory) : IO
 /// HarmonyOS persistent encrypted secret store writing sealed credentials into
 /// <c>DataDirectory/secrets/</c> with 0600 permissions and atomic temp-file replacement.
 /// </summary>
-public sealed class OhosMobileStore : IMobileRemoteStore
+public sealed class OhosMobileStore : IMobileStore
 {
     private const string SecretsFolderName = "secrets";
     private readonly string _secretsDirectory;
@@ -162,12 +162,11 @@ public sealed class OhosMobileStore : IMobileRemoteStore
 
     public string DataDirectory { get; }
 
-    public Task<string?> GetSecretAsync(string name, CancellationToken cancellationToken = default)
+    public Task<string?> GetSecretAsync(string name)
     {
         var path = ResolveSecretPath(name);
         return Task.Run(() =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
             lock (_gate)
             {
                 if (!File.Exists(path))
@@ -188,15 +187,14 @@ public sealed class OhosMobileStore : IMobileRemoteStore
                 var plaintext = _cipher.Decrypt(name, sealedBytes);
                 return plaintext is null ? null : Encoding.UTF8.GetString(plaintext);
             }
-        }, cancellationToken);
+        });
     }
 
-    public Task SetSecretAsync(string name, string? value, CancellationToken cancellationToken = default)
+    public Task SetSecretAsync(string name, string? value)
     {
         var path = ResolveSecretPath(name);
         return Task.Run(() =>
         {
-            cancellationToken.ThrowIfCancellationRequested();
             lock (_gate)
             {
                 if (value is null)
@@ -213,7 +211,7 @@ public sealed class OhosMobileStore : IMobileRemoteStore
                 var sealedBytes = _cipher.Encrypt(name, Encoding.UTF8.GetBytes(value));
                 WriteFileAtomically(path, sealedBytes);
             }
-        }, cancellationToken);
+        });
     }
 
     private string ResolveSecretPath(string name)

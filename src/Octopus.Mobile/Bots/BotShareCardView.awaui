@@ -1,0 +1,79 @@
+@inherits ModelView<BotDetailViewModel>
+@{
+    BeginWatch();
+}
+
+<div class="v" style="margin: 6px 18px 22px; gap: 18px;">
+    @* Showcase Poster Card (图14) *@
+    <div data-name="SharePosterCard" class="p" style="border-radius: 28px; padding: 28px 22px 26px; box-shadow: var(--bot-home-glass-shadow); @Css("background", Vm.ShareCardBackground)">
+        <div class="v" style="justify-self: center;">
+            @* Portrait Frame *@
+            <div class="p" style="align-self: center; width: 168px; height: 168px; border-radius: 28px; background: #101218; border-color: #ffffff24; border-width: 1px; overflow: hidden;">
+                <div class="p">
+                    @if (Vm.UsesAppLogo)
+                    {
+                        <div class="p" style="padding: 26px;">
+                            <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; object-fit: contain;" />
+                        </div>
+                    }
+                    @if (!Vm.UsesAppLogo)
+                    {
+                        <div class="p" style="@Css("background", Vm.BotAvatarBrush)">
+                            <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 64px; font-weight: 700;">@Vm.BotInitial</text>
+                        </div>
+                    }
+                </div>
+            </div>
+            @* Speech Bubble Connector Dot *@
+            <div class="p" style="align-self: center; width: 12px; height: 12px; border-radius: 6px; background: white; margin: -6px 14px 0 0;"></div>
+            @* Floating Speech Bubble Intro *@
+            <div class="p" style="align-self: center; width: 100%; border-radius: 20px; background: white; padding: 14px 18px; margin: -2px 6px 0; max-width: 296px; box-shadow: var(--bot-share-bubble-shadow);">
+                <div class="v" style="gap: 6px;">
+                    <text class="t wrap-text" style="color: #2b1826; font-size: 13.5px; line-height: 20px; font-weight: 500;">@Vm.ShareCardGreetingText</text>
+                    @if (Vm.HasSoul)
+                    {
+                        <text class="t wrap-text clamp" style="color: #645260; font-size: 11.5px; line-height: 17px; line-clamp: 2;">@Vm.SoulSummary</text>
+                    }
+                </div>
+            </div>
+        </div>
+    </div>
+    @* 4 Theme Indicator Dots (• • • •) *@
+    <div class="h" style="align-self: center; gap: 8px;">
+        <Tap Name="ShareThemeDot0" Class="shareThemeDot @(Vm.ShareCardDot0Active ? "active" : "")" Style="align-self: center;" Label="@L(MobileLangResourceKind.BotShareCardTheme)" OnClick="@Run(Vm.SelectShareCardTheme0Command)" Disabled="@Off(Vm.SelectShareCardTheme0Command)" />
+        <Tap Name="ShareThemeDot1" Class="shareThemeDot @(Vm.ShareCardDot1Active ? "active" : "")" Style="align-self: center;" Label="@L(MobileLangResourceKind.BotShareCardTheme)" OnClick="@Run(Vm.SelectShareCardTheme1Command)" Disabled="@Off(Vm.SelectShareCardTheme1Command)" />
+        <Tap Name="ShareThemeDot2" Class="shareThemeDot @(Vm.ShareCardDot2Active ? "active" : "")" Style="align-self: center;" Label="@L(MobileLangResourceKind.BotShareCardTheme)" OnClick="@Run(Vm.SelectShareCardTheme2Command)" Disabled="@Off(Vm.SelectShareCardTheme2Command)" />
+        <Tap Name="ShareThemeDot3" Class="shareThemeDot @(Vm.ShareCardDot3Active ? "active" : "")" Style="align-self: center;" Label="@L(MobileLangResourceKind.BotShareCardTheme)" OnClick="@Run(Vm.SelectShareCardTheme3Command)" Disabled="@Off(Vm.SelectShareCardTheme3Command)" />
+    </div>
+    @* Bottom Circular Action Row (图14) *@
+    <div class="g" style="margin: 2px 4px 0; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr) minmax(0, 1fr); column-gap: 8px;">
+        <div class="v" style="justify-self: center; grid-column: 1; grid-row: 1; gap: 7px;">
+            <Tap Name="ShareCopyLinkBtn" Class="shareCircleAction" Style="align-self: center;" Label="@L(MobileLangResourceKind.BotShareCardCopyLink)" OnClick="@Run(Vm.CopyShareLinkCommand)" Disabled="@(!Vm.HasShareLink || Off(Vm.CopyShareLinkCommand))">
+                <Glyph Icon="@ArcIcons.Link" Size="20" Style="color: var(--arc-foreground);" />
+            </Tap>
+            <text class="t" style="align-self: center; font-size: 11.5px; color: var(--arc-text-secondary); text-align: center;">@L(MobileLangResourceKind.BotShareCardCopyLink)</text>
+        </div>
+        <div class="v" style="justify-self: center; grid-column: 2; grid-row: 1; gap: 7px;">
+            <Tap Name="ShareCopyInviteBtn" Class="shareCircleAction" Style="align-self: center;" Label="@L(MobileLangResourceKind.BotShareCardCopyInvite)" OnClick="@Run(Vm.CopyShareCardInviteCommand)" Disabled="@Off(Vm.CopyShareCardInviteCommand)">
+                <Glyph Icon="@ArcIcons.MessageCircle" Size="20" Style="color: var(--arc-foreground);" />
+            </Tap>
+            <text class="t" style="align-self: center; font-size: 11.5px; color: var(--arc-text-secondary); text-align: center;">@L(MobileLangResourceKind.BotShareCardCopyInvite)</text>
+        </div>
+        <div class="v" style="justify-self: center; grid-column: 3; grid-row: 1; gap: 7px;">
+            <Tap Name="ShareCycleThemeBtn" Class="shareCircleAction" Style="align-self: center;" Label="@L(MobileLangResourceKind.BotShareCardTheme)" OnClick="@Run(Vm.CycleShareCardThemeCommand)" Disabled="@Off(Vm.CycleShareCardThemeCommand)">
+                <Glyph Icon="@ArcIcons.Sparkles" Size="20" Style="color: var(--arc-foreground);" />
+            </Tap>
+            <text class="t" style="align-self: center; font-size: 11.5px; color: var(--arc-text-secondary); text-align: center;">@L(MobileLangResourceKind.BotShareCardTheme)</text>
+        </div>
+        <div class="v" style="justify-self: center; grid-column: 4; grid-row: 1; gap: 7px;">
+            <Tap Name="ShareOpenPersonaBtn" Class="shareCircleAction" Style="align-self: center;" Label="@L(MobileLangResourceKind.BotShareCardPersona)" OnClick="@Run(Vm.OpenPersonaFromShareCardCommand)" Disabled="@Off(Vm.OpenPersonaFromShareCardCommand)">
+                <Glyph Icon="@ArcIcons.Heart" Size="20" Style="color: var(--arc-foreground);" />
+            </Tap>
+            <text class="t" style="align-self: center; font-size: 11.5px; color: var(--arc-text-secondary); text-align: center;">@L(MobileLangResourceKind.BotShareCardPersona)</text>
+        </div>
+    </div>
+    @if (!Vm.HasShareLink)
+    {
+        <text class="t" style="align-self: center; font-size: 11.5px; color: var(--arc-text-muted); text-align: center;">@L(MobileLangResourceKind.BotShareCardNoLink)</text>
+    }
+</div>

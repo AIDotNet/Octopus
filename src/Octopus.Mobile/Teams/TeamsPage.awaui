@@ -1,0 +1,104 @@
+@inherits PageView<TeamsViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage>
+    <Header>
+        <MNavbar Title="@L(MobileLangResourceKind.TeamsSpacesHeader)" ShowBack="true" OnBack="@(() => Execute(Vm.BackCommand))">
+            <Trailing>
+                @if (Vm.IsSignedIn)
+                {
+                    <MIconButton Icon="@ArcIcons.RefreshCw" Name="TeamsRefreshButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.Refresh)" OnClick="@Run(Vm.RefreshCommand)" Disabled="@(Vm.IsLoading || Off(Vm.RefreshCommand))" />
+                }
+            </Trailing>
+        </MNavbar>
+    </Header>
+    <div class="v" style="margin: 8px 0 32px; gap: 16px;">
+        @if (Vm.IsSignedOut)
+        {
+            <div data-name="TeamsSignedOutCard" class="p surfaceCard" style="margin: 0 16px;">
+                <div class="v" style="gap: 10px;">
+                    <text class="t wrap-text" style="font-size: var(--arc-type-base); font-weight: 600;">@L(MobileLangResourceKind.TeamsSignedOutTitle)</text>
+                    <text class="t wrap-text secondary">@L(MobileLangResourceKind.TeamsSignedOutHint)</text>
+                    <MButton Text="@L(MobileLangResourceKind.SignInTitle)" Name="TeamsSignInButton" OnClick="@Run(Vm.SignInCommand)" />
+                </div>
+            </div>
+        }
+        @if (Vm.HasError)
+        {
+            <div data-name="TeamsErrorCard" class="p alertCard danger" style="margin: 0 16px;">
+                <div class="v" style="gap: 8px;">
+                    <text class="t wrap-text" style="color: var(--arc-danger);">@Vm.ErrorText</text>
+                    <MButton Text="@L(MobileLangResourceKind.SessionLoadingRetry)" Variant="MVariant.Tinted" Style="align-self: start;" OnClick="@Run(Vm.RefreshCommand)" Disabled="@(Vm.IsLoading || Off(Vm.RefreshCommand))" />
+                </div>
+            </div>
+        }
+        @if (Vm.ShowLoadingPlaceholder)
+        {
+            <MobileLoadingView Label="@L(MobileLangResourceKind.WalletStatusLoading)" Variant="MobileLoadingVariant.List" Name="TeamsLoadingView" />
+        }
+        @if (Vm.HasSpaces)
+        {
+            <MListGroup Header="@L(MobileLangResourceKind.TeamsTitle)" Name="TeamSpacesGroup">
+                @foreach (var space in Watch(Vm.Spaces))
+                {
+                    <MListItem @key="space" Icon="@space.Icon" Text="@space.Name" Subtitle="@space.Subtitle" OnClick="@Run(Vm.ChooseSpaceCommand, space)">
+                        <Trailing>
+                            @if (space.IsActive)
+                            {
+                                <Glyph Icon="@ArcIcons.Check" Size="18" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                            }
+                        </Trailing>
+                    </MListItem>
+                }
+            </MListGroup>
+        }
+        @if (Vm.HasMachines)
+        {
+            <MListGroup Header="@Vm.MachinesHeader" Name="TeamMachinesGroup">
+                @foreach (var machine in Watch(Vm.Machines))
+                {
+                    <MListItem @key="machine" Icon="@machine.Icon" Text="@machine.Name" Subtitle="@machine.Subtitle" ShowChevron="true" OnClick="@Run(Vm.OpenMachineCommand, machine)" Disabled="@(Vm.OpeningMachineId is not null)">
+                        <Trailing>
+                            @if (Vm.OpeningMachineId == machine.Machine.Id)
+                            {
+                                <Spinner Style="justify-self: center; align-self: center;" />
+                            }
+                            else
+                            {
+                                <div class="p pill compact @(machine.IsOnline ? "success" : "")" style="align-self: center;">
+                                    <text class="t">@machine.StatusText</text>
+                                </div>
+                            }
+                        </Trailing>
+                    </MListItem>
+                }
+            </MListGroup>
+        }
+        @if (Vm.HasNoMachines)
+        {
+            <div class="p emptyCard" style="margin: 0 16px;">
+                <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.TeamsMachinesEmpty)</text>
+            </div>
+        }
+        @if (Vm.HasSessions)
+        {
+            <MListGroup Header="@L(MobileLangResourceKind.TeamsSessionsHeader)" Name="TeamSessionsGroup">
+                @foreach (var session in Watch(Vm.Sessions))
+                {
+                    <MListItem @key="session" Icon="@ArcIcons.MessageSquare" Text="@session.Title" Subtitle="@session.Subtitle" ShowChevron="true" OnClick="@Run(Vm.OpenSessionCommand, session)" Disabled="@(Vm.OpeningMachineId is not null)">
+                        <Trailing>
+                            @if (session.HasPending)
+                            {
+                                <div class="p pill compact waiting" style="align-self: center;">
+                                    <text class="t">@session.PendingText</text>
+                                </div>
+                            }
+                        </Trailing>
+                    </MListItem>
+                }
+            </MListGroup>
+        }
+    </div>
+</MPage>

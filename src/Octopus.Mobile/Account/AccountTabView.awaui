@@ -1,0 +1,164 @@
+@inherits ModelView<AccountPageViewModel>
+@{
+    BeginWatch();
+    var updater = Watch(Vm.Updater);
+}
+
+@* "我的" (Me / Account) content extracted verbatim from AccountPage (design: octopus-mobile-inbox-tab-spec.md §12). *@
+<div class="v" style="margin: 4px 0 32px; gap: 16px;">
+    @* Signed-in identity card *@
+    @if (Vm.IsSignedIn)
+    {
+        <div data-name="ProfileCard" class="p surfaceCard" style="margin: 0 16px;">
+            <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px;">
+                <div class="p avatarCircle" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;">
+                    <text class="t" style="justify-self: center; align-self: center; font-size: 18px;">@Vm.AccountInitial</text>
+                </div>
+                <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                    <text data-name="ProfileAccountName" class="t trim" style="font-size: var(--arc-type-lg); font-weight: 600;">@Vm.AccountName</text>
+                    <text class="t trim secondary">@Vm.ServerHostDisplay</text>
+                </div>
+                <div class="p pill success" style="align-self: center; grid-column: 3; grid-row: 1;">
+                    <text class="t">@L(MobileLangResourceKind.MeStatusOnline)</text>
+                </div>
+            </div>
+        </div>
+    }
+    @* CoWork Wallet card *@
+    @if (Vm.ShowWalletCard)
+    {
+        <div data-name="MeWalletCard" class="p surfaceCard" style="margin: 0 16px;">
+            <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px;">
+                <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 40px; height: 40px; border-radius: 12px; background: var(--arc-surface-muted);">
+                    <Glyph Icon="@LucideGlyphs.Wallet" Size="18" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                </div>
+                <Tap Style="align-self: center; grid-column: 2; grid-row: 1; background: transparent; border-width: 0; padding: 0;" OnClick="@Run(Vm.OpenWalletCommand)" Disabled="@Off(Vm.OpenWalletCommand)">
+                    <div class="v" style="gap: 2px;">
+                        <div class="h" style="gap: 8px;">
+                            <text class="t" style="align-self: center; font-size: var(--arc-type-base); font-weight: 600;">@L(MobileLangResourceKind.WalletTitle)</text>
+                            <text data-name="MeWalletBalanceText" class="t" style="align-self: center; font-size: var(--arc-type-lg); font-weight: 700; color: var(--arc-accent);">@Vm.WalletBalanceDisplay</text>
+                        </div>
+                        <text class="t trim secondary" style="font-size: 12px;">@Vm.WalletSubtitle</text>
+                    </div>
+                </Tap>
+                <MButton Text="@Vm.WalletActionText" Name="MeWalletTopUpButton" Style="align-self: center; grid-column: 3; grid-row: 1; padding: 8px 14px;" OnClick="@Run(Vm.OpenWalletCommand)" Disabled="@Off(Vm.OpenWalletCommand)" />
+            </div>
+        </div>
+    }
+    @* 2x2 Desktop Feature Modules Grid *@
+    <div data-name="MeQuickModulesGrid" class="g" style="margin: 0 16px; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); grid-template-rows: auto auto; align-content: start; column-gap: 10px; row-gap: 10px;">
+        <Tap Name="MeUsageTile" Class="meModuleTile" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(Vm.OpenUsageCommand)" Disabled="@Off(Vm.OpenUsageCommand)">
+            <div class="v" style="gap: 7px;">
+                <div class="p meTileIcon" style="align-self: start;">
+                    <Glyph Icon="@ArcIcons.ChartBar" Size="16" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                </div>
+                <div class="v" style="gap: 1px;">
+                    <text class="t trim" style="font-weight: 600; font-size: var(--arc-type-sm);">@L(MobileLangResourceKind.MeModuleUsage)</text>
+                    <text class="t trim secondary" style="font-size: 11px;">@L(MobileLangResourceKind.MeModuleUsageHint)</text>
+                </div>
+            </div>
+        </Tap>
+        <Tap Name="MeTunnelsTile" Class="meModuleTile" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.OpenTunnelsCommand)" Disabled="@Off(Vm.OpenTunnelsCommand)">
+            <div class="v" style="gap: 7px;">
+                <div class="p meTileIcon" style="align-self: start;">
+                    <Glyph Icon="@ArcIcons.Link" Size="16" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                </div>
+                <div class="v" style="gap: 1px;">
+                    <text class="t trim" style="font-weight: 600; font-size: var(--arc-type-sm);">@L(MobileLangResourceKind.MeModuleTunnels)</text>
+                    <text class="t trim secondary" style="font-size: 11px;">@L(MobileLangResourceKind.MeModuleTunnelsHint)</text>
+                </div>
+            </div>
+        </Tap>
+        <Tap Name="MeDesktopSettingsTile" Class="meModuleTile" Style="grid-column: 1; grid-row: 2;" OnClick="@Run(Vm.OpenDesktopSettingsCommand)" Disabled="@Off(Vm.OpenDesktopSettingsCommand)">
+            <div class="v" style="gap: 7px;">
+                <div class="p meTileIcon" style="align-self: start;">
+                    <Glyph Icon="@ArcIcons.SlidersHorizontal" Size="16" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                </div>
+                <div class="v" style="gap: 1px;">
+                    <text class="t trim" style="font-weight: 600; font-size: var(--arc-type-sm);">@L(MobileLangResourceKind.MeModuleDesktopSettings)</text>
+                    <text class="t trim secondary" style="font-size: 11px;">@L(MobileLangResourceKind.MeModuleDesktopSettingsHint)</text>
+                </div>
+            </div>
+        </Tap>
+        <Tap Name="MeQuickSearchTile" Class="meModuleTile" Style="grid-column: 2; grid-row: 2;" OnClick="@Run(Vm.OpenQuickSearchCommand)" Disabled="@Off(Vm.OpenQuickSearchCommand)">
+            <div class="v" style="gap: 7px;">
+                <div class="p meTileIcon" style="align-self: start;">
+                    <Glyph Icon="@ArcIcons.Search" Size="16" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                </div>
+                <div class="v" style="gap: 1px;">
+                    <text class="t trim" style="font-weight: 600; font-size: var(--arc-type-sm);">@L(MobileLangResourceKind.MeModuleQuickSearch)</text>
+                    <text class="t trim secondary" style="font-size: 11px;">@L(MobileLangResourceKind.MeModuleQuickSearchHint)</text>
+                </div>
+            </div>
+        </Tap>
+    </div>
+    @* Account & server management *@
+    <MListGroup Header="@L(MobileLangResourceKind.MeSectionAccount)" Name="MeConnectionGroup">
+        @if (Vm.HasAccountWeb)
+        {
+            <MListItem Icon="@ArcIcons.ExternalLink" Text="@L(MobileLangResourceKind.MeManageWeb)" Subtitle="@Vm.ServerHostDisplay" ShowChevron="@true" Name="MeManageWebRow" OnClick="@Run(Vm.OpenAccountWebCommand)" Disabled="@Off(Vm.OpenAccountWebCommand)" />
+        }
+        <MListItem Icon="@ArcIcons.Users" Text="@L(MobileLangResourceKind.TeamsTitle)" Subtitle="@L(MobileLangResourceKind.TeamsEntrySubtitle)" ShowChevron="@true" Name="MeTeamsRow" OnClick="@Run(Vm.OpenTeamsCommand)" Disabled="@Off(Vm.OpenTeamsCommand)" />
+        <MListItem Icon="@ArcIcons.Server" Text="@L(MobileLangResourceKind.MeSwitchCustom)" Subtitle="@L(MobileLangResourceKind.MeSwitchCustomHint)" ShowChevron="@true" Name="MeCustomServerRow" OnClick="@Run(Vm.OpenCustomServerCommand)" Disabled="@Off(Vm.OpenCustomServerCommand)" />
+    </MListGroup>
+    @* App preferences, opt-in diagnostics & updates *@
+    <div class="v" style="gap: 10px;">
+        <MListGroup Header="@L(MobileLangResourceKind.MeSectionAbout)" Name="MeSettingsGroup">
+            <MListItem Icon="@ArcIcons.Settings" Text="@L(MobileLangResourceKind.SettingsTitle)" Subtitle="@L(MobileLangResourceKind.SettingsEntrySubtitle)" ShowChevron="@true" Name="MeSettingsRow" OnClick="@Run(Vm.OpenSettingsCommand)" Disabled="@Off(Vm.OpenSettingsCommand)" />
+            <MListItem Icon="@ArcIcons.FileText" Text="@L(MobileLangResourceKind.DiagnosticsTitle)" Subtitle="@L(MobileLangResourceKind.DiagnosticsEntrySubtitle)" ShowChevron="@true" Name="MeDiagnosticsRow" OnClick="@Run(Vm.OpenDiagnosticsCommand)" Disabled="@Off(Vm.OpenDiagnosticsCommand)">
+                <Trailing>
+                    <MBadge Text="@Vm.DiagnosticsBadgeText" IsSmall="true" Variant="@Vm.DiagnosticsBadgeVariant" Style="justify-self: center; align-self: center;" />
+                </Trailing>
+            </MListItem>
+            @if (updater.IsSupported)
+            {
+                <MListItem Icon="@ArcIcons.RefreshCw" Text="@L(MobileLangResourceKind.UpdateRowTitle)" Subtitle="@updater.StatusText" Name="MeUpdateRow" OnClick="@Run(updater.ActCommand)" Disabled="@Off(updater.ActCommand)">
+                    <Trailing>
+                        <div class="p">
+                            @if (updater.IsBusy)
+                            {
+                                <Spinner Style="justify-self: center; align-self: center;" />
+                            }
+                            @if (!string.IsNullOrEmpty(updater.ActionText))
+                            {
+                                <div class="p pill action" style="align-self: center;">
+                                    <text class="t">@updater.ActionText</text>
+                                </div>
+                            }
+                        </div>
+                    </Trailing>
+                </MListItem>
+            }
+            @if (updater.HasNews)
+            {
+                <MListItem Icon="@ArcIcons.Info" Text="@L(MobileLangResourceKind.UpdateNotes)" Subtitle="@updater.OfferedMetaText" ShowChevron="@true" Name="MeUpdateNotesRow" OnClick="@Run(updater.OpenNotesCommand)" Disabled="@Off(updater.OpenNotesCommand)" />
+            }
+        </MListGroup>
+        @if (updater.IsDownloading)
+        {
+            <div data-name="MeUpdateProgressCard" class="p surfaceCard" style="margin: 0 16px;">
+                <div class="v" style="gap: 8px;">
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                        <text class="t trim secondary" style="align-self: center; grid-column: 1; grid-row: 1;">@updater.ProgressDetailText</text>
+                        <Tap Name="MeCancelDownloadButton" Class="inlineLinkBtn" Style="align-self: center; grid-column: 2; grid-row: 1; color: var(--arc-danger);" OnClick="@Run(updater.CancelDownloadCommand)" Disabled="@Off(updater.CancelDownloadCommand)">
+                            <text class="t">@L(MobileLangResourceKind.Cancel)</text>
+                        </Tap>
+                    </div>
+                    <Meter Value="@updater.ProgressPercent" Class="updateProgress" />
+                </div>
+            </div>
+        }
+    </div>
+    @* Sign out & permanent account deletion *@
+    @if (Vm.IsSignedIn)
+    {
+        <div class="v" style="margin: 0 16px; gap: 10px;">
+            @if (Vm.HasDeleteAccountError)
+            {
+                <MAlert Text="@Vm.DeleteAccountErrorText" Tone="AlertTone.Danger" Name="MeDeleteAccountErrorAlert" />
+            }
+            <MButton Text="@L(MobileLangResourceKind.SignOut)" Variant="MVariant.Tinted" Name="MeSignOutButton" Style="color: var(--arc-danger);" OnClick="@Run(Vm.OpenAccountCommand)" Disabled="@Off(Vm.OpenAccountCommand)" />
+            <MButton Text="@L(MobileLangResourceKind.DeleteAccount)" Variant="MVariant.Plain" Name="MeDeleteAccountButton" Style="color: var(--arc-danger);" OnClick="@Run(Vm.RequestDeleteAccountCommand)" Disabled="@Off(Vm.RequestDeleteAccountCommand)" />
+        </div>
+    }
+</div>

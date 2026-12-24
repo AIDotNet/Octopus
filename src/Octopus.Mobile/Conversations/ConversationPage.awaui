@@ -1,0 +1,969 @@
+@inherits PageView<ConversationViewModel>
+@{
+    BeginWatch();
+    var workspaceMenu = Watch(Vm.WorkspaceMenu);
+    var voice = Watch(Vm.Voice);
+    var composer = Watch(Vm.Composer);
+    UseEffect(Attach, EveryBuild);
+}
+
+<MPage Scrollable="false" KeepsSafeArea="@(!IsEmbedded)">
+    <Header>
+        @if (!IsEmbedded)
+        {
+        <div class="v">
+            <SessionTopBar Vm="@workspaceMenu" />
+            @* Slim 32px Cross-Device Context Strip (shown only for delegated / cross-device sessions, design/29 §5.5) *@
+            @if (workspaceMenu.ShowCrossDeviceStrip)
+            {
+                <div data-name="CrossDeviceContextStrip" class="p" style="background: var(--arc-surface-muted); border-color: var(--arc-border-subtle); border-width: 1px 0; padding: 5px 12px;">
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 8px;">
+                        @if (workspaceMenu.HasOrigin)
+                        {
+                            <text class="t trim" style="align-self: center; grid-column: 1; grid-row: 1; font-size: 11.5px; color: var(--arc-accent);">@workspaceMenu.OriginText</text>
+                        }
+                        @if (workspaceMenu.HasParentSession)
+                        {
+                            <Tap Class="plainHit" Style="grid-column: 2; grid-row: 1; padding: 2px 6px;" OnClick="@Run(workspaceMenu.JumpToParentSessionCommand)" Disabled="@Off(workspaceMenu.JumpToParentSessionCommand)">
+                                <div class="h" style="gap: 3px;">
+                                    <Glyph Icon="@ArcIcons.ArrowUp" Size="11" Style="align-self: center; color: var(--arc-accent);" />
+                                    <text class="t" style="align-self: center; font-size: 11.5px; font-weight: 600; color: var(--arc-accent);">@L(MobileLangResourceKind.SessionBackToParent)</text>
+                                </div>
+                            </Tap>
+                        }
+                        @if (workspaceMenu.HasShortBranch)
+                        {
+                            <Tap Class="plainHit" Style="grid-column: 3; grid-row: 1; padding: 2px 6px;" OnClick="@Run(workspaceMenu.OpenBranchesCommand)" Disabled="@Off(workspaceMenu.OpenBranchesCommand)">
+                                <div class="h" style="gap: 3px;">
+                                    <Glyph Icon="@ArcIcons.GitBranch" Size="11" Style="align-self: center; color: var(--arc-text-secondary);" />
+                                    <text class="t trim" style="align-self: center; font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-secondary); max-width: 96px;">@workspaceMenu.ShortBranchName</text>
+                                </div>
+                            </Tap>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+        }
+    </Header>
+    @* The floating frosted capsule composer sits over the timeline inside the page content (not Page.Footer) so AvoidKeyboard shrinks the entire viewport and keeps the composer directly above the keyboard while messages scroll cleanly behind it. GlassBackdrop.Mode="Brush" (no Source) renders the translucent glazed GlassCard without per-frame GPU backdrop readback/blur stalls while scrolling or streaming. *@
+    <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);">
+        @* Conversation-level error banner stays pinned above the timeline viewport so reconnect is immediately reachable even at the bottom of long threads. *@
+        @if (Vm.HasError)
+        {
+            <div data-name="ErrorBanner" class="p alertCard danger" style="@BannerMargin">
+                <div class="v" style="gap: 8px;">
+                    <text data-name="ErrorBannerText" class="t wrap-text" style="color: var(--arc-danger);">@Vm.ErrorText</text>
+                    <MButton Text="@L(MobileLangResourceKind.ConversationReconnect)" Variant="MVariant.Tinted" Name="ReloadButton" Style="align-self: start;" OnClick="@Run(Vm.ReloadCommand)" Disabled="@Off(Vm.ReloadCommand)" />
+                </div>
+            </div>
+        }
+        <div class="p fill" style="grid-column: 1; grid-row: 2;">
+            @* Timeline: pinned to the bottom until the person scrolls up; bottom margin tracks the floating bottom dock height. *@
+            <MArea Name="TimelineScroll" Class="p scroll-y" Ref="@_timelineScroll" OnPress="@OnTimelinePressed" OnRelease="@_pin.OnPointerUpCapture" OnCancel="@_pin.OnPointerCancel" OnLongPress="@_hold.OnLongPress">
+                <div data-name="TimelineContentStack" class="v" style="@TimelineMargin">
+                    @* Non-blocking foreground resume sync indicator when returning directly into an open conversation *@
+                    @if (Vm.IsResuming)
+                    {
+                        <div data-name="ConversationResumeSyncPill" class="p resumeSyncPill" style="align-self: center;">
+                            <div class="h" style="gap: 6px;">
+                                <Spinner Size="12" Style="align-self: center;" />
+                                <text class="t" style="align-self: center; font-size: var(--arc-type-xs); font-weight: 600; color: var(--arc-accent);">@L(MobileLangResourceKind.ResumeSyncing)</text>
+                            </div>
+                        </div>
+                    }
+                    @if (Vm.ShowEarlierServerNotice)
+                    {
+                        <text data-name="EarlierNotice" class="t muted" style="align-self: center; font-size: var(--arc-type-xs); text-align: center;">@L(MobileLangResourceKind.ConversationEarlier)</text>
+                    }
+                    @if (Vm.HasHiddenEarlier)
+                    {
+                        <MButton Text="@Vm.LoadEarlierVisibleText" Variant="MVariant.Tinted" Name="LoadEarlierVisibleButton" Style="align-self: center;" OnClick="@Run(Vm.LoadEarlierVisibleCommand)" Disabled="@Off(Vm.LoadEarlierVisibleCommand)" />
+                    }
+                    @if (Vm.ShowInitialLoading)
+                    {
+                        <SessionLoadingView LocationText="@Vm.Location" Mode="SessionLoadingMode.Conversation" RetryCommand="@Vm.ReloadCommand" StatusText="@Vm.LoadingHeadline" Name="LoadingView" />
+                    }
+                    @if (Vm.IsEmpty)
+                    {
+                        <text data-name="EmptyNotice" class="t muted" style="align-self: center; text-align: center; margin: 32px 0;">@L(MobileLangResourceKind.ConversationEmpty)</text>
+                    }
+                    <div data-name="Timeline" class="v" style="gap: 14px;">
+                        @foreach (var entry in Watch(Vm.DisplayedEntries))
+                        {
+                            <ConversationEntryView @key="entry" Vm="@entry" Owner="@Vm" />
+                        }
+                    </div>
+                </div>
+            </MArea>
+            @* Floating bottom dock: scroll-to-bottom button, collapsible trays, and Liquid Glass capsule composer. *@
+            <div data-name="BottomDockWrapper" class="v" @ref="_dock" style="@DockMarginStyle">
+                @if (_pin.ShowsReturn)
+                {
+                    <Tap Name="ScrollToBottomButton" OnClick="@(_ => ScrollToBottomOnEntry())" Class="scrollDownCircle" Style="align-self: end; margin: 0 4px 2px 0;" Label="@L(MobileLangResourceKind.ConversationScrollToBottom)">
+                        <Glyph Icon="@ArcIcons.ChevronDown" Size="16" Style="color: var(--arc-text-secondary);" />
+                    </Tap>
+                }
+                <div data-name="BottomDockContent" class="v" style="gap: 6px;">
+                    @* Docked workflow task list tray above the composer (collapsed to 1-line progress bar by default on mobile). *@
+                    @if (Vm.HasTasks)
+                    {
+                        <div data-name="TaskListTray" class="p taskTray">
+                            <div class="v">
+                                <Tap Name="TaskListToggle" Class="plainHit" Style="padding: 8px 12px;" Label="@L(MobileLangResourceKind.ConversationTaskToggle)" OnClick="@Run(Vm.ToggleTaskListCommand)" Disabled="@Off(Vm.ToggleTaskListCommand)">
+                                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto auto; column-gap: 8px;">
+                                        <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 14px; height: 14px;">
+                                            @if (Vm.HasRunningTasks)
+                                            {
+                                                <Spinner Size="12" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                            }
+                                            @if (Vm.IsAllTasksCompleted)
+                                            {
+                                                <Glyph Icon="@ArcIcons.CircleCheck" Size="13" Style="justify-self: center; align-self: center; color: var(--arc-success);" />
+                                            }
+                                            @if (Vm.HasFailedTasks)
+                                            {
+                                                <Glyph Icon="@ArcIcons.CircleAlert" Size="13" Style="justify-self: center; align-self: center; color: var(--arc-danger);" />
+                                            }
+                                            @if (Vm.IsTasksIdlePending)
+                                            {
+                                                <Glyph Icon="@ArcIcons.Circle" Size="12" Style="justify-self: center; align-self: center; color: var(--arc-text-muted); opacity: 0.65;" />
+                                            }
+                                        </div>
+                                        <text data-name="TaskListHeadline" class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 13px; font-weight: 600;">@Vm.TaskTrayHeadline</text>
+                                        <div class="p taskRatioBadge @(Vm.IsAllTasksCompleted ? "done" : "")" style="align-self: center; grid-column: 3; grid-row: 1;">
+                                            <text data-name="TaskListRatio" class="t">@Vm.TaskRatioText</text>
+                                        </div>
+                                        <Glyph Icon="@ArcIcons.ChevronDown" Size="12" Class="disclosure-chevron-up @(Vm.IsTaskListExpanded ? "expanded" : "")" Style="justify-self: center; align-self: center; grid-column: 4; grid-row: 1; color: var(--arc-text-muted);" />
+                                    </div>
+                                </Tap>
+                                <Meter Value="@Vm.TaskProgressPercent" Class="taskHairline @(Vm.IsAllTasksCompleted ? "done" : "")" />
+                                @if (Vm.IsTaskListExpanded)
+                                {
+                                    <div data-name="TaskListBody" class="p fill" style="border-color: var(--arc-border-subtle); border-width: 1px 0 0;">
+                                        <div class="p scroll-y" style="max-height: 220px;">
+                                            <div data-name="TaskListItems" class="v" style="margin: 6px 8px; gap: 3px;">
+                                                @foreach (var conversationWorkflowTask in Watch(Vm.Tasks))
+                                                {
+                                                    Watch(conversationWorkflowTask);
+                                                    <div @key="conversationWorkflowTask" class="p taskRow @(conversationWorkflowTask.IsInProgress ? "active" : "") @(conversationWorkflowTask.IsCompleted ? "done" : "") @(conversationWorkflowTask.IsFailed ? "failed" : "")">
+                                                        <div class="g" style="grid-template-columns: auto auto auto minmax(0, 1fr) auto; column-gap: 7px;">
+                                                            <div class="p taskRail @(conversationWorkflowTask.IsInProgress ? "active" : "") @(conversationWorkflowTask.IsCompleted ? "done" : "") @(conversationWorkflowTask.IsFailed ? "failed" : "")" style="justify-self: center; grid-column: 1; grid-row: 1;"></div>
+                                                            <div class="p" style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1; width: 14px; height: 14px;">
+                                                                @if (conversationWorkflowTask.IsInProgress)
+                                                                {
+                                                                    <Spinner Size="12" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                                                }
+                                                                @if (conversationWorkflowTask.IsCompleted)
+                                                                {
+                                                                    <Glyph Icon="@ArcIcons.CircleCheck" Size="13" Style="justify-self: center; align-self: center; color: var(--arc-success);" />
+                                                                }
+                                                                @if (conversationWorkflowTask.IsFailed)
+                                                                {
+                                                                    <Glyph Icon="@ArcIcons.CircleAlert" Size="13" Style="justify-self: center; align-self: center; color: var(--arc-danger);" />
+                                                                }
+                                                                @if (conversationWorkflowTask.IsPending)
+                                                                {
+                                                                    <Glyph Icon="@ArcIcons.Circle" Size="12" Style="justify-self: center; align-self: center; color: var(--arc-text-muted); opacity: 0.55;" />
+                                                                }
+                                                            </div>
+                                                            <text class="t taskIndex @(conversationWorkflowTask.IsInProgress ? "active" : "")" style="align-self: center; grid-column: 3; grid-row: 1;">@conversationWorkflowTask.DisplayId</text>
+                                                            <div class="v" style="align-self: center; grid-column: 4; grid-row: 1; gap: 1px;">
+                                                                <text class="t wrap-text clamp taskTitle @(conversationWorkflowTask.IsInProgress ? "active" : "") @(conversationWorkflowTask.IsCompleted ? "done" : "") @(conversationWorkflowTask.IsFailed ? "failed" : "")" style="line-clamp: 2;">@conversationWorkflowTask.Title</text>
+                                                                @if (conversationWorkflowTask.HasActiveForm)
+                                                                {
+                                                                    <text class="t trim muted" style="font-size: 11px;">@conversationWorkflowTask.ActiveForm</text>
+                                                                }
+                                                            </div>
+                                                            <div class="h" style="align-self: center; grid-column: 5; grid-row: 1; gap: 4px;">
+                                                                @if (conversationWorkflowTask.IsInProgress)
+                                                                {
+                                                                    <div class="p" style="padding: 2px 6px; border-radius: var(--arc-radius-pill); background: var(--arc-accent-subtle);">
+                                                                        <text class="t" style="font-size: 10.5px; font-weight: 600; color: var(--arc-accent);">@L(MobileLangResourceKind.ConversationTaskInProgress)</text>
+                                                                    </div>
+                                                                }
+                                                                @if (conversationWorkflowTask.HasOwner)
+                                                                {
+                                                                    <div class="p" style="padding: 1px 5px; border-radius: 4px; background: var(--arc-surface-muted);">
+                                                                        <text class="t" style="font-family: var(--arc-font-mono); font-size: 10px; color: var(--arc-text-secondary);">@conversationWorkflowTask.Owner</text>
+                                                                    </div>
+                                                                }
+                                                                @if (conversationWorkflowTask.HasBlockedBy)
+                                                                {
+                                                                    <div class="p" style="padding: 1px 5px; border-radius: 4px; background: var(--arc-warning-subtle);">
+                                                                        <text class="t" style="font-size: 10px; color: var(--arc-warning);">@conversationWorkflowTask.BlockedByText</text>
+                                                                    </div>
+                                                                }
+                                                            </div>
+                                                        </div>
+                                                    </div>
+                                                }
+                                            </div>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+                    @* Docked queued prompts tray above the composer: shows count + preview when collapsed, expands for full management. *@
+                    @if (Vm.HasQueued)
+                    {
+                        <div data-name="QueuedPromptsTray" class="p queueTray">
+                            <div class="v">
+                                <div class="g" style="margin: 6px 10px 6px 12px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                                    <Tap Name="QueueToggle" Class="plainHit" Style="grid-column: 1; grid-row: 1; padding: 2px 0;" Label="@L(MobileLangResourceKind.ConversationQueueToggle)" OnClick="@Run(Vm.ToggleQueueExpandedCommand)" Disabled="@Off(Vm.ToggleQueueExpandedCommand)">
+                                        <div class="g" style="grid-template-columns: auto auto minmax(0, 1fr) auto; column-gap: 7px;">
+                                            <Glyph Icon="@ArcIcons.Clock" Size="13" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-accent);" />
+                                            <text data-name="QueuedText" class="t" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 12.5px; font-weight: 600;">@Vm.QueuedText</text>
+                                            @if (Vm.ShowCollapsedQueuePreview)
+                                            {
+                                                <text class="t trim muted" style="align-self: center; grid-column: 3; grid-row: 1; font-size: 12px;">@Vm.FirstQueuedPreview</text>
+                                            }
+                                            <Glyph Icon="@ArcIcons.ChevronDown" Size="12" Class="disclosure-chevron-up @(Vm.IsQueueExpanded ? "expanded" : "")" Style="justify-self: center; align-self: center; grid-column: 4; grid-row: 1; color: var(--arc-text-muted);" />
+                                        </div>
+                                    </Tap>
+                                    @if (Vm.HasQueuedDetails)
+                                    {
+                                        <Tap Name="ClearQueueButton" Class="queueChipBtn" Style="grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.ConversationQueueClear)" OnClick="@Run(Vm.RequestClearQueuedCommand)" Disabled="@Off(Vm.RequestClearQueuedCommand)">
+                                            <div class="h" style="gap: 4px;">
+                                                <Glyph Icon="@ArcIcons.Trash2" Size="11" Style="align-self: center; color: var(--arc-danger);" />
+                                                <text class="t" style="align-self: center; font-size: 11.5px; color: var(--arc-danger);">@L(MobileLangResourceKind.ConversationQueueClear)</text>
+                                            </div>
+                                        </Tap>
+                                    }
+                                </div>
+                                @if (Vm.IsQueueExpanded)
+                                {
+                                    <div data-name="QueuedPromptsBody" class="p" style="border-color: var(--arc-border-subtle); border-width: 1px 0 0;">
+                                        <div class="v">
+                                            @if (Vm.ShowQueueLegacyHint)
+                                            {
+                                                <text data-name="QueueLegacyHint" class="t wrap-text muted" style="font-size: 12px; margin: 8px 12px;">@L(MobileLangResourceKind.ConversationQueueLegacyHint)</text>
+                                            }
+                                            @if (Vm.HasQueuedDetails)
+                                            {
+                                                <div class="p scroll-y" style="max-height: 220px;">
+                                                    <div data-name="QueuedPromptsList" class="v" style="margin: 8px 10px; gap: 6px;">
+                                                        @foreach (var conversationQueuedPrompt in Watch(Vm.QueuedPrompts))
+                                                        {
+                                                            Watch(conversationQueuedPrompt);
+                                                            <div @key="conversationQueuedPrompt" class="p queueRow">
+                                                                <div class="v" style="gap: 7px;">
+                                                                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+                                                                        <div class="p queueIndex @(conversationQueuedPrompt.IsNext ? "next" : "")" style="justify-self: center; align-self: start; grid-column: 1; grid-row: 1; margin: 1px 0 0;">
+                                                                            <text class="t" style="justify-self: center; align-self: center;">@conversationQueuedPrompt.PositionText</text>
+                                                                        </div>
+                                                                        <text class="t wrap-text clamp" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 13px; line-clamp: 2;">@conversationQueuedPrompt.PreviewText</text>
+                                                                        @if (conversationQueuedPrompt.HasAttachments)
+                                                                        {
+                                                                            <div class="p" style="align-self: start; grid-column: 3; grid-row: 1; padding: 2px 6px; border-radius: 6px; background: var(--arc-surface); border-color: var(--arc-border-subtle); border-width: 1px;">
+                                                                                <div class="h" style="align-self: center; gap: 3px;">
+                                                                                    <Glyph Icon="@ArcIcons.Paperclip" Size="11" Style="align-self: center; color: var(--arc-text-muted);" />
+                                                                                    <text class="t" style="align-self: center; font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-secondary);">@conversationQueuedPrompt.AttachmentCount.ToString()</text>
+                                                                                </div>
+                                                                            </div>
+                                                                        }
+                                                                    </div>
+                                                                    <div class="wrap" style="gap: 6px;">
+                                                                        <Tap Class="queueSendNowBtn" Label="@L(MobileLangResourceKind.ConversationSendNow)" OnClick="@Run(Vm.SendQueuedNowCommand, conversationQueuedPrompt)" Disabled="@Off(Vm.SendQueuedNowCommand, conversationQueuedPrompt)">
+                                                                            <div class="h" style="gap: 4px;">
+                                                                                <Glyph Icon="@ArcIcons.Zap" Size="11" Style="align-self: center; color: var(--arc-accent);" />
+                                                                                <text class="t" style="align-self: center; font-size: 11.5px; font-weight: 600; color: var(--arc-accent);">@L(MobileLangResourceKind.ConversationSendNow)</text>
+                                                                            </div>
+                                                                        </Tap>
+                                                                        @if (conversationQueuedPrompt.CanMoveUp)
+                                                                        {
+                                                                            <Tap Class="queueChipBtn" Label="@L(MobileLangResourceKind.ConversationQueueMoveUp)" OnClick="@Run(Vm.MoveQueuedUpCommand, conversationQueuedPrompt)" Disabled="@Off(Vm.MoveQueuedUpCommand, conversationQueuedPrompt)">
+                                                                                <Glyph Icon="@ArcIcons.ArrowUp" Size="12" Style="color: var(--arc-text-secondary);" />
+                                                                            </Tap>
+                                                                        }
+                                                                        @if (conversationQueuedPrompt.CanMoveDown)
+                                                                        {
+                                                                            <Tap Class="queueChipBtn" Label="@L(MobileLangResourceKind.ConversationQueueMoveDown)" OnClick="@Run(Vm.MoveQueuedDownCommand, conversationQueuedPrompt)" Disabled="@Off(Vm.MoveQueuedDownCommand, conversationQueuedPrompt)">
+                                                                                <Glyph Icon="@ArcIcons.ArrowDown" Size="12" Style="color: var(--arc-text-secondary);" />
+                                                                            </Tap>
+                                                                        }
+                                                                        <Tap Class="queueChipBtn" Label="@L(MobileLangResourceKind.ConversationQueueEdit)" OnClick="@Run(Vm.EditQueuedCommand, conversationQueuedPrompt)" Disabled="@Off(Vm.EditQueuedCommand, conversationQueuedPrompt)">
+                                                                            <div class="h" style="gap: 3px;">
+                                                                                <Glyph Icon="@ArcIcons.PenLine" Size="11" Style="align-self: center; color: var(--arc-text-secondary);" />
+                                                                                <text class="t" style="align-self: center; font-size: 11.5px; color: var(--arc-text-secondary);">@L(MobileLangResourceKind.ConversationQueueEdit)</text>
+                                                                            </div>
+                                                                        </Tap>
+                                                                        <Tap Class="queueDangerBtn" Label="@L(MobileLangResourceKind.ConversationQueueRemove)" OnClick="@Run(Vm.RemoveQueuedCommand, conversationQueuedPrompt)" Disabled="@Off(Vm.RemoveQueuedCommand, conversationQueuedPrompt)">
+                                                                            <Glyph Icon="@ArcIcons.X" Size="12" Style="color: var(--arc-danger);" />
+                                                                        </Tap>
+                                                                    </div>
+                                                                </div>
+                                                            </div>
+                                                        }
+                                                    </div>
+                                                </div>
+                                            }
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+                    @* / command and skill suggestions for a leading query, floating right above the glass capsule. *@
+                    <MArea Name="CommandStrip" OnPress="@OnSuggestionPressed" Class="@(Vm.IsCommandStripOpen ? "scroll-x" : "scroll-x hidden")">
+                        <div class="h" style="gap: 6px;">
+                            @foreach (var conversationSlashCommand in Watch(Vm.CommandSuggestions))
+                            {
+                                <Tap @key="conversationSlashCommand" Class="optionChip" OnClick="@(_ => InsertThenFocus(Vm.InsertSlashCommandCommand, conversationSlashCommand))" Disabled="@Off(Vm.InsertSlashCommandCommand, conversationSlashCommand)">
+                                    <div class="v" style="gap: 1px;">
+                                        <div class="h" style="gap: 5px;">
+                                            <text class="t" style="font-size: 13px; font-weight: 600;">@conversationSlashCommand.DisplayName</text>
+                                            @if (conversationSlashCommand.IsSkill)
+                                            {
+                                                <div class="p" style="align-self: center; padding: 2px 4px; border-radius: 4px; background: var(--arc-accent-subtle);">
+                                                    <Glyph Icon="@ArcIcons.Sparkles" Size="10" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                                </div>
+                                            }
+                                        </div>
+                                        <text class="t trim secondary" style="font-size: 11px; max-width: 180px;">@conversationSlashCommand.Description</text>
+                                    </div>
+                                </Tap>
+                            }
+                        </div>
+                    </MArea>
+                    @* Multi-category @ mention picker floating right above the glass capsule: Devices · Agents · Sessions · Files · Skills. *@
+                    @if (Vm.IsMentionStripOpen)
+                    {
+                        <MArea Name="MentionPanel" OnPress="@OnSuggestionPressed" Class="p">
+                            <MGlass Radius="18" Padding="8px 8px 6px">
+                                <div class="v" style="gap: 6px;">
+                                    @* Category switcher tabs *@
+                                    <div data-name="MentionCategoryScroll" class="scroll-x">
+                                        <div data-name="MentionCategoryTabs" class="h" style="gap: 4px;">
+                                            @foreach (var mentionCategoryTab in Watch(Vm.MentionCategories))
+                                            {
+                                                Watch(mentionCategoryTab);
+                                                <Tap @key="mentionCategoryTab" Class="mentionCategoryChip @(mentionCategoryTab.IsSelected ? "active" : "")" OnClick="@(_ => InsertThenFocus(Vm.SelectMentionCategoryCommand, mentionCategoryTab))" Disabled="@Off(Vm.SelectMentionCategoryCommand, mentionCategoryTab)">
+                                                    <text class="t" style="font-size: 11.5px; font-weight: 600;">@mentionCategoryTab.DisplayLabel</text>
+                                                </Tap>
+                                            }
+                                        </div>
+                                    </div>
+                                    <div class="p" style="height: 1px; background: var(--arc-border-subtle);"></div>
+                                    @* Vertical scrollable mention candidates *@
+                                    <div data-name="MentionStrip" class="@(Vm.IsMentionStripOpen ? "" : "hidden") p scroll-y" style="max-height: 208px;">
+                                        <div class="v" style="gap: 2px;">
+                                            <div class="v" style="gap: 2px;">
+                                                @foreach (var conversationMentionTarget in Watch(Vm.MentionSuggestions))
+                                                {
+                                                    <Tap @key="conversationMentionTarget" Class="mentionRow" OnClick="@(_ => InsertThenFocus(Vm.InsertMentionCommand, conversationMentionTarget))" Disabled="@Off(Vm.InsertMentionCommand, conversationMentionTarget)">
+                                                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                                                            <div class="p mentionIconTile" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;">
+                                                                <div class="p">
+                                                                    @if (conversationMentionTarget.HasAgentIcon)
+                                                                    {
+                                                                        <div class="mark" style="justify-self: center; align-self: center;"><AgentIcon AgentId="@conversationMentionTarget.AgentId" AgentName="@conversationMentionTarget.Name" Size="16" /></div>
+                                                                    }
+                                                                    @if (conversationMentionTarget.ShowCloudIcon)
+                                                                    {
+                                                                        <Glyph Icon="@ArcIcons.Cloud" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                                                    }
+                                                                    @if (conversationMentionTarget.ShowMonitorIcon)
+                                                                    {
+                                                                        <Glyph Icon="@ArcIcons.Monitor" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                                                    }
+                                                                    @if (conversationMentionTarget.IsFile)
+                                                                    {
+                                                                        <Glyph Icon="@ArcIcons.FileCode" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                                                    }
+                                                                    @if (conversationMentionTarget.IsSkill)
+                                                                    {
+                                                                        <Glyph Icon="@ArcIcons.Sparkles" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                                                    }
+                                                                </div>
+                                                            </div>
+                                                            <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                                                                <text class="t trim" style="font-size: 13.5px; font-weight: 600;">@conversationMentionTarget.DisplayName</text>
+                                                                @if (conversationMentionTarget.HasSubtitle)
+                                                                {
+                                                                    <text class="t trim secondary" style="font-size: 11px;">@conversationMentionTarget.Subtitle</text>
+                                                                }
+                                                            </div>
+                                                            @if (conversationMentionTarget.HasKindBadge)
+                                                            {
+                                                                <div class="p mentionKindBadge @(conversationMentionTarget.IsDeviceAgent ? "device" : "") @(conversationMentionTarget.IsSession ? "session" : "") @(conversationMentionTarget.IsAgent ? "agent" : "")" style="align-self: center; grid-column: 3; grid-row: 1;">
+                                                                    <text class="t">@conversationMentionTarget.KindBadge</text>
+                                                                </div>
+                                                            }
+                                                        </div>
+                                                    </Tap>
+                                                }
+                                            </div>
+                                            @if (Vm.IsMentionFilesLoading)
+                                            {
+                                                <div class="h" style="align-self: center; margin: 8px 0; gap: 6px;">
+                                                    <Spinner Size="13" Style="align-self: center;" />
+                                                    <text class="t trim secondary" style="align-self: center; font-size: 12px;">@L(MobileLangResourceKind.LoadingFiles)</text>
+                                                </div>
+                                            }
+                                            @if (Vm.IsMentionCategoryEmpty)
+                                            {
+                                                <text data-name="MentionCategoryEmptyHint" class="t trim secondary" style="align-self: center; font-size: 12px; margin: 10px 0;">@L(MobileLangResourceKind.MentionEmptyCategory)</text>
+                                            }
+                                        </div>
+                                    </div>
+                                </div>
+                            </MGlass>
+                        </MArea>
+                    }
+                    @* Pre-send banner when the draft includes direct cross-device machine/root-session dispatch targets *@
+                    @if (Vm.HasDirectDispatchMentions)
+                    {
+                        <div data-name="DirectDispatchHintBanner" class="p dispatchBanner">
+                            <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 8px;">
+                                <Glyph Icon="@ArcIcons.Monitor" Size="14" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-accent);" />
+                                <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 12px; font-weight: 500; color: var(--arc-accent);">@Vm.DirectDispatchBannerText</text>
+                            </div>
+                        </div>
+                    }
+                    @* Post-send confirmation banner with 1-tap jump to the dispatched remote device session *@
+                    @if (Vm.HasLastDispatchedTask)
+                    {
+                        <div data-name="DispatchedTaskBanner" class="p dispatchBanner done">
+                            <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto auto; column-gap: 8px;">
+                                <Glyph Icon="@ArcIcons.CircleCheck" Size="15" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-success);" />
+                                <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 12.5px; font-weight: 600; color: var(--arc-foreground);">@Vm.LastDispatchedSummary</text>
+                                <Tap Name="OpenDispatchedSessionButton" Class="inlineLinkBtn" Style="align-self: center; grid-column: 3; grid-row: 1; padding: 3px 8px;" OnClick="@Run(Vm.OpenDispatchedSessionCommand)" Disabled="@Off(Vm.OpenDispatchedSessionCommand)">
+                                    <text class="t" style="font-size: 12px; font-weight: 600; color: var(--arc-success);">@L(MobileLangResourceKind.MentionDispatchedOpen)</text>
+                                </Tap>
+                                <Tap Name="DismissDispatchedBannerButton" Class="inlineLinkBtn" Style="align-self: center; grid-column: 4; grid-row: 1; padding: 4px;" Label="@L(MobileLangResourceKind.Cancel)" OnClick="@Run(Vm.DismissDispatchedBannerCommand)" Disabled="@Off(Vm.DismissDispatchedBannerCommand)">
+                                    <Glyph Icon="@ArcIcons.X" Size="12" Style="color: var(--arc-text-secondary);" />
+                                </Tap>
+                            </div>
+                        </div>
+                    }
+                    @* Why the microphone cannot be used right now, with the way to the voice settings. *@
+                    @if (voice.HasProblem)
+                    {
+                        <div data-name="VoiceProblemBanner" class="p voiceProblem">
+                            <div class="g" style="grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 4px;">
+                                <text data-name="VoiceProblemText" class="t wrap-text" style="align-self: center; grid-column: 1; grid-row: 1; font-size: 12.5px;">@voice.ProblemText</text>
+                                <Tap Name="VoiceProblemSettings" Class="inlineLinkBtn" Style="align-self: center; grid-column: 2; grid-row: 1;" OnClick="@Run(voice.OpenSettingsCommand)" Disabled="@Off(voice.OpenSettingsCommand)">
+                                    <text class="t">@L(MobileLangResourceKind.VoiceOpenSettings)</text>
+                                </Tap>
+                                <Tap Class="inlineLinkBtn" Style="align-self: center; grid-column: 3; grid-row: 1;" Label="@L(MobileLangResourceKind.Cancel)" OnClick="@Run(voice.DismissProblemCommand)" Disabled="@Off(voice.DismissProblemCommand)">
+                                    <Glyph Icon="@ArcIcons.X" Size="12" />
+                                </Tap>
+                            </div>
+                        </div>
+                    }
+                    @* Upload progress indicator while sending an image or file to the host. *@
+                    @if (Vm.IsUploading)
+                    {
+                        <div data-name="UploadStatusRow" class="g" style="margin: 0 6px; grid-template-columns: auto minmax(0, 1fr); column-gap: 6px;">
+                            <Spinner Size="12" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;" />
+                            <text data-name="UploadStatusText" class="t trim secondary" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 12px;">@Vm.UploadText</text>
+                        </div>
+                    }
+                    @* Contextual active-turn controls when a draft exists so the user can still Stop or interrupt & Send Now. *@
+                    @if (Vm.ShowActiveTurnDraftActions)
+                    {
+                        <div data-name="ActiveTurnActionBar" class="h" style="align-self: end; gap: 6px;">
+                            <Tap Name="DraftStopButton" Class="queueChipBtn" Label="@L(MobileLangResourceKind.ConversationStop)" OnClick="@Run(Vm.CancelCommand)" Disabled="@Off(Vm.CancelCommand)">
+                                <div class="h" style="gap: 4px;">
+                                    <Glyph Icon="@ArcIcons.Square" Size="10" Style="align-self: center; color: var(--arc-text-secondary);" />
+                                    <text class="t" style="align-self: center; font-size: 11.5px; font-weight: 500; color: var(--arc-text-secondary);">@L(MobileLangResourceKind.ConversationStop)</text>
+                                </div>
+                            </Tap>
+                            <Tap Name="DraftSendNowButton" Class="queueSendNowBtn" Label="@L(MobileLangResourceKind.ConversationSendNow)" OnClick="@Run(Vm.SendNowCommand)" Disabled="@(!Vm.CanSendNow || Off(Vm.SendNowCommand))">
+                                <div class="h" style="gap: 4px;">
+                                    <Glyph Icon="@ArcIcons.Zap" Size="11" Style="align-self: center; color: var(--arc-accent);" />
+                                    <text class="t" style="align-self: center; font-size: 11.5px; font-weight: 600; color: var(--arc-accent);">@L(MobileLangResourceKind.ConversationSendNow)</text>
+                                </div>
+                            </Tap>
+                        </div>
+                    }
+                    @* Floating Liquid Glass capsule composer: prompt field on top, action toolbar below. *@
+                    <MGlass Name="ComposerBar" Class="composerGlass" Radius="22" Padding="8px 8px 6px 12px">
+                        <div class="v" style="gap: 6px;">
+                            @* Quoted message text waiting to go out with the next prompt: scrollable cards above the input. *@
+                            @if (Vm.HasQuotes)
+                            {
+                                <div class="v" style="gap: 5px;">
+                                    @if (Vm.HasMultipleQuotes)
+                                    {
+                                        <div class="g" style="margin: 0 2px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                                            <text class="t" style="align-self: center; grid-column: 1; grid-row: 1; font-size: 11.5px; font-weight: 500; color: var(--arc-text-secondary);">@Vm.QuotesHeaderText</text>
+                                            <Tap Class="inlineLinkBtn" Style="align-self: center; grid-column: 2; grid-row: 1; padding: 1px 4px;" OnClick="@Run(Vm.ClearQuotesCommand)" Disabled="@Off(Vm.ClearQuotesCommand)">
+                                                <text class="t" style="font-size: 11.5px; color: var(--arc-text-muted);">@L(MobileLangResourceKind.ConversationClearQuotes)</text>
+                                            </Tap>
+                                        </div>
+                                    }
+                                    <div class="p scroll-y" style="max-height: 136px;">
+                                        @if (Vm.HasQuotes)
+                                        {
+                                            <div data-name="QuoteStrip" class="v" style="gap: 6px;">
+                                                @foreach (var conversationQuoteItem in Watch(Vm.Quotes))
+                                                {
+                                                    <div @key="conversationQuoteItem" class="p pendingAttachChip" style="padding: 6px 4px 6px 10px;">
+                                                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto auto; column-gap: 7px;">
+                                                            <div class="p" style="justify-self: center; grid-column: 1; grid-row: 1; width: 3px; border-radius: 1.5px; margin: 1px 0; background: var(--arc-accent);"></div>
+                                                            <text class="t wrap-text clamp" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 12.5px; line-height: 17px; color: var(--arc-text-secondary); line-clamp: 2;">@conversationQuoteItem.CollapsedText</text>
+                                                            @if (conversationQuoteItem.HasLineCount)
+                                                            {
+                                                                <div class="p" style="align-self: center; grid-column: 3; grid-row: 1; padding: 1px 5px; border-radius: 4px; background: var(--arc-surface);">
+                                                                    <text class="t" style="font-size: 10.5px; color: var(--arc-text-muted);">@conversationQuoteItem.LineCountLabel</text>
+                                                                </div>
+                                                            }
+                                                            <Tap Class="inlineLinkBtn" Style="align-self: center; grid-column: 4; grid-row: 1; padding: 4px 8px;" Label="@L(MobileLangResourceKind.ConversationRemoveQuote)" OnClick="@Run(Vm.RemoveQuoteCommand, conversationQuoteItem)" Disabled="@Off(Vm.RemoveQuoteCommand, conversationQuoteItem)">
+                                                                <Glyph Icon="@ArcIcons.X" Size="12" Style="color: var(--arc-text-muted);" />
+                                                            </Tap>
+                                                        </div>
+                                                    </div>
+                                                }
+                                            </div>
+                                        }
+                                    </div>
+                                </div>
+                            }
+                            @* Staged image & file attachment chips waiting to go out with the next prompt. *@
+                            <div data-name="PendingAttachmentsStrip" class="@(Vm.HasPendingAttachments ? "" : "hidden") scroll-x">
+                                <div class="h" style="gap: 6px;">
+                                    @foreach (var conversationAttachmentItem in Watch(Vm.PendingAttachments))
+                                    {
+                                        <div @key="conversationAttachmentItem" class="p pendingAttachChip">
+                                            <div class="h" style="align-self: center; gap: 5px;">
+                                                <Glyph Icon="@conversationAttachmentItem.Icon" Size="13" Style="align-self: center; color: var(--arc-accent);" />
+                                                <text class="t trim" style="align-self: center; font-size: 12px; max-width: 160px;">@conversationAttachmentItem.Name</text>
+                                                <Tap Class="inlineLinkBtn" Style="align-self: center; padding: 2px 4px; min-width: 32px; min-height: 32px;" Label="@L(MobileLangResourceKind.ConversationRemoveAttachment)" OnClick="@Run(Vm.RemoveAttachmentCommand, conversationAttachmentItem)" Disabled="@Off(Vm.RemoveAttachmentCommand, conversationAttachmentItem)">
+                                                    <Glyph Icon="@ArcIcons.X" Size="12" Style="color: var(--arc-text-muted);" />
+                                                </Tap>
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                            @* Two-row composer: the prompt field gets the full card width on top, the action buttons sit on a toolbar row below. *@
+                            <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto; align-content: start; row-gap: 2px;">
+                                @* Borderless multi-line composer inside the frosted glass card; '@' triggers inline mention strip. *@
+                                <div class="g" style="grid-column: 1; grid-row: 1; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                                    <div class="p" style="grid-column: 1; grid-row: 1;">
+                                        @if (!voice.IsVoiceMode)
+                                        {
+                                            <MTextArea Ref="@_prompt" Value="@Vm.PromptText" ValueChanged="@Vm.EditPrompt" Placeholder="@Vm.EffectiveComposerPlaceholder" MinLines="2" HighlightSpans="@MentionHighlights" CaretChanged="@(caret => OnPromptCaret(_prompt, caret))" OnKeyDown="@OnPromptKeyDown" FocusChanged="@OnPromptFocus" Name="PromptField" Class="composerPromptField @(Vm.IsPromptMultiline ? "multiline" : "")" Style="font-size: 15px; line-height: 22px; min-height: 60px; max-height: 164px;" />
+                                        }
+                                        @* WeChat-style expand button, pinned to the top-right corner once the prompt spans several lines. *@
+                                        @if (Vm.IsPromptMultiline)
+                                        {
+                                            <Tap Name="ExpandComposerButton" Class="composerExpandBtn" Style="justify-self: end; align-self: start; margin: 2px 0 0;" Label="@L(MobileLangResourceKind.ConversationExpandComposer)" OnClick="@Run(Vm.OpenExpandedComposerCommand)" Disabled="@Off(Vm.OpenExpandedComposerCommand)">
+                                                <Glyph Icon="@ArcIcons.Maximize2" Size="15" Style="color: var(--arc-text-muted);" />
+                                            </Tap>
+                                        }
+                                    </div>
+                                    @* Tap-to-fill pill for native ACP follow-up prompt suggestions (Codex, Claude Code, etc.). *@
+                                    @if (Vm.ShowPromptSuggestion)
+                                    {
+                                        <Tap Name="PromptSuggestionAcceptButton" Class="promptSuggestionBtn" Style="align-self: start; grid-column: 2; grid-row: 1; margin: 4px 0 0;" Label="@L(MobileLangResourceKind.ConversationAcceptPromptSuggestion)" OnClick="@Run(Vm.AcceptPromptSuggestionCommand)" Disabled="@Off(Vm.AcceptPromptSuggestionCommand)">
+                                            <div class="h" style="gap: 4px;">
+                                                <Glyph Icon="@ArcIcons.Sparkles" Size="12" Style="align-self: center; color: var(--arc-accent);" />
+                                                <text class="t" style="align-self: center; font-size: 12px; font-weight: 600; color: var(--arc-accent);">@L(MobileLangResourceKind.ConversationPromptSuggestionFill)</text>
+                                            </div>
+                                        </Tap>
+                                    }
+                                </div>
+                                @* Toolbar row: '+' menu (keyboard toggle in voice mode), model/effort + permission icon cluster, then Stop / Send. *@
+                                <div data-name="ComposerToolbarRow" class="g" style="grid-column: 1; grid-row: 2; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 4px;">
+                                    <div class="p" style="align-self: center; grid-column: 1; grid-row: 1;">
+                                        @if (!voice.IsVoiceMode)
+                                        {
+                                            <div class="p">
+                                                @if (Vm.CanOpenPlusMenu)
+                                                {
+                                                    <MIconButton Icon="@ArcIcons.Plus" Name="AttachButton" Style="justify-self: start; align-self: center;" Label="@L(MobileLangResourceKind.ConversationPlusMenu)" OnClick="@Run(Vm.OpenAttachPickerCommand)" Disabled="@(!Vm.IsPlusButtonEnabled || Off(Vm.OpenAttachPickerCommand))" />
+                                                }
+                                            </div>
+                                        }
+                                        @if (voice.IsVoiceMode)
+                                        {
+                                            <MIconButton Icon="@ArcIcons.Keyboard" Name="KeyboardModeButton" Style="justify-self: start; align-self: center;" Label="@L(MobileLangResourceKind.VoiceSwitchToKeyboard)" OnClick="@Run(voice.ToggleVoiceModeCommand)" Disabled="@Off(voice.ToggleVoiceModeCommand)" />
+                                        }
+                                    </div>
+                                    @* Compact Model + Effort trigger with the permission icon tucked directly to its right. *@
+                                    @if (!voice.IsVoiceMode)
+                                    {
+                                        <div data-name="ModelPermissionCluster" class="g" style="justify-self: start; align-self: center; grid-column: 2; grid-row: 1; grid-template-columns: minmax(0, 1fr) auto; column-gap: 2px;">
+                                            @if (Vm.ShowInlineModelTrigger)
+                                            {
+                                                <Tap Name="ModelEffortTrigger" Class="inlineModelPill" Style="justify-self: start; align-self: center; grid-column: 1; grid-row: 1;" Label="@L(MobileLangResourceKind.ConversationModel)" OnClick="@Run(Vm.OpenComposerSettingsCommand)" Disabled="@Off(Vm.OpenComposerSettingsCommand)">
+                                                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 5px;">
+                                                        <div class="mark" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;"><ModelIconView IconKey="@Vm.SelectedModelIconKey" Size="14" /></div>
+                                                        <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 12.5px; font-weight: 500; color: var(--arc-text-secondary);">@Vm.CompactModelLabel</text>
+                                                        @if (Vm.HasCompactEffortLabel)
+                                                        {
+                                                            <text class="t" style="align-self: center; grid-column: 3; grid-row: 1; font-size: 11.5px; color: var(--arc-text-muted);">@Vm.CompactEffortLabel</text>
+                                                        }
+                                                    </div>
+                                                </Tap>
+                                            }
+                                            @if (Vm.ShowInlinePermissionTrigger)
+                                            {
+                                                <Tap Name="PermissionModeTrigger" Class="inlinePermissionIcon @(Vm.HasActiveModeBadge ? "active" : "") @(Vm.IsPermissionDanger ? "danger" : "")" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" Label="@Vm.PermissionModeAccessibilityName" OnClick="@Run(Vm.OpenModePickerCommand)" Disabled="@Off(Vm.OpenModePickerCommand)">
+                                                    <Glyph Icon="@Vm.PermissionModeIcon" Size="14" />
+                                                </Tap>
+                                            }
+                                        </div>
+                                    }
+                                    @* Pressed, held, dragged and released: ConversationPage.axaml.cs reports the finger to Voice. *@
+                                    @if (voice.IsVoiceMode)
+                                    {
+                                        <div data-name="HoldToTalkBar" @onpointerdown="OnTalkPressed" @onpointermove="OnTalkMoved" @onpointerup="OnTalkReleased" @onpointercancel="OnTalkCancelled" class="p holdToTalk @(voice.IsRecording ? "pressed" : "")" style="grid-column: 2; grid-row: 1;" aria-label="@L(MobileLangResourceKind.VoiceHoldToTalk)">
+                                            <text class="t" style="justify-self: center; align-self: center;">@voice.HoldText</text>
+                                        </div>
+                                    }
+                                    @* Primary circular action: Stop when active & empty; Send (queue when active) otherwise. *@
+                                    <div class="p" style="align-self: center; grid-column: 3; grid-row: 1;">
+                                        @* One-tap reconnect at the composer: the conversation-level banner sits above the timeline, which a long thread scrolls out of sight (#316). *@
+                                        @if (Vm.ShowComposerReconnect)
+                                        {
+                                            <MIconButton Icon="@ArcIcons.RefreshCw" Variant="MVariant.Tinted" Name="ComposerReconnectButton" Style="justify-self: start; align-self: center;" Label="@L(MobileLangResourceKind.ConversationReconnect)" OnClick="@Run(Vm.ReloadCommand)" Disabled="@Off(Vm.ReloadCommand)" />
+                                        }
+                                        @if (Vm.ShowComposerStop)
+                                        {
+                                            <MIconButton Icon="@ArcIcons.Square" Variant="MVariant.Tinted" Name="StopButton" Style="justify-self: start; align-self: center;" Label="@L(MobileLangResourceKind.ConversationStop)" OnClick="@Run(Vm.CancelCommand)" Disabled="@Off(Vm.CancelCommand)" />
+                                        }
+                                        @if (!voice.IsVoiceMode)
+                                        {
+                                            <div class="p">
+                                                @if (Vm.ShowComposerSend)
+                                                {
+                                                    <MIconButton Icon="@ArcIcons.ArrowUp" Variant="MVariant.Filled" Name="SendButton" Style="justify-self: start; align-self: center;" Label="@L(MobileLangResourceKind.Send)" OnClick="@Run(Vm.SendCommand)" Disabled="@(!Vm.CanSend || Off(Vm.SendCommand))" />
+                                                }
+                                            </div>
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+                        </div>
+                    </MGlass>
+                </div>
+            </div>
+        </div>
+    </div>
+    <Overlay>
+        @* Hold to talk: the live text above the finger, "cancel" / "send" to drag onto, what releasing does. Hit-test disabled while holding (the bar owns pointer capture), enabled while finishing so the cancel button is tappable and the backdrop blocks accidental touches on the timeline underneath. *@
+        @if (voice.IsRecording)
+        {
+            <div data-name="VoiceOverlay" class="g voiceOverlay @(voice.IsFinishing ? "" : "no-hit") @(voice.IsCancelZone ? "cancel" : "") @(voice.IsSendZone ? "send" : "")" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto auto auto;">
+                <div class="p voiceBackdrop" style="grid-column: 1; grid-row: 1 / span 4;"></div>
+                <div data-name="VoiceBubble" class="p voiceBubble" style="grid-column: 1; grid-row: 2; margin: 0 32px 28px;">
+                    <div class="v" style="gap: 8px;">
+                        <text data-name="VoiceMeta" class="t voiceMeta @(voice.IsNearLimit ? "warn" : "")">@voice.MetaText</text>
+                        <text data-name="VoiceText" class="t wrap-text voiceText" style="max-height: 168px;"><span>@voice.SettledText</span><span class="voiceFaint">@voice.TailText</span><span class="voiceFaint">@voice.Placeholder</span></text>
+                        @if (voice.IsListening)
+                        {
+                            <VoiceWaveform Level="@voice.Level" Name="VoiceWave" Style="height: 28px;" />
+                        }
+                        @if (voice.IsFinishing)
+                        {
+                            <div class="v" style="align-self: center; gap: 10px;">
+                                <Spinner Size="16" Style="align-self: center;" />
+                                <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Tinted" Name="VoiceCancelFinishingButton" Style="align-self: center;" OnClick="@Run(voice.CancelFinishingCommand)" Disabled="@Off(voice.CancelFinishingCommand)" />
+                            </div>
+                        }
+                    </div>
+                </div>
+                @if (voice.IsListening)
+                {
+                    <div class="g" style="grid-column: 1; grid-row: 3; margin: 0 40px 22px; grid-template-columns: auto minmax(0, 1fr) auto;">
+                        <div data-name="VoiceCancelTarget" class="p voiceTarget cancelTarget" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;">
+                            <div class="v" style="align-self: center; gap: 2px;">
+                                <Glyph Icon="@ArcIcons.X" Size="20" Style="align-self: center;" />
+                                <text class="t" style="align-self: center;">@L(MobileLangResourceKind.Cancel)</text>
+                            </div>
+                        </div>
+                        <div data-name="VoiceSendTarget" class="p voiceTarget sendTarget" style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1;">
+                            <div class="v" style="align-self: center; gap: 2px;">
+                                <Glyph Icon="@ArcIcons.ArrowUp" Size="20" Style="align-self: center;" />
+                                <text class="t" style="align-self: center;">@L(MobileLangResourceKind.VoiceSendDirect)</text>
+                            </div>
+                        </div>
+                    </div>
+                }
+                <div data-name="VoiceReleaseArc" class="p voiceArc" style="align-self: center; grid-column: 1; grid-row: 4;">
+                    <text data-name="VoiceReleaseHint" class="t" style="justify-self: center; margin: 36px 0 0;">@voice.ReleaseText</text>
+                </div>
+            </div>
+        }
+        @* Free text selection sheet opened from message long-press popup ("Select text") for partial copying. *@
+        @if (Once(_isSelectTextOpen, "SelectTextSheet"))
+        {
+            <MSheet Name="SelectTextSheet" Open="@_isSelectTextOpen" OpenChanged="@SetSelectTextOpen" Title="@L(MobileLangResourceKind.ConversationSelectText)" MaxHeightFraction="0.82">
+                <div class="g" style="margin: 4px 16px 20px; grid-template-columns: minmax(0, 1fr); grid-template-rows: minmax(0, 1fr) auto; row-gap: 12px;">
+                    <MTextArea ReadOnly="true" Value="@_selectText" SelectionChanged="@((start, end) => _selectedRange = (start, end))" Name="SelectTextField" Style="grid-column: 1; grid-row: 1; min-height: 200px; font-size: 14.5px; line-height: 22px; background: var(--arc-surface-muted); border-color: var(--arc-border-subtle); border-width: 1px; border-radius: 16px; padding: 12px 14px;" />
+                    <div class="g" style="grid-column: 1; grid-row: 2; grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px;">
+                        <MButton Text="@L(MobileLangResourceKind.ConversationQuote)" Variant="MVariant.Tinted" Name="SelectTextQuoteButton" OnClick="@(_ => QuoteSelection())" Style="grid-column: 1; grid-row: 1;" />
+                        <MButton Text="@L(MobileLangResourceKind.ConversationCopyAll)" Variant="MVariant.Tinted" Name="SelectTextCopyAllButton" OnClick="@(_ => CopySelectText())" Style="grid-column: 2; grid-row: 1;" />
+                    </div>
+                </div>
+            </MSheet>
+        }
+        @* WeChat-style expanded multiline editor sheet opened from the top-left expand button when input exceeds one line. *@
+        @if (Once(Vm.IsExpandedComposerOpen, "ExpandedComposerSheet"))
+        {
+            <MSheet Name="ExpandedComposerSheet" Open="@Vm.IsExpandedComposerOpen" OpenChanged="@(open => Vm.IsExpandedComposerOpen = open)" Title="@L(MobileLangResourceKind.ConversationExpandComposer)" MaxHeightFraction="0.88">
+                <div class="g" style="margin: 4px 16px 18px; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto; row-gap: 12px;">
+                    <div class="v" style="grid-column: 1; grid-row: 1; gap: 6px;">
+                        <MArea Name="ExpandedCommandStrip" OnPress="@OnSuggestionPressed" Class="@(Vm.IsCommandStripOpen ? "scroll-x" : "scroll-x hidden")">
+                            <div class="h" style="gap: 6px;">
+                                @foreach (var conversationSlashCommand in Watch(Vm.CommandSuggestions))
+                                {
+                                    <Tap @key="conversationSlashCommand" Class="optionChip" OnClick="@(_ => InsertThenFocus(Vm.InsertSlashCommandCommand, conversationSlashCommand))" Disabled="@Off(Vm.InsertSlashCommandCommand, conversationSlashCommand)">
+                                        <div class="v" style="gap: 1px;">
+                                            <div class="h" style="gap: 5px;">
+                                                <text class="t" style="font-size: 13px; font-weight: 600;">@conversationSlashCommand.DisplayName</text>
+                                                @if (conversationSlashCommand.IsSkill)
+                                                {
+                                                    <div class="p" style="align-self: center; padding: 2px 4px; border-radius: 4px; background: var(--arc-accent-subtle);">
+                                                        <Glyph Icon="@ArcIcons.Sparkles" Size="10" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                                    </div>
+                                                }
+                                            </div>
+                                            <text class="t trim secondary" style="font-size: 11px; max-width: 180px;">@conversationSlashCommand.Description</text>
+                                        </div>
+                                    </Tap>
+                                }
+                            </div>
+                        </MArea>
+                        @if (Vm.IsMentionStripOpen)
+                        {
+                            <MArea Name="ExpandedMentionPanel" OnPress="@OnSuggestionPressed" Class="p" Style="border-radius: 14px; padding: 6px 8px; background: var(--arc-surface-muted); border-color: var(--arc-border-subtle); border-width: 1px;">
+                                <div class="v" style="gap: 6px;">
+                                    <div class="scroll-x">
+                                        <div class="h" style="gap: 4px;">
+                                            @foreach (var mentionCategoryTab in Watch(Vm.MentionCategories))
+                                            {
+                                                Watch(mentionCategoryTab);
+                                                <Tap @key="mentionCategoryTab" Class="mentionCategoryChip @(mentionCategoryTab.IsSelected ? "active" : "")" OnClick="@(_ => InsertThenFocus(Vm.SelectMentionCategoryCommand, mentionCategoryTab))" Disabled="@Off(Vm.SelectMentionCategoryCommand, mentionCategoryTab)">
+                                                    <text class="t" style="font-size: 12px; font-weight: 600;">@mentionCategoryTab.DisplayLabel</text>
+                                                </Tap>
+                                            }
+                                        </div>
+                                    </div>
+                                    <div data-name="ExpandedMentionStrip" class="@(Vm.IsMentionStripOpen ? "" : "hidden") p scroll-y" style="max-height: 172px;">
+                                        <div class="v" style="gap: 2px;">
+                                            <div class="v" style="gap: 2px;">
+                                                @foreach (var conversationMentionTarget in Watch(Vm.MentionSuggestions))
+                                                {
+                                                    <Tap @key="conversationMentionTarget" Class="mentionRow" OnClick="@(_ => InsertThenFocus(Vm.InsertMentionCommand, conversationMentionTarget))" Disabled="@Off(Vm.InsertMentionCommand, conversationMentionTarget)">
+                                                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                                                            <div class="p mentionIconTile" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;">
+                                                                <div class="p">
+                                                                    @if (conversationMentionTarget.HasAgentIcon)
+                                                                    {
+                                                                        <div class="mark" style="justify-self: center; align-self: center;"><AgentIcon AgentId="@conversationMentionTarget.AgentId" AgentName="@conversationMentionTarget.Name" Size="16" /></div>
+                                                                    }
+                                                                    @if (conversationMentionTarget.ShowCloudIcon)
+                                                                    {
+                                                                        <Glyph Icon="@ArcIcons.Cloud" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                                                    }
+                                                                    @if (conversationMentionTarget.ShowMonitorIcon)
+                                                                    {
+                                                                        <Glyph Icon="@ArcIcons.Monitor" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                                                    }
+                                                                    @if (conversationMentionTarget.IsFile)
+                                                                    {
+                                                                        <Glyph Icon="@ArcIcons.FileCode" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                                                    }
+                                                                    @if (conversationMentionTarget.IsSkill)
+                                                                    {
+                                                                        <Glyph Icon="@ArcIcons.Sparkles" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                                                    }
+                                                                </div>
+                                                            </div>
+                                                            <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                                                                <text class="t trim" style="font-size: 13px; font-weight: 600;">@conversationMentionTarget.DisplayName</text>
+                                                                @if (conversationMentionTarget.HasSubtitle)
+                                                                {
+                                                                    <text class="t trim secondary" style="font-size: 11px;">@conversationMentionTarget.Subtitle</text>
+                                                                }
+                                                            </div>
+                                                            @if (conversationMentionTarget.HasKindBadge)
+                                                            {
+                                                                <div class="p mentionKindBadge @(conversationMentionTarget.IsDeviceAgent ? "device" : "") @(conversationMentionTarget.IsSession ? "session" : "") @(conversationMentionTarget.IsAgent ? "agent" : "")" style="align-self: center; grid-column: 3; grid-row: 1;">
+                                                                    <text class="t">@conversationMentionTarget.KindBadge</text>
+                                                                </div>
+                                                            }
+                                                        </div>
+                                                    </Tap>
+                                                }
+                                            </div>
+                                            @if (Vm.IsMentionCategoryEmpty)
+                                            {
+                                                <text class="t trim secondary" style="align-self: center; font-size: 12px; margin: 8px 0;">@L(MobileLangResourceKind.MentionEmptyCategory)</text>
+                                            }
+                                        </div>
+                                    </div>
+                                </div>
+                            </MArea>
+                        }
+                    </div>
+                    <div class="p" style="grid-column: 1; grid-row: 2;">
+                        <MTextArea Ref="@_expandedPrompt" Value="@Vm.PromptText" ValueChanged="@Vm.EditPrompt" Placeholder="@Vm.EffectiveComposerPlaceholder" MinLines="8" HighlightSpans="@MentionHighlights" CaretChanged="@(caret => OnPromptCaret(_expandedPrompt, caret))" OnKeyDown="@OnPromptKeyDown" Name="ExpandedPromptField" Style="min-height: 240px; font-size: 15px; line-height: 22px; background: var(--arc-surface-muted); border-color: var(--arc-border-subtle); border-width: 1px; border-radius: 16px; padding: 12px 14px;" />
+                        @if (Vm.ShowPromptSuggestion)
+                        {
+                            <Tap Name="ExpandedPromptSuggestionAcceptButton" Class="promptSuggestionBtn" Style="justify-self: end; align-self: end; margin: 0 12px 12px 0;" Label="@L(MobileLangResourceKind.ConversationAcceptPromptSuggestion)" OnClick="@Run(Vm.AcceptPromptSuggestionCommand)" Disabled="@Off(Vm.AcceptPromptSuggestionCommand)">
+                                <div class="h" style="gap: 4px;">
+                                    <Glyph Icon="@ArcIcons.Sparkles" Size="12" Style="align-self: center; color: var(--arc-accent);" />
+                                    <text class="t" style="align-self: center; font-size: 12px; font-weight: 600; color: var(--arc-accent);">@L(MobileLangResourceKind.ConversationPromptSuggestionFill)</text>
+                                </div>
+                            </Tap>
+                        }
+                    </div>
+                    <div class="v" style="grid-column: 1; grid-row: 3; gap: 8px;">
+                        @if (Vm.ShowActiveTurnDraftActions)
+                        {
+                            <div class="h" style="align-self: end; gap: 6px;">
+                                <Tap Name="ExpandedStopButton" Class="queueChipBtn" Label="@L(MobileLangResourceKind.ConversationStop)" OnClick="@Run(Vm.CancelCommand)" Disabled="@Off(Vm.CancelCommand)">
+                                    <div class="h" style="gap: 4px;">
+                                        <Glyph Icon="@ArcIcons.Square" Size="10" Style="align-self: center; color: var(--arc-text-secondary);" />
+                                        <text class="t" style="align-self: center; font-size: 11.5px; font-weight: 500; color: var(--arc-text-secondary);">@L(MobileLangResourceKind.ConversationStop)</text>
+                                    </div>
+                                </Tap>
+                                <Tap Name="ExpandedSendNowButton" Class="queueSendNowBtn" Label="@L(MobileLangResourceKind.ConversationSendNow)" OnClick="@Run(Vm.SendNowCommand)" Disabled="@(!Vm.CanSendNow || Off(Vm.SendNowCommand))">
+                                    <div class="h" style="gap: 4px;">
+                                        <Glyph Icon="@ArcIcons.Zap" Size="11" Style="align-self: center; color: var(--arc-accent);" />
+                                        <text class="t" style="align-self: center; font-size: 11.5px; font-weight: 600; color: var(--arc-accent);">@L(MobileLangResourceKind.ConversationSendNow)</text>
+                                    </div>
+                                </Tap>
+                            </div>
+                        }
+                        <div class="g" style="grid-template-columns: auto auto minmax(0, 1fr) auto; column-gap: 6px;">
+                            <Tap Name="CollapseComposerButton" Class="composerExpandBtn" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 36px; height: 36px; border-radius: 18px;" Label="@L(MobileLangResourceKind.ConversationCollapseComposer)" OnClick="@Run(Vm.CloseExpandedComposerCommand)" Disabled="@Off(Vm.CloseExpandedComposerCommand)">
+                                <Glyph Icon="@ArcIcons.Minimize2" Size="16" Style="color: var(--arc-text-secondary);" />
+                            </Tap>
+                            @if (Vm.SupportsMentions)
+                            {
+                                <Tap Name="ExpandedMentionTrigger" Class="composerExpandBtn" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1; width: 36px; height: 36px; border-radius: 18px;" Label="@L(MobileLangResourceKind.ConversationMention)" OnClick="@Run(Vm.StartMentionCommand)" Disabled="@Off(Vm.StartMentionCommand)">
+                                    <text class="t" style="font-size: 16px; font-weight: 600; color: var(--arc-text-secondary);">@@</text>
+                                </Tap>
+                            }
+                            <div class="g" style="justify-self: end; align-self: center; grid-column: 3; grid-row: 1; grid-template-columns: minmax(0, 1fr) auto; column-gap: 2px;">
+                                @if (Vm.ShowInlineModelTrigger)
+                                {
+                                    <Tap Class="inlineModelPill" Style="justify-self: end; align-self: center; grid-column: 1; grid-row: 1;" Label="@L(MobileLangResourceKind.ConversationModel)" OnClick="@Run(Vm.OpenComposerSettingsCommand)" Disabled="@Off(Vm.OpenComposerSettingsCommand)">
+                                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 5px;">
+                                            <div class="mark" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;"><ModelIconView IconKey="@Vm.SelectedModelIconKey" Size="14" /></div>
+                                            <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 12.5px; font-weight: 500; color: var(--arc-text-secondary); max-width: 140px;">@Vm.CompactModelLabel</text>
+                                            @if (Vm.HasCompactEffortLabel)
+                                            {
+                                                <text class="t" style="align-self: center; grid-column: 3; grid-row: 1; font-size: 11.5px; color: var(--arc-text-muted);">@Vm.CompactEffortLabel</text>
+                                            }
+                                        </div>
+                                    </Tap>
+                                }
+                                @if (Vm.ShowExpandedPermissionTrigger)
+                                {
+                                    <Tap Name="ExpandedPermissionModeTrigger" Class="inlinePermissionIcon @(Vm.HasActiveModeBadge ? "active" : "") @(Vm.IsPermissionDanger ? "danger" : "")" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" Label="@Vm.PermissionModeAccessibilityName" OnClick="@Run(Vm.OpenModePickerCommand)" Disabled="@Off(Vm.OpenModePickerCommand)">
+                                        <Glyph Icon="@Vm.PermissionModeIcon" Size="14" />
+                                    </Tap>
+                                }
+                            </div>
+                            <MIconButton Icon="@ArcIcons.ArrowUp" Variant="MVariant.Filled" Name="ExpandedSendButton" Style="justify-self: start; align-self: center; grid-column: 4; grid-row: 1;" Label="@L(MobileLangResourceKind.Send)" OnClick="@Run(Vm.SendCommand)" Disabled="@(!Vm.CanSend || Off(Vm.SendCommand))" />
+                        </div>
+                    </div>
+                </div>
+            </MSheet>
+        }
+        @* Unified Model + Reasoning Effort SteppedPillSlider + Mode Bottom Sheet *@
+        @if (Once(Vm.IsComposerSettingsOpen, "ComposerSettingsSheet"))
+        {
+            <MSheet Name="ComposerSettingsSheet" Open="@Vm.IsComposerSettingsOpen" OpenChanged="@(open => Vm.IsComposerSettingsOpen = open)" Title="@L(MobileLangResourceKind.ConversationModel)" MaxHeightFraction="0.82">
+                <div class="v" style="margin: 4px 16px 24px; gap: 14px;">
+                    @* Shared desktop stepped pill Reasoning Effort slider (with Max afterburner) *@
+                    @if (composer.HasEfforts)
+                    {
+                        <div data-name="EffortSliderCard" class="p effortSliderCard">
+                            <div class="v" style="gap: 10px;">
+                                <div class="g" style="grid-template-columns: auto auto minmax(0, 1fr); column-gap: 8px;">
+                                    <text class="t" style="align-self: center; grid-column: 1; grid-row: 1; font-size: 13.5px; font-weight: 600;">@L(MobileLangResourceKind.ConversationEffort)</text>
+                                    <div class="p effortActiveBadge" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                        <text class="t" style="font-family: var(--arc-font-mono); font-size: 11.5px; font-weight: 600; color: var(--arc-accent);">@composer.EffortLabel</text>
+                                    </div>
+                                    <text class="t trim muted" style="justify-self: end; align-self: center; grid-column: 3; grid-row: 1; font-size: 11.5px;">@Vm.EffortSliderHint</text>
+                                </div>
+                                <AwSteppedPillSlider Labels="@Vm.EffortStepLabels" SelectedIndex="@Vm.EffortSliderIndex" SelectedIndexChanged="@(i => Vm.EffortSliderIndex = i)" />
+                            </div>
+                        </div>
+                    }
+                    @* Collaboration / permission mode switcher (wrapping pill chips so all labels stay untruncated) *@
+                    @if (composer.HasModes)
+                    {
+                        <div class="v" style="gap: 6px;">
+                            <text class="t sectionHeader" style="margin: 0 4px;">@L(MobileLangResourceKind.ConversationMode)</text>
+                            <div data-name="ModeSegmented" class="wrap chipPicker">
+                                @foreach (var (item, itemIndex) in (Vm.ModeOptionLabels).Select((x, i) => (x, i)))
+                                {
+                                    <Tap @key="itemIndex" Class="lbi @(itemIndex == Vm.SelectedModeIndex ? "selected" : "")" OnClick="@(_ => Vm.SelectedModeIndex = itemIndex)">
+                                        <text class="t">@item</text>
+                                    </Tap>
+                                }
+                            </div>
+                        </div>
+                    }
+                    @* Searchable model picker list *@
+                    @if (composer.HasModels)
+                    {
+                        <div class="v" style="gap: 8px;">
+                            @if (Vm.ShowModelSearch)
+                            {
+                                <MTextField Icon="@ArcIcons.Search" Value="@Vm.ModelSearchQuery" ValueChanged="@(text => Vm.ModelSearchQuery = text)" Class="m-search" Placeholder="@L(MobileLangResourceKind.ConversationStepVerbSearch)" Name="ModelSheetSearch" />
+                            }
+                            <div class="p modelSheetGroup">
+                                <div data-name="ModelSheetList" class="v" style="gap: 2px;">
+                                    @foreach (var composerModelRow in Watch(Vm.FilteredModelItems))
+                                    {
+                                        <Tap @key="composerModelRow" Class="modelSheetRow @(composerModelRow.IsSelected ? "selected" : "")" OnClick="@Run(Vm.SelectModelRowCommand, composerModelRow)" Disabled="@Off(Vm.SelectModelRowCommand, composerModelRow)">
+                                            <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                                                <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 28px; height: 28px; border-radius: 8px; background: var(--arc-surface); border-color: var(--arc-border-subtle); border-width: 1px;">
+                                                    <div class="mark" style="justify-self: center; align-self: center;"><ModelIconView IconKey="@composerModelRow.IconKey" Size="16" /></div>
+                                                </div>
+                                                <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                                                    <text class="t trim" style="font-size: 13.5px; font-weight: 600;">@composerModelRow.Label</text>
+                                                    @if (composerModelRow.HasDetail)
+                                                    {
+                                                        <text class="t wrap-text clamp muted" style="font-size: 11.5px; line-clamp: 2;">@composerModelRow.Detail</text>
+                                                    }
+                                                </div>
+                                                @if (composerModelRow.IsSelected)
+                                                {
+                                                    <Glyph Icon="@ArcIcons.Check" Size="16" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1; color: var(--arc-accent);" />
+                                                }
+                                            </div>
+                                        </Tap>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </MSheet>
+        }
+        @if (Once(_isOptionSheetOpen, "OptionSheet"))
+        {
+            <MActionSheet Name="OptionSheet" Open="@_isOptionSheetOpen" OpenChanged="@SetOptionsOpen" Title="@_optionSheetTitle" CancelText="@L(MobileLangResourceKind.Cancel)">
+                @foreach (var (row, rowIndex) in (_optionRows).Select((x, i) => (x, i)))
+                {
+                    <MActionItem @key="rowIndex" Text="@row.Label" IsChecked="@row.IsChecked" OnClick="@(_ => row.Run())" />
+                }
+            </MActionSheet>
+        }
+        @* Destructive clear queued messages confirmation dialog *@
+        @if (Once(Vm.IsClearQueueConfirmOpen, "ClearQueueConfirmDialog"))
+        {
+            <MDialog Name="ClearQueueConfirmDialog" Open="@Vm.IsClearQueueConfirmOpen" OpenChanged="@(open => Vm.IsClearQueueConfirmOpen = open)" Title="@L(MobileLangResourceKind.ConversationQueueClearConfirmTitle)" Message="@Vm.ClearQueueConfirmBody">
+                <Actions>
+                    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                    <MButton Text="@L(MobileLangResourceKind.ConversationQueueClear)" Name="ConfirmClearQueueButton" IsDestructive="true" OnClick="@Run(Vm.ClearQueuedCommand)" Disabled="@Off(Vm.ClearQueuedCommand)" />
+                </Actions>
+            </MDialog>
+        }
+        <SessionWorkspaceOverlay Vm="@workspaceMenu" />
+        <MToast Queue="@Toasts" Name="CopyToast" />
+    </Overlay>
+</MPage>

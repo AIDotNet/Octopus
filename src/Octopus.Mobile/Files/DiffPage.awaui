@@ -1,0 +1,90 @@
+@inherits PageView<DiffViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage Scrollable="false">
+    <Header>
+        <MNavbar Title="@Vm.Title" ShowBack="true" OnBack="@(() => Execute(Vm.BackCommand))">
+            <Trailing>
+                <MIconButton Icon="@LucideGlyphs.WrapText" Name="WrapButton" Variant="@(Vm.IsWrapped ? MVariant.Tinted : MVariant.Plain)" Style="align-self: center;" Label="@L(MobileLangResourceKind.WrapLines)" OnClick="@Run(Vm.ToggleWrapCommand)" Disabled="@Off(Vm.ToggleWrapCommand)" />
+            </Trailing>
+        </MNavbar>
+    </Header>
+    <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto auto;">
+        @* Folder (or old path for a rename) on the left, added and removed counts on the right. *@
+        <div class="p strip" style="grid-column: 1; grid-row: 1; padding: 5px 14px;">
+            <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                <div class="g" style="justify-self: start; grid-column: 1; grid-row: 1; grid-template-columns: minmax(0, 1fr) auto; column-gap: 5px;">
+                    <text data-name="SubtitleText" class="t trim secondary" style="align-self: center; grid-column: 1; grid-row: 1;">@Vm.Subtitle</text>
+                    @if (Vm.IsRename)
+                    {
+                        <Glyph Icon="@ArcIcons.ArrowRight" Size="12" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1; color: var(--arc-text-muted);" />
+                    }
+                </div>
+                <div class="h" style="align-self: center; grid-column: 2; grid-row: 1; gap: 6px;">
+                    @if (Vm.HasAdded)
+                    {
+                        <text data-name="AddedCountText" class="t diffStat added">@Vm.AddedText</text>
+                    }
+                    @if (Vm.HasRemoved)
+                    {
+                        <text data-name="RemovedCountText" class="t diffStat removed">@Vm.RemovedText</text>
+                    }
+                </div>
+            </div>
+        </div>
+        <div class="p fill" style="grid-column: 1; grid-row: 2;">
+            @* Virtualized diff lines: added and removed tinted, hunk headers set apart. *@
+            @if (!Vm.HasMessage)
+            {
+                <MVirtualList Name="DiffLines" Class="codeList" Items="@Vm.Lines" Row="@LineRow" RowHeight="21" ContentWidth="@CodeWidth()" />
+            }
+            @if (Vm.IsLoading)
+            {
+                <MobileLoadingView Label="@L(MobileLangResourceKind.LoadingDiff)" Variant="MobileLoadingVariant.Code" Name="LoadingView" />
+            }
+            @if (Vm.HasMessage)
+            {
+                <div data-name="MessageCard" class="p emptyCard" style="align-self: center; margin: 20px;">
+                    <div class="v" style="justify-self: center; gap: 12px;">
+                        <text data-name="MessageText" class="t wrap-text secondary" style="text-align: center;">@Vm.Message</text>
+                        @if (Vm.ShowRetryButton)
+                        {
+                            <MButton Text="@L(MobileLangResourceKind.SessionLoadingRetry)" Variant="MVariant.Tinted" Name="MessageRetryButton" Style="align-self: center;" OnClick="@Run(Vm.RetryCommand)" Disabled="@Off(Vm.RetryCommand)" />
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+        @if (Vm.IsCapped)
+        {
+            <div data-name="CappedBanner" class="p strip" style="grid-column: 1; grid-row: 3; padding: 6px 14px;">
+                <text data-name="CappedText" class="t wrap-text muted" style="justify-self: center;">@Vm.CappedText</text>
+            </div>
+        }
+        @* Contextual line-level review feedback bar (Phase 2 §4.4) *@
+        @if (Vm.HasSelectedCommentableLine)
+        {
+            <div data-name="DiffLineFeedbackBar" class="p strip" style="grid-column: 1; grid-row: 4; padding: 10px 14px;">
+                <MButton Text="@Vm.CommentOnLineLabel" Name="DiffCommentOnLineButton" OnClick="@Run(Vm.OpenLineFeedbackCommand)" Disabled="@Off(Vm.OpenLineFeedbackCommand)" />
+            </div>
+        }
+    </div>
+    <Overlay>
+        @if (Once(Vm.IsLineFeedbackOpen, "DiffLineFeedbackSheet"))
+        {
+            <MSheet Name="DiffLineFeedbackSheet" Open="@Vm.IsLineFeedbackOpen" OpenChanged="@(open => Vm.IsLineFeedbackOpen = open)" Title="@L(MobileLangResourceKind.ChangesFeedbackSheetTitle)">
+                <div class="v" style="margin: 4px 16px 24px; gap: 12px;">
+                    <text class="t trim secondary" style="font-family: var(--arc-font-mono); font-size: 12px;">@Vm.SelectedLineContext</text>
+                    <MTextArea Value="@Vm.LineFeedbackText" ValueChanged="@(text => Vm.LineFeedbackText = text)" Placeholder="@L(MobileLangResourceKind.ChangesFeedbackPlaceholder)" MinLines="3" Name="DiffLineFeedbackInput" Style="min-height: 88px;" Label="@L(MobileLangResourceKind.ChangesFeedbackSheetTitle)" />
+                    @if (Vm.HasFeedbackError)
+                    {
+                        <text class="t wrap-text" style="color: var(--arc-danger); font-size: 12px;">@Vm.FeedbackErrorText</text>
+                    }
+                    <MButton Text="@L(MobileLangResourceKind.ChangesFeedbackSend)" Name="DiffLineFeedbackSendButton" OnClick="@Run(Vm.SendLineFeedbackCommand)" Disabled="@(!Vm.CanSendLineFeedback || Off(Vm.SendLineFeedbackCommand))" />
+                </div>
+            </MSheet>
+        }
+    </Overlay>
+</MPage>

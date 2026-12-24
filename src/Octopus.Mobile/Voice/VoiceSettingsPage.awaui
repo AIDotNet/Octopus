@@ -1,0 +1,170 @@
+@inherits PageView<VoiceSettingsViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage>
+    <Header>
+        <MNavbar Title="@L(MobileLangResourceKind.VoiceSettingsTitle)" ShowBack="true" BackText="@L(MobileLangResourceKind.Back)" OnBack="@(() => Execute(Vm.BackCommand))" />
+    </Header>
+    <div class="v" style="margin: 12px 0 36px; gap: 18px;">
+        @if (Vm.HasSaveError)
+        {
+            <div data-name="VoiceSaveErrorBanner" class="p alertCard danger" style="margin: 0 16px;">
+                <div class="v" style="gap: 8px;">
+                    <text data-name="VoiceSaveErrorText" class="t wrap-text" style="color: var(--arc-danger);">@Vm.SaveErrorText</text>
+                    <MButton Text="@L(MobileLangResourceKind.UpdateActionRetry)" Variant="MVariant.Tinted" Name="VoiceRetrySaveButton" Style="align-self: start;" OnClick="@Run(Vm.RetrySaveCommand)" Disabled="@Off(Vm.RetrySaveCommand)" />
+                </div>
+            </div>
+        }
+        @* Which engine: the phone's own by default; a cloud one with the person's own key. *@
+        <div class="v" style="gap: 6px;">
+            <MListGroup Header="@L(MobileLangResourceKind.VoiceSectionEngine)" Name="VoiceEngineGroup">
+                <MListItem Text="@L(MobileLangResourceKind.VoiceEngineSystem)" Subtitle="@Vm.SystemSubtitle" Name="VoiceEngineSystemRow" OnClick="@Run(Vm.SelectEngineCommand, "System")" Disabled="@(!Vm.IsSystemUsable || Off(Vm.SelectEngineCommand, "System"))">
+                    <Trailing>
+                        @if (Vm.IsSystem)
+                        {
+                            <Glyph Icon="@ArcIcons.Check" Size="18" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                        }
+                    </Trailing>
+                </MListItem>
+                @if (Vm.CanUseOctopus)
+                {
+                    <MListItem Text="@L(MobileLangResourceKind.VoiceEngineOctopus)" Subtitle="@L(MobileLangResourceKind.VoiceEngineOctopusHint)" Name="VoiceEngineOctopusRow" OnClick="@Run(Vm.SelectEngineCommand, "Octopus")" Disabled="@Off(Vm.SelectEngineCommand, "Octopus")">
+                        <Trailing>
+                            @if (Vm.IsOctopus)
+                            {
+                                <Glyph Icon="@ArcIcons.Check" Size="18" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                            }
+                        </Trailing>
+                    </MListItem>
+                }
+                <MListItem Text="@L(MobileLangResourceKind.VoiceEngineAliyun)" Subtitle="@L(MobileLangResourceKind.VoiceEngineAliyunHint)" Name="VoiceEngineAliyunRow" OnClick="@Run(Vm.SelectEngineCommand, "Aliyun")" Disabled="@(!Vm.CanRecord || Off(Vm.SelectEngineCommand, "Aliyun"))">
+                    <Trailing>
+                        @if (Vm.IsAliyun)
+                        {
+                            <Glyph Icon="@ArcIcons.Check" Size="18" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                        }
+                    </Trailing>
+                </MListItem>
+                <MListItem Text="@L(MobileLangResourceKind.VoiceEngineVolcengine)" Subtitle="@L(MobileLangResourceKind.VoiceEngineVolcengineHint)" Name="VoiceEngineVolcengineRow" OnClick="@Run(Vm.SelectEngineCommand, "Volcengine")" Disabled="@(!Vm.CanRecord || Off(Vm.SelectEngineCommand, "Volcengine"))">
+                    <Trailing>
+                        @if (Vm.IsVolcengine)
+                        {
+                            <Glyph Icon="@ArcIcons.Check" Size="18" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                        }
+                    </Trailing>
+                </MListItem>
+                <MListItem Text="@L(MobileLangResourceKind.VoiceEngineOpenAi)" Subtitle="@L(MobileLangResourceKind.VoiceEngineOpenAiHint)" Name="VoiceEngineOpenAiRow" OnClick="@Run(Vm.SelectEngineCommand, "OpenAi")" Disabled="@(!Vm.CanRecord || Off(Vm.SelectEngineCommand, "OpenAi"))">
+                    <Trailing>
+                        @if (Vm.IsOpenAi)
+                        {
+                            <Glyph Icon="@ArcIcons.Check" Size="18" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                        }
+                    </Trailing>
+                </MListItem>
+            </MListGroup>
+            <text class="t hint" style="margin: 0 20px;">@L(MobileLangResourceKind.VoiceEngineNote)</text>
+        </div>
+        @* Through the Octopus account: no key here, the server's daily allowance *@
+        @if (Vm.IsOctopus)
+        {
+            <div data-name="VoiceOctopusPanel" class="v" style="margin: 0 16px; gap: 8px;">
+                <text class="t sectionHeader">@L(MobileLangResourceKind.VoiceSectionOctopus)</text>
+                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                    <text data-name="VoiceOctopusStatus" class="t wrap-text" style="align-self: center; grid-column: 1; grid-row: 1;">@Vm.OctopusStatusText</text>
+                    <MButton Text="@L(MobileLangResourceKind.Refresh)" Variant="MVariant.Tinted" Name="VoiceOctopusRefreshButton" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.RefreshOctopusCommand)" Disabled="@(Vm.IsCheckingStatus || Off(Vm.RefreshOctopusCommand))" />
+                </div>
+                <text class="t hint">@L(MobileLangResourceKind.VoiceOctopusHint)</text>
+            </div>
+        }
+        @* Alibaba Cloud Model Studio *@
+        @if (Vm.IsAliyun)
+        {
+            <div data-name="VoiceAliyunPanel" class="v" style="margin: 0 16px; gap: 8px;">
+                <text class="t sectionHeader">@L(MobileLangResourceKind.VoiceSectionKeys)</text>
+                <text class="t fieldLabel">@L(MobileLangResourceKind.VoiceApiKeyLabel)</text>
+                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                    <MTextField Value="@Vm.AliyunApiKey" ValueChanged="@(text => Vm.AliyunApiKey = text)" Placeholder="sk-…" InputType="@(Vm.AliyunPasswordChar == default ? null : "password")" IsSensitive="true" Name="VoiceAliyunKey" Style="grid-column: 1; grid-row: 1;" Label="@L(MobileLangResourceKind.VoiceApiKeyLabel)" />
+                    <MIconButton Icon="@Vm.AliyunRevealIcon" Style="justify-self: start; align-self: center; grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.VoiceRevealKey)" OnClick="@Run(Vm.ToggleAliyunKeyVisibilityCommand)" Disabled="@Off(Vm.ToggleAliyunKeyVisibilityCommand)" />
+                </div>
+                <text class="t fieldLabel">@L(MobileLangResourceKind.VoiceAliyunRegion)</text>
+                <MSegmented Items="@Vm.RegionLabels" SelectedIndex="@Vm.AliyunRegionIndex" SelectedIndexChanged="@(i => Vm.AliyunRegionIndex = i)" />
+                <text class="t fieldLabel">@L(MobileLangResourceKind.VoiceAliyunWorkspace)</text>
+                <MTextField Value="@Vm.AliyunWorkspaceId" ValueChanged="@(text => Vm.AliyunWorkspaceId = text)" Placeholder="@L(MobileLangResourceKind.VoiceOptional)" Label="@L(MobileLangResourceKind.VoiceAliyunWorkspace)" />
+                <text class="t fieldLabel">@L(MobileLangResourceKind.VoiceModel)</text>
+                <MTextField Value="@Vm.AliyunModel" ValueChanged="@(text => Vm.AliyunModel = text)" Placeholder="fun-asr-realtime" Label="@L(MobileLangResourceKind.VoiceModel)" />
+                <text class="t hint">@L(MobileLangResourceKind.VoiceAliyunHint)</text>
+            </div>
+        }
+        @* Volcengine Doubao *@
+        @if (Vm.IsVolcengine)
+        {
+            <div data-name="VoiceVolcenginePanel" class="v" style="margin: 0 16px; gap: 8px;">
+                <text class="t sectionHeader">@L(MobileLangResourceKind.VoiceSectionKeys)</text>
+                <text class="t fieldLabel">@L(MobileLangResourceKind.VoiceApiKeyTokenLabel)</text>
+                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                    <MTextField Value="@Vm.VolcengineAccessToken" ValueChanged="@(text => Vm.VolcengineAccessToken = text)" InputType="@(Vm.VolcenginePasswordChar == default ? null : "password")" IsSensitive="true" Name="VoiceVolcengineToken" Style="grid-column: 1; grid-row: 1;" Label="@L(MobileLangResourceKind.VoiceApiKeyTokenLabel)" />
+                    <MIconButton Icon="@Vm.VolcengineRevealIcon" Style="justify-self: start; align-self: center; grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.VoiceRevealKey)" OnClick="@Run(Vm.ToggleVolcengineTokenVisibilityCommand)" Disabled="@Off(Vm.ToggleVolcengineTokenVisibilityCommand)" />
+                </div>
+                <text class="t fieldLabel">@L(MobileLangResourceKind.VoiceVolcengineAppId)</text>
+                <MTextField Value="@Vm.VolcengineAppId" ValueChanged="@(text => Vm.VolcengineAppId = text)" Placeholder="@L(MobileLangResourceKind.VoiceOptional)" Name="VoiceVolcengineAppId" Label="@L(MobileLangResourceKind.VoiceVolcengineAppId)" />
+                <text class="t fieldLabel">@L(MobileLangResourceKind.VoiceResourceIdLabel)</text>
+                <MTextField Value="@Vm.VolcengineResourceId" ValueChanged="@(text => Vm.VolcengineResourceId = text)" Placeholder="volc.bigasr.sauc.duration" Label="@L(MobileLangResourceKind.VoiceResourceIdLabel)" />
+                <text class="t hint">@L(MobileLangResourceKind.VoiceVolcengineHint)</text>
+            </div>
+        }
+        @* OpenAI, or any service with the same /audio/transcriptions *@
+        @if (Vm.IsOpenAi)
+        {
+            <div data-name="VoiceOpenAiPanel" class="v" style="margin: 0 16px; gap: 8px;">
+                <text class="t sectionHeader">@L(MobileLangResourceKind.VoiceSectionKeys)</text>
+                <text class="t fieldLabel">@L(MobileLangResourceKind.VoiceApiKeyLabel)</text>
+                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                    <MTextField Value="@Vm.OpenAiApiKey" ValueChanged="@(text => Vm.OpenAiApiKey = text)" Placeholder="sk-…" InputType="@(Vm.OpenAiPasswordChar == default ? null : "password")" IsSensitive="true" Name="VoiceOpenAiKey" Style="grid-column: 1; grid-row: 1;" Label="@L(MobileLangResourceKind.VoiceApiKeyLabel)" />
+                    <MIconButton Icon="@Vm.OpenAiRevealIcon" Style="justify-self: start; align-self: center; grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.VoiceRevealKey)" OnClick="@Run(Vm.ToggleOpenAiKeyVisibilityCommand)" Disabled="@Off(Vm.ToggleOpenAiKeyVisibilityCommand)" />
+                </div>
+                <text class="t fieldLabel">@L(MobileLangResourceKind.VoiceBaseUrl)</text>
+                <MTextField Value="@Vm.OpenAiBaseUrl" ValueChanged="@(text => Vm.OpenAiBaseUrl = text)" Placeholder="https://api.openai.com/v1" Label="@L(MobileLangResourceKind.VoiceBaseUrl)" />
+                <text class="t fieldLabel">@L(MobileLangResourceKind.VoiceModel)</text>
+                <MTextField Value="@Vm.OpenAiModel" ValueChanged="@(text => Vm.OpenAiModel = text)" Placeholder="gpt-transcribe" Label="@L(MobileLangResourceKind.VoiceModel)" />
+                <text class="t hint">@L(MobileLangResourceKind.VoiceOpenAiHint)</text>
+            </div>
+        }
+        @* Configuration & connectivity self-check for the selected engine *@
+        <div data-name="VoiceSelfCheckPanel" class="v" style="margin: 0 16px; gap: 8px;">
+            <div class="h" style="gap: 10px;">
+                <MButton Text="@L(MobileLangResourceKind.Refresh)" Variant="MVariant.Tinted" Name="VoiceCheckConfigButton" OnClick="@Run(Vm.CheckConfigurationCommand)" Disabled="@(Vm.IsCheckingStatus || Off(Vm.CheckConfigurationCommand))" />
+                @if (Vm.IsCheckingStatus)
+                {
+                    <Spinner Size="16" Style="align-self: center;" />
+                }
+            </div>
+            @if (Vm.HasCheckResult)
+            {
+                <text data-name="VoiceCheckResultText" class="t voiceCheckResult @(Vm.IsCheckResultError ? "error" : "")">@Vm.CheckResultText</text>
+            }
+        </div>
+        @* How it recognizes and behaves *@
+        <div class="v" style="margin: 0 16px; gap: 8px;">
+            <text class="t sectionHeader">@L(MobileLangResourceKind.VoiceSectionRecognition)</text>
+            <text class="t fieldLabel">@L(MobileLangResourceKind.VoiceLanguage)</text>
+            <MSegmented Items="@Vm.LanguageLabels" SelectedIndex="@Vm.LanguageIndex" SelectedIndexChanged="@(i => Vm.LanguageIndex = i)" Name="VoiceLanguageChoice" />
+        </div>
+        <MListGroup>
+            <MListCell>
+                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                    <text class="t" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.VoicePunctuation)</text>
+                    <MSwitch Checked="@Vm.Punctuation" CheckedChanged="@(on => Vm.Punctuation = on)" Name="VoicePunctuationSwitch" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                </div>
+            </MListCell>
+            <MListCell>
+                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 12px;">
+                    <text class="t" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.VoiceHaptics)</text>
+                    <MSwitch Checked="@Vm.Haptics" CheckedChanged="@(on => Vm.Haptics = on)" Name="VoiceHapticsSwitch" Style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1;" />
+                </div>
+            </MListCell>
+        </MListGroup>
+        <text data-name="VoicePrivacy" class="t hint" style="margin: 0 20px;">@Vm.PrivacyText</text>
+    </div>
+</MPage>

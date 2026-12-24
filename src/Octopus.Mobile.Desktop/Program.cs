@@ -32,7 +32,7 @@ internal static class Program
         var openDevTools = HasFlag(args, "--devtools");
         var forceDark = HasFlag(args, "--dark");
         var forceLight = HasFlag(args, "--light");
-        var demoMode = HasFlag(args, "--demo") || MobileHost.IsDemoEnvironmentRequested();
+        var demoMode = HasFlag(args, "--demo");
         var width = ParseDimension(args, "--width", (float)MobileAwApplication.PreviewWidth, min: 320, max: 1440);
         var height = ParseDimension(args, "--height", (float)MobileAwApplication.PreviewHeight, min: 568, max: 2560);
 
@@ -96,7 +96,6 @@ internal static class Program
             MobilePreferences.Current.ThemeMode = MobileThemeMode.Light;
         }
 
-        MobileHost.DeviceName = $"{Environment.MachineName} (Mobile Preview)";
         if (demoMode)
         {
             MobileHost.Workspace = new DemoWorkspace();
@@ -104,7 +103,13 @@ internal static class Program
         }
         else
         {
-            MobileHost.RemoteStore = new FileMobileRemoteStore(dataDirectory);
+            // The preview is a phone of its own: its key, sign-in and paired computers live in this folder, apart from
+            // the desktop app's. OCTOPUS_RELAY_URL is the service "Sign in" goes to.
+            var official = Environment.GetEnvironmentVariable("OCTOPUS_RELAY_URL") is { Length: > 0 } given ? given : null;
+            var remote = new MobileRemote(new FileMobileStore(dataDirectory), $"{Environment.MachineName} (Mobile Preview)", official);
+            remote.Load();
+            MobileHost.Workspace = remote.Workspace;
+            MobileHost.Account = remote.Account;
         }
 
         MobileHost.OpenBrowser = OpenBrowser;

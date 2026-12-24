@@ -1,0 +1,407 @@
+/* What most pages use: pills, badges, text styles, choices. */
+
+.pill {
+    border-radius: var(--arc-radius-pill);
+    padding: 3px 9px;
+    background: var(--arc-surface-muted);
+}
+
+.pill .spinner {
+    width: 9px;
+    height: 9px;
+}
+
+.pill text {
+    font-size: var(--arc-type-xs);
+    font-weight: 500;
+    color: var(--arc-text-secondary);
+}
+
+.pill.waiting {
+    background: var(--arc-warning-subtle);
+}
+
+.pill.waiting text {
+    color: var(--arc-warning);
+}
+
+.pill.working,
+.pill.action {
+    background: var(--arc-accent-subtle);
+}
+
+.pill.working text,
+.pill.action text {
+    color: var(--arc-accent);
+}
+
+.pill.error {
+    background: var(--arc-danger-subtle);
+}
+
+.pill.error text {
+    color: var(--arc-danger);
+}
+
+.badge {
+    width: 30px;
+    height: 30px;
+    border-radius: 9px;
+    background: var(--arc-surface-muted);
+}
+
+.badge text {
+    font-family: var(--arc-font-mono);
+    font-weight: 700;
+    color: var(--arc-foreground);
+}
+
+.badge.tinted text {
+    color: white;
+}
+
+.badge.accent {
+    background: var(--arc-accent);
+}
+
+.badge.accent text {
+    color: var(--arc-accent-foreground);
+}
+
+.badge.large {
+    width: 44px;
+    height: 44px;
+    border-radius: 12px;
+}
+
+.badge.large text {
+    font-size: 18px;
+}
+
+.guiTag {
+    border-radius: 5px;
+    padding: 0 5px;
+    background: var(--arc-accent-subtle);
+}
+
+.guiTag text {
+    font-size: var(--arc-type-xs);
+    font-weight: 700;
+    color: var(--arc-accent);
+}
+
+.detailTitle {
+    font-size: var(--arc-type-lg);
+    font-weight: 600;
+}
+
+.secondary {
+    font-size: var(--arc-type-sm);
+    color: var(--arc-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.muted {
+    font-size: var(--arc-type-sm);
+    color: var(--arc-text-muted);
+}
+
+.preview {
+    font-family: var(--arc-font-mono);
+    font-size: var(--arc-type-xs);
+    color: var(--arc-text-secondary);
+    overflow: hidden;
+    text-overflow: ellipsis;
+    margin: 2px 0 0;
+}
+
+.fieldLabel {
+    font-size: var(--arc-type-sm);
+    font-weight: 500;
+    color: var(--arc-text-secondary);
+    margin: 0 0 0 4px;
+}
+
+.strip {
+    background: var(--arc-surface-muted);
+    padding: 2px 4px 2px 12px;
+}
+
+.bar {
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px 0 0;
+    padding: 6px 8px;
+}
+
+.code {
+    font-family: var(--arc-font-mono);
+    font-weight: 700;
+    font-size: var(--type-3xl);
+}
+
+.sectionHeader {
+    font-size: var(--arc-type-sm);
+    font-weight: 500;
+    color: var(--arc-text-secondary);
+}
+
+.emptyCard {
+    border-radius: 14px;
+    padding: 12px 16px;
+    background: var(--arc-surface);
+}
+
+.m-field.hostSearch {
+    min-height: 44px;
+    font-size: var(--arc-type-sm);
+    padding: 7px 12px;
+    border-radius: 11px;
+}
+
+.statusDot {
+    width: 7px;
+    height: 7px;
+    border-radius: 3.5px;
+    background: var(--arc-text-muted);
+}
+
+.statusDot.warning {
+    background: var(--arc-warning);
+}
+
+.statusDot.accent {
+    background: var(--arc-accent);
+}
+
+.statusDot.danger {
+    background: var(--arc-danger);
+}
+
+.chipBtn {
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: var(--arc-radius-pill);
+    padding: 6px 12px;
+    min-width: 40px;
+    min-height: 40px;
+    color: var(--arc-text-secondary);
+    font-size: var(--arc-type-xs);
+    font-weight: 500;
+    justify-items: center;
+    align-items: center;
+}
+
+.chipBtn:active {
+    opacity: 0.72;
+}
+
+.chipBtn:disabled {
+    opacity: 0.38;
+}
+
+.chipBtn.active {
+    background: var(--arc-accent-subtle);
+    border-color: var(--arc-accent);
+    color: var(--arc-accent);
+    font-weight: 600;
+}
+
+.chipBtn.attention.active {
+    background: var(--arc-warning-subtle);
+    border-color: var(--arc-warning);
+    color: var(--arc-warning);
+}
+
+.inlineLinkBtn {
+    background: transparent;
+    padding: 4px 8px;
+    min-width: 44px;
+    min-height: 44px;
+    color: var(--arc-accent);
+    font-size: var(--arc-type-xs);
+    font-weight: 600;
+    justify-items: center;
+    align-items: center;
+}
+
+.inlineLinkBtn:active {
+    opacity: 0.65;
+}
+
+.cornerBadge {
+    min-width: 16px;
+    height: 16px;
+    border-radius: 8px;
+    padding: 0 4px;
+    border-color: var(--arc-surface);
+    border-width: 2px;
+    background: var(--arc-accent);
+}
+
+.cornerBadge text {
+    font-family: var(--arc-font-mono);
+    font-size: 9px;
+    font-weight: 700;
+    color: var(--arc-accent-foreground);
+}
+
+.cornerBadge.waiting {
+    background: var(--arc-warning);
+}
+
+.cornerBadge.waiting text {
+    color: white;
+}
+
+.cornerBadge.error {
+    background: var(--arc-danger);
+}
+
+.cornerBadge.error text {
+    color: white;
+}
+
+.cornerBadge.working {
+    background: var(--arc-accent);
+}
+
+.surfaceCard {
+    border-radius: 16px;
+    padding: 16px;
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+}
+
+.alertCard {
+    border-radius: 14px;
+    padding: 12px 14px;
+    background: var(--arc-accent-subtle);
+    border-color: var(--arc-accent);
+    border-width: 1px;
+}
+
+.alertCard.danger {
+    background: var(--arc-danger-subtle);
+    border-color: var(--arc-danger);
+    color: var(--arc-danger);
+}
+
+.pill.success {
+    background: var(--arc-success-subtle);
+}
+
+.pill.success text {
+    color: var(--arc-success);
+}
+
+.pill.action .glyph {
+    color: var(--arc-accent);
+}
+
+.m-nav {
+    align-items: center;
+}
+
+.sessionTitle {
+    font-size: 15px;
+    font-weight: 500;
+    line-height: 20px;
+    color: var(--arc-foreground);
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.pill.compact {
+    padding: 2px 7px;
+}
+
+.pill.compact text {
+    font-size: 11px;
+}
+
+.sheetFooter {
+    border-color: var(--arc-border);
+    border-width: 1px 0 0;
+    padding: 12px 16px 14px;
+    background: var(--arc-surface);
+}
+
+.resumeSyncPill {
+    border-radius: var(--arc-radius-pill);
+    padding: 6px 12px;
+    background: var(--arc-accent-subtle);
+    border-color: var(--arc-accent);
+    border-width: 1px;
+}
+
+.compact .surfaceCard {
+    border-radius: 14px;
+    padding: 10px 12px;
+}
+
+.compact .emptyCard {
+    border-radius: 12px;
+    padding: 10px 12px;
+}
+
+.compact .alertCard {
+    border-radius: 12px;
+    padding: 10px 12px;
+}
+
+.chipPicker {
+    background: transparent;
+    border-width: 0;
+    padding: 0;
+    margin: 0 -8px -8px 0;
+}
+
+.chipPicker > .lbi {
+    margin: 0 8px 8px 0;
+    padding: 7px 13px;
+    min-height: 40px;
+    border-radius: var(--arc-radius-pill);
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    color: var(--arc-text-secondary);
+    font-size: var(--arc-type-sm);
+    font-weight: 500;
+    justify-items: center;
+    align-items: center;
+}
+
+.chipPicker > .lbi:active {
+    opacity: 0.72;
+}
+
+.chipPicker > .lbi.selected {
+    background: var(--arc-foreground);
+    border-color: var(--arc-foreground);
+    color: var(--arc-background);
+    font-weight: 600;
+}
+
+.disclosure-chevron {
+    transform: rotate(0deg);
+    transform-origin: 50% 50%;
+    transition: transform 0.16s ease-out;
+}
+
+.disclosure-chevron.expanded {
+    transform: rotate(180deg);
+}
+
+.disclosure-chevron-up {
+    transform: rotate(180deg);
+    transform-origin: 50% 50%;
+    transition: transform 0.16s ease-out;
+}
+
+.disclosure-chevron-up.expanded {
+    transform: rotate(0deg);
+}

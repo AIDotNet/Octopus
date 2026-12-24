@@ -1,0 +1,348 @@
+@inherits ModelView<HostsViewModel>
+@{
+    BeginWatch();
+    UseEffect(AttachHold, EveryBuild);
+}
+
+@* "设备" (Devices) section of the Devices feed: Cloud cards + online/unpaired/offline hosts + other devices + empty state. Extracted verbatim from HostsPage so it can later be hosted by a 4-tab shell (design: octopus-mobile-inbox-tab-spec.md §12). No behaviour change: same bindings, same names, same DataContext (HostsViewModel). *@
+<MArea Class="v" Style="gap: 14px;" Ref="@_content" OnPress="@_hold.OnPointerDownCapture" OnLongPress="@_hold.OnLongPress">
+    @* Cloud error notice *@
+    @if (Vm.HasCloudError)
+    {
+        <div class="p" style="margin: 0 16px; padding: 10px 12px; border-radius: 12px; background: var(--arc-danger-subtle);">
+            <div class="v" style="gap: 8px;">
+                <text class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@Vm.CloudErrorText</text>
+                @if (Vm.IsCloudCoWorkRequired)
+                {
+                    <MButton Text="@L(MobileLangResourceKind.CloudBindCoWorkAction)" Variant="MVariant.Tinted" Style="align-self: start;" OnClick="@Run(Vm.OpenCoWorkBindPageCommand)" Disabled="@Off(Vm.OpenCoWorkBindPageCommand)" />
+                }
+            </div>
+        </div>
+    }
+    @* 2a. Free Cloud Computer Provision Offer (when Cloud enabled & not yet provisioned) *@
+    @if (Vm.ShowCloudProvisionCard)
+    {
+        <div data-name="HostsCloudProvisionCard" class="p cloudHeroCard" style="margin: 0 16px;">
+            <div class="v" style="gap: 10px;">
+                <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 11px;">
+                    <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 40px; height: 40px; border-radius: 12px; background: var(--cloud-icon-badge-brush);">
+                        <Glyph Icon="@ArcIcons.Cloud" Size="20" Style="justify-self: center; align-self: center; color: white;" />
+                    </div>
+                    <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                        <text class="t" style="font-size: var(--arc-type-base); font-weight: 700;">@L(MobileLangResourceKind.CloudFreeTitle)</text>
+                        <text class="t trim secondary" style="font-size: 11.5px;">@Vm.CloudSpecText</text>
+                    </div>
+                </div>
+                <text class="t wrap-text secondary">@L(MobileLangResourceKind.CloudFreeHint)</text>
+                <MButton Text="@Vm.CloudProvisionButtonText" Name="HostsProvisionCloudButton" OnClick="@Run(Vm.ProvisionCloudCommand)" Disabled="@(Vm.IsCloudBusy || Off(Vm.ProvisionCloudCommand))" />
+            </div>
+        </div>
+    }
+    @* 2b. Octopus Cloud Liquid Glass Hero Card (single source of truth; no duplicate Cloud row below) *@
+    @if (Vm.ShowCloudHeroCard)
+    {
+        <div data-name="CloudHeroCard" class="p cloudHeroCard" style="margin: 0 16px;">
+            <div class="v" style="gap: 11px;">
+                <Tap Name="CloudHeroHeaderButton" Class="deviceCardHeaderBtn" OnClick="@Run(Vm.OpenCloudWorkspaceCommand)" Disabled="@(!Vm.CanOpenCloudWorkspace || Off(Vm.OpenCloudWorkspaceCommand))">
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 11px;">
+                        <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 40px; height: 40px; border-radius: 12px; background: var(--cloud-icon-badge-brush);">
+                            <Glyph Icon="@ArcIcons.Cloud" Size="20" Style="justify-self: center; align-self: center; color: white;" />
+                        </div>
+                        <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                            <div class="h" style="gap: 6px;">
+                                <text class="t trim" style="align-self: center; font-size: var(--arc-type-base); font-weight: 700;">@Vm.CloudMachineName</text>
+                                <div class="p pill compact @(Vm.IsCloudRunning ? "success" : "") @(Vm.IsCloudTransitioning ? "working" : "")" style="align-self: center;">
+                                    <div class="h" style="gap: 4px;">
+                                        @if (Vm.IsCloudRunning)
+                                        {
+                                            <div class="p" style="align-self: center; width: 6px; height: 6px; border-radius: 3px; background: var(--arc-success);"></div>
+                                        }
+                                        @if (Vm.IsCloudTransitioning)
+                                        {
+                                            <Spinner Size="10" Style="align-self: center;" />
+                                        }
+                                        <text class="t">@Vm.CloudStateText</text>
+                                    </div>
+                                </div>
+                            </div>
+                            <text class="t trim secondary" style="font-size: 11.5px;">@Vm.CloudSpecText</text>
+                        </div>
+                        <Glyph Icon="@ArcIcons.ChevronRight" Size="16" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1; color: var(--arc-text-muted);" />
+                    </div>
+                </Tap>
+                @if (Vm.HasCloudStageText)
+                {
+                    <text class="t trim secondary" style="font-size: 11.5px;">@Vm.CloudStageText</text>
+                }
+                @* Compact Disk & Monthly Traffic meters *@
+                <div class="g" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 12px;">
+                    <div class="v" style="grid-column: 1; grid-row: 1; gap: 4px;">
+                        <div class="g" style="grid-template-columns: minmax(0, 1fr) auto;">
+                            <text class="t trim secondary" style="grid-column: 1; grid-row: 1; font-size: 10.5px;">@L(MobileLangResourceKind.DevicesDiskLabel)</text>
+                            <text class="t monoCount" style="grid-column: 2; grid-row: 1; color: var(--arc-text-secondary);">@Vm.CloudDiskUsageText</text>
+                        </div>
+                        <Meter Value="@Vm.CloudDiskPercent" Class="cloudMeter" />
+                    </div>
+                    <div class="v" style="grid-column: 2; grid-row: 1; gap: 4px;">
+                        <div class="g" style="grid-template-columns: minmax(0, 1fr) auto;">
+                            <text class="t trim secondary" style="grid-column: 1; grid-row: 1; font-size: 10.5px;">@L(MobileLangResourceKind.DevicesTrafficLabel)</text>
+                            <text class="t monoCount" style="grid-column: 2; grid-row: 1; color: var(--arc-text-secondary);">@Vm.CloudTrafficUsageText</text>
+                        </div>
+                        <Meter Value="@Vm.CloudTrafficPercent" Class="cloudMeter" />
+                    </div>
+                </div>
+                @* 1-tap Cloud project quick chips *@
+                @if (Vm.HasCloudProjectChips)
+                {
+                    <div class="scroll-x">
+                        <div data-name="CloudProjectChipsList" class="h" style="gap: 6px;">
+                            @foreach (var workspaceQuickChip in Watch(Vm.CloudProjectChips))
+                            {
+                                Watch(workspaceQuickChip);
+                                <Tap @key="workspaceQuickChip" Class="chipBtn" OnClick="@Run(workspaceQuickChip.OpenCommand)" Disabled="@Off(workspaceQuickChip.OpenCommand)">
+                                    <div class="h" style="gap: 5px;">
+                                        @if (workspaceQuickChip.HasColorDot)
+                                        {
+                                            <div class="p" style="align-self: center; width: 7px; height: 7px; border-radius: 3.5px; @Css("background", workspaceQuickChip.DotBrush)"></div>
+                                        }
+                                        <text class="t" style="align-self: center;">@workspaceQuickChip.Label</text>
+                                        @if (workspaceQuickChip.HasActiveCount)
+                                        {
+                                            <text class="t monoCount" style="align-self: center; color: var(--bot-home-brand-brush);">@workspaceQuickChip.CountText</text>
+                                        }
+                                    </div>
+                                </Tap>
+                            }
+                        </div>
+                    </div>
+                }
+                @* Cloud lifecycle & Port Preview action bar *@
+                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 8px;">
+                    <MButton Text="@Vm.CloudPrimaryButtonText" Name="CloudOpenWorkspaceButton" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(Vm.OpenCloudWorkspaceCommand)" Disabled="@(!Vm.CanOpenCloudWorkspace || Off(Vm.OpenCloudWorkspaceCommand))" />
+                    @if (Vm.IsCloudRunning && Vm.CanOpenCloudDesktop)
+                    {
+                        <MButton Text="@L(MobileLangResourceKind.CloudDesktopTitle)" Variant="MVariant.Tinted" Name="CloudDesktopButton" Style="grid-column: 1 / span 3; grid-row: 2; margin: 2px 0 0;" OnClick="@Run(Vm.OpenCloudDesktopCommand)" Disabled="@Off(Vm.OpenCloudDesktopCommand)" />
+                    }
+                    @if (Vm.IsCloudRunning)
+                    {
+                        <MButton Text="@L(MobileLangResourceKind.CloudPortPreviewButton)" Variant="MVariant.Tinted" Name="CloudPortPreviewButton" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.OpenCloudPreviewCommand)" Disabled="@Off(Vm.OpenCloudPreviewCommand)" />
+                    }
+                    <div class="p" style="grid-column: 3; grid-row: 1;">
+                        @if (Vm.CanStartCloud)
+                        {
+                            <MButton Text="@L(MobileLangResourceKind.CloudStartButton)" Variant="MVariant.Tinted" Name="CloudStartButton" OnClick="@Run(Vm.StartCloudCommand)" Disabled="@Off(Vm.StartCloudCommand)" />
+                        }
+                        @if (Vm.CanStopCloud)
+                        {
+                            <MButton Text="@L(MobileLangResourceKind.CloudStopButton)" Variant="MVariant.Tinted" Name="CloudStopButton" Style="color: var(--arc-danger);" OnClick="@Run(Vm.RequestStopCloudCommand)" Disabled="@Off(Vm.RequestStopCloudCommand)" />
+                        }
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+    @* 3. Online Local Computers (rich cards with 1-tap project jump chips) *@
+    @if (Vm.HasOnlineLocal)
+    {
+        <div data-name="OnlineLocalSection" class="v" style="margin: 0 16px; gap: 8px;">
+            <div class="g" style="margin: 0 2px; grid-template-columns: minmax(0, 1fr) auto;">
+                <text class="t sectionHeader" style="grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.HostsOnline)</text>
+                <text class="t monoCount" style="align-self: center; grid-column: 2; grid-row: 1; color: var(--arc-text-muted);">@Vm.OnlineLocalCountText</text>
+            </div>
+            <div data-name="OnlineLocalList" class="v" style="gap: 10px;">
+                @foreach (var hostRow in Watch(Vm.OnlineLocal))
+                {
+                    Watch(hostRow);
+                    <div @key="hostRow" class="p deviceCard" data-hold="@HoldKey(hostRow)">
+                        <div class="v" style="gap: 10px;">
+                            <Tap Class="deviceCardHeaderBtn" OnClick="@Run(hostRow.OpenCommand)" Disabled="@Off(hostRow.OpenCommand)">
+                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 11px;">
+                                    <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 36px; height: 36px; border-radius: 10px; background: var(--arc-surface-muted); border-color: var(--arc-border); border-width: 1px;">
+                                        <Glyph Icon="@hostRow.RowIcon" Size="17" Style="justify-self: center; align-self: center; color: var(--arc-foreground);" />
+                                    </div>
+                                    <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                        <div class="h" style="gap: 6px;">
+                                            <text class="t trim" style="align-self: center; font-size: var(--arc-type-base); font-weight: 600;">@hostRow.Name</text>
+                                            <div class="p" style="align-self: center; width: 7px; height: 7px; border-radius: 3.5px; background: var(--arc-success);"></div>
+                                        </div>
+                                        <text class="t trim secondary" style="font-size: 11.5px;">@hostRow.Summary</text>
+                                    </div>
+                                    <div class="h" style="align-self: center; grid-column: 3; grid-row: 1; gap: 6px;">
+                                        @if (hostRow.HasPill)
+                                        {
+                                            <div class="p pill compact @(hostRow.IsWaiting ? "waiting" : "") @(hostRow.IsError ? "error" : "") @(hostRow.IsWorking ? "working" : "")" style="align-self: center;">
+                                                <div class="h" style="gap: 4px;">
+                                                    @if (hostRow.IsWorking)
+                                                    {
+                                                        <Spinner Style="align-self: center;" />
+                                                    }
+                                                    <text class="t">@hostRow.PillText</text>
+                                                </div>
+                                            </div>
+                                        }
+                                        @if (hostRow.IsIdle)
+                                        {
+                                            <text class="t muted" style="align-self: center;">@L(MobileLangResourceKind.Idle)</text>
+                                        }
+                                        <Glyph Icon="@ArcIcons.ChevronRight" Size="15" Style="align-self: center; color: var(--arc-text-muted);" />
+                                    </div>
+                                </div>
+                            </Tap>
+                            @if (hostRow.HasProjectChips)
+                            {
+                                <div class="scroll-x">
+                                    <div class="h" style="gap: 6px;">
+                                        @foreach (var workspaceQuickChip in Watch(hostRow.ProjectChips))
+                                        {
+                                            Watch(workspaceQuickChip);
+                                            <Tap @key="workspaceQuickChip" Class="chipBtn" OnClick="@Run(workspaceQuickChip.OpenCommand)" Disabled="@Off(workspaceQuickChip.OpenCommand)">
+                                                <div class="h" style="gap: 5px;">
+                                                    @if (workspaceQuickChip.HasColorDot)
+                                                    {
+                                                        <div class="p" style="align-self: center; width: 7px; height: 7px; border-radius: 3.5px; @Css("background", workspaceQuickChip.DotBrush)"></div>
+                                                    }
+                                                    <text class="t" style="align-self: center;">@workspaceQuickChip.Label</text>
+                                                    @if (workspaceQuickChip.HasActiveCount)
+                                                    {
+                                                        <text class="t monoCount" style="align-self: center; color: var(--bot-home-brand-brush);">@workspaceQuickChip.CountText</text>
+                                                    }
+                                                </div>
+                                            </Tap>
+                                        }
+                                    </div>
+                                </div>
+                            }
+                        </div>
+                    </div>
+                }
+            </div>
+        </div>
+    }
+    @* 4. Unpaired / Password-unlockable Computers *@
+    @if (Vm.HasUnpaired)
+    {
+        <MListGroup Header="@L(MobileLangResourceKind.HostsNotPaired)" Name="UnpairedGroup">
+            @foreach (var hostRow in Watch(Vm.Unpaired))
+            {
+                Watch(hostRow);
+                <MListItem @key="hostRow" HoldKey="@HoldKey(hostRow)" Icon="@hostRow.RowIcon" Text="@hostRow.Name" Subtitle="@hostRow.Summary" ShowChevron="@hostRow.ShowChevron" Class="@(hostRow.IsDimmed ? "dimmed" : "")" OnClick="@Run(hostRow.OpenCommand)" Disabled="@Off(hostRow.OpenCommand)">
+                    <Trailing>
+                        <div class="p">
+                            @if (hostRow.HasPill)
+                            {
+                                <div class="p pill @(hostRow.IsWaiting ? "waiting" : "") @(hostRow.IsError ? "error" : "") @(hostRow.IsWorking ? "working" : "") @(hostRow.IsPairAction ? "action" : "")" style="align-self: center;">
+                                    <div class="h" style="gap: 5px;">
+                                        @if (hostRow.IsWorking)
+                                        {
+                                            <Spinner Style="align-self: center;" />
+                                        }
+                                        @if (hostRow.IsPasswordAction)
+                                        {
+                                            <Glyph Icon="@ArcIcons.Lock" Size="11" Style="align-self: center;" />
+                                        }
+                                        <text class="t">@hostRow.PillText</text>
+                                    </div>
+                                </div>
+                            }
+                            @if (hostRow.IsIdle)
+                            {
+                                <text class="t muted" style="align-self: center;">@L(MobileLangResourceKind.Idle)</text>
+                            }
+                        </div>
+                    </Trailing>
+                </MListItem>
+            }
+        </MListGroup>
+    }
+    @* 5. Offline Local Computers *@
+    @if (Vm.HasOfflineLocal)
+    {
+        <MListGroup Header="@L(MobileLangResourceKind.HostsOffline)" Name="OfflineGroup">
+            @foreach (var hostRow in Watch(Vm.OfflineLocal))
+            {
+                Watch(hostRow);
+                <MListItem @key="hostRow" HoldKey="@HoldKey(hostRow)" Icon="@hostRow.RowIcon" Text="@hostRow.Name" Subtitle="@hostRow.Summary" ShowChevron="@hostRow.ShowChevron" Class="@(hostRow.IsDimmed ? "dimmed" : "")" OnClick="@Run(hostRow.OpenCommand)" Disabled="@Off(hostRow.OpenCommand)">
+                    <Trailing>
+                        <div class="p">
+                            @if (hostRow.HasPill)
+                            {
+                                <div class="p pill @(hostRow.IsWaiting ? "waiting" : "") @(hostRow.IsError ? "error" : "") @(hostRow.IsWorking ? "working" : "") @(hostRow.IsPairAction ? "action" : "")" style="align-self: center;">
+                                    <div class="h" style="gap: 5px;">
+                                        @if (hostRow.IsWorking)
+                                        {
+                                            <Spinner Style="align-self: center;" />
+                                        }
+                                        @if (hostRow.IsPasswordAction)
+                                        {
+                                            <Glyph Icon="@ArcIcons.Lock" Size="11" Style="align-self: center;" />
+                                        }
+                                        <text class="t">@hostRow.PillText</text>
+                                    </div>
+                                </div>
+                            }
+                            @if (hostRow.IsIdle)
+                            {
+                                <text class="t muted" style="align-self: center;">@L(MobileLangResourceKind.Idle)</text>
+                            }
+                        </div>
+                    </Trailing>
+                </MListItem>
+            }
+        </MListGroup>
+    }
+    @* 6. Collapsible Other Account Devices (Phones) *@
+    @if (Vm.HasOtherDevices)
+    {
+        <div data-name="OtherDevicesSection" class="v">
+            <MListGroup Name="OtherDevicesGroup">
+                <MListItem Icon="@ArcIcons.Smartphone" Text="@Vm.OtherDevicesTitle" Name="OtherDevicesToggle" OnClick="@Run(Vm.ToggleOtherDevicesCommand)" Disabled="@Off(Vm.ToggleOtherDevicesCommand)">
+                    <Trailing>
+                        <Glyph Icon="@ArcIcons.ChevronDown" Size="16" Class="disclosure-chevron @(Vm.IsOtherDevicesOpen ? "expanded" : "")" Style="justify-self: center; align-self: center; color: var(--arc-text-muted);" />
+                    </Trailing>
+                </MListItem>
+            </MListGroup>
+            @if (Vm.IsOtherDevicesOpen)
+            {
+                <MListGroup Footer="@L(MobileLangResourceKind.OtherDevicesHint)" Name="OtherDevicesList" Style="margin: 8px 0 0;">
+                    @foreach (var accountDeviceRow in Watch(Vm.OtherDevices))
+                    {
+                        <MListItem @key="accountDeviceRow" Icon="@ArcIcons.Smartphone" Text="@accountDeviceRow.Name" Subtitle="@accountDeviceRow.Summary">
+                            <Trailing>
+                                @if (accountDeviceRow.IsCurrent)
+                                {
+                                    <div class="p pill" style="align-self: center;">
+                                        <text class="t">@L(MobileLangResourceKind.ThisPhone)</text>
+                                    </div>
+                                }
+                            </Trailing>
+                        </MListItem>
+                    }
+                </MListGroup>
+            }
+        </div>
+    }
+    @* 7. Clean Empty State when 0 computers exist *@
+    @if (Vm.IsEmpty)
+    {
+        <div data-name="Empty" class="v" style="margin: 28px 32px 0; gap: 16px;">
+            <text data-name="EmptyText" class="t wrap-text muted" style="text-align: center;">@Vm.EmptyText</text>
+            <MButton Text="@L(MobileLangResourceKind.AddHost)" Variant="MVariant.Tinted" Name="AddHostButton" Style="align-self: center;" OnClick="@Run(Vm.AddHostCommand)" Disabled="@Off(Vm.AddHostCommand)" />
+        </div>
+    }
+    @if (Once(Vm.IsHostMenuOpen, "HostMenuSheet"))
+    {
+        <MActionSheet Name="HostMenuSheet" Open="@Vm.IsHostMenuOpen" OpenChanged="@(open => Vm.IsHostMenuOpen = open)" Title="@Vm.HostMenuTitle" CancelText="@L(MobileLangResourceKind.Cancel)">
+            <MActionItem Text="@Vm.HostMenuMuteText" OnClick="@Run(Vm.ToggleHostMuteCommand)" Disabled="@Off(Vm.ToggleHostMuteCommand)" />
+            <MActionItem Text="@L(MobileLangResourceKind.HostMenuRemove)" IsDestructive="true" OnClick="@Run(Vm.RequestRemoveHostCommand)" Disabled="@Off(Vm.RequestRemoveHostCommand)" />
+        </MActionSheet>
+    }
+    @if (Once(Vm.IsRemoveHostConfirmOpen, "RemoveHostConfirmDialog"))
+    {
+        <MDialog Name="RemoveHostConfirmDialog" Open="@Vm.IsRemoveHostConfirmOpen" OpenChanged="@(open => Vm.IsRemoveHostConfirmOpen = open)" Title="@Vm.RemoveHostTitle" Message="@L(MobileLangResourceKind.HostRemoveConfirmBody)">
+            <Actions>
+                <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" />
+                <MButton Text="@L(MobileLangResourceKind.HostRemoveConfirmAction)" Name="ConfirmRemoveHostButton" IsDestructive="true" OnClick="@Run(Vm.ConfirmRemoveHostCommand)" Disabled="@Off(Vm.ConfirmRemoveHostCommand)" />
+            </Actions>
+        </MDialog>
+    }
+</MArea>

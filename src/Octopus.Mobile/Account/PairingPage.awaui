@@ -1,0 +1,43 @@
+@inherits PageView<PairingViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage>
+    <Header>
+        <MNavbar Title="@L(MobileLangResourceKind.PairingTitle)" ShowBack="true" BackText="@Vm.BackText" OnBack="@(() => Execute(Vm.CancelCommand))" />
+    </Header>
+    <div class="v" style="align-self: center; margin: 20px 32px; gap: 18px;">
+        <Glyph Icon="@ArcIcons.Monitor" Size="34" Style="align-self: center; color: var(--arc-text-secondary);" />
+        <text data-name="HostName" class="t trim" style="align-self: center; font-size: var(--arc-type-xl); font-weight: 500;">@Vm.HostName</text>
+        <text class="t wrap-text secondary" style="text-align: center;">@L(MobileLangResourceKind.PairingHint)</text>
+        @* The same number is on the computer. "Allow" is only there: here one can only wait or cancel. *@
+        @if (Vm.HasCode)
+        {
+            <text data-name="Code" class="t code" style="align-self: center;">@Vm.Code</text>
+        }
+        @if (Vm.IsContacting)
+        {
+            <div class="h" style="align-self: center; gap: 8px;">
+                <Spinner Size="12" Style="align-self: center;" />
+                <text class="t muted">@L(MobileLangResourceKind.PairingContacting)</text>
+            </div>
+        }
+        @if (Vm.IsComparing)
+        {
+            <div class="h" style="align-self: center; gap: 8px;">
+                <Spinner Size="12" Style="align-self: center;" />
+                <text class="t muted">@L(MobileLangResourceKind.PairingWaiting)</text>
+            </div>
+        }
+        @if (Vm.HasFailed)
+        {
+            <text data-name="Failed" class="t wrap-text" style="color: var(--arc-danger); text-align: center;">@Vm.FailureText</text>
+        }
+        @if (Vm.HasFailed)
+        {
+            <MButton Text="@L(MobileLangResourceKind.SessionLoadingRetry)" Name="RetryButton" Style="align-self: center; min-width: 140px;" OnClick="@Run(Vm.RetryCommand)" Disabled="@Off(Vm.RetryCommand)" />
+        }
+        <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" Name="CancelButton" Style="align-self: center;" OnClick="@Run(Vm.CancelCommand)" Disabled="@Off(Vm.CancelCommand)" />
+    </div>
+</MPage>

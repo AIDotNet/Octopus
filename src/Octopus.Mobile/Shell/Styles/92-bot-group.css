@@ -1,0 +1,16 @@
+/* Styles only BotGroupDetailPage uses. */
+
+.scrollDownCircle {
+    width: 40px;
+    height: 40px;
+    border-radius: 20px;
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    justify-items: center;
+    align-items: center;
+    box-shadow: 0 2px 8px 0 #00000020;
+}
+.scrollDownCircle:active {
+    opacity: 0.72;
+}

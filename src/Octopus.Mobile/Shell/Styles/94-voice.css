@@ -1,0 +1,17 @@
+/* Styles only VoiceSettingsPage uses. */
+
+.hint {
+    font-size: var(--arc-type-xs);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--arc-text-muted);
+}
+.voiceCheckResult {
+    font-size: var(--arc-type-sm);
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+    color: var(--arc-success);
+}
+.voiceCheckResult.error {
+    color: var(--arc-danger);
+}

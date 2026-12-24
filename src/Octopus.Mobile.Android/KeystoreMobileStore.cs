@@ -8,10 +8,11 @@ using Octopus.Mobile.Remote;
 namespace Octopus.Mobile.Android;
 
 /// <summary>
-/// Seals the phone's secrets (device identity, relay session tokens) inside the app's private folder using
-/// AES-256-GCM backed by an Android Keystore hardware-protected key that never leaves the keystore.
+/// The phone's secrets (its device key, its sign-in) as files in the app's own folder, each sealed with AES-256-GCM
+/// under a key that lives in the Android Keystore: the key never leaves the keystore (on most phones a secure chip),
+/// so a copy of the files is of no use without this phone. Ordinary files (the paired hosts) sit next to them.
 /// </summary>
-public sealed class KeystoreMobileStore : IMobileRemoteStore
+public sealed class KeystoreMobileStore : IMobileStore
 {
     private const string Provider = "AndroidKeyStore";
     private const string Alias = "octopus.secrets";
@@ -29,13 +30,12 @@ public sealed class KeystoreMobileStore : IMobileRemoteStore
 
     private string PathOf(string name) => Path.Combine(DataDirectory, "secrets", name);
 
-    public Task<string?> GetSecretAsync(string name, CancellationToken cancellationToken = default) => Task.Run(() =>
+    public Task<string?> GetSecretAsync(string name) => Task.Run(() =>
     {
-        cancellationToken.ThrowIfCancellationRequested();
         var path = PathOf(name);
         if (!File.Exists(path)) return null;
         var sealedBytes = File.ReadAllBytes(path);
-        // 1 byte: IV length, then IV, then ciphertext with GCM authentication tag.
+        // 1 byte: the IV's length, then the IV, then the ciphertext with its tag.
         if (sealedBytes.Length < 2 || sealedBytes[0] == 0 || sealedBytes.Length <= 1 + sealedBytes[0]) return null;
         var iv = sealedBytes.AsSpan(1, sealedBytes[0]).ToArray();
         var cipherText = sealedBytes.AsSpan(1 + iv.Length).ToArray();
@@ -48,32 +48,31 @@ public sealed class KeystoreMobileStore : IMobileRemoteStore
                 return Encoding.UTF8.GetString(cipher.DoFinal(cipherText)!);
             }
         }
-        catch (Exception ex) when (ex is GeneralSecurityException or Java.Lang.IllegalStateException)
+        // The keystore key is gone (the app's data was restored to another phone, or the lock screen was removed on
+        // an older Android): the secret cannot be read; the app starts over as a new device.
+        catch (Exception e) when (e is GeneralSecurityException or Java.Lang.IllegalStateException)
         {
             return null;
         }
-    }, cancellationToken);
+    });
 
-    public Task SetSecretAsync(string name, string? value, CancellationToken cancellationToken = default) => Task.Run(() =>
+    public Task SetSecretAsync(string name, string? value) => Task.Run(() =>
     {
-        cancellationToken.ThrowIfCancellationRequested();
         var path = PathOf(name);
         if (value is null)
         {
-            if (File.Exists(path)) File.Delete(path);
+            File.Delete(path);
             return;
         }
-
-        byte[] iv;
-        byte[] cipherText;
+        byte[] iv, cipherText;
         lock (_gate)
         {
             var cipher = Cipher.GetInstance(Transformation)!;
+            // The keystore picks the IV: a key made with randomized encryption refuses one given by the caller.
             cipher.Init(CipherMode.EncryptMode, Key());
             iv = cipher.GetIV()!;
             cipherText = cipher.DoFinal(Encoding.UTF8.GetBytes(value))!;
         }
-
         var sealedBytes = new byte[1 + iv.Length + cipherText.Length];
         sealedBytes[0] = (byte)iv.Length;
         iv.CopyTo(sealedBytes, 1);
@@ -81,8 +80,9 @@ public sealed class KeystoreMobileStore : IMobileRemoteStore
         var temporary = path + ".tmp";
         File.WriteAllBytes(temporary, sealedBytes);
         File.Move(temporary, path, overwrite: true);
-    }, cancellationToken);
+    });
 
+    /// <summary>The keystore's AES key for the secrets, made the first time.</summary>
     private static IKey Key()
     {
         var store = KeyStore.GetInstance(Provider)!;

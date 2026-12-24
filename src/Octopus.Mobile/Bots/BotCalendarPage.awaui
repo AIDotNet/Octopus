@@ -1,0 +1,152 @@
+@inherits PageView<BotCalendarViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage Scrollable="false">
+    <Header>
+        <MNavbar Title="@L(MobileLangResourceKind.BotCalendarTitle)" ShowBack="true" OnBack="@(() => Execute(Vm.BackCommand))">
+            <Trailing>
+                <Tap Name="CalendarTodayButton" Class="inlineLinkBtn" Style="align-self: center;" OnClick="@Run(Vm.JumpTodayCommand)" Disabled="@Off(Vm.JumpTodayCommand)">
+                    <text class="t">@L(MobileLangResourceKind.BotCalendarToday)</text>
+                </Tap>
+            </Trailing>
+        </MNavbar>
+    </Header>
+    <div class="p scroll-y">
+        <div class="v" style="margin: 8px 0 28px; gap: 14px;">
+            @* Week header + prev/next controls *@
+            <div class="g" style="margin: 0 16px; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+                <MIconButton Icon="@ArcIcons.ChevronLeft" Name="CalendarPrevWeekButton" Style="justify-self: start; align-self: center; grid-column: 1; grid-row: 1;" Label="@L(MobileLangResourceKind.BotCalendarPrevWeek)" OnClick="@Run(Vm.PreviousWeekCommand)" Disabled="@Off(Vm.PreviousWeekCommand)" />
+                <text data-name="CalendarMonthYearText" class="t" style="justify-self: center; align-self: center; grid-column: 2; grid-row: 1; font-size: var(--arc-type-base); font-weight: 700;">@Vm.MonthYearTitle</text>
+                <MIconButton Icon="@ArcIcons.ChevronRight" Name="CalendarNextWeekButton" Style="justify-self: start; align-self: center; grid-column: 3; grid-row: 1;" Label="@L(MobileLangResourceKind.BotCalendarNextWeek)" OnClick="@Run(Vm.NextWeekCommand)" Disabled="@Off(Vm.NextWeekCommand)" />
+            </div>
+            @* 7-Day Horizontal Week Strip *@
+            <div data-name="CalendarWeekStrip" class="g" style="margin: 0 12px; grid-template-columns: repeat(7, minmax(0, 1fr));">
+                @foreach (var botCalendarDayChip in Watch(Vm.WeekDays))
+                {
+                    Watch(botCalendarDayChip);
+                    <Tap @key="botCalendarDayChip" Class="chipBtn @(botCalendarDayChip.IsSelected ? "active" : "")" Style="margin: 0 2px; padding: 8px 4px;" OnClick="@Run(botCalendarDayChip.SelectCommand)" Disabled="@Off(botCalendarDayChip.SelectCommand)">
+                        <div class="v" style="gap: 4px;">
+                            <text class="t" style="align-self: center; font-size: 10.5px;">@botCalendarDayChip.WeekdayText</text>
+                            <text class="t" style="align-self: center; font-size: 14px; font-weight: 700;">@botCalendarDayChip.DayNumberText</text>
+                            <div class="p" style="align-self: center; height: 6px;">
+                                @if (botCalendarDayChip.HasOverdueDot)
+                                {
+                                    <div class="p" style="justify-self: center; align-self: center; width: 6px; height: 6px; border-radius: 3px; background: var(--arc-danger);"></div>
+                                }
+                                @if (botCalendarDayChip.HasNeedsDot)
+                                {
+                                    <div class="p" style="justify-self: center; align-self: center; width: 6px; height: 6px; border-radius: 3px; background: var(--arc-warning);"></div>
+                                }
+                                @if (botCalendarDayChip.HasActiveDot)
+                                {
+                                    <div class="p" style="justify-self: center; align-self: center; width: 6px; height: 6px; border-radius: 3px; background: var(--arc-accent);"></div>
+                                }
+                            </div>
+                        </div>
+                    </Tap>
+                }
+            </div>
+            @* Bot Scope Filter Chips *@
+            <div data-name="CalendarBotScopeList" class="wrap chipPicker" style="margin: 0 8px -8px 16px;">
+                @foreach (var (botCalendarScopeOption, botCalendarScopeOptionIndex) in (Watch(Vm.ScopeChoices)).Select((x, i) => (x, i)))
+                {
+                    <Tap @key="botCalendarScopeOptionIndex" Class="lbi @(botCalendarScopeOptionIndex == Vm.SelectedScopeIndex ? "selected" : "")" OnClick="@(_ => Vm.SelectedScopeIndex = botCalendarScopeOptionIndex)">
+                        <text class="t">@botCalendarScopeOption.Label</text>
+                    </Tap>
+                }
+            </div>
+            @if (Vm.HasError)
+            {
+                <div class="p" style="margin: 0 16px; padding: 8px 10px; border-radius: 10px; background: var(--arc-danger-subtle);">
+                    <text class="t wrap-text" style="color: var(--arc-danger);">@Vm.ErrorText</text>
+                </div>
+            }
+            @* Selected Day Agenda *@
+            <div class="v" style="margin: 0 16px; gap: 10px;">
+                <text data-name="CalendarSelectedDayTitle" class="t sectionHeader">@Vm.SelectedDayTitle</text>
+                @if (Vm.HasSelectedDayTasks)
+                {
+                    <div data-name="CalendarDayTasksList" class="v" style="gap: 10px;">
+                        @foreach (var botCalendarTaskCard in Watch(Vm.SelectedDayTasks))
+                        {
+                            Watch(botCalendarTaskCard);
+                            <div @key="botCalendarTaskCard" class="p surfaceCard">
+                                <div class="v" style="gap: 8px;">
+                                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+                                        <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 28px; height: 28px; border-radius: 8px; @Css("background", botCalendarTaskCard.AvatarBrush)">
+                                            <text class="t" style="justify-self: center; align-self: center; color: white; font-weight: 700; font-size: 12px;">@botCalendarTaskCard.BotInitial</text>
+                                        </div>
+                                        <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                                            <text class="t trim secondary" style="font-size: 11px;">@botCalendarTaskCard.HeaderLine</text>
+                                            <text class="t wrap-text sessionTitle">@botCalendarTaskCard.Title</text>
+                                        </div>
+                                        @if (botCalendarTaskCard.IsOverdue)
+                                        {
+                                            <div class="p pill compact error" style="align-self: start; grid-column: 3; grid-row: 1;">
+                                                <text class="t">@L(MobileLangResourceKind.BotCalendarOverdue)</text>
+                                            </div>
+                                        }
+                                    </div>
+                                    @if (botCalendarTaskCard.HasQuestion)
+                                    {
+                                        <text class="t wrap-text secondary" style="font-size: 12px;">@botCalendarTaskCard.Question</text>
+                                    }
+                                    @if (botCalendarTaskCard.HasProgress)
+                                    {
+                                        <div class="v" style="gap: 4px;">
+                                            <div class="g" style="grid-template-columns: minmax(0, 1fr) auto;">
+                                                @if (botCalendarTaskCard.HasSpan)
+                                                {
+                                                    <text class="t trim secondary" style="grid-column: 1; grid-row: 1; font-size: 11px;">@botCalendarTaskCard.SpanText</text>
+                                                }
+                                                <text class="t monoCount" style="grid-column: 2; grid-row: 1;">@botCalendarTaskCard.ProgressText</text>
+                                            </div>
+                                            <Meter Value="@botCalendarTaskCard.ProgressValue" Class="cloudMeter" />
+                                        </div>
+                                    }
+                                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                                        <MButton Text="@L(MobileLangResourceKind.BotCalendarOpenBot)" Variant="MVariant.Tinted" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(botCalendarTaskCard.OpenBotCommand)" Disabled="@Off(botCalendarTaskCard.OpenBotCommand)" />
+                                        @if (botCalendarTaskCard.CanMarkDone)
+                                        {
+                                            <MButton Text="@L(MobileLangResourceKind.BotCalendarMarkDone)" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(botCalendarTaskCard.MarkDoneCommand)" Disabled="@Off(botCalendarTaskCard.MarkDoneCommand)" />
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+                        }
+                    </div>
+                }
+                @if (Vm.IsSelectedDayEmpty)
+                {
+                    <div data-name="CalendarEmptyDayCard" class="p emptyCard">
+                        <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.BotCalendarEmptyDay)</text>
+                    </div>
+                }
+            </div>
+            @* Unscheduled active Bot work items *@
+            @if (Vm.HasUnscheduledTasks)
+            {
+                <div class="v" style="margin: 0 16px; gap: 8px;">
+                    <text class="t sectionHeader">@L(MobileLangResourceKind.BotCalendarUnscheduledHeader)</text>
+                    <div data-name="CalendarUnscheduledList" class="v" style="gap: 8px;">
+                        @foreach (var botCalendarTaskCard in Watch(Vm.UnscheduledTasks))
+                        {
+                            Watch(botCalendarTaskCard);
+                            <div @key="botCalendarTaskCard" class="p surfaceCard">
+                                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                                    <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 2px;">
+                                        <text class="t trim secondary" style="font-size: 11px;">@botCalendarTaskCard.HeaderLine</text>
+                                        <text class="t wrap-text sessionTitle">@botCalendarTaskCard.Title</text>
+                                    </div>
+                                    <MButton Text="@L(MobileLangResourceKind.BotCalendarOpenBot)" Variant="MVariant.Tinted" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(botCalendarTaskCard.OpenBotCommand)" Disabled="@Off(botCalendarTaskCard.OpenBotCommand)" />
+                                </div>
+                            </div>
+                        }
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+</MPage>

@@ -1,0 +1,131 @@
+@inherits ModelView<ConversationWorkStep>
+@{
+    BeginWatch();
+}
+
+@* One pure-text step of a work area; its details are only built while it is open. *@
+<div class="v" data-hold="@HoldKey">
+    <Tap Class="plainHit" Style="padding: 4px 0;" OnClick="@Run(Owner.ToggleWorkStepCommand, Vm)" Disabled="@(!Vm.CanExpand)">
+        <div class="g" style="grid-template-columns: 14px minmax(0, 1fr) auto auto auto; column-gap: 6px;">
+            <div class="p" style="align-self: center; justify-self: start; grid-column: 1; grid-row: 1; width: 12px; height: 12px;">
+                @if (Vm.IsRunning)
+                {
+                    <Spinner Size="10" Style="justify-self: center; align-self: center;" />
+                }
+                else if (Vm.IsFailed)
+                {
+                    <Glyph Icon="@ArcIcons.X" Size="11" Style="justify-self: center; align-self: center; color: var(--arc-danger);" />
+                }
+                else
+                {
+                    <Glyph Icon="@ArcIcons.CircleDot" Size="10" Style="justify-self: center; align-self: center; color: var(--arc-text-muted);" />
+                }
+            </div>
+            <div class="g" style="align-self: center; grid-column: 2; grid-row: 1; grid-template-columns: auto minmax(0, 1fr);">
+                @if (Vm.HasVerb)
+                {
+                    <text class="t stepVerb @(Vm.IsFailed ? "failed" : "")" style="align-self: center; grid-column: 1; grid-row: 1; margin: 0 6px 0 0;">@Vm.Verb</text>
+                }
+                <text class="t stepTarget @(Vm.IsProse ? "thought" : "") @(Vm.IsFailed ? "failed" : "")" style="align-self: center; grid-column: 2; grid-row: 1;">@Vm.Target</text>
+            </div>
+            @if (Vm.HasAdded || Vm.HasRemoved)
+            {
+                <div class="h" style="align-self: center; grid-column: 3; grid-row: 1; gap: 4px;">
+                    @if (Vm.HasAdded)
+                    {
+                        <text class="t diffAddedCount">@Vm.AddedText</text>
+                    }
+                    @if (Vm.HasRemoved)
+                    {
+                        <text class="t diffRemovedCount">@Vm.RemovedText</text>
+                    }
+                </div>
+            }
+            @if (Vm.HasMeta)
+            {
+                <text class="t" style="align-self: center; grid-column: 4; grid-row: 1; font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted);">@Vm.MetaText</text>
+            }
+            @if (Vm.CanExpand)
+            {
+                <Glyph Icon="@ArcIcons.ChevronDown" Size="10" Class="disclosure-chevron @(Vm.IsExpanded ? "expanded" : "")" Style="align-self: center; grid-column: 5; grid-row: 1; color: var(--arc-text-muted);" />
+            }
+        </div>
+    </Tap>
+    @if (Vm.ExpandedDetail is not null)
+    {
+        <div class="p" style="border-color: var(--arc-border); border-width: 0 0 0 1px; margin: 1px 0 6px 14px; padding: 2px 0 2px 10px;">
+            <div class="v" style="gap: 4px;">
+                @if (Vm.IsThought)
+                {
+                    <text class="t wrap-text secondary" style="font-size: 12.5px; line-height: 18px;">@Vm.ThoughtText</text>
+                }
+                else if (Vm.IsText)
+                {
+                    <text class="t wrap-text secondary" style="font-size: 12.5px; line-height: 18px;">@Vm.NoteText</text>
+                }
+                else if (Vm.IsPlan)
+                {
+                    <div class="v" style="gap: 2px;">
+                        @foreach (var (item, itemIndex) in (Vm.PlanItems).Select((x, i) => (x, i)))
+                        {
+                            <div @key="itemIndex" class="g" style="grid-template-columns: 14px minmax(0, 1fr); column-gap: 6px;">
+                                <div class="p" style="align-self: center; justify-self: start; grid-column: 1; grid-row: 1; width: 12px; height: 12px;">
+                                    @if (item.IsCompleted)
+                                    {
+                                        <Glyph Icon="@ArcIcons.CircleCheck" Size="12" Style="justify-self: center; align-self: center; color: var(--arc-success);" />
+                                    }
+                                    else if (item.IsInProgress)
+                                    {
+                                        <Spinner Size="10" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                    }
+                                    else
+                                    {
+                                        <Glyph Icon="@ArcIcons.Circle" Size="11" Style="justify-self: center; align-self: center; color: var(--arc-text-muted); opacity: 0.6;" />
+                                    }
+                                </div>
+                                <text class="t wrap-text secondary" style="grid-column: 2; grid-row: 1; font-size: 12.5px;">@item.Content</text>
+                            </div>
+                        }
+                    </div>
+                }
+                else if (Vm.Tool is { } tool)
+                {
+                    Watch(tool);
+                    @if (Vm.HasPath)
+                    {
+                        <Tap Class="plainHit" Style="padding: 2px 0;" OnClick="@Run(Owner.OpenFileCommand, Vm.FilePath)" Disabled="@Off(Owner.OpenFileCommand, Vm.FilePath)">
+                            <div class="p attachChip" style="justify-self: start; max-width: 100%;">
+                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 5px;">
+                                    <Glyph Icon="@ArcIcons.FileText" Size="12" Style="align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-accent);" />
+                                    <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-family: var(--arc-font-mono); font-size: 11.5px; color: var(--arc-accent);">@Vm.FilePath</text>
+                                    <Glyph Icon="@ArcIcons.ChevronRight" Size="10" Style="align-self: center; grid-column: 3; grid-row: 1; color: var(--arc-text-muted);" />
+                                </div>
+                            </div>
+                        </Tap>
+                    }
+                    @if (Vm.HasCommand)
+                    {
+                        <text class="t wrap-text monoOutput">@Vm.CommandText</text>
+                    }
+                    @if (tool.HasDiff)
+                    {
+                        <div class="stepDiff">
+                            <div class="stepDiffLines">
+                                @foreach (var (line, lineIndex) in (tool.Diff).Select((x, i) => (x, i)))
+                                {
+                                    <div @key="lineIndex" class="stepDiffLine @(line.IsAdded ? "added" : "") @(line.IsRemoved ? "removed" : "")">
+                                        <text class="t diffText @(line.IsAdded ? "added" : "") @(line.IsRemoved ? "removed" : "")">@line.Text</text>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+                    @if (tool.HasOutput)
+                    {
+                        <text class="t wrap-text monoOutput">@tool.Output</text>
+                    }
+                }
+            </div>
+        </div>
+    }
+</div>

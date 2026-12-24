@@ -1,0 +1,142 @@
+@inherits PageView<SessionDetailViewModel>
+@{
+    BeginWatch();
+    var actions = Watch(Vm.Actions);
+}
+
+<MPage>
+    <Header>
+        <MNavbar Title="@L(MobileLangResourceKind.SessionDetails)" ShowBack="true" OnBack="@(() => Execute(Vm.BackCommand))" />
+    </Header>
+    <div class="v" style="margin: 12px 0 24px; gap: 18px;">
+        @* Who it is: its square and its title (tap to rename). *@
+        <div class="g" style="margin: 0 20px; grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+            <div class="p" style="align-self: center; grid-column: 1; grid-row: 1;">
+                @if (Vm.IsAgent)
+                {
+                    <div class="mark" style="justify-self: center; align-self: center;"><AgentIcon AgentId="@Vm.AgentId" AgentName="@Vm.AgentName" Size="38" /></div>
+                }
+                @if (Vm.IsTerminal)
+                {
+                    <div class="p badge large" style="justify-self: center; align-self: center;">
+                        <Glyph Icon="@ArcIcons.Terminal" Size="20" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                    </div>
+                }
+            </div>
+            <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                <text data-name="TitleText" class="t wrap-text detailTitle">@Vm.Title</text>
+                @if (Vm.HasPreview)
+                {
+                    <text class="t wrap-text preview">@Vm.Preview</text>
+                }
+            </div>
+        </div>
+        @* Shown only when the computer's Octopus is too old for GUI conversations. *@
+        @if (Vm.ShowGuiNotice)
+        {
+            <div data-name="GuiNotice" class="p alertCard" style="margin: 0 16px;">
+                <text class="t wrap-text">@L(MobileLangResourceKind.GuiNotice)</text>
+            </div>
+        }
+        <MListGroup Name="Facts">
+            <MListCell>
+                <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+                    <text class="t" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.DetailHost)</text>
+                    <text class="t trim secondary" style="justify-self: end; align-self: center; grid-column: 2; grid-row: 1; max-width: 200px;">@Vm.HostText</text>
+                </div>
+            </MListCell>
+            @if (Vm.HasExecutionHost)
+            {
+                <MListCell>
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+                        <text class="t" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.SessionExecutionHostLabel)</text>
+                        <text class="t trim secondary" style="justify-self: end; align-self: center; grid-column: 2; grid-row: 1; color: var(--arc-accent); max-width: 200px;">@Vm.ExecutionHostText</text>
+                    </div>
+                </MListCell>
+            }
+            @if (Vm.HasOrigin)
+            {
+                <MListCell>
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+                        <text class="t" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.SessionOriginLabel)</text>
+                        <text class="t trim secondary" style="justify-self: end; align-self: center; grid-column: 2; grid-row: 1; color: var(--arc-accent); max-width: 200px;">@Vm.OriginText</text>
+                    </div>
+                </MListCell>
+            }
+            <MListCell>
+                <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+                    <text class="t" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.DetailProject)</text>
+                    <text class="t trim secondary" style="justify-self: end; align-self: center; grid-column: 2; grid-row: 1; max-width: 220px;">@Vm.ProjectText</text>
+                </div>
+            </MListCell>
+            <MListCell>
+                <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+                    <text class="t" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.DetailAgent)</text>
+                    <text class="t trim secondary" style="justify-self: end; align-self: center; grid-column: 2; grid-row: 1; max-width: 200px;">@Vm.KindText</text>
+                </div>
+            </MListCell>
+            @if (Vm.IsAgent)
+            {
+                <MListCell>
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+                        <text class="t" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.DetailModel)</text>
+                        <text class="t trim secondary" style="justify-self: end; align-self: center; grid-column: 2; grid-row: 1; max-width: 200px;">@Vm.ModelText</text>
+                    </div>
+                </MListCell>
+            }
+            @if (Vm.IsAgent)
+            {
+                <MListCell>
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+                        <text class="t" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.DetailSurface)</text>
+                        <text data-name="SurfaceText" class="t trim secondary" style="justify-self: end; align-self: center; grid-column: 2; grid-row: 1; max-width: 200px;">@Vm.SurfaceText</text>
+                    </div>
+                </MListCell>
+            }
+            <MListCell>
+                <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+                    <text class="t" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.WorkspaceSection)</text>
+                    <text class="t trim secondary" style="justify-self: end; align-self: center; grid-column: 2; grid-row: 1; max-width: 200px;">@Vm.WorkspaceText</text>
+                </div>
+            </MListCell>
+            <MListCell>
+                <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 12px;">
+                    <text class="t" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.DetailStatus)</text>
+                    <text class="t trim secondary" style="justify-self: end; align-self: center; grid-column: 2; grid-row: 1; max-width: 200px;">@Vm.StatusText</text>
+                </div>
+            </MListCell>
+        </MListGroup>
+        <MListGroup Name="Commands">
+            @if (Vm.CanOpenConversation)
+            {
+                <MListItem Text="@L(MobileLangResourceKind.ConversationOpen)" ShowChevron="@true" Name="OpenConversationRow" OnClick="@Run(Vm.OpenConversationCommand)" Disabled="@Off(Vm.OpenConversationCommand)" />
+            }
+            @if (Vm.CanOpenTerminal)
+            {
+                <MListItem Text="@L(MobileLangResourceKind.SessionOpenTerminal)" ShowChevron="@true" Name="OpenTerminalRow" OnClick="@Run(Vm.OpenTerminalCommand)" Disabled="@Off(Vm.OpenTerminalCommand)" />
+            }
+            @if (Vm.CanBrowseFiles)
+            {
+                <MListItem Text="@L(MobileLangResourceKind.FilesBrowse)" ShowChevron="@true" Name="BrowseFilesRow" OnClick="@Run(Vm.BrowseFilesCommand)" Disabled="@Off(Vm.BrowseFilesCommand)" />
+            }
+            @if (Vm.CanViewChanges)
+            {
+                <MListItem Text="@L(MobileLangResourceKind.ChangesView)" ShowChevron="@true" Name="ViewChangesRow" OnClick="@Run(Vm.ViewChangesCommand)" Disabled="@Off(Vm.ViewChangesCommand)" />
+            }
+            <MListItem Text="@L(MobileLangResourceKind.SessionRename)" Name="RenameRow" OnClick="@Run(actions.BeginRenameCommand)" Disabled="@Off(actions.BeginRenameCommand)" />
+            @if (actions.CanRestart)
+            {
+                <MListItem Text="@L(MobileLangResourceKind.SessionRestart)" Name="RestartRow" OnClick="@Run(actions.BeginRestartCommand)" Disabled="@Off(actions.BeginRestartCommand)" />
+            }
+            <MListItem Text="@L(MobileLangResourceKind.SessionDuplicate)" Name="DuplicateRow" OnClick="@Run(actions.DuplicateCommand)" Disabled="@Off(actions.DuplicateCommand)" />
+        </MListGroup>
+        <MListGroup>
+            <MListItem Name="CloseRow" OnClick="@Run(actions.BeginCloseCommand)" Disabled="@Off(actions.BeginCloseCommand)">
+                <text class="t" style="color: var(--arc-danger);">@L(MobileLangResourceKind.SessionClose)</text>
+            </MListItem>
+        </MListGroup>
+    </div>
+    <Overlay>
+        <SessionActionOverlays Vm="@actions" />
+    </Overlay>
+</MPage>

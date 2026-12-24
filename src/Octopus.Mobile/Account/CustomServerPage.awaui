@@ -1,0 +1,52 @@
+@inherits PageView<CustomServerViewModel>
+@{
+    BeginWatch();
+    var signIn = Watch(Vm.SignIn);
+}
+
+<MPage>
+    <Header>
+        <MNavbar Title="@L(MobileLangResourceKind.UseCustom)" ShowBack="true" BackText="@L(MobileLangResourceKind.Back)" OnBack="@(() => Execute(Vm.BackCommand))" />
+    </Header>
+    <div class="v" style="align-self: center; margin: 24px 32px; gap: 18px;">
+        <text class="t" style="align-self: center; font-size: var(--arc-type-xl); font-weight: 500;">@L(MobileLangResourceKind.SignInTitle)</text>
+        @* First: which service, and "Sign in". *@
+        @if (Vm.IsEntering)
+        {
+            <div class="v" style="gap: 14px;">
+                <text class="t wrap-text secondary" style="text-align: center;">@L(MobileLangResourceKind.SignInServerHint)</text>
+                <div class="v" style="gap: 6px;">
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.SignInServer)</text>
+                    <MTextField Value="@Vm.Server" ValueChanged="@(text => Vm.Server = text)" Placeholder="octopus.example.com" Disabled="@(!(signIn.IsIdle))" InputType="url" AutoCapitalize="off" Name="ServerInput" Label="@L(MobileLangResourceKind.SignInServer)" />
+                </div>
+                <div class="v" style="gap: 6px;">
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.SignInAccessKey)</text>
+                    <MTextField Value="@Vm.AccessKey" ValueChanged="@(text => Vm.AccessKey = text)" Placeholder="@L(MobileLangResourceKind.SignInAccessKeyPlaceholder)" Disabled="@(!(signIn.IsIdle))" InputType="password" IsSensitive="true" Name="AccessKeyInput" Label="@L(MobileLangResourceKind.SignInAccessKey)" />
+                </div>
+                <MButton Text="@L(MobileLangResourceKind.SignInStart)" Name="StartButton" OnClick="@Run(Vm.StartCommand)" Disabled="@Off(Vm.StartCommand)" />
+                @if (Vm.CanScanQr)
+                {
+                    <MButton Text="@L(MobileLangResourceKind.ScanRelayQrCode)" Variant="MVariant.Tinted" Name="ScanQrButton" OnClick="@Run(Vm.ScanQrCommand)" Disabled="@Off(Vm.ScanQrCommand)" />
+                }
+                @if (signIn.IsStarting)
+                {
+                    <div class="h" style="align-self: center; gap: 8px;">
+                        <Spinner Size="12" Style="align-self: center;" />
+                        <text class="t muted">@L(MobileLangResourceKind.SignInStarting)</text>
+                    </div>
+                }
+            </div>
+        }
+        @* Then: the code, to be confirmed in the browser. *@
+        @if (signIn.HasCode)
+        {
+            <div class="p">
+                <SignInCodeView Vm="@signIn" />
+            </div>
+        }
+        @if (signIn.HasError)
+        {
+            <text data-name="Error" class="t wrap-text" style="color: var(--arc-danger); text-align: center;">@signIn.ErrorText</text>
+        }
+    </div>
+</MPage>

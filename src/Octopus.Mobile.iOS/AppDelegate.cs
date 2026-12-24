@@ -1,5 +1,6 @@
 using AwA.Arc;
 using AwA.Arc.Fonts;
+using AwA.Arc.Video;
 using AwAUI.Graphics;
 using AwAUI.Graphics.Text;
 using AwAUI.iOS;
@@ -9,6 +10,9 @@ using AwAUI.Text;
 using AwAUI.UI;
 using Octopus.Mobile.Common;
 using Octopus.Mobile.Demo;
+using Octopus.Mobile.Diagnostics;
+using Octopus.Mobile.Notifications;
+using Octopus.Mobile.Remote;
 using Octopus.Mobile.Voice;
 
 namespace Octopus.Mobile.iOS;
@@ -19,56 +23,62 @@ namespace Octopus.Mobile.iOS;
 /// </summary>
 internal static class IosHostBootstrap
 {
-    private static IosNotificationBridge? s_notifications;
-    private static IosLiveActivitySyncBridge? s_liveActivitySync;
     private static RenderBackend? s_renderer;
 
-    public static KeychainMobileStore? SecretStore { get; private set; }
-
-    public static void ConfigureProcess()
+    /// <summary>Before the first window: what the app runs on, from this phone's keychain (or made-up data with --demo).</summary>
+    public static void ConfigureProcess(bool demo)
     {
+        IosDiagnosticsPlatform.Install();
+        ArcVideo.Backend = IosVideoBackend.Instance;
+
+        MobileHost.OpenBrowser = OpenBrowser;
+        MobileHost.SupportsAppleSignIn = true;
+        MobileHost.SupportsExternalTopUp = false;
+        MobileHost.Haptic = IosHaptics.Perform;
+        var notifications = new IosNotificationPlatform();
+        MobileHost.Notifications = notifications;
+        MobileHost.LiveStatus = new IosLiveStatusPlatform();
+        var systemTools = new IosSystemToolsPlatform();
+        MobileHost.SystemTools = systemTools;
+
+        // Library/Application Support: kept, backed up, never shown to the person in the Files app.
         var directory = Path.Combine(Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData), "Octopus");
         Directory.CreateDirectory(directory);
-
-        SecretStore = new KeychainMobileStore(directory);
-        MobilePreferences.Current.Load(directory);
-
-        var deviceName = UIDevice.CurrentDevice.Name?.Trim();
-        MobileHost.DeviceName = string.IsNullOrWhiteSpace(deviceName) ? "iPhone" : deviceName;
-
-        if (MobileHost.IsDemoEnvironmentRequested())
+        if (demo)
         {
+            MobilePreferences.Current.Load(directory);
             MobileHost.Workspace = new DemoWorkspace();
             MobileHost.Account = new DemoAccount();
         }
         else
         {
-            MobileHost.RemoteStore = SecretStore;
+            var store = new KeychainMobileStore(directory);
+            var remote = new MobileRemote(store, DeviceName());
+            remote.Load();
+            MobileHost.Workspace = remote.Workspace;
+            MobileHost.Account = remote.Account;
+            MobileHost.NativeAppleSignIn = IosAuth.SignInWithAppleAsync;
+            MobileHost.AuthenticateInBrowser = IosAuth.AuthenticateInBrowserAsync;
+            MobileHost.ScanQrCode = IosQrScanner.ScanAsync;
+            MobileHost.PickImage = IosImagePicker.PickAsync;
+            MobileHost.Voice = new VoiceService(store, new IosSpeechDictation(), () => new IosAudioCapture(),
+                account: remote.GetServerAsync, signedIn: () => remote.Account.IsSignedIn);
+            var widgetDirectory = IosSystemToolsPlatform.ResolveWidgetSnapshotDirectory(directory);
+            MobileHost.WidgetSnapshot = new JsonMobileWidgetSnapshotStore(widgetDirectory, _ => systemTools.RefreshSystemTools());
+            systemTools.SyncControlCenterOverridesToPreferences();
+            MobileHost.PushTokens = new IosPushTokenProvider();
+            MobileHost.SaveDownloadedFile = IosFileDownload.SaveAsync;
         }
 
-        s_notifications = new IosNotificationBridge();
-        s_notifications.InstallDelegate();
-        s_liveActivitySync = new IosLiveActivitySyncBridge(directory);
-
-        MobileHost.OpenBrowser = OpenBrowser;
-        MobileHost.SupportsAppleSignIn = true;
-        MobileHost.SupportsExternalTopUp = false;
-        MobileHost.NativeAppleSignIn = IosAuth.SignInWithAppleAsync;
-        MobileHost.ScanQrCode = IosQrScanner.ScanAsync;
-        MobileHost.PickPhotoAsync = IosImagePicker.PickAsync;
-        MobileHost.ShrinkImage = IosImagePicker.Shrink;
-        MobileHost.OnNotificationDispatched = s_notifications.Dispatch;
-        MobileHost.OnLiveActivitySync = s_liveActivitySync.Sync;
-        MobileHost.Voice = new MobileVoiceService
-        {
-            IsAvailable = IosVoiceBridge.IsSpeechRecognitionAvailable(),
-        };
-        MobileHost.NativeVoiceRecognizer = IosVoiceBridge.RecognizeAsync;
-        MobileHost.CaptureAudioAsync = IosVoiceBridge.CaptureWavAsync;
-
-        IosLiveActivityBridge.InstallTokenCallback();
-        IosLiveActivityBridge.SyncControlCenterOverridesToPreferences();
+        notifications.InstallDelegate();
     }
+
+    /// <summary>What a computer shows for this phone. Since iOS 16 the name the person gave it needs an entitlement; without, it is "iPhone".</summary>
+    private static string DeviceName() => UIDevice.CurrentDevice.Name?.Trim() is { Length: > 0 } name ? name : "iPhone";
+
+    public static void SyncControlCenterOverrides() => (MobileHost.SystemTools as IosSystemToolsPlatform)?.SyncControlCenterOverridesToPreferences();
+
+    public static void SyncMuteToControlCenter() => (MobileHost.SystemTools as IosSystemToolsPlatform)?.SyncPreferencesMuteToControlCenter();
 
     public static IDisposable Attach(IosPlatform platform)
     {
@@ -108,8 +118,7 @@ internal static class IosHostBootstrap
                     host.SafeAreaChanged += bridge.SafeArea.UpdateSafeArea;
                 }
 
-                window.PrefersDarkChanged += isDark => MobilePreferences.Current.ApplyTheme(isDark);
-                MobilePreferences.Current.ApplyTheme(window.PrefersDark);
+                // The application follows the window's dark mode by itself (MobileAwApplication.FollowAppearance).
                 ApplyNativeInterfaceStyle();
             },
         };
@@ -180,6 +189,7 @@ public sealed class AppDelegate : AwAUIAppDelegate
     private bool _networkPathSeen;
     private nint _backgroundTaskId = UIApplication.BackgroundTaskInvalid;
     private CancellationTokenSource? _backgroundGraceCts;
+    private NSObject? _memoryWarningObserver;
     private bool _prefsSubscribed;
 
     public override bool FinishedLaunching(UIApplication application, NSDictionary? launchOptions)
@@ -191,8 +201,25 @@ public sealed class AppDelegate : AwAUIAppDelegate
             MobilePreferences.Current.Changed += OnPreferencesChanged;
         }
 
-        return base.FinishedLaunching(application, launchOptions);
+        _memoryWarningObserver ??= UIApplication.Notifications.ObserveDidReceiveMemoryWarning((_, _) =>
+        {
+            MobileDiagnostics.NoteMemoryWarning("iOS.DidReceiveMemoryWarning");
+            IosHostBootstrap.TrimMemory();
+        });
+
+        var launched = base.FinishedLaunching(application, launchOptions);
+        MobileDiagnostics.AttachDispatcher();
+        if (MobileHost.PushTokens is IosPushTokenProvider) application.RegisterForRemoteNotifications();
+        return launched;
     }
+
+    [Export("application:didRegisterForRemoteNotificationsWithDeviceToken:")]
+    public void RegisteredForRemoteNotifications(UIApplication application, NSData deviceToken) =>
+        (MobileHost.PushTokens as IosPushTokenProvider)?.UpdateApnsDeviceToken(deviceToken);
+
+    [Export("application:didFailToRegisterForRemoteNotificationsWithError:")]
+    public void FailedToRegisterForRemoteNotifications(UIApplication application, NSError error) =>
+        MobileDiagnostics.Warn("PUSH", $"APNs registration unavailable: {error.LocalizedDescription}");
 
     public override UISceneConfiguration GetConfiguration(
         UIApplication application,
@@ -213,9 +240,9 @@ public sealed class AppDelegate : AwAUIAppDelegate
     {
         base.DidEnterBackground(application);
         IosHostBootstrap.TrimMemory();
+        MobileHost.RefreshLiveStatus();
         BeginBackgroundGraceTask();
         MobileHost.NotifyBackgrounded();
-        IosLiveActivityBridge.ReloadWidgets();
     }
 
     public override void WillEnterForeground(UIApplication application)
@@ -223,14 +250,15 @@ public sealed class AppDelegate : AwAUIAppDelegate
         base.WillEnterForeground(application);
         EndBackgroundGraceTask();
         IosHostBootstrap.ApplyNativeInterfaceStyle();
-        IosLiveActivityBridge.SyncControlCenterOverridesToPreferences();
+        IosHostBootstrap.SyncControlCenterOverrides();
         MobileHost.NotifyForegrounded();
+        MobileHost.RefreshLiveStatus();
     }
 
     private static void OnPreferencesChanged()
     {
         IosHostBootstrap.ApplyNativeInterfaceStyle();
-        IosLiveActivityBridge.SyncPreferencesMuteToControlCenter();
+        IosHostBootstrap.SyncMuteToControlCenter();
     }
 
     private void StartNetworkMonitor()
@@ -331,16 +359,17 @@ public sealed class SceneDelegate : AwAUISceneDelegate
     {
         base.DidBecomeActive(scene);
         IosHostBootstrap.ApplyNativeInterfaceStyle();
-        IosLiveActivityBridge.SyncControlCenterOverridesToPreferences();
+        IosHostBootstrap.SyncControlCenterOverrides();
         MobileHost.NotifyForegrounded();
+        MobileHost.RefreshLiveStatus();
     }
 
     public override void DidEnterBackground(UIScene scene)
     {
         base.DidEnterBackground(scene);
         IosHostBootstrap.TrimMemory();
+        MobileHost.RefreshLiveStatus();
         MobileHost.NotifyBackgrounded();
-        IosLiveActivityBridge.ReloadWidgets();
     }
 }
 
@@ -348,7 +377,10 @@ public static class Program
 {
     private static void Main(string[] args)
     {
-        IosHostBootstrap.ConfigureProcess();
+        var isDemo = args.Contains("--demo", StringComparer.OrdinalIgnoreCase)
+            || NSProcessInfo.ProcessInfo.Arguments.Contains("--demo", StringComparer.OrdinalIgnoreCase)
+            || string.Equals(Environment.GetEnvironmentVariable("OCTOPUS_DEMO"), "1", StringComparison.Ordinal);
+        IosHostBootstrap.ConfigureProcess(isDemo);
         IosApplication.Configure(IosHostBootstrap.Attach);
         UIApplication.Main(args, null, typeof(AppDelegate));
     }

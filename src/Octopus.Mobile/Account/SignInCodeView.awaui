@@ -1,0 +1,46 @@
+@inherits ModelView<SignInFlow>
+@{
+    BeginWatch();
+}
+
+@* The code, to be confirmed in the browser: monospace code card, copy, open browser & live polling state. *@
+<div class="v" style="gap: 14px;">
+    <text class="t wrap-text secondary" style="text-align: center;">@L(MobileLangResourceKind.SignInHint)</text>
+    <div class="p codeCard">
+        <div class="v" style="justify-self: center; gap: 6px;">
+            <text data-name="UserCode" class="t code" style="align-self: center; font-size: var(--type-2xl);">@Vm.UserCode</text>
+            @if (Vm.HasServerHost)
+            {
+                <text class="t trim muted" style="align-self: center;">@Vm.ServerHost</text>
+            }
+        </div>
+    </div>
+    <div class="g" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px;">
+        <MButton Variant="MVariant.Tinted" Name="CopyButton" Style="grid-column: 1; grid-row: 1;" OnClick="@(_ => CopyCodeAsync().SafeFireAndForget("CLIPBOARD"))">
+            <div class="h" style="gap: 6px;">
+                @if (!Vm.CodeCopied)
+                {
+                    <Glyph Icon="@ArcIcons.Copy" Size="14" Style="align-self: center;" />
+                }
+                @if (Vm.CodeCopied)
+                {
+                    <Glyph Icon="@ArcIcons.Check" Size="14" Style="align-self: center;" />
+                }
+                @if (!Vm.CodeCopied)
+                {
+                    <text class="t" style="align-self: center;">@L(MobileLangResourceKind.SignInCopyCode)</text>
+                }
+                @if (Vm.CodeCopied)
+                {
+                    <text class="t" style="align-self: center;">@L(MobileLangResourceKind.SignInCodeCopied)</text>
+                }
+            </div>
+        </MButton>
+        <MButton Text="@L(MobileLangResourceKind.SignInOpenBrowser)" Name="BrowseButton" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.BrowseCommand)" Disabled="@Off(Vm.BrowseCommand)" />
+    </div>
+    <div class="h" style="align-self: center; gap: 8px;">
+        <Spinner Size="12" Style="align-self: center;" />
+        <text class="t muted">@L(MobileLangResourceKind.SignInWaiting)</text>
+    </div>
+    <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" Name="CancelButton" Style="align-self: center;" OnClick="@Run(Vm.CancelCommand)" Disabled="@Off(Vm.CancelCommand)" />
+</div>

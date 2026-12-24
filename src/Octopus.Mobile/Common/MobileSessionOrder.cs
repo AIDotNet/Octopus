@@ -12,9 +12,9 @@ public static class MobileSessionOrder
 {
     public sealed record OrderedSessionGroup(RemoteSession Root, IReadOnlyList<RemoteSession> Children);
 
-    /// <summary>Latest known timestamp for a session (<c>max(LastActivityAt, LastCompletedAt, CreatedAt)</c>), or null when a legacy host omitted all timestamps.</summary>
+    /// <summary>Latest known timestamp for a session (<c>max(LastActivityAt, LastCompletedAt, CreatedAt)</c>), or null when legacy host omitted all timestamps.</summary>
     public static DateTimeOffset? EffectiveTimestamp(RemoteSession session) =>
-        session.HasHostTimes ? Max(Max(session.LastActivityAt, session.LastCompletedAt), session.CreatedAt) : null;
+        Max(Max(session.LastActivityAt, session.LastCompletedAt), session.CreatedAt);
 
     /// <summary>
     /// Groups sessions into top-level roots with their transitive nested children and orders both top-level groups

@@ -1,0 +1,405 @@
+@inherits ModelView<SessionWorkspaceViewModel>
+@{
+    BeginWatch();
+    var actions = Watch(Vm.Actions);
+    UseEffect(TrackPopover, EveryBuild);
+}
+
+<div class="p fill">
+    @* Lazy-mounted overlays stay detached until first opened so entering/switching sessions pays zero sheet cost. *@
+    @* Scheme C top-right anchored popover menu: workspace navigation (Files / Changes / Branches / Sessions) + current session actions. *@
+    @if (Vm.IsPopoverOpen)
+    {
+        <div data-name="PopoverOverlay" class="p fill">
+            <Tap Name="PopoverBackdrop" Class="popoverBackdrop" Label="@L(MobileLangResourceKind.Cancel)" OnClick="@Run(Vm.ClosePopoverCommand)" Disabled="@Off(Vm.ClosePopoverCommand)" />
+            <div data-name="PopoverHost" class="p fill" style="padding: calc(env(safe-area-inset-top) + 54px) 10px 0 0;">
+                <div data-name="PopoverMenu" class="p fill sessionPopover" style="justify-self: end; align-self: start;">
+                    <div class="p scroll-y" style="max-height: 520px;">
+                        <div class="v" style="gap: 1px;">
+                            <text class="t trim popoverSection">@Vm.WorkspaceHeaderText</text>
+                            @if (Vm.CanBrowseFiles)
+                            {
+                                <Tap Name="MenuFilesButton" Class="popoverRow" OnClick="@Run(Vm.BrowseFilesCommand)" Disabled="@Off(Vm.BrowseFilesCommand)">
+                                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 9px;">
+                                        <Glyph Icon="@ArcIcons.Folder" Size="15" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-accent);" />
+                                        <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 13px;">@L(MobileLangResourceKind.SessionMenuFiles)</text>
+                                        <Glyph Icon="@ArcIcons.ChevronRight" Size="13" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1; color: var(--arc-text-muted);" />
+                                    </div>
+                                </Tap>
+                            }
+                            @if (Vm.CanViewChanges)
+                            {
+                                <Tap Name="MenuChangesButton" Class="popoverRow" OnClick="@Run(Vm.ViewChangesCommand)" Disabled="@Off(Vm.ViewChangesCommand)">
+                                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 9px;">
+                                        <Glyph Icon="@ArcIcons.FileText" Size="15" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-warning);" />
+                                        <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 13px;">@L(MobileLangResourceKind.SessionMenuChanges)</text>
+                                        <Glyph Icon="@ArcIcons.ChevronRight" Size="13" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1; color: var(--arc-text-muted);" />
+                                    </div>
+                                </Tap>
+                            }
+                            @if (Vm.CanOpenCloudDesktop)
+                            {
+                                <Tap Name="MenuDesktopButton" Class="popoverRow" OnClick="@Run(Vm.OpenCloudDesktopCommand)" Disabled="@Off(Vm.OpenCloudDesktopCommand)">
+                                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 9px;">
+                                        <Glyph Icon="@ArcIcons.Monitor" Size="15" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-accent);" />
+                                        <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 13px;">@L(MobileLangResourceKind.CloudDesktopTitle)</text>
+                                        <Glyph Icon="@ArcIcons.ChevronRight" Size="13" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1; color: var(--arc-text-muted);" />
+                                    </div>
+                                </Tap>
+                            }
+                            <Tap Name="MenuBranchesButton" Class="popoverRow" OnClick="@Run(Vm.OpenBranchesCommand)" Disabled="@Off(Vm.OpenBranchesCommand)">
+                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto auto; column-gap: 8px;">
+                                    <Glyph Icon="@ArcIcons.GitBranch" Size="15" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-success);" />
+                                    <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 13px;">@L(MobileLangResourceKind.SessionMenuBranches)</text>
+                                    <text class="t trim" style="align-self: center; grid-column: 3; grid-row: 1; font-family: var(--arc-font-mono); font-size: 10.5px; color: var(--arc-text-muted); max-width: 78px;">@Vm.BranchesBadgeText</text>
+                                    <Glyph Icon="@ArcIcons.ChevronRight" Size="13" Style="justify-self: center; align-self: center; grid-column: 4; grid-row: 1; color: var(--arc-text-muted);" />
+                                </div>
+                            </Tap>
+                            <Tap Name="MenuSessionsButton" Class="popoverRow" OnClick="@Run(Vm.OpenSessionsCommand)" Disabled="@Off(Vm.OpenSessionsCommand)">
+                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto auto auto; column-gap: 6px;">
+                                    <Glyph Icon="@ArcIcons.Layers" Size="15" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-accent);" />
+                                    <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 13px;">@L(MobileLangResourceKind.SessionMenuSessions)</text>
+                                    @if (Vm.HasOtherAttention)
+                                    {
+                                        <div class="p statusDot warning" style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1;"></div>
+                                    }
+                                    <text class="t" style="align-self: center; grid-column: 4; grid-row: 1; font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted);">@Vm.SessionsBadgeText</text>
+                                    <Glyph Icon="@ArcIcons.ChevronRight" Size="13" Style="justify-self: center; align-self: center; grid-column: 5; grid-row: 1; color: var(--arc-text-muted);" />
+                                </div>
+                            </Tap>
+                            <div class="p popoverDivider"></div>
+                            <text class="t popoverSection">@L(MobileLangResourceKind.SessionMenuCurrentSection)</text>
+                            @* Inline terminal text size control (TerminalPage only) *@
+                            @if (Vm.ShowFontSizeControls)
+                            {
+                                <div data-name="FontSizeRow" class="g" style="margin: 4px 7px 4px 9px; grid-template-columns: minmax(0, 1fr) auto auto auto; column-gap: 5px;">
+                                    <text class="t trim" style="align-self: center; grid-column: 1; grid-row: 1; font-size: 12.5px; color: var(--arc-text-secondary);">@L(MobileLangResourceKind.SessionMenuFontSize)</text>
+                                    <Tap Name="FontSmallerButton" Class="popoverMiniBtn" Style="align-self: center; grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.FontSmaller)" OnClick="@Run(Vm.SmallerTextCommand)" Disabled="@(!Vm.CanSmallerText || Off(Vm.SmallerTextCommand))">
+                                        <text class="t">A−</text>
+                                    </Tap>
+                                    <text class="t" style="align-self: center; grid-column: 3; grid-row: 1; font-family: var(--arc-font-mono); font-size: 11px; color: var(--arc-text-muted); margin: 0 2px;">@Vm.FontSizeLabel</text>
+                                    <Tap Name="FontLargerButton" Class="popoverMiniBtn" Style="align-self: center; grid-column: 4; grid-row: 1;" Label="@L(MobileLangResourceKind.FontLarger)" OnClick="@Run(Vm.LargerTextCommand)" Disabled="@(!Vm.CanLargerText || Off(Vm.LargerTextCommand))">
+                                        <text class="t">A+</text>
+                                    </Tap>
+                                </div>
+                            }
+                            @if (Vm.HasPrimaryAction)
+                            {
+                                <Tap Name="MenuPrimaryActionButton" Class="popoverRow" OnClick="@Run(Vm.RunPrimaryActionCommand)" Disabled="@Off(Vm.RunPrimaryActionCommand)">
+                                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 9px;">
+                                        <Glyph Icon="@ArcIcons.RefreshCw" Size="14" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-text-secondary);" />
+                                        <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 13px;">@Vm.PrimaryActionLabel</text>
+                                    </div>
+                                </Tap>
+                            }
+                            <Tap Name="MenuRenameButton" Class="popoverRow" OnClick="@Run(Vm.RenameCommand)" Disabled="@Off(Vm.RenameCommand)">
+                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 9px;">
+                                    <Glyph Icon="@ArcIcons.PenLine" Size="14" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-text-secondary);" />
+                                    <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 13px;">@L(MobileLangResourceKind.SessionRename)</text>
+                                </div>
+                            </Tap>
+                            @if (Vm.CanRestart)
+                            {
+                                <Tap Name="MenuRestartButton" Class="popoverRow" OnClick="@Run(Vm.RequestRestartCommand)" Disabled="@Off(Vm.RequestRestartCommand)">
+                                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 9px;">
+                                        <Glyph Icon="@ArcIcons.Terminal" Size="14" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-text-secondary);" />
+                                        <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 13px;">@L(MobileLangResourceKind.SessionRestart)</text>
+                                    </div>
+                                </Tap>
+                            }
+                            <Tap Name="MenuDuplicateButton" Class="popoverRow" OnClick="@Run(Vm.DuplicateCommand)" Disabled="@Off(Vm.DuplicateCommand)">
+                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 9px;">
+                                    <Glyph Icon="@ArcIcons.Copy" Size="14" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-text-secondary);" />
+                                    <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 13px;">@L(MobileLangResourceKind.SessionDuplicate)</text>
+                                </div>
+                            </Tap>
+                            <Tap Name="MenuDetailsButton" Class="popoverRow" OnClick="@Run(Vm.ShowDetailsCommand)" Disabled="@Off(Vm.ShowDetailsCommand)">
+                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 9px;">
+                                    <Glyph Icon="@ArcIcons.Info" Size="14" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-text-secondary);" />
+                                    <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 13px;">@L(MobileLangResourceKind.SessionDetails)</text>
+                                </div>
+                            </Tap>
+                            <div class="p popoverDivider"></div>
+                            <Tap Name="MenuCloseButton" Class="popoverRow danger" OnClick="@Run(Vm.CloseSessionCommand)" Disabled="@Off(Vm.CloseSessionCommand)">
+                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 9px;">
+                                    <Glyph Icon="@ArcIcons.Trash2" Size="14" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-danger);" />
+                                    <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 13px; color: var(--arc-danger);">@L(MobileLangResourceKind.SessionClose)</text>
+                                </div>
+                            </Tap>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>
+    }
+    @* Branches & Workspaces viewer sheet *@
+    @if (Once(Vm.IsBranchesSheetOpen, "BranchesSheet"))
+    {
+        <MSheet Name="BranchesSheet" Open="@Vm.IsBranchesSheetOpen" OpenChanged="@(open => Vm.IsBranchesSheetOpen = open)" Title="@L(MobileLangResourceKind.SessionBranchesTitle)" MaxHeightFraction="0.82">
+            <div class="v" style="margin: 4px 16px 20px; gap: 12px;">
+                @if (Vm.HasBranchesNotice)
+                {
+                    <div class="p alertCard">
+                        <text class="t wrap-text" style="font-size: 12px;">@Vm.BranchesNotice</text>
+                    </div>
+                }
+                <text class="t sectionHeader">@L(MobileLangResourceKind.SessionBranchesWorkspacesHeader)</text>
+                <div data-name="WorkspaceBranchesList" class="v" style="gap: 8px;">
+                    @foreach (var sessionBranchItem in Watch(Vm.WorkspaceBranches))
+                    {
+                        Watch(sessionBranchItem);
+                        <div @key="sessionBranchItem" class="p sessionSheetCard @(sessionBranchItem.IsCurrent ? "current" : "")">
+                            <div class="v" style="gap: 8px;">
+                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 9px;">
+                                    <div class="p" style="align-self: center; grid-column: 1; grid-row: 1;">
+                                        @if (sessionBranchItem.IsDefault)
+                                        {
+                                            <Glyph Icon="@ArcIcons.Folder" Size="16" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                        }
+                                        @if (sessionBranchItem.IsWorktree)
+                                        {
+                                            <Glyph Icon="@ArcIcons.GitBranch" Size="16" Style="justify-self: center; align-self: center; color: var(--arc-accent);" />
+                                        }
+                                    </div>
+                                    <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                        <div class="g" style="align-self: start; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 6px;">
+                                            <text class="t trim" style="align-self: center; grid-column: 1; grid-row: 1; font-family: var(--arc-font-mono); font-size: 13px; font-weight: 600;">@sessionBranchItem.Title</text>
+                                            @if (sessionBranchItem.IsCurrent)
+                                            {
+                                                <div class="p pill success" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                                    <text class="t">@L(MobileLangResourceKind.SessionBranchesCurrent)</text>
+                                                </div>
+                                            }
+                                            @if (sessionBranchItem.HasTaskKey)
+                                            {
+                                                <div class="p wsPill" style="align-self: center; grid-column: 3; grid-row: 1;">
+                                                    <text class="t trim" style="max-width: 76px;">@sessionBranchItem.TaskKey</text>
+                                                </div>
+                                            }
+                                        </div>
+                                        <text class="t trim projectCardPath">@sessionBranchItem.Subtitle</text>
+                                        <div class="wrap" style="gap: 4px 5px;">
+                                            @if (sessionBranchItem.HasDevice)
+                                            {
+                                                <div class="p" style="border-radius: 5px; padding: 1px 5px; background: var(--arc-accent-subtle);">
+                                                    <div class="h" style="gap: 3px;">
+                                                        <Glyph Icon="@sessionBranchItem.DeviceIcon" Size="10" Style="align-self: center; color: var(--arc-accent);" />
+                                                        <text class="t" style="font-size: 10.5px; font-weight: 600; color: var(--arc-accent);">@sessionBranchItem.DeviceName</text>
+                                                    </div>
+                                                </div>
+                                            }
+                                            @if (sessionBranchItem.HasSyncBadge)
+                                            {
+                                                <div class="p pill @(sessionBranchItem.IsSyncSuccess ? "success" : "") @(!sessionBranchItem.IsSyncSuccess ? "waiting" : "")" style="align-self: center;">
+                                                    <text class="t">@sessionBranchItem.SyncBadgeText</text>
+                                                </div>
+                                            }
+                                        </div>
+                                    </div>
+                                    <text class="t muted monoCount" style="align-self: center; grid-column: 3; grid-row: 1;">@sessionBranchItem.SessionCountText</text>
+                                </div>
+                                <div class="wrap" style="gap: 6px;">
+                                    @if (sessionBranchItem.CanBrowseFiles)
+                                    {
+                                        <Tap Class="projectFooterBtn" OnClick="@Run(sessionBranchItem.BrowseFilesCommand)" Disabled="@Off(sessionBranchItem.BrowseFilesCommand)">
+                                            <div class="h" style="gap: 4px;">
+                                                <Glyph Icon="@ArcIcons.Folder" Size="12" Style="align-self: center;" />
+                                                <text class="t">@L(MobileLangResourceKind.ProjectActionFiles)</text>
+                                            </div>
+                                        </Tap>
+                                    }
+                                    @if (sessionBranchItem.CanViewChanges)
+                                    {
+                                        <Tap Class="projectFooterBtn" OnClick="@Run(sessionBranchItem.ViewChangesCommand)" Disabled="@Off(sessionBranchItem.ViewChangesCommand)">
+                                            <div class="h" style="gap: 4px;">
+                                                <Glyph Icon="@ArcIcons.FileText" Size="12" Style="align-self: center;" />
+                                                <text class="t">@L(MobileLangResourceKind.ProjectActionChanges)</text>
+                                            </div>
+                                        </Tap>
+                                    }
+                                    @if (sessionBranchItem.CanFetchBack)
+                                    {
+                                        <Tap Class="projectFooterBtn primary" OnClick="@Run(sessionBranchItem.FetchBackCommand)" Disabled="@(sessionBranchItem.IsFetchingBack || Off(sessionBranchItem.FetchBackCommand))">
+                                            <div class="h" style="gap: 4px;">
+                                                <Glyph Icon="@ArcIcons.ArrowDown" Size="12" Style="align-self: center;" />
+                                                <text class="t">@sessionBranchItem.FetchBackLabel</text>
+                                            </div>
+                                        </Tap>
+                                    }
+                                    @if (sessionBranchItem.CanRemove)
+                                    {
+                                        <Tap Class="projectFooterBtn" OnClick="@Run(sessionBranchItem.RemoveCommand)" Disabled="@Off(sessionBranchItem.RemoveCommand)">
+                                            <div class="h" style="gap: 4px;">
+                                                <Glyph Icon="@ArcIcons.Trash2" Size="12" Style="align-self: center; color: var(--arc-danger);" />
+                                                <text class="t" style="color: var(--arc-danger);">@L(MobileLangResourceKind.WorkspaceRemoveAction)</text>
+                                            </div>
+                                        </Tap>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+                @if (Vm.IsGitRepository)
+                {
+                    <div class="v" style="gap: 8px;">
+                        <div class="g" style="grid-template-columns: minmax(0, 1fr) auto;">
+                            <text class="t sectionHeader" style="align-self: center; grid-column: 1; grid-row: 1;">@L(MobileLangResourceKind.SessionBranchesGitHeader)</text>
+                            @if (Vm.IsLoadingBranches)
+                            {
+                                <div class="h" style="grid-column: 2; grid-row: 1; gap: 6px;">
+                                    <Spinner Size="11" Style="align-self: center;" />
+                                    <text class="t muted" style="align-self: center; font-size: 11px;">@L(MobileLangResourceKind.SessionBranchesLoading)</text>
+                                </div>
+                            }
+                        </div>
+                        @if (Vm.HasBranchesError)
+                        {
+                            <div class="p alertCard danger">
+                                <div class="v" style="gap: 8px;">
+                                    <text class="t wrap-text" style="color: var(--arc-danger);">@Vm.BranchesError</text>
+                                    <MButton Text="@L(MobileLangResourceKind.SessionLoadingRetry)" Variant="MVariant.Tinted" Style="align-self: start;" OnClick="@Run(Vm.RetryBranchesCommand)" Disabled="@Off(Vm.RetryBranchesCommand)" />
+                                </div>
+                            </div>
+                        }
+                        @if (Vm.IsGitBranchesEmpty)
+                        {
+                            <div class="p emptyCard">
+                                <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.SessionBranchesEmpty)</text>
+                            </div>
+                        }
+                        @if (Vm.HasGitBranches)
+                        {
+                            <div data-name="GitBranchesList" class="v scroll-y virtualList" style="max-height: 300px;">
+                                @foreach (var sessionGitBranchItem in Watch(Vm.GitBranches))
+                                {
+                                    <div @key="sessionGitBranchItem" class="p lbi">
+                                        <div class="p sessionSheetCard" style="padding: 7px 10px; margin: 0 0 6px;">
+                                            <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto auto; column-gap: 8px;">
+                                                <Glyph Icon="@ArcIcons.GitBranch" Size="14" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-text-secondary);" />
+                                                <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-family: var(--arc-font-mono); font-size: 12.5px;">@sessionGitBranchItem.Name</text>
+                                                @if (sessionGitBranchItem.HasOccupiedBy)
+                                                {
+                                                    <div class="p pill" style="align-self: center; grid-column: 3; grid-row: 1;">
+                                                        <text class="t trim" style="max-width: 96px;">@sessionGitBranchItem.OccupiedBy</text>
+                                                    </div>
+                                                }
+                                                <div class="p pill @(sessionGitBranchItem.IsCurrent ? "success" : "")" style="align-self: center; grid-column: 4; grid-row: 1;">
+                                                    <text class="t">@sessionGitBranchItem.KindLabel</text>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                    </div>
+                }
+                @if (Vm.ShowNotGitRepo)
+                {
+                    <text class="t muted">@L(MobileLangResourceKind.SessionBranchesNotRepo)</text>
+                }
+            </div>
+        </MSheet>
+    }
+    @* Current project Sessions switcher sheet *@
+    @if (Once(Vm.IsSessionsSheetOpen, "SessionsSheet"))
+    {
+        <MSheet Name="SessionsSheet" Open="@Vm.IsSessionsSheetOpen" OpenChanged="@(open => Vm.IsSessionsSheetOpen = open)" Title="@L(MobileLangResourceKind.SessionSessionsTitle)" MaxHeightFraction="0.82">
+            <div class="v" style="margin: 4px 16px 20px; gap: 8px;">
+                <div data-name="ProjectSessionsList" class="v" style="gap: 8px;">
+                    @foreach (var sessionSwitchItem in Watch(Vm.ProjectSessions))
+                    {
+                        Watch(sessionSwitchItem);
+                        <Tap @key="sessionSwitchItem" Class="cardHeaderBtn" Style="padding: 0;" OnClick="@Run(sessionSwitchItem.SelectCommand)" Disabled="@Off(sessionSwitchItem.SelectCommand)">
+                            <div class="p sessionSheetCard @(sessionSwitchItem.IsCurrent ? "current" : "")">
+                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                                    <div class="p" style="align-self: center; grid-column: 1; grid-row: 1;">
+                                        @if (sessionSwitchItem.IsAgent)
+                                        {
+                                            <div class="p badge @(sessionSwitchItem.Tint is not null ? "tinted" : "")" style="justify-self: center; align-self: center; @Css("background", sessionSwitchItem.Tint)">
+                                                <text class="t" style="justify-self: center; align-self: center;">@sessionSwitchItem.Initial</text>
+                                            </div>
+                                        }
+                                        @if (sessionSwitchItem.IsTerminal)
+                                        {
+                                            <div class="p badge" style="justify-self: center; align-self: center;">
+                                                <Glyph Icon="@ArcIcons.Terminal" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                            </div>
+                                        }
+                                    </div>
+                                    <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                        <div class="g" style="align-self: start; grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 5px;">
+                                            <text class="t trim" style="align-self: center; grid-column: 1; grid-row: 1; font-size: 13.5px; font-weight: 600;">@sessionSwitchItem.Title</text>
+                                            @if (sessionSwitchItem.IsGui)
+                                            {
+                                                <div class="p guiTag" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                                    <text class="t">@L(MobileLangResourceKind.GuiBadge)</text>
+                                                </div>
+                                            }
+                                            @if (sessionSwitchItem.HasBranch)
+                                            {
+                                                <div class="p branchTag" style="align-self: center; grid-column: 3; grid-row: 1;">
+                                                    <text class="t trim" style="align-self: center; max-width: 86px;">@sessionSwitchItem.BranchText</text>
+                                                </div>
+                                            }
+                                        </div>
+                                        @if (sessionSwitchItem.HasExecutionDevice)
+                                        {
+                                            <div class="h" style="gap: 5px;">
+                                                <div class="p" style="border-radius: 5px; padding: 1px 5px; background: var(--arc-accent-subtle);">
+                                                    <div class="h" style="gap: 3px;">
+                                                        <Glyph Icon="@sessionSwitchItem.ExecutionDeviceIcon" Size="10" Style="align-self: center; color: var(--arc-accent);" />
+                                                        <text class="t" style="font-size: 10.5px; font-weight: 600; color: var(--arc-accent);">@sessionSwitchItem.ExecutionDeviceName</text>
+                                                    </div>
+                                                </div>
+                                            </div>
+                                        }
+                                        @if (sessionSwitchItem.HasOrigin)
+                                        {
+                                            <text class="t trim secondary" style="font-size: 11px; color: var(--arc-accent);">@sessionSwitchItem.OriginText</text>
+                                        }
+                                        @if (sessionSwitchItem.HasPreview)
+                                        {
+                                            <text class="t trim preview">@sessionSwitchItem.Preview</text>
+                                        }
+                                    </div>
+                                    <div class="h" style="align-self: center; grid-column: 3; grid-row: 1; gap: 6px;">
+                                        @if (sessionSwitchItem.HasStatus)
+                                        {
+                                            <div class="p pill @(sessionSwitchItem.IsWaiting ? "waiting" : "") @(sessionSwitchItem.IsWorking ? "working" : "") @(sessionSwitchItem.IsError ? "error" : "")" style="align-self: center;">
+                                                <div class="h" style="gap: 4px;">
+                                                    @if (sessionSwitchItem.IsWorking)
+                                                    {
+                                                        <Spinner Style="align-self: center;" />
+                                                    }
+                                                    <text class="t">@sessionSwitchItem.StatusText</text>
+                                                </div>
+                                            </div>
+                                        }
+                                        @if (sessionSwitchItem.IsCurrent)
+                                        {
+                                            <Glyph Icon="@ArcIcons.Check" Size="16" Style="align-self: center; color: var(--arc-accent);" />
+                                        }
+                                    </div>
+                                </div>
+                            </div>
+                        </Tap>
+                    }
+                </div>
+            </div>
+        </MSheet>
+    }
+    @* Destructive branch workspace removal confirmation dialog *@
+    @if (Once(Vm.IsRemoveWorkspaceConfirmOpen, "RemoveWorkspaceConfirmDialog"))
+    {
+        <MDialog Name="RemoveWorkspaceConfirmDialog" Open="@Vm.IsRemoveWorkspaceConfirmOpen" OpenChanged="@(open => Vm.IsRemoveWorkspaceConfirmOpen = open)" Title="@L(MobileLangResourceKind.WorkspaceRemoveConfirmTitle)" Message="@Vm.RemoveWorkspaceConfirmBody">
+            <Actions>
+                <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Plain" OnClick="@Run(Vm.CancelRemoveWorkspaceCommand)" Disabled="@Off(Vm.CancelRemoveWorkspaceCommand)" />
+                <MButton Text="@L(MobileLangResourceKind.WorkspaceRemoveAction)" Name="ConfirmRemoveWorkspaceButton" IsDestructive="true" OnClick="@Run(Vm.ConfirmRemoveWorkspaceCommand)" Disabled="@(Vm.IsRemovingWorkspace || Off(Vm.ConfirmRemoveWorkspaceCommand))" />
+            </Actions>
+        </MDialog>
+    }
+    @* Rename sheet, Close dialog, and Toast notices *@
+    <SessionActionOverlays Vm="@actions" />
+</div>

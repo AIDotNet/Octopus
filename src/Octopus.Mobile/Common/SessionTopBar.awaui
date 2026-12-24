@@ -1,0 +1,57 @@
+@inherits ModelView<SessionWorkspaceViewModel>
+@{
+    BeginWatch();
+}
+
+@* Scheme B floating capsule header: circular back button, centered tappable context pill, circular menu button with waiting badge. *@
+<div data-name="TopBarRoot" class="p sessionTopBar">
+    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+        <Tap Name="BackButton" Class="sessionCircleBtn" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;" Label="@L(MobileLangResourceKind.Back)" OnClick="@Run(Vm.BackCommand)" Disabled="@Off(Vm.BackCommand)">
+            <Glyph Icon="@ArcIcons.ChevronLeft" Size="20" Style="color: var(--arc-accent);" />
+        </Tap>
+        <Tap Name="ContextPill" Class="sessionPillBtn" Style="grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.SessionMenuSessions)" OnClick="@Run(Vm.OpenSessionsCommand)" Disabled="@Off(Vm.OpenSessionsCommand)">
+            <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 7px;">
+                <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 10px; height: 10px;">
+                    @if (Vm.ShowSpinner)
+                    {
+                        <Spinner Size="10" Style="justify-self: center; align-self: center;" />
+                    }
+                    @if (!Vm.ShowSpinner)
+                    {
+                        <div class="p statusDot @(Vm.IsWaiting ? "waiting" : "") @(Vm.IsWorking ? "accent" : "") @(Vm.IsError ? "danger" : "")" style="justify-self: center; align-self: center;"></div>
+                    }
+                </div>
+                <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 5px;">
+                        <text data-name="HeaderTitle" class="t trim" style="align-self: center; grid-column: 1; grid-row: 1; font-size: 13px; font-weight: 600; color: var(--arc-foreground);">@Vm.Title</text>
+                        @if (Vm.IsGui)
+                        {
+                            <div class="p guiTag" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                <text class="t">@L(MobileLangResourceKind.GuiBadge)</text>
+                            </div>
+                        }
+                    </div>
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 4px;">
+                        @if (Vm.IsHostCloud)
+                        {
+                            <Glyph Icon="@ArcIcons.Cloud" Size="10.5" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-accent);" />
+                        }
+                        <text data-name="HeaderSubtitle" class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-family: var(--arc-font-mono); font-size: 10.5px; color: var(--arc-text-muted);">@Vm.Subtitle</text>
+                    </div>
+                </div>
+                <Glyph Icon="@ArcIcons.ChevronDown" Size="12" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1; color: var(--arc-text-muted);" />
+            </div>
+        </Tap>
+        <div class="p" style="align-self: center; grid-column: 3; grid-row: 1;">
+            <Tap Name="MenuButton" Class="sessionCircleBtn @(Vm.IsPopoverOpen ? "active" : "")" Style="justify-self: center; align-self: center;" Label="@L(MobileLangResourceKind.More)" OnClick="@Run(Vm.ToggleMenuCommand)" Disabled="@Off(Vm.ToggleMenuCommand)">
+                <Glyph Icon="@ArcIcons.EllipsisVertical" Size="17" />
+            </Tap>
+            @if (Vm.HasOtherAttention)
+            {
+                <div data-name="AttentionBadge" class="p cornerBadge waiting" style="justify-self: end; align-self: start; pointer-events: none; margin: -2px -2px 0 0;">
+                    <text class="t" style="justify-self: center; align-self: center;">@Vm.OtherAttentionText</text>
+                </div>
+            }
+        </div>
+    </div>
+</div>

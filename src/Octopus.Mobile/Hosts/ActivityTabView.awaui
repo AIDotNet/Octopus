@@ -1,0 +1,588 @@
+@inherits ModelView<HostsViewModel>
+@{
+    BeginWatch();
+    var quickDispatch = Watch(Vm.QuickDispatch);
+}
+
+@* "动态" (Activity) tab content: unified A/B/C/D pending items with risk heuristic + recent activity + state matrix. *@
+<div class="v" style="gap: 14px;">
+    @* Brief 3s resolved confirmation strip (§3.5) *@
+    @if (Vm.HasResolvedConfirmation)
+    {
+        <div data-name="ResolvedConfirmationBanner" class="p surfaceCard" style="margin: 0 16px;">
+            <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+                <Glyph Icon="@ArcIcons.CircleCheck" Size="16" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-success);" />
+                <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: var(--arc-type-sm); font-weight: 600;">@Vm.ResolvedConfirmationText</text>
+                <Tap Class="inlineLinkBtn" Style="align-self: center; grid-column: 3; grid-row: 1;" OnClick="@Run(Vm.OpenResolvedSessionCommand)" Disabled="@Off(Vm.OpenResolvedSessionCommand)">
+                    <text class="t">@L(MobileLangResourceKind.InboxApprovalOpenSession)</text>
+                </Tap>
+            </div>
+        </div>
+    }
+    @* Phase 4 P4-5: Pending Offline Dispatch Outbox strip *@
+    @if (quickDispatch.HasOutboxItems)
+    {
+        <div data-name="QuickDispatchOutboxCard" class="p surfaceCard" style="margin: 0 16px;">
+            <div class="v" style="gap: 10px;">
+                <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+                    <Glyph Icon="@ArcIcons.Clock" Size="15" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-accent);" />
+                    <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: var(--arc-type-sm); font-weight: 600;">@quickDispatch.OutboxHeaderText</text>
+                    <MButton Text="@L(MobileLangResourceKind.QuickDispatchOutboxResendAll)" Name="OutboxResendAllButton" Style="grid-column: 3; grid-row: 1;" OnClick="@Run(quickDispatch.ResendReadyOutboxCommand)" Disabled="@(!quickDispatch.CanResendAnyOutbox || Off(quickDispatch.ResendReadyOutboxCommand))" />
+                </div>
+                <div data-name="QuickDispatchOutboxList" class="v" style="gap: 8px;">
+                    @foreach (var pendingDispatchItem in Watch(quickDispatch.OutboxItems))
+                    {
+                        Watch(pendingDispatchItem);
+                        <div @key="pendingDispatchItem" class="p approvalCodeBox">
+                            <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                                <div class="v" style="align-self: center; grid-column: 1; grid-row: 1; gap: 3px;">
+                                    <text class="t trim secondary" style="font-size: 11.5px;">@pendingDispatchItem.TargetDisplay</text>
+                                    <text class="t wrap-text clamp" style="font-size: 12.5px; line-clamp: 2;">@pendingDispatchItem.Prompt</text>
+                                    @if (pendingDispatchItem.IsHostOffline)
+                                    {
+                                        <text class="t" style="color: var(--arc-text-muted); font-size: 11px;">@L(MobileLangResourceKind.QuickDispatchOutboxHostOfflineHint)</text>
+                                    }
+                                </div>
+                                <div class="h" style="align-self: center; grid-column: 2; grid-row: 1; gap: 6px;">
+                                    <MButton Text="@L(MobileLangResourceKind.QuickDispatchOutboxResendOne)" Variant="MVariant.Tinted" OnClick="@Run(pendingDispatchItem.ResendCommand)" Disabled="@(!pendingDispatchItem.CanResend || Off(pendingDispatchItem.ResendCommand))" />
+                                    <Tap Class="inlineLinkBtn" Style="align-self: center;" OnClick="@Run(pendingDispatchItem.DiscardCommand)" Disabled="@Off(pendingDispatchItem.DiscardCommand)">
+                                        <text class="t">@L(MobileLangResourceKind.QuickDispatchOutboxDiscard)</text>
+                                    </Tap>
+                                </div>
+                            </div>
+                        </div>
+                    }
+                </div>
+            </div>
+        </div>
+    }
+    @* 1. Unified "Needs You" Card (A: Approvals + B: Sessions + C: Bot Decisions + D: Disconnect Alerts) *@
+    @if (Vm.HasAnyAttention)
+    {
+        <div data-name="DevicesAttentionCard" class="p attentionShellCard" style="margin: 0 16px;">
+            <div class="v">
+                <Tap Name="AttentionHeaderButton" Class="attentionHeaderBtn" OnClick="@Run(Vm.ToggleAttentionExpandedCommand)" Disabled="@Off(Vm.ToggleAttentionExpandedCommand)">
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto auto; column-gap: 8px;">
+                        <Glyph Icon="@ArcIcons.Zap" Size="15" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-warning);" />
+                        <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: var(--arc-type-sm); font-weight: 600; color: var(--arc-warning);">@Vm.AttentionBannerTitle</text>
+                        @if (Vm.HasOfflineHostsSummary)
+                        {
+                            <div data-name="OfflineHostsSummaryPill" class="p pill compact" style="align-self: center; grid-column: 3; grid-row: 1;">
+                                <text class="t">@Vm.OfflineHostsSummaryText</text>
+                            </div>
+                        }
+                        <Glyph Icon="@ArcIcons.ChevronDown" Size="15" Class="disclosure-chevron @(Vm.IsAttentionExpanded ? "expanded" : "")" Style="justify-self: center; align-self: center; grid-column: 4; grid-row: 1; color: var(--arc-warning);" />
+                    </div>
+                </Tap>
+                @if (Vm.IsAttentionExpanded)
+                {
+                    <div class="v" style="margin: 10px 10px; gap: 10px;">
+                        @* D-class: Disconnected Host Alerts (§6) *@
+                        @if (Vm.HasDisconnectedHostAlerts)
+                        {
+                            <div data-name="InboxDisconnectAlertsList" class="v" style="gap: 8px;">
+                                @foreach (var disconnectedHostAlert in Watch(Vm.DisconnectedHostAlerts))
+                                {
+                                    Watch(disconnectedHostAlert);
+                                    <div @key="disconnectedHostAlert" class="p inboxApprovalCard highRisk">
+                                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                                            <Glyph Icon="@ArcIcons.CircleAlert" Size="16" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-danger);" />
+                                            <text class="t wrap-text" style="align-self: center; grid-column: 2; grid-row: 1; font-size: var(--arc-type-sm); font-weight: 600;">@disconnectedHostAlert.Title</text>
+                                            <MButton Text="@L(MobileLangResourceKind.InboxReconnectAction)" Variant="MVariant.Tinted" Style="grid-column: 3; grid-row: 1;" OnClick="@Run(disconnectedHostAlert.ReconnectCommand)" Disabled="@Off(disconnectedHostAlert.ReconnectCommand)" />
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                        @* Phase 4 P4-3: Agent Anomaly Radar (errored sessions & long-stalled approvals) *@
+                        @if (Vm.HasAgentAnomalyAlerts)
+                        {
+                            <div data-name="InboxAnomalyAlertsList" class="v" style="gap: 8px;">
+                                @foreach (var agentAnomalyAlert in Watch(Vm.AgentAnomalyAlerts))
+                                {
+                                    Watch(agentAnomalyAlert);
+                                    <div @key="agentAnomalyAlert" class="p inboxApprovalCard highRisk">
+                                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                                            <Glyph Icon="@ArcIcons.CircleAlert" Size="16" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-danger);" />
+                                            <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 2px;">
+                                                <text class="t wrap-text" style="font-size: var(--arc-type-sm); font-weight: 600;">@agentAnomalyAlert.Title</text>
+                                                <text class="t trim secondary" style="font-size: 11.5px;">@agentAnomalyAlert.Subtitle</text>
+                                            </div>
+                                            <div class="h" style="align-self: center; grid-column: 3; grid-row: 1; gap: 6px;">
+                                                @if (agentAnomalyAlert.ShowStopAction)
+                                                {
+                                                    <MButton Text="@L(MobileLangResourceKind.InboxAnomalyStopAction)" Variant="MVariant.Tinted" OnClick="@Run(agentAnomalyAlert.StopCommand)" Disabled="@(!agentAnomalyAlert.CanStop || Off(agentAnomalyAlert.StopCommand))" />
+                                                }
+                                                <MButton Text="@L(MobileLangResourceKind.InboxAnomalyInspectAction)" Variant="MVariant.Tinted" OnClick="@Run(agentAnomalyAlert.InspectCommand)" Disabled="@Off(agentAnomalyAlert.InspectCommand)" />
+                                            </div>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                        @* Phase 4 P4-2: Batch allow low-risk approvals action (shown only when >= 2 low-risk approvals wait) *@
+                        @if (Vm.CanBatchAllowLowRisk)
+                        {
+                            <MButton Text="@Vm.BatchAllowLowRiskText" Variant="MVariant.Tinted" Name="BatchAllowLowRiskButton" OnClick="@Run(Vm.BatchAllowLowRiskCommand)" Disabled="@Off(Vm.BatchAllowLowRiskCommand)" />
+                        }
+                        @* A-class: Risk-gated Pending Approvals (top 3 collapsed by default, §3.2 & §4) *@
+                        @if (Vm.HasPendingApprovals)
+                        {
+                            <div data-name="InboxApprovalsList" class="v" style="gap: 10px;">
+                                @foreach (var inboxApprovalCard in Watch(Vm.VisiblePendingApprovals))
+                                {
+                                    Watch(inboxApprovalCard);
+                                    <div @key="inboxApprovalCard" class="p inboxApprovalCard @(inboxApprovalCard.IsHighRisk ? "highRisk" : "") @(inboxApprovalCard.IsHighlighted ? "highlighted" : "") @(inboxApprovalCard.IsHostOffline ? "dimmed" : "")">
+                                        <div class="v" style="gap: 8px;">
+                                            @* Row 1: Kind badge + tappable Risk badge + Wait duration *@
+                                            <div class="g" style="grid-template-columns: auto auto minmax(0, 1fr) auto; column-gap: 6px;">
+                                                <div class="p pill waiting" style="align-self: center; grid-column: 1; grid-row: 1;">
+                                                    <text class="t">@inboxApprovalCard.KindBadge</text>
+                                                </div>
+                                                <Tap Class="riskPillBtn @(inboxApprovalCard.IsHighRisk ? "high" : "") @(inboxApprovalCard.IsMediumRisk ? "medium" : "") @(inboxApprovalCard.IsLowRisk ? "low" : "")" Style="align-self: center; grid-column: 2; grid-row: 1;" OnClick="@Run(inboxApprovalCard.ToggleRiskReasonCommand)" Disabled="@Off(inboxApprovalCard.ToggleRiskReasonCommand)">
+                                                    <text class="t">@inboxApprovalCard.RiskBadgeText</text>
+                                                </Tap>
+                                                <text class="t trim secondary" style="align-self: center; grid-column: 4; grid-row: 1; font-size: 11px;">@inboxApprovalCard.WaitingDurationText</text>
+                                            </div>
+                                            @* Inline Risk Reason explanation (tap badge to expand, read-only, §4) *@
+                                            @if (inboxApprovalCard.IsRiskReasonOpen)
+                                            {
+                                                <div class="p approvalCodeBox">
+                                                    <div class="v" style="gap: 3px;">
+                                                        <text class="t wrap-text secondary" style="font-size: 11.5px;">@inboxApprovalCard.RiskReasonText</text>
+                                                        @if (inboxApprovalCard.ShowHighRiskNoAlwaysHint)
+                                                        {
+                                                            <text class="t wrap-text" style="color: var(--arc-danger); font-size: 11px;">@L(MobileLangResourceKind.InboxRiskHighNoAlwaysHint)</text>
+                                                        }
+                                                    </div>
+                                                </div>
+                                            }
+                                            @* Row 2: Title + Open Session *@
+                                            <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                                                <text class="t trim sessionTitle" style="align-self: center; grid-column: 1; grid-row: 1;">@inboxApprovalCard.Title</text>
+                                                <Tap Class="inlineLinkBtn" Style="align-self: center; grid-column: 2; grid-row: 1;" OnClick="@Run(inboxApprovalCard.OpenSessionCommand)" Disabled="@Off(inboxApprovalCard.OpenSessionCommand)">
+                                                    <text class="t">@L(MobileLangResourceKind.InboxApprovalOpenSession)</text>
+                                                </Tap>
+                                            </div>
+                                            @* Row 3: Execution location eyebrow (Host + Branch + Project/Session) *@
+                                            <div class="wrap" style="gap: 4px 6px;">
+                                                <div class="p" style="border-radius: 6px; padding: 2px 6px; background: var(--arc-accent-subtle);">
+                                                    <div class="h" style="gap: 4px;">
+                                                        <Glyph Icon="@inboxApprovalCard.ExecutionHostIcon" Size="11" Style="align-self: center; color: var(--arc-accent);" />
+                                                        <text class="t" style="align-self: center; font-size: 11px; font-weight: 600; color: var(--arc-accent);">@inboxApprovalCard.ExecutionHostName</text>
+                                                    </div>
+                                                </div>
+                                                @if (inboxApprovalCard.HasBranch)
+                                                {
+                                                    <div class="p branchTag" style="align-self: center;">
+                                                        <div class="h" style="gap: 3px;">
+                                                            <Glyph Icon="@ArcIcons.GitBranch" Size="10" Style="align-self: center; color: var(--arc-text-secondary);" />
+                                                            <text class="t trim" style="align-self: center; max-width: 110px;">@inboxApprovalCard.BranchName</text>
+                                                        </div>
+                                                    </div>
+                                                }
+                                            </div>
+                                            <text class="t trim secondary" style="font-size: 11.5px;">@inboxApprovalCard.ProjectSessionLine</text>
+                                            @* Optional Phase 2 host-provided consequence summary (explicitly labeled as AI Summary, D3) *@
+                                            @if (inboxApprovalCard.HasSummary)
+                                            {
+                                                <div class="p approvalCodeBox">
+                                                    <div class="v" style="gap: 4px;">
+                                                        <div class="p pill compact" style="align-self: start;">
+                                                            <text class="t">@L(MobileLangResourceKind.InboxAiSummaryBadge)</text>
+                                                        </div>
+                                                        <text class="t wrap-text" style="font-size: 12px;">@inboxApprovalCard.Summary</text>
+                                                    </div>
+                                                </div>
+                                            }
+                                            @* Row 4: Collapsible 1-line Detail box (§4) *@
+                                            @if (inboxApprovalCard.HasDetail)
+                                            {
+                                                <div class="p approvalCodeBox">
+                                                    <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                                                        <text class="t wrap-text clamp" style="align-self: center; grid-column: 1; grid-row: 1; font-family: var(--arc-font-mono); font-size: 11.5px; line-clamp: @(inboxApprovalCard.DetailMaxLines > 0 ? $"{inboxApprovalCard.DetailMaxLines}" : "none");">@inboxApprovalCard.Detail</text>
+                                                        <Tap Class="inlineLinkBtn" Style="align-self: start; grid-column: 2; grid-row: 1;" OnClick="@Run(inboxApprovalCard.ToggleDetailExpandedCommand)" Disabled="@Off(inboxApprovalCard.ToggleDetailExpandedCommand)">
+                                                            <text class="t">@inboxApprovalCard.DetailToggleText</text>
+                                                        </Tap>
+                                                    </div>
+                                                </div>
+                                            }
+                                            @* Offline guardrail notice (§5) *@
+                                            @if (inboxApprovalCard.IsHostOffline)
+                                            {
+                                                <text class="t wrap-text" style="color: var(--arc-text-muted); font-size: 11.5px;">@L(MobileLangResourceKind.InboxHostOfflineCannotAct)</text>
+                                            }
+                                            @* Warning / inline error / stale notice *@
+                                            @if (inboxApprovalCard.HasWarning)
+                                            {
+                                                <text class="t wrap-text" style="color: var(--arc-danger); font-size: 11.5px;">@inboxApprovalCard.Warning</text>
+                                            }
+                                            @* Phase 4 P4-2: High-risk second-tap confirmation prompt *@
+                                            @if (inboxApprovalCard.HasPendingHighRiskConfirm)
+                                            {
+                                                <text class="t wrap-text" style="color: var(--arc-danger); font-size: 11.5px; font-weight: 600;">@L(MobileLangResourceKind.InboxHighRiskConfirmPrompt)</text>
+                                            }
+                                            @* Row 5: Action buttons (>=44pt height, 10pt spacing, disabled when offline/busy/stale) *@
+                                            <div class="@(inboxApprovalCard.CanAct ? "" : "off") wrap" style="gap: 8px 10px;">
+                                                @foreach (var inboxApprovalOption in inboxApprovalCard.Options)
+                                                {
+                                                    Watch(inboxApprovalOption);
+                                                    <Tap @key="inboxApprovalOption" Class="approvalActionBtn @(inboxApprovalOption.IsAllow ? "allow" : "") @(inboxApprovalOption.IsReject ? "reject" : "")" OnClick="@Run(inboxApprovalOption.ChooseCommand)" Disabled="@Off(inboxApprovalOption.ChooseCommand)">
+                                                        <text class="t">@inboxApprovalOption.Label</text>
+                                                    </Tap>
+                                                }
+                                            </div>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                        @* Top-3 fold toggle (§3.2) *@
+                        @if (Vm.HasHiddenPendingApprovals)
+                        {
+                            <Tap Name="ToggleShowAllApprovalsButton" Class="inlineLinkBtn" Style="align-self: center;" OnClick="@Run(Vm.ToggleShowAllApprovalsCommand)" Disabled="@Off(Vm.ToggleShowAllApprovalsCommand)">
+                                <text class="t">@Vm.ApprovalsExpandToggleText</text>
+                            </Tap>
+                        }
+                        @* C-class: Bot NeedsYou Decisions unified into Activity (§2 & §9) *@
+                        @if (Vm.HasPendingBotWorkItems)
+                        {
+                            <div data-name="InboxBotDecisionsList" class="v" style="gap: 10px;">
+                                @foreach (var inboxBotDecisionCard in Watch(Vm.PendingBotWorkItems))
+                                {
+                                    Watch(inboxBotDecisionCard);
+                                    <div @key="inboxBotDecisionCard" class="p inboxApprovalCard @(inboxBotDecisionCard.IsHostOffline ? "dimmed" : "")">
+                                        <div class="v" style="gap: 8px;">
+                                            <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+                                                <div class="p pill waiting" style="align-self: center; grid-column: 1; grid-row: 1;">
+                                                    <text class="t">@L(MobileLangResourceKind.InboxBotDecisionBadge)</text>
+                                                </div>
+                                                <text class="t trim secondary" style="align-self: center; grid-column: 2; grid-row: 1; font-size: 11.5px;">@inboxBotDecisionCard.Subtitle</text>
+                                                <Tap Class="inlineLinkBtn" Style="align-self: center; grid-column: 3; grid-row: 1;" OnClick="@Run(inboxBotDecisionCard.OpenBotCommand)" Disabled="@Off(inboxBotDecisionCard.OpenBotCommand)">
+                                                    <text class="t">@inboxBotDecisionCard.BotName</text>
+                                                </Tap>
+                                            </div>
+                                            <text class="t wrap-text sessionTitle">@inboxBotDecisionCard.Title</text>
+                                            @if (inboxBotDecisionCard.IsHostOffline)
+                                            {
+                                                <text class="t" style="color: var(--arc-text-muted); font-size: 11.5px;">@L(MobileLangResourceKind.InboxHostOfflineCannotAct)</text>
+                                            }
+                                            <div class="@(inboxBotDecisionCard.IsHostOnline ? "" : "off") wrap" style="gap: 8px 10px;">
+                                                @foreach (var botWorkItemOption in inboxBotDecisionCard.Options)
+                                                {
+                                                    Watch(botWorkItemOption);
+                                                    <Tap @key="botWorkItemOption" Class="approvalActionBtn allow" OnClick="@Run(botWorkItemOption.ChooseCommand)" Disabled="@Off(botWorkItemOption.ChooseCommand)">
+                                                        <text class="t">@botWorkItemOption.Label</text>
+                                                    </Tap>
+                                                }
+                                            </div>
+                                        </div>
+                                    </div>
+                                }
+                            </div>
+                        }
+                        @* B-class: Attention-only sessions *@
+                        @if (Vm.HasAttentionOnlySessions)
+                        {
+                            <MListGroup Name="AttentionGroup" Style="margin: 0 -10px;">
+                                @foreach (var activitySessionRow in Watch(Vm.AttentionOnlySessions))
+                                {
+                                    Watch(activitySessionRow);
+                                    <MListItem @key="activitySessionRow" ShowChevron="@true" OnClick="@Run(activitySessionRow.OpenCommand)" Disabled="@Off(activitySessionRow.OpenCommand)">
+                                        <div class="g" style="margin: 4px 0; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px;">
+                                            <div class="p" style="align-self: start; grid-column: 1; grid-row: 1; margin: 2px 0 0;">
+                                                @if (activitySessionRow.IsAgent)
+                                                {
+                                                    <div class="p badge @(activitySessionRow.Tint is not null ? "tinted" : "")" style="justify-self: center; align-self: center; @Css("background", activitySessionRow.Tint)">
+                                                        <text class="t" style="justify-self: center; align-self: center;">@activitySessionRow.Initial</text>
+                                                    </div>
+                                                }
+                                                @if (activitySessionRow.IsTerminal)
+                                                {
+                                                    <div class="p badge" style="justify-self: center; align-self: center;">
+                                                        <Glyph Icon="@ArcIcons.Terminal" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                                    </div>
+                                                }
+                                            </div>
+                                            <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 3px;">
+                                                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                                                    <text class="t trim sessionTitle" style="align-self: center; grid-column: 1; grid-row: 1;">@activitySessionRow.Title</text>
+                                                    @if (activitySessionRow.HasStatus)
+                                                    {
+                                                        <div class="p pill compact @(activitySessionRow.IsWaiting ? "waiting" : "") @(activitySessionRow.IsWorking ? "working" : "") @(activitySessionRow.IsError ? "error" : "")" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                                            <div class="h" style="gap: 4px;">
+                                                                @if (activitySessionRow.IsWorking)
+                                                                {
+                                                                    <Spinner Style="align-self: center;" />
+                                                                }
+                                                                <text class="t">@activitySessionRow.StatusText</text>
+                                                            </div>
+                                                        </div>
+                                                    }
+                                                </div>
+                                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 6px;">
+                                                    <div class="p" style="align-self: center; grid-column: 1; grid-row: 1; border-radius: 5px; padding: 1px 5px; background: var(--arc-accent-subtle);">
+                                                        <div class="h" style="gap: 3px;">
+                                                            <Glyph Icon="@activitySessionRow.HostIcon" Size="10" Style="align-self: center; color: var(--arc-accent);" />
+                                                            <text class="t trim" style="align-self: center; font-size: 10.5px; font-weight: 600; color: var(--arc-accent); max-width: 112px;">@activitySessionRow.HostName</text>
+                                                        </div>
+                                                    </div>
+                                                    <text class="t trim secondary" style="align-self: center; grid-column: 2; grid-row: 1; font-family: var(--arc-font-mono); font-size: 11.5px;">@activitySessionRow.ProjectBranchLabel</text>
+                                                </div>
+                                                @if (activitySessionRow.HasPreview)
+                                                {
+                                                    <text class="t trim preview">@activitySessionRow.Preview</text>
+                                                }
+                                            </div>
+                                        </div>
+                                    </MListItem>
+                                }
+                            </MListGroup>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    }
+    @* 1b. Cross-Host Compact Collapsible In-Progress / Recently Completed Module (#197) *@
+    @if (Vm.HasRecentActivityModule)
+    {
+        <div data-name="DevicesRecentActivityCard" class="p recentActivityCard" style="margin: 0 16px;">
+            <div class="v">
+                <Tap Name="RecentActivityHeaderButton" Class="recentActivityHeaderBtn" OnClick="@Run(Vm.ToggleRecentActivityExpandedCommand)" Disabled="@Off(Vm.ToggleRecentActivityExpandedCommand)">
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto auto; column-gap: 8px;">
+                        <Glyph Icon="@ArcIcons.Clock" Size="15" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-accent);" />
+                        <text class="t trim" style="align-self: center; grid-column: 2; grid-row: 1; font-size: var(--arc-type-sm); font-weight: 600; color: var(--arc-foreground);">@L(MobileLangResourceKind.RecentActivityTitle)</text>
+                        @if (Vm.HasUnreadCompleted)
+                        {
+                            <div data-name="RecentUnreadBadge" class="p pill compact success" style="align-self: center; grid-column: 3; grid-row: 1;">
+                                <text class="t">@Vm.UnreadCompletedBadgeText</text>
+                            </div>
+                        }
+                        <Glyph Icon="@ArcIcons.ChevronDown" Size="15" Class="disclosure-chevron @(Vm.IsRecentActivityExpanded ? "expanded" : "")" Style="justify-self: center; align-self: center; grid-column: 4; grid-row: 1; color: var(--arc-text-muted);" />
+                    </div>
+                </Tap>
+                @if (Vm.IsRecentActivityExpanded)
+                {
+                    <div class="v" style="margin: 8px 10px 10px; gap: 8px;">
+                        <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                            <div class="h" style="grid-column: 1; grid-row: 1; gap: 6px;">
+                                <Tap Name="RecentWorkingTabButton" Class="chipBtn @(Vm.IsRecentWorkingTab ? "active" : "")" OnClick="@Run(Vm.SelectRecentWorkingTabCommand)" Disabled="@Off(Vm.SelectRecentWorkingTabCommand)">
+                                    <text class="t">@Vm.RecentWorkingTabLabel</text>
+                                </Tap>
+                                <Tap Name="RecentCompletedTabButton" Class="chipBtn @(Vm.IsRecentCompletedTab ? "active" : "")" OnClick="@Run(Vm.SelectRecentCompletedTabCommand)" Disabled="@Off(Vm.SelectRecentCompletedTabCommand)">
+                                    <text class="t">@Vm.RecentCompletedTabLabel</text>
+                                </Tap>
+                            </div>
+                            @if (Vm.ShowMarkAllReadAction)
+                            {
+                                <Tap Name="MarkAllCompletedReadButton" Class="inlineLinkBtn" Style="align-self: center; grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.MarkAllCompletedReadCommand)" Disabled="@Off(Vm.MarkAllCompletedReadCommand)">
+                                    <text class="t">@L(MobileLangResourceKind.RecentActivityMarkAllRead)</text>
+                                </Tap>
+                            }
+                        </div>
+                        @if (Vm.ShowRecentWorkingList)
+                        {
+                            <MListGroup Name="RecentWorkingGroup" Style="margin: 0 -10px;">
+                                @foreach (var activitySessionRow in Watch(Vm.WorkingSessions))
+                                {
+                                    Watch(activitySessionRow);
+                                    <MListItem @key="activitySessionRow" ShowChevron="@true" OnClick="@Run(activitySessionRow.OpenCommand)" Disabled="@Off(activitySessionRow.OpenCommand)">
+                                        <div class="g" style="margin: 4px 0; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px;">
+                                            <div class="p" style="align-self: start; grid-column: 1; grid-row: 1; margin: 2px 0 0;">
+                                                @if (activitySessionRow.IsAgent)
+                                                {
+                                                    <div class="p badge @(activitySessionRow.Tint is not null ? "tinted" : "")" style="justify-self: center; align-self: center; @Css("background", activitySessionRow.Tint)">
+                                                        <text class="t" style="justify-self: center; align-self: center;">@activitySessionRow.Initial</text>
+                                                    </div>
+                                                }
+                                                @if (activitySessionRow.IsTerminal)
+                                                {
+                                                    <div class="p badge" style="justify-self: center; align-self: center;">
+                                                        <Glyph Icon="@ArcIcons.Terminal" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                                    </div>
+                                                }
+                                            </div>
+                                            <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 3px;">
+                                                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                                                    <text class="t trim sessionTitle" style="align-self: center; grid-column: 1; grid-row: 1;">@activitySessionRow.Title</text>
+                                                    @if (activitySessionRow.HasStatus)
+                                                    {
+                                                        <div class="p pill compact @(activitySessionRow.IsWaiting ? "waiting" : "") @(activitySessionRow.IsWorking ? "working" : "") @(activitySessionRow.IsError ? "error" : "")" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                                            <div class="h" style="gap: 4px;">
+                                                                @if (activitySessionRow.IsWorking)
+                                                                {
+                                                                    <Spinner Style="align-self: center;" />
+                                                                }
+                                                                <text class="t">@activitySessionRow.StatusText</text>
+                                                            </div>
+                                                        </div>
+                                                    }
+                                                </div>
+                                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 6px;">
+                                                    <div class="p" style="align-self: center; grid-column: 1; grid-row: 1; border-radius: 5px; padding: 1px 5px; background: var(--arc-accent-subtle);">
+                                                        <div class="h" style="gap: 3px;">
+                                                            <Glyph Icon="@activitySessionRow.HostIcon" Size="10" Style="align-self: center; color: var(--arc-accent);" />
+                                                            <text class="t trim" style="align-self: center; font-size: 10.5px; font-weight: 600; color: var(--arc-accent); max-width: 112px;">@activitySessionRow.HostName</text>
+                                                        </div>
+                                                    </div>
+                                                    <text class="t trim secondary" style="align-self: center; grid-column: 2; grid-row: 1; font-family: var(--arc-font-mono); font-size: 11.5px;">@activitySessionRow.ProjectBranchLabel</text>
+                                                </div>
+                                                @if (activitySessionRow.HasPreview)
+                                                {
+                                                    <text class="t trim preview">@activitySessionRow.Preview</text>
+                                                }
+                                            </div>
+                                        </div>
+                                    </MListItem>
+                                }
+                            </MListGroup>
+                        }
+                        @if (Vm.ShowRecentWorkingEmpty)
+                        {
+                            <text data-name="RecentWorkingEmptyText" class="t muted" style="margin: 6px 4px;">@L(MobileLangResourceKind.RecentActivityEmptyWorking)</text>
+                        }
+                        @if (Vm.ShowRecentCompletedList)
+                        {
+                            <MListGroup Name="RecentCompletedGroup" Style="margin: 0 -10px;">
+                                @foreach (var recentCompletedSessionRow in Watch(Vm.RecentlyCompletedSessions))
+                                {
+                                    Watch(recentCompletedSessionRow);
+                                    <MListItem @key="recentCompletedSessionRow" ShowChevron="@true" OnClick="@Run(recentCompletedSessionRow.OpenCommand)" Disabled="@Off(recentCompletedSessionRow.OpenCommand)">
+                                        <div class="g" style="margin: 4px 0; grid-template-columns: auto minmax(0, 1fr); column-gap: 10px;">
+                                            <div class="p" style="align-self: start; grid-column: 1; grid-row: 1; margin: 2px 0 0;">
+                                                @if (recentCompletedSessionRow.IsAgent)
+                                                {
+                                                    <div class="p badge @(recentCompletedSessionRow.Tint is not null ? "tinted" : "")" style="justify-self: center; align-self: center; @Css("background", recentCompletedSessionRow.Tint)">
+                                                        <text class="t" style="justify-self: center; align-self: center;">@recentCompletedSessionRow.Initial</text>
+                                                    </div>
+                                                }
+                                                @if (recentCompletedSessionRow.IsTerminal)
+                                                {
+                                                    <div class="p badge" style="justify-self: center; align-self: center;">
+                                                        <Glyph Icon="@ArcIcons.Terminal" Size="15" Style="justify-self: center; align-self: center; color: var(--arc-text-secondary);" />
+                                                    </div>
+                                                }
+                                                @if (recentCompletedSessionRow.IsUnread)
+                                                {
+                                                    <div class="p recentUnreadDot" style="justify-self: end; align-self: start; margin: -2px -2px 0 0;"></div>
+                                                }
+                                            </div>
+                                            <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 3px;">
+                                                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                                                    <text class="t trim sessionTitle" style="align-self: center; grid-column: 1; grid-row: 1;">@recentCompletedSessionRow.Title</text>
+                                                    <div class="h" style="align-self: center; grid-column: 2; grid-row: 1; gap: 5px;">
+                                                        <div class="p pill compact @(recentCompletedSessionRow.IsCompletedOutcome ? "success" : "") @(recentCompletedSessionRow.IsErrorOutcome ? "error" : "")" style="align-self: center;">
+                                                            <text class="t">@recentCompletedSessionRow.OutcomeText</text>
+                                                        </div>
+                                                        <text class="t trim secondary" style="align-self: center; font-size: 10.5px;">@recentCompletedSessionRow.RelativeTimeText</text>
+                                                    </div>
+                                                </div>
+                                                <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 6px;">
+                                                    <div class="p" style="align-self: center; grid-column: 1; grid-row: 1; border-radius: 5px; padding: 1px 5px; background: var(--arc-accent-subtle);">
+                                                        <div class="h" style="gap: 3px;">
+                                                            <Glyph Icon="@recentCompletedSessionRow.HostIcon" Size="10" Style="align-self: center; color: var(--arc-accent);" />
+                                                            <text class="t trim" style="align-self: center; font-size: 10.5px; font-weight: 600; color: var(--arc-accent); max-width: 112px;">@recentCompletedSessionRow.HostName</text>
+                                                        </div>
+                                                    </div>
+                                                    <text class="t trim secondary" style="align-self: center; grid-column: 2; grid-row: 1; font-family: var(--arc-font-mono); font-size: 11.5px;">@recentCompletedSessionRow.ProjectBranchLabel</text>
+                                                </div>
+                                            </div>
+                                        </div>
+                                    </MListItem>
+                                }
+                            </MListGroup>
+                        }
+                        @if (Vm.ShowRecentCompletedEmpty)
+                        {
+                            <text data-name="RecentCompletedEmptyText" class="t muted" style="margin: 6px 4px;">@L(MobileLangResourceKind.RecentActivityEmptyCompleted)</text>
+                        }
+                        @if (Vm.CanExpandRecentlyCompleted)
+                        {
+                            <Tap Name="ToggleRecentCompletedExpandButton" Class="inlineLinkBtn" Style="align-self: center;" OnClick="@Run(Vm.ToggleRecentCompletedShowAllCommand)" Disabled="@Off(Vm.ToggleRecentCompletedShowAllCommand)">
+                                <text class="t">@Vm.RecentCompletedExpandToggleText</text>
+                            </Tap>
+                        }
+                    </div>
+                }
+            </div>
+        </div>
+    }
+    @* State Matrix Empty States + Today's Bot Follow-up Digest (MainTabsPage, ShowEmptyStates=True) *@
+    @if (ShowEmptyStates)
+    {
+        <div class="v" style="gap: 14px;">
+            @* Today's Bot follow-ups digest (Phase 3 §4.5) *@
+            @if (Vm.HasTodayFollowUps)
+            {
+                <div data-name="ActivityTodayAgendaCard" class="p surfaceCard" style="margin: 0 16px;">
+                    <div class="v" style="gap: 10px;">
+                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+                            <Glyph Icon="@ArcIcons.Clock" Size="15" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-accent);" />
+                            <text class="t" style="align-self: center; grid-column: 2; grid-row: 1; font-size: var(--arc-type-sm); font-weight: 600;">@L(MobileLangResourceKind.BotCalendarTodayAgendaTitle)</text>
+                            <Tap Name="ActivityOpenBotCalendarButton" Class="inlineLinkBtn" Style="align-self: center; grid-column: 3; grid-row: 1;" OnClick="@Run(Vm.OpenBotCalendarCommand)" Disabled="@Off(Vm.OpenBotCalendarCommand)">
+                                <text class="t">@L(MobileLangResourceKind.BotCalendarViewAll)</text>
+                            </Tap>
+                        </div>
+                        <div class="v" style="gap: 8px;">
+                            @foreach (var botCalendarTaskCard in Watch(Vm.TodayFollowUps))
+                            {
+                                Watch(botCalendarTaskCard);
+                                <Tap @key="botCalendarTaskCard" Class="deviceCardHeaderBtn" OnClick="@Run(botCalendarTaskCard.OpenBotCommand)" Disabled="@Off(botCalendarTaskCard.OpenBotCommand)">
+                                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+                                        <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 24px; height: 24px; border-radius: 7px; @Css("background", botCalendarTaskCard.AvatarBrush)">
+                                            <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 11px; font-weight: 700;">@botCalendarTaskCard.BotInitial</text>
+                                        </div>
+                                        <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                                            <text class="t trim" style="font-size: 12.5px; font-weight: 600;">@botCalendarTaskCard.Title</text>
+                                            <text class="t trim secondary" style="font-size: 11px;">@botCalendarTaskCard.HeaderLine</text>
+                                        </div>
+                                        @if (botCalendarTaskCard.IsOverdue)
+                                        {
+                                            <div class="p pill compact error" style="align-self: center; grid-column: 3; grid-row: 1;">
+                                                <text class="t">@L(MobileLangResourceKind.BotCalendarOverdue)</text>
+                                            </div>
+                                        }
+                                    </div>
+                                </Tap>
+                            }
+                        </div>
+                    </div>
+                </div>
+            }
+            @* No Devices Connected (§5) *@
+            @if (Vm.ShowActivityNoDevices)
+            {
+                <div data-name="ActivityNoDevicesCard" class="p surfaceCard" style="margin: 12px 16px;">
+                    <div class="v" style="gap: 12px;">
+                        <Glyph Icon="@ArcIcons.Monitor" Size="28" Style="align-self: center; color: var(--arc-accent);" />
+                        <text class="t detailTitle" style="align-self: center; text-align: center;">@L(MobileLangResourceKind.InboxNoDevicesTitle)</text>
+                        <text class="t wrap-text secondary" style="text-align: center;">@L(MobileLangResourceKind.InboxNoDevicesHint)</text>
+                        <div class="v" style="gap: 8px;">
+                            @if (Vm.ShowCloudProvisionCard)
+                            {
+                                <MButton Text="@Vm.CloudProvisionButtonText" Name="ActivityProvisionCloudButton" OnClick="@Run(Vm.ProvisionCloudCommand)" Disabled="@(Vm.IsCloudBusy || Off(Vm.ProvisionCloudCommand))" />
+                            }
+                            <MButton Text="@L(MobileLangResourceKind.AddHost)" Variant="MVariant.Tinted" Name="ActivityAddHostButton" OnClick="@Run(Vm.AddHostCommand)" Disabled="@Off(Vm.AddHostCommand)" />
+                        </div>
+                    </div>
+                </div>
+            }
+            @* All Clear (§5) *@
+            @if (Vm.ShowActivityAllClear)
+            {
+                <div data-name="ActivityAllClearCard" class="p surfaceCard" style="margin: 12px 16px;">
+                    <div class="v" style="gap: 12px;">
+                        <Glyph Icon="@ArcIcons.CircleCheck" Size="28" Style="align-self: center; color: var(--arc-success);" />
+                        <text class="t detailTitle" style="align-self: center; text-align: center;">@L(MobileLangResourceKind.InboxAllClearTitle)</text>
+                        <text class="t wrap-text secondary" style="text-align: center;">@L(MobileLangResourceKind.InboxAllClearHint)</text>
+                        <div class="g" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px;">
+                            <MButton Text="@L(MobileLangResourceKind.InboxDispatchTaskAction)" Name="ActivityDispatchTaskButton" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(Vm.DispatchTaskCommand)" Disabled="@Off(Vm.DispatchTaskCommand)" />
+                            <MButton Text="@L(MobileLangResourceKind.InboxViewDevicesAction)" Variant="MVariant.Tinted" Name="ActivityViewDevicesButton" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.SelectHostsTabCommand)" Disabled="@Off(Vm.SelectHostsTabCommand)" />
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+</div>

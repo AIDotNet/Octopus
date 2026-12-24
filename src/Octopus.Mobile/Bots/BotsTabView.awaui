@@ -1,0 +1,157 @@
+@inherits ModelView<BotsTabViewModel>
+@{
+    BeginWatch();
+}
+
+@* "Bot" tab content: unified IM-style list merging single Bots and multi-Bot Groups (groups use a 2×2 member avatar tile). Tapping a Bot opens its workspace straight on Home Chat; session switching happens inside the Bot workspace. *@
+<div data-name="BotsTabContent" class="v" style="gap: 12px;">
+    @* Inline error banner *@
+    @if (Vm.HasError)
+    {
+        <div class="p" style="margin: 0 16px; padding: 8px 12px; border-radius: 10px; background: var(--arc-danger-subtle);">
+            <text class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@Vm.ErrorMessage</text>
+        </div>
+    }
+    @* Search + filter chips when bots or groups exist *@
+    @if (Vm.HasAnyBotsOrGroups)
+    {
+        <div class="v" style="gap: 8px;">
+            <MTextField Value="@Vm.SearchQuery" ValueChanged="@(text => Vm.SearchQuery = text)" Placeholder="@L(MobileLangResourceKind.BotsSearchPlaceholder)" Name="BotsSearchField" Class="hostSearch" Style="margin: 0 16px;" />
+            <div class="scroll-x" style="margin: 0 16px;">
+                <div class="h" style="gap: 6px;">
+                    <Tap Name="BotsFilterAllChip" Class="chipBtn @(Vm.IsFilterAll ? "active" : "")" OnClick="@Run(Vm.SelectFilterAllCommand)" Disabled="@Off(Vm.SelectFilterAllCommand)">
+                        <text class="t">@Vm.FilterAllText</text>
+                    </Tap>
+                    @if (Vm.ShowGroupsFilterChip)
+                    {
+                        <Tap Name="BotsFilterGroupsChip" Class="chipBtn @(Vm.IsFilterGroups ? "active" : "")" OnClick="@Run(Vm.SelectFilterGroupsCommand)" Disabled="@Off(Vm.SelectFilterGroupsCommand)">
+                            <text class="t">@Vm.FilterGroupsText</text>
+                        </Tap>
+                    }
+                    <Tap Name="BotsFilterNeedsChip" Class="chipBtn attention @(Vm.IsFilterNeeds ? "active" : "")" OnClick="@Run(Vm.SelectFilterNeedsCommand)" Disabled="@Off(Vm.SelectFilterNeedsCommand)">
+                        <div class="h" style="gap: 5px;">
+                            <div class="p statusDot warning" style="align-self: center;"></div>
+                            <text class="t">@Vm.FilterNeedsText</text>
+                        </div>
+                    </Tap>
+                    <Tap Name="BotsFilterWorkingChip" Class="chipBtn @(Vm.IsFilterWorking ? "active" : "")" OnClick="@Run(Vm.SelectFilterWorkingCommand)" Disabled="@Off(Vm.SelectFilterWorkingCommand)">
+                        <div class="h" style="gap: 5px;">
+                            <div class="p statusDot accent" style="align-self: center;"></div>
+                            <text class="t">@Vm.FilterWorkingText</text>
+                        </div>
+                    </Tap>
+                </div>
+            </div>
+        </div>
+    }
+    @* Unified IM List: Bots + Groups together (compact 2-line rows, no embedded sessions) *@
+    @if (Vm.HasVisibleItems)
+    {
+        <div data-name="BotAccordionList" class="v" style="gap: 8px;">
+            @foreach (var botUnifiedListItem in Watch(Vm.VisibleItems))
+            {
+                Watch(botUnifiedListItem);
+                <div @key="botUnifiedListItem" class="p projectCard @(botUnifiedListItem.HasAttention ? "attention" : "")" style="margin: 0 16px;">
+                    <Tap Class="cardHeaderBtn" Style="padding: 11px 12px; min-height: 66px;" OnClick="@Run(botUnifiedListItem.OpenCommand)" Disabled="@Off(botUnifiedListItem.OpenCommand)">
+                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 12px;">
+                            @* Left 44×44 Avatar Slot: Single Bot tile OR 2×2 Group member grid *@
+                            <div class="p" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; width: 44px; height: 44px;">
+                                @* Single Bot: App Logo *@
+                                @if (botUnifiedListItem.UsesAppLogo)
+                                {
+                                    <div class="p octoLogoTile" style="justify-self: center; align-self: center; width: 44px; height: 44px; border-radius: 12px;">
+                                        <img src="@MobileAssets.Logo" style="justify-self: center; align-self: center; object-fit: contain;" />
+                                    </div>
+                                }
+                                @* Single Bot: Colored Initial *@
+                                @if (botUnifiedListItem.ShowBotInitialAvatar)
+                                {
+                                    <div class="p" style="justify-self: center; align-self: center; width: 44px; height: 44px; border-radius: 12px; @Css("background", botUnifiedListItem.AvatarBrush)">
+                                        <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 17px; font-weight: 700;">@botUnifiedListItem.Initial</text>
+                                    </div>
+                                }
+                                @* Group: 2×2 Member Avatar Cluster inside matching 44×44 rounded container *@
+                                @if (botUnifiedListItem.IsGroup)
+                                {
+                                    <div class="p" style="justify-self: center; align-self: center; width: 44px; height: 44px; border-radius: 12px; padding: 3px; background: var(--arc-surface-muted); border-color: var(--arc-border-subtle); border-width: 1px;">
+                                        <div class="g" style="grid-template-columns: repeat(2, minmax(0, 1fr)); grid-template-rows: repeat(2, minmax(0, 1fr));">
+                                            @foreach (var botGroupAvatar in botUnifiedListItem.GroupAvatars)
+                                            {
+                                                <div @key="botGroupAvatar" class="p" style="margin: 1px; border-radius: 4px; @Css("background", botGroupAvatar.Background)">
+                                                    <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 9.5px; font-weight: 700;">@botGroupAvatar.Initial</text>
+                                                </div>
+                                            }
+                                        </div>
+                                    </div>
+                                }
+                                @* Attention corner badge *@
+                                @if (botUnifiedListItem.HasCornerBadge)
+                                {
+                                    <div class="p cornerBadge waiting" style="justify-self: end; align-self: start;">
+                                        <text class="t" style="justify-self: center; align-self: center;">@botUnifiedListItem.CornerBadgeText</text>
+                                    </div>
+                                }
+                            </div>
+                            @* Middle 2-line IM summary *@
+                            <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 3px;">
+                                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                                    <div class="h" style="align-self: center; grid-column: 1; grid-row: 1; gap: 5px;">
+                                        <text class="t trim projectCardTitle" style="align-self: center;">@botUnifiedListItem.Name</text>
+                                        @if (botUnifiedListItem.HasMemberCountBadge)
+                                        {
+                                            <div class="p branchTag" style="align-self: center;">
+                                                <text class="t" style="align-self: center;">@botUnifiedListItem.MemberCountBadge</text>
+                                            </div>
+                                        }
+                                    </div>
+                                    @if (botUnifiedListItem.HasTime)
+                                    {
+                                        <text class="t muted" style="align-self: center; grid-column: 2; grid-row: 1; font-size: var(--arc-type-xs);">@botUnifiedListItem.TimeText</text>
+                                    }
+                                </div>
+                                <text class="t trim secondary" style="font-size: 12.5px;">@botUnifiedListItem.SubtitleLine</text>
+                            </div>
+                            @* Right status indicator (only shown when active/attention/offline; clean when idle) *@
+                            <div class="h" style="align-self: center; grid-column: 3; grid-row: 1; gap: 6px;">
+                                @if (botUnifiedListItem.ShowStatusPill)
+                                {
+                                    <div class="p pill compact @(botUnifiedListItem.StatusIsWaiting ? "waiting" : "") @(botUnifiedListItem.StatusIsWorking ? "working" : "")" style="align-self: center;">
+                                        <div class="h" style="gap: 4px;">
+                                            @if (botUnifiedListItem.StatusIsWorking)
+                                            {
+                                                <Spinner Style="align-self: center;" />
+                                            }
+                                            <text class="t">@botUnifiedListItem.StatusPillText</text>
+                                        </div>
+                                    </div>
+                                }
+                                <Glyph Icon="@ArcIcons.ChevronRight" Size="15" Style="align-self: center; color: var(--arc-text-muted);" />
+                            </div>
+                        </div>
+                    </Tap>
+                </div>
+            }
+        </div>
+    }
+    @* Filtered empty state *@
+    @if (Vm.IsFilteredEmpty)
+    {
+        <div class="p emptyCard" style="margin: 0 16px;">
+            <text class="t muted" style="text-align: center;">@L(MobileLangResourceKind.BotsSessionsEmpty)</text>
+        </div>
+    }
+    @* First-time empty state (no Bots yet) *@
+    @if (Vm.IsEmpty)
+    {
+        <div data-name="BotsEmptyCard" class="p surfaceCard" style="margin: 4px 16px;">
+            <div class="v" style="gap: 12px;">
+                <text class="t" style="font-size: var(--arc-type-lg); font-weight: 600;">@L(MobileLangResourceKind.BotsEmptyTitle)</text>
+                <text class="t wrap-text secondary">@L(MobileLangResourceKind.BotsEmptyHint)</text>
+                <div class="g" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px;">
+                    <MButton Text="@L(MobileLangResourceKind.BotsNewButton)" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(Vm.OpenNewBotCommand)" Disabled="@Off(Vm.OpenNewBotCommand)" />
+                    <MButton Text="@L(MobileLangResourceKind.BotsImportButton)" Variant="MVariant.Tinted" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.OpenImportBotCommand)" Disabled="@Off(Vm.OpenImportBotCommand)" />
+                </div>
+            </div>
+        </div>
+    }
+</div>

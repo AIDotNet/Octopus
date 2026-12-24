@@ -1,0 +1,150 @@
+@inherits PageView<TerminalViewModel>
+@{
+    BeginWatch();
+    var workspaceMenu = Watch(Vm.WorkspaceMenu);
+    _terminal.FontSize = (float)Vm.FontSize;
+    UseEffect(AttachHold, EveryBuild);
+}
+
+<MPage Scrollable="false" KeepsSafeArea="@(!IsEmbedded)" Style="@EmbeddedPadding">
+    <Header>
+        @if (!IsEmbedded)
+        {
+            <SessionTopBar Vm="@workspaceMenu" />
+        }
+    </Header>
+    @* Everything that is typed with sits in the content, not the footer: with AvoidKeyboard the content shrinks by the keyboard's height while the footer goes behind it (TKCode.Arc.Mobile.Page), so the bars stay right above the keyboard and the terminal gets what is left. While fitted the smaller grid goes to the host as the new size. *@
+    <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;">
+        @if (Vm.HasConnectionBanner)
+        {
+            <div data-name="ConnectionBanner" class="p bar" style="grid-column: 1; grid-row: 1; padding: 8px 12px;">
+                <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+                    <Glyph Icon="@ArcIcons.CircleAlert" Size="16" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-danger);" />
+                    <text data-name="ConnectionBannerText" class="t wrap-text secondary" style="align-self: center; grid-column: 2; grid-row: 1;">@Vm.ConnectionBannerMessage</text>
+                    <MButton Text="@L(MobileLangResourceKind.SessionLoadingRetry)" Variant="MVariant.Tinted" Name="ReconnectButton" Style="align-self: center; grid-column: 3; grid-row: 1;" OnClick="@Run(Vm.ReconnectCommand)" Disabled="@Off(Vm.ReconnectCommand)" />
+                </div>
+            </div>
+        }
+        <div class="p fill" style="grid-column: 1; grid-row: 2;">
+            <MArea Name="Terminal" HoldKey="screen" Class="terminal-host" Ref="@_surface" OnPress="@OnTerminalPressed" OnMove="@OnTerminalMoved" OnRelease="@OnTerminalReleased" OnCancel="@OnTerminalReleased" OnLongPress="@_hold.OnLongPress">
+                @_terminal
+            </MArea>
+            @if (Vm.IsInitialLoading)
+            {
+                <SessionLoadingView LocationText="@Vm.Location" Mode="SessionLoadingMode.Terminal" RetryCommand="@Vm.ReconnectCommand" StatusText="@Vm.LoadingStatusText" Name="TerminalLoadingView" />
+            }
+        </div>
+        <div data-name="InputBars" class="v" style="grid-column: 1; grid-row: 3;">
+            @* A picture on its way to the host: how far it is. *@
+            @if (Vm.IsUploading)
+            {
+                <div data-name="UploadBar" class="p bar" style="padding: 6px 12px;">
+                    <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 8px;">
+                        <Spinner Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1;" />
+                        <text data-name="UploadText" class="t trim secondary" style="align-self: center; grid-column: 2; grid-row: 1;">@Vm.UploadText</text>
+                    </div>
+                </div>
+            }
+            @* Only looking: one button takes the size and opens the input. *@
+            @if (Vm.IsViewing)
+            {
+                <div class="p bar">
+                    <MButton Text="@L(MobileLangResourceKind.FitAndType)" Name="FitAndTypeButton" OnClick="@Run(Vm.FitCommand)" Disabled="@Off(Vm.FitCommand)" />
+                </div>
+            }
+            @* The choices of the agent's question, each a row to tap, then Esc. *@
+            @if (Vm.HasQuickReplies)
+            {
+                <div class="p fill bar" style="padding: 8px 0 2px;">
+                    <div class="p scroll-y" style="max-height: 196px;">
+                        <MListGroup Name="Replies">
+                            @foreach (var quickReply in Watch(Vm.QuickReplies))
+                            {
+                                <MListItem @key="quickReply" Text="@quickReply.Label" OnClick="@Run(Vm.ReplyCommand, quickReply)" Disabled="@Off(Vm.ReplyCommand, quickReply)" />
+                            }
+                        </MListGroup>
+                    </div>
+                </div>
+            }
+            @* The composer: a whole line, sent at once. *@
+            @if (Vm.IsComposing)
+            {
+                <div class="p bar">
+                    <div class="g" style="grid-template-columns: auto auto minmax(0, 1fr) auto; column-gap: 6px;">
+                        <MIconButton Icon="@ArcIcons.Keyboard" Name="KeyboardButton" Style="justify-self: start; align-self: center; grid-column: 1; grid-row: 1;" Label="@L(MobileLangResourceKind.UseKeyboard)" OnClick="@Run(Vm.ToggleInputCommand)" Disabled="@Off(Vm.ToggleInputCommand)" />
+                        @if (Vm.CanSendImage)
+                        {
+                            <MIconButton Icon="@ArcIcons.Image" Name="ImageButton" Style="justify-self: start; align-self: center; grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.SendImage)" OnClick="@Run(Vm.SendImageCommand)" Disabled="@(Vm.IsUploading || Off(Vm.SendImageCommand))" />
+                        }
+                        <MTextField Value="@Vm.ComposeText" ValueChanged="@(text => Vm.ComposeText = text)" OnSubmit="@(() => Execute(Vm.SendCommand))" Placeholder="@L(MobileLangResourceKind.ReplyPlaceholder)" Name="Composer" Style="align-self: center; grid-column: 3; grid-row: 1;" />
+                        <MIconButton Icon="@ArcIcons.ArrowUp" Variant="MVariant.Filled" Name="SendButton" Style="justify-self: start; align-self: center; grid-column: 4; grid-row: 1;" Label="@L(MobileLangResourceKind.Send)" OnClick="@Run(Vm.SendCommand)" Disabled="@Off(Vm.SendCommand)" />
+                    </div>
+                </div>
+            }
+            @* Typing straight into the terminal: the keys a phone keyboard lacks. Ctrl is sticky. *@
+            @if (Vm.IsDirect)
+            {
+                <div class="p bar">
+                    <div class="g" style="grid-template-columns: auto auto minmax(0, 1fr); column-gap: 6px;">
+                        <MIconButton Icon="@ArcIcons.MessageSquare" Name="ComposerButton" Style="justify-self: start; align-self: center; grid-column: 1; grid-row: 1;" Label="@L(MobileLangResourceKind.UseComposer)" OnClick="@Run(Vm.ToggleInputCommand)" Disabled="@Off(Vm.ToggleInputCommand)" />
+                        @if (Vm.CanSendImage)
+                        {
+                            <MIconButton Icon="@ArcIcons.Image" Name="DirectImageButton" Style="justify-self: start; align-self: center; grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.SendImage)" OnClick="@Run(Vm.SendImageCommand)" Disabled="@(Vm.IsUploading || Off(Vm.SendImageCommand))" />
+                        }
+                        <div class="scroll-x" style="grid-column: 3; grid-row: 1;">
+                            <div data-name="KeyRow" class="h" style="gap: 6px;">
+                                @foreach (var keyCap in Vm.Keys)
+                                {
+                                    Watch(keyCap);
+                                    <MButton @key="keyCap" Variant="@(keyCap.IsArmed ? MVariant.Filled : MVariant.Tinted)" Class="keycap @(keyCap.IsArmed ? "armed" : "")" Label="@keyCap.AccessibleName" OnClick="@Run(keyCap.PressCommand)" Disabled="@Off(keyCap.PressCommand)">
+                                        <div @key="keyCap" class="p">
+                                            @if (keyCap.HasIcon)
+                                            {
+                                                <Glyph Icon="@keyCap.Icon" Size="15" Style="justify-self: center; align-self: center;" />
+                                            }
+                                            @if (!keyCap.HasIcon)
+                                            {
+                                                <text class="t" style="justify-self: center; align-self: center;">@keyCap.Label</text>
+                                            }
+                                        </div>
+                                    </MButton>
+                                }
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+    </div>
+    <Overlay>
+        <SessionWorkspaceOverlay Vm="@workspaceMenu" />
+        @if (Once(Vm.IsPasteConfirmOpen, "PasteConfirmDialog"))
+        {
+            <MDialog Name="PasteConfirmDialog" Open="@Vm.IsPasteConfirmOpen" OpenChanged="@(open => Vm.IsPasteConfirmOpen = open)" Title="@L(MobileLangResourceKind.TerminalPasteConfirmTitle)">
+                <div class="v" style="gap: 12px;">
+                    <text class="t wrap-text secondary">@Vm.PasteConfirmBody</text>
+                    <div class="p fill terminalFontPreview">
+                        <div class="p scroll-y" style="max-height: 140px;">
+                            <text class="t wrap-text" style="font-family: var(--arc-font-mono); font-size: var(--arc-type-xs);">@Vm.PendingPastePreview</text>
+                        </div>
+                    </div>
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr) minmax(0, 1fr); column-gap: 10px;">
+                        <MButton Text="@L(MobileLangResourceKind.Cancel)" Variant="MVariant.Tinted" Name="CancelPasteButton" Style="grid-column: 1; grid-row: 1;" OnClick="@Run(Vm.CancelPasteCommand)" Disabled="@Off(Vm.CancelPasteCommand)" />
+                        <MButton Text="@L(MobileLangResourceKind.TerminalPasteConfirmAction)" Name="ConfirmPasteButton" Style="grid-column: 2; grid-row: 1;" OnClick="@Run(Vm.ConfirmPasteCommand)" Disabled="@Off(Vm.ConfirmPasteCommand)" />
+                    </div>
+                </div>
+                <Actions>
+                </Actions>
+            </MDialog>
+        }
+        @if (Once(_isSelectTextOpen, "SelectTextSheet"))
+        {
+            <MSheet Name="SelectTextSheet" Open="@_isSelectTextOpen" OpenChanged="@SetSelectTextOpen" Title="@L(MobileLangResourceKind.ConversationSelectText)">
+                <div class="v" style="gap: 12px;">
+                    <MTextArea ReadOnly="true" Value="@_selectText" Name="SelectTextField" Style="min-height: 180px; max-height: 320px; font-family: var(--arc-font-mono); font-size: var(--arc-type-xs); background: var(--arc-surface); border-width: 1px; border-color: var(--arc-border); border-radius: 12px; padding: 10px;" />
+                    <MButton Text="@L(MobileLangResourceKind.ConversationCopyAll)" Name="SelectTextCopyAllButton" OnClick="@(_ => CopySelectTextAsync().SafeFireAndForget("CLIPBOARD"))" />
+                </div>
+            </MSheet>
+        }
+    </Overlay>
+</MPage>

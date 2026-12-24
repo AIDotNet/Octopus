@@ -1,0 +1,107 @@
+@inherits PageView<CloudDesktopViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage Scrollable="false">
+    <Header>
+        <MNavbar Title="@L(MobileLangResourceKind.CloudDesktopTitle)" ShowBack="true" OnBack="@(() => Execute(Vm.BackCommand))">
+            <Trailing>
+                <div class="h" style="align-self: center; gap: 4px;">
+                    @if (Vm.IsConnected)
+                    {
+                        <MIconButton Icon="@ArcIcons.Globe" Name="DesktopBrowserButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.CloudDesktopOpenChrome)" OnClick="@Run(Vm.OpenBrowserCommand)" Disabled="@Off(Vm.OpenBrowserCommand)" />
+                    }
+                    @if (Vm.CanReconnect)
+                    {
+                        <MIconButton Icon="@ArcIcons.RefreshCw" Name="DesktopReconnectButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.CloudDesktopOpenAction)" OnClick="@Run(Vm.ReconnectCommand)" Disabled="@Off(Vm.ReconnectCommand)" />
+                    }
+                </div>
+            </Trailing>
+        </MNavbar>
+        <text data-name="DesktopStatusText" class="t trim muted" style="text-align: center; font-size: var(--arc-type-xs); padding: 0 16px 6px;">@Vm.StatusText</text>
+    </Header>
+    @if (Vm.Session is { } session)
+    {
+        <div data-name="DesktopStage" class="p fill" style="background: #101216;">
+            @SurfaceOf(session)
+        </div>
+    }
+    else
+    {
+        <div class="v" style="margin: 16px; gap: 12px;">
+            @if (Vm.ShowConnectCard)
+            {
+                <div data-name="DesktopConnectCard" class="p surfaceCard">
+                    <div class="v" style="gap: 12px;">
+                        @if (Vm.IsConnecting)
+                        {
+                            <div class="h" style="gap: 8px;">
+                                <Spinner Size="14" Style="align-self: center;" />
+                                <text class="t wrap-text secondary" style="align-self: center;">@L(MobileLangResourceKind.CloudDesktopConnecting)</text>
+                            </div>
+                        }
+                        else
+                        {
+                            <text class="t wrap-text secondary" style="@(Vm.HasError ? "color: var(--arc-danger);" : "")">@(Vm.ErrorText ?? L(MobileLangResourceKind.CloudDesktopSubtitle))</text>
+                            <MButton Text="@L(MobileLangResourceKind.CloudDesktopOpenAction)" Name="DesktopConnectButton" OnClick="@Run(Vm.ReconnectCommand)" Disabled="@Off(Vm.ReconnectCommand)" />
+                        }
+                        <text data-name="DesktopTrafficNotice" class="t wrap-text muted" style="font-size: var(--arc-type-xs);">@L(MobileLangResourceKind.CloudDesktopTrafficNotice)</text>
+                    </div>
+                </div>
+            }
+        </div>
+    }
+    <Footer>
+        @if (Vm.IsConnected)
+        {
+            <div class="v" style="gap: 8px; padding: 8px 0; background: var(--arc-surface); border-top: 1px solid var(--arc-border-subtle);">
+                @if (Vm.HasError)
+                {
+                    <text class="t wrap-text" style="margin: 0 12px; color: var(--arc-danger); font-size: var(--arc-type-xs);">@Vm.ErrorText</text>
+                }
+                @if (Vm.IsKeyboardOpen)
+                {
+                    <div class="g" style="margin: 0 12px; grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                        <MTextField Value="@Vm.TextDraft" ValueChanged="@(text => Vm.TextDraft = text)" Placeholder="@L(MobileLangResourceKind.CloudDesktopInputPlaceholder)" Name="DesktopTextField" Style="grid-column: 1; grid-row: 1;" Label="@L(MobileLangResourceKind.CloudDesktopInputPlaceholder)" OnSubmit="@SendDraft" />
+                        <MButton Text="@L(MobileLangResourceKind.CloudDesktopSendText)" Name="DesktopSendTextButton" Style="align-self: center; grid-column: 2; grid-row: 1;" OnClick="@(_ => SendDraft())" Disabled="@(!Vm.CanSendText)" />
+                    </div>
+                }
+                <div class="scroll-x">
+                    <div data-name="DesktopKeys" class="h" style="gap: 6px; padding: 0 12px;">
+                        <Tap Name="DesktopKeyboardKey" Class="chipBtn @(Vm.IsKeyboardOpen ? "active" : "")" Label="@L(MobileLangResourceKind.CloudDesktopKeyboard)" OnClick="@Run(Vm.ToggleKeyboardCommand)">
+                            <Glyph Icon="@ArcIcons.Keyboard" Size="14" />
+                        </Tap>
+                        <Tap Name="DesktopModeKey" Class="chipBtn" OnClick="@Run(Vm.ToggleInputModeCommand)">
+                            <text class="t">@Vm.InputModeText</text>
+                        </Tap>
+                        <Tap Name="DesktopRightClickKey" Class="chipBtn" OnClick="@(_ => _surface?.TapRightClick())">
+                            <text class="t">@L(MobileLangResourceKind.CloudDesktopRightClick)</text>
+                        </Tap>
+                        <Tap Name="DesktopEscKey" Class="chipBtn" OnClick="@(_ => _surface?.SendChord(RfbKeySyms.Escape))">
+                            <text class="t">Esc</text>
+                        </Tap>
+                        <Tap Name="DesktopTabKey" Class="chipBtn" OnClick="@(_ => _surface?.SendChord(RfbKeySyms.Tab))">
+                            <text class="t">Tab</text>
+                        </Tap>
+                        <Tap Name="DesktopEnterKey" Class="chipBtn" OnClick="@(_ => _surface?.SendChord(RfbKeySyms.Return))">
+                            <text class="t">Enter</text>
+                        </Tap>
+                        <Tap Name="DesktopScrollUpKey" Class="chipBtn" Label="@L(MobileLangResourceKind.CloudDesktopScrollUp)" OnClick="@(_ => _surface?.Scroll(3))">
+                            <Glyph Icon="@ArcIcons.ArrowUp" Size="14" />
+                        </Tap>
+                        <Tap Name="DesktopScrollDownKey" Class="chipBtn" Label="@L(MobileLangResourceKind.CloudDesktopScrollDown)" OnClick="@(_ => _surface?.Scroll(-3))">
+                            <Glyph Icon="@ArcIcons.ArrowDown" Size="14" />
+                        </Tap>
+                        <Tap Name="DesktopZoomInKey" Class="chipBtn" Label="@L(MobileLangResourceKind.CloudDesktopZoomIn)" OnClick="@Run(Vm.ZoomInCommand)">
+                            <Glyph Icon="@ArcIcons.Plus" Size="14" />
+                        </Tap>
+                        <Tap Name="DesktopZoomOutKey" Class="chipBtn" Label="@L(MobileLangResourceKind.CloudDesktopZoomOut)" OnClick="@Run(Vm.ZoomOutCommand)">
+                            <Glyph Icon="@ArcIcons.Minus" Size="14" />
+                        </Tap>
+                    </div>
+                </div>
+            </div>
+        }
+    </Footer>
+</MPage>

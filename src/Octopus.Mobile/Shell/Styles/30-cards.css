@@ -1,0 +1,413 @@
+/* Session, project and activity cards. */
+
+.wsPill {
+    border-radius: var(--arc-radius-pill);
+    padding: 2px 7px;
+    background: var(--arc-accent-subtle);
+}
+
+.wsPill text {
+    font-family: var(--arc-font-mono);
+    font-size: var(--arc-type-xs);
+    font-weight: 500;
+    color: var(--arc-accent);
+}
+
+.m-item.cardSessionRow.childRow {
+    margin: 0 0 0 24px;
+    border-color: var(--arc-border-strong);
+    border-width: 0 0 0 2px;
+}
+
+.sessionInlineApproval {
+    border-radius: 10px;
+    padding: 8px 9px;
+    margin: 4px 0 2px;
+    background: var(--arc-warning-subtle);
+    border-color: var(--arc-warning);
+    border-width: 1px;
+}
+
+.preview.waiting {
+    color: var(--arc-warning);
+}
+
+.preview.error {
+    color: var(--arc-danger);
+}
+
+.childrenToggleBtn {
+    min-width: 44px;
+    min-height: 44px;
+    justify-items: center;
+    align-items: center;
+}
+.childrenToggleBtn > .in {
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: var(--arc-radius-pill);
+    padding: 3px 8px;
+}
+
+.childrenToggleBtn text {
+    font-family: var(--arc-font-mono);
+    font-size: 11px;
+    font-weight: 600;
+    color: var(--arc-text-secondary);
+}
+
+.pathPreview {
+    border-radius: 10px;
+    padding: 8px 12px;
+    background: var(--arc-surface-muted);
+}
+
+.hostSummaryBar {
+    border-radius: 11px;
+    padding: 7px 12px;
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+}
+
+.summaryStat {
+    font-size: var(--arc-type-xs);
+    font-weight: 600;
+}
+
+.summaryStat.warning {
+    color: var(--arc-warning);
+}
+
+.summaryStat.accent {
+    color: var(--arc-accent);
+}
+
+.summaryStat.danger {
+    color: var(--arc-danger);
+}
+
+.monoCount {
+    font-family: var(--arc-font-mono);
+    font-size: var(--arc-type-xs);
+}
+
+.projectCard {
+    border-radius: 16px;
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    overflow: hidden;
+}
+
+.projectCard.attention {
+    border-color: var(--arc-warning);
+}
+
+.projectCard.error {
+    border-color: var(--arc-danger);
+}
+
+.cardHeaderBtn {
+    background: transparent;
+    padding: 11px 4px 11px 12px;
+    align-items: center;
+}
+
+.cardHeaderBtn:active {
+    background: var(--arc-surface-muted);
+}
+
+.projectCardTitle {
+    font-size: var(--arc-type-base);
+    font-weight: 600;
+    color: var(--arc-foreground);
+}
+
+.projectCardPath {
+    font-family: var(--arc-font-mono);
+    font-size: var(--arc-type-xs);
+    color: var(--arc-text-muted);
+    overflow: hidden;
+    text-overflow: ellipsis;
+}
+
+.branchTag {
+    border-radius: 5px;
+    padding: 1px 5px;
+    background: var(--arc-surface-muted);
+}
+
+.branchTag text {
+    font-family: var(--arc-font-mono);
+    font-size: 10px;
+    color: var(--arc-text-secondary);
+}
+
+.projectPlusBtn {
+    width: 44px;
+    height: 44px;
+    justify-items: center;
+    align-items: center;
+}
+.projectPlusBtn > .in {
+    border-radius: 8px;
+    background: var(--arc-accent-subtle);
+    width: 28px;
+    height: 28px;
+}
+
+.projectPlusBtn:active {
+    opacity: 0.7;
+}
+
+.projectChevronBtn {
+    width: 44px;
+    height: 44px;
+    justify-items: center;
+    align-items: center;
+}
+.projectChevronBtn > .in {
+    border-radius: 8px;
+    background: transparent;
+    width: 28px;
+    height: 28px;
+}
+
+.projectChevronBtn:active > .in {
+    background: var(--arc-surface-muted);
+}
+
+.projectWsBar {
+    border-color: var(--arc-border);
+    border-width: 1px 0 0;
+    background: var(--arc-surface-muted);
+    padding: 7px 10px;
+}
+
+.wsTabBtn {
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: 8px;
+    padding: 6px 10px;
+    min-height: 40px;
+    color: var(--arc-text-secondary);
+    font-size: var(--arc-type-xs);
+    font-weight: 500;
+    justify-items: center;
+    align-items: center;
+}
+
+.wsTabBtn .glyph {
+    color: var(--arc-text-secondary);
+}
+
+.wsTabBtn.active {
+    background: var(--arc-accent-subtle);
+    border-color: var(--arc-accent);
+    color: var(--arc-accent);
+    font-weight: 600;
+}
+
+.wsTabBtn.active .glyph {
+    color: var(--arc-accent);
+}
+
+.wsTabBtn.newBranch {
+    background: transparent;
+    border-color: var(--arc-border-strong);
+    color: var(--arc-accent);
+}
+
+.wsTabBtn.newBranch .glyph {
+    color: var(--arc-accent);
+}
+
+.wsTabBtn:active {
+    opacity: 0.7;
+}
+
+.projectSessionList {
+    border-color: var(--arc-border);
+    border-width: 1px 0 0;
+}
+
+.projectCardFooter {
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px 0 0;
+    border-radius: 0 0 15px 15px;
+    padding: 7px 10px;
+}
+
+.projectFooterBtn {
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: 8px;
+    padding: 6px 10px;
+    min-height: 40px;
+    color: var(--arc-text-secondary);
+    font-size: var(--arc-type-xs);
+    font-weight: 500;
+    justify-items: center;
+    align-items: center;
+}
+
+.projectFooterBtn .glyph {
+    color: var(--arc-text-secondary);
+}
+
+.projectFooterBtn.primary {
+    background: var(--arc-accent-subtle);
+    border-color: transparent;
+    color: var(--arc-accent);
+    font-weight: 600;
+}
+
+.projectFooterBtn.primary .glyph {
+    color: var(--arc-accent);
+}
+
+.projectFooterBtn:active {
+    opacity: 0.72;
+}
+
+.botTodoStrip {
+    border-radius: 10px;
+    padding: 8px 10px;
+    margin: 0 10px 8px;
+    background: var(--arc-warning-subtle);
+    border-color: var(--arc-warning);
+    border-width: 1px;
+}
+
+.botOptionBtn {
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    border-radius: 8px;
+    padding: 7px 12px;
+    min-height: 40px;
+    color: var(--arc-foreground);
+    font-size: var(--arc-type-xs);
+    font-weight: 600;
+    justify-items: center;
+    align-items: center;
+}
+
+.botOptionBtn.allow {
+    background: var(--arc-accent);
+    border-color: var(--arc-accent);
+    color: var(--arc-accent-foreground);
+}
+
+.botOptionBtn.reject {
+    background: var(--arc-danger-subtle);
+    border-color: var(--arc-danger);
+    color: var(--arc-danger);
+}
+
+.botOptionBtn:active {
+    opacity: 0.72;
+}
+
+.botOptionBtn:disabled {
+    opacity: 0.38;
+}
+
+.botChatRowClosed {
+    opacity: 0.68;
+}
+
+.groupOwnerBubble {
+    background: var(--arc-accent);
+    border-radius: 16px 16px 4px 16px;
+    padding: 8px 12px;
+}
+
+.groupHandoffPill {
+    background: var(--arc-accent-subtle);
+    border-color: var(--arc-accent);
+    border-width: 1px;
+    border-radius: var(--arc-radius-pill);
+    padding: 4px 10px;
+}
+
+.groupAvatarPip {
+    width: 28px;
+    height: 28px;
+    border-radius: 9px;
+    border-color: var(--arc-surface);
+    border-width: 2px;
+}
+
+.groupAvatarPip text {
+    color: white;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+.groupCapsule {
+    border-radius: 16px;
+    background: var(--arc-surface);
+    border-width: 1px;
+    overflow: hidden;
+}
+
+.groupBanner {
+    border-radius: 14px;
+    padding: 10px 12px;
+    border-width: 1px;
+}
+
+.groupMergeTag {
+    border-radius: var(--arc-radius-pill);
+    padding: 1px 6px;
+}
+
+.groupMergeTag text {
+    font-size: 10px;
+    font-weight: 600;
+}
+
+.groupSwatchBtn {
+    width: 40px;
+    height: 40px;
+    justify-items: center;
+    align-items: center;
+}
+.groupSwatchBtn > .in {
+    border-color: transparent;
+    border-width: 2px;
+    width: 32px;
+    height: 32px;
+    border-radius: 16px;
+}
+
+.groupSwatchBtn:active {
+    opacity: 0.72;
+}
+
+.groupSwatchBtn.selected > .in {
+    border-color: var(--arc-foreground);
+}
+
+.compact .projectCard {
+    border-radius: 14px;
+}
+
+.compact .cardHeaderBtn {
+    padding: 8px 4px 8px 10px;
+}
+
+.compact .groupCapsule {
+    border-radius: 14px;
+}
+
+.compact .groupBanner {
+    border-radius: 12px;
+    padding: 8px 10px;
+}

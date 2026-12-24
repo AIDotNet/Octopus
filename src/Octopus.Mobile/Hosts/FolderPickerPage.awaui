@@ -1,0 +1,85 @@
+@inherits PageView<FolderPickerViewModel>
+@{
+    BeginWatch();
+}
+
+<MPage Scrollable="false">
+    <Header>
+        <MNavbar Title="@L(MobileLangResourceKind.FolderTitle)" ShowBack="true" OnBack="@(() => Execute(Vm.BackCommand))">
+            <Trailing>
+                <MIconButton Icon="@LucideGlyphs.FolderPlus" Name="NewFolderButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.FolderNew)" OnClick="@Run(Vm.BeginNewFolderCommand)" Disabled="@(!Vm.CanChoose || Off(Vm.BeginNewFolderCommand))" />
+            </Trailing>
+        </MNavbar>
+    </Header>
+    <Footer>
+        <div class="p bar">
+            <div class="v" style="gap: 6px;">
+                <text data-name="PathText" class="t trim secondary" style="margin: 0 4px;">@Vm.Path</text>
+                <MButton Name="ChooseButton" OnClick="@Run(Vm.ChooseCommand)" Disabled="@(!Vm.CanChoose || Off(Vm.ChooseCommand))">
+                    <text class="t trim">@Vm.ChooseText</text>
+                </MButton>
+            </div>
+        </div>
+    </Footer>
+    <div class="g" style="margin: 4px 0 0; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto auto minmax(0, 1fr); row-gap: 8px;">
+        @* Where it is: each part of the path opens that folder. *@
+        <div class="scroll-x" style="grid-column: 1; grid-row: 1; margin: 0 12px;">
+            <div data-name="Crumbs" class="h" style="gap: 2px;">
+                @foreach (var folderRow in Watch(Vm.Crumbs))
+                {
+                    Watch(folderRow);
+                    <MButton @key="folderRow" Text="@folderRow.Name" Variant="MVariant.Plain" OnClick="@Run(folderRow.OpenCommand)" Disabled="@Off(folderRow.OpenCommand)" />
+                }
+            </div>
+        </div>
+        @* Home and the drives. *@
+        <div class="scroll-x" style="grid-column: 1; grid-row: 2; margin: 0 16px;">
+            <div data-name="Roots" class="h" style="gap: 6px;">
+                @foreach (var folderRow in Watch(Vm.Roots))
+                {
+                    Watch(folderRow);
+                    <MButton @key="folderRow" Text="@folderRow.Name" Variant="MVariant.Tinted" OnClick="@Run(folderRow.OpenCommand)" Disabled="@Off(folderRow.OpenCommand)" />
+                }
+            </div>
+        </div>
+        <div class="p fill" style="grid-column: 1; grid-row: 3;">
+            @* Virtualized folder list for directories with many subdirectories. *@
+            @if (Vm.HasFolders)
+            {
+                <MVirtualList Name="Folders" Class="virtualList" Items="@Watch(Vm.Folders)" Row="@FolderRow" RowHeight="58" />
+            }
+            @if (Vm.IsLoading)
+            {
+                <MobileLoadingView Label="@L(MobileLangResourceKind.LoadingFolders)" Variant="MobileLoadingVariant.List" Name="LoadingView" />
+            }
+            @if (Vm.HasError)
+            {
+                <div class="p alertCard danger" style="align-self: start; margin: 8px 16px;">
+                    <div class="v" style="gap: 8px;">
+                        <text data-name="ErrorText" class="t wrap-text">@Vm.ErrorText</text>
+                        <MButton Text="@L(MobileLangResourceKind.SessionLoadingRetry)" Variant="MVariant.Tinted" Style="align-self: start;" OnClick="@Run(Vm.RetryCommand)" Disabled="@Off(Vm.RetryCommand)" />
+                    </div>
+                </div>
+            }
+            @if (Vm.IsEmpty)
+            {
+                <text class="t wrap-text muted" style="justify-self: center; align-self: center; margin: 24px 20px; text-align: center;">@L(MobileLangResourceKind.FolderEmpty)</text>
+            }
+        </div>
+    </div>
+    <Overlay>
+        @if (Once(Vm.IsNewFolderOpen, "NewFolderSheet"))
+        {
+            <MSheet Name="NewFolderSheet" Open="@Vm.IsNewFolderOpen" OpenChanged="@(open => Vm.IsNewFolderOpen = open)" Title="@L(MobileLangResourceKind.FolderNew)">
+                <div class="v" style="margin: 4px 16px 16px; gap: 10px;">
+                    <MTextField Value="@Vm.NewFolderName" ValueChanged="@(text => Vm.NewFolderName = text)" Placeholder="@L(MobileLangResourceKind.FolderNewPlaceholder)" Name="NewFolderField" Label="@L(MobileLangResourceKind.FolderNew)" />
+                    @if (Vm.HasNewFolderError)
+                    {
+                        <text data-name="NewFolderErrorText" class="t wrap-text" style="color: var(--arc-danger);">@Vm.NewFolderError</text>
+                    }
+                    <MButton Text="@L(MobileLangResourceKind.FolderCreate)" Name="CreateFolderButton" OnClick="@Run(Vm.CreateFolderCommand)" Disabled="@(!Vm.CanCreateFolder || Off(Vm.CreateFolderCommand))" />
+                </div>
+            </MSheet>
+        }
+    </Overlay>
+</MPage>

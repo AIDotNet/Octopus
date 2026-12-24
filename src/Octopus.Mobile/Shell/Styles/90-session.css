@@ -1,0 +1,128 @@
+/* The bar and menus above a session. */
+
+.sessionTopBar {
+    background: var(--arc-background);
+    border-width: 0;
+    padding: 6px 12px 8px;
+}
+
+.sessionCircleBtn {
+    width: 42px;
+    height: 42px;
+    border-radius: 21px;
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    color: var(--arc-foreground);
+    justify-items: center;
+    align-items: center;
+    box-shadow: var(--session-circle-btn-shadow);
+}
+
+.sessionCircleBtn:active {
+    background: var(--arc-surface-muted);
+}
+
+.sessionCircleBtn.active {
+    background: var(--arc-accent-subtle);
+    border-color: var(--arc-accent);
+    color: var(--arc-accent);
+}
+
+.sessionPillBtn {
+    min-height: 42px;
+    border-radius: 12px;
+    padding: 3px 6px;
+    background: transparent;
+    border-width: 0;
+    align-items: center;
+    overflow: hidden;
+}
+
+.sessionPillBtn:active {
+    background: var(--arc-surface-muted);
+}
+
+.popoverBackdrop {
+    background: var(--session-popover-backdrop-brush);
+}
+
+.sessionPopover {
+    width: 248px;
+    border-radius: 14px;
+    padding: 5px;
+    background: var(--arc-surface);
+    border-color: var(--arc-border-strong);
+    border-width: 1px;
+    box-shadow: var(--session-popover-shadow);
+}
+
+.popoverSection {
+    font-size: 10.5px;
+    font-weight: 600;
+    color: var(--arc-text-muted);
+    margin: 5px 9px 2px;
+}
+
+.popoverDivider {
+    height: 1px;
+    background: var(--arc-border);
+    margin: 4px 6px;
+}
+
+.popoverRow {
+    background: transparent;
+    border-radius: 9px;
+    padding: 10px 9px;
+    min-height: 44px;
+    color: var(--arc-foreground);
+    align-items: center;
+}
+
+.popoverRow:active {
+    background: var(--arc-surface-muted);
+}
+
+.popoverRow.danger {
+    color: var(--arc-danger);
+}
+
+.popoverMiniBtn {
+    min-width: 40px;
+    height: 40px;
+    border-radius: 7px;
+    padding: 0 8px;
+    background: var(--arc-surface-muted);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    color: var(--arc-foreground);
+    font-size: 11.5px;
+    font-weight: 600;
+    justify-items: center;
+    align-items: center;
+}
+
+.popoverMiniBtn:active {
+    opacity: 0.7;
+}
+
+.popoverMiniBtn:disabled {
+    opacity: 0.38;
+}
+
+.sessionSheetCard {
+    border-radius: 12px;
+    background: var(--arc-surface);
+    border-color: var(--arc-border);
+    border-width: 1px;
+    padding: 9px 11px;
+}
+
+.sessionSheetCard.current {
+    background: var(--arc-accent-subtle);
+    border-color: var(--arc-accent);
+}
+
+.cardHeaderBtn:active .sessionSheetCard {
+    opacity: 0.72;
+}

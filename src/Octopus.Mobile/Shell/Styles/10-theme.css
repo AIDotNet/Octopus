@@ -1,0 +1,69 @@
+/* The app's own colors beside Arc's tokens. */
+
+:root {
+    --bot-home-glass-surface-brush: #ffffffde;
+    --bot-home-glass-border-brush: #14151a24;
+    --bot-home-drawer-card-brush: #fffffff5;
+    --bot-home-drawer-scrim-brush: #0f121c33;
+    --bot-home-logo-tile-bg-brush: #fff3e6;
+    --bot-home-logo-tile-border-brush: #f9731659;
+    --bot-home-halo-brush: #f973162c;
+    --bot-home-brand-brush: #ea580c;
+    --bot-home-brand-subtle-brush: #f973161f;
+    --bot-home-brand-border-brush: #f9731652;
+    --bot-home-drawer-hero-brush: linear-gradient(135deg, #f9731622 0%, #6366f11c 100%);
+    --cloud-icon-badge-brush: linear-gradient(135deg, #f97316 0%, #6366f1 100%);
+    --bot-home-glass-shadow: 0 6px 18px 0 #0f14241a;
+    --bot-home-drawer-shadow: 0 18px 44px 0 #0f14242e;
+    --bot-dock-glass-surface-brush: #f6f7fbeb;
+    --bot-dock-glass-active-brush: #ffffff;
+    --bot-dock-glass-border-brush: #14151a22;
+    --bot-control-track-brush: #efeff4;
+    --bot-control-track-active-brush: #ffffff;
+    --bot-control-wide-btn-brush: #eaecef;
+    --bot-chevron-circle-brush: #00000014;
+    --bot-media-tile-bg-brush: #f3f4f8;
+    --bot-env-preview-brush: linear-gradient(135deg, #b9e1ff 0%, #9cc8ff 100%);
+    --bot-persona-card-brush: linear-gradient(135deg, #c992bc 0%, #9e7fa8 55%, #8b638c 100%);
+    --bot-memory-card-brush: linear-gradient(135deg, #6d28d9 0%, #5b21b6 50%, #3b1d8f 100%);
+    --bot-dock-shadow: 0 10px 28px 0 #0f142424;
+    --bot-share-bubble-shadow: 0 8px 24px 0 #0f142426;
+    --update-banner-shadow: 0 2px 10px 0 #00000016;
+    --session-popover-backdrop-brush: #0000002c;
+    --session-popover-shadow: 0 12px 32px 0 #00000038;
+    --session-circle-btn-shadow: 0 1px 6px 0 #00000018;
+}
+
+[data-arc-theme="dark"] {
+    --bot-home-glass-surface-brush: #181a24d6;
+    --bot-home-glass-border-brush: #ffffff26;
+    --bot-home-drawer-card-brush: #151720f2;
+    --bot-home-drawer-scrim-brush: #0000006b;
+    --bot-home-logo-tile-bg-brush: #f973162e;
+    --bot-home-logo-tile-border-brush: #fb923c66;
+    --bot-home-halo-brush: #fb923c33;
+    --bot-home-brand-brush: #fb923c;
+    --bot-home-brand-subtle-brush: #fb923c29;
+    --bot-home-brand-border-brush: #fb923c59;
+    --bot-home-drawer-hero-brush: linear-gradient(135deg, #f973162a 0%, #818cf826 100%);
+    --cloud-icon-badge-brush: linear-gradient(135deg, #f97316 0%, #6366f1 100%);
+    --bot-home-glass-shadow: 0 8px 22px 0 #00000066;
+    --bot-home-drawer-shadow: 0 22px 50px 0 #00000099;
+    --bot-dock-glass-surface-brush: #1a1c24e6;
+    --bot-dock-glass-active-brush: #ffffff28;
+    --bot-dock-glass-border-brush: #ffffff26;
+    --bot-control-track-brush: #191b22;
+    --bot-control-track-active-brush: #2a2d39;
+    --bot-control-wide-btn-brush: #2a2c34;
+    --bot-chevron-circle-brush: #ffffff1f;
+    --bot-media-tile-bg-brush: #11131a;
+    --bot-env-preview-brush: linear-gradient(135deg, #a8dcff 0%, #89c4ff 100%);
+    --bot-persona-card-brush: linear-gradient(135deg, #b582aa 0%, #8e7593 52%, #734e78 100%);
+    --bot-memory-card-brush: linear-gradient(135deg, #6d28d9 0%, #581c87 48%, #311070 100%);
+    --bot-dock-shadow: 0 12px 34px 0 #00000099;
+    --bot-share-bubble-shadow: 0 10px 28px 0 #00000055;
+    --update-banner-shadow: 0 4px 16px 0 #00000070;
+    --session-popover-backdrop-brush: #00000066;
+    --session-popover-shadow: 0 14px 36px 0 #00000099;
+    --session-circle-btn-shadow: 0 2px 10px 0 #00000066;
+}

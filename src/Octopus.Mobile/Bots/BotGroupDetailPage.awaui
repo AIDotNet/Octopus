@@ -1,0 +1,363 @@
+@inherits PageView<BotGroupDetailViewModel>
+@{
+    BeginWatch();
+    UseEffect(Attach, EveryBuild);
+}
+
+<MPage Scrollable="false">
+    <Header>
+        <MNavbar Title="@Vm.GroupName" ShowBack="true" BackText="@L(MobileLangResourceKind.TabBots)" OnBack="@(() => Execute(Vm.BackCommand))">
+            <Trailing>
+                <div class="h" style="align-self: center; gap: 4px;">
+                    <MIconButton Icon="@ArcIcons.RefreshCw" Name="GroupRefreshButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.Refresh)" OnClick="@Run(Vm.RefreshCommand)" Disabled="@(Vm.IsLoading || Off(Vm.RefreshCommand))" />
+                    <MIconButton Icon="@ArcIcons.Users" Name="GroupMembersButton" Style="align-self: center;" Label="@L(MobileLangResourceKind.BotGroupsMembersSheetTitle)" OnClick="@Run(Vm.OpenMembersSheetCommand)" Disabled="@Off(Vm.OpenMembersSheetCommand)" />
+                </div>
+            </Trailing>
+        </MNavbar>
+    </Header>
+    <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;">
+        @* Thread switcher strip + subtitle *@
+        <div class="p projectWsBar" style="grid-column: 1; grid-row: 1;">
+            <div class="v" style="gap: 6px;">
+                <text class="t trim secondary" style="margin: 0 6px;">@Vm.GroupSubtitle</text>
+                <div class="scroll-x">
+                    <div class="h" style="margin: 0 6px; gap: 6px;">
+                        <div data-name="ThreadTabsControl" class="h" style="gap: 6px;">
+                            @foreach (var botGroupThreadTab in Watch(Vm.ThreadTabs))
+                            {
+                                Watch(botGroupThreadTab);
+                                <Tap @key="botGroupThreadTab" Class="wsTabBtn @(botGroupThreadTab.IsSelected ? "active" : "")" OnClick="@Run(botGroupThreadTab.SelectCommand)" Disabled="@Off(botGroupThreadTab.SelectCommand)">
+                                    <text class="t trim" style="max-width: 160px;">@botGroupThreadTab.Label</text>
+                                </Tap>
+                            }
+                        </div>
+                        <Tap Name="NewThreadButton" Class="wsTabBtn newBranch" OnClick="@Run(Vm.CreateThreadCommand)" Disabled="@(Vm.IsActionBusy || Off(Vm.CreateThreadCommand))">
+                            <text class="t">@L(MobileLangResourceKind.BotGroupsNewThread)</text>
+                        </Tap>
+                    </div>
+                </div>
+            </div>
+        </div>
+        <div class="g" style="container-type: size; grid-column: 1; grid-row: 2; grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr) auto;">
+            @* Fixed error banner outside scroll area so errors stay visible when scrolled to bottom *@
+            @if (Vm.HasError)
+            {
+                <div data-name="GroupErrorBanner" class="p" style="grid-column: 1; grid-row: 1; margin: 8px 16px 0; padding: 8px 12px; border-radius: 10px; background: var(--arc-danger-subtle);">
+                    <text class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@Vm.ErrorMessage</text>
+                </div>
+            }
+            @* Scrollable Transcript + Floating Scroll-to-Bottom Button *@
+            <div class="p fill" style="grid-column: 1; grid-row: 2;">
+                <MArea Name="TranscriptScroll" Class="p scroll-y" Ref="@_transcriptScroll" OnPress="@OnTranscriptPressed" OnRelease="@_pin.OnPointerUpCapture" OnCancel="@_pin.OnPointerCancel" OnLongPress="@_hold.OnLongPress">
+                    <div class="v" style="margin: 12px 16px 16px; gap: 12px;">
+                        @* Load earlier button *@
+                        @if (Vm.HasEarlier)
+                        {
+                            <Tap Name="LoadEarlierButton" Class="inlineLinkBtn" Style="align-self: center;" OnClick="@Run(Vm.LoadEarlierCommand)" Disabled="@Off(Vm.LoadEarlierCommand)">
+                                <text class="t">@L(MobileLangResourceKind.BotGroupsLoadEarlier)</text>
+                            </Tap>
+                        }
+                        @* Loading state on initial room fetch *@
+                        @if (Vm.ShowInitialLoading)
+                        {
+                            <MobileLoadingView Label="@L(MobileLangResourceKind.BotGroupsLoading)" Variant="MobileLoadingVariant.Conversation" Name="GroupLoadingView" />
+                        }
+                        @* Empty transcript state *@
+                        @if (Vm.IsTranscriptEmpty)
+                        {
+                            <div data-name="EmptyTranscriptCard" class="p emptyCard">
+                                <text class="t wrap-text muted" style="text-align: center;">@L(MobileLangResourceKind.BotGroupsEmptyTranscript)</text>
+                            </div>
+                        }
+                        @* Transcript entries *@
+                        <div data-name="TranscriptItems" class="v" style="gap: 14px;">
+                            @foreach (var botGroupEntryItem in Watch(Vm.Entries))
+                            {
+                                Watch(botGroupEntryItem);
+                                <div @key="botGroupEntryItem" data-hold="@KeyOf(botGroupEntryItem)" class="v" style="gap: 8px;">
+                                    @* Owner message bubble *@
+                                    @if (botGroupEntryItem.IsOwner)
+                                    {
+                                        <div class="p groupOwnerBubble" style="align-self: end; max-width: 320px;">
+                                            <div class="v" style="gap: 4px;">
+                                                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                                                    <text class="t trim" style="grid-column: 1; grid-row: 1; color: var(--arc-accent-foreground); opacity: 0.85; font-size: var(--arc-type-xs); font-weight: 600;">@botGroupEntryItem.AuthorLabel</text>
+                                                    <text class="t" style="grid-column: 2; grid-row: 1; color: var(--arc-accent-foreground); opacity: 0.72; font-size: var(--arc-type-xs);">@botGroupEntryItem.TimeText</text>
+                                                </div>
+                                                <text class="t wrap-text" style="color: var(--arc-accent-foreground); font-size: var(--arc-type-base);">@botGroupEntryItem.Text</text>
+                                            </div>
+                                        </div>
+                                    }
+                                    @* Bot-to-bot @mention handoff pill *@
+                                    @if (botGroupEntryItem.IsMentionHandoff)
+                                    {
+                                        <div class="p groupHandoffPill" style="align-self: center;">
+                                            <div class="g" style="grid-template-columns: auto minmax(0, 1fr); column-gap: 6px;">
+                                                <Glyph Icon="@ArcIcons.Sparkles" Size="12" Style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; color: var(--arc-accent);" />
+                                                <text class="t wrap-text" style="grid-column: 2; grid-row: 1; font-size: var(--arc-type-xs); color: var(--arc-accent);">@botGroupEntryItem.Text</text>
+                                            </div>
+                                        </div>
+                                    }
+                                    @* Hop-limit pause notice card with Continue button *@
+                                    @if (botGroupEntryItem.IsHopLimitPause)
+                                    {
+                                        <div class="p botTodoStrip" style="margin: 0;">
+                                            <div class="v" style="gap: 8px;">
+                                                <text class="t" style="font-weight: 600; font-size: var(--arc-type-sm); color: var(--arc-warning);">@L(MobileLangResourceKind.BotGroupsHandoffPaused)</text>
+                                                <text class="t wrap-text secondary">@botGroupEntryItem.Text</text>
+                                                <MButton Text="@L(MobileLangResourceKind.BotGroupsContinueHandoff)" Style="align-self: start;" OnClick="@Run(botGroupEntryItem.ContinueHandoffCommand)" Disabled="@Off(botGroupEntryItem.ContinueHandoffCommand)" />
+                                            </div>
+                                        </div>
+                                    }
+                                    @* Bot turn cards *@
+                                    @if (botGroupEntryItem.HasTurns)
+                                    {
+                                        <div class="v" style="gap: 8px;">
+                                            @foreach (var (botGroupTurnCard, turnIndex) in Watch(botGroupEntryItem.Turns).Select((x, i) => (x, i)))
+                                            {
+                                                Watch(botGroupTurnCard);
+                                                <div @key="botGroupTurnCard" data-hold="@KeyOf(botGroupEntryItem, turnIndex)" class="p surfaceCard">
+                                                    <div class="v" style="gap: 8px;">
+                                                        <div class="g" style="grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 8px;">
+                                                            <div class="p badge @(botGroupTurnCard.AvatarBrush is not null ? "tinted" : "")" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; @Css("background", botGroupTurnCard.AvatarBrush)">
+                                                                <text class="t" style="justify-self: center; align-self: center;">@botGroupTurnCard.Initial</text>
+                                                            </div>
+                                                            <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                                                                <div class="g" style="align-self: start; grid-template-columns: minmax(0, 1fr) auto; column-gap: 6px;">
+                                                                    <text class="t trim sessionTitle" style="align-self: center; grid-column: 1; grid-row: 1;">@botGroupTurnCard.BotName</text>
+                                                                    @if (botGroupTurnCard.HasStatusPill)
+                                                                    {
+                                                                        <div class="p pill compact @(botGroupTurnCard.IsRunning ? "working" : "") @(botGroupTurnCard.IsFailed ? "error" : "")" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                                                            <div class="h" style="gap: 4px;">
+                                                                                @if (botGroupTurnCard.IsRunning)
+                                                                                {
+                                                                                    <Spinner Style="align-self: center;" />
+                                                                                }
+                                                                                <text class="t">@botGroupTurnCard.StatusText</text>
+                                                                            </div>
+                                                                        </div>
+                                                                    }
+                                                                </div>
+                                                                <text class="t muted" style="font-size: var(--arc-type-xs);">@botGroupTurnCard.TimeText</text>
+                                                            </div>
+                                                            <Tap Class="inlineLinkBtn" Style="align-self: center; grid-column: 3; grid-row: 1;" OnClick="@Run(botGroupTurnCard.ReplyAtCommand)" Disabled="@Off(botGroupTurnCard.ReplyAtCommand)">
+                                                                <text class="t">@L(MobileLangResourceKind.BotGroupsAtReply)</text>
+                                                            </Tap>
+                                                        </div>
+                                                        @if (botGroupTurnCard.HasBody)
+                                                        {
+                                                            <MobileMarkdownView ImageContext="@Vm.MarkdownImageContext" IsStreaming="@botGroupTurnCard.IsRunning" LinkCommand="@Vm.OpenExternalLinkCommand" LinkTargetCommand="@Vm.OpenLinkCommand" Markdown="@botGroupTurnCard.BodyText" />
+                                                        }
+                                                        @if (botGroupTurnCard.HasError)
+                                                        {
+                                                            <div class="p" style="padding: 6px 8px; border-radius: 8px; background: var(--arc-danger-subtle);">
+                                                                <text class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@botGroupTurnCard.ErrorText</text>
+                                                            </div>
+                                                        }
+                                                    </div>
+                                                </div>
+                                            }
+                                        </div>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    </div>
+                </MArea>
+                @if (_pin.ShowsReturn)
+                {
+                    <Tap Name="ScrollToBottomButton" Class="scrollDownCircle" Style="justify-self: end; align-self: end; margin: 0 16px 14px 0;" Label="@L(MobileLangResourceKind.ConversationScrollToBottom)" OnClick="@(_ => _pin.ToEnd())">
+                        <Glyph Icon="@ArcIcons.ChevronDown" Size="18" Style="color: var(--arc-foreground);" />
+                    </Tap>
+                }
+            </div>
+            @* Size approvals against the space between the thread tabs and composer so short screens keep the transcript visible. *@
+            @if (Vm.HasPendingApprovals)
+            {
+                <div data-name="ApprovalsDock" class="p fill bar" style="grid-column: 1; grid-row: 3; max-height: 60cqh;">
+                    <div class="g" style="grid-template-columns: minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr);">
+                        <Tap Name="ApprovalsToggleButton" Style="grid-column: 1; grid-row: 1; background: transparent; border-width: 0; padding: 4px 8px;" Label="@L(MobileLangResourceKind.ToggleExpand)" OnClick="@Run(Vm.ToggleApprovalsCollapsedCommand)" Disabled="@Off(Vm.ToggleApprovalsCollapsedCommand)">
+                            <div class="g" style="grid-template-columns: minmax(0, 1fr) auto; column-gap: 8px;">
+                                <text class="t" style="align-self: center; grid-column: 1; grid-row: 1; font-size: var(--arc-type-xs); font-weight: 600; color: var(--arc-warning);">@Vm.PendingApprovalsHeader</text>
+                                <div class="p" style="align-self: center; grid-column: 2; grid-row: 1;">
+                                    @if (!Vm.IsApprovalsCollapsed)
+                                    {
+                                        <Glyph Icon="@ArcIcons.ChevronDown" Size="14" Style="justify-self: center; align-self: center; color: var(--arc-warning);" />
+                                    }
+                                    @if (Vm.IsApprovalsCollapsed)
+                                    {
+                                        <Glyph Icon="@ArcIcons.ChevronRight" Size="14" Style="justify-self: center; align-self: center; color: var(--arc-warning);" />
+                                    }
+                                </div>
+                            </div>
+                        </Tap>
+                        <div data-name="ApprovalScroll" class="@(!Vm.IsApprovalsCollapsed ? "" : "hidden") p scroll-y" style="grid-column: 1; grid-row: 2;">
+                            <div class="v" style="margin: 2px 8px 4px; gap: 8px;">
+                                <div class="v" style="gap: 8px;">
+                                    @foreach (var botGroupApprovalCard in Watch(Vm.PendingApprovals))
+                                    {
+                                        <div @key="botGroupApprovalCard" class="p botTodoStrip" style="margin: 0;">
+                                            <div class="v" style="gap: 6px;">
+                                                <div class="p guiTag" style="align-self: start;">
+                                                    <text class="t wrap-text">@botGroupApprovalCard.BotName</text>
+                                                </div>
+                                                <text class="t wrap-text sessionTitle">@botGroupApprovalCard.Title</text>
+                                                @if (botGroupApprovalCard.HasDetail)
+                                                {
+                                                    <text class="t wrap-text preview">@botGroupApprovalCard.Detail</text>
+                                                }
+                                                @if (botGroupApprovalCard.HasWarning)
+                                                {
+                                                    <text class="t wrap-text secondary">@botGroupApprovalCard.WarningMessage</text>
+                                                }
+                                                <div class="wrap" style="gap: 6px;">
+                                                    @foreach (var botGroupApprovalOption in botGroupApprovalCard.Options)
+                                                    {
+                                                        Watch(botGroupApprovalOption);
+                                                        <Tap @key="botGroupApprovalOption" Class="botOptionBtn @(botGroupApprovalOption.IsAllow ? "allow" : "") @(botGroupApprovalOption.IsReject ? "reject" : "")" OnClick="@Run(botGroupApprovalOption.ChooseCommand)" Disabled="@(botGroupApprovalOption.IsActionBusy || Off(botGroupApprovalOption.ChooseCommand))">
+                                                            <text class="t wrap-text">@botGroupApprovalOption.Label</text>
+                                                        </Tap>
+                                                    }
+                                                </div>
+                                            </div>
+                                        </div>
+                                    }
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            }
+        </div>
+        @* ReplyMode Switcher + Composer *@
+        <div class="p bar" style="grid-column: 1; grid-row: 3;">
+            <div class="v" style="margin: 2px 4px; gap: 8px;">
+                @* Reply mode pills: Bot / All / @Mentions *@
+                <div class="scroll-x">
+                    <div class="h" style="gap: 6px;">
+                        <Tap Name="ReplyModeBotChip" Class="chipBtn @(Vm.IsReplyModeBot ? "active" : "")" OnClick="@Run(Vm.SetReplyModeBotCommand)" Disabled="@Off(Vm.SetReplyModeBotCommand)">
+                            <text class="t">@L(MobileLangResourceKind.BotGroupsReplyModeBot)</text>
+                        </Tap>
+                        <Tap Name="ReplyModeAllChip" Class="chipBtn @(Vm.IsReplyModeAll ? "active" : "")" OnClick="@Run(Vm.SetReplyModeAllCommand)" Disabled="@Off(Vm.SetReplyModeAllCommand)">
+                            <text class="t">@L(MobileLangResourceKind.BotGroupsReplyModeAll)</text>
+                        </Tap>
+                        <Tap Name="ReplyModeMentionsChip" Class="chipBtn @(Vm.IsReplyModeMentions ? "active" : "")" OnClick="@Run(Vm.SetReplyModeMentionsCommand)" Disabled="@Off(Vm.SetReplyModeMentionsCommand)">
+                            <text class="t">@L(MobileLangResourceKind.BotGroupsReplyModeMentions)</text>
+                        </Tap>
+                    </div>
+                </div>
+                @* Target bot selector when ReplyMode == Bot *@
+                @if (Vm.ShowTargetBotBar)
+                {
+                    <div class="scroll-x">
+                        <div class="h" style="gap: 6px;">
+                            @foreach (var botGroupTargetChip in Watch(Vm.TargetBotChoices))
+                            {
+                                Watch(botGroupTargetChip);
+                                <Tap @key="botGroupTargetChip" Class="wsTabBtn @(botGroupTargetChip.IsSelected ? "active" : "")" OnClick="@Run(botGroupTargetChip.SelectCommand)" Disabled="@Off(botGroupTargetChip.SelectCommand)">
+                                    <div class="h" style="gap: 5px;">
+                                        <div class="p" style="align-self: center; width: 16px; height: 16px; border-radius: 5px; @Css("background", botGroupTargetChip.AvatarBrush)">
+                                            <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 9px; font-weight: 700;">@botGroupTargetChip.Initial</text>
+                                        </div>
+                                        <text class="t trim" style="align-self: center; max-width: 140px;">@botGroupTargetChip.BotName</text>
+                                    </div>
+                                </Tap>
+                            }
+                        </div>
+                    </div>
+                }
+                @* @Mention autocomplete candidates *@
+                <div data-name="MentionSuggestionsBar" class="@(Vm.HasMentionSuggestions ? "" : "hidden") scroll-x">
+                    <div data-name="MentionSuggestionsItems" class="h" style="gap: 6px;">
+                        @foreach (var botGroupMentionCandidate in Watch(Vm.MentionSuggestions))
+                        {
+                            Watch(botGroupMentionCandidate);
+                            <Tap @key="botGroupMentionCandidate" Class="wsTabBtn" OnClick="@Run(botGroupMentionCandidate.SelectCommand)" Disabled="@Off(botGroupMentionCandidate.SelectCommand)">
+                                <div class="h" style="gap: 5px;">
+                                    <div class="p" style="align-self: center; width: 16px; height: 16px; border-radius: 5px; @Css("background", botGroupMentionCandidate.AvatarBrush)">
+                                        <text class="t" style="justify-self: center; align-self: center; color: white; font-size: 9px; font-weight: 700;">@botGroupMentionCandidate.Initial</text>
+                                    </div>
+                                    <text class="t trim" style="align-self: center; max-width: 140px;">@botGroupMentionCandidate.BotName</text>
+                                </div>
+                            </Tap>
+                        }
+                    </div>
+                </div>
+                @* Message input + Stop + Send *@
+                <div class="g" style="grid-template-columns: minmax(0, 1fr) auto auto; column-gap: 6px;">
+                    <MTextArea Value="@Vm.ComposerText" ValueChanged="@(text => Vm.ComposerText = text)" Placeholder="@L(MobileLangResourceKind.BotGroupsComposerPlaceholder)" MinLines="1" Name="GroupComposerField" Style="align-self: center; grid-column: 1; grid-row: 1; font-size: 15px; line-height: 22px; min-height: 42px; max-height: 164px;" Label="@L(MobileLangResourceKind.BotGroupsComposerPlaceholder)" />
+                    @if (Vm.CanStop)
+                    {
+                        <MIconButton Icon="@ArcIcons.Square" Variant="MVariant.Tinted" Name="GroupStopButton" Style="justify-self: start; align-self: center; grid-column: 2; grid-row: 1;" Label="@L(MobileLangResourceKind.BotGroupsStop)" OnClick="@Run(Vm.StopCommand)" Disabled="@(Vm.IsActionBusy || Off(Vm.StopCommand))" />
+                    }
+                    <MIconButton Icon="@ArcIcons.ArrowUp" Variant="MVariant.Filled" Name="GroupSendButton" Style="justify-self: start; align-self: center; grid-column: 3; grid-row: 1;" Label="@L(MobileLangResourceKind.Send)" OnClick="@Run(Vm.SendCommand)" Disabled="@(!Vm.CanSend || Off(Vm.SendCommand))" />
+                </div>
+            </div>
+        </div>
+    </div>
+    <Overlay>
+        @* Member Management & Group Settings Sheet *@
+        @if (Once(Vm.IsMembersSheetOpen, "GroupMembersSheet"))
+        {
+            <MSheet Name="GroupMembersSheet" Open="@Vm.IsMembersSheetOpen" OpenChanged="@(open => Vm.IsMembersSheetOpen = open)" Title="@L(MobileLangResourceKind.BotGroupsMembersSheetTitle)" MaxHeightFraction="0.86">
+                <div class="v" style="margin: 4px 16px 24px; gap: 12px;">
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotGroupsNewNameLabel)</text>
+                    <MTextField Value="@Vm.EditGroupName" ValueChanged="@(text => Vm.EditGroupName = text)" Placeholder="@L(MobileLangResourceKind.BotGroupsNewNamePlaceholder)" Label="@L(MobileLangResourceKind.BotGroupsNewNameLabel)" />
+                    <text class="t fieldLabel">@L(MobileLangResourceKind.BotGroupsNewMembersLabel)</text>
+                    <MListGroup>
+                        @foreach (var botGroupMemberToggle in Watch(Vm.MemberChoices))
+                        {
+                            Watch(botGroupMemberToggle);
+                            <MListCell @key="botGroupMemberToggle">
+                                <div class="g" style="margin: 3px 0; grid-template-columns: auto minmax(0, 1fr) auto; column-gap: 10px;">
+                                    <div class="p badge @(botGroupMemberToggle.AvatarBrush is not null ? "tinted" : "")" style="justify-self: center; align-self: center; grid-column: 1; grid-row: 1; @Css("background", botGroupMemberToggle.AvatarBrush)">
+                                        <text class="t" style="justify-self: center; align-self: center;">@botGroupMemberToggle.Initial</text>
+                                    </div>
+                                    <div class="v" style="align-self: center; grid-column: 2; grid-row: 1; gap: 1px;">
+                                        <text class="t trim sessionTitle">@botGroupMemberToggle.BotName</text>
+                                        <text class="t trim secondary">@botGroupMemberToggle.AgentLabel</text>
+                                    </div>
+                                    <MSwitch Checked="@botGroupMemberToggle.IsSelected" CheckedChanged="@(on => botGroupMemberToggle.IsSelected = on)" Style="justify-self: center; align-self: center; grid-column: 3; grid-row: 1;" />
+                                </div>
+                            </MListCell>
+                        }
+                    </MListGroup>
+                    @if (Vm.HasError)
+                    {
+                        <div class="p" style="padding: 8px 12px; border-radius: 10px; background: var(--arc-danger-subtle);">
+                            <text class="t wrap-text" style="color: var(--arc-danger); font-size: var(--arc-type-sm);">@Vm.ErrorMessage</text>
+                        </div>
+                    }
+                    <MButton Text="@L(MobileLangResourceKind.BotGroupsSaveMembers)" OnClick="@Run(Vm.SaveMembersCommand)" Disabled="@(Vm.IsActionBusy || Off(Vm.SaveMembersCommand))" />
+                    <MButton Text="@L(MobileLangResourceKind.BotGroupsDelete)" Variant="MVariant.Tinted" Style="color: var(--arc-danger);" OnClick="@Run(Vm.AskDeleteGroupCommand)" Disabled="@Off(Vm.AskDeleteGroupCommand)" />
+                </div>
+            </MSheet>
+        }
+        @* Delete Group Confirmation ActionSheet *@
+        @if (Once(Vm.IsDeleteConfirmOpen, "DeleteGroupConfirmSheet"))
+        {
+            <MActionSheet Name="DeleteGroupConfirmSheet" Open="@Vm.IsDeleteConfirmOpen" OpenChanged="@(open => Vm.IsDeleteConfirmOpen = open)" Title="@Vm.DeleteConfirmTitle" CancelText="@L(MobileLangResourceKind.Cancel)">
+                <MActionItem Text="@L(MobileLangResourceKind.BotGroupsDelete)" IsDestructive="true" OnClick="@Run(Vm.ConfirmDeleteGroupCommand)" Disabled="@Off(Vm.ConfirmDeleteGroupCommand)" />
+            </MActionSheet>
+        }
+        @* Long-press Message Actions Sheet *@
+        @if (Once(_areActionsOpen, "MessageActionsSheet"))
+        {
+            <MActionSheet Name="MessageActionsSheet" Open="@_areActionsOpen" OpenChanged="@SetActionsOpen" Title="@L(MobileLangResourceKind.ConversationMessageActions)" CancelText="@L(MobileLangResourceKind.Cancel)">
+                <MActionItem Text="@L(MobileLangResourceKind.ConversationCopyMessage)" OnClick="@(_ => Copy(_heldText))" />
+                <MActionItem Text="@L(MobileLangResourceKind.ConversationSelectText)" OnClick="@(_ => OpenSelectText())" />
+            </MActionSheet>
+        }
+        @* Selectable Text Sheet *@
+        @if (Once(_isSelectTextOpen, "SelectTextSheet"))
+        {
+            <MSheet Name="SelectTextSheet" Open="@_isSelectTextOpen" OpenChanged="@SetSelectTextOpen" Title="@L(MobileLangResourceKind.ConversationSelectText)">
+                <div class="v" style="gap: 12px;">
+                    <MTextArea ReadOnly="true" Value="@_selectText" Name="SelectTextField" Style="min-height: 180px; max-height: 320px; font-size: var(--arc-type-sm); background: var(--arc-surface); border-width: 1px; border-color: var(--arc-border); border-radius: 12px; padding: 10px;" />
+                    <MButton Text="@L(MobileLangResourceKind.ConversationCopyAll)" Name="SelectTextCopyAllButton" OnClick="@(_ => CopySelectText())" />
+                </div>
+            </MSheet>
+        }
+        <MToast Queue="@Toasts" Name="GroupToast" />
+    </Overlay>
+</MPage>
