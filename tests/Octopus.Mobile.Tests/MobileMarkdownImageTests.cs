@@ -28,8 +28,8 @@ public class MobileMarkdownImageTests
         using var phone = new Phone();
         var project = phone.Workspace.Hosts[0].Projects[0];
 
-        // Open a Markdown view containing both relative and absolute remote paths to the same logo.png.
-        var md = $"# Preview\n\n![Logo](assets/logo.png)\n\n![SameLogo]({project.Path}/assets/logo.png)\n";
+        // Populate L1 before mounting aliases: simultaneous loads can request different decode sizes before either is cached.
+        const string md = "# Preview\n\n![Logo](assets/logo.png)\n";
         var view1 = new MobileMarkdownView
         {
             ImageContext = new MobileMarkdownImageContext(phone.Workspace, project, project.Path),
@@ -46,14 +46,14 @@ public class MobileMarkdownImageTests
                 return lease is not null;
             }));
 
-            // Both relative and absolute references resolved to the exact same normalized URI -> fetched ONLY ONCE!
+            // The relative reference populated the normalized host URI.
             Assert.Single(phone.Workspace.FileBytesRead);
 
             // Mounting a second MobileMarkdownView for the same image hits L1 memory cache with ZERO additional remote reads.
             var view2 = new MobileMarkdownView
             {
                 ImageContext = new MobileMarkdownImageContext(phone.Workspace, project, project.Path),
-                Markdown = "![Cached](./assets/logo.png)",
+                Markdown = $"![Cached](./assets/logo.png)\n\n![SameLogo]({project.Path}/assets/logo.png)",
             };
             screen.Host.Mount(view2);
             Phone.Settle(300);

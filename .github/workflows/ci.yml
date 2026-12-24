@@ -61,6 +61,11 @@ jobs:
       - name: Restore
         run: dotnet restore Octopus.slnx
 
+      # Headless phone tests lay out Chinese text using system fallback fonts, as on a device.
+      - name: Install CJK fonts for headless UI tests
+        if: runner.os == 'Linux'
+        run: sudo apt-get update && sudo apt-get install -y fonts-noto-cjk
+
       # TreatWarningsAsErrors 与 EnforceCodeStyleInBuild 在 Directory.Build.props 中打开：任何规范违规都会让这一步失败。
       - name: Build
         run: dotnet build Octopus.slnx -c Release --no-restore

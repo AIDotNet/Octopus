@@ -102,7 +102,8 @@ public sealed class TerminalControlHeadlessTests
         pty.Feed("\u001b]133;C\ahello awaui terminal\r\n\u001b]133;D;0\a");
 
         PumpUntil(platform, host, () => control.ReadScreenText().Contains("hello awaui terminal"));
-        PumpUntil(platform, host, () => control.PaintCount > paintsBeforeOutput);
+        // The PTY buffer updates before the visible frame; a startup repaint can also increment PaintCount.
+        PumpUntil(platform, host, () => control.PaintCount > paintsBeforeOutput && control.ReadVisibleTailText().Contains("hello awaui terminal"));
 
         Assert.Equal(buildsAfterStart, control.BuildCount);
         Assert.Contains("https://octoterm.si", control.ExtractVisibleWebUrls());

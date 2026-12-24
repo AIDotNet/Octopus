@@ -98,10 +98,13 @@ public class RemoteTests
         Assert.True(welcome.IsEmailStep);
         Assert.False(welcome.HasError);
 
-        var beforeCodes = relay.PendingCodes.ToHashSet(StringComparer.Ordinal);
+        // A cancelled request may still reach the relay. Approve only the URL actually opened by this retry.
+        var previous = phone.Opened;
         welcome.SignInWithGitHubCommand.Execute(null);
-        Assert.True(Phone.Until(() => welcome.IsOAuthWaiting && relay.PendingCodes.Any(c => !beforeCodes.Contains(c))));
-        var nextCode = relay.PendingCodes.First(c => !beforeCodes.Contains(c));
+        Assert.True(Phone.Until(() => welcome.IsOAuthWaiting && phone.Opened is not null && phone.Opened != previous));
+        var opened = phone.Opened;
+        Assert.NotNull(opened);
+        var nextCode = Assert.Single(relay.PendingCodes, code => opened.Query == "?mobile_code=" + code);
         Assert.True(relay.Approve(nextCode));
         Assert.True(Phone.Until(() => phone.Shell.Top is HostsPage, 20_000), "the host list replaces the login page");
         Assert.Equal(1, phone.Shell.Stack!.Depth);

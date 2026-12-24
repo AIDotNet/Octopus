@@ -33,7 +33,9 @@ public sealed class PopoverRefreshTests
     {
         await using var harness = new Harness();
         harness.Plugin("acme.pop", Main);
-        var plugin = (await harness.StartAsync()).Find("acme.pop")!;
+        var manager = await harness.StartAsync();
+        var plugin = await manager.EnsureActiveAsync("acme.pop", waitForActivation: true, TestContext.Current.CancellationToken);
+        Assert.NotNull(plugin);
 
         var opened = JsonNode.Parse(await Invoke($"{kind}.click:acme.pop.item"))!;
         var instance = opened["instanceId"]!.GetValue<string>();
