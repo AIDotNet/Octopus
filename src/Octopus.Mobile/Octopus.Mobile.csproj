@@ -70,6 +70,7 @@
         <Compile Include="../Octopus.App/Common/Icons/*.cs" Exclude="../Octopus.App/Common/Icons/FileIcon*.cs" Link="Common/Icons/%(Filename)%(Extension)" />
         <Compile Include="../Octopus.App/AgentGui/AwSteppedPillSlider.cs" Link="Common/AwSteppedPillSlider.cs" />
         <Compile Include="../Octopus.App/AgentGui/AwTickerTargetText.cs" Link="Common/AwTickerTargetText.cs" />
+        <Compile Include="../Octopus.App/Common/AwAnimatedSurface.cs" Link="Common/AwAnimatedSurface.cs" />
     </ItemGroup>
 
     <ItemGroup>
