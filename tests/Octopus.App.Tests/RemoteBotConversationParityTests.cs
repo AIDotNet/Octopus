@@ -148,7 +148,7 @@ public sealed class RemoteBotConversationParityTests
         Assert.NotNull(fixture.Find("composer-model-trigger"));
         Assert.NotNull(fixture.Find("composer-mode-trigger"));
         Assert.True(fixture.State.Composer.ShowEffortSelector);
-        Assert.NotNull(fixture.Find("composer-custom-options-trigger"));
+        Assert.Equal(2, fixture.State.Composer.CustomConfigOptions.Count);
         Assert.NotNull(fixture.Find("agent-header-clear"));
         Assert.NotNull(fixture.Find("agent-header-history"));
         Assert.NotNull(fixture.Find("remote-bot-reconnect"));

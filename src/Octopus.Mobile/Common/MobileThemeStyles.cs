@@ -613,6 +613,65 @@ public static class MobileThemeStyles
             word-break: break-word;
         }
 
+        /* A message another session injected: quieter than the user's own bubble, on the other side. */
+        .mob-collab-card {
+            align-self: flex-start;
+            display: flex;
+            flex-direction: column;
+            max-width: 94%;
+            min-width: 0;
+            box-sizing: border-box;
+            padding: 4px 12px 10px 12px;
+            border-radius: 12px;
+            border: 1px solid var(--arc-border-subtle);
+            background-color: transparent;
+        }
+
+        .mob-collab-header {
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 6px;
+            min-width: 0;
+            min-height: 36px;
+            font-size: 12px;
+            color: var(--arc-text-muted);
+        }
+
+        .mob-collab-kind {
+            flex-shrink: 0;
+            white-space: nowrap;
+        }
+
+        .mob-collab-sender {
+            flex: 0 1 auto;
+            font-weight: 600;
+            color: var(--arc-text-secondary);
+        }
+
+        .mob-collab-body {
+            min-width: 0;
+            max-width: 100%;
+            font-size: 13px;
+            line-height: 19px;
+            color: var(--arc-text-secondary);
+            white-space: pre-wrap;
+            overflow-wrap: anywhere;
+            word-break: break-word;
+        }
+
+        .mob-collab-toggle {
+            align-self: flex-start;
+            display: flex;
+            flex-direction: row;
+            align-items: center;
+            gap: 4px;
+            min-height: 36px;
+            margin-bottom: -8px;
+            font-size: 12px;
+            color: var(--arc-text-muted);
+        }
+
         .mob-assistant-block {
             display: flex;
             flex-direction: column;

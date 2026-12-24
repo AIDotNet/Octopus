@@ -1,0 +1,116 @@
+@using Octopus.App.Localization
+@using Octopus.Remote.Protocol
+
+@{
+    var body = Envelope.DisplayText;
+    var preview = Envelope.Preview(CollapsedLines, CollapsedChars);
+    var canCollapse = !string.Equals(preview, body, StringComparison.Ordinal);
+    var isCollapsed = canCollapse && Item.IsCollapsedUserTurn;
+    var openTip = CanOpenSession ? AppLangResources.Get(AppLangResourceKind.AgentGuiPeerOpenSession) : null;
+    var quoteTip = AppLangResources.Get(AppLangResourceKind.AgentGuiQuoteLabel);
+    var copyTip = AppLangResources.Get(AppLangResourceKind.AgentGuiCopyPrompt);
+}
+
+<div class="aw-collab-card"
+     data-slot="timeline-collab-message"
+     data-collab-kind="@Envelope.Kind"
+     data-collapsed="@(isCollapsed ? "true" : "false")">
+    <div class="aw-collab-card-header">
+        <span class="aw-collab-card-icon">
+            <Icon Document="@(Envelope.Kind == CollabEnvelopeKind.Task ? ArcIcons.GitBranch : ArcIcons.MessageSquare)" Size="11px" />
+        </span>
+        <text class="aw-collab-card-kind">@AppLangResources.Get(KindLabel)</text>
+        @if (Envelope.FromLabel is { } sender)
+        {
+            <text class="@(CanOpenSession ? "aw-collab-card-sender clickable" : "aw-collab-card-sender")"
+                  data-slot="timeline-collab-sender"
+                  title="@(openTip ?? sender)"
+                  @onclick="HandleOpenSession">@sender</text>
+        }
+        @if (Envelope.FromDevice is { } device)
+        {
+            <text class="aw-collab-card-device">@($"· {device}")</text>
+        }
+        <div class="aw-collab-card-actions">
+            @if (OnQuote is not null)
+            {
+                <span class="aw-msg-ghost-btn"
+                      data-action="quote-collab-message"
+                      title="@quoteTip"
+                      aria-label="@quoteTip"
+                      @onclick="@(e => OnQuote?.Invoke(e))">
+                    <Icon Document="@ArcIcons.Quote" Size="11px" />
+                </span>
+            }
+            <span style="display: inline-flex;" title="@copyTip" aria-label="@copyTip">
+                <CopyButton Text="@body" Variant="ButtonVariant.Ghost" Size="ControlSize.Small" />
+            </span>
+        </div>
+    </div>
+    <text class="aw-collab-card-body" data-slot="timeline-collab-body">@(isCollapsed ? preview : body)</text>
+    @if (canCollapse)
+    {
+        <span class="aw-text-link aw-collab-card-toggle" data-slot="timeline-collab-toggle" @onclick="HandleToggle">
+            @AppLangResources.Get(isCollapsed ? AppLangResourceKind.AgentGuiUserTurnExpand : AppLangResourceKind.AgentGuiUserTurnCollapse)
+        </span>
+    }
+</div>
+
+@code {
+    // Shorter than a user turn: the reader mostly needs to know who wrote and roughly what.
+    private const int CollapsedLines = 4;
+    private const int CollapsedChars = 240;
+
+    public AwTimelineMessageItem Item { get; set; } = new() { Id = "empty" };
+
+    public CollabEnvelope Envelope { get; set; } = new(string.Empty, string.Empty, string.Empty, null);
+
+    public Action<string>? OnOpenSession { get; set; }
+
+    public Action<PointerEvent>? OnQuote { get; set; }
+
+    private bool CanOpenSession => OnOpenSession is not null && Envelope.FromSessionId is not null;
+
+    private AppLangResourceKind KindLabel => Envelope.Kind switch
+    {
+        CollabEnvelopeKind.Task => AppLangResourceKind.AgentGuiPeerTaskFrom,
+        CollabEnvelopeKind.Reply => AppLangResourceKind.AgentGuiPeerReplyFrom,
+        CollabEnvelopeKind.Notice => AppLangResourceKind.AgentGuiPeerNotice,
+        _ => AppLangResourceKind.AgentGuiPeerMessageFrom,
+    };
+
+    protected override bool PropsEqual(global::AwAUI.UI.Component other) =>
+        other is AwCollabMessageCard next
+        && ReferenceEquals(Item, next.Item)
+        && Equals(Envelope, next.Envelope)
+        && (OnOpenSession is not null) == (next.OnOpenSession is not null)
+        && (OnQuote is not null) == (next.OnQuote is not null);
+
+    protected override void AdoptProps(global::AwAUI.UI.Component other)
+    {
+        var next = (AwCollabMessageCard)other;
+        Item = next.Item;
+        Envelope = next.Envelope;
+        OnOpenSession = next.OnOpenSession;
+        OnQuote = next.OnQuote;
+    }
+
+    protected override void OnMount()
+    {
+        AwAgentGuiStyles.EnsureRegistered();
+    }
+
+    private void HandleOpenSession(PointerEvent e)
+    {
+        if (Envelope.FromSessionId is { } sessionId)
+        {
+            OnOpenSession?.Invoke(sessionId);
+        }
+    }
+
+    private void HandleToggle(PointerEvent e)
+    {
+        Item.IsCollapsedUserTurn = !Item.IsCollapsedUserTurn;
+        Invalidate();
+    }
+}

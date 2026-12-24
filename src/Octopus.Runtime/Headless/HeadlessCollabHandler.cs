@@ -9,6 +9,7 @@ using Octopus.Core.Projects;
 using Octopus.Core.Usage;
 using Octopus.Git;
 using Octopus.Platform;
+using Octopus.Remote.Protocol;
 using Octopus.Storage;
 
 namespace Octopus.Runtime.Headless;
@@ -265,7 +266,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         var bridge = _sessions()?.GetOrCreateCollabBridge(project, item);
         if (bridge is null) return Error($"Target session '{targetId}' cannot receive collaboration messages.");
 
-        var envelope = $"[Message from peer session {callerItemId} | thread={threadId}]\n{message}";
+        var envelope = CollabEnvelope.PeerMessage(callerItemId, _projects.FindItem(callerItemId)?.DisplayTitle, threadId, message);
         // Reserve the thread before delivering so a reply_thread called during the peer's turn
         // knows both participants and marks the initiator as a recipient.
         var reservation = ReserveThread(threadId, taskId: null, callerItemId, targetId);
@@ -398,7 +399,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         ThreadReservation? reservation = null;
         if (bridge is not null)
         {
-            var envelope = $"[Delegated task {taskId} from session {callerItemId} | thread={threadId}]\n{prompt}{DescribeIsolation(isolation, worktree)}";
+            var envelope = CollabEnvelope.PeerTask(taskId, callerItemId, caller?.DisplayTitle, threadId, $"{prompt}{DescribeIsolation(isolation, worktree)}");
             reservation = ReserveThread(threadId, taskId, callerItemId, item.Id, registerTask: true, workspaceId: worktree?.Id);
             try
             {

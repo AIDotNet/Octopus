@@ -11,6 +11,7 @@ using Octopus.App.Localization;
 using Octopus.Core.Agents;
 using Octopus.Core.Common;
 using Octopus.Core.Settings;
+using Octopus.Remote.Protocol;
 using StreamMark.AwAUI;
 
 namespace Octopus.App.AgentGui;
@@ -1456,12 +1457,6 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
     [ObservableProperty]
     private bool _isGuest;
 
-    [ObservableProperty]
-    private bool _isCollabTaskMessage;
-
-    [ObservableProperty]
-    private bool _isCollabSignal;
-
     public DateTimeOffset? WorkGroupStartedAtUtc { get; set; }
 
     public ObservableCollection<AwQuoteChip> SentQuotes { get; } = [];
@@ -1480,9 +1475,37 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
     private bool _cachedParsedIsCollab;
     private AwParsedQuotePrompt? _cachedParsedPrompt;
 
+    private string? _collabSource;
+    private CollabEnvelope? _collab;
+
+    /// <summary>
+    /// The collaboration envelope of a turn another session injected, or null when the user typed it. Such a turn has the
+    /// user role on the wire, but renders as its own card and cannot be edited, reused or forked as a user prompt.
+    /// </summary>
+    public CollabEnvelope? Collab
+    {
+        get
+        {
+            if (Kind != AwTimelineItemKind.User)
+            {
+                return null;
+            }
+
+            if (!ReferenceEquals(_collabSource, Text))
+            {
+                _collab = CollabEnvelope.TryParse(VisibleUserText);
+                _collabSource = Text;
+            }
+
+            return _collab;
+        }
+    }
+
+    public bool IsCollabMessage => Collab is not null;
+
     private AwParsedQuotePrompt GetParsedQuotedPrompt()
     {
-        var isCollab = IsCollabTaskMessage || IsCollabSignal;
+        var isCollab = IsCollabMessage;
         if (Kind != AwTimelineItemKind.User || isCollab)
         {
             return AwParsedQuotePrompt.Empty;
@@ -2260,9 +2283,14 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
     {
         get
         {
-            if (Kind != AwTimelineItemKind.User || IsCollabTaskMessage || IsCollabSignal)
+            if (Kind != AwTimelineItemKind.User)
             {
                 return VisibleUserText;
+            }
+
+            if (Collab is { } collab)
+            {
+                return collab.DisplayText;
             }
 
             var parsed = GetParsedQuotedPrompt();
@@ -4353,6 +4381,9 @@ public sealed partial class AwComposerState : ObservableObject
     private string? _enhancePromptError;
 
     [ObservableProperty]
+    private string? _pendingEnhancedPrompt;
+
+    [ObservableProperty]
     private string _telemetryStatusText = string.Empty;
 
     [ObservableProperty]
@@ -4426,11 +4457,46 @@ public sealed partial class AwComposerState : ObservableObject
 
     public bool HasEnhancePromptError => !string.IsNullOrWhiteSpace(EnhancePromptError);
 
+    public bool HasPendingEnhancedPrompt => PendingEnhancedPrompt is not null;
+
+    /// <summary>
+    /// Takes the result of an enhancement of <paramref name="originalDraft"/>. A draft that was edited in
+    /// the meantime is left alone: the result waits for the user to accept or discard it.
+    /// </summary>
+    public void CompleteEnhancePrompt(string originalDraft, string enhancedPrompt)
+    {
+        ArgumentNullException.ThrowIfNull(originalDraft);
+        ArgumentNullException.ThrowIfNull(enhancedPrompt);
+        if (string.Equals(InputText, originalDraft, StringComparison.Ordinal))
+        {
+            ApplyEnhancedPrompt(originalDraft, enhancedPrompt);
+            return;
+        }
+
+        IsEnhancingPrompt = false;
+        PendingEnhancedPrompt = enhancedPrompt;
+    }
+
+    public bool AcceptPendingEnhancedPrompt()
+    {
+        if (PendingEnhancedPrompt is not { } enhanced)
+        {
+            return false;
+        }
+
+        // Undo has to bring back what is being replaced now, not the draft that was enhanced.
+        ApplyEnhancedPrompt(InputText, enhanced);
+        return true;
+    }
+
+    public void DiscardPendingEnhancedPrompt() => PendingEnhancedPrompt = null;
+
     public void ApplyEnhancedPrompt(string originalDraft, string enhancedPrompt)
     {
         ArgumentNullException.ThrowIfNull(originalDraft);
         ArgumentNullException.ThrowIfNull(enhancedPrompt);
         PromptBeforeEnhance = originalDraft;
+        PendingEnhancedPrompt = null;
         EnhancePromptError = null;
         IsEnhancingPrompt = false;
         InputText = enhancedPrompt;
@@ -4445,6 +4511,7 @@ public sealed partial class AwComposerState : ObservableObject
 
         var original = PromptBeforeEnhance;
         PromptBeforeEnhance = null;
+        PendingEnhancedPrompt = null;
         EnhancePromptError = null;
         IsEnhancingPrompt = false;
         InputText = original;
@@ -4455,6 +4522,7 @@ public sealed partial class AwComposerState : ObservableObject
     {
         IsEnhancingPrompt = false;
         PromptBeforeEnhance = null;
+        PendingEnhancedPrompt = null;
         EnhancePromptError = null;
     }
 
@@ -4563,8 +4631,6 @@ public sealed partial class AwComposerState : ObservableObject
 
     public bool ShowAgentPicker => (ShowModeSelector && ModeChoices.Count > 1) || HasCustomAgents;
 
-    public bool ShowCustomOptionsButton => CustomConfigOptions.Count > 0;
-
     public bool HasAccountBadge => !string.IsNullOrWhiteSpace(AccountBadgeLabel);
 
     public string EffectiveCapsuleBadgeLabel =>
@@ -4581,24 +4647,6 @@ public sealed partial class AwComposerState : ObservableObject
         ?? PermissionStops[0];
 
     public bool IsPermissionDanger => SelectedPermissionStop.IsDanger;
-
-    public string SelectedPermissionQuickLabel
-    {
-        get
-        {
-            var stop = SelectedPermissionStop;
-            return stop.Id.ToLowerInvariant() switch
-            {
-                "default" => AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionQuickDefault),
-                "acceptedits" => AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionQuickAcceptEdits),
-                "plan" => AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionQuickPlan),
-                "auto" => AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionQuickAuto),
-                "dontask" => AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionQuickDontAsk),
-                "bypasspermissions" => AppLangResources.Get(AppLangResourceKind.AgentGuiPermissionQuickFull),
-                _ => stop.Label,
-            };
-        }
-    }
 
     public string SelectedEffortLabel =>
         EffortLabels.Count > 0
@@ -4753,6 +4801,11 @@ public sealed partial class AwComposerState : ObservableObject
             PromptBeforeEnhance = null;
         }
 
+        if (string.IsNullOrEmpty(value))
+        {
+            PendingEnhancedPrompt = null;
+        }
+
         OnPropertyChanged(nameof(CanSend));
         OnPropertyChanged(nameof(CanEnhancePrompt));
         OnPropertyChanged(nameof(ShowComposerLoading));
@@ -4810,6 +4863,11 @@ public sealed partial class AwComposerState : ObservableObject
         OnPropertyChanged(nameof(CanUndoEnhancePrompt));
     }
 
+    partial void OnPendingEnhancedPromptChanged(string? value)
+    {
+        OnPropertyChanged(nameof(HasPendingEnhancedPrompt));
+    }
+
     partial void OnEnhancePromptErrorChanged(string? value)
     {
         OnPropertyChanged(nameof(HasEnhancePromptError));
@@ -4855,7 +4913,6 @@ public sealed partial class AwComposerState : ObservableObject
     partial void OnSelectedPermissionIdChanged(string value)
     {
         OnPropertyChanged(nameof(SelectedPermissionStop));
-        OnPropertyChanged(nameof(SelectedPermissionQuickLabel));
         OnPropertyChanged(nameof(IsPermissionDanger));
     }
 
@@ -4970,7 +5027,6 @@ public sealed partial class AwComposerState : ObservableObject
             ? id
             : PermissionStops[0].Id;
         OnPropertyChanged(nameof(SelectedPermissionStop));
-        OnPropertyChanged(nameof(SelectedPermissionQuickLabel));
         OnPropertyChanged(nameof(IsPermissionDanger));
     }
 

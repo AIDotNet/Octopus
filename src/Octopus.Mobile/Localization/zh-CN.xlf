@@ -1647,5 +1647,10 @@
     <unit id="TeamsSessionStatusClosed"><segment><source>Closed</source><target state="translated">已关闭</target></segment></unit>
     <unit id="TeamsSessionStatusError"><segment><source>Error</source><target state="translated">错误</target></segment></unit>
     <unit id="WalletStatusLoading"><segment><source>Loading…</source><target state="translated">加载中…</target></segment></unit>
+    <unit id="ConversationPeerMessageFrom"><segment><source>Message from</source><target state="translated">来自会话</target></segment></unit>
+    <unit id="ConversationPeerTaskFrom"><segment><source>Task delegated by</source><target state="translated">委派任务，来自</target></segment></unit>
+    <unit id="ConversationPeerReplyFrom"><segment><source>Reply from</source><target state="translated">协作回复，来自</target></segment></unit>
+    <unit id="ConversationPeerNotice"><segment><source>Collaboration update</source><target state="translated">协作更新</target></segment></unit>
+    <unit id="ConversationPeerOpenSession"><segment><source>Open this session</source><target state="translated">打开该会话</target></segment></unit>
   </file>
 </xliff>

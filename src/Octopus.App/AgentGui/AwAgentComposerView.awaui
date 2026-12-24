@@ -250,7 +250,7 @@
             }
         </div>
 
-        @if (State.IsEnhancingPrompt || State.CanUndoEnhancePrompt || State.HasEnhancePromptError)
+        @if (State.IsEnhancingPrompt || State.CanUndoEnhancePrompt || State.HasEnhancePromptError || State.HasPendingEnhancedPrompt)
         {
             <div @key="@("composer-enhance-strip")" class="aw-composer-enhance-strip" data-slot="composer-enhance-strip">
                 @if (State.IsEnhancingPrompt)
@@ -279,7 +279,24 @@
                     </div>
                 }
 
-                @if (State.CanUndoEnhancePrompt && !State.IsEnhancingPrompt)
+                @if (State.HasPendingEnhancedPrompt)
+                {
+                    <span class="aw-composer-enhance-status" data-slot="composer-enhance-pending">
+                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiEnhancePromptDraftChanged)</text>
+                    </span>
+                    <span class="aw-composer-enhance-undo-btn"
+                          data-slot="composer-enhance-apply-btn"
+                          @onclick="HandleAcceptEnhancedPrompt">
+                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiEnhancePromptApply)</text>
+                    </span>
+                    <span class="aw-composer-enhance-undo-btn"
+                          data-slot="composer-enhance-discard-btn"
+                          @onclick="HandleDiscardEnhancedPrompt">
+                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiEnhancePromptDiscard)</text>
+                    </span>
+                }
+
+                @if (State.CanUndoEnhancePrompt && !State.IsEnhancingPrompt && !State.HasPendingEnhancedPrompt)
                 {
                     <span class="aw-composer-enhance-undo-btn"
                           data-slot="composer-enhance-undo-btn"
@@ -389,6 +406,7 @@
                                                 PermissionStops="@State.PermissionStops"
                                                 PreviewPermissionStops="State.PreviewPermissionStops"
                                                 SelectedPermissionId="@State.SelectedPermissionId"
+                                                CustomOptions="@State.CustomConfigOptions"
                                                 OnEngineTabSelected="HandleEngineTabSelected"
                                                 OnBackendSelected="HandleBackendSelected"
                                                 OnModelSelected="HandleModelSelected"
@@ -420,34 +438,6 @@
                         </span>
                     }
                 </div>
-
-                @if (State.ShowPermissionSelector && State.PermissionStops.Count > 0)
-                {
-                    <Popover Open="@IsPermissionQuickOpen" OpenChanged="HandlePermissionQuickOpenChanged">
-                        <PopoverTrigger>
-                            <span class="@PermissionQuickButtonClass"
-                                  data-slot="composer-permission-quick-btn"
-                                  data-permission-id="@State.SelectedPermissionId"
-                                  data-danger="@(State.IsPermissionDanger ? "true" : "false")"
-                                  title="@PermissionQuickTooltip">
-                                <span class="@PermissionQuickIconClass">
-                                    <Icon Document="@PermissionQuickIcon" Size="12px" />
-                                </span>
-                                <text class="aw-composer-perm-quick-label">@State.SelectedPermissionQuickLabel</text>
-                            </span>
-                        </PopoverTrigger>
-                        <PopoverContent Class="@("aw-composer-popover-content")"
-                                        Side="global::AwAUI.Controls.Primitives.Side.Top"
-                                        Align="global::AwAUI.Controls.Primitives.PopperAlign.Start"
-                                        SideOffset="6f">
-                            <div class="aw-composer-perm-popover" data-slot="composer-permission-quick-popover">
-                                <AwPermissionSegmentedPanel Stops="@State.PermissionStops"
-                                                            SelectedId="@State.SelectedPermissionId"
-                                                            SelectedIdChanged="HandlePermissionSelected" />
-                            </div>
-                        </PopoverContent>
-                    </Popover>
-                }
 
                 <!-- Compact Mode / Custom Agent Chip ([Layers 模式 v]) -->
                 @if (State.ShowAgentPicker)
@@ -551,58 +541,6 @@
                                         @AppLangResources.Get(AppLangResourceKind.AgentGuiConfigureCustomAgents)
                                     </text>
                                 </div>
-                            </div>
-                        </PopoverContent>
-                    </Popover>
-                }
-
-                @if (State.ShowCustomOptionsButton)
-                {
-                    <Popover Open="@IsCustomOptionsOpen" OpenChanged="HandleCustomOptionsOpenChanged">
-                        <PopoverTrigger>
-                            <span class="@(IsCustomOptionsOpen ? "aw-composer-chip open" : "aw-composer-chip")"
-                                  data-slot="composer-custom-options-trigger">
-                                <Icon Document="@ArcIcons.SlidersHorizontal" Size="12px" />
-                                <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiCustomOptionsLabel)</text>
-                            </span>
-                        </PopoverTrigger>
-                        <PopoverContent Class="@("aw-composer-popover-content")">
-                            <div style="width: 268px; max-height: 280px; overflow-y: auto; padding: 8px; display: flex; flex-direction: column; gap: 6px;" data-slot="composer-custom-options-popover">
-                                <text style="font-size: 11px; font-weight: 600; color: var(--arc-text-secondary); padding-bottom: 2px;">
-                                    @AppLangResources.Get(AppLangResourceKind.AgentGuiCustomOptionsLabel)
-                                </text>
-                                @foreach (var opt in State.CustomConfigOptions)
-                                {
-                                    var capturedOpt = opt;
-                                    <div @key="@capturedOpt.Id" style="display: flex; flex-direction: column; gap: 4px; padding-bottom: 6px; border-bottom: 1px solid var(--arc-border-subtle);">
-                                        <div style="display: flex; flex-direction: row; align-items: center; justify-content: space-between; gap: 8px;">
-                                            <text style="font-size: var(--arc-type-xs); font-weight: 500;">@capturedOpt.Name</text>
-                                            @if (capturedOpt.IsBoolean)
-                                            {
-                                                <Switch Checked="@capturedOpt.BoolValue" CheckedChanged="@(val => HandleCustomBoolChanged(capturedOpt, val))" />
-                                            }
-                                        </div>
-                                        @if (!string.IsNullOrWhiteSpace(capturedOpt.Description))
-                                        {
-                                            <text style="font-size: 10.5px; color: var(--arc-text-muted);">@capturedOpt.Description</text>
-                                        }
-                                        @if (capturedOpt.IsSelect)
-                                        {
-                                            <div style="display: flex; flex-direction: row; flex-wrap: wrap; gap: 4px;">
-                                                @foreach (var choice in capturedOpt.Choices)
-                                                {
-                                                    var capturedChoice = choice;
-                                                    var isSel = string.Equals(capturedOpt.SelectedChoiceId, capturedChoice.Id, StringComparison.Ordinal);
-                                                    <span @key="@capturedChoice.Id"
-                                                          class="@(isSel ? "aw-composer-chip active" : "aw-composer-chip")"
-                                                          @onclick="@(_ => HandleCustomSelectChanged(capturedOpt, capturedChoice.Id))">
-                                                        @capturedChoice.Label
-                                                    </span>
-                                                }
-                                            </div>
-                                        }
-                                    </div>
-                                }
                             </div>
                         </PopoverContent>
                     </Popover>
@@ -1026,12 +964,6 @@
     private bool _isEnginePickerOpen;
 
     [State]
-    private bool _isPermissionQuickOpen;
-
-    [State]
-    private bool _isCustomOptionsOpen;
-
-    [State]
     private bool _isTelemetryOpen;
 
     [State]
@@ -1105,51 +1037,6 @@
     private string EnhancePromptButtonTooltip => State.IsEnhancingPrompt
         ? AppLangResources.Get(AppLangResourceKind.AgentGuiEnhancePromptCancelTooltip)
         : AppLangResources.Format(AppLangResourceKind.AgentGuiEnhancePromptTooltip, EnhanceShortcutLabel);
-
-    private string PermissionQuickButtonClass
-    {
-        get
-        {
-            if (State.IsPermissionDanger)
-            {
-                return IsPermissionQuickOpen
-                    ? "aw-composer-chip perm-quick danger open"
-                    : "aw-composer-chip perm-quick danger";
-            }
-
-            return IsPermissionQuickOpen
-                ? "aw-composer-chip perm-quick open"
-                : "aw-composer-chip perm-quick";
-        }
-    }
-
-    private string PermissionQuickIconClass => State.IsPermissionDanger
-        ? "aw-composer-perm-quick-icon danger"
-        : "aw-composer-perm-quick-icon";
-
-    private SvgDocument PermissionQuickIcon
-    {
-        get
-        {
-            var stop = State.SelectedPermissionStop;
-            if (stop.IsDanger)
-            {
-                return ArcIcons.TriangleAlert;
-            }
-
-            return stop.Id.ToLowerInvariant() switch
-            {
-                "plan" => ArcIcons.ListChecks,
-                "acceptedits" => ArcIcons.Pencil,
-                "auto" => ArcIcons.Zap,
-                "dontask" => ArcIcons.Shield,
-                _ => ArcIcons.Lock,
-            };
-        }
-    }
-
-    private string PermissionQuickTooltip =>
-        AppLangResources.Format(AppLangResourceKind.AgentGuiPermissionQuickTooltip, State.SelectedPermissionStop.Label);
 
     private string SendButtonTooltip
     {
@@ -2441,15 +2328,6 @@
 
         if (isEscape)
         {
-            if (IsPermissionQuickOpen)
-            {
-                e.PreventDefault();
-                e.StopPropagation();
-                IsPermissionQuickOpen = false;
-                Invalidate();
-                return;
-            }
-
             if (IsEnginePickerOpen)
             {
                 e.PreventDefault();
@@ -3334,12 +3212,6 @@
 
     private void HandleModePickerOpenChanged(bool open) => IsModePickerOpen = open;
 
-    private void HandlePermissionQuickOpenChanged(bool open)
-    {
-        IsPermissionQuickOpen = open;
-        Invalidate();
-    }
-
     private void HandleEnginePickerOpenChanged(bool open)
     {
         IsEnginePickerOpen = open;
@@ -3412,8 +3284,6 @@
         OnBackendSelected?.Invoke(engineId, backendRef);
     }
 
-    private void HandleCustomOptionsOpenChanged(bool open) => IsCustomOptionsOpen = open;
-
     private void HandleSelectMode(string id)
     {
         State.SelectMode(id);
@@ -3467,6 +3337,7 @@
         var cts = new CancellationTokenSource();
         _enhanceCts = cts;
         State.EnhancePromptError = null;
+        State.DiscardPendingEnhancedPrompt();
         State.IsEnhancingPrompt = true;
         Invalidate();
 
@@ -3487,6 +3358,24 @@
             Invalidate();
             RestoreComposerFocus(State.InputText.Length);
         }
+    }
+
+    private void HandleAcceptEnhancedPrompt(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        if (State.AcceptPendingEnhancedPrompt())
+        {
+            Invalidate();
+            RestoreComposerFocus(State.InputText.Length);
+        }
+    }
+
+    private void HandleDiscardEnhancedPrompt(global::AwAUI.UI.PointerEvent e)
+    {
+        e.StopPropagation();
+        State.DiscardPendingEnhancedPrompt();
+        Invalidate();
+        RestoreComposerFocus(State.InputText.Length);
     }
 
     private void HandleDismissEnhanceError(global::AwAUI.UI.PointerEvent e)
@@ -3588,8 +3477,11 @@
                 }
                 else
                 {
-                    State.ApplyEnhancedPrompt(originalDraft, trimmed);
-                    RestoreComposerFocus(trimmed.Length);
+                    State.CompleteEnhancePrompt(originalDraft, trimmed);
+                    if (!State.HasPendingEnhancedPrompt)
+                    {
+                        RestoreComposerFocus(trimmed.Length);
+                    }
                 }
 
                 Invalidate();
@@ -3732,18 +3624,6 @@
     {
         State.ThinkingEnabled = thinking;
         State.EnginePicker.ThinkingEnabled = thinking;
-        Invalidate();
-    }
-
-    private void HandleCustomBoolChanged(AwCustomConfigOption opt, bool value)
-    {
-        opt.BoolValue = value;
-        Invalidate();
-    }
-
-    private void HandleCustomSelectChanged(AwCustomConfigOption opt, string choiceId)
-    {
-        opt.SelectedChoiceId = choiceId;
         Invalidate();
     }
 

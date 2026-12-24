@@ -5,6 +5,7 @@ using Octopus.App.Common;
 using Octopus.App.Services;
 using Octopus.Core.Agents;
 using Octopus.Core.Projects;
+using Octopus.Remote.Protocol;
 using Octopus.Runtime;
 using Octopus.Runtime.Headless;
 using Octopus.Storage;
@@ -77,6 +78,31 @@ public sealed class HeadlessCollabAwaitEventsTests
         Assert.NotNull(childId);
         Assert.Empty(harness.Handler.GetPeerThreads(childId));
         Assert.Single(harness.Handler.GetPeerThreads(harness.Lead.Id));
+    }
+
+    [Fact]
+    public async Task SendMessage_delivers_an_envelope_naming_the_sending_session()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var harness = TestHarness.Create();
+        string? delivered = null;
+        harness.SessionHost.OnDeliver = (_, prompt, _, _, _) =>
+        {
+            delivered = prompt;
+            return Task.FromResult(true);
+        };
+
+        await harness.Handler.CallToolAsync(
+            harness.Lead.Id,
+            "send_message",
+            new JsonObject { ["item_id"] = harness.PeerA.Id, ["message"] = "Hello" },
+            ct);
+
+        var envelope = CollabEnvelope.TryParse(delivered);
+        Assert.NotNull(envelope);
+        Assert.Equal(harness.Lead.DisplayTitle, envelope.FromLabel);
+        Assert.Equal(harness.Lead.Id, envelope.FromSessionId);
+        Assert.Equal("Hello", envelope.Body);
     }
 
     [Fact]

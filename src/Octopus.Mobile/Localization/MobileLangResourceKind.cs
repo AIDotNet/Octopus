@@ -1703,4 +1703,10 @@ public enum MobileLangResourceKind
     TeamsSessionStatusError,
     // Wallet loading state badge.
     WalletStatusLoading,
+    // Messages injected by another session.
+    ConversationPeerMessageFrom,
+    ConversationPeerTaskFrom,
+    ConversationPeerReplyFrom,
+    ConversationPeerNotice,
+    ConversationPeerOpenSession,
 }

@@ -10,7 +10,7 @@ public sealed class MobileLocalizationTests
     public void All1579MobileLocalizationUnits_ResolveNonEmptyInEnUsAndZhCn()
     {
         var allKeys = Enum.GetValues<MobileLangResourceKind>();
-        Assert.Equal(1645, allKeys.Length);
+        Assert.Equal(1650, allKeys.Length);
 
         MobileLangResources.SetLanguage("en-US");
         Assert.Equal("en-US", MobileLangResources.CurrentLanguage);

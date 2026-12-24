@@ -855,6 +855,100 @@
     color: var(--arc-foreground);
 }
 
+/* A turn another session injected: left-aligned and quieter than the user's own bubble. */
+.aw-collab-card {
+    display: flex;
+    flex-direction: column;
+    align-self: flex-start;
+    gap: 3px;
+    max-width: 668px;
+    min-width: 0;
+    padding: 5px 10px 7px 10px;
+    border-radius: 8px;
+    border: 1px solid var(--arc-border-subtle);
+    background-color: transparent;
+}
+
+.aw-collab-card-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    height: 22px;
+    min-width: 0;
+    font-size: 11.5px;
+    color: var(--arc-text-muted);
+    user-select: none;
+}
+
+.aw-collab-card-icon {
+    display: inline-flex;
+    flex-shrink: 0;
+    color: var(--arc-text-muted);
+}
+
+.aw-collab-card-kind,
+.aw-collab-card-device {
+    flex-shrink: 0;
+    white-space: nowrap;
+}
+
+.aw-collab-card-sender {
+    flex: 0 1 auto;
+    min-width: 0;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+    font-weight: 500;
+    color: var(--arc-text-secondary);
+    transition: color 120ms ease;
+}
+
+.aw-collab-card-sender.clickable {
+    cursor: pointer;
+}
+
+.aw-collab-card-sender.clickable:hover {
+    color: var(--arc-accent-strong);
+}
+
+.aw-collab-card-actions {
+    display: inline-flex;
+    flex-direction: row;
+    flex-shrink: 0;
+    align-items: center;
+    gap: 2px;
+    margin-left: auto;
+    padding-left: 8px;
+    opacity: 0;
+    transition: opacity 140ms ease;
+}
+
+.aw-collab-card-actions .arc-btn {
+    min-height: 22px;
+    height: 22px;
+    width: 22px;
+    padding: 0;
+}
+
+.aw-collab-card:hover .aw-collab-card-actions,
+.aw-collab-card:focus-within .aw-collab-card-actions {
+    opacity: 0.88;
+}
+
+.aw-collab-card-body {
+    font-size: 12px;
+    line-height: 18px;
+    white-space: pre-wrap;
+    word-break: break-word;
+    color: var(--arc-text-secondary);
+    user-select: text;
+}
+
+.aw-collab-card-toggle {
+    align-self: flex-start;
+}
+
 /* ContextMenu wraps children in a .select-none trigger div; re-enable text selection on user message bodies (#469). */
 [data-slot="timeline-user-body"] {
     user-select: text;
@@ -2532,35 +2626,6 @@
     color: var(--arc-foreground);
 }
 
-.aw-composer-chip.perm-quick {
-    gap: 4px;
-    padding: 0 8px;
-    border-color: var(--arc-border-subtle);
-    background-color: var(--arc-surface);
-}
-
-.aw-composer-perm-quick-icon {
-    display: inline-flex;
-    align-items: center;
-    color: #4CD676;
-    flex-shrink: 0;
-}
-
-.aw-composer-perm-quick-icon.danger {
-    color: #FF817A;
-}
-
-.aw-composer-perm-quick-label {
-    font-size: 11.5px;
-    font-weight: 500;
-    white-space: nowrap;
-}
-
-.aw-composer-perm-popover {
-    width: 288px;
-    padding: 12px 14px 14px 14px;
-}
-
 /* Unified Split Engine / Model + Account Badge + Effort Capsule (subtle border, never harsh white) */
 .aw-split-model-capsule {
     display: inline-flex;
@@ -3551,7 +3616,7 @@ div[data-slot="arc-popover-content"].aw-engine-popover-content,
     box-shadow: none;
 }
 
-/* Clean tight popover shell for Mode and Custom Options pickers (no w-72 overflow or p-4 double padding) */
+/* Clean tight popover shell for the Mode picker and other composer popovers (no w-72 overflow or p-4 double padding) */
 div[data-slot="arc-popover-content"].aw-composer-popover-content,
 .aw-composer-popover-content {
     width: auto;
@@ -4067,6 +4132,46 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     background-color: var(--arc-surface-raised);
     border: 1px solid var(--arc-border);
     box-shadow: 0 12px 32px rgba(0, 0, 0, 0.45);
+}
+
+.aw-engine-options-overlay {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+.aw-engine-option {
+    display: flex;
+    flex-direction: column;
+    flex-shrink: 0;
+    gap: 4px;
+}
+
+.aw-engine-option-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+}
+
+.aw-engine-option-name {
+    font-size: var(--arc-type-xs);
+    font-weight: 500;
+}
+
+.aw-engine-option-desc {
+    font-size: 10.5px;
+    color: var(--arc-text-muted);
+}
+
+.aw-engine-option-choices {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    gap: 4px;
 }
 
 /* Script Preview Modal */

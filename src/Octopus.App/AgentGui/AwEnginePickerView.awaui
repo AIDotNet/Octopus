@@ -319,7 +319,48 @@
         </div>
     }
 
-    <!-- Section 5: Footer bar (Conditional Fast / Thinking toggles on left | Permission trigger on right) -->
+    <!-- Agent-specific session options, expanded from the footer -->
+    @if (IsOptionsOpen && ShowOptionsButton)
+    {
+        <div class="aw-engine-sub-overlay aw-engine-options-overlay" data-slot="engine-picker-options-overlay">
+            @foreach (var option in CustomOptions!)
+            {
+                var capturedOption = option;
+                <div @key="@capturedOption.Id" class="aw-engine-option">
+                    <div class="aw-engine-option-header">
+                        <text class="aw-engine-option-name">@capturedOption.Name</text>
+                        @if (capturedOption.IsBoolean)
+                        {
+                            <Switch Checked="@capturedOption.BoolValue" CheckedChanged="@(val => HandleOptionToggled(capturedOption, val))" />
+                        }
+                    </div>
+                    @if (capturedOption.HasDescription)
+                    {
+                        <text class="aw-engine-option-desc">@capturedOption.Description</text>
+                    }
+                    @if (capturedOption.IsSelect)
+                    {
+                        <div class="aw-engine-option-choices">
+                            @foreach (var choice in capturedOption.Choices)
+                            {
+                                var capturedChoice = choice;
+                                var isSel = string.Equals(capturedOption.SelectedChoiceId, capturedChoice.Id, StringComparison.Ordinal);
+                                <span @key="@capturedChoice.Id"
+                                      class="@(isSel ? "aw-composer-chip active" : "aw-composer-chip")"
+                                      data-slot="engine-picker-option-choice"
+                                      data-choice-id="@capturedChoice.Id"
+                                      @onclick="@(_ => HandleOptionChoicePicked(capturedOption, capturedChoice.Id))">
+                                    @capturedChoice.Label
+                                </span>
+                            }
+                        </div>
+                    }
+                </div>
+            }
+        </div>
+    }
+
+    <!-- Section 5: Footer bar (Conditional Fast / Thinking toggles and session options on left | Permission trigger on right) -->
     @if (ShowFooterBar)
     {
         <div class="aw-engine-footer" data-slot="engine-picker-footer">
@@ -340,6 +381,15 @@
                           @onclick="HandleToggleThinking">
                         <Icon Document="@ArcIcons.Brain" Size="12.5px" />
                         <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiThinkingLabel)</text>
+                    </span>
+                }
+                @if (ShowOptionsButton)
+                {
+                    <span class="@(IsOptionsOpen ? "aw-engine-footer-pill active" : "aw-engine-footer-pill")"
+                          data-slot="engine-picker-options-trigger"
+                          @onclick="HandleToggleOptions">
+                        <Icon Document="@ArcIcons.SlidersHorizontal" Size="12.5px" />
+                        <text>@AppLangResources.Get(AppLangResourceKind.AgentGuiCustomOptionsLabel)</text>
                     </span>
                 }
             </div>
@@ -384,6 +434,8 @@
 
     public string SelectedPermissionId { get; set; } = "default";
 
+    public IReadOnlyList<AwCustomConfigOption>? CustomOptions { get; set; }
+
     public Action<string>? OnEngineTabSelected { get; set; }
 
     public Action<string, string>? OnBackendSelected { get; set; }
@@ -411,6 +463,9 @@
     [State]
     private bool _isPermissionsOpen;
 
+    [State]
+    private bool _isOptionsOpen;
+
     private AwEnginePickerState? _subscribedState;
     private string? _hoveredInlineModelId;
     private int _hoveredInlineEffortIndex = -1;
@@ -428,11 +483,15 @@
 
     private bool EffectiveShowThinkingToggle => ShowThinkingToggle && State.SupportsThinkingToggle;
 
+    // The options belong to the running session, so they are hidden while another engine is previewed.
+    private bool ShowOptionsButton => !State.ShowPreviewHeader && CustomOptions is { Count: > 0 };
+
     private bool ShowInlineRowEffort => ShowEffortSlider && State.EffortLabels.Count > 1;
 
     private bool ShowFooterBar =>
         EffectiveShowFastToggle
         || EffectiveShowThinkingToggle
+        || ShowOptionsButton
         || (ShowPermissionSelector && PermissionStops is { Count: > 0 });
 
     private AwPermissionStop? CurrentPermissionStop =>
@@ -590,6 +649,7 @@
         PermissionStops = next.PermissionStops;
         PreviewPermissionStops = next.PreviewPermissionStops;
         SelectedPermissionId = next.SelectedPermissionId;
+        CustomOptions = next.CustomOptions;
         OnEngineTabSelected = next.OnEngineTabSelected;
         OnBackendSelected = next.OnBackendSelected;
         OnModelSelected = next.OnModelSelected;
@@ -659,9 +719,10 @@
     {
         if (e.PhysicalKey == PhysicalKey.Escape || string.Equals(e.Key, "Escape", StringComparison.Ordinal))
         {
-            if (IsPermissionsOpen)
+            if (IsPermissionsOpen || IsOptionsOpen)
             {
                 IsPermissionsOpen = false;
+                IsOptionsOpen = false;
                 e.PreventDefault();
                 e.StopPropagation();
                 Invalidate();
@@ -841,6 +902,26 @@
     private void HandleTogglePermissions(global::AwAUI.UI.PointerEvent e)
     {
         IsPermissionsOpen = !IsPermissionsOpen;
+        IsOptionsOpen = false;
+        Invalidate();
+    }
+
+    private void HandleToggleOptions(global::AwAUI.UI.PointerEvent e)
+    {
+        IsOptionsOpen = !IsOptionsOpen;
+        IsPermissionsOpen = false;
+        Invalidate();
+    }
+
+    private void HandleOptionToggled(AwCustomConfigOption option, bool value)
+    {
+        option.BoolValue = value;
+        Invalidate();
+    }
+
+    private void HandleOptionChoicePicked(AwCustomConfigOption option, string choiceId)
+    {
+        option.SelectedChoiceId = choiceId;
         Invalidate();
     }
 

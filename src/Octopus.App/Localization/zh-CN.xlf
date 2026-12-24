@@ -3444,13 +3444,9 @@
     <unit id="AgentGuiEnhancePromptUndoTooltip"><segment><source>Restore the original prompt before enhancement</source><target state="translated">恢复增强前的原始提示词</target></segment></unit>
     <unit id="AgentGuiEnhancePromptEmptyError"><segment><source>Model returned an empty enhanced prompt.</source><target state="translated">模型未返回有效的增强提示词。</target></segment></unit>
     <unit id="AgentGuiEnhancePromptFailed"><segment><source>Prompt enhancement failed: {0}</source><target state="translated">提示词增强失败：{0}</target></segment></unit>
-    <unit id="AgentGuiPermissionQuickTooltip"><segment><source>File &amp; tool operation permission: {0} — click to switch</source><target state="translated">文件与工具操作权限：{0}（点击切换）</target></segment></unit>
-    <unit id="AgentGuiPermissionQuickDefault"><segment><source>Default</source><target state="translated">默认</target></segment></unit>
-    <unit id="AgentGuiPermissionQuickAcceptEdits"><segment><source>Accept edits</source><target state="translated">允许编辑</target></segment></unit>
-    <unit id="AgentGuiPermissionQuickPlan"><segment><source>Plan</source><target state="translated">规划</target></segment></unit>
-    <unit id="AgentGuiPermissionQuickAuto"><segment><source>Auto</source><target state="translated">自动</target></segment></unit>
-    <unit id="AgentGuiPermissionQuickDontAsk"><segment><source>Don't ask</source><target state="translated">不再询问</target></segment></unit>
-    <unit id="AgentGuiPermissionQuickFull"><segment><source>Full access</source><target state="translated">完全访问</target></segment></unit>
+    <unit id="AgentGuiEnhancePromptDraftChanged"><segment><source>You edited the draft while it was being enhanced</source><target state="translated">增强期间你修改了草稿</target></segment></unit>
+    <unit id="AgentGuiEnhancePromptApply"><segment><source>Replace with enhanced</source><target state="translated">用增强结果替换</target></segment></unit>
+    <unit id="AgentGuiEnhancePromptDiscard"><segment><source>Keep my draft</source><target state="translated">保留当前草稿</target></segment></unit>
     <unit id="BotCrossHostSectionTitle"><segment><source>Cross-host delegation</source><target state="translated">跨主机委派</target></segment></unit>
     <unit id="BotCrossHostRefresh"><segment><source>Refresh</source><target state="translated">刷新</target></segment></unit>
     <unit id="BotCrossHostEmptyHosts"><segment><source>No paired remote or Cloud hosts found.</source><target state="translated">暂未发现已配对的远程或云端主机。</target></segment></unit>
@@ -3476,5 +3472,10 @@
     <unit id="AgentGuiRemoteUploadUnsupported"><segment><source>The remote device is too old to receive attachments. Update Octopus there and try again.</source><target state="translated">远程设备的版本太旧，无法接收附件。请先在那台设备上更新 Octopus。</target></segment></unit>
     <unit id="AgentGuiRemoteRetryUnsupported"><segment><source>The remote device is too old to regenerate replies. Update Octopus there and try again.</source><target state="translated">远程设备的版本太旧，无法重新生成回复。请先在那台设备上更新 Octopus。</target></segment></unit>
     <unit id="AgentGuiRemoteAttachmentMissing"><segment><source>"{0}" is not on this device any more. Remove it or attach the file again.</source><target state="translated">本机上找不到“{0}”。请移除它，或重新添加该文件。</target></segment></unit>
+    <unit id="AgentGuiPeerMessageFrom"><segment><source>Message from</source><target state="translated">来自会话</target></segment></unit>
+    <unit id="AgentGuiPeerTaskFrom"><segment><source>Task delegated by</source><target state="translated">委派任务，来自</target></segment></unit>
+    <unit id="AgentGuiPeerReplyFrom"><segment><source>Reply from</source><target state="translated">协作回复，来自</target></segment></unit>
+    <unit id="AgentGuiPeerNotice"><segment><source>Collaboration update</source><target state="translated">协作更新</target></segment></unit>
+    <unit id="AgentGuiPeerOpenSession"><segment><source>Open this session</source><target state="translated">打开该会话</target></segment></unit>
   </file>
 </xliff>

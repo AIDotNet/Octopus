@@ -234,6 +234,7 @@
                                  OnReusePrompt="HandleReusePrompt"
                                  OnRetryTurn="@OnRetryTurn"
                                  OnForkTurn="@OnForkTurn"
+                                 OnOpenPeerSession="@OnFocusCollab"
                                  OnQuoteMessage="HandleQuoteMessage"
                                  OnOpenDiff="@OnOpenDiff"
                                  OnOpenScriptPreview="HandleOpenScriptPreview"

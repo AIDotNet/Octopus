@@ -136,6 +136,8 @@
 
     public Action<AwTimelineMessageItem>? OnForkTurn { get; set; }
 
+    public Action<string>? OnOpenPeerSession { get; set; }
+
     public Action<AwQuoteChip>? OnQuoteMessage { get; set; }
 
     public string? PendingSelectionQuote { get; set; }
@@ -730,6 +732,7 @@
         OnReusePrompt = next.OnReusePrompt;
         OnRetryTurn = next.OnRetryTurn;
         OnForkTurn = next.OnForkTurn;
+        OnOpenPeerSession = next.OnOpenPeerSession;
         OnQuoteMessage = next.OnQuoteMessage;
         PendingSelectionQuote = next.PendingSelectionQuote;
         OnOpenDiff = next.OnOpenDiff;
@@ -1334,6 +1337,7 @@
             OnReusePrompt = OnReusePrompt,
             OnRetryTurn = OnRetryTurn,
             OnForkTurn = OnForkTurn,
+            OnOpenPeerSession = OnOpenPeerSession,
             OnQuoteMessage = ShowQuoteActions ? HandleRowQuoteMessage : null,
             OnOpenDiff = OnOpenDiff,
             OnOpenScriptPreview = OnOpenScriptPreview,

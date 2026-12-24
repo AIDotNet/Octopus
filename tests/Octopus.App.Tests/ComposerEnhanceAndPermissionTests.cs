@@ -58,6 +58,46 @@ public sealed class ComposerEnhanceAndPermissionTests
         Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "composer-enhance-undo-btn"));
     }
 
+    [Theory]
+    [InlineData("composer-enhance-apply-btn", "enhanced draft")]
+    [InlineData("composer-enhance-discard-btn", "draft, plus what was typed while waiting")]
+    public void EnhancePrompt_keeps_edits_made_while_waiting_until_the_user_decides(string choice, string expected)
+    {
+        using var session = AwTestApp.Fresh();
+
+        var state = new AwComposerState { AgentId = "claude", AgentName = "Claude Code", InputText = "draft" };
+        var reply = new TaskCompletionSource<string>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var composer = new AwAgentComposerView { State = state, OnEnhancePrompt = (_, _) => reply.Task };
+
+        using var mounted = session.MountNode(composer, new Size(760, 420));
+        session.PumpFrames(2);
+        ClickElement(mounted, FindByAttr(mounted.Root.RootElement, "data-slot", "composer-enhance-prompt-btn")!);
+
+        const string edited = "draft, plus what was typed while waiting";
+        state.InputText = edited;
+        reply.SetResult("enhanced draft");
+        for (var i = 0; i < 200 && state.IsEnhancingPrompt; i++)
+        {
+            Thread.Sleep(10);
+            session.PumpFrames(1);
+        }
+
+        session.PumpFrames(2);
+        Assert.Equal(edited, state.InputText);
+
+        var button = FindByAttr(mounted.Root.RootElement, "data-slot", choice);
+        Assert.NotNull(button);
+        ClickElement(mounted, button!);
+
+        Assert.Equal(expected, state.InputText);
+        Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "composer-enhance-pending"));
+        if (state.CanUndoEnhancePrompt)
+        {
+            ClickElement(mounted, FindByAttr(mounted.Root.RootElement, "data-slot", "composer-enhance-undo-btn")!);
+            Assert.Equal(edited, state.InputText);
+        }
+    }
+
     [Fact]
     public void EnhancePromptButton_clicking_again_while_in_flight_cancels_request_and_keeps_draft()
     {
@@ -184,7 +224,7 @@ public sealed class ComposerEnhanceAndPermissionTests
     }
 
     [Fact]
-    public void PermissionQuickButton_opens_segmented_panel_in_one_click_and_updates_state_and_callback()
+    public void Permission_is_switched_from_the_model_picker_without_a_second_composer_button()
     {
         using var session = AwTestApp.Fresh();
 
@@ -202,64 +242,71 @@ public sealed class ComposerEnhanceAndPermissionTests
             OnPermissionChanged = id => changes.Add(id),
         };
 
-        using var mounted = session.MountNode(composer, new Size(760, 480));
+        using var mounted = session.MountNode(composer, new Size(760, 640));
         session.PumpFrames(2);
 
-        var quickBtn = FindByAttr(mounted.Root.RootElement, "data-slot", "composer-permission-quick-btn");
-        Assert.NotNull(quickBtn);
-        Assert.Equal("default", quickBtn!.GetAttribute("data-permission-id"));
-        Assert.Equal("false", quickBtn.GetAttribute("data-danger"));
+        Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "composer-permission-quick-btn"));
+        var indicator = FindByAttr(mounted.Root.RootElement, "data-slot", "composer-capsule-permission");
+        Assert.NotNull(indicator);
+        Assert.Equal("false", indicator!.GetAttribute("data-danger"));
 
-        ClickElement(mounted, quickBtn);
-        session.PumpFrames(2);
+        var modelTrigger = FindByAttr(mounted.Root.RootElement, "data-slot", "composer-model-trigger");
+        Assert.NotNull(modelTrigger);
+        ClickElement(mounted, modelTrigger!);
+        session.PumpFrames(30);
 
-        var popover = FindByAttr(mounted.Root.RootElement, "data-slot", "composer-permission-quick-popover");
-        Assert.NotNull(popover);
-
-        var acceptEditsStop = FindAllByAttr(popover!, "data-slot", "permission-stop")
-            .FirstOrDefault(e => string.Equals(e.GetAttribute("data-stop-id"), "acceptEdits", StringComparison.Ordinal));
-        Assert.NotNull(acceptEditsStop);
-
-        ClickElement(mounted, acceptEditsStop!);
-        session.PumpFrames(2);
-
-        Assert.Equal("acceptEdits", state.SelectedPermissionId);
-        Assert.Equal(["acceptEdits"], changes);
-        quickBtn = FindByAttr(mounted.Root.RootElement, "data-slot", "composer-permission-quick-btn");
-        Assert.Equal("acceptEdits", quickBtn!.GetAttribute("data-permission-id"));
-        Assert.Equal("false", quickBtn.GetAttribute("data-danger"));
+        var permissionTrigger = FindByAttr(mounted.Root.RootElement, "data-slot", "engine-picker-permission-trigger");
+        Assert.NotNull(permissionTrigger);
+        ClickElement(mounted, permissionTrigger!);
+        session.PumpFrames(30);
 
         var bypassStop = FindAllByAttr(mounted.Root.RootElement, "data-slot", "permission-stop")
             .FirstOrDefault(e => string.Equals(e.GetAttribute("data-stop-id"), "bypassPermissions", StringComparison.Ordinal));
         Assert.NotNull(bypassStop);
-
         ClickElement(mounted, bypassStop!);
         session.PumpFrames(2);
 
         Assert.Equal("bypassPermissions", state.SelectedPermissionId);
-        Assert.Equal(["acceptEdits", "bypassPermissions"], changes);
-        quickBtn = FindByAttr(mounted.Root.RootElement, "data-slot", "composer-permission-quick-btn");
-        Assert.Equal("bypassPermissions", quickBtn!.GetAttribute("data-permission-id"));
-        Assert.Equal("true", quickBtn.GetAttribute("data-danger"));
+        Assert.Equal(["bypassPermissions"], changes);
+        indicator = FindByAttr(mounted.Root.RootElement, "data-slot", "composer-capsule-permission");
+        Assert.Equal("true", indicator!.GetAttribute("data-danger"));
     }
 
     [Fact]
-    public void PermissionQuickButton_is_hidden_when_permission_selector_is_disabled()
+    public void Session_options_are_changed_from_the_model_picker_and_hidden_while_previewing_another_engine()
     {
         using var session = AwTestApp.Fresh();
 
-        var state = new AwComposerState
-        {
-            AgentId = "claude",
-            AgentName = "Claude Code",
-            ShowPermissionSelector = false,
-        };
-
+        var option = new AwCustomConfigOption { Id = "ultracode", Name = "Ultracode", SelectedChoiceId = "off" };
+        option.Choices.Add(new AwChoiceItem("on", "On"));
+        option.Choices.Add(new AwChoiceItem("off", "Off"));
+        var state = new AwComposerState { AgentId = "claude", AgentName = "Claude Code" };
+        state.CustomConfigOptions.Add(option);
         var composer = new AwAgentComposerView { State = state };
-        using var mounted = session.MountNode(composer, new Size(760, 420));
+
+        using var mounted = session.MountNode(composer, new Size(760, 640));
         session.PumpFrames(2);
 
-        Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "composer-permission-quick-btn"));
+        Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "composer-custom-options-trigger"));
+        ClickElement(mounted, FindByAttr(mounted.Root.RootElement, "data-slot", "composer-model-trigger")!);
+        session.PumpFrames(30);
+
+        var trigger = FindByAttr(mounted.Root.RootElement, "data-slot", "engine-picker-options-trigger");
+        Assert.NotNull(trigger);
+        ClickElement(mounted, trigger!);
+        session.PumpFrames(30);
+
+        var on = FindByAttr(mounted.Root.RootElement, "data-slot", "engine-picker-option-choice");
+        Assert.NotNull(on);
+        Assert.Equal("on", on!.GetAttribute("data-choice-id"));
+        ClickElement(mounted, on);
+        session.PumpFrames(2);
+        Assert.Equal("on", option.SelectedChoiceId);
+
+        state.EnginePicker.ShowPreviewHeader = true;
+        session.PumpFrames(2);
+        Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "engine-picker-options-trigger"));
+        Assert.Null(FindByAttr(mounted.Root.RootElement, "data-slot", "engine-picker-options-overlay"));
     }
 
     private static Element? FindByAttr(Element root, string attr, string value)

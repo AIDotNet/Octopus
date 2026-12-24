@@ -1647,5 +1647,10 @@
     <unit id="TeamsSessionStatusClosed"><segment><source>Closed</source></segment></unit>
     <unit id="TeamsSessionStatusError"><segment><source>Error</source></segment></unit>
     <unit id="WalletStatusLoading"><segment><source>Loading…</source></segment></unit>
+    <unit id="ConversationPeerMessageFrom"><segment><source>Message from</source></segment></unit>
+    <unit id="ConversationPeerTaskFrom"><segment><source>Task delegated by</source></segment></unit>
+    <unit id="ConversationPeerReplyFrom"><segment><source>Reply from</source></segment></unit>
+    <unit id="ConversationPeerNotice"><segment><source>Collaboration update</source></segment></unit>
+    <unit id="ConversationPeerOpenSession"><segment><source>Open this session</source></segment></unit>
   </file>
 </xliff>

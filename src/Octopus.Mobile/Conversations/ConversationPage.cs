@@ -152,6 +152,16 @@ public sealed class ConversationPage : AwAUI.UI.Component
         if (IsMounted) Invalidate();
     }
 
+    /// <summary>The session of the same host that sent <paramref name="entry"/>; null when a person did or the session is gone.</summary>
+    private RemoteSession? FindPeerSession(ConversationEntry entry)
+    {
+        if (!entry.IsUser || CollabEnvelope.TryParse(entry.Markdown)?.FromSessionId is not { } id) return null;
+        var host = Session.Project.Host;
+        return host.Projects.SelectMany(static p => p.Sessions)
+            .Concat(host.Bots.SelectMany(static b => b.Sessions))
+            .FirstOrDefault(s => string.Equals(s.Id, id, StringComparison.Ordinal));
+    }
+
     private async Task OpenConversationAsync(IRemoteWorkspace workspace, CancellationToken ct)
     {
         _attaching = true;
@@ -632,6 +642,8 @@ public sealed class ConversationPage : AwAUI.UI.Component
                     Entry = entries[i],
                     Workspace = workspace,
                     LanguageRevision = _languageRevision,
+                    PeerSession = FindPeerSession(entries[i]),
+                    OnOpenSession = session => Navigator?.ShowSession(session),
                     OnAnswer = (entryId, answers, freeText) => _ = AnswerQuestionSafeAsync(workspace, entryId, answers, freeText),
                 });
             }

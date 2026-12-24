@@ -622,6 +622,8 @@ function createView(context) {
     visible: context.visible ?? true,
     dirty: false,
     scheduled: false,
+    refreshing: false,
+    sentTree: undefined,
     renderTree() {
       const table = new Map();
       activeView = view;
@@ -629,7 +631,9 @@ function createView(context) {
         const renderFn = view.instance?.render ?? view.instance?.fallbackRender;
         const tree = typeof renderFn === 'function' ? renderFn.call(view.instance) : node('EmptyState', { title: '' });
         view.handlers = table;
-        return serialize(tree, table);
+        const wire = serialize(tree, table);
+        if (view.isPopover) view.sentTree = JSON.stringify(wire);
+        return wire;
       } finally {
         activeView = null;
       }
@@ -649,6 +653,32 @@ function createView(context) {
   };
   viewInstances.set(view.instanceId, view);
   return view;
+}
+
+/**
+ * Opens a popover. Its render() gets no context, so a plugin that keeps its state in plain variables has no way to
+ * invalidate it: the popover renders again by itself after its own events and after update() of the item it belongs to.
+ */
+function openPopover(instanceId, instance) {
+  const view = createView({ instanceId });
+  view.isPopover = true;
+  view.instance = instance;
+  return { tree: view.renderTree(), instanceId };
+}
+
+/** Renders an open popover again and sends the tree only when it changed, so nothing being typed is disturbed. */
+function refreshPopover(view) {
+  if (!view?.isPopover || view.refreshing || activeView === view) return;
+  view.refreshing = true;
+  Promise.resolve().then(() => {
+    view.refreshing = false;
+    if (view.dirty || viewInstances.get(view.instanceId) !== view) return; // an invalidate() already sends it
+    const sent = view.sentTree;
+    try {
+      const tree = view.renderTree();
+      if (view.sentTree !== sent) notify('view.update', { instanceId: view.instanceId, tree });
+    } catch (e) { reportError(e); notify('view.error', { instanceId: view.instanceId, message: String(e?.message ?? e) }); }
+  });
 }
 
 function viewContext(view, context) {
@@ -720,7 +750,14 @@ function registerViewHandlers() {
     const view = viewInstances.get(instanceId);
     const fn = view?.handlers.get(handlerId);
     if (!fn) return null; // the node is gone since the host rendered it
-    return fn(...(args ?? []));
+    if (!view.isPopover) return fn(...(args ?? []));
+    try {
+      const result = fn(...(args ?? []));
+      if (typeof result?.then !== 'function') return result;
+      return Promise.resolve(result).finally(() => refreshPopover(view));
+    } finally {
+      refreshPopover(view);
+    }
   });
   handle('view.visibility', (instanceId, visible) => {
     const view = viewInstances.get(instanceId);
@@ -837,15 +874,14 @@ export const statusBar = Object.freeze({
     const item = {
       onClick: undefined,
       popover: undefined,
-      update: state => notify('statusBar.update', { id, state }),
+      update: state => {
+        notify('statusBar.update', { id, state });
+        refreshPopover(viewInstances.get(`statusBar:${id}`));
+      },
       dispose: () => { handlers.delete(`statusBar.click:${id}`); notify('statusBar.remove', { id }); },
     };
     handle(`statusBar.click:${id}`, () => {
-      if (item.popover) {
-        const view = createView({ instanceId: `statusBar:${id}` });
-        view.instance = item.popover;
-        return { tree: view.renderTree(), instanceId: view.instanceId };
-      }
+      if (item.popover) return openPopover(`statusBar:${id}`, item.popover);
       item.onClick?.();
       return null;
     });
@@ -956,15 +992,14 @@ export const indicators = Object.freeze({
     const item = {
       onClick: undefined,
       popover: undefined,
-      update: state => notify('indicators.update', { id, state }),
+      update: state => {
+        notify('indicators.update', { id, state });
+        refreshPopover(viewInstances.get(`indicator:${id}`));
+      },
       dispose: () => { handlers.delete(`indicator.click:${id}`); notify('indicators.remove', { id }); },
     };
     handle(`indicator.click:${id}`, () => {
-      if (item.popover) {
-        const view = createView({ instanceId: `indicator:${id}` });
-        view.instance = item.popover;
-        return { tree: view.renderTree(), instanceId: view.instanceId };
-      }
+      if (item.popover) return openPopover(`indicator:${id}`, item.popover);
       item.onClick?.();
       return null;
     });
@@ -1272,18 +1307,17 @@ export const composer = Object.freeze({
     const item = {
       onClick: undefined,
       popover: undefined,
-      update: state => notify('composer.action.update', { id: actionId, state }),
+      update: state => {
+        notify('composer.action.update', { id: actionId, state });
+        refreshPopover(viewInstances.get(`composerAction:${actionId}`));
+      },
       dispose: () => {
         handlers.delete(`composer.action.click:${actionId}`);
         notify('composer.action.remove', { id: actionId });
       },
     };
     handle(`composer.action.click:${actionId}`, () => {
-      if (item.popover) {
-        const view = createView({ instanceId: `composerAction:${actionId}` });
-        view.instance = item.popover;
-        return { tree: view.renderTree(), instanceId: view.instanceId };
-      }
+      if (item.popover) return openPopover(`composerAction:${actionId}`, item.popover);
       item.onClick?.();
       return null;
     });
@@ -1316,15 +1350,13 @@ export const timeline = Object.freeze({
     const popover = handlerOrOptions && typeof handlerOrOptions === 'object' ? handlerOrOptions.popover : undefined;
     const h = handle(`timeline.action:${actionId}`, async ctx => {
       if (popover) {
-        const view = createView({ instanceId: `timelineAction:${actionId}:${nextOneShot++}` });
-        view.instance = typeof popover === 'function' ? await popover(ctx ?? {}) : popover;
-        return { tree: view.renderTree(), instanceId: view.instanceId };
+        return openPopover(
+          `timelineAction:${actionId}:${nextOneShot++}`,
+          typeof popover === 'function' ? await popover(ctx ?? {}) : popover);
       }
       const res = await fn?.(ctx ?? {});
       if (res && typeof res === 'object' && typeof res.render === 'function') {
-        const view = createView({ instanceId: `timelineAction:${actionId}:${nextOneShot++}` });
-        view.instance = res;
-        return { tree: view.renderTree(), instanceId: view.instanceId };
+        return openPopover(`timelineAction:${actionId}:${nextOneShot++}`, res);
       }
       return null;
     });

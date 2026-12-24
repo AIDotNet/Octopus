@@ -115,4 +115,63 @@ public sealed class CollabEnvelopeTests
         Assert.Equal("Codex · Worker", replyCorr.Value.FromLabel);
         Assert.True(replyCorr.Value.ExpectsReply);
     }
+
+    [Fact]
+    public void A_peer_message_and_task_carry_the_sender_title_and_id()
+    {
+        var message = CollabEnvelope.TryParse(CollabEnvelope.PeerMessage("agent-c039306a", "部署 [生产] | \"灰度\"\n第二行", "thr_1", "我们撞车了\n\n1. 先对齐"));
+        Assert.NotNull(message);
+        Assert.Equal(CollabEnvelopeKind.Message, message.Kind);
+        Assert.Equal("部署 [生产] | '灰度' 第二行", message.FromLabel);
+        Assert.Equal("agent-c039306a", message.FromSessionId);
+        Assert.Equal("我们撞车了\n\n1. 先对齐", message.Body);
+        Assert.False(message.IsInternalSignal);
+
+        var task = CollabEnvelope.TryParse(CollabEnvelope.PeerTask("task_1", "agent-1", "Lead", "thr_2", "Audit the parser"));
+        Assert.NotNull(task);
+        Assert.Equal(CollabEnvelopeKind.Task, task.Kind);
+        Assert.Equal("Lead", task.FromLabel);
+        Assert.Equal("agent-1", task.FromSessionId);
+        Assert.Equal("Audit the parser", task.Body);
+    }
+
+    [Fact]
+    public void A_peer_message_saved_before_titles_existed_falls_back_to_the_session_id()
+    {
+        var old = CollabEnvelope.TryParse("[Message from peer session agent-c039306a | thread=thr_758a4c44da76]\nhello");
+        Assert.NotNull(old);
+        Assert.Equal("agent-c039306a", old.FromLabel);
+        Assert.Equal("agent-c039306a", old.FromSessionId);
+        Assert.Equal("hello", old.Body);
+
+        var bot = CollabEnvelope.TryParse("[Cross-Bot Message from \"Release Bot\" (id=b1, chat_id=c1)]\nship it");
+        Assert.NotNull(bot);
+        Assert.Equal("Release Bot", bot.FromLabel);
+        Assert.Null(bot.FromSessionId);
+
+        Assert.Null(CollabEnvelope.TryParse("[Message from peer session, says the user]\nhello"));
+        Assert.Null(CollabEnvelope.TryParse("[Delegated task list]\n- a"));
+    }
+
+    [Fact]
+    public void Bus_envelopes_expose_their_kind_and_sender()
+    {
+        Assert.Equal(CollabEnvelopeKind.Task, CollabEnvelope.TryParse(CollabEnvelope.Delegation("task_1", "t_2", "Lead", "Run CI", []))!.Kind);
+        Assert.Equal(CollabEnvelopeKind.Notice, CollabEnvelope.TryParse(CollabEnvelope.Signal(["done"]))!.Kind);
+        var reply = CollabEnvelope.TryParse(CollabEnvelope.Reply("t_2", "API", "Codex", 2, 6, "agreed", "Yes."));
+        Assert.Equal(CollabEnvelopeKind.Reply, reply!.Kind);
+        Assert.Equal("Codex", reply.FromLabel);
+        var message = CollabEnvelope.TryParse(CollabEnvelope.Message("t_2", "Codex", 1, 6, "camelCase?", expectReply: true));
+        Assert.Equal(CollabEnvelopeKind.Message, message!.Kind);
+        Assert.Equal("Codex", message.FromLabel);
+    }
+
+    [Theory]
+    [InlineData("a\nb", "a\nb")]
+    [InlineData("a\nb\nc", "a\nb…")]
+    [InlineData("0123456789", "0123456789")]
+    [InlineData("0123456789x", "0123456789…")]
+    [InlineData("012345678😀", "012345678…")]
+    public void Preview_cuts_at_the_line_or_character_limit_and_leaves_short_text_alone(string body, string expected) =>
+        Assert.Equal(expected, CollabEnvelope.TryParse(CollabEnvelope.PeerMessage("s1", "Lead", "t1", body))!.Preview(maxLines: 2, maxChars: 10));
 }

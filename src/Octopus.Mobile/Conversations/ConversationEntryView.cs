@@ -5,6 +5,7 @@ using Octopus.Mobile.Common;
 using Octopus.Mobile.Hosts;
 using Octopus.Mobile.Localization;
 using Octopus.Mobile.Workspace;
+using Octopus.Remote.Protocol;
 using MobileButton = AwA.Arc.Mobile.Button;
 using MobileButtonVariant = AwA.Arc.Mobile.ButtonVariant;
 
@@ -21,6 +22,10 @@ internal sealed class ConversationEntryView : AwAUI.UI.Component
     /// <summary>A finished run of work longer than this opens folded: it is history, and laying it all out is slow on a phone.</summary>
     internal const int FoldWorkFrom = 5;
 
+    // A message from another session starts shorter than one the user typed: who wrote it and roughly what is enough.
+    private const int CollabPreviewLines = 4;
+    private const int CollabPreviewChars = 200;
+
     // What the reader opened or closed by hand; anything else follows the default.
     private readonly Dictionary<string, bool> _toggled = new(StringComparer.Ordinal);
 
@@ -29,11 +34,16 @@ internal sealed class ConversationEntryView : AwAUI.UI.Component
     public required Action<string, IReadOnlyDictionary<string, List<string>>?, IReadOnlyDictionary<string, string>?> OnAnswer { get; set; }
     public int LanguageRevision { get; set; }
 
+    /// <summary>The session that sent this entry, when the entry is a collaboration message and its host still lists the session.</summary>
+    public RemoteSession? PeerSession { get; set; }
+    public Action<RemoteSession>? OnOpenSession { get; set; }
+
     // The callbacks always come from the same page instance, so a new delegate is no reason to rebuild.
     protected override bool PropsEqual(Component other) =>
         other is ConversationEntryView o
         && o.Entry == Entry
         && ReferenceEquals(o.Workspace, Workspace)
+        && ReferenceEquals(o.PeerSession, PeerSession)
         && o.LanguageRevision == LanguageRevision;
 
     protected override void AdoptProps(Component other)
@@ -43,6 +53,8 @@ internal sealed class ConversationEntryView : AwAUI.UI.Component
         Workspace = o.Workspace;
         OnAnswer = o.OnAnswer;
         LanguageRevision = o.LanguageRevision;
+        PeerSession = o.PeerSession;
+        OnOpenSession = o.OnOpenSession;
     }
 
     protected override Node Build()
@@ -51,7 +63,7 @@ internal sealed class ConversationEntryView : AwAUI.UI.Component
         var workspace = Workspace;
         if (entry.IsUser)
         {
-            return BuildUserEntry(entry);
+            return CollabEnvelope.TryParse(entry.Markdown) is { } envelope ? BuildCollabEntry(envelope) : BuildUserEntry(entry);
         }
 
         var parts = new List<Node>();
@@ -161,6 +173,63 @@ internal sealed class ConversationEntryView : AwAUI.UI.Component
         }
 
         return new Div { Class = "mob-user-bubble", Children = children };
+    }
+
+    /// <summary>A message another session injected: it has the user role on the wire, but the user did not write it.</summary>
+    private Div BuildCollabEntry(CollabEnvelope envelope)
+    {
+        var header = new Div
+        {
+            Class = "mob-collab-header",
+            Children =
+            [
+                new Svg(envelope.Kind == CollabEnvelopeKind.Task ? ArcIcons.GitBranch : ArcIcons.MessageSquare) { Class = "mob-inline-icon" },
+                new Text(MobileLangResources.Get(envelope.Kind switch
+                {
+                    CollabEnvelopeKind.Task => MobileLangResourceKind.ConversationPeerTaskFrom,
+                    CollabEnvelopeKind.Reply => MobileLangResourceKind.ConversationPeerReplyFrom,
+                    CollabEnvelopeKind.Notice => MobileLangResourceKind.ConversationPeerNotice,
+                    _ => MobileLangResourceKind.ConversationPeerMessageFrom,
+                }))
+                {
+                    Class = "mob-collab-kind",
+                },
+            ],
+        };
+        if (envelope.FromLabel is { } label)
+        {
+            // Messages saved before the header carried a title only have the id.
+            var hasTitle = !string.Equals(label, envelope.FromSessionId, StringComparison.Ordinal);
+            var sender = new Text(hasTitle ? label : PeerSession?.Title ?? label) { Class = "mob-collab-sender mob-one-line" };
+            sender.Attributes["data-testid"] = "conv-collab-sender";
+            header.Children.Add(sender);
+        }
+        if (envelope.FromDevice is { } device) header.Children.Add(new Text($"· {device}") { Class = "mob-collab-kind" });
+        if (PeerSession is { } peer && OnOpenSession is not null)
+        {
+            header.Children.Add(new Svg(ArcIcons.ChevronRight) { Class = "mob-inline-icon" });
+            header.OnClick = _ => OnOpenSession?.Invoke(peer);
+            header.Attributes["role"] = "button";
+            header.Attributes["aria-label"] = MobileLangResources.Get(MobileLangResourceKind.ConversationPeerOpenSession);
+            header.Attributes["data-testid"] = "conv-collab-open";
+        }
+
+        var preview = envelope.Preview(CollabPreviewLines, CollabPreviewChars);
+        var canCollapse = !string.Equals(preview, envelope.DisplayText, StringComparison.Ordinal);
+        var isOpen = IsOpen("collab", byDefault: false);
+        var body = new Text(isOpen ? envelope.DisplayText : preview) { Class = "mob-collab-body" };
+        body.Attributes["data-testid"] = "conv-collab-body";
+        var card = new Div { Class = "mob-collab-card", Children = [header, body] };
+        card.Attributes["data-testid"] = "conv-collab-card";
+        if (canCollapse)
+        {
+            card.Children.Add(Fold(
+                "collab",
+                isOpen,
+                "mob-collab-toggle",
+                [new Text(MobileLangResources.Get(isOpen ? MobileLangResourceKind.InboxDetailCollapse : MobileLangResourceKind.InboxDetailExpand))]));
+        }
+        return card;
     }
 
     private void AddBlocks(List<Node> parts, IReadOnlyList<ConversationBlock> blocks, bool isStreaming)

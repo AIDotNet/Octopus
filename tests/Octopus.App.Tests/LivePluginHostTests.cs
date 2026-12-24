@@ -145,6 +145,63 @@ public sealed class LivePluginHostTests
     });
 
     [Fact]
+    public Task Indicator_popover_shows_the_clicked_option_without_being_reopened() =>
+        RunOnUiThreadAsync(async ct =>
+    {
+        using var session = AwTestApp.Fresh();
+        using var root = new TempDir("octopus-awaui-popover-plugin-");
+        var pluginDir = Directory.CreateDirectory(Path.Combine(root.Path, "demo.popover")).FullName;
+        File.WriteAllText(
+            Path.Combine(pluginDir, "plugin.json"),
+            """
+            { "schema": 1, "id": "demo.popover", "name": "Demo Popover", "version": "1.0.0", "engines": { "api": 0 }, "main": "main.js",
+              "contributes": { "indicators": [ { "id": "demo.popover.item", "title": "Demo" } ] } }
+            """);
+        File.WriteAllText(
+            Path.Combine(pluginDir, "main.js"),
+            """
+            import { indicators, ui } from 'octopus';
+            let preset = 'frosty', enabled = false;
+            export function activate() {
+              const item = indicators.create('demo.popover.item');
+              item.popover = { render: () => ui.column({ width: 300 }, [
+                ui.badge(enabled ? 'on' : 'off'),
+                ui.segmented({ value: preset, options: [{ value: 'frosty', label: 'Frosty' }, { value: 'gale', label: 'Gale' }],
+                  onChange: value => { preset = value; enabled = true; } }),
+              ]) };
+              item.update({ visible: true, icon: 'lucide:snowflake' });
+            }
+            """);
+        await using var host = new AwPluginRuntimeHost(new AwPluginRuntimeHostOptions
+        {
+            BuiltinPluginRoots = [root.Path],
+            Paths = session.Paths,
+            Settings = session.Settings,
+            ThemeService = session.ThemeService,
+            PlatformServices = session.PlatformServices,
+        });
+        await host.StartAsync(ct);
+
+        await using var popover = await host.StatusBar.ClickIndicatorAsync("demo.popover.item", ct);
+        Assert.NotNull(popover);
+        using (var opened = session.MountNode(popover!.RenderNode(), new Size(360, 200)))
+        {
+            session.PumpFrames(3);
+            Assert.Equal("Frosty", ActiveSegment(opened)?.TextContent);
+            var gale = FindAllByAttribute(opened.Root.RootElement, "data-slot", "arc-segmented-item").Single(e => e.TextContent == "Gale");
+            ClickElement(opened, gale);
+        }
+
+        await WaitUntilAsync(() => popover.Tree!.ToJsonString().Contains("\"on\"", StringComparison.Ordinal), timeoutMs: 5000, ct);
+        using var refreshed = session.MountNode(popover.RenderNode(), new Size(360, 200));
+        session.PumpFrames(3);
+        Assert.Equal("Gale", ActiveSegment(refreshed)?.TextContent);
+
+        static Element? ActiveSegment(AwMountedNodeHandle handle) =>
+            FindAllByAttribute(handle.Root.RootElement, "data-slot", "arc-segmented-item").SingleOrDefault(e => e.GetAttribute("data-state") == "active");
+    });
+
+    [Fact]
     public Task GitGutter_builtin_plugin_activates_maps_real_git_diff_hunks_to_code_editor_renders_slot_and_viewzone_and_reverts() =>
         RunOnUiThreadAsync(async ct =>
     {

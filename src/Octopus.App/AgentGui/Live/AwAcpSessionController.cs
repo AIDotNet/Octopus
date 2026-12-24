@@ -70,6 +70,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     private IReadOnlyList<string>? _customAgentLocationsOverride;
     private string? _pendingEditedContextPreamble;
     private string? _pendingHandoffContext;
+    private AwSessionTaskMemory? _taskMemory;
+    private object? _memoryReminder;
     private string? _pendingInitialPrompt;
     private string? _confirmedTransportModelId;
     private string? _pendingModelId;
@@ -144,6 +146,11 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         ExtraMcpServersProvider = extraMcpServersProvider;
         ItemId = string.IsNullOrWhiteSpace(itemId) ? "aw-agent-" + Guid.NewGuid().ToString("N")[..8] : itemId;
         Bridge = new AwAgentTurnBridge(State, dispatcher, markdownServices, _timeProvider);
+        Bridge.OnPlanCleared = () =>
+        {
+            if (_taskMemory is { } memory) _taskMemory = memory with { Tasks = [] };
+        };
+        Bridge.OnContextCompacted = () => Volatile.Write(ref _memoryReminder, new object());
         Bridge.SetAgentDefinition(_catalog?.Find(State.AgentId));
         Bridge.IsModelPinned = (engineId, modelId) =>
             _settings?.Current.Agents.IsModelPinned(engineId, modelId) == true;
@@ -975,6 +982,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         try
         {
             Bridge.ResetTimeline();
+            PendingHandoffContext = null;
+            _taskMemory = null;
+            _memoryReminder = null;
             ConfiguredResumeSessionId = sessionId;
 
             try
@@ -1024,6 +1034,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         var added = Bridge.HydrateSavedTimeline(document, replaceExisting);
         if (added > 0)
         {
+            _taskMemory = document.TaskMemory;
+            if (replaceExisting) PendingHandoffContext = null;
+            _memoryReminder = new object();
             PersistMultiAgentTimeline = true;
             if (AwMultiAgentTimelineLoader.IsMultiAgentDocument(document))
             {
@@ -1066,6 +1079,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             if (State.Messages.Count > 0)
             {
                 doc = AwMultiAgentTimelineLoader.Capture(ItemId, State.Messages);
+                doc.TaskMemory = _taskMemory;
+                doc.MemorySessionId = SessionId;
             }
         });
 
@@ -1425,6 +1440,18 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             }
         }
 
+        if (!string.IsNullOrWhiteSpace(resumeSessionId))
+        {
+            if (_taskMemory is null && !string.IsNullOrWhiteSpace(AppDataDirectory))
+            {
+                var saved = await Task.Run(() => AwMultiAgentTimelineLoader.TryLoad(AppDataDirectory, ItemId, memoryOnly: true),
+                    cancellationToken).ConfigureAwait(false);
+                if (saved?.ItemId == ItemId && saved.MemorySessionId == resumeSessionId) _taskMemory = saved.TaskMemory;
+            }
+
+            _memoryReminder = new object();
+        }
+
         RunOnUi(() => State.CanLogout = SupportsLogout);
         RefreshCustomAgents(_customAgentLocationsOverride);
         _collabBridge?.RegisterSession(this);
@@ -1615,6 +1642,13 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             return true;
         }
 
+        _taskMemory = null;
+        _memoryReminder = null;
+        RunOnUi(() =>
+        {
+            State.ActivityTray.WorkflowTasks.Clear();
+            State.ActivityTray.NotifyDerivedChanged();
+        });
         var hasPriorTurns = !string.IsNullOrEmpty(priorContextPreamble);
         string? forkedSessionId = null;
 
@@ -1820,11 +1854,6 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             }
         });
 
-        if (snapshot.Count == 0)
-        {
-            return string.Empty;
-        }
-
         if (maxMessages is { } limit && limit > 0 && snapshot.Count > limit)
         {
             snapshot = snapshot.GetRange(snapshot.Count - limit, limit);
@@ -1832,7 +1861,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
         var blocks = new List<string>(snapshot.Count * 2);
         var changedFiles = new SortedSet<string>(impactedFiles, StringComparer.Ordinal);
-        string? firstUserGoal = null;
+        var memory = (maxMessages is null ? _taskMemory : null) ?? new AwSessionTaskMemory().Advance(snapshot, []);
         var toolBlockIndices = new List<int>();
 
         foreach (var msg in snapshot)
@@ -1850,7 +1879,6 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                     continue;
                 }
 
-                firstUserGoal ??= visible;
                 blocks.Add($"**User:**\n{TruncateHandoffText(visible, maxTurnChars)}");
             }
             else if (msg.Kind == AwTimelineItemKind.Assistant)
@@ -1889,7 +1917,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             }
         }
 
-        if (blocks.Count == 0)
+        if (blocks.Count == 0 && memory.Initial is null)
         {
             return string.Empty;
         }
@@ -1916,16 +1944,15 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             ? $"Forked conversation handoff from {fromLabel} in `{State.WorkingDirectory}`. Continue from the context below."
             : $"Conversation handoff from {fromLabel} to {toLabel} in `{State.WorkingDirectory}`. Continue seamlessly from the context below.");
 
-        if (!string.IsNullOrWhiteSpace(firstUserGoal))
-        {
-            head.AppendLine().AppendLine("### Goal").AppendLine(TruncateHandoffText(firstUserGoal, 1_500));
-        }
+        var checkpoint = memory.Render();
+        if (checkpoint.Length > 0) head.AppendLine().AppendLine(checkpoint);
 
         if (changedFiles.Count > 0)
         {
             head.AppendLine().AppendLine("### Changed Files");
             foreach (var file in changedFiles.Take(40))
             {
+                if (head.Length + file.Length > 9_000) break;
                 head.Append("- `").Append(file).AppendLine("`");
             }
         }
@@ -2128,7 +2155,16 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             wirePrompt = editedContextPreamble + "\n\n" + wirePrompt;
         }
 
+        // A compaction arriving during this prompt must survive acknowledgement of the previous reminder.
+        var reminder = Volatile.Read(ref _memoryReminder);
         var handoffContext = PendingHandoffContext;
+        if (reminder is not null && handoffContext is null && editedContextPreamble is null)
+        {
+            RunOnUi(() => _taskMemory ??= new AwSessionTaskMemory().Advance(State.Messages, State.ActivityTray.WorkflowTasks));
+            var checkpoint = _taskMemory?.Render();
+            if (!string.IsNullOrEmpty(checkpoint)) wirePrompt = $"<session_handoff>\n{checkpoint}\n</session_handoff>\n\n{wirePrompt}";
+        }
+
         if (!string.IsNullOrWhiteSpace(handoffContext))
         {
             wirePrompt = handoffContext + "\n\n" + wirePrompt;
@@ -2171,6 +2207,12 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
 
         var acpAttachments = ConvertAttachments(attachments);
+        var turnStart = 0;
+        RunOnUi(() =>
+        {
+            turnStart = State.Messages.Count;
+            _taskMemory ??= new AwSessionTaskMemory().Advance(State.Messages, State.ActivityTray.WorkflowTasks);
+        });
         var epoch = Bridge.BeginUserTurn(visibleText, attachments, quotes);
 
         var turn = new ActiveTurn(CancellationTokenSource.CreateLinkedTokenSource(cancellationToken));
@@ -2205,6 +2247,9 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             }
 
             Bridge.EndUserTurn(epoch, result);
+            Interlocked.CompareExchange(ref _memoryReminder, null, reminder);
+            RunOnUi(() => _taskMemory = (_taskMemory ?? new AwSessionTaskMemory()).Advance(
+                State.Messages.Skip(turnStart), State.ActivityTray.WorkflowTasks));
             completedNormally = true;
             if (result.Usage is { TotalTokens: > 0 } turnUsage)
             {
@@ -2213,7 +2258,13 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
             if (HasMultiAgentHistory || PersistMultiAgentTimeline)
             {
-                _ = PersistSavedTimelineAsync();
+                await PersistSavedTimelineAsync().ConfigureAwait(false);
+            }
+            else if (!string.IsNullOrWhiteSpace(AppDataDirectory) && !string.IsNullOrWhiteSpace(SessionId))
+            {
+                // A single-agent session must not shadow native history replay with a partial timeline.
+                var checkpoint = new AwSavedTimelineDocument { ItemId = ItemId, MemorySessionId = SessionId, TaskMemory = _taskMemory };
+                await AwMultiAgentTimelineLoader.SaveAsync(AppDataDirectory, checkpoint, memoryOnly: true, CancellationToken.None).ConfigureAwait(false);
             }
 
             return result;
@@ -2480,7 +2531,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         var hasTimelineMessages = false;
         RunOnUi(() => hasTimelineMessages = State.Messages.Count > 0);
 
-        if (hasTimelineMessages)
+        if (hasTimelineMessages || _taskMemory?.Initial is not null)
         {
             // SwitchAgentAsync always starts a fresh ACP session (resumeSessionId: null), so stage a handoff
             // summary whenever prior turns exist—even when the runtime already pre-updated State.AgentId or
@@ -2733,6 +2784,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         _customAgentPrompt.Reset();
         ConfiguredResumeSessionId = null;
         PendingHandoffContext = null;
+        _taskMemory = null;
+        _memoryReminder = null;
         Interlocked.Exchange(ref _pendingInitialPrompt, null);
         HasMultiAgentHistory = false;
         PersistMultiAgentTimeline = false;
@@ -2750,6 +2803,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         {
             try
             {
+                File.Delete(AwMultiAgentTimelineLoader.MemoryPathFor(AppDataDirectory, ItemId));
                 var path = AwMultiAgentTimelineLoader.FilePathFor(AppDataDirectory, ItemId);
                 if (File.Exists(path))
                 {

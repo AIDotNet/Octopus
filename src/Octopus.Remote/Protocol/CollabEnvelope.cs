@@ -1,4 +1,5 @@
 using System.Text;
+using System.Text.RegularExpressions;
 
 namespace Octopus.Remote.Protocol;
 
@@ -8,6 +9,22 @@ namespace Octopus.Remote.Protocol;
 /// <param name="ExpectsReply">True when this envelope expects a reply or implicit turn-end report.</param>
 /// <param name="FromLabel">The display label of the session that sent the envelope, when the header names it.</param>
 public readonly record struct CollabEnvelopeCorrelation(string? ThreadId, string? TaskId, bool ExpectsReply, string? FromLabel = null);
+
+/// <summary>What an injected collaboration prompt is, so a timeline can label its card.</summary>
+public enum CollabEnvelopeKind
+{
+    /// <summary>A message from another session.</summary>
+    Message,
+
+    /// <summary>A task another session delegated to this one.</summary>
+    Task,
+
+    /// <summary>A reply or outcome on a thread this session started.</summary>
+    Reply,
+
+    /// <summary>A bus notice that no single session wrote (batch settlement, coalesced updates, user interjection).</summary>
+    Notice,
+}
 
 /// <summary>
 /// The envelope the multi-agent collaboration bus wraps around every prompt it injects into a session: a first line
@@ -19,9 +36,13 @@ public readonly record struct CollabEnvelopeCorrelation(string? ThreadId, string
 /// <param name="Header">The same without ids, rounds and the device (<c>Collab Task · Delegated by @Claude Code · Lead</c>).</param>
 /// <param name="Body">What the sender wrote, without the footer; may be empty.</param>
 /// <param name="FromDevice">The computer the work came from, when another computer's agent sent it.</param>
-public sealed record CollabEnvelope(string RawHeader, string Header, string Body, string? FromDevice)
+public sealed partial record CollabEnvelope(string RawHeader, string Header, string Body, string? FromDevice)
 {
     private const string Prefix = "[Octopus Collab";
+    private const string PeerMessagePrefix = "[Message from peer session ";
+    private const string PeerTaskPrefix = "[Delegated task ";
+    private const string CrossBotPrefix = "[Cross-Bot Message from ";
+    private const int MaxPeerTitleLength = 80;
 
     // Footers for the receiving agent, each starting with a fixed text a reader can recognise and drop.
     private const string DelegationFooter = "When finished (or if you need clarification from the delegating agent),";
@@ -32,6 +53,35 @@ public sealed record CollabEnvelope(string RawHeader, string Header, string Body
     private const string SignalFooter = "(Use octopus-collab MCP tools";
 
     private static readonly string[] FooterPrefixes = [DelegationFooter, AgreedFooter, ReplyFooter, InterjectionFooter, RemoteMessageFooter, SignalFooter];
+
+    /// <summary>What this envelope carries.</summary>
+    public CollabEnvelopeKind Kind { get; init; }
+
+    /// <summary>The title of the sender (its id when the header has no title), or null for a bus notice.</summary>
+    public string? FromLabel { get; init; }
+
+    /// <summary>The project item id of the sending session, when it runs on the same host as the receiver.</summary>
+    public string? FromSessionId { get; init; }
+
+    /// <summary>What a card shows as the message: the body, or the header when the sender wrote nothing else.</summary>
+    public string DisplayText => Body.Length > 0 ? Body : RawHeader;
+
+    /// <summary>The start of <see cref="DisplayText"/> for a collapsed card; the same text when it already fits.</summary>
+    public string Preview(int maxLines, int maxChars)
+    {
+        var text = DisplayText;
+        var cut = Math.Min(text.Length, maxChars);
+        var at = -1;
+        for (var line = 0; line < maxLines; line++)
+        {
+            at = text.IndexOf('\n', at + 1, cut - at - 1);
+            if (at < 0) break;
+        }
+        if (at >= 0) cut = at;
+        if (cut == text.Length) return text;
+        if (cut > 0 && char.IsHighSurrogate(text[cut - 1])) cut--;
+        return text[..cut].TrimEnd() + "…";
+    }
 
     /// <summary>True when this envelope is an internal agent-to-agent wakeup signal (reply, batch settlement, or coalesced signal) rather than an incoming task assignment.</summary>
     public bool IsInternalSignal =>
@@ -81,6 +131,28 @@ public sealed record CollabEnvelope(string RawHeader, string Header, string Body
         sb.Append(DelegationFooter).Append(" either call `reply_thread(thread_id=\"").Append(threadId)
           .Append("\", message=..., status=\"agreed\"|\"continue\")` or simply conclude with a concise summary — Octopus will automatically report your final response back.");
         return sb.ToString();
+    }
+
+    /// <summary>A message from another session on the same host.</summary>
+    public static string PeerMessage(string fromSessionId, string? fromTitle, string threadId, string message) =>
+        $"{PeerMessagePrefix}{fromSessionId}{QuotedTitle(fromSessionId, fromTitle)} | thread={threadId}]\n{message}";
+
+    /// <summary>A task delegated by another session on the same host.</summary>
+    public static string PeerTask(string taskId, string fromSessionId, string? fromTitle, string threadId, string prompt) =>
+        $"{PeerTaskPrefix}{taskId} from session {fromSessionId}{QuotedTitle(fromSessionId, fromTitle)} | thread={threadId}]\n{prompt}";
+
+    // The title is free text inside a one-line header, so it must not add lines or close its own quotes.
+    private static string QuotedTitle(string sessionId, string? title)
+    {
+        if (string.IsNullOrWhiteSpace(title)) return "";
+        var clean = string.Join(' ', title.Split((char[]?)null, StringSplitOptions.RemoveEmptyEntries)).Replace('"', '\'');
+        if (string.Equals(clean, sessionId, StringComparison.Ordinal)) return "";
+        if (clean.Length > MaxPeerTitleLength)
+        {
+            var cut = char.IsHighSurrogate(clean[MaxPeerTitleLength - 1]) ? MaxPeerTitleLength - 1 : MaxPeerTitleLength;
+            clean = clean[..cut].TrimEnd() + "…";
+        }
+        return $" \"{clean}\"";
     }
 
     /// <summary>A message on a negotiation thread.</summary>
@@ -227,11 +299,20 @@ public sealed record CollabEnvelope(string RawHeader, string Header, string Body
     public static CollabEnvelope? TryParse(string? text)
     {
         if (string.IsNullOrWhiteSpace(text)) return null;
+        var start = text.AsSpan().TrimStart();
+        var isBus = start.StartsWith(Prefix, StringComparison.Ordinal);
+        if (!isBus
+            && !start.StartsWith(PeerMessagePrefix, StringComparison.Ordinal)
+            && !start.StartsWith(PeerTaskPrefix, StringComparison.Ordinal)
+            && !start.StartsWith(CrossBotPrefix, StringComparison.Ordinal))
+        {
+            return null;
+        }
         var trimmed = text.Replace("\r\n", "\n", StringComparison.Ordinal).TrimStart();
-        if (!trimmed.StartsWith(Prefix, StringComparison.Ordinal)) return null;
         var lineEnd = trimmed.IndexOf('\n');
         var firstLine = (lineEnd >= 0 ? trimmed[..lineEnd] : trimmed).Trim();
         if (firstLine.Length <= 2 || !firstLine.EndsWith(']')) return null;
+        if (!isBus) return ParsePeer(firstLine, lineEnd >= 0 ? trimmed[(lineEnd + 1)..].Trim() : "");
 
         var inner = firstLine[1..^1].Trim();
         if (inner.StartsWith("Octopus ", StringComparison.Ordinal)) inner = inner["Octopus ".Length..];
@@ -252,7 +333,38 @@ public sealed record CollabEnvelope(string RawHeader, string Header, string Body
         }
 
         var body = lineEnd >= 0 ? StripFooter(trimmed[(lineEnd + 1)..].Trim()) : "";
-        return new CollabEnvelope(inner, string.Join(" · ", parts), body, fromDevice);
+        var fromLabel = TryExtractCorrelation(trimmed)?.FromLabel;
+        return new CollabEnvelope(inner, string.Join(" · ", parts), body, fromDevice)
+        {
+            Kind = inner.StartsWith("Collab Task", StringComparison.Ordinal) ? CollabEnvelopeKind.Task
+                : inner.StartsWith("Collab Reply", StringComparison.Ordinal) ? CollabEnvelopeKind.Reply
+                : fromLabel is null ? CollabEnvelopeKind.Notice
+                : CollabEnvelopeKind.Message,
+            FromLabel = fromLabel,
+        };
+    }
+
+    [GeneratedRegex("""^\[(?:Message from peer session|(?<task>Delegated task) \S+ from session) (?<id>\S+)(?: "(?<title>.+)")? \| thread=\S+\]$""", RegexOptions.CultureInvariant)]
+    private static partial Regex PeerHeader();
+
+    [GeneratedRegex("""^\[Cross-Bot Message from "(?<title>.+)" \(id=.*\)\]$""", RegexOptions.CultureInvariant)]
+    private static partial Regex CrossBotHeader();
+
+    private static CollabEnvelope? ParsePeer(string firstLine, string body)
+    {
+        var match = PeerHeader().Match(firstLine);
+        var sessionId = match.Success ? match.Groups["id"].Value : null;
+        if (!match.Success) match = CrossBotHeader().Match(firstLine);
+        if (!match.Success) return null;
+
+        var isTask = match.Groups["task"].Success;
+        var label = match.Groups["title"].Success ? match.Groups["title"].Value : sessionId;
+        return new CollabEnvelope(firstLine[1..^1], isTask ? $"Collab Task · Delegated by @{label}" : $"Collab · From @{label}", body, FromDevice: null)
+        {
+            Kind = isTask ? CollabEnvelopeKind.Task : CollabEnvelopeKind.Message,
+            FromLabel = label,
+            FromSessionId = sessionId,
+        };
     }
 
     /// <summary>Extracts thread/task correlation metadata from a collaboration envelope, or null for an ordinary prompt.</summary>

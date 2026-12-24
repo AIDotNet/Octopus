@@ -15,7 +15,14 @@
 <div class="aw-timeline-item" data-slot="timeline-item" data-item-id="@Item.Id" data-kind="@Item.Kind">
     <ContextMenu Items="@ContextMenuItems" OpenChanged="HandleContextMenuOpenChanged">
         <div class="aw-timeline-context-host">
-        @if (Item.Kind == AwTimelineItemKind.User)
+        @if (Item.Collab is { } collab)
+        {
+            <AwCollabMessageCard Item="@Item"
+                                 Envelope="@collab"
+                                 OnOpenSession="@OnOpenPeerSession"
+                                 OnQuote="@(OnQuoteMessage is not null ? HandleQuoteMessage : null)" />
+        }
+        else if (Item.Kind == AwTimelineItemKind.User)
         {
             <div class="aw-user-turn">
                 <div class="@(Item.IsBeingEdited ? "aw-user-bubble editing" : "aw-user-bubble")"
@@ -1247,6 +1254,8 @@
 
     public Action<AwTimelineMessageItem>? OnForkTurn { get; set; }
 
+    public Action<string>? OnOpenPeerSession { get; set; }
+
     public Action<AwQuoteChip>? OnQuoteMessage { get; set; }
 
     public Action<AwToolCallStep>? OnOpenDiff { get; set; }
@@ -1869,6 +1878,7 @@
         OnReusePrompt = next.OnReusePrompt;
         OnRetryTurn = next.OnRetryTurn;
         OnForkTurn = next.OnForkTurn;
+        OnOpenPeerSession = next.OnOpenPeerSession;
         OnQuoteMessage = next.OnQuoteMessage;
         OnOpenDiff = next.OnOpenDiff;
         OnOpenScriptPreview = next.OnOpenScriptPreview;

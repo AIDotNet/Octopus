@@ -3443,13 +3443,9 @@
     <unit id="AgentGuiEnhancePromptUndoTooltip"><segment><source>Restore the original prompt before enhancement</source></segment></unit>
     <unit id="AgentGuiEnhancePromptEmptyError"><segment><source>Model returned an empty enhanced prompt.</source></segment></unit>
     <unit id="AgentGuiEnhancePromptFailed"><segment><source>Prompt enhancement failed: {0}</source></segment></unit>
-    <unit id="AgentGuiPermissionQuickTooltip"><segment><source>File &amp; tool operation permission: {0} — click to switch</source></segment></unit>
-    <unit id="AgentGuiPermissionQuickDefault"><segment><source>Default</source></segment></unit>
-    <unit id="AgentGuiPermissionQuickAcceptEdits"><segment><source>Accept edits</source></segment></unit>
-    <unit id="AgentGuiPermissionQuickPlan"><segment><source>Plan</source></segment></unit>
-    <unit id="AgentGuiPermissionQuickAuto"><segment><source>Auto</source></segment></unit>
-    <unit id="AgentGuiPermissionQuickDontAsk"><segment><source>Don't ask</source></segment></unit>
-    <unit id="AgentGuiPermissionQuickFull"><segment><source>Full access</source></segment></unit>
+    <unit id="AgentGuiEnhancePromptDraftChanged"><segment><source>You edited the draft while it was being enhanced</source></segment></unit>
+    <unit id="AgentGuiEnhancePromptApply"><segment><source>Replace with enhanced</source></segment></unit>
+    <unit id="AgentGuiEnhancePromptDiscard"><segment><source>Keep my draft</source></segment></unit>
     <unit id="BotCrossHostSectionTitle"><segment><source>Cross-host delegation</source></segment></unit>
     <unit id="BotCrossHostRefresh"><segment><source>Refresh</source></segment></unit>
     <unit id="BotCrossHostEmptyHosts"><segment><source>No paired remote or Cloud hosts found.</source></segment></unit>
@@ -3475,5 +3471,10 @@
     <unit id="AgentGuiRemoteUploadUnsupported"><segment><source>The remote device is too old to receive attachments. Update Octopus there and try again.</source></segment></unit>
     <unit id="AgentGuiRemoteRetryUnsupported"><segment><source>The remote device is too old to regenerate replies. Update Octopus there and try again.</source></segment></unit>
     <unit id="AgentGuiRemoteAttachmentMissing"><segment><source>"{0}" is not on this device any more. Remove it or attach the file again.</source></segment></unit>
+    <unit id="AgentGuiPeerMessageFrom"><segment><source>Message from</source></segment></unit>
+    <unit id="AgentGuiPeerTaskFrom"><segment><source>Task delegated by</source></segment></unit>
+    <unit id="AgentGuiPeerReplyFrom"><segment><source>Reply from</source></segment></unit>
+    <unit id="AgentGuiPeerNotice"><segment><source>Collaboration update</source></segment></unit>
+    <unit id="AgentGuiPeerOpenSession"><segment><source>Open this session</source></segment></unit>
   </file>
 </xliff>
