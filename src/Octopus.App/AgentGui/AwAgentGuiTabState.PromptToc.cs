@@ -272,7 +272,7 @@ public sealed partial class PromptTocEntry : ObservableObject
     {
         Seq = seq;
         Preview = preview;
-        LabelText = string.Format(AppLangResources.Get(AppLangResourceKind.AgentGuiPromptTocEntryLabel), seq);
+        LabelText = AppLangResources.Format(AppLangResourceKind.AgentGuiPromptTocEntryLabel, seq);
         _jump = jump;
     }
 
