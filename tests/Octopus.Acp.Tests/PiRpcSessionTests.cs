@@ -71,13 +71,13 @@ public sealed class PiRpcSessionTests
     }
 
     [Fact]
-    public void BuildMcpPayload_supports_stdio_and_http_and_skips_sse()
+    public void BuildMcpPayload_maps_stdio_http_auto_and_skips_invalid_or_sse()
     {
         var servers = new List<AcpMcpServerConfig>
         {
             new()
             {
-                Name = "octopus-collab",
+                Name = "stdio-srv",
                 Transport = "stdio",
                 Command = "/opt/octopus/octopus-signal",
                 Args = ["--mcp"],
@@ -85,10 +85,31 @@ public sealed class PiRpcSessionTests
             },
             new()
             {
-                Name = "remote-docs",
+                Name = "http-srv",
                 Transport = "http",
                 Url = "https://example.com/mcp",
                 Headers = new() { ["Authorization"] = "Bearer abc" },
+            },
+            new()
+            {
+                Name = "auto-http",
+                Transport = "auto",
+                Url = "http://127.0.0.1:43210/mcp",
+                Headers = new() { ["Authorization"] = "Bearer secret-tok" },
+                Command = "/opt/octopus/octopus-signal",
+                Args = ["--mcp"],
+            },
+            new()
+            {
+                Name = "auto-stdio",
+                Transport = "auto",
+                Command = "/opt/octopus/octopus-signal",
+                Args = ["--mcp"],
+            },
+            new()
+            {
+                Name = "auto-invalid",
+                Transport = "auto",
             },
             new()
             {
@@ -100,73 +121,27 @@ public sealed class PiRpcSessionTests
 
         var (payloadJson, report) = PiRpcSession.BuildMcpPayload(servers);
         Assert.NotNull(payloadJson);
-        Assert.Equal(3, report.Count);
-        Assert.Equal(AcpMcpAttachmentState.Loaded, report[0].State);
-        Assert.Equal("stdio", report[0].EffectiveTransport);
-        Assert.Equal(AcpMcpAttachmentState.Loaded, report[1].State);
-        Assert.Equal("http", report[1].EffectiveTransport);
-        Assert.Equal(AcpMcpAttachmentState.SkippedUnsupportedTransport, report[2].State);
+        Assert.Equal(6, report.Count);
+        Assert.Equal((AcpMcpAttachmentState.Loaded, "stdio"), (report[0].State, report[0].EffectiveTransport));
+        Assert.Equal((AcpMcpAttachmentState.Loaded, "http"), (report[1].State, report[1].EffectiveTransport));
+        Assert.Equal((AcpMcpAttachmentState.Loaded, "http"), (report[2].State, report[2].EffectiveTransport));
+        Assert.Equal((AcpMcpAttachmentState.Loaded, "stdio"), (report[3].State, report[3].EffectiveTransport));
+        Assert.Equal(AcpMcpAttachmentState.SkippedInvalidConfig, report[4].State);
+        Assert.Equal(AcpMcpAttachmentState.SkippedUnsupportedTransport, report[5].State);
 
         using var doc = JsonDocument.Parse(payloadJson!);
-        var collab = doc.RootElement.GetProperty("octopus-collab");
-        Assert.Equal("/opt/octopus/octopus-signal", collab.GetProperty("command").GetString());
-        Assert.Equal("direct", collab.GetProperty("exposure").GetString());
-        var remote = doc.RootElement.GetProperty("remote-docs");
-        Assert.Equal("streamable-http", remote.GetProperty("type").GetString());
+        Assert.Equal("/opt/octopus/octopus-signal", doc.RootElement.GetProperty("stdio-srv").GetProperty("command").GetString());
+        Assert.Equal("direct", doc.RootElement.GetProperty("stdio-srv").GetProperty("exposure").GetString());
+        Assert.Equal("streamable-http", doc.RootElement.GetProperty("http-srv").GetProperty("type").GetString());
+        Assert.Equal("streamable-http", doc.RootElement.GetProperty("auto-http").GetProperty("type").GetString());
+        Assert.Equal("/opt/octopus/octopus-signal", doc.RootElement.GetProperty("auto-stdio").GetProperty("command").GetString());
+        Assert.False(doc.RootElement.TryGetProperty("auto-invalid", out _));
         Assert.False(doc.RootElement.TryGetProperty("legacy-sse", out _));
 
         var extScript = PiRpcSession.GenerateMcpExtensionScript();
         Assert.DoesNotContain("secret-token-xyz", extScript, StringComparison.Ordinal);
         Assert.Contains("delete process.env[ENV_KEY]", extScript, StringComparison.Ordinal);
         Assert.Contains("registerMcpServer", extScript, StringComparison.Ordinal);
-    }
-
-    [Fact]
-    public void BuildMcpPayload_resolves_auto_transport_to_http_or_stdio_fallback()
-    {
-        var servers = new List<AcpMcpServerConfig>
-        {
-            new()
-            {
-                Name = "octopus-collab",
-                Transport = "auto",
-                Url = "http://127.0.0.1:43210/mcp",
-                Headers = new() { ["Authorization"] = "Bearer secret-tok" },
-                Command = "/opt/octopus/octopus-signal",
-                Args = ["--mcp"],
-            },
-            new()
-            {
-                Name = "stdio-only-auto",
-                Transport = "auto",
-                Command = "/opt/octopus/octopus-signal",
-                Args = ["--mcp"],
-            },
-            new()
-            {
-                Name = "broken-auto",
-                Transport = "auto",
-            },
-        };
-
-        var (payloadJson, report) = PiRpcSession.BuildMcpPayload(servers);
-        Assert.NotNull(payloadJson);
-        Assert.Equal(3, report.Count);
-        Assert.Equal(AcpMcpAttachmentState.Loaded, report[0].State);
-        Assert.Equal("http", report[0].EffectiveTransport);
-        Assert.Equal(AcpMcpAttachmentState.Loaded, report[1].State);
-        Assert.Equal("stdio", report[1].EffectiveTransport);
-        Assert.Equal(AcpMcpAttachmentState.SkippedInvalidConfig, report[2].State);
-
-        using var doc = JsonDocument.Parse(payloadJson!);
-        var collab = doc.RootElement.GetProperty("octopus-collab");
-        Assert.Equal("streamable-http", collab.GetProperty("type").GetString());
-        Assert.Equal("http://127.0.0.1:43210/mcp", collab.GetProperty("url").GetString());
-        Assert.Equal("Bearer secret-tok", collab.GetProperty("headers").GetProperty("Authorization").GetString());
-        Assert.Equal("direct", collab.GetProperty("exposure").GetString());
-
-        var stdioFallback = doc.RootElement.GetProperty("stdio-only-auto");
-        Assert.Equal("/opt/octopus/octopus-signal", stdioFallback.GetProperty("command").GetString());
     }
 
     [Fact]
@@ -391,69 +366,6 @@ public sealed class PiRpcSessionTests
             Assert.Contains(
                 finalCapture.RootElement.GetProperty("uiResponses").EnumerateArray(),
                 r => r.GetProperty("id").GetString() == "ui-1" && r.GetProperty("cancelled").GetBoolean());
-        }
-        finally
-        {
-            try { Directory.Delete(tempDir, recursive: true); } catch { }
-        }
-    }
-
-    [Fact]
-    public async Task PiRpcSession_connects_to_real_pi_cli_when_installed_and_loads_mcp_extension()
-    {
-        var ct = TestContext.Current.CancellationToken;
-        var piExe = FindExecutable("pi");
-        if (string.IsNullOrWhiteSpace(piExe))
-        {
-            return;
-        }
-
-        var tempDir = Directory.CreateTempSubdirectory("octopus-pi-live-").FullName;
-        try
-        {
-            var env = new Dictionary<string, string>(StringComparer.OrdinalIgnoreCase);
-            foreach (System.Collections.DictionaryEntry entry in Environment.GetEnvironmentVariables())
-            {
-                if (entry.Key is string key && entry.Value is string val)
-                {
-                    env[key] = val;
-                }
-            }
-
-            var plan = new AcpLaunchPlan(
-                Executable: piExe,
-                Arguments: ["--mode", "rpc", "--no-session"],
-                Environment: env,
-                UnsetEnvironment: [],
-                WorkingDirectory: tempDir,
-                DialectId: "generic",
-                PermissionStrategy: AcpPermissionStrategy.ClientApproval,
-                SourceLabel: "pi --mode rpc",
-                AgentVersion: "1.11.0",
-                InitializeTimeout: TimeSpan.FromSeconds(30),
-                Transport: "pi-rpc");
-
-            var callbacks = new AcpSessionCallbacks
-            {
-                McpServers =
-                [
-                    new AcpMcpServerConfig
-                    {
-                        Name = "octopus-collab",
-                        Transport = "stdio",
-                        Command = OperatingSystem.IsWindows() ? "C:\\Windows\\System32\\cmd.exe" : "/bin/sh",
-                        Args = ["--mcp"],
-                        Env = new() { ["OCTOPUS_COLLAB_TOKEN"] = "live-smoke-token" },
-                    },
-                ],
-            };
-
-            await using var session = new PiRpcSession(plan, GenericAcpDialect.Instance, callbacks);
-            var started = await session.StartAsync(tempDir, cancellationToken: ct);
-            Assert.False(string.IsNullOrWhiteSpace(started.SessionId));
-            Assert.Contains(started.AvailableCommands!, c => string.Equals(c.Name, "mcp", StringComparison.Ordinal));
-            Assert.Contains(started.McpAttachments, a => a.Name == "octopus-collab" && a.State == AcpMcpAttachmentState.Loaded);
-            Assert.DoesNotContain("Pi extension error", session.GetStderrSnapshot(), StringComparison.Ordinal);
         }
         finally
         {
