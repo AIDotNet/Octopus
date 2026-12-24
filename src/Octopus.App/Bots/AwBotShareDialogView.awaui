@@ -14,6 +14,8 @@
         ? BotName
         : effectiveBot?.Name ?? string.Empty;
     var securityClean = bundle is null || bundle.SecurityFindings.Count == 0;
+    // A remote Bot's link is built by its host, which takes no options from here.
+    var isRemote = effectiveBot is not null && AwBotUiHelpers.IsRemote(effectiveBot);
 }
 
 <div class="octo-bot-dialog-card" data-slot="bot-share-dialog" data-lang="@LangVersion" data-rev="@Revision">
@@ -60,11 +62,14 @@
                 <text style="color: var(--arc-text-secondary);">@AwBotUiHelpers.L(AppLangResourceKind.BotSettingsTools)</text>
                 <text style="font-size: 12px;">@(bundle.ConnectorCount > 0 ? $"{bundle.ConnectorCount}" : AwBotUiHelpers.L(AppLangResourceKind.BotSettingsNone))</text>
             </div>
-            <div class="octo-bot-group-sep" />
-            <div class="octo-bot-group-row">
-                <text>@AwBotUiHelpers.L(AppLangResourceKind.BotShareIncludeMemory)</text>
-                <AwA.Arc.Switch Checked="@IncludeMemory" CheckedChanged="@(v => { IncludeMemory = v; CopyNotice = ""; })" />
-            </div>
+            @if (!isRemote)
+            {
+                <div class="octo-bot-group-sep" />
+                <div class="octo-bot-group-row">
+                    <text>@AwBotUiHelpers.L(AppLangResourceKind.BotShareIncludeMemory)</text>
+                    <AwA.Arc.Switch Checked="@IncludeMemory" CheckedChanged="@(v => { IncludeMemory = v; CopyNotice = ""; })" />
+                </div>
+            }
         </div>
 
         <div class="octo-col" style="gap: 4px;" data-slot="bot-share-uri-preview">
@@ -75,13 +80,16 @@
         </div>
     }
 
-    <div class="octo-col" style="gap: 4px;">
-        <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotShareSetupNotes)</text>
-        <AwA.Arc.Textarea Value="@SetupNotes"
-                          ValueChanged="HandleSetupNotesChanged"
-                          Rows="3"
-                          Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotShareSetupNotesPlaceholder)" />
-    </div>
+    @if (!isRemote)
+    {
+        <div class="octo-col" style="gap: 4px;">
+            <text class="octo-settings-group-header">@AwBotUiHelpers.L(AppLangResourceKind.BotShareSetupNotes)</text>
+            <AwA.Arc.Textarea Value="@SetupNotes"
+                              ValueChanged="HandleSetupNotesChanged"
+                              Rows="3"
+                              Placeholder="@AwBotUiHelpers.L(AppLangResourceKind.BotShareSetupNotesPlaceholder)" />
+        </div>
+    }
 
     @if (!string.IsNullOrWhiteSpace(CopyNotice))
     {

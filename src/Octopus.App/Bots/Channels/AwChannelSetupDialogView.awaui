@@ -643,7 +643,7 @@
             AwChannelQrSession start;
             if (EffectiveBridge is { } bridge)
             {
-                start = await bridge.StartChannelQrLoginAsync(providerId, ct).ConfigureAwait(false);
+                start = await bridge.StartChannelQrLoginAsync(providerId, EffectiveBotId, ct).ConfigureAwait(false);
             }
             else
             {
@@ -689,7 +689,7 @@
                 AwChannelQrPollResult poll;
                 if (EffectiveBridge is { } pollBridge)
                 {
-                    poll = await pollBridge.PollChannelQrLoginAsync(providerId, start.SessionId, ct).ConfigureAwait(false);
+                    poll = await pollBridge.PollChannelQrLoginAsync(providerId, start.SessionId, EffectiveBotId, ct).ConfigureAwait(false);
                 }
                 else
                 {
@@ -875,7 +875,7 @@
             AwChannelVerifyResult res;
             if (EffectiveBridge is { } bridge)
             {
-                res = await bridge.VerifyChannelCredentialsAsync(platformId, credentials, _lifetimeCts.Token).ConfigureAwait(false);
+                res = await bridge.VerifyChannelCredentialsAsync(platformId, credentials, EffectiveBotId, _lifetimeCts.Token).ConfigureAwait(false);
             }
             else
             {

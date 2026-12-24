@@ -73,7 +73,13 @@
                                 </div>
                                 <text style="font-weight: 500; font-size: 12.5px;">@captured.Name</text>
                             </div>
-                            <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.AgentId</AwA.Arc.Badge>
+                            <div class="octo-row-inline" style="gap: 6px; flex-shrink: 0;">
+                                @if (AwBotUiHelpers.IsRemote(captured) && EffectiveBridge is { } hosts)
+                                {
+                                    <AwA.Arc.Badge Variant="BadgeVariant.Outline">@hosts.FormatHostDisplayName(captured.HostDeviceKey)</AwA.Arc.Badge>
+                                }
+                                <AwA.Arc.Badge Variant="BadgeVariant.Secondary">@captured.AgentId</AwA.Arc.Badge>
+                            </div>
                         </div>
                     }
                 </div>

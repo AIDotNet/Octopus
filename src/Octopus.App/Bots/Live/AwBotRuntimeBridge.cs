@@ -582,8 +582,14 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             remoteBot = FindRemoteBotLocked(botId);
         }
 
-        if (remoteBot is null || ResolveRemoteClient(remoteBot.HostDeviceKey) is not { } client)
+        if (remoteBot is null)
         {
+            return;
+        }
+
+        if (ResolveRemoteClient(remoteBot.HostDeviceKey) is not { } client)
+        {
+            ReportRemoteFailure(remoteBot, HostOfflineMessage);
             return;
         }
 
@@ -615,15 +621,17 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
                 {
                     bots[index] = MapRemoteBot(hostId, saved, bots[index]);
                 }
+
+                if (saved.ShareLink is { Length: > 0 } link)
+                {
+                    _remoteShareLinks[saved.Id] = link;
+                }
             }
         }
-        catch (Exception ex) when (ex is IOException
-            or InvalidOperationException
-            or TimeoutException
-            or OperationCanceledException
-            or RemoteException)
+        catch (Exception ex) when (IsRemoteFailure(ex))
         {
             // Put the control back so it does not claim a change the host never made.
+            ReportRemoteFailure(remoteBot, ex.Message);
             lock (_gate)
             {
                 if (FindRemoteBotLocked(remoteBot.Id) is { } current)
@@ -856,7 +864,8 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         var existing = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
         if (existing is null)
         {
-            return false;
+            // The host keeps a remote Bot's home folder; only the request travels.
+            return FindRemoteOnlyBot(botId) is { } remote && SendToHost(remote, client => client.DeleteBotAsync(remote.Id));
         }
 
         var homePath = _bots.GetHomePath(existing);
@@ -1236,6 +1245,12 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             return null;
         }
 
+        if (request.Members is null)
+        {
+            var (ids, members) = NameRemoteMembers(request.BotIds);
+            request = request with { BotIds = ids, Members = members };
+        }
+
         var created = groups.CreateGroup(request);
         SyncSnapshots();
         return created;
@@ -1249,6 +1264,12 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         if (groups is null)
         {
             return null;
+        }
+
+        if (request.Members is null && request.BotIds is { } botIds)
+        {
+            var (ids, members) = NameRemoteMembers(botIds);
+            request = request with { BotIds = ids, Members = members };
         }
 
         var updated = await groups.UpdateGroupAsync(request, cancellationToken).ConfigureAwait(false);
@@ -1337,6 +1358,11 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         string? meta = null)
     {
         ThrowIfDisposed();
+        if (FindRemoteOnlyBot(botId) is { } remote)
+        {
+            return AddRemoteWorkItem(remote, title, status, question, options, chatId, meta);
+        }
+
         var item = _bots.AddWorkItem(
             botId,
             title,
@@ -1372,6 +1398,11 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         bool updateProgress = false)
     {
         ThrowIfDisposed();
+        if (FindRemoteOnlyBot(botId) is { } remote)
+        {
+            return UpdateRemoteWorkItem(remote, itemId, title, status, question, updateQuestion);
+        }
+
         var updated = _bots.UpdateWorkItem(
             botId,
             itemId,
@@ -1399,6 +1430,11 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     public BotWorkItem? SetWorkItemStatus(string botId, string itemId, BotWorkItemStatus status)
     {
         ThrowIfDisposed();
+        if (FindRemoteOnlyBot(botId) is { } remote)
+        {
+            return UpdateRemoteWorkItem(remote, itemId, title: null, status, question: null, updateQuestion: false);
+        }
+
         var updated = _bots.SetWorkItemStatus(botId, itemId, status);
         _botStore.Flush();
         SyncSnapshots();
@@ -1408,6 +1444,11 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     public bool DeleteWorkItem(string botId, string itemId)
     {
         ThrowIfDisposed();
+        if (FindRemoteOnlyBot(botId) is { } remote)
+        {
+            return SendToHost(remote, client => client.DeleteBotItemAsync(botId, itemId));
+        }
+
         var removed = _bots.DeleteWorkItem(botId, itemId);
         if (removed)
         {
@@ -1672,7 +1713,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
 
         if (!string.IsNullOrWhiteSpace(botId))
         {
-            var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
+            var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal)) ?? FindRemoteOnlyBot(botId);
             return bot?.Channels.FirstOrDefault(c => string.Equals(c.Id, bindingId, StringComparison.Ordinal));
         }
 
@@ -1685,16 +1726,23 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             }
         }
 
-        return null;
+        return FindRemoteChannelOwner(bindingId)?.Channels.FirstOrDefault(c => string.Equals(c.Id, bindingId, StringComparison.Ordinal));
     }
 
     public async Task<AwChannelVerifyResult> VerifyChannelCredentialsAsync(
         string providerId,
         IReadOnlyDictionary<string, string> credentials,
+        string? botId = null,
         CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
         var runtime = ChannelRuntime;
+        if (botId is not null && FindRemoteOnlyBot(botId) is { } remote)
+        {
+            var remoteProvider = runtime?.FindProvider(providerId)?.ProviderId ?? providerId;
+            return await VerifyRemoteChannelAsync(remote, remoteProvider, credentials, cancellationToken).ConfigureAwait(false);
+        }
+
         if (runtime is null)
         {
             return new AwChannelVerifyResult(Ok: true);
@@ -1730,10 +1778,17 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
 
     public async Task<AwChannelQrSession> StartChannelQrLoginAsync(
         string providerId,
+        string? botId = null,
         CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
         var runtime = ChannelRuntime;
+        if (botId is not null && FindRemoteOnlyBot(botId) is { } remote)
+        {
+            var remoteProvider = runtime?.FindProvider(providerId)?.ProviderId ?? providerId;
+            return await StartRemoteChannelQrAsync(remote, remoteProvider, cancellationToken).ConfigureAwait(false);
+        }
+
         if (runtime is null)
         {
             return new AwChannelQrSession(string.Empty, string.Empty, 0, "Channel runtime is unavailable.");
@@ -1757,10 +1812,17 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     public async Task<AwChannelQrPollResult> PollChannelQrLoginAsync(
         string providerId,
         string sessionId,
+        string? botId = null,
         CancellationToken cancellationToken = default)
     {
         ThrowIfDisposed();
         var runtime = ChannelRuntime;
+        if (botId is not null && FindRemoteOnlyBot(botId) is { } remote)
+        {
+            var remoteProvider = runtime?.FindProvider(providerId)?.ProviderId ?? providerId;
+            return await PollRemoteChannelQrAsync(remote, remoteProvider, sessionId, cancellationToken).ConfigureAwait(false);
+        }
+
         if (runtime is null)
         {
             return new AwChannelQrPollResult("failed", Message: "Channel runtime is unavailable.");
@@ -1838,6 +1900,25 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         var runtime = ChannelRuntime;
         var provider = runtime?.FindProvider(providerId);
         var resolvedProviderId = provider?.ProviderId ?? providerId.Trim();
+        if (FindRemoteOnlyBot(botId) is { } remote)
+        {
+            var request = new CreateBotChannelMessage
+            {
+                BotId = botId,
+                ProviderId = resolvedProviderId,
+                DisplayName = displayName,
+                AccountId = accountId,
+                Permission = permissionMode,
+                GroupPolicy = groupPolicy,
+                StreamMode = streamMode,
+                Owner = owner is { Id.Length: > 0 }
+                    ? new BotChannelIdentityMessage { Id = owner.Id, Name = owner.Name, Handle = owner.Handle }
+                    : null,
+                Credentials = new(credentials, StringComparer.Ordinal),
+            };
+            return await CreateRemoteChannelAsync(remote, request, cancellationToken).ConfigureAwait(false);
+        }
+
         var binding = new BotChannelBinding
         {
             ProviderId = resolvedProviderId,
@@ -1915,13 +1996,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             }
 
             pairingCode = pairingReq?.Code ?? string.Empty;
-            if (!string.IsNullOrWhiteSpace(pairingCode)
-                && resolvedProviderId.Contains("telegram", StringComparison.OrdinalIgnoreCase)
-                && !string.IsNullOrWhiteSpace(binding.AccountId))
-            {
-                var handle = binding.AccountId.TrimStart('@');
-                pairingDeepLink = $"https://t.me/{handle}?start=pair-{pairingCode.Replace("-", string.Empty, StringComparison.Ordinal)}";
-            }
+            pairingDeepLink = BuildPairingDeepLink(resolvedProviderId, binding.AccountId, pairingCode);
         }
 
         _botStore.Flush();
@@ -1949,6 +2024,10 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         ArgumentException.ThrowIfNullOrWhiteSpace(botId);
         ArgumentException.ThrowIfNullOrWhiteSpace(bindingId);
         ArgumentNullException.ThrowIfNull(mutate);
+        if (FindRemoteOnlyBot(botId) is { } remote)
+        {
+            return await UpdateRemoteChannelAsync(remote, bindingId, mutate, cancellationToken).ConfigureAwait(false);
+        }
 
         var changed = _bots.MutateChannels(botId, list =>
         {
@@ -1980,6 +2059,12 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     {
         ThrowIfDisposed();
         ArgumentException.ThrowIfNullOrWhiteSpace(bindingId);
+        if (FindRemoteChannelOwner(bindingId) is { } remote && FindRemoteOnlyBot(remote.Id) is not null)
+        {
+            SendToHost(remote, client => client.ReconnectBotChannelAsync(remote.Id, bindingId, cancellationToken));
+            return;
+        }
+
         if (ChannelRuntime is { } runtime)
         {
             await runtime.RestartChannelAsync(bindingId, cancellationToken).ConfigureAwait(false);
@@ -1997,6 +2082,11 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         ThrowIfDisposed();
         ArgumentException.ThrowIfNullOrWhiteSpace(botId);
         ArgumentException.ThrowIfNullOrWhiteSpace(bindingId);
+
+        if (FindRemoteOnlyBot(botId) is { } remote)
+        {
+            return SendToHost(remote, client => client.RemoveBotChannelAsync(botId, bindingId, cancellationToken));
+        }
 
         var existingProviderId = providerId ?? FindChannelBinding(botId, bindingId)?.ProviderId;
         var changed = _bots.MutateChannels(botId, list =>
@@ -2023,6 +2113,12 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     public ChannelPendingRequest? CreateChannelPairingCode(string botId, string bindingId)
     {
         ThrowIfDisposed();
+        if (FindRemoteOnlyBot(botId) is not null)
+        {
+            // Only the host can issue a code for an existing channel, and the protocol has no request for it.
+            return null;
+        }
+
         if (ChannelRuntime is { } runtime)
         {
             var code = runtime.CreateHostPairingCode(botId, bindingId);
@@ -2056,6 +2152,11 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     public bool ApproveChannelPendingRequest(string botId, string bindingId, string code, bool asOwner = false)
     {
         ThrowIfDisposed();
+        if (FindRemoteOnlyBot(botId) is { } remote)
+        {
+            return DecideRemotePairing(remote, bindingId, code, approve: true, asOwner);
+        }
+
         var ok = ChannelRuntime is { } runtime
             ? runtime.ApprovePendingRequest(botId, bindingId, code, asOwner)
             : _bots.MutateChannels(botId, list =>
@@ -2098,6 +2199,11 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
     public bool RejectChannelPendingRequest(string botId, string bindingId, string code)
     {
         ThrowIfDisposed();
+        if (FindRemoteOnlyBot(botId) is { } remote)
+        {
+            return DecideRemotePairing(remote, bindingId, code, approve: false, asOwner: false);
+        }
+
         var ok = ChannelRuntime is { } runtime
             ? runtime.RejectPendingRequest(botId, bindingId, code)
             : _bots.MutateChannels(botId, list =>
@@ -2129,7 +2235,14 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
         var bot = _bots.Bots.FirstOrDefault(b => string.Equals(b.Id, botId, StringComparison.Ordinal));
         if (bot is null)
         {
-            return null;
+            // The host builds the link for its own Bots; it carries neither memory nor notes typed here.
+            string? link;
+            lock (_gate)
+            {
+                _remoteShareLinks.TryGetValue(botId, out link);
+            }
+
+            return DecodeShareBundle(link).Bundle;
         }
 
         if (setupNotes is not null)
@@ -2443,6 +2556,10 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
 
                 previousById.TryGetValue(message.Id, out var previous);
                 mapped.Add(MapRemoteBot(normalizedHostId, message, previous));
+                if (message.ShareLink is { Length: > 0 } link)
+                {
+                    _remoteShareLinks[message.Id] = link;
+                }
             }
 
             var resolvedIsCloud = isCloud
@@ -2939,30 +3056,7 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             })
             .ToList();
 
-        var channels = message.Channels
-            .Select(static ch => new BotChannelBinding
-            {
-                Id = ch.Id,
-                ProviderId = ch.ProviderId,
-                DisplayName = ch.DisplayName,
-                AccountId = ch.AccountId,
-                Enabled = ch.Enabled,
-                Permission = ChannelPermissions.Normalize(ch.Permission),
-                DailyTurnLimit = ch.DailyTurnLimit,
-                Access = new ChannelAccess
-                {
-                    GroupPolicy = ChannelGroupPolicies.Normalize(ch.GroupPolicy),
-                },
-                Delivery = new ChannelDelivery
-                {
-                    StreamMode = ChannelStreamModes.Normalize(ch.StreamMode),
-                    GroupStreamMode = ChannelStreamModes.Normalize(ch.GroupStreamMode),
-                    Progress = ChannelProgressModes.Normalize(ch.Progress),
-                    LongReplyAsFile = ch.LongReplyAsFile,
-                    SyncDesktopReplies = ch.SyncDesktopReplies,
-                },
-            })
-            .ToList();
+        var channels = message.Channels.Select(MapRemoteChannel).ToList();
 
         var preservedActiveChat = previous?.ActiveChatId;
         var activeChatId = !string.IsNullOrWhiteSpace(preservedActiveChat)
@@ -3135,16 +3229,14 @@ public sealed partial class AwBotRuntimeBridge : ObservableObject, IDisposable
             ? SelectedGroup
             : Groups.FirstOrDefault(g => string.Equals(g.Id, groupId, StringComparison.Ordinal));
 
-        var members = group is null
-            ? []
-            : Bots.Where(b => group.MemberBotIds.Contains(b.Id, StringComparer.Ordinal)).ToList();
+        var members = group is null ? [] : ResolveGroupMembers(group);
 
         return new AwBotGroupRoomView
         {
             Bridge = this,
             Group = group,
             Members = members,
-            AvailableBots = Bots,
+            AvailableBots = BuildGroupCandidates(),
         };
     }
 

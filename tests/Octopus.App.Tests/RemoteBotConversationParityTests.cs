@@ -26,7 +26,7 @@ namespace Octopus.App.Tests;
 /// A Bot on another device offers the same conversation view as a local one, and everything done there reaches the
 /// device it runs on. Goes through a real client and host over an in-memory link.
 /// </summary>
-public sealed class RemoteBotConversationParityTests
+public sealed partial class RemoteBotConversationParityTests
 {
     private const string ChatId = "chat-1";
 
@@ -513,6 +513,8 @@ public sealed class RemoteBotConversationParityTests
                 RemoteMethods.CapabilityAcpSwitchAgent,
                 RemoteMethods.CapabilityAcpSwitchBackend,
                 RemoteMethods.CapabilityUpload,
+                RemoteMethods.CapabilityBotWorkItems,
+                RemoteMethods.CapabilityBotChannels,
             ];
             if (!isOldHost)
             {
@@ -636,14 +638,14 @@ public sealed class RemoteBotConversationParityTests
             _env.Dispose();
         }
 
-        private T Wait<T>(Task<T> task)
+        public T Wait<T>(Task<T> task)
         {
             WaitUntil(() => task.IsCompleted);
             return task.GetAwaiter().GetResult();
         }
     }
 
-    private sealed class FakeHost : IHostWorkspace
+    private sealed partial class FakeHost : IHostWorkspace
     {
         public const string ForkedChatId = "chat-fork";
 
