@@ -445,31 +445,38 @@ public sealed class OdpProtocolTests
     }
 
     [Fact]
+    public async Task EncodeFrame_TileBackToItsOldContentAfterVideo_IsSentAgain()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var encoder = new OdpEncoder(tileCacheCapacity: 64, maxInFlightFrames: 8);
+        using var output = new MemoryStream();
+        var fb = new byte[64 * 64 * 4];
+        FillRectRgba(fb, 64, 0, 0, 64, 64, 5, 10, 15);
+        var dirty = new[] { (0, 0, 64, 64) };
+
+        Assert.NotEqual(0u, await encoder.EncodeFrameAsync(output, fb, 64, 64, dirty, cancellationToken: ct));
+        Assert.Equal(0u, await encoder.EncodeFrameAsync(output, fb, 64, 64, dirty, cancellationToken: ct));
+
+        await encoder.WriteH264FrameAsync(output, 0, 0, 64, 64, new byte[] { 0, 0, 0, 1, 0x65 }, cancellationToken: ct);
+
+        Assert.NotEqual(0u, await encoder.EncodeFrameAsync(output, fb, 64, 64, dirty, cancellationToken: ct));
+    }
+
+    [Fact]
     public void H264AnnexBParser_And_YuvToRgba_WorkAccurately()
     {
-        // Build a synthetic 2-picture Annex-B stream: [SPS][PPS][IDR] followed by [Non-IDR slice]
-        byte[] stream =
+        // One Annex-B picture: [SPS][PPS][IDR]
+        byte[] picture =
         [
             0x00, 0x00, 0x00, 0x01, 0x67, 0x42, 0x00, 0x1E,             // SPS (type 7)
             0x00, 0x00, 0x00, 0x01, 0x68, 0xCE, 0x38, 0x80,             // PPS (type 8)
             0x00, 0x00, 0x00, 0x01, 0x65, 0x88, 0x84, 0x21, 0xA0,       // IDR (type 5, first_mb=0 -> 0x88)
-            0x00, 0x00, 0x01, 0x41, 0x9A, 0x22, 0x33,                   // Non-IDR (type 1, first_mb=0 -> 0x9A)
         ];
-
-        var splitter = new H264AnnexBAccessUnitSplitter();
-        var units = new List<(byte[] Data, bool IsKeyFrame)>();
-        splitter.Append(stream.AsSpan(0, 14), (u, k) => units.Add((u.ToArray(), k)));
-        splitter.Append(stream.AsSpan(14), (u, k) => units.Add((u.ToArray(), k)));
-        splitter.Flush((u, k) => units.Add((u.ToArray(), k)));
-
-        Assert.Equal(2, units.Count);
-        Assert.True(units[0].IsKeyFrame);
-        Assert.False(units[1].IsKeyFrame);
 
         // Convert picture 0 to AVCC and extract SPS/PPS
         var avcc = new byte[64];
         var nals = new List<H264NalUnit>();
-        var avccLen = H264AnnexBParser.ConvertToAvcc(units[0].Data, avcc, nals, out var sps, out var pps, out var isKey);
+        var avccLen = H264AnnexBParser.ConvertToAvcc(picture, avcc, nals, out var sps, out var pps, out var isKey);
         Assert.True(isKey);
         Assert.Equal([0x67, 0x42, 0x00, 0x1E], sps.ToArray());
         Assert.Equal([0x68, 0xCE, 0x38, 0x80], pps.ToArray());

@@ -1,4 +1,3 @@
-using System.Buffers;
 using System.Buffers.Binary;
 
 namespace Octopus.Remote.Desktop.Odp;
@@ -17,9 +16,8 @@ public readonly record struct H264NalUnit(int Offset, int Length, byte NalType)
 }
 
 /// <summary>
-/// Zero-allocation H.264 Annex-B byte-stream parser and Annex-B → AVCC converter used by both the host H.264
-/// encoder (access-unit splitting) and client hardware decoders (Apple VideoToolbox, Windows MF, Android MediaCodec,
-/// HarmonyOS AVCodec).
+/// Zero-allocation H.264 Annex-B byte-stream parser and Annex-B → AVCC converter used by the client hardware
+/// decoders (Apple VideoToolbox, Windows MF, Android MediaCodec, HarmonyOS AVCodec).
 /// </summary>
 public static class H264AnnexBParser
 {
@@ -147,120 +145,5 @@ public static class H264AnnexBParser
 
         startCodeLength = 0;
         return -1;
-    }
-}
-
-/// <summary>
-/// Incremental H.264 Annex-B access-unit (picture) splitter for streaming zero-latency encoders such as
-/// <c>ffmpeg -c:v libx264 -tune zerolatency -bf 0 -f h264 pipe:1</c>.
-/// Emits each complete picture as soon as the next picture's header (AUD/SPS/PPS/VCL with <c>first_mb_in_slice == 0</c>)
-/// begins, or on explicit flush.
-/// </summary>
-public sealed class H264AnnexBAccessUnitSplitter
-{
-    private readonly ArrayBufferWriter<byte> _pending = new(64 * 1024);
-    private bool _hasVclInPending;
-
-    public void Append(ReadOnlySpan<byte> chunk, Action<ReadOnlySpan<byte>, bool> onAccessUnit)
-    {
-        if (chunk.IsEmpty) return;
-
-        var startPos = _pending.WrittenCount;
-        var dst = _pending.GetSpan(chunk.Length);
-        chunk.CopyTo(dst);
-        _pending.Advance(chunk.Length);
-
-        var searchFrom = Math.Max(0, startPos - 4);
-        DrainCompleteUnits(searchFrom, onAccessUnit);
-    }
-
-    public void Flush(Action<ReadOnlySpan<byte>, bool> onAccessUnit)
-    {
-        if (_pending.WrittenCount > 0 && _hasVclInPending)
-        {
-            var span = _pending.WrittenSpan;
-            onAccessUnit(span, ContainsIdr(span));
-        }
-
-        _pending.ResetWrittenCount();
-        _hasVclInPending = false;
-    }
-
-    public void Reset()
-    {
-        _pending.ResetWrittenCount();
-        _hasVclInPending = false;
-    }
-
-    private void DrainCompleteUnits(int searchFrom, Action<ReadOnlySpan<byte>, bool> onAccessUnit)
-    {
-        var scanPos = searchFrom;
-        while (true)
-        {
-            var span = _pending.WrittenSpan;
-            var scPos = H264AnnexBParser.FindStartCode(span, scanPos, out var scLen);
-            if (scPos < 0 || scPos + scLen + 1 >= span.Length)
-            {
-                return;
-            }
-
-            var nalStart = scPos + scLen;
-            var nalType = (byte)(span[nalStart] & 0x1F);
-
-            // A new access unit starts when we already saw a VCL NAL in _pending and now encounter AUD, SPS, PPS, SEI,
-            // or a new VCL NAL whose first_mb_in_slice == 0 (Exp-Golomb bit 7 == 1 -> byte >= 0x80).
-            var startsNewPicture = _hasVclInPending && (
-                nalType is H264NalUnit.TypeAud or H264NalUnit.TypeSps or H264NalUnit.TypePps or H264NalUnit.TypeSei
-                || (nalType is H264NalUnit.TypeIdrSlice or H264NalUnit.TypeNonIdrSlice
-                    && nalStart + 1 < span.Length
-                    && (span[nalStart + 1] & 0x80) != 0));
-
-            if (startsNewPicture && scPos > 0)
-            {
-                var unit = span[..scPos];
-                onAccessUnit(unit, ContainsIdr(unit));
-
-                // Shift remaining tail to index 0
-                var remaining = span[scPos..];
-                var remainingLen = remaining.Length;
-                var temp = ArrayPool<byte>.Shared.Rent(remainingLen);
-                try
-                {
-                    remaining.CopyTo(temp);
-                    _pending.ResetWrittenCount();
-                    temp.AsSpan(0, remainingLen).CopyTo(_pending.GetSpan(remainingLen));
-                    _pending.Advance(remainingLen);
-                }
-                finally
-                {
-                    ArrayPool<byte>.Shared.Return(temp);
-                }
-
-                _hasVclInPending = nalType is >= 1 and <= 5;
-                scanPos = scLen + 1;
-                continue;
-            }
-
-            if (nalType is >= 1 and <= 5)
-            {
-                _hasVclInPending = true;
-            }
-
-            scanPos = nalStart + 1;
-        }
-    }
-
-    private static bool ContainsIdr(ReadOnlySpan<byte> accessUnit)
-    {
-        var pos = 0;
-        while (pos < accessUnit.Length)
-        {
-            var sc = H264AnnexBParser.FindStartCode(accessUnit, pos, out var scLen);
-            if (sc < 0 || sc + scLen >= accessUnit.Length) return false;
-            if ((accessUnit[sc + scLen] & 0x1F) == H264NalUnit.TypeIdrSlice) return true;
-            pos = sc + scLen + 1;
-        }
-
-        return false;
     }
 }

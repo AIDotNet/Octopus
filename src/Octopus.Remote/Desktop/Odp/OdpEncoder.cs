@@ -265,6 +265,8 @@ public sealed class OdpEncoder : IDisposable
             var frameId = AllocateFrameId();
             _frameBuffer.ResetWrittenCount();
 
+            // The client now shows video, not the tiles sent before. A tile that returns to its old content has to be sent.
+            Array.Clear(_lastTileValid);
             WriteFrameBegin(_frameBuffer, frameId, flags: isKeyFrame ? (ushort)1 : (ushort)0);
 
             var total = 14 + annexB.Length;
