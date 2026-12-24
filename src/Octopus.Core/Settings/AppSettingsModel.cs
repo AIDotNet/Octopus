@@ -593,7 +593,9 @@ public sealed class TerminalSettings
             : Math.Round(Math.Clamp(value, MinLineHeight, MaxLineHeight), 2);
     /// <summary>Absolute path of the shell; null detects the user's shell.</summary>
     public string? Shell { get; set; }
-    /// <summary>Default idle timeout in days before background ACP agent child processes are suspended (#431).</summary>
+    /// <summary>Default idle timeout in minutes before background ACP agent child processes are suspended.</summary>
+    public const int DefaultIdleDisconnectMinutes = 60;
+    /// <summary>Default of the day-based setting that <see cref="IdleDisconnectAgentsMinutes"/> replaced (#431).</summary>
     public const int DefaultIdleDisconnectDays = 7;
     public const int MinIdleDisconnectDays = 0;
     public const int MaxIdleDisconnectDays = 365;
@@ -606,11 +608,32 @@ public sealed class TerminalSettings
     public bool AutoResumeInterruptedTurns { get; set; } = true;
     /// <summary>Automatically disconnect idle background ACP sessions to release child processes without deleting history (#431).</summary>
     public bool AutoDisconnectIdleAgents { get; set; } = true;
-    /// <summary>Idle duration in days before auto-disconnecting an inactive ACP session (0 = never, 1..365, default 7) (#431).</summary>
+    /// <summary>Day-based idle timeout written by older versions; only read while <see cref="IdleDisconnectAgentsMinutes"/> is null (#431).</summary>
     public int IdleDisconnectAgentsDays { get; set; } = DefaultIdleDisconnectDays;
+    /// <summary>Idle duration in minutes before auto-disconnecting an inactive ACP session (0 = never); null until the user picks one.</summary>
+    public int? IdleDisconnectAgentsMinutes { get; set; }
 
     public static int NormalizeIdleDisconnectDays(int days) =>
         days <= 0 ? 0 : Math.Clamp(days, 1, MaxIdleDisconnectDays);
+
+    public static int NormalizeIdleDisconnectMinutes(int minutes) =>
+        Math.Clamp(minutes, 0, MaxIdleDisconnectDays * 24 * 60);
+
+    /// <summary>
+    /// Idle timeout in minutes (0 = never). Older versions always saved the day value, so their default of 7 days cannot
+    /// be told apart from a choice and moves to the new default; any other day value was chosen and is kept.
+    /// </summary>
+    public int EffectiveIdleDisconnectMinutes()
+    {
+        if (IdleDisconnectAgentsMinutes is { } minutes)
+        {
+            return NormalizeIdleDisconnectMinutes(minutes);
+        }
+
+        return IdleDisconnectAgentsDays == DefaultIdleDisconnectDays
+            ? DefaultIdleDisconnectMinutes
+            : NormalizeIdleDisconnectDays(IdleDisconnectAgentsDays) * 24 * 60;
+    }
 
     public TimeSpan? EffectiveAgentIdleDisconnectTimeout()
     {
@@ -619,8 +642,8 @@ public sealed class TerminalSettings
             return null;
         }
 
-        var normalized = NormalizeIdleDisconnectDays(IdleDisconnectAgentsDays);
-        return normalized <= 0 ? null : TimeSpan.FromDays(normalized);
+        var minutes = EffectiveIdleDisconnectMinutes();
+        return minutes <= 0 ? null : TimeSpan.FromMinutes(minutes);
     }
     /// <summary>Ask before pasting text with several lines into a program that does not use bracketed paste.</summary>
     public bool ConfirmMultilinePaste { get; set; } = true;

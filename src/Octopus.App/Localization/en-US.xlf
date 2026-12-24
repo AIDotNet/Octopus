@@ -3277,10 +3277,12 @@
     <unit id="CloudDesktopSyncClipboard"><segment><source>Send Clipboard</source></segment></unit>
     <unit id="CloudDesktopTrafficNotice"><segment><source>Remote desktop traffic counts toward your plan's cloud and relay traffic usage.</source></segment></unit>
     <unit id="SettingsAutoDisconnectIdleAgents"><segment><source>Auto-disconnect idle ACP sessions</source></segment></unit>
-    <unit id="SettingsAutoDisconnectIdleAgentsHint"><segment><source>Disconnects inactive background ACP agent processes to free memory and handles without deleting session history. Reopening a tab or sending a message resumes automatically.</source></segment></unit>
+    <unit id="SettingsAutoDisconnectIdleAgentsHint"><segment><source>Disconnects inactive background ACP agent processes to free memory and handles without deleting session history. Reopening a tab or sending a message resumes automatically. Below one day, visible tabs and agents that started background commands or scheduled wakeups are kept for 7 days.</source></segment></unit>
     <unit id="SettingsIdleDisconnectDuration"><segment><source>Idle disconnect timeout</source></segment></unit>
     <unit id="SettingsIdleDisconnectNever"><segment><source>Never</source></segment></unit>
     <unit id="SettingsIdleDisconnectDaysFormat"><segment><source>{0} days</source></segment></unit>
+    <unit id="SettingsIdleDisconnectHoursFormat"><segment><source>{0} h</source></segment></unit>
+    <unit id="SettingsIdleDisconnectMinutesFormat"><segment><source>{0} min</source></segment></unit>
     <unit id="AgentGuiStatusIdleSuspended"><segment><source>Suspended (idle) · click or send to resume</source></segment></unit>
     <unit id="AgentGuiStatusResuming"><segment><source>Resuming session…</source></segment></unit>
     <unit id="AgentGuiStatusRemoteHandoff"><segment><source>Handed off to remote device · click or send to resume</source></segment></unit>

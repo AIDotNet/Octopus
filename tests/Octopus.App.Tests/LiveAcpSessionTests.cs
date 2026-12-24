@@ -1261,9 +1261,10 @@ public sealed class LiveAcpSessionTests
         var ct = TestContext.Current.CancellationToken;
         using var session = AwTestApp.Fresh();
 
-        // 1. Default settings: enabled = true, 7 days; bounds normalization works.
+        // 1. Default settings: enabled = true, 1 hour; the rest of the test runs with an explicit 7 days.
         Assert.True(session.Settings.Current.Terminal.AutoDisconnectIdleAgents);
-        Assert.Equal(7, session.Settings.Current.Terminal.IdleDisconnectAgentsDays);
+        Assert.Equal(TimeSpan.FromHours(1), session.Settings.Current.Terminal.EffectiveAgentIdleDisconnectTimeout());
+        session.Settings.Update(s => s.Terminal.IdleDisconnectAgentsMinutes = 7 * 24 * 60);
         Assert.Equal(TimeSpan.FromDays(7), session.Settings.Current.Terminal.EffectiveAgentIdleDisconnectTimeout());
         Assert.Equal(0, Octopus.Core.Settings.TerminalSettings.NormalizeIdleDisconnectDays(-5));
         Assert.Equal(365, Octopus.Core.Settings.TerminalSettings.NormalizeIdleDisconnectDays(999));
@@ -1335,7 +1336,7 @@ public sealed class LiveAcpSessionTests
         // 5. Dynamic setting update (7 days -> 3 days) suspends a 4-day-idle session.
         clock.Advance(TimeSpan.FromDays(4));
         Assert.Equal(0, await reaper.SweepOnceAsync(ct));
-        session.Settings.Update(s => s.Terminal.IdleDisconnectAgentsDays = 3);
+        session.Settings.Update(s => s.Terminal.IdleDisconnectAgentsMinutes = 3 * 24 * 60);
         // The settings change starts its own sweep; while that one holds the gate, this call returns before the suspend is done.
         _ = await reaper.SweepOnceAsync(ct);
         Assert.True(SpinWait.SpinUntil(() => controller.IsIdleSuspended, TimeSpan.FromSeconds(5)));
@@ -1345,6 +1346,144 @@ public sealed class LiveAcpSessionTests
         Assert.NotNull(resumed);
         Assert.True(controller.IsConnected);
         Assert.False(controller.IsIdleSuspended);
+    }
+
+    [Theory]
+    [InlineData(null, 7, 60)]
+    [InlineData(null, 3, 3 * 24 * 60)]
+    [InlineData(null, 0, 0)]
+    [InlineData(10080, 7, 10080)]
+    [InlineData(30, 3, 30)]
+    [InlineData(-5, 7, 0)]
+    public void Idle_timeout_moves_the_old_default_and_keeps_values_the_user_chose(int? minutes, int legacyDays, int expected)
+    {
+        var settings = new Octopus.Core.Settings.TerminalSettings
+        {
+            IdleDisconnectAgentsMinutes = minutes,
+            IdleDisconnectAgentsDays = legacyDays,
+        };
+
+        Assert.Equal(expected, settings.EffectiveIdleDisconnectMinutes());
+        Assert.Equal(expected == 0 ? null : TimeSpan.FromMinutes(expected), settings.EffectiveAgentIdleDisconnectTimeout());
+    }
+
+    private static AwAcpSessionController CreateIdleController(
+        AwTestSession session,
+        ControllableTimeProvider clock,
+        List<InMemoryFakeAgentTransport> transports,
+        AcpInitializeResult? initialized = null)
+    {
+        var factory = new DelegateTransportFactory(_ =>
+        {
+            var transport = new InMemoryFakeAgentTransport { Initialized = initialized };
+            transports.Add(transport);
+            return transport;
+        });
+        return new AwAcpSessionController(
+            new AwAgentGuiTabState { AgentId = "claude", AgentName = "Claude", WorkingDirectory = session.Paths.Root },
+            factory,
+            settings: session.Settings,
+            timeProvider: clock,
+            itemId: "item-idle-hour");
+    }
+
+    [Fact]
+    public async Task Hour_timeout_counts_from_leaving_the_tab_and_spares_visible_sessions()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var clock = new ControllableTimeProvider(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero));
+        await using var controller = CreateIdleController(session, clock, []);
+        await controller.EnsureStartedAsync(cancellationToken: ct);
+        var hour = TimeSpan.FromHours(1);
+
+        clock.Advance(TimeSpan.FromHours(3));
+        Assert.False(await controller.TrySuspendForIdleAsync(hour, ct));
+
+        controller.State.SetHostVisible(false);
+        clock.Advance(TimeSpan.FromMinutes(59));
+        Assert.False(await controller.TrySuspendForIdleAsync(hour, ct));
+
+        clock.Advance(TimeSpan.FromMinutes(1));
+        Assert.True(await controller.TrySuspendForIdleAsync(hour, ct));
+        Assert.True(controller.IsIdleSuspended);
+    }
+
+    [Theory]
+    [InlineData("Bash", true)]
+    [InlineData("ScheduleWakeup", false)]
+    [InlineData("CronCreate", false)]
+    [InlineData("Monitor", false)]
+    public async Task Hour_timeout_spares_agents_whose_process_holds_background_work(string tool, bool isBackground)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var clock = new ControllableTimeProvider(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero));
+        List<InMemoryFakeAgentTransport> transports = [];
+        await using var controller = CreateIdleController(session, clock, transports);
+        await controller.EnsureStartedAsync(cancellationToken: ct);
+        controller.State.SetHostVisible(false);
+
+        // The agent reports the call as completed right away although its process keeps the work.
+        transports[0].Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+        {
+            ToolCallId = "bg-1",
+            Name = tool,
+            Status = "completed",
+            IsBackground = isBackground,
+        }));
+
+        clock.Advance(TimeSpan.FromHours(2));
+        Assert.False(await controller.TrySuspendForIdleAsync(TimeSpan.FromHours(1), ct));
+        clock.Advance(TimeSpan.FromDays(7));
+        Assert.True(await controller.TrySuspendForIdleAsync(TimeSpan.FromHours(1), ct));
+
+        // The new process holds nothing yet.
+        await controller.ResumeFromIdleAsync(ct);
+        clock.Advance(TimeSpan.FromHours(1));
+        Assert.True(await controller.TrySuspendForIdleAsync(TimeSpan.FromHours(1), ct));
+    }
+
+    [Theory]
+    [InlineData(false, false, false)]
+    [InlineData(true, false, true)]
+    [InlineData(false, true, true)]
+    public async Task Idle_session_is_only_suspended_when_the_agent_can_reopen_it(bool load, bool resume, bool expected)
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var clock = new ControllableTimeProvider(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero));
+        var initialized = new AcpInitializeResult();
+        initialized.AgentCapabilities.LoadSession = load;
+        initialized.AgentCapabilities.SessionCapabilities.SupportsResume = resume;
+        await using var controller = CreateIdleController(session, clock, [], initialized);
+        await controller.EnsureStartedAsync(cancellationToken: ct);
+        controller.State.SetHostVisible(false);
+
+        clock.Advance(TimeSpan.FromDays(30));
+        Assert.Equal(expected, await controller.TrySuspendForIdleAsync(TimeSpan.FromHours(1), ct));
+        Assert.Equal(!expected, controller.IsConnected);
+    }
+
+    [Fact]
+    public async Task Peer_message_wakes_an_idle_suspended_session()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        var clock = new ControllableTimeProvider(new DateTimeOffset(2026, 12, 1, 0, 0, 0, TimeSpan.Zero));
+        List<InMemoryFakeAgentTransport> transports = [];
+        await using var controller = CreateIdleController(session, clock, transports);
+        await controller.EnsureStartedAsync(cancellationToken: ct);
+        var sessionId = controller.ConfiguredResumeSessionId;
+        controller.State.SetHostVisible(false);
+        clock.Advance(TimeSpan.FromHours(1));
+        Assert.True(await controller.TrySuspendForIdleAsync(TimeSpan.FromHours(1), ct));
+
+        Assert.True(await ((ICollabSessionBridge)controller).DeliverCollabPromptAsync("from a peer", cancellationToken: ct));
+
+        Assert.True(controller.IsConnected);
+        Assert.Equal(2, transports.Count);
+        Assert.Equal(sessionId, transports[1].LastStartRequest?.ResumeSessionId);
     }
 
     [Fact]

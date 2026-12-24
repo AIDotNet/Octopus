@@ -3337,6 +3337,8 @@ public enum AppLangResourceKind
     SettingsIdleDisconnectDuration,
     SettingsIdleDisconnectNever,
     SettingsIdleDisconnectDaysFormat,
+    SettingsIdleDisconnectHoursFormat,
+    SettingsIdleDisconnectMinutesFormat,
     AgentGuiStatusIdleSuspended,
     AgentGuiStatusResuming,
     AgentGuiStatusRemoteHandoff,

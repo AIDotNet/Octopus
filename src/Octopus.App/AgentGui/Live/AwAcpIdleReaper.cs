@@ -111,7 +111,7 @@ public sealed class AwAcpIdleReaper : IDisposable
             return;
         }
 
-        // React immediately when the user shortens the timeout (e.g. 7 days -> 3 days).
+        // React immediately when the user shortens the timeout (e.g. 7 days -> 1 hour).
         if (_settings.Current.Terminal.EffectiveAgentIdleDisconnectTimeout() is not null)
         {
             _ = Task.Run(() => SweepOnceAsync(_cts.Token), CancellationToken.None);

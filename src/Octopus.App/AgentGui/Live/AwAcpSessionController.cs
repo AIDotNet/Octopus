@@ -65,6 +65,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     private int _collabDeliveryInFlight;
     private long _lastActivityUtcTicks;
     private bool _isIdleSuspended;
+    private bool _holdsProcessBoundWork;
     private bool _keepAlivePinned;
     private bool _syncingComposerFromController;
     private IReadOnlyList<string>? _customAgentLocationsOverride;
@@ -209,6 +210,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
 
         State.Composer.PropertyChanged += HandleComposerPropertyChanged;
+        State.HostVisibilityChanged += HandleHostVisibilityChanged;
     }
 
     public AwAgentGuiTabState State { get; }
@@ -265,13 +267,53 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
     public void RecordActivity() =>
         Interlocked.Exchange(ref _lastActivityUtcTicks, _timeProvider.GetUtcNow().UtcTicks);
 
+    /// <summary>The idle countdown starts when the user leaves the tab, not at the last turn they were still reading.</summary>
+    private void HandleHostVisibilityChanged(object? sender, bool visible) => RecordActivity();
+
+    /// <summary>
+    /// Remembers work that lives inside the agent process and outlasts its turn. The agent reports these tool calls as
+    /// completed as soon as they are started, so the activity tray cannot tell that they are still running.
+    /// </summary>
+    private void TrackProcessBoundWork(AcpRuntimeEvent evt)
+    {
+        if (evt is not AcpToolCallEvent { IsReplay: false, Update: { } update })
+        {
+            return;
+        }
+
+        var isBackgroundCommand = update is { IsBackground: true, IsSubagentLaunch: false }
+            && string.IsNullOrWhiteSpace(update.SubagentType);
+        if (isBackgroundCommand || IsSchedulingTool(update.Name) || IsSchedulingTool(update.Kind))
+        {
+            Volatile.Write(ref _holdsProcessBoundWork, true);
+        }
+    }
+
+    private static bool IsSchedulingTool(string? name) =>
+        name is "ScheduleWakeup" or "CronCreate" or "Monitor" or "Workflow";
+
+    /// <summary>
+    /// Timeouts below a day only apply to sessions nobody is looking at and whose process holds nothing that would be
+    /// lost with it. Every other session keeps the long timeout.
+    /// </summary>
+    private TimeSpan ResolveIdleThreshold(TimeSpan configured) =>
+        configured < TimeSpan.FromDays(1) && (State.IsHostVisible || Volatile.Read(ref _holdsProcessBoundWork))
+            ? TimeSpan.FromDays(TerminalSettings.DefaultIdleDisconnectDays)
+            : configured;
+
+    /// <summary>False when the agent cannot reopen a session: reconnecting would silently start one without its context.</summary>
+    private bool CanReopenSession() =>
+        _transport?.Initialized?.AgentCapabilities is not { } capabilities
+        || capabilities.LoadSession
+        || capabilities.SessionCapabilities.SupportsResume;
+
     /// <summary>
     /// Returns true when the session is connected, idle, and safe to suspend without interrupting active turns,
     /// queued prompts, pending approvals/elicitations, or running background activities (#431).
     /// </summary>
     public bool CanSuspendForIdle()
     {
-        if (_disposed || !IsConnected || IsIdleSuspended || KeepAlivePinned)
+        if (_disposed || !IsConnected || IsIdleSuspended || KeepAlivePinned || !CanReopenSession())
         {
             return false;
         }
@@ -338,7 +380,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
 
         var elapsed = _timeProvider.GetUtcNow() - LastActivityAt;
-        if (elapsed < idleThreshold)
+        if (elapsed < ResolveIdleThreshold(idleThreshold))
         {
             return false;
         }
@@ -352,7 +394,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 return false;
             }
 
-            if (_timeProvider.GetUtcNow() - LastActivityAt < idleThreshold)
+            if (_timeProvider.GetUtcNow() - LastActivityAt < ResolveIdleThreshold(idleThreshold))
             {
                 return false;
             }
@@ -1254,7 +1296,13 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         var acceptReplay = !preserveExistingTimeline && (State.Messages.Count == 0 || hasReplaceablePreHydration);
         Bridge.BeginHistoryReplay(generation, acceptReplay, replaceExistingOnNonEmptyReplay: hasReplaceablePreHydration);
 
-        void OnTransportEvent(AcpRuntimeEvent evt) => Bridge.EnqueueEvent(evt, generation);
+        Volatile.Write(ref _holdsProcessBoundWork, false);
+        void OnTransportEvent(AcpRuntimeEvent evt)
+        {
+            TrackProcessBoundWork(evt);
+            Bridge.EnqueueEvent(evt, generation);
+        }
+
         transport.EventReceived += OnTransportEvent;
         _transport = transport;
         _transportEventHandler = OnTransportEvent;
@@ -2973,6 +3021,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
         _disposed = true;
         State.Composer.PropertyChanged -= HandleComposerPropertyChanged;
+        State.HostVisibilityChanged -= HandleHostVisibilityChanged;
         _settings?.Changed -= HandleSettingsChanged;
 
         Bridge.TitleUpdated -= HandleBridgeTitleUpdated;
@@ -3013,7 +3062,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     private async Task<bool> DeliverCollabPromptInternalAsync(string promptText, CancellationToken cancellationToken)
     {
-        if (_disposed || !IsConnected)
+        // A session suspended for being idle still takes messages: sending the prompt reconnects it.
+        if (_disposed || (!IsConnected && !IsIdleSuspended))
         {
             return false;
         }

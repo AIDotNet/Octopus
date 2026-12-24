@@ -3278,10 +3278,12 @@
     <unit id="CloudDesktopSyncClipboard"><segment><source>Send Clipboard</source><target state="translated">同步剪贴板</target></segment></unit>
     <unit id="CloudDesktopTrafficNotice"><segment><source>Remote desktop traffic counts toward your plan's cloud and relay traffic usage.</source><target state="translated">远程桌面流量将正常计入当前套餐的云端与中继流量用量。</target></segment></unit>
     <unit id="SettingsAutoDisconnectIdleAgents"><segment><source>Auto-disconnect idle ACP sessions</source><target state="translated">空闲自动断开 ACP 会话</target></segment></unit>
-    <unit id="SettingsAutoDisconnectIdleAgentsHint"><segment><source>Disconnects inactive background ACP agent processes to free memory and handles without deleting session history. Reopening a tab or sending a message resumes automatically.</source><target state="translated">仅断开后台长期无活动的 ACP 智能体子进程以释放内存和句柄，不删除会话记录；重新点开标签或发消息时自动恢复会话。</target></segment></unit>
+    <unit id="SettingsAutoDisconnectIdleAgentsHint"><segment><source>Disconnects inactive background ACP agent processes to free memory and handles without deleting session history. Reopening a tab or sending a message resumes automatically. Below one day, visible tabs and agents that started background commands or scheduled wakeups are kept for 7 days.</source><target state="translated">仅断开后台长期无活动的 ACP 智能体子进程以释放内存和句柄，不删除会话记录；重新点开标签或发消息时自动恢复会话。时长短于一天时，正在显示的标签，以及启动过后台命令或定时唤醒的智能体，仍保留 7 天。</target></segment></unit>
     <unit id="SettingsIdleDisconnectDuration"><segment><source>Idle disconnect timeout</source><target state="translated">空闲断开时长</target></segment></unit>
     <unit id="SettingsIdleDisconnectNever"><segment><source>Never</source><target state="translated">永不</target></segment></unit>
     <unit id="SettingsIdleDisconnectDaysFormat"><segment><source>{0} days</source><target state="translated">{0} 天</target></segment></unit>
+    <unit id="SettingsIdleDisconnectHoursFormat"><segment><source>{0} h</source><target state="translated">{0} 小时</target></segment></unit>
+    <unit id="SettingsIdleDisconnectMinutesFormat"><segment><source>{0} min</source><target state="translated">{0} 分钟</target></segment></unit>
     <unit id="AgentGuiStatusIdleSuspended"><segment><source>Suspended (idle) · click or send to resume</source><target state="translated">已因空闲休眠 · 点击或发送消息恢复</target></segment></unit>
     <unit id="AgentGuiStatusResuming"><segment><source>Resuming session…</source><target state="translated">正在恢复会话…</target></segment></unit>
     <unit id="AgentGuiStatusRemoteHandoff"><segment><source>Handed off to remote device · click or send to resume</source><target state="translated">已交接至远程设备 · 点击或发送消息恢复</target></segment></unit>
