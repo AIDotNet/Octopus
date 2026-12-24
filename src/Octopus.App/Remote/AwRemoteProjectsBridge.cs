@@ -389,7 +389,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
                 _explorerState.WorkspaceBranchBanner = null;
                 _explorerState.RootFiles.Clear();
                 _explorerState.NameSearchResults = [];
-                _explorerState.GitRepositories.Clear();
+                _explorerState.ReplaceGitRepositories([]);
                 _explorerState.SearchResults.Clear();
                 _explorerState.SearchError = null;
                 _explorerState.IsSearchTruncated = false;
@@ -442,12 +442,7 @@ public sealed class AwRemoteProjectsBridge : IDisposable
 
                 using (_explorerState.BeginBatchUpdate())
                 {
-                    _explorerState.GitRepositories.Clear();
-                    foreach (var group in groups)
-                    {
-                        _explorerState.GitRepositories.Add(group);
-                    }
-
+                    _explorerState.ReplaceGitRepositories(groups);
                     _explorerState.WorkspaceBranchBanner = groups.FirstOrDefault()?.Branch;
                     _explorerState.RootFiles.Clear();
                     foreach (var node in nodes)

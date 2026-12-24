@@ -146,6 +146,8 @@ public sealed class AwExplorerPanelView : Component
 
     public Action<AwGitRepositoryGroup>? OnToggleGitBranchGraph { get; set; }
 
+    public Action<AwGitRepositoryGroup>? OnLoadMoreGitBranchGraph { get; set; }
+
     public Action<AwGitRepositoryGroup>? OnContinueGitOperation { get; set; }
 
     public Action<AwGitRepositoryGroup>? OnAbortGitOperation { get; set; }
@@ -383,6 +385,7 @@ public sealed class AwExplorerPanelView : Component
         OnCreateGitPullRequest = o.OnCreateGitPullRequest;
         OnOpenGitPullRequest = o.OnOpenGitPullRequest;
         OnToggleGitBranchGraph = o.OnToggleGitBranchGraph;
+        OnLoadMoreGitBranchGraph = o.OnLoadMoreGitBranchGraph;
         OnContinueGitOperation = o.OnContinueGitOperation;
         OnAbortGitOperation = o.OnAbortGitOperation;
         OnSkipGitOperation = o.OnSkipGitOperation;
@@ -1060,6 +1063,7 @@ public sealed class AwExplorerPanelView : Component
                 OnCreatePullRequest = OnCreateGitPullRequest,
                 OnOpenPullRequest = OnOpenGitPullRequest,
                 OnToggleBranchGraph = OnToggleGitBranchGraph,
+                OnLoadMoreBranchGraph = OnLoadMoreGitBranchGraph,
                 OnContinueOperation = OnContinueGitOperation,
                 OnAbortOperation = OnAbortGitOperation,
                 OnSkipOperation = OnSkipGitOperation,
@@ -1480,7 +1484,6 @@ public sealed class AwExplorerPanelView : Component
             repo.StagedChanges.CollectionChanged -= HandleGitRepoCollectionChanged;
             repo.UnstagedChanges.CollectionChanged -= HandleGitRepoCollectionChanged;
             repo.CommitEntries.CollectionChanged -= HandleGitRepoCollectionChanged;
-            repo.BranchGraphCommits.CollectionChanged -= HandleGitRepoCollectionChanged;
         }
 
         _subscribedRepos.Clear();
@@ -1495,7 +1498,6 @@ public sealed class AwExplorerPanelView : Component
             repo.StagedChanges.CollectionChanged += HandleGitRepoCollectionChanged;
             repo.UnstagedChanges.CollectionChanged += HandleGitRepoCollectionChanged;
             repo.CommitEntries.CollectionChanged += HandleGitRepoCollectionChanged;
-            repo.BranchGraphCommits.CollectionChanged += HandleGitRepoCollectionChanged;
             _subscribedRepos.Add(repo);
         }
     }

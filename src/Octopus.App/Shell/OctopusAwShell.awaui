@@ -557,13 +557,14 @@
                                                      OnStashPopGitRepository="@(repo => _ = explorerRuntime.StashPopGitAsync(repo))"
                                                      OnCreateGitPullRequest="@(repo => { _ = explorerRuntime.PromptCreatePullRequestAsync(); })"
                                                      OnToggleGitBranchGraph="@(repo => _ = explorerRuntime.ToggleGitBranchGraphAsync(repo))"
+                                                     OnLoadMoreGitBranchGraph="@(repo => _ = explorerRuntime.LoadMoreGitBranchGraphAsync(repo))"
                                                      OnContinueGitOperation="@(repo => _ = explorerRuntime.ContinueGitOperationAsync(repo))"
                                                      OnAbortGitOperation="@(repo => _ = explorerRuntime.AbortGitOperationAsync(repo))"
                                                      OnSkipGitOperation="@(repo => _ = explorerRuntime.SkipGitRebaseAsync(repo))"
                                                      OnResolveGitConflictUseOurs="@((repo, change) => _ = explorerRuntime.ResolveGitConflictOursAsync(repo, change.Path))"
                                                      OnResolveGitConflictUseTheirs="@((repo, change) => _ = explorerRuntime.ResolveGitConflictTheirsAsync(repo, change.Path))"
                                                      OnOpenGitThreeWayMerge="@((repo, change) => _ = explorerRuntime.OpenGitConflictMergeAsync(repo, change.Path))"
-                                                     OnToggleCommitFiles="@((repo, commit) => _ = explorerRuntime.LoadGitCommitFilesAsync(repo, commit.Hash))"
+                                                     OnToggleCommitFiles="@((repo, commit) => _ = explorerRuntime.LoadGitCommitFilesAsync(repo, commit))"
                                                      OnOpenCommitFileDiff="@((repo, commit, file) => _ = explorerRuntime.OpenGitCommitFileDiffAsync(repo, commit.Hash, file))"
                                                      OnLoadMoreCommits="@(repo => _ = explorerRuntime.LoadMoreGitCommitsAsync(repo))" />
                             </div>
