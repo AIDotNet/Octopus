@@ -1227,7 +1227,16 @@
         {
             if (row.GetAttribute("class")?.EndsWith(" current", StringComparison.Ordinal) == true)
             {
-                _ = list.ScrollController.ScrollIntoView(row);
+                // Instant, so the panel opens in place instead of travelling through a long list.
+                var view = list.GetBoundingRect();
+                var rect = row.GetBoundingRect();
+                if (rect.Y < view.Y || rect.Y + rect.Height > view.Y + view.Height)
+                {
+                    var scroll = list.ScrollController;
+                    var centred = scroll.OffsetY + rect.Y - view.Y - ((view.Height - rect.Height) * 0.5);
+                    scroll.JumpTo(0.0, Math.Clamp(centred, 0.0, Math.Max(0.0, scroll.MaxOffset.Y)));
+                }
+
                 return;
             }
         }

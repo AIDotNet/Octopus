@@ -19,10 +19,15 @@ public sealed class PromptTocTests
         OpenToc(handle);
         Assert.Equal(PromptCount, All(handle, "prompt-toc-entry").Count);
 
-        Click(handle, All(handle, "prompt-toc-entry")[2]);
+        Click(handle, All(handle, "prompt-toc-entry")[9]);
         session.PumpFrames(20);
 
-        Assert.Equal([3], RenderedHighlight(handle));
+        Assert.Equal([10], RenderedHighlight(handle));
+        AssertAtJumpLine(handle, PromptId(10));
+
+        // Far from the end, where no row has been measured yet.
+        state.FilteredPromptEntries[2].Jump();
+        session.PumpFrames(30);
         AssertAtJumpLine(handle, PromptId(3));
     }
 
@@ -81,11 +86,11 @@ public sealed class PromptTocTests
         state.Messages.Add(Prompt(PromptCount + 1));
         using var handle = Mount(session, state);
         OpenToc(handle);
-        Click(handle, All(handle, "prompt-toc-entry")[2]);
+        Click(handle, All(handle, "prompt-toc-entry")[9]);
         session.PumpFrames(20);
         Assert.False(Timeline(handle).IsPinnedToBottom);
 
-        for (var i = 3; i <= PromptCount; i++)
+        for (var i = 10; i <= PromptCount; i++)
         {
             state.NextPrompt();
             session.PumpFrames(8);
