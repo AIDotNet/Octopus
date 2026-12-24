@@ -219,6 +219,17 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
 
     public AwPluginRuntimeHost? PluginHost { get; init; }
 
+    /// <summary>Where this session reports its speed, token and context figures; null reports nothing.</summary>
+    public ISessionTelemetryService? Telemetry
+    {
+        get;
+        init
+        {
+            field = value;
+            Bridge.Telemetry = value is null ? null : new AwSessionTelemetryReporter(value, ItemId, State, _timeProvider);
+        }
+    }
+
     public string? ProjectId { get; init; }
 
     /// <summary>Usage budget circuit breaker consulted before every turn; null leaves turns ungated.</summary>
@@ -1303,6 +1314,8 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
             Bridge.EnqueueEvent(evt, generation);
         }
 
+        // Only now: releasing a headless conversation of the same item above removed the item's telemetry.
+        Bridge.Telemetry?.Register();
         transport.EventReceived += OnTransportEvent;
         _transport = transport;
         _transportEventHandler = OnTransportEvent;
@@ -2567,6 +2580,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
 
         await DisposeTransportAsync().ConfigureAwait(false);
+        Bridge.Telemetry?.Remove();
         _customAgentPrompt.Reset();
         ConfiguredResumeSessionId = null;
 
@@ -2831,6 +2845,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
 
         await DisposeTransportAsync().ConfigureAwait(false);
+        Bridge.Telemetry?.Remove();
         _customAgentPrompt.Reset();
         ConfiguredResumeSessionId = null;
         PendingHandoffContext = null;
@@ -3050,6 +3065,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
         }
 
         await DisposeTransportAsync().ConfigureAwait(false);
+        Bridge.Telemetry?.Remove();
         if (_activityService is not null)
         {
             PostOnUi(() => _activityService.ReportExit(ItemId));

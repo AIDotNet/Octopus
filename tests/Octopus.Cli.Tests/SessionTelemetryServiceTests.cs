@@ -23,6 +23,25 @@ public sealed class SessionTelemetryServiceTests
     }
 
     [Fact]
+    public void Figures_from_another_computer_are_shown_until_the_session_runs_here()
+    {
+        using var source = new SessionTelemetryService();
+        source.RecordTurnComplete("item", "claude", "Claude", "m", new AcpUsage { InputTokens = 60, OutputTokens = 40, TotalTokens = 100 }, 2);
+        using var service = new SessionTelemetryService();
+        service.SetActiveItem("item");
+        var raised = 0;
+        service.Changed += (_, _) => raised++;
+
+        service.ReportSnapshot(source.Get("item")!);
+
+        Assert.Equal(100, service.Active?.TotalTokens);
+        Assert.Equal(1, raised);
+
+        service.RegisterSession("item", "claude", "Claude", "m");
+        Assert.Equal(0, service.Active?.TotalTokens);
+    }
+
+    [Fact]
     public void Live_streaming_tps_ignores_long_tool_pauses_between_bursts()
     {
         var clock = new FakeTimeProvider();

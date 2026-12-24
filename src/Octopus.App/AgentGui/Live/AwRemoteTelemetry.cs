@@ -1,4 +1,5 @@
 using System.Globalization;
+using Octopus.App.Activity;
 using Octopus.Remote.Protocol;
 
 namespace Octopus.App.AgentGui.Live;
@@ -30,6 +31,38 @@ internal static class AwRemoteTelemetry
             ? string.Create(CultureInfo.InvariantCulture, $"{(string.IsNullOrWhiteSpace(telemetry.CostCurrency) ? "USD" : telemetry.CostCurrency)} {cost:0.####}")
             : string.Empty;
     }
+
+    /// <summary>What plugins get for a remote session. The wire has no figures for the last turn alone, so those stay zero.</summary>
+    public static SessionTelemetrySnapshot ToSnapshot(string itemId, AwAgentGuiTabState session, AcpTelemetryMessage telemetry) => new(
+        itemId,
+        session.AgentId,
+        string.IsNullOrWhiteSpace(telemetry.AgentName) ? session.AgentName : telemetry.AgentName,
+        telemetry.ModelId,
+        telemetry.IsStreaming,
+        telemetry.CurrentTps ?? 0,
+        telemetry.AverageTps ?? 0,
+        telemetry.IsTpsEstimated,
+        telemetry.CacheHitRate,
+        telemetry.SessionCacheHitRate,
+        LastInputTokens: 0,
+        LastOutputTokens: 0,
+        LastThoughtTokens: 0,
+        LastCachedReadTokens: 0,
+        LastCachedWriteTokens: 0,
+        LastTotalTokens: 0,
+        telemetry.LastTurnDurationSeconds ?? 0,
+        telemetry.InputTokens,
+        telemetry.OutputTokens,
+        telemetry.ThoughtTokens,
+        telemetry.CachedTokens,
+        TotalCachedWriteTokens: 0,
+        telemetry.TotalTokens,
+        telemetry.TurnCount,
+        telemetry.ContextUsed ?? 0,
+        telemetry.ContextSize ?? 0,
+        (double?)telemetry.CostAmount,
+        telemetry.CostCurrency,
+        DateTimeOffset.UtcNow);
 
     private static string Speed(double? tps) =>
         tps is > 0 and { } value ? string.Create(CultureInfo.InvariantCulture, $"{value:0.#} tok/s") : string.Empty;

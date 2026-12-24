@@ -272,6 +272,11 @@ function buildTooltip(s) {
   return lines.join('\n');
 }
 
+/** A remote host reports session totals only, so its last turn is unknown rather than zero. */
+function fmtLastTurn(s, tokens) {
+  return s.lastTotalTokens > 0 ? fmtCount(tokens) : '—';
+}
+
 function refreshStatusBar() {
   if (!barItem) return;
   const s = latest;
@@ -523,15 +528,15 @@ function renderTelemetryPopover() {
   }
   detailRows.push(
     ui.text(t('Token 明细（累计 / 上轮）', 'Tokens (Total / Last Turn)'), { variant: 'caption', color: 'muted' }),
-    metricRow(t('输入 Input', 'Input'), `${fmtCount(s.totalInputTokens)} / ${fmtCount(s.lastInputTokens)}`),
-    metricRow(t('缓存读取 Cache Read', 'Cache Read'), `${fmtCount(s.totalCachedReadTokens)} / ${fmtCount(s.lastCachedReadTokens)}`, s.totalCachedReadTokens > 0 ? 'success' : 'muted')
+    metricRow(t('输入 Input', 'Input'), `${fmtCount(s.totalInputTokens)} / ${fmtLastTurn(s, s.lastInputTokens)}`),
+    metricRow(t('缓存读取 Cache Read', 'Cache Read'), `${fmtCount(s.totalCachedReadTokens)} / ${fmtLastTurn(s, s.lastCachedReadTokens)}`, s.totalCachedReadTokens > 0 ? 'success' : 'muted')
   );
   if (s.totalCachedWriteTokens > 0 || s.lastCachedWriteTokens > 0) {
-    detailRows.push(metricRow(t('缓存写入 Cache Write', 'Cache Write'), `${fmtCount(s.totalCachedWriteTokens)} / ${fmtCount(s.lastCachedWriteTokens)}`));
+    detailRows.push(metricRow(t('缓存写入 Cache Write', 'Cache Write'), `${fmtCount(s.totalCachedWriteTokens)} / ${fmtLastTurn(s, s.lastCachedWriteTokens)}`));
   }
-  detailRows.push(metricRow(t('输出 Output', 'Output'), `${fmtCount(s.totalOutputTokens)} / ${fmtCount(s.lastOutputTokens)}`));
+  detailRows.push(metricRow(t('输出 Output', 'Output'), `${fmtCount(s.totalOutputTokens)} / ${fmtLastTurn(s, s.lastOutputTokens)}`));
   if (s.totalThoughtTokens > 0 || s.lastThoughtTokens > 0) {
-    detailRows.push(metricRow(t('思考 Thought', 'Thought'), `${fmtCount(s.totalThoughtTokens)} / ${fmtCount(s.lastThoughtTokens)}`));
+    detailRows.push(metricRow(t('思考 Thought', 'Thought'), `${fmtCount(s.totalThoughtTokens)} / ${fmtLastTurn(s, s.lastThoughtTokens)}`));
   }
   if (s.lastTurnDurationSeconds > 0) {
     detailRows.push(metricRow(t('上轮耗时', 'Last Turn Duration'), `${s.lastTurnDurationSeconds.toFixed(2)}s`));
