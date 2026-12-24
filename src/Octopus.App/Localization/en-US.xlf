@@ -3456,6 +3456,7 @@
     <unit id="BotCrossHostStatusAuthorized"><segment><source>Authorized</source></segment></unit>
     <unit id="BotCrossHostStatusUnauthorized"><segment><source>Unauthorized</source></segment></unit>
     <unit id="BotCrossHostStatusOffline"><segment><source>Offline</source></segment></unit>
+    <unit id="BotCrossHostStatusNotConnected"><segment><source>Not connected</source></segment></unit>
     <unit id="BotCrossHostStatusUnsupported"><segment><source>Unsupported</source></segment></unit>
     <unit id="BotCrossHostScopeReadOnly"><segment><source>Read-only</source></segment></unit>
     <unit id="BotCrossHostScopeWorkspace"><segment><source>Workspace</source></segment></unit>

@@ -17156,10 +17156,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         if (AwAppHost.IsInitialized)
         {
-            if (AwAppHost.TryGetExisting<RemoteClientRuntime>() is { } client
-                && AwAppHost.TryGetExisting<SystemConnectivityMonitor>() is { } monitor)
+            if (AwAppHost.TryGetExisting<RemoteClientRuntime>() is { } client)
             {
-                _ = Task.Run(() => client.StartNetworkMonitoringAsync(monitor), CancellationToken.None);
+                var monitor = AwAppHost.TryGetExisting<SystemConnectivityMonitor>();
+                _ = Task.Run(() => client.StartDesktopConnectionsAsync(monitor), CancellationToken.None);
             }
 
             if (AwAppHost.TryGetExisting<ISignalHub>() is { } signalHub)

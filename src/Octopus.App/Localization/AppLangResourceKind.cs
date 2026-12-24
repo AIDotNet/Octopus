@@ -3512,6 +3512,7 @@ public enum AppLangResourceKind
     BotCrossHostStatusAuthorized,
     BotCrossHostStatusUnauthorized,
     BotCrossHostStatusOffline,
+    BotCrossHostStatusNotConnected,
     BotCrossHostStatusUnsupported,
     BotCrossHostScopeReadOnly,
     BotCrossHostScopeWorkspace,

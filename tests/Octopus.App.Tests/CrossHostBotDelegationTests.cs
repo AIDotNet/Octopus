@@ -81,6 +81,36 @@ public sealed class CrossHostBotDelegationTests
     }
 
     [Fact]
+    public async Task DiscoverAsync_connects_to_a_paired_host_it_may_dial_and_tells_not_connected_from_offline()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var dir = new TempDir();
+        var transport = new FakeCrossHostTransport();
+        var peer = new FakeCrossHostPeer(
+            supportsExecution: true,
+            bots: [new BotMessage { Id = "bot-b", Name = "Builder", AgentId = "claude" }],
+            agents: [new AgentMessage { Id = "claude", Name = "Claude", SupportsAcp = true, DefaultSurface = ItemSurfaces.Gui }]);
+        transport.AddHost(new CrossHostPeerInfo("desk-online", "Online", IsCloud: false, IsConnected: false), peer);
+        transport.AddHost(new CrossHostPeerInfo("desk-silent", "Silent", IsCloud: false, IsConnected: false), peer: null);
+        transport.AddHost(new CrossHostPeerInfo("cloud-asleep", "Cloud", IsCloud: true, IsConnected: false) { CanConnect = false }, peer);
+        transport.NeverAnswers.Add("desk-silent");
+        using var service = new CrossHostBotDelegationService(
+            new BotDelegationStore(Path.Combine(dir.Path, BotDelegationStore.FileName)),
+            transport,
+            connectTimeout: TimeSpan.FromMilliseconds(100));
+        service.GrantAuthorization("local", "local-coord", "desk-online", "bot-b", BotDelegationScope.ReadOnly);
+
+        var items = (await service.DiscoverAsync("local-coord", ct)).ToDictionary(static i => i.HostId);
+
+        Assert.Equal("bot-b", items["desk-online"].BotId);
+        Assert.Equal(RemoteBotDiscoveryStatus.Authorized, items["desk-online"].Status);
+        Assert.Equal(RemoteBotDiscoveryStatus.HostOffline, items["desk-silent"].Status);
+        Assert.Contains("did not answer", items["desk-silent"].Reason);
+        Assert.Equal(RemoteBotDiscoveryStatus.HostNotConnected, items["cloud-asleep"].Status);
+        Assert.DoesNotContain("cloud-asleep", transport.Dialed);
+    }
+
+    [Fact]
     public async Task DelegateAsync_EnforcesDefaultDenyScopeAndRevocation()
     {
         var ct = TestContext.Current.CancellationToken;
@@ -545,8 +575,15 @@ public sealed class CrossHostBotDelegationTests
 
         public IReadOnlyList<CrossHostPeerInfo> ListPairedHosts() => _hosts;
 
-        public Task<ICrossHostBotPeer?> TryConnectAsync(string hostId, CancellationToken ct) =>
-            Task.FromResult(_peers.GetValueOrDefault(hostId));
+        public HashSet<string> NeverAnswers { get; } = new(StringComparer.Ordinal);
+        public List<string> Dialed { get; } = [];
+
+        public async Task<ICrossHostBotPeer?> TryConnectAsync(string hostId, CancellationToken ct)
+        {
+            Dialed.Add(hostId);
+            if (NeverAnswers.Contains(hostId)) await Task.Delay(Timeout.Infinite, ct);
+            return _peers.GetValueOrDefault(hostId);
+        }
     }
 
     private sealed class FakeCrossHostPeer(

@@ -3457,6 +3457,7 @@
     <unit id="BotCrossHostStatusAuthorized"><segment><source>Authorized</source><target state="translated">已授权</target></segment></unit>
     <unit id="BotCrossHostStatusUnauthorized"><segment><source>Unauthorized</source><target state="translated">未授权</target></segment></unit>
     <unit id="BotCrossHostStatusOffline"><segment><source>Offline</source><target state="translated">离线</target></segment></unit>
+    <unit id="BotCrossHostStatusNotConnected"><segment><source>Not connected</source><target state="translated">未连接</target></segment></unit>
     <unit id="BotCrossHostStatusUnsupported"><segment><source>Unsupported</source><target state="translated">不支持</target></segment></unit>
     <unit id="BotCrossHostScopeReadOnly"><segment><source>Read-only</source><target state="translated">只读</target></segment></unit>
     <unit id="BotCrossHostScopeWorkspace"><segment><source>Workspace</source><target state="translated">工作区</target></segment></unit>

@@ -23,6 +23,7 @@ public sealed partial class BotScheduleMcpServer
                 RemoteBotDiscoveryStatus.Authorized => "authorized",
                 RemoteBotDiscoveryStatus.Unauthorized => "unauthorized",
                 RemoteBotDiscoveryStatus.HostOffline => "host_offline",
+                RemoteBotDiscoveryStatus.HostNotConnected => "host_not_connected",
                 RemoteBotDiscoveryStatus.Unsupported => "unsupported",
                 _ => "unsupported",
             };
@@ -193,7 +194,7 @@ public sealed partial class BotScheduleMcpServer
     [
         Tool(
             "bot_discover_remote",
-            "Discover paired remote and Octopus Cloud hosts and their Bots, reporting each entry as authorized, unauthorized, host_offline, or unsupported.",
+            "Discover paired remote and Octopus Cloud hosts and their Bots, reporting each entry as authorized, unauthorized, host_offline, host_not_connected (this computer has no connection to it; it may be online), or unsupported.",
             new JsonObject { ["type"] = "object", ["properties"] = new JsonObject() }),
         Tool(
             "bot_delegate_remote",

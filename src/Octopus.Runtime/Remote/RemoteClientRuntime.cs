@@ -127,6 +127,23 @@ public sealed class RemoteClientRuntime : RemoteHostConnections
         }
     }
 
+    /// <summary>
+    /// Called once by the desktop app: watches the network, then connects to the paired computers and keeps retrying the
+    /// ones that are off, so their shared Bots show up without opening each host by hand (#493).
+    /// </summary>
+    internal async Task StartDesktopConnectionsAsync(SystemConnectivityMonitor? monitor)
+    {
+        if (monitor is not null)
+        {
+            await StartNetworkMonitoringAsync(monitor).ConfigureAwait(false);
+        }
+
+        FollowPairedHosts();
+    }
+
+    /// <summary>Dialing a cloud host wakes it, so only the cloud auto-start setting decides about those.</summary>
+    protected override bool ShouldFollow(string hostId) => !IsCloudHost(hostId);
+
     // Called once by the desktop app, before connecting the current project. With no saved hosts,
     // defer OS hooks and interface enumeration until the first pairing.
     internal Task StartNetworkMonitoringAsync(SystemConnectivityMonitor monitor)
