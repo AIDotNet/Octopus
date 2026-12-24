@@ -98,6 +98,10 @@ public class CatalogTests
         Assert.Equal(AgentCliMcpModes.CopilotConfig, Builtins.Get("copilot").CliMcp?.Mode);
         Assert.Equal("1.0.88", Builtins.Get("copilot").CliMcp?.MinVersion);
         Assert.Equal(["--reasoning-effort", "{value}"], Builtins.Get("copilot").Capabilities.Effort?.Args);
+        Assert.Equal(AgentCliMcpModes.PiExtension, Builtins.Get("pi").CliMcp?.Mode);
+        Assert.Equal("0.99.0", Builtins.Get("pi").CliMcp?.MinVersion);
+        Assert.Equal("https://github.com/earendil-works/pi", Builtins.Get("pi").Homepage);
+        Assert.Contains(Builtins.Get("pi").Detect!.InstallHints, h => h.Command.Contains("@earendil-works/pi-coding-agent", StringComparison.Ordinal));
 
         var gemini = Builtins.Get("gemini").CliMcp;
         var agy = Builtins.Get("agy").CliMcp;

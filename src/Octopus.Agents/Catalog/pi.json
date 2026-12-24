@@ -3,13 +3,13 @@
   "id": "pi",
   "name": "Pi",
   "icon": "pi",
-  "homepage": "https://github.com/badlogic/pi-mono",
+  "homepage": "https://github.com/earendil-works/pi",
   "verified": false,
   "detect": {
     "executables": ["pi"],
     "versionArgs": ["--version"],
     "versionRegex": "(\\d+\\.\\d+\\.\\d+)",
-    "installHints": [{ "kind": "npm", "command": "npm i -g @mariozechner/pi-coding-agent" }]
+    "installHints": [{ "kind": "npm", "command": "npm i -g @earendil-works/pi-coding-agent" }]
   },
   "capabilities": {
     "model": {
@@ -34,6 +34,11 @@
       "allowCustom": true
     },
     "extraArgs": true
+  },
+  "cliMcp": {
+    "mode": "piExtension",
+    "minVersion": "0.99.0",
+    "note": "Pi >= 0.99.0 supports built-in MCP and pi.registerMcpServer() via --extension without writing ~/.pi/agent/mcp.json."
   },
   "acp": {
     "mode": "adapter",
