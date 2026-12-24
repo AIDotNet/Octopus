@@ -2776,17 +2776,7 @@ public sealed class AwPluginMarketplaceState : IDisposable
         _ => $"{bytes / (1024.0 * 1024.0):0.#} MB",
     };
 
-    private static string? ResolveBuiltinSkillDirectory()
-    {
-        var beside = Path.Combine(AppContext.BaseDirectory, "BuiltinSkills", PluginSkillInstaller.SkillName);
-        if (Directory.Exists(beside))
-        {
-            return beside;
-        }
-
-        var bundle = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "Resources", "BuiltinSkills", PluginSkillInstaller.SkillName));
-        return Directory.Exists(bundle) ? bundle : null;
-    }
+    private static string? ResolveBuiltinSkillDirectory() => AgentGui.AwBuiltinSkills.DirectoryOf(PluginSkillInstaller.SkillName);
 
     private static string? ResolveUserHomeDirectory()
     {

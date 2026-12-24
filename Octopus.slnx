@@ -36,6 +36,7 @@
     <Project Path="tests/Octopus.Agents.Tests/Octopus.Agents.Tests.csproj" />
     <Project Path="tests/Octopus.App.Tests/Octopus.App.Tests.csproj" />
     <Project Path="tests/Octopus.Cli.Tests/Octopus.Cli.Tests.csproj" />
+    <Project Path="tests/Octopus.Core.Tests/Octopus.Core.Tests.csproj" />
     <Project Path="tests/Octopus.FileSystem.Tests/Octopus.FileSystem.Tests.csproj" />
     <Project Path="tests/Octopus.Git.Tests/Octopus.Git.Tests.csproj" />
     <Project Path="tests/Octopus.Localization.Generator.Tests/Octopus.Localization.Generator.Tests.csproj" />

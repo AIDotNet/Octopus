@@ -24,6 +24,7 @@ Always read `references/permissions.md` and `references/api.md` before writing c
   skills/<slug>/       # Optional bundled Agent Skills (each with SKILL.md)
     SKILL.md
   agents/*.json        # Optional custom agent definitions
+  fleet/*/asset.json   # Optional device looks and rooms for the fleet workbench
   assets/*             # Optional icons / images
   README.md            # Displayed in the Octopus Marketplace
 ```

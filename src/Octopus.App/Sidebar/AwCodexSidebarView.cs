@@ -1,5 +1,6 @@
 using AwA.Arc;
 using AwAUI.UI;
+using Octopus.App.Fleet;
 using Octopus.App.Shell;
 using Octopus.App.Localization;
 using ArcButton = AwA.Arc.Button;
@@ -227,6 +228,18 @@ public sealed class AwCodexSidebarView : Component
                 Style = "display:flex;flex-direction:row;align-items:center;justify-content:flex-end;padding-top:6px;border-top:1px solid var(--arc-border-subtle);",
                 Children =
                 [
+                    // The rail with its button is hidden in this layout.
+                    new ArcButton
+                    {
+                        Variant = ButtonVariant.Ghost,
+                        Size = ControlSize.Small,
+                        OnClick = _ => state?.RequestFleet(),
+                        Children =
+                        [
+                            new Svg(FleetText.Fleet) { Style = "width:13px;height:13px;margin-right:4px;" },
+                            new Text(AppLangResources.Get(AppLangResourceKind.Fleet)),
+                        ],
+                    },
                     new ArcButton
                     {
                         Variant = ButtonVariant.Ghost,

@@ -1,5 +1,6 @@
 using System.Collections.Concurrent;
 using Octopus.App.AgentGui;
+using Octopus.App.Collab;
 using Octopus.App.Common.Icons;
 using Octopus.App.Composition;
 using Octopus.App.Localization;
@@ -8,6 +9,7 @@ using Octopus.App.Services.Workspaces;
 using Octopus.App.Sidebar;
 using Octopus.App.Workspace;
 using Octopus.Core.Agents;
+using Octopus.Core.Fleet;
 using Octopus.Core.Projects;
 using Octopus.Remote.Client;
 using Octopus.Remote.Protocol;
@@ -225,6 +227,7 @@ public sealed partial class AwWorkbenchRuntime
     private static void CarryDraft(AwComposerState from, AwComposerState to)
     {
         to.InputText = from.InputText;
+        to.SetSkills(from.Skills);
         foreach (var attachment in from.Attachments) to.AddAttachment(attachment);
         foreach (var quote in from.Quotes) _ = to.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
         to.SelectPermission(from.SelectedPermissionId);
@@ -235,6 +238,8 @@ public sealed partial class AwWorkbenchRuntime
     {
         var state = draft.State;
         var composer = state.Composer;
+        composer.CanUseSkills = false;
+        composer.SetSkills(null);
         state.WorkingDirectory = SessionBaseDirectory(project, item);
         state.StreamRevealEffect = _themeService.StreamRevealEffect;
         state.StreamRevealUnit = _themeService.StreamRevealUnit;
@@ -519,6 +524,20 @@ public sealed partial class AwWorkbenchRuntime
         void ShowStage(AppLangResourceKind stage) =>
             RunOnUi(() => composer.DevicePicker.ShowStatus(AppLangResources.Get(stage), isBusy: true));
 
+        // The first message to a production machine is confirmed like every other piece of work sent there.
+        if (_settings.Current.Fleet.ZoneOf(DeviceKeys.Remote(draft.HostId)) == FleetZone.Production
+            && (AwAppHost.TryGet<IDeviceDispatchGate>() is not { } gate
+                || !await gate.ConfirmAsync(
+                    new DeviceDispatchRequest(
+                        draft.HostId, draft.HostName, item.Id, item.DisplayTitle, agent.Id,
+                        Remote.AwRemoteProjectsBridge.MapToCorePermission(composer.SelectedPermissionId), payload.RawText ?? payload.Text, IsFollowUp: false),
+                    ct).ConfigureAwait(false)))
+        {
+            draft.Sending = null;
+            RunOnUi(() => RestoreDeviceDraft(draft, payload, AppLangResources.Get(AppLangResourceKind.FleetGateDeclined)));
+            return;
+        }
+
         ShowStage(AppLangResourceKind.SessionDeviceStageRepository);
         var launch = new AgentLaunchOptions
         {
@@ -610,6 +629,7 @@ public sealed partial class AwWorkbenchRuntime
     private static void PutBack(AwComposerState composer, AwComposerSendPayload payload)
     {
         composer.InputText = payload.RawText ?? payload.Text;
+        composer.SetSkills(payload.Skills);
         composer.ClearAttachments();
         foreach (var attachment in payload.Attachments) composer.AddAttachment(attachment);
         composer.ClearQuotes();

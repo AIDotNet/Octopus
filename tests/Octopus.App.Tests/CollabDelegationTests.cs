@@ -6,6 +6,7 @@ using Octopus.App.Common;
 using Octopus.App.Services;
 using Octopus.App.Services.Workspaces;
 using Octopus.Core.Agents;
+using Octopus.Core.Fleet;
 using Octopus.Core.Projects;
 using Octopus.Git;
 using Octopus.Platform;
@@ -27,6 +28,7 @@ public sealed class CollabDelegationTests : IDisposable
     private readonly InMemoryTestSettingsStore _settings = new();
     private readonly FakeSessionHost _sessions = new();
     private readonly FakeDevices _devices = new();
+    private readonly FakeDispatchGate _gate = new();
     private readonly FakeDeviceWorkspaces _deviceWorkspaces;
     private readonly ProjectService _projects;
     private readonly HeadlessCollabHandler _handler;
@@ -51,7 +53,7 @@ public sealed class CollabDelegationTests : IDisposable
         _deviceWorkspaces = new FakeDeviceWorkspaces(_projects);
         _handler = new HeadlessCollabHandler(
             _projects, new AgentCatalog(_paths), new FakeAgentScanner(), _settings, () => _sessions,
-            git: _gitService, paths: _paths, devices: _devices, deviceWorkspaces: _deviceWorkspaces);
+            git: _gitService, paths: _paths, devices: _devices, deviceWorkspaces: _deviceWorkspaces, dispatchGate: _gate);
     }
 
     private static CancellationToken Ct => TestContext.Current.CancellationToken;
@@ -207,6 +209,81 @@ public sealed class CollabDelegationTests : IDisposable
         Assert.Equal(1, _deviceWorkspaces.Fetches);
         Assert.Equal(ItemActivity.Idle, _devices.Activity["remote-item"]);
     }
+
+    [Fact]
+    public async Task Production_device_gets_nothing_until_the_user_confirms()
+    {
+        AllowDevice();
+        PutDeviceIn(FleetZone.Production);
+
+        var error = await CallAsync("delegate_task", new() { ["prompt"] = "Build", ["device"] = HostId }, expectError: true);
+
+        Assert.Contains("production", Text(error, "error"), StringComparison.Ordinal);
+        Assert.Empty(_devices.Connection.Created);
+        Assert.Empty(_project.Workspaces);
+        Assert.Equal([_lead], _project.Items);
+        var asked = Assert.Single(_gate.Requests);
+        Assert.Equal("Build", asked.Text);
+        Assert.Equal("Lead", asked.CallerTitle);
+        Assert.False(asked.IsFollowUp);
+
+        _gate.Answer = true;
+        _ = await CallAsync("delegate_task", new() { ["prompt"] = "Build", ["device"] = HostId });
+        Assert.Single(_devices.Connection.Created);
+    }
+
+    [Fact]
+    public async Task Follow_up_to_a_production_device_is_confirmed_too()
+    {
+        AllowDevice();
+        var first = await CallAsync("delegate_task", new() { ["prompt"] = "Build", ["device"] = HostId });
+        _devices.Connection.Finish("Done.");
+        _ = await ReplyAsync(Text(first, "thread_id"));
+        Assert.Empty(_gate.Requests);
+        PutDeviceIn(FleetZone.Production);
+
+        _ = await CallAsync("send_message", new() { ["item_id"] = "remote-item", ["message"] = "Now deploy" }, expectError: true);
+
+        Assert.Empty(_devices.Connection.Prompts);
+        Assert.True(Assert.Single(_gate.Requests).IsFollowUp);
+    }
+
+    [Fact]
+    public async Task Lab_device_runs_without_asking_unless_the_agent_chose_a_permission()
+    {
+        AllowDevice();
+        _settings.Update(static s => s.Agents.Collab.DefaultRemotePermission = PermissionModes.Default);
+        PutDeviceIn(FleetZone.Lab);
+
+        _ = await CallAsync("delegate_task", new() { ["prompt"] = "Build", ["device"] = HostId });
+
+        Assert.Equal(PermissionModes.Full, Assert.Single(_devices.Connection.Created).Permission);
+        Assert.Empty(_gate.Requests);
+    }
+
+    [Fact]
+    public async Task Fleet_asset_check_returns_the_mistakes_or_a_picture()
+    {
+        var folder = Directory.CreateDirectory(Path.Combine(_paths.Root, "my-mini")).FullName;
+        var file = Path.Combine(folder, "asset.json");
+        await File.WriteAllTextAsync(file, """{"format":1,"kind":"device"}""", Ct);
+        var bad = await CallAsync("check_fleet_asset", new() { ["path"] = file });
+        Assert.False(bad["valid"]!.GetValue<bool>());
+        Assert.NotEmpty(bad["errors"]!.AsArray());
+        Assert.Null(bad["preview_path"]);
+
+        var asset = FleetAssetCatalog.Builtin.Single(static e => e.Key == "mini").Asset!;
+        await File.WriteAllTextAsync(file, FleetAssetReader.Write(asset with { Id = "my-mini" }), Ct);
+        var good = await CallAsync("check_fleet_asset", new() { ["path"] = folder });
+        Assert.True(good["valid"]!.GetValue<bool>(), good.ToJsonString());
+        Assert.True(new FileInfo(Text(good, "preview_path")).Length > 1000);
+        File.Delete(Text(good, "preview_path"));
+
+        _ = await CallAsync("check_fleet_asset", new() { ["path"] = "asset.json" }, expectError: true);
+    }
+
+    private void PutDeviceIn(FleetZone zone) =>
+        _settings.Update(s => s.Fleet.For(DeviceKeys.Remote(HostId)).ZoneValue = zone);
 
     [Fact]
     public async Task Device_delegation_without_auto_fetch_leaves_the_work_there()
@@ -397,6 +474,19 @@ public sealed class CollabDelegationTests : IDisposable
                 new Dictionary<string, string> { ["PATH"] = Environment.GetEnvironmentVariable("PATH") ?? "" });
     }
 
+    private sealed class FakeDispatchGate : IDeviceDispatchGate
+    {
+        public bool Answer { get; set; }
+
+        public List<DeviceDispatchRequest> Requests { get; } = [];
+
+        public Task<bool> ConfirmAsync(DeviceDispatchRequest request, CancellationToken cancellationToken = default)
+        {
+            Requests.Add(request);
+            return Task.FromResult(Answer);
+        }
+    }
+
     private sealed class FakeDevices : ICollabDevices
     {
         public FakeConnection Connection { get; set; } = new();
@@ -497,6 +587,8 @@ public sealed class CollabDelegationTests : IDisposable
     private sealed class FakeDeviceWorkspaces(ProjectService projects) : IDeviceWorkspaces
     {
         public int Fetches { get; private set; }
+
+        public Task<string?> SendRepositoryAsync(Project project, string hostId, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 
         public static ProjectWorkspace NewWorkspace(string path) => new()
         {

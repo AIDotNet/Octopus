@@ -1,0 +1,30 @@
+@using AwAUI
+@using AwAUI.Graphics
+@using AwAUI.Platform
+@using K = global::Octopus.App.Localization.AppLangResourceKind
+<AwFleetPanelHead State="@State" Title="@FleetText.T(K.FleetTasks)" Revision="@Revision" />
+<div class="fl-panel-body" data-slot="fleet-task-list">
+    @if (State!.Snapshot.Tasks.Count == 0)
+    {
+        <text class="fl-note">@FleetText.T(K.FleetNoTasks)</text>
+    }
+    @foreach (var (name, tasks) in Groups)
+    {
+        <text @key="@name" class="fl-heading">@FleetText.T(name)</text>
+        @foreach (var task in tasks)
+        {
+            <AwFleetTaskRow @key="@task.Id" State="@State" Task="@task" ShowsDevice="true" Revision="@Revision" />
+        }
+    }
+</div>
+
+@code {
+    public FleetWorkbenchState? State { get; set; }
+
+    public int Revision { get; set; }
+
+    private IEnumerable<(K Name, List<FleetTask> Tasks)> Groups =>
+        State!.Snapshot.Tasks
+            .GroupBy(static t => t.NeedsUser ? K.FleetGroupNeedsYou : t.State == FleetTaskState.Done ? K.FleetGroupDone : K.FleetGroupRunning)
+            .Select(static g => (g.Key, g.ToList()));
+}

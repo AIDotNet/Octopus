@@ -815,6 +815,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         _lastSidebarBotMode = false;
         SidebarState.IsPluginMarketplacePinned = _settings.Current.Sidebar.IsPluginMarketplacePinned;
         SidebarState.BotCount = Bots.Count;
+        AwBuiltinSkills.FleetAssetDirectory = FleetAssetDirectory;
 
         SubscribeEvents();
 
@@ -6423,6 +6424,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
     {
         IsSettingsOpen = false;
         SidebarState.IsBotMode = false;
+        LeaveFleetMode();
         IsPluginMarketplaceMode = true;
         SidebarState.IsPluginMarketplaceActive = true;
         SyncActiveDockVisibility();
@@ -7197,6 +7199,14 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             Keywords: "plugins marketplace extensions 插件市场",
             Execute: OpenPluginMarketplace));
         items.Add(new QuickJumpItem(
+            "cmd:fleet",
+            AppLangResources.Get(AppLangResourceKind.Fleet),
+            isZh ? "设备" : "Devices",
+            cmdCategory,
+            QuickJumpItemKind.Command,
+            Keywords: "fleet devices machines canvas room workbench 设备工作台 画布 房间 机器",
+            Execute: OpenFleet));
+        items.Add(new QuickJumpItem(
             "cmd:layout-customizer",
             isZh ? "自定义布局" : "Customize Layout",
             isZh ? "视图" : "View",
@@ -7307,6 +7317,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         _acpIdleReaper?.Dispose();
         _acpIdleReaper = null;
         UnsubscribeEvents();
+        DisposeFleet();
         StopObservingScheduleStore();
         DisposeWorkspaceCleanup();
         DisposeProjectFileWatcher();
@@ -8066,6 +8077,8 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             {
                 state.Composer.InputText = initialLaunch.DraftText;
                 initialLaunch.DraftText = null;
+                state.Composer.SetSkills(initialLaunch.DraftSkill is { } skill ? [skill] : null);
+                initialLaunch.DraftSkill = null;
             }
         }
 
@@ -11946,6 +11959,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         SidebarState.NewSessionRequested += OnSidebarNewSessionRequested;
         SidebarState.SettingsRequested += OnSidebarSettingsRequested;
         SidebarState.PluginMarketplaceRequested += OnSidebarPluginMarketplaceRequested;
+        SidebarState.FleetRequested += OnSidebarFleetRequested;
+        StateChanged += OnFleetSourceChanged;
+        SidebarState.Changed += OnFleetSourceChanged;
+        _projects.Changed += OnFleetSourceChanged;
         SidebarState.PluginMarketplacePinnedChanged += OnSidebarPluginMarketplacePinnedChanged;
         SidebarState.AccountRequested += OnSidebarAccountRequested;
         SidebarState.DeviceCustomizeRequested += OnSidebarDeviceCustomizeRequested;
@@ -11984,6 +12001,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         _subscribedActivityService = ActivityService;
         _subscribedActivityService?.Changed += OnItemActivityChanged;
+        _subscribedActivityService?.Changed += OnFleetSourceChanged;
         _subscribedHeadlessAcpManager = EffectiveHeadlessAcpManager;
         if (_subscribedHeadlessAcpManager is not null)
         {
@@ -12053,6 +12071,10 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         SidebarState.NewSessionRequested -= OnSidebarNewSessionRequested;
         SidebarState.SettingsRequested -= OnSidebarSettingsRequested;
         SidebarState.PluginMarketplaceRequested -= OnSidebarPluginMarketplaceRequested;
+        SidebarState.FleetRequested -= OnSidebarFleetRequested;
+        StateChanged -= OnFleetSourceChanged;
+        SidebarState.Changed -= OnFleetSourceChanged;
+        _projects.Changed -= OnFleetSourceChanged;
         SidebarState.PluginMarketplacePinnedChanged -= OnSidebarPluginMarketplacePinnedChanged;
         SidebarState.AccountRequested -= OnSidebarAccountRequested;
         SidebarState.DeviceCustomizeRequested -= OnSidebarDeviceCustomizeRequested;
@@ -12090,6 +12112,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         SidebarState.SessionMoveEdgeRequested -= OnSidebarSessionMoveEdgeRequested;
 
         _subscribedActivityService?.Changed -= OnItemActivityChanged;
+        _subscribedActivityService?.Changed -= OnFleetSourceChanged;
         _subscribedActivityService = null;
         if (_subscribedHeadlessAcpManager is not null)
         {
@@ -12356,13 +12379,15 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
         _windowHostVisible
         && !SidebarState.IsBotMode
         && !IsPluginMarketplaceMode
-        && !SidebarState.IsPluginMarketplaceActive;
+        && !SidebarState.IsPluginMarketplaceActive
+        && !IsFleetMode;
 
     private bool IsBotWorkspaceEffectivelyVisible() =>
         _windowHostVisible
         && SidebarState.IsBotMode
         && !IsPluginMarketplaceMode
-        && !SidebarState.IsPluginMarketplaceActive;
+        && !SidebarState.IsPluginMarketplaceActive
+        && !IsFleetMode;
 
     private AwBotDockController? ResolveActiveBotDockOrNull()
     {
@@ -12573,6 +12598,11 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
                 SidebarState.IsPluginMarketplaceActive = false;
             }
 
+            if (SidebarState.IsBotMode)
+            {
+                LeaveFleetMode();
+            }
+
             if (_botBridge is not null && _botBridge.IsBotMode != SidebarState.IsBotMode)
             {
                 _botBridge.SetBotMode(SidebarState.IsBotMode);
@@ -12606,6 +12636,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
             SidebarState.IsPluginMarketplaceActive = false;
         }
 
+        LeaveFleetMode();
         _ = SelectProjectAsync(chip.Id);
     }
 

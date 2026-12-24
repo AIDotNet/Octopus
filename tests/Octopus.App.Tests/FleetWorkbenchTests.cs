@@ -1,0 +1,815 @@
+using System.Text;
+using AwA.Arc;
+using AwAUI;
+using AwAUI.Platform;
+using AwAUI.UI;
+using Microsoft.Extensions.DependencyInjection;
+using Microsoft.Extensions.DependencyInjection.Extensions;
+using Octopus.App.Activity;
+using Octopus.App.Composition;
+using Octopus.App.Fleet;
+using Octopus.App.Localization;
+using Octopus.App.Runtime;
+using Octopus.App.Services;
+using Octopus.App.Shell;
+using Octopus.Core.Agents;
+using Octopus.Core.Fleet;
+using Octopus.Core.Projects;
+using Xunit;
+
+namespace Octopus.App.Tests;
+
+/// <summary>The device workbench: the page with a made-up fleet, and its place in the real shell.</summary>
+public sealed class FleetWorkbenchTests
+{
+    [Fact]
+    public void Clicking_a_machine_opens_its_panel_and_a_click_beside_it_closes_the_panel()
+    {
+        using var page = new Page();
+        Assert.Null(page.Find("fleet-panel"));
+
+        page.ClickAt(Head(page.Card(FakeFleetHost.Mini)));
+        Assert.Equal(new FleetDevicePanel(FakeFleetHost.Mini, FleetDeviceTab.Overview), page.State.Panel);
+        Assert.Contains("Mac mini", TextOf(page.Need("fleet-panel")), StringComparison.Ordinal);
+
+        page.ClickAt(new Point(700, 830));
+        Assert.Null(page.State.Panel);
+        Assert.Null(page.Find("fleet-panel"));
+    }
+
+    [Fact]
+    public void Panels_stay_inside_the_window_next_to_every_machine_in_both_scenes()
+    {
+        using var page = new Page(new Size(900, 600));
+        foreach (var scene in new[] { FleetSettings.CanvasScene, FleetSettings.RoomScene })
+        {
+            page.State.SetScene(scene);
+            foreach (var device in page.State.Snapshot.Devices)
+            {
+                page.State.OpenDevice(device.Key);
+                page.Pump();
+                var box = page.Need("fleet-panel").GetBoundingClientRect();
+                Assert.InRange(box.Left, 0, 900 - box.Width);
+                Assert.InRange(box.Top, 0, 600 - box.Height);
+                Assert.True(box.Height > 300);
+            }
+        }
+    }
+
+    [Fact]
+    public void Escape_goes_back_from_a_task_to_the_machine_and_then_closes()
+    {
+        using var page = new Page();
+        page.State.OpenDevice(FakeFleetHost.Mini);
+        page.State.OpenTask("t-ask");
+        page.Pump();
+
+        page.Press(PhysicalKey.Escape);
+        Assert.IsType<FleetDevicePanel>(page.State.Panel);
+        page.Press(PhysicalKey.Escape);
+        Assert.Null(page.State.Panel);
+    }
+
+    [Fact]
+    public void The_only_task_that_needs_an_answer_opens_from_the_toolbar_and_is_answered_there()
+    {
+        using var page = new Page();
+        page.Click(page.Need("fleet-need", "data-state", "NeedsApproval"));
+        Assert.Equal("t-ask", Assert.IsType<FleetTaskPanel>(page.State.Panel).TaskId);
+        var question = page.Need("fleet-approval");
+        Assert.Contains("rm -rf ./dist", TextOf(question), StringComparison.Ordinal);
+
+        page.Click(ButtonWith(question, AppLangResources.Get(AppLangResourceKind.FleetReject)));
+        Assert.Equal(["reject a1"], page.Host.Calls);
+    }
+
+    [Fact]
+    public void Failed_action_is_told_and_nothing_else_happens()
+    {
+        using var page = new Page();
+        page.Host.Error = "The branch is gone.";
+        page.Click(page.Need("fleet-task", "data-task-id", "t-fetch", "fleet-task-action"));
+        Assert.Equal(["fetch t-fetch"], page.Host.Calls);
+        Assert.Contains("The branch is gone.", TextOf(page.Need("fleet-notice")), StringComparison.Ordinal);
+        Assert.Null(page.State.Panel);
+    }
+
+    [Fact]
+    public void Dragging_a_machine_into_the_production_box_makes_the_rule_and_a_locked_layout_does_not()
+    {
+        using var page = new Page();
+        var start = new Point(Center(page.Card(FakeFleetHost.Mini)).X, page.Card(FakeFleetHost.Mini).GetBoundingClientRect().Top + 12);
+        var into = page.Screen(page.State.Canvas.Production.X + 150, page.State.Canvas.Production.Y + 70);
+
+        page.State.SetLocked(true);
+        page.Drag(start, into);
+        Assert.Equal(FleetZone.Standard, page.State.ZoneOf(FakeFleetHost.Mini));
+
+        page.State.SetLocked(false);
+        page.Click(page.Need("fleet-zoom", action: "fleet-zoom-fit"));
+        page.Drag(start, into);
+        Assert.Equal(FleetZone.Production, page.State.ZoneOf(FakeFleetHost.Mini));
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.FleetZoneProductionRule), TextOf(page.Need("fleet-notice")), StringComparison.Ordinal);
+        // Dropped, not clicked.
+        Assert.Null(page.State.Panel);
+    }
+
+    [Fact]
+    public void Session_dropped_on_a_machine_is_sent_with_what_the_user_writes()
+    {
+        using var page = new Page();
+        page.Drag(Center(page.Need("fleet-session", "data-session-id", "s-1")), Center(page.Card(FakeFleetHost.Cloud)));
+        Assert.Equal((FakeFleetHost.Cloud, "s-1"), page.State.Panel is FleetDispatchPanel p ? (p.DeviceKey, p.SessionId) : default);
+
+        page.Click(page.Need("fleet-dispatch-text"));
+        page.Mounted.Root.Input.DispatchTextInput("Finish it");
+        page.Pump();
+        page.Click(page.Need("fleet-dispatch", action: "fleet-dispatch-send"));
+
+        Assert.Equal(new FleetDispatch(FakeFleetHost.Cloud, "p-octopus", "claude", PermissionModes.Default, "Finish it", "s-1"), Assert.Single(page.Host.Dispatched));
+        Assert.Null(page.State.Panel);
+    }
+
+    [Fact]
+    public void Session_dropped_on_a_machine_that_cannot_take_it_goes_nowhere()
+    {
+        using var page = new Page();
+        page.Drag(Center(page.Need("fleet-session", "data-session-id", "s-1")), Center(page.Card(FakeFleetHost.Server)));
+        Assert.Null(page.State.Panel);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.FleetReasonNoOctopus), TextOf(page.Need("fleet-notice")), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Production_shows_the_warning_and_the_lab_runs_without_asking()
+    {
+        using var page = new Page();
+        page.State.SetZone(FakeFleetHost.Mini, FleetZone.Production);
+        page.State.SetZone(FakeFleetHost.Cloud, FleetZone.Lab);
+
+        page.State.OpenDispatch(FakeFleetHost.Mini);
+        page.Pump();
+        Assert.NotNull(page.Find("fleet-production-warning"));
+
+        page.State.OpenDispatch(FakeFleetHost.Cloud);
+        page.Pump();
+        Assert.Null(page.Find("fleet-production-warning"));
+        page.Click(page.Need("fleet-dispatch-text"));
+        page.Mounted.Root.Input.DispatchTextInput("Build");
+        page.Pump();
+        page.Click(page.Need("fleet-dispatch", action: "fleet-dispatch-send"));
+        Assert.Equal(PermissionModes.Full, Assert.Single(page.Host.Dispatched).Permission);
+    }
+
+    [Fact]
+    public void Panning_moves_the_cards_and_a_click_still_finds_them()
+    {
+        using var page = new Page();
+        var before = page.Card(FakeFleetHost.Mini).GetBoundingClientRect();
+        var local = page.Card(DeviceKeys.Local).GetBoundingClientRect();
+        page.Drag(new Point(700, 830), new Point(660, 800));
+
+        var after = page.Card(FakeFleetHost.Mini).GetBoundingClientRect();
+        Assert.Equal((-40f, -30f), (MathF.Round(after.Left - before.Left), MathF.Round(after.Top - before.Top)));
+        Assert.Equal(local.Width, page.Card(DeviceKeys.Local).GetBoundingClientRect().Width, 1f);
+
+        page.ClickAt(Head(page.Card(FakeFleetHost.Mini)));
+        Assert.Equal(FakeFleetHost.Mini, Assert.IsType<FleetDevicePanel>(page.State.Panel).Key);
+    }
+
+    [Theory]
+    [InlineData(FleetSettings.CanvasScene)]
+    [InlineData(FleetSettings.RoomScene)]
+    public void Pinching_zooms_around_the_pointer_and_two_fingers_move_the_page(string scene)
+    {
+        using var page = new Page();
+        page.State.SetScene(scene);
+        page.Pump();
+        var at = new Point(720, 700);
+        string Zoom() => TextOf(page.Need("fleet-zoom"));
+        var before = Zoom();
+
+        page.Wheel(at, 0, -40, KeyModifiers.Control);
+        var zoomed = Zoom();
+        Assert.NotEqual(before, zoomed);
+
+        page.Wheel(at, 30, 20, KeyModifiers.None);
+        Assert.Equal(zoomed, Zoom());
+
+        page.Wheel(at, 0, 40, KeyModifiers.Control);
+        Assert.Equal(before, Zoom());
+    }
+
+    [Fact]
+    public void Icon_of_a_running_task_turns_and_the_others_rest()
+    {
+        using var page = new Page(motion: ArcMotionLevel.Full);
+        VisualProps LookOf(string task) => FindAll(page.Need("fleet-task", "data-task-id", task), "data-slot", "fleet-state-icon").Single().VisualOverride;
+
+        var angles = new HashSet<float>();
+        for (var i = 0; i < 20; i++)
+        {
+            // The clock of the animations is the real one.
+            Thread.Sleep(40);
+            page.Pump();
+            _ = angles.Add(LookOf("t-run").RotationRad);
+        }
+
+        Assert.True(angles.Count > 3, $"Only {angles.Count} positions.");
+        Assert.True(LookOf("t-fail").IsIdentity);
+    }
+
+    [Theory]
+    [InlineData(FleetSettings.CanvasScene)]
+    [InlineData(FleetSettings.RoomScene)]
+    public void Lights_blink_on_a_patch_of_their_own_and_stand_still_without_animations(string scene)
+    {
+        using (var page = new Page(motion: ArcMotionLevel.Full))
+        {
+            // Without running work the lights are all that moves.
+            page.Host.Snapshot = page.Host.Snapshot with { Tasks = [] };
+            page.State.Refresh();
+            page.State.SetScene(scene);
+            Assert.True(page.WaitFor(() => page.Every("fleet-part").Count > 3), "Nothing moves.");
+            Assert.True(page.State.Pulse.IsBeating);
+            page.Run(900);
+
+            var pictures = new HashSet<string>();
+            for (var until = Environment.TickCount64 + 6000; pictures.Count < 4 && Environment.TickCount64 < until;)
+            {
+                page.Run(100);
+                _ = pictures.Add(Convert.ToHexString(System.Security.Cryptography.SHA256.HashData(page.Shot("fleet-view"))));
+            }
+
+            Assert.True(pictures.Count > 3, $"Only {pictures.Count} pictures.");
+        }
+
+        using var still = new Page();
+        still.State.SetScene(scene);
+        still.Run(400);
+        Assert.Empty(still.Every("fleet-part"));
+        // The time of the running task is news, not decoration.
+        Assert.False(still.State.Pulse.IsBeating);
+    }
+
+    [Fact]
+    public void Screen_is_dark_before_the_first_line_is_written()
+    {
+        using var page = new Page(motion: ArcMotionLevel.Full);
+        var tasks = page.Host.Snapshot.Tasks;
+        page.Host.Snapshot = page.Host.Snapshot with { Tasks = [tasks.Single(static t => t.State == FleetTaskState.Running) with { DeviceKey = DeviceKeys.Local }] };
+        page.State.Refresh();
+        page.State.SetScene(FleetSettings.RoomScene);
+        Assert.True(page.WaitFor(() => page.Every("fleet-part").Count > 3), "Nothing moves.");
+        page.Run(900);
+
+        // The patch without the first line lies on the others, which still show the lines before their own.
+        var orders = new List<int>();
+        for (var i = 0; i < page.Every("fleet-part").Count; i++)
+        {
+            if (page.Every("fleet-part")[i].GetAttribute("data-part") is { } name && name.StartsWith("Type", StringComparison.Ordinal))
+            {
+                orders.Add(int.Parse(name["Type".Length..], System.Globalization.CultureInfo.InvariantCulture));
+            }
+        }
+
+        Assert.True(orders.Count > 1);
+        Assert.Equal(orders.OrderDescending(), orders);
+    }
+
+    [Fact]
+    public void Machine_slides_to_its_new_place_and_a_click_finds_it_there_at_once()
+    {
+        using var page = new Page(motion: ArcMotionLevel.Full);
+        page.Run(500);
+        var before = page.Card(FakeFleetHost.Mini).GetBoundingClientRect();
+        page.State.Place(FakeFleetHost.Mini, page.State.Canvas.Cards[FakeFleetHost.Mini] + new System.Numerics.Vector2(0, 300));
+
+        var offset = page.Card(FakeFleetHost.Mini).VisualOverride;
+        Assert.False(offset.IsIdentity);
+        page.Run(700);
+        Assert.True(page.Card(FakeFleetHost.Mini).VisualOverride.IsIdentity);
+        Assert.NotEqual(before, page.Card(FakeFleetHost.Mini).GetBoundingClientRect());
+        page.ClickAt(Head(page.Card(FakeFleetHost.Mini)));
+        Assert.Equal(FakeFleetHost.Mini, Assert.IsType<FleetDevicePanel>(page.State.Panel).Key);
+    }
+
+    [Fact]
+    public void Panel_fades_in_once_and_the_camera_flies_until_the_user_takes_over()
+    {
+        using var page = new Page(motion: ArcMotionLevel.Full);
+        page.Run(500);
+        page.State.OpenDevice(FakeFleetHost.Mini);
+        // Frame by frame: on a busy computer a movement is over after a few slow frames.
+        var faded = false;
+        page.Run(100, () => faded |= page.Find("fleet-panel")?.HasVisualOverride == true);
+        Assert.True(faded);
+        page.Run(500);
+        Assert.False(page.Need("fleet-panel").HasVisualOverride);
+        page.State.OpenDevice(FakeFleetHost.Mini, FleetDeviceTab.Agents);
+        page.Pump();
+        Assert.False(page.Need("fleet-panel").HasVisualOverride);
+        page.State.ClosePanel();
+        page.Pump();
+
+        var zooms = new HashSet<string>();
+        _ = page.Mounted.Root.Input.Activate(page.Need("fleet-zoom", action: "fleet-zoom-in"));
+        page.Run(600, () => zooms.Add(TextOf(page.Need("fleet-zoom"))));
+        Assert.True(zooms.Count > 3, $"Only {zooms.Count} steps.");
+
+        page.Click(page.Need("fleet-zoom", action: "fleet-zoom-fit"));
+        page.Wheel(new Point(720, 700), 0, -10, KeyModifiers.Control);
+        var held = TextOf(page.Need("fleet-zoom"));
+        page.Run(400);
+        Assert.Equal(held, TextOf(page.Need("fleet-zoom")));
+    }
+
+    [Fact]
+    public void New_work_lights_up_once_and_old_work_does_not()
+    {
+        using var page = new Page(motion: ArcMotionLevel.Full);
+        Assert.Empty(page.Every("fleet-fresh"));
+        var task = page.Host.Snapshot.Tasks.Single(static t => t.Id == "t-run");
+        page.Host.Snapshot = page.Host.Snapshot with { Tasks = [.. page.Host.Snapshot.Tasks, task with { Id = "t-new" }] };
+        page.State.Refresh();
+        page.Pump();
+        Assert.Single(page.Every("fleet-fresh"));
+        Assert.False(page.State.TakeFresh("t-new"));
+        Assert.False(page.State.TakeFresh("t-run"));
+    }
+
+    [Fact]
+    public void Curtain_opens_in_both_scenes()
+    {
+        using var page = new Page(motion: ArcMotionLevel.Full);
+        foreach (var scene in new[] { FleetSettings.RoomScene, FleetSettings.CanvasScene })
+        {
+            page.Run(700);
+            page.State.SetScene(scene);
+            // Frame by frame: on a busy computer the curtain is open again after a few slow frames.
+            var closed = 0f;
+            page.Run(200, () => closed = Math.Max(closed, page.Need("fleet-curtain").VisualOverride.Opacity));
+            Assert.True(closed > .3f, $"The curtain was never more closed than {closed}.");
+            Assert.True(page.WaitFor(() => page.Need("fleet-curtain").VisualOverride.Opacity == 0));
+        }
+    }
+
+    [Fact]
+    public void Finished_work_is_fetched_by_dropping_it_on_this_computer_and_only_there()
+    {
+        using var page = new Page();
+        Point Row(string id) => Center(page.Need("fleet-task", "data-task-id", id));
+
+        page.Drag(Row("t-fetch"), Center(page.Card(FakeFleetHost.Mini)));
+        Assert.Empty(page.Host.Calls);
+        Assert.Contains(AppLangResources.Get(AppLangResourceKind.FleetDropFetchFirst), TextOf(page.Need("fleet-notice")), StringComparison.Ordinal);
+
+        page.Drag(Row("t-run"), Head(page.Card(DeviceKeys.Local)));
+        Assert.Empty(page.Host.Calls);
+
+        page.Drag(Row("t-fetch"), Head(page.Card(DeviceKeys.Local)));
+        Assert.Equal(["fetch t-fetch"], page.Host.Calls);
+
+        page.ClickAt(Row("t-fetch"));
+        Assert.Equal("t-fetch", Assert.IsType<FleetTaskPanel>(page.State.Panel).TaskId);
+    }
+
+    [Fact]
+    public void Command_runs_on_an_ssh_host_and_shows_on_its_line()
+    {
+        using var page = new Page();
+        page.State.OpenDevice(FakeFleetHost.Server);
+        page.Pump();
+        var lines = page.State.Lines().Count;
+        page.Click(page.Need("fleet-command"));
+        page.Mounted.Root.Input.DispatchTextInput("df -h");
+        page.Pump();
+        page.Click(page.Need("fleet-panel", action: "fleet-command-run"));
+        Assert.Equal([$"run {FakeFleetHost.Server} df -h"], page.Host.Calls);
+        Assert.Contains((DeviceKeys.Local, FakeFleetHost.Server, FleetTaskState.Running), page.State.Lines());
+
+        page.Host.Command.SetResult(new FleetCommandResult(1, "disk full"));
+        Assert.True(page.WaitFor(() => page.Find("fleet-command-output") is not null));
+        Assert.Contains("disk full", TextOf(page.Need("fleet-command-output")), StringComparison.Ordinal);
+        Assert.Contains("1", TextOf(page.Need("fleet-command-exit")), StringComparison.Ordinal);
+        Assert.Equal(lines, page.State.Lines().Count);
+    }
+
+    [Fact]
+    public void Command_on_a_production_host_is_asked_for_twice_and_can_be_stopped()
+    {
+        using var page = new Page();
+        page.State.SetZone(FakeFleetHost.Server, FleetZone.Production);
+        page.State.OpenDevice(FakeFleetHost.Server);
+        page.Pump();
+        page.Click(page.Need("fleet-command"));
+        page.Mounted.Root.Input.DispatchTextInput("reboot");
+        page.Pump();
+        page.Click(page.Need("fleet-panel", action: "fleet-command-run"));
+        Assert.Empty(page.Host.Calls);
+        Assert.NotNull(page.Find("fleet-production-warning"));
+
+        page.Click(page.Need("fleet-panel", action: "fleet-command-run"));
+        Assert.Single(page.Host.Calls);
+        page.Click(page.Need("fleet-panel", action: "fleet-command-stop"));
+        Assert.True(page.WaitFor(() => page.State.CommandOn(FakeFleetHost.Server)?.Result is { ExitCode: null, Error: not null }));
+    }
+
+    [Fact]
+    public void Agent_is_installed_here_and_its_command_copied_for_another_machine()
+    {
+        using var page = new Page();
+        page.State.OpenDevice(DeviceKeys.Local, FleetDeviceTab.Agents);
+        page.Pump();
+        page.PressButton("fleet-add-agent");
+        Assert.Contains("brew install gemini", TextOf(page.Need("fleet-install-command")), StringComparison.Ordinal);
+        page.PressButton("fleet-install");
+        Assert.Equal(["install gemini"], page.Host.Calls);
+
+        page.State.OpenDevice(FakeFleetHost.Mini, FleetDeviceTab.Agents);
+        page.Pump();
+        page.PressButton("fleet-add-agent");
+        page.PressButton("fleet-copy-install");
+        Assert.Equal("copy npm i -g gemini", page.Host.Calls[^1]);
+    }
+
+    [Fact]
+    public void Turn_has_a_start_only_when_somebody_saw_it_begin()
+    {
+        var time = new FakeClock();
+        var clock = new FleetTurnClock(time);
+        var old = time.GetUtcNow() - TimeSpan.FromDays(1);
+        clock.SeeDevice("here", isOnline: true);
+        Assert.Null(clock.Since("busy at start", "here", true, old));
+        Assert.Null(clock.Since("a", "here", false, old));
+
+        time.Now += TimeSpan.FromMinutes(1);
+        Assert.Equal(time.Now, clock.Since("a", "here", true, old));
+        var began = time.Now;
+        time.Now += TimeSpan.FromMinutes(1);
+        Assert.Equal(began, clock.Since("a", "here", true, old));
+        Assert.Null(clock.Since("busy at start", "here", true, old));
+
+        // A machine that has just connected reports what it has been doing for a while.
+        Assert.Null(clock.Since("far", "there", false, old));
+        clock.SeeDevice("there", isOnline: true);
+        time.Now += TimeSpan.FromSeconds(2);
+        Assert.Null(clock.Since("far", "there", true, old));
+        Assert.Equal(time.Now, clock.Since("new", "there", true, time.Now));
+    }
+
+    private sealed class FakeClock : TimeProvider
+    {
+        public DateTimeOffset Now { get; set; } = new(2026, 12, 24, 12, 0, 0, TimeSpan.Zero);
+
+        public override DateTimeOffset GetUtcNow() => Now;
+    }
+
+    [Fact]
+    public void Report_that_changes_nothing_leaves_the_page_alone()
+    {
+        using var page = new Page();
+        var changes = 0;
+        page.State.Changed += (_, _) => changes++;
+
+        page.State.Refresh();
+        Assert.Equal(0, changes);
+
+        page.Host.WaitingDispatches = 1;
+        page.State.Refresh();
+        Assert.Equal(1, changes);
+        page.Host.Snapshot = page.Host.Snapshot with { Sessions = [] };
+        page.State.Refresh();
+        Assert.Equal(2, changes);
+    }
+
+    [Fact]
+    public void Room_is_painted_with_every_machine_and_again_when_one_moves()
+    {
+        using var page = new Page();
+        page.State.SetScene(FleetSettings.RoomScene);
+        Assert.True(page.WaitFor(() => page.ColorsIn("fleet-view") > 40), "The room did not appear.");
+
+        var cell = page.State.Cells[FakeFleetHost.Mini];
+        var before = page.Shot("fleet-view");
+        page.State.Place(FakeFleetHost.Mini, Enumerable.Range(0, FleetGrid.Columns * FleetGrid.Rows)
+            .Select(static i => (Column: i % FleetGrid.Columns, Row: i / FleetGrid.Columns))
+            .Where(c => c != cell && FleetLayout.CanStandOn(page.State.Room, c.Column, c.Row) && !page.State.Cells.Values.Contains(c))
+            .Select(static c => FleetGrid.Project(c.Column + .5, c.Row + .5)).First());
+        Assert.NotEqual(cell, page.State.Cells[FakeFleetHost.Mini]);
+        Assert.True(page.WaitFor(() => !page.Shot("fleet-view").AsSpan().SequenceEqual(before)));
+    }
+
+    [Fact]
+    public void Look_and_name_change_only_the_chosen_machine()
+    {
+        using var page = new Page();
+        page.State.SetLook(FakeFleetHost.Mini, static l => l.AssetId = "rack");
+        page.State.SetLabel(FakeFleetHost.Mini, "  A name that is much too long for a card  ");
+        Assert.Equal("rack", page.State.AssetOf(FakeFleetHost.Mini).Id);
+        Assert.Equal(24, page.State.NameOf(FakeFleetHost.Mini).Length);
+        Assert.Equal("tower", page.State.AssetOf(FakeFleetHost.Windows).Id);
+
+        page.State.ResetLook(FakeFleetHost.Mini);
+        page.State.SetLabel(FakeFleetHost.Mini, "Mac mini");
+        Assert.Equal("mini", page.State.AssetOf(FakeFleetHost.Mini).Id);
+        Assert.Null(page.State.Settings.Devices[FakeFleetHost.Mini].Label);
+    }
+
+    [Fact]
+    public void Machine_that_disappears_takes_its_panel_along()
+    {
+        using var page = new Page();
+        page.State.OpenDevice(FakeFleetHost.Mini);
+        page.Host.Snapshot = page.Host.Snapshot with { Devices = [.. page.Host.Snapshot.Devices.Where(static d => d.Key != FakeFleetHost.Mini)], Tasks = [] };
+        page.State.Refresh();
+        page.Pump();
+        Assert.Null(page.State.Panel);
+        Assert.Null(page.TryCard(FakeFleetHost.Mini));
+    }
+
+    [Fact]
+    public void Tasks_are_read_from_the_project_list()
+    {
+        var remote = new ProjectWorkspace { Id = "w1", Device = new WorkspaceDeviceBinding { HostId = "mini" }, SyncState = WorkspaceSyncState.Fetched };
+        var project = new Project { Id = "p", Name = "Octopus" };
+        project.Workspaces.Add(remote);
+        project.Items.Add(new ProjectItem { Id = "there", Kind = ProjectItemKind.Agent, AgentId = "claude", WorkspaceId = "w1", Surface = AgentSurface.Gui });
+        project.Items.Add(new ProjectItem { Id = "busy", Kind = ProjectItemKind.Agent, AgentId = "claude", Surface = AgentSurface.Gui });
+        project.Items.Add(new ProjectItem { Id = "rest", Kind = ProjectItemKind.Agent, AgentId = "claude", Surface = AgentSurface.Gui });
+
+        (IReadOnlyList<FleetTask> Tasks, IReadOnlyList<FleetSession> Sessions) Read(FleetWorktreeFacts? facts, bool isFetching = false) =>
+            FleetTasks.Read([project], static id => id == "busy" ? ItemActivity.Working : ItemActivity.Idle, _ => facts, _ => isFetching, "me");
+
+        var (tasks, sessions) = Read(null);
+        Assert.Equal(["rest"], sessions.Select(static s => s.Id));
+        Assert.Equal([("there", FleetTaskState.ToMerge), ("busy", FleetTaskState.Running)], tasks.Select(static t => (t.Id, t.State)));
+        Assert.Equal(DeviceKeys.Local, tasks[0].HomeKey);
+        Assert.Equal(DeviceKeys.Remote("mini"), tasks[0].DeviceKey);
+        Assert.Empty(FleetTasks.Lines(tasks));
+
+        var toFetch = Read(new FleetWorktreeFacts(HasNewWork: true)).Tasks;
+        Assert.Equal(FleetTaskState.ToFetch, toFetch[0].State);
+        Assert.Equal((DeviceKeys.Remote("mini"), DeviceKeys.Local, FleetTaskState.ToFetch), Assert.Single(FleetTasks.Lines(toFetch)));
+        Assert.Equal(FleetTaskState.Fetching, Read(null, isFetching: true).Tasks[0].State);
+    }
+
+    [Fact]
+    public void The_rail_button_opens_the_page_over_the_whole_window_and_a_project_closes_it()
+    {
+        var language = AppLangResources.CurrentLanguage;
+        using var env = new IsolatedHostEnv();
+        using var session = AwTestApp.Fresh();
+        try
+        {
+            env.ConfigureHost(extraOverrides: services => services.Replace(ServiceDescriptor.Singleton(session.PlatformServices)));
+            var runtime = AwAppHost.Get<AwWorkbenchRuntime>();
+            // Only a runtime that has started listens to the sidebar.
+            var started = runtime.InitializeAsync(TestContext.Current.CancellationToken);
+            for (var i = 0; i < 500 && !started.IsCompleted; i++)
+            {
+                Thread.Sleep(10);
+                session.PumpFrames(1);
+            }
+
+            Assert.True(started.IsCompletedSuccessfully);
+            // The window buttons of macOS lie on top of the page: above the rail and a little further.
+            var window = new Window(new WindowOptions { Size = new Size(1280, 800), Decorations = WindowDecorations.ExtendClientArea });
+            using var chrome = new AwWindowChromeController(captionStyleOverride: WindowCaptionStyle.MacOS);
+            chrome.Attach(window, WindowDecorations.ExtendClientArea);
+            using var mounted = session.MountNode(new OctopusAwShell { Runtime = runtime, ThemeService = runtime.ThemeService, ChromeController = chrome }, new Size(1280, 800));
+            session.PumpFrames(4);
+            var root = mounted.Root.RootElement;
+            Assert.Null(FindAll(root, "data-slot", "fleet-workbench").FirstOrDefault());
+
+            Click(mounted, FindAll(root, "data-slot", "rail-fleet-chip").Single());
+            session.PumpFrames(30);
+
+            Assert.True(runtime.IsFleetMode);
+            var page = FindAll(root, "data-slot", "fleet-workbench").Single().GetBoundingClientRect();
+            Assert.True(page.Width > 1150, $"The page is {page.Width} wide.");
+            Assert.True(page.Right <= 1280 && page.Bottom <= 800);
+            Assert.Equal(DeviceKeys.Local, FindAll(root, "data-slot", "fleet-card").Single().GetAttribute("data-device"));
+            // Above the rail there is only room for the window buttons.
+            var lead = FindAll(root, "data-slot", "octopus-sidebar-lead").Single();
+            Assert.Empty(FindAll(lead, "data-action", "toggle-sidebar"));
+            Assert.Empty(FindAll(lead, "data-slot", "panel-device-echo"));
+            var title = All(FindAll(root, "data-slot", "fleet-topbar").Single()).Last(static e => e.TextContent == AppLangResources.Get(AppLangResourceKind.Fleet));
+            Assert.InRange(title.GetBoundingClientRect().Left, chrome.LeftTrafficLightInset + 14, chrome.LeftTrafficLightInset + 60);
+            if (Environment.GetEnvironmentVariable("OCTOPUS_FLEET_SHOT") is { Length: > 0 } path)
+            {
+                using var bitmap = root.CaptureSnapshot(1)!;
+                File.WriteAllBytes($"{path}-{bitmap.Width}x{bitmap.Height}.rgba", bitmap.ToRgbaUnpremultiplied());
+            }
+
+            Click(mounted, FindAll(root, "data-action", "fleet-close").Single());
+            session.PumpFrames(30);
+            Assert.False(runtime.IsFleetMode);
+            Assert.Empty(FindAll(root, "data-slot", "fleet-workbench"));
+
+            runtime.OpenFleet();
+            runtime.SidebarState.EnterBotMode();
+            session.PumpFrames(4);
+            Assert.False(runtime.SidebarState.IsFleetActive);
+            Assert.Empty(FindAll(root, "data-slot", "fleet-workbench"));
+            runtime.Dispose();
+        }
+        finally
+        {
+            AwAppHost.Reset();
+            AwAppHost.ConfigureOverrides = null;
+            AppLangResources.SetLanguage(language);
+        }
+    }
+
+    [Fact]
+    public async Task Session_that_cannot_be_handed_over_reports_why()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var host = await LiveRuntimeTestHost.StartAsync(ct);
+        _ = await host.AddGitProjectAsync("sample", ct);
+        var projects = AwAppHost.Get<IProjectService>();
+        var item = new ProjectItem { Kind = ProjectItemKind.Agent, AgentId = "claude", Title = "Lead", Surface = AgentSurface.Gui };
+        projects.AddItem(projects.Current!, item);
+
+        var error = await host.Runtime.DispatchAsync(
+            new FleetDispatch(DeviceKeys.Remote("ghost"), projects.Current!.Id, "claude", PermissionModes.Default, "Finish it", item.Id), ct);
+
+        Assert.False(string.IsNullOrWhiteSpace(error));
+        Assert.Empty(projects.Current!.Workspaces);
+    }
+
+    private static Point Center(Element element)
+    {
+        var box = element.GetBoundingClientRect();
+        Assert.True(box.Width > 0 && box.Height > 0);
+        return new Point(box.Left + (box.Width / 2), box.Top + (box.Height / 2));
+    }
+
+    /// <summary>The top of a card. Its middle may be a task, which opens something else.</summary>
+    private static Point Head(Element card)
+    {
+        var box = card.GetBoundingClientRect();
+        return new Point(box.Left + (box.Width / 2), box.Top + 14);
+    }
+
+    private static IEnumerable<Element> FindAll(Element root, string attribute, string value) =>
+        (root.GetAttribute(attribute) == value ? new[] { root } : []).Concat(root.Children.SelectMany(c => FindAll(c, attribute, value)));
+
+    private static IEnumerable<Element> All(Element root) => root.Children.SelectMany(All).Prepend(root);
+
+    private static Element ButtonWith(Element root, string text) => All(root).Last(e => TextOf(e).Trim() == text);
+
+    private static string TextOf(Element root)
+    {
+        var text = new StringBuilder();
+        foreach (var element in All(root)) _ = text.Append(element.TextContent).Append(' ');
+        return text.ToString();
+    }
+
+    private static void Click(AwMountedNodeHandle mounted, Element element) => Send(mounted, Center(element), Center(element));
+
+    private static void Send(AwMountedNodeHandle mounted, Point from, Point to)
+    {
+        void Pointer(RawPointerEventType type, Point at, PointerButtons held, int ms)
+        {
+            var e = new RawPointerEvent(type, PointerType.Mouse, 1, at, PointerButtons.Left, held, KeyModifiers.None, TimeSpan.FromMilliseconds(ms));
+            mounted.Window.SendPointer(in e);
+        }
+
+        Pointer(RawPointerEventType.Down, from, PointerButtons.Left, 10);
+        if (from != to)
+        {
+            for (var i = 1; i <= 4; i++)
+            {
+                Pointer(RawPointerEventType.Move, new Point(from.X + ((to.X - from.X) * i / 4), from.Y + ((to.Y - from.Y) * i / 4)), PointerButtons.Left, 10 + (i * 10));
+                mounted.Session.PumpFrames(1);
+            }
+        }
+
+        Pointer(RawPointerEventType.Up, to, PointerButtons.None, 80);
+        mounted.Session.PumpFrames(4);
+    }
+
+    private sealed class Page : IDisposable
+    {
+        private readonly AwTestSession _session = AwTestApp.Fresh();
+
+        public Page(Size? size = null, ArcMotionLevel motion = ArcMotionLevel.Off)
+        {
+            AppLangResources.SetLanguage("en-US");
+            // Most tests look at where things end up, not at how they get there.
+            Move(motion);
+            State = new FleetWorkbenchState(Host, _session.Settings, new FleetAssetCatalog(_session.Paths.DataDirectory), new AwHostDispatcherAdapter(_session.PlatformServices.Dispatcher));
+            Mounted = _session.MountNode(new AwFleetWorkbenchView { State = State }, size ?? new Size(1440, 860));
+            // The app applies its own theme when it starts.
+            Move(motion);
+            Pump();
+        }
+
+        public FakeFleetHost Host { get; } = new();
+
+        public FleetWorkbenchState State { get; }
+
+        public AwMountedNodeHandle Mounted { get; }
+
+        private Element Root => Mounted.Root.RootElement;
+
+        public void Pump() => _session.PumpFrames(6);
+
+        /// <summary>Lets real time pass; the clock of the animations is the real one.</summary>
+        public void Run(int milliseconds, Action? each = null)
+        {
+            // An animation moves on by 50 ms at most with every frame, so a busy computer needs this many to finish it.
+            var frames = (milliseconds / 50) + 1;
+            for (var until = Environment.TickCount64 + milliseconds; frames > 0 || Environment.TickCount64 < until; frames--)
+            {
+                Thread.Sleep(15);
+                _session.PumpFrames(1);
+                each?.Invoke();
+            }
+        }
+
+        public IReadOnlyList<Element> Every(string slot) => [.. FindAll(Root, "data-slot", slot)];
+
+        private static void Move(ArcMotionLevel level) => ArcThemeManager.Apply(b => b.Motion(level));
+
+        public Element? Find(string slot) => FindAll(Root, "data-slot", slot).FirstOrDefault();
+
+        public Element Need(string slot, string? attribute = null, string? value = null, string? action = null)
+        {
+            var found = FindAll(Root, "data-slot", slot).First(e => attribute is null || e.GetAttribute(attribute) == value);
+            return action is null ? found : FindAll(found, "data-action", action).First();
+        }
+
+        public Element? TryCard(string key) => FindAll(Root, "data-slot", "fleet-card").FirstOrDefault(e => e.GetAttribute("data-device") == key);
+
+        public Element Card(string key) => TryCard(key)!;
+
+        public bool WaitFor(Func<bool> condition)
+        {
+            for (var i = 0; i < 200; i++)
+            {
+                if (condition()) return true;
+                // The room is painted on another thread and handed back through the dispatcher.
+                Thread.Sleep(20);
+                Pump();
+            }
+
+            return false;
+        }
+
+        public byte[] Shot(string slot)
+        {
+            using var bitmap = Need(slot).CaptureSnapshot(1)!;
+            return bitmap.ToRgbaUnpremultiplied();
+        }
+
+        public int ColorsIn(string slot) => System.Runtime.InteropServices.MemoryMarshal.Cast<byte, int>(Shot(slot)).ToArray().Distinct().Count();
+
+        /// <summary>A point of the scene in the window, from where a known card is drawn.</summary>
+        public Point Screen(double x, double y)
+        {
+            var card = Card(DeviceKeys.Local).GetBoundingClientRect();
+            var box = State.BoxOf(DeviceKeys.Local);
+            var zoom = card.Width / box.Width;
+            return new Point((float)(card.Left + ((x - box.X) * zoom)), (float)(card.Top + ((y - box.Y) * zoom)));
+        }
+
+        public void Click(Element element) => FleetWorkbenchTests.Click(Mounted, element);
+
+        /// <summary>Presses a button that may lie further down in a panel, as the keyboard does.</summary>
+        public void PressButton(string action)
+        {
+            _ = Mounted.Root.Input.Activate(Need("fleet-panel", action: action));
+            Pump();
+        }
+
+        public void ClickAt(Point point) => Send(Mounted, point, point);
+
+        public void Drag(Point from, Point to) => Send(Mounted, from, to);
+
+        public void Wheel(Point at, float dx, float dy, KeyModifiers modifiers)
+        {
+            var e = new RawPointerEvent(
+                RawPointerEventType.Wheel, PointerType.Mouse, 1, at, PointerButtons.None, PointerButtons.None, modifiers, TimeSpan.FromMilliseconds(500), 0, dx, dy, true);
+            Mounted.Window.SendPointer(in e);
+            Pump();
+        }
+
+        public void Press(PhysicalKey key)
+        {
+            _ = Need("fleet-view").Focus();
+            Mounted.Window.TypeKey(key, KeyModifiers.None);
+            Pump();
+        }
+
+        public void Dispose()
+        {
+            Mounted.Dispose();
+            State.Dispose();
+            _session.Dispose();
+            Move(ArcMotionLevel.Full);
+            AppLangResources.SetLanguage("zh-CN");
+        }
+    }
+}

@@ -321,6 +321,8 @@ public class AwConversationAdapter : IDisposable
         {
             composer.AddQuote(quote.SourceRole, quote.Text, quote.MessageId);
         }
+
+        composer.SetSkills(payload.Skills ?? []);
     }
 
     private void ApplyAgent(string? agentId, string? agentName)

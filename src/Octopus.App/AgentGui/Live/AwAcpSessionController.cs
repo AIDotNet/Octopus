@@ -1630,7 +1630,7 @@ public sealed partial class AwAcpSessionController : ICollabSessionBridge, IAsyn
                 }
 
                 payload = new AwComposerSendPayload(
-                    Text: prompt.VisibleUserText,
+                    Text: AwBuiltinSkills.Attach(prompt.VisibleUserText, prompt.SentSkills),
                     Attachments: [.. prompt.Attachments],
                     ModeId: State.Composer.SelectedModeId,
                     CustomAgentId: State.Composer.SelectedCustomAgentId,

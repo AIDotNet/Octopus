@@ -1,0 +1,339 @@
+@using AwAUI
+@using AwAUI.Graphics
+@using AwAUI.Platform
+@using K = global::Octopus.App.Localization.AppLangResourceKind
+@if (State!.Device(DeviceKey) is { } device)
+{
+    <AwFleetPanelHead State="@State" Title="@State.NameOf(DeviceKey)" Subtitle="@FleetText.Subtitle(device)" Revision="@Revision"
+                      Leading="@(new AwFleetLookView { Asset = State.AssetOf(DeviceKey), Look = State.LookOf(DeviceKey), State = Draw, Width = 38, Height = 38 })" />
+    <div class="fl-tabs" role="tablist">
+        @foreach (var (tab, name, count) in Tabs(device))
+        {
+            <div tabindex="0" @key="@tab" class="@Cx("fl-tab", ("on", tab == Tab))" role="tab" aria-selected="@(tab == Tab ? "true" : "false")" data-tab="@tab" @onclick="@(() => State.OpenDevice(DeviceKey, tab))">
+                <text>@FleetText.T(name)</text>
+                @if (count > 0)
+                {
+                    <text class="fl-dim">@count</text>
+                }
+            </div>
+        }
+    </div>
+    <div class="fl-panel-body" @key="@Tab" data-slot="fleet-device-tab" data-tab="@Tab">
+        @switch (Tab)
+        {
+            case FleetDeviceTab.Agents:
+                @if (device.IsSsh)
+                {
+                    <text class="fl-strong">@FleetText.T(K.FleetSshTitle)</text>
+                    <text class="fl-note">@FleetText.T(K.FleetSshNote)</text>
+                    <text class="fl-heading">@FleetText.T(K.FleetSshInstall)</text>
+                    <AwFleetCommandView State="@State" DeviceKey="@DeviceKey" Preset="@InstallOctopus" Revision="@Revision" />
+                    <text class="fl-note">@FleetText.T(K.FleetSshInstallNote)</text>
+                }
+                else if (device.Agents.Count == 0)
+                {
+                    <text class="fl-note">@FleetText.T(device.IsOnline ? K.FleetNoAgents : K.FleetNotConnected)</text>
+                }
+                @foreach (var agent in device.Agents)
+                {
+                    var work = State.TasksOn(DeviceKey).Where(t => t.AgentId == agent.Id).ToList();
+                    var sessions = device.IsLocal ? State.Snapshot.Sessions.Where(s => s.AgentId == agent.Id).Take(5).ToList() : [];
+                    <div @key="@agent.Id" class="fl-group" data-slot="fleet-agent" data-agent="@agent.Id">
+                        <div class="fl-row">
+                            <AgentIcon AgentId="@agent.Id" AgentName="@agent.Name" Size="15" />
+                            <text class="fl-strong">@agent.Name</text>
+                            @if (State.DefaultAgentOf(device) == agent.Id)
+                            {
+                                <text class="fl-tag">@FleetText.T(K.FleetDefaultAgent)</text>
+                            }
+                            else
+                            {
+                                <div role="button" tabindex="0" class="fl-link" @onclick="@(() => State.SetDefaultAgent(DeviceKey, agent.Id))">@FleetText.T(K.FleetMakeDefaultAgent)</div>
+                            }
+                            <div class="fl-grow"></div>
+                            @if (agent.QuotaLeft is { } left)
+                            {
+                                <text class="@Cx("fl-dim", ("fl-low", left <= FleetMatcher.MinQuotaPercent))">@FleetText.F(K.FleetQuotaLeft, FleetText.Number(left))</text>
+                            }
+                        </div>
+                        @if (agent.QuotaLeft is { } quota)
+                        {
+                            <div class="fl-meter"><div class="@Cx("fl-meter-fill", ("hot", quota <= FleetMatcher.MinQuotaPercent))" style="@($"width: {FleetText.Number(quota)}%;")"></div></div>
+                        }
+                        @foreach (var task in work)
+                        {
+                            <AwFleetTaskRow @key="@task.Id" State="@State" Task="@task" Revision="@Revision" />
+                        }
+                        @foreach (var session in sessions)
+                        {
+                            <div @key="@session.Id" class="fl-session" role="button" tabindex="0" title="@FleetText.T(K.FleetOpenSession)" @onclick="@(() => State.Host.OpenSession(session.Id))">
+                                <text class="fl-ellipsis fl-grow">@session.Title</text>
+                                <text class="fl-dim">@session.ProjectName</text>
+                            </div>
+                        }
+                        @if (device.Projects.Count > 0 && device.IsOnline)
+                        {
+                            <div class="fl-row">
+                                <div class="fl-grow"><AwA.Arc.Select Value="@ProjectFor(device, agent.Id)" ValueChanged="@(v => { _projects[agent.Id] = v; Invalidate(); })" Options="@(device.Projects.Select(p => new SelectOption(p.Id, p.Name)).ToList())" Size="ControlSize.Small" /></div>
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(e => _ = State.Host.StartAgentAsync(ProjectFor(device, agent.Id), agent.Id))">@FleetText.T(K.FleetStart)</AwA.Arc.Button>
+                            </div>
+                        }
+                    </div>
+                }
+                @if (device.Agents.Count > 0)
+                {
+                    <text class="fl-note">@FleetText.T(K.FleetDefaultAgentNote)</text>
+                }
+                @if (!device.IsSsh && device.IsOnline)
+                {
+                    <AwFleetInstallView @key="@("install")" State="@State" DeviceKey="@DeviceKey" Revision="@Revision" />
+                }
+                break;
+            case FleetDeviceTab.Projects:
+                @if (device.Projects.Count == 0)
+                {
+                    <text class="fl-note">@FleetText.T(K.FleetNoProjects)</text>
+                }
+                @foreach (var project in device.Projects)
+                {
+                    <div @key="@project.Id" class="fl-group" data-slot="fleet-project" data-project="@project.Id">
+                        <text class="fl-strong fl-ellipsis">@project.Name</text>
+                        <text class="fl-dim fl-mono fl-ellipsis" title="@project.Path">@project.Path</text>
+                        <text class="fl-dim">@FleetText.F(K.FleetProjectCounts, project.Worktrees, project.Sessions)</text>
+                        <div class="fl-row">
+                            @foreach (var agent in device.IsOnline ? device.Agents.Take(5) : [])
+                            {
+                                <div role="button" tabindex="0" @key="@agent.Id" class="fl-agent-btn" title="@FleetText.F(K.FleetStartWith, agent.Name)" aria-label="@FleetText.F(K.FleetStartWith, agent.Name)" @onclick="@(() => _ = State.Host.StartAgentAsync(project.Id, agent.Id))"><AgentIcon AgentId="@agent.Id" AgentName="@agent.Name" Size="15" /></div>
+                            }
+                            <div class="fl-grow"></div>
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(e => _ = State.Host.OpenProjectAsync(project.Id))">@FleetText.T(K.FleetOpenProject)</AwA.Arc.Button>
+                            @if (project.LocalProjectId is { } local)
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(!device.IsOnline)" OnClick="@(_ => State.OpenDispatch(DeviceKey, projectId: local))">@FleetText.T(K.FleetDispatchTask)</AwA.Arc.Button>
+                            }
+                        </div>
+                    </div>
+                }
+                @if (Missing(device) is { Count: > 0 } missing)
+                {
+                    <text class="fl-heading">@FleetText.T(K.FleetMissingProjects)</text>
+                    @foreach (var project in missing)
+                    {
+                        <div @key="@project.Id" class="fl-row fl-missing" data-slot="fleet-missing-project">
+                            <text class="fl-ellipsis fl-grow">@project.Name</text>
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" IsLoading="@(_sending == project.Id)" Disabled="@(_sending is not null)" OnClick="@(e => _ = SendProjectAsync(project, device))">@FleetText.T(K.FleetSendProject)</AwA.Arc.Button>
+                        </div>
+                    }
+                    <text class="fl-note">@FleetText.T(K.FleetSendProjectNote)</text>
+                }
+                break;
+            case FleetDeviceTab.Look:
+                <div class="fl-look">
+                    <div class="fl-preview"><AwFleetLookView Asset="@State.AssetOf(DeviceKey)" Look="@Look" State="@Draw" Width="104" Height="112" Pulse="@State.Pulse" /></div>
+                    <div class="fl-form">
+                        <text class="fl-dim">@FleetText.T(K.FleetLookName)</text>
+                        <input class="fl-input" value="@(_name ?? State.NameOf(DeviceKey))" aria-label="@FleetText.T(K.FleetLookName)" data-slot="fleet-device-name"
+                                     @oninput="@(e => { _name = e.Value; Invalidate(); })" @onblur="@(_ => KeepName())" @onkeydown="@(e => { if (e.Key == "Enter") KeepName(); })" />
+                        <text class="fl-dim">@FleetText.T(K.FleetLookSize)</text>
+                        <AwA.Arc.Slider Value="@(Look.Size ?? 100)" ValueChanged="@(v => State.SetLook(DeviceKey, l => l.Size = (int)v))" Min="70" Max="130" Step="5" />
+                        @if (State.AssetOf(DeviceKey).HasScreen)
+                        {
+                            <text class="fl-dim">@FleetText.T(K.FleetLookScreen)</text>
+                            <AwA.Arc.Select Value="@(Look.Screen ?? "code")" ValueChanged="@(v => State.SetLook(DeviceKey, l => l.Screen = v == "code" ? null : v))" Options="@Screens" Size="ControlSize.Small" />
+                        }
+                    </div>
+                </div>
+                <text class="fl-heading">@FleetText.T(K.FleetColors)</text>
+                <AwFleetColorSlots Asset="@State.AssetOf(DeviceKey)" Colors="@Look.Colors" OnChange="@SetColor" Revision="@Revision" />
+                <div class="fl-row fl-actions">
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(Look.Colors.Count == 0)" OnClick="@(e => _ = KeepAsync())">@FleetText.T(K.FleetKeepLook)</AwA.Arc.Button>
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(State.Settings.Devices.GetValueOrDefault(DeviceKey)?.Look is null)" OnClick="@(_ => State.ResetLook(DeviceKey))">@FleetText.T(K.FleetResetLook)</AwA.Arc.Button>
+                </div>
+                <text class="fl-heading">@FleetText.T(K.FleetBuiltInLooks)</text>
+                <AwFleetGallery Entries="@LooksOf(FleetAssetCatalog.Builtin)" Selected="@Look.AssetId" OnPick="@Use" Revision="@Revision" />
+                @foreach (var plugin in State.Assets.Plugins.Where(static e => e.Asset is { IsRoom: false }).GroupBy(static e => e.PluginName))
+                {
+                    <text class="fl-heading" @key="@($"title {plugin.Key}")">@plugin.Key</text>
+                    <AwFleetGallery @key="@plugin.Key" Entries="@plugin.ToList()" Selected="@Look.AssetId" OnPick="@Use" Revision="@Revision" />
+                }
+                <text class="fl-heading">@FleetText.T(K.FleetMine)</text>
+                @if (LooksOf(State.Assets.User) is { Count: > 0 } mine)
+                {
+                    <AwFleetGallery Entries="@mine" Selected="@Look.AssetId" OnPick="@Use" Revision="@Revision" />
+                }
+                else
+                {
+                    <text class="fl-note">@FleetText.T(K.FleetMineEmpty)</text>
+                }
+                <div class="fl-row fl-actions">
+                    <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" data-action="fleet-make-asset" OnClick="@(e => _ = State.Host.MakeAssetAsync(FleetAsset.DeviceKind, State.NameOf(DeviceKey)))"><Icon Document="@ArcIcons.Sparkles" Size="13px" /><text>@FleetText.T(K.FleetMakeWithAi)</text></AwA.Arc.Button>
+                </div>
+                <text class="fl-note">@FleetText.T(K.FleetLookNote)</text>
+                break;
+            default:
+                @if (device.HostId is not null || device.Projects.Count > 0)
+                {
+                    <div class="fl-row fl-wrap">
+                        @if (!device.IsLocal && !device.IsOnline && device.HostId is not null)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@_isConnecting" OnClick="@(e => _ = ReconnectAsync(device))">@FleetText.T(K.FleetReconnect)</AwA.Arc.Button>
+                        }
+                        @if (device.HostId is not null)
+                        {
+                            <AwA.Arc.Button Variant="@(device.IsOnline ? ButtonVariant.Primary : ButtonVariant.Secondary)" Size="ControlSize.Small" Disabled="@(!device.IsOnline)" data-action="fleet-dispatch" OnClick="@(_ => State.OpenDispatch(DeviceKey))">@FleetText.T(K.FleetDispatchHere)</AwA.Arc.Button>
+                        }
+                        @if (device.Projects.FirstOrDefault() is { } first)
+                        {
+                            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@(!device.IsOnline)" OnClick="@(e => _ = State.Host.OpenTerminalAsync(first.Id))">@FleetText.T(K.FleetOpenTerminal)</AwA.Arc.Button>
+                        }
+                    </div>
+                }
+                @if (device.IsSsh)
+                {
+                    <text class="fl-heading">@FleetText.T(K.FleetCommand)</text>
+                    <AwFleetCommandView State="@State" DeviceKey="@DeviceKey" Revision="@Revision" />
+                }
+                @if (State.TasksOn(DeviceKey) is { Count: > 0 } tasks)
+                {
+                    <text class="fl-heading">@FleetText.T(K.FleetTasks)</text>
+                    @foreach (var task in tasks)
+                    {
+                        <AwFleetTaskRow @key="@task.Id" State="@State" Task="@task" Revision="@Revision" />
+                    }
+                }
+                @if (device.Cpu is not null || device.Memory is not null)
+                {
+                    <text class="fl-heading">@FleetText.T(K.FleetLoad)</text>
+                    @foreach (var (name, value) in new[] { ("CPU", device.Cpu), (FleetText.T(K.FleetMemory), device.Memory) })
+                    {
+                        @if (value is { } percent)
+                        {
+                            <div @key="@name" class="fl-load">
+                                <text class="fl-dim">@name</text>
+                                <div class="fl-meter fl-grow"><div class="@Cx("fl-meter-fill", ("hot", percent > 85))" style="@($"width: {FleetText.Number(percent)}%;")"></div></div>
+                                <text>@FleetText.Number(percent)%</text>
+                            </div>
+                        }
+                    }
+                }
+                @if (!device.IsLocal)
+                {
+                    <text class="fl-heading">@FleetText.T(K.FleetRules)</text>
+                    <AwA.Arc.Select Value="@State.ZoneOf(DeviceKey).ToString()" ValueChanged="@(v => State.SetZone(DeviceKey, Enum.Parse<FleetZone>(v)))" Options="@Zones" Size="ControlSize.Small" />
+                    <text class="fl-note">@FleetText.T(K.FleetRulesNote)</text>
+                    @if (device.HostId is not null)
+                    {
+                        <div class="fl-row">
+                            <text class="fl-grow">@FleetText.T(K.FleetAllowAgents)</text>
+                            <AwA.Arc.Switch Checked="@device.IsAllowed" CheckedChanged="@(v => State.Host.SetDeviceAllowed(device, v))" />
+                        </div>
+                    }
+                }
+                break;
+        }
+    </div>
+}
+
+@code {
+    /// <summary>The published installer of the command line app, which also runs in the background there.</summary>
+    private static readonly string InstallOctopus = $"curl -fsSL {Octopus.Updates.UpdateEndpoints.ServiceUrl}/install.sh | sh";
+
+    private readonly Dictionary<string, string> _projects = new(StringComparer.Ordinal);
+    private string? _name;
+    private string? _sending;
+    private bool _isConnecting;
+
+    public FleetWorkbenchState? State { get; set; }
+
+    public string DeviceKey { get; set; } = "";
+
+    public FleetDeviceTab Tab { get; set; }
+
+    public int Revision { get; set; }
+
+    private FleetDeviceLook Look => State!.LookOf(DeviceKey);
+
+    private FleetDrawState Draw => State!.DrawStateOf(DeviceKey, ArcThemeManager.Appearance == ArcAppearance.Dark);
+
+    private static List<SelectOption> Zones =>
+        [.. new[] { FleetZone.Standard, FleetZone.Lab, FleetZone.Production }.Select(static z => new SelectOption(z.ToString(), $"{FleetText.Zone(z)}: {FleetText.ZoneRule(z)}"))];
+
+    private static List<SelectOption> Screens =>
+    [
+        new("code", FleetText.T(K.FleetScreenCode)),
+        new("chart", FleetText.T(K.FleetScreenChart)),
+        new("status", FleetText.T(K.FleetScreenStatus)),
+        new("off", FleetText.T(K.FleetScreenOff)),
+    ];
+
+    private static (FleetDeviceTab Tab, K Name, int Count)[] Tabs(FleetDevice device) =>
+    [
+        (FleetDeviceTab.Overview, K.FleetTabOverview, 0),
+        (FleetDeviceTab.Agents, K.FleetTabAgents, device.Agents.Count),
+        (FleetDeviceTab.Projects, K.FleetTabProjects, device.Projects.Count),
+        (FleetDeviceTab.Look, K.FleetTabLook, 0),
+    ];
+
+    private static List<FleetAssetEntry> LooksOf(IEnumerable<FleetAssetEntry> entries) => [.. entries.Where(static e => e.Asset is { IsRoom: false })];
+
+    private string ProjectFor(FleetDevice device, string agentId) =>
+        _projects.TryGetValue(agentId, out var id) && device.Projects.Any(p => p.Id == id) ? id : device.Projects[0].Id;
+
+    private List<FleetProject> Missing(FleetDevice device) => device is { HostId: not null, IsOnline: true }
+        ? [.. (State!.Device(DeviceKeys.Local)?.Projects ?? []).Where(p => !device.Projects.Any(o => o.LocalProjectId == p.Id))]
+        : [];
+
+    private void KeepName()
+    {
+        if (_name is { } name) State!.SetLabel(DeviceKey, name);
+        _name = null;
+        Invalidate();
+    }
+
+    private void SetColor(string slot, string? color) => State!.SetLook(DeviceKey, look =>
+    {
+        if (color is null) _ = look.Colors.Remove(slot);
+        else look.Colors[slot] = color;
+    });
+
+    private void Use(string assetKey) => State!.SetLook(DeviceKey, look =>
+    {
+        look.AssetId = assetKey;
+        // Colors belong to the slots of the asset they were chosen for.
+        look.Colors = [];
+    });
+
+    private async Task KeepAsync()
+    {
+        try
+        {
+            await State!.KeepLookAsync(DeviceKey, FleetText.F(K.FleetCopyName, State.AssetOf(DeviceKey).DisplayName(AppLangResources.CurrentLanguage)));
+        }
+        catch (Exception e) when (e is IOException or UnauthorizedAccessException)
+        {
+            State!.ShowNotice(e.Message, isError: true);
+        }
+    }
+
+    private async Task SendProjectAsync(FleetProject project, FleetDevice device)
+    {
+        _sending = project.Id;
+        Invalidate();
+        await State!.RunAsync(() => State.Host.SendProjectAsync(project.Id, device), FleetText.F(K.FleetProjectSent, project.Name, State.NameOf(device.Key)));
+        _sending = null;
+        if (IsMounted) Invalidate();
+    }
+
+    private async Task ReconnectAsync(FleetDevice device)
+    {
+        _isConnecting = true;
+        Invalidate();
+        await State!.RunAsync(async () =>
+        {
+            await State.Host.ReconnectDeviceAsync(device);
+            return null;
+        });
+        _isConnecting = false;
+        if (IsMounted) Invalidate();
+    }
+}

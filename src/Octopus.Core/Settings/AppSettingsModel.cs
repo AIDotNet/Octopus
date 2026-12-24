@@ -1,4 +1,5 @@
 using Octopus.Core.Agents;
+using Octopus.Core.Fleet;
 using Octopus.Core.Mcp;
 using Octopus.Core.Usage;
 
@@ -30,6 +31,8 @@ public sealed class AppSettingsModel
     /// <summary>Progress of the first-run setup guide (welcome → layout → project → agent → backend → first session).</summary>
     public OnboardingSettings Onboarding { get; set; } = new();
     public UsageBudgetSettings UsageBudget { get; set; } = new();
+    /// <summary>Layout, looks and zones of the fleet workbench.</summary>
+    public FleetSettings Fleet { get; set; } = new();
     /// <summary>Preferred provider and model for in-editor Cmd/Ctrl+K inline AI edit and ask (Issue #73).</summary>
     public InlineAiSettings InlineAi { get; set; } = new();
     /// <summary>Custom keyboard shortcut overrides keyed by <c>AppCommand</c> name (empty string clears/disables the shortcut).</summary>

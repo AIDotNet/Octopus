@@ -1,0 +1,180 @@
+@using AwAUI
+@using AwAUI.Graphics
+@using AwAUI.Platform
+@using K = global::Octopus.App.Localization.AppLangResourceKind
+@if (State!.Task(TaskId) is { } task)
+{
+    <AwFleetPanelHead State="@State" Title="@task.Title" Revision="@Revision"
+                      Leading="@(new AgentIcon { AgentId = task.AgentId ?? "", AgentName = task.AgentId ?? "", Size = 16 })" />
+    <div class="fl-panel-body" data-slot="fleet-task-detail" data-state="@task.State">
+        <div class="@($"fl-tone fl-tone-{FleetText.Tone(task.State)}")">
+            <AwFleetStateIcon Value="@task.State" Size="13" />
+            <text>@FleetText.State(task.State)</text>
+        </div>
+        <div class="fl-facts">
+            <text class="fl-dim">@FleetText.T(K.FleetFactDevice)</text>
+            <text class="fl-ellipsis">@(task.FromKey == task.DeviceKey ? State.NameOf(task.DeviceKey) : $"{State.NameOf(task.FromKey)} → {State.NameOf(task.DeviceKey)}")</text>
+            <text class="fl-dim">@FleetText.T(K.FleetFactProject)</text>
+            <text class="fl-ellipsis">@task.ProjectName</text>
+            @if ((task.FetchedBranch ?? task.Branch) is { Length: > 0 } branch)
+            {
+                <text class="fl-dim">@FleetText.T(K.FleetFactBranch)</text>
+                <text class="fl-ellipsis fl-mono" title="@branch">@branch</text>
+            }
+        </div>
+        @if (task.State == FleetTaskState.NeedsApproval)
+        {
+            <text class="fl-heading">@FleetText.T(K.FleetApprovalHeading)</text>
+            @if (_approvals is null)
+            {
+                <text class="fl-note">@FleetText.T(K.FleetApprovalLoading)</text>
+            }
+            else if (_approvals.Count == 0)
+            {
+                <text class="fl-note">@FleetText.T(K.FleetApprovalInSession)</text>
+            }
+            else
+            {
+                @foreach (var approval in _approvals)
+                {
+                    <div @key="@approval.Id" class="fl-approval" data-slot="fleet-approval">
+                        <text class="fl-strong">@approval.Title</text>
+                        @if (approval.Warning is { } warning)
+                        {
+                            <text class="fl-warning">@warning</text>
+                        }
+                        @if (approval.Detail.Length > 0)
+                        {
+                            <text class="fl-code">@approval.Detail</text>
+                        }
+                        <div class="fl-row">
+                            @if (approval.AllowOption is not null)
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" Disabled="@_isBusy" OnClick="@(_ => Answer(task, approval, true))">@FleetText.T(K.FleetAllowOnce)</AwA.Arc.Button>
+                            }
+                            @if (approval.RejectOption is not null)
+                            {
+                                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@_isBusy" OnClick="@(_ => Answer(task, approval, false))">@FleetText.T(K.FleetReject)</AwA.Arc.Button>
+                            }
+                            @if (approval.AllowOption is null)
+                            {
+                                <text class="fl-note">@FleetText.T(K.FleetApprovalInSession)</text>
+                            }
+                        </div>
+                    </div>
+                }
+            }
+        }
+        else if (Explanation(task.State) is { } explanation)
+        {
+            <text class="fl-note">@explanation</text>
+        }
+        <div class="fl-row fl-actions">
+            @if (task.State == FleetTaskState.ToFetch)
+            {
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" Disabled="@_isBusy" OnClick="@(_ => Run(() => State.Host.FetchWorkAsync(task)))">@FleetText.T(K.FleetFetchHere)</AwA.Arc.Button>
+            }
+            @if (task.State == FleetTaskState.ToMerge)
+            {
+                <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" Disabled="@_isBusy" OnClick="@(_ => Run(() => State.Host.MergeWorkAsync(task)))">@FleetText.T(K.FleetMerge)</AwA.Arc.Button>
+            }
+            <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" OnClick="@(_ => State.Host.OpenSession(task.Id))">@FleetText.T(K.FleetOpenSession)</AwA.Arc.Button>
+            @if (task.WorkspaceId is not null && task.State is FleetTaskState.Done or FleetTaskState.ToMerge or FleetTaskState.Failed)
+            {
+                <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" Disabled="@_isBusy" OnClick="@(_ => Run(() => CleanAsync(task)))">@FleetText.T(K.FleetCleanWorktree)</AwA.Arc.Button>
+            }
+        </div>
+    </div>
+}
+
+@code {
+    private IReadOnlyList<FleetApproval>? _approvals;
+    private int _readRevision = -1;
+    private bool _isReading;
+    private bool _isBusy;
+
+    public FleetWorkbenchState? State { get; set; }
+
+    public string TaskId { get; set; } = "";
+
+    private int _revision;
+
+    public int Revision
+    {
+        get => _revision;
+        set
+        {
+            _revision = value;
+            if (IsMounted) _ = ReadApprovalsAsync();
+        }
+    }
+
+    protected override void OnMount() => _ = ReadApprovalsAsync();
+
+    private static string? Explanation(FleetTaskState state) => state switch
+    {
+        FleetTaskState.ToFetch => FleetText.T(K.FleetExplainToFetch),
+        FleetTaskState.ToMerge => FleetText.T(K.FleetExplainToMerge),
+        FleetTaskState.Failed => FleetText.T(K.FleetExplainFailed),
+        FleetTaskState.Done => FleetText.T(K.FleetExplainDone),
+        _ => null,
+    };
+
+    /// <summary>The page changes whenever an agent asks or got its answer, so the questions are read again with it.</summary>
+    private async Task ReadApprovalsAsync()
+    {
+        if (_isReading || _readRevision == _revision || State?.Task(TaskId) is not { State: FleetTaskState.NeedsApproval } task)
+        {
+            return;
+        }
+
+        _isReading = true;
+        _readRevision = _revision;
+        try
+        {
+            var approvals = await State.Host.ReadApprovalsAsync(task, CancellationToken.None).ConfigureAwait(false);
+            await State.Ui.InvokeAsync(() =>
+            {
+                if (IsMounted && (_approvals is null || !_approvals.SequenceEqual(approvals)))
+                {
+                    _approvals = approvals;
+                    Invalidate();
+                }
+            }).ConfigureAwait(false);
+        }
+        finally
+        {
+            _isReading = false;
+        }
+    }
+
+    private void Answer(FleetTask task, FleetApproval approval, bool allow) => Run(async () =>
+    {
+        var error = await State!.Host.AnswerApprovalAsync(task, approval, allow);
+        _readRevision = -1;
+        return error;
+    });
+
+    private async Task<string?> CleanAsync(FleetTask task)
+    {
+        await State!.Host.CleanWorkAsync(task);
+        return null;
+    }
+
+    private void Run(Func<Task<string?>> action) => _ = RunAsync(action);
+
+    private async Task RunAsync(Func<Task<string?>> action)
+    {
+        _isBusy = true;
+        Invalidate();
+        try
+        {
+            await State!.RunAsync(action);
+        }
+        finally
+        {
+            _isBusy = false;
+            if (IsMounted) Invalidate();
+        }
+    }
+}

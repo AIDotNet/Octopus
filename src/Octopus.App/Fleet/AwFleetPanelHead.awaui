@@ -1,0 +1,35 @@
+@using AwAUI
+@using AwAUI.Graphics
+@using AwAUI.Platform
+@using K = global::Octopus.App.Localization.AppLangResourceKind
+@* The top of every floating panel: where Back leads, what it is about, and Close. *@
+<div class="fl-panel-head">
+    @if (State!.Panel?.Back is { } back)
+    {
+        <div role="button" tabindex="0" class="fl-icon-btn" data-action="fleet-panel-back" aria-label="@FleetText.T(K.FleetBack)" title="@FleetText.T(K.FleetBack)" @onclick="@(() => State.Show(back))"><Icon Document="@ArcIcons.ArrowLeft" Size="13px" /></div>
+    }
+    @if (Leading is { } leading)
+    {
+        @leading
+    }
+    <div class="fl-panel-names">
+        <text class="fl-panel-title fl-ellipsis" title="@Title">@Title</text>
+        @if (Subtitle is { Length: > 0 } subtitle)
+        {
+            <text class="fl-ellipsis fl-dim">@subtitle</text>
+        }
+    </div>
+    <div role="button" tabindex="0" class="fl-icon-btn" data-action="fleet-panel-close" aria-label="@FleetText.T(K.FleetClose)" title="@FleetText.T(K.FleetClose)" @onclick="@(() => State.ClosePanel())"><Icon Document="@ArcIcons.X" Size="13px" /></div>
+</div>
+
+@code {
+    public FleetWorkbenchState? State { get; set; }
+
+    public Node? Leading { get; set; }
+
+    public string Title { get; set; } = "";
+
+    public string? Subtitle { get; set; }
+
+    public int Revision { get; set; }
+}

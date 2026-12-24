@@ -2,6 +2,7 @@ using System.Text;
 using System.Text.Json.Nodes;
 using Octopus.App.Collab;
 using Octopus.Core.Agents;
+using Octopus.Core.Fleet;
 using Octopus.Core.Projects;
 using Octopus.Remote.Protocol;
 using Octopus.Remote.Security;
@@ -12,6 +13,7 @@ namespace Octopus.Runtime.Headless;
 public sealed partial class HeadlessCollabHandler
 {
     private readonly ICollabDevices? _devices;
+    private readonly IDeviceDispatchGate? _dispatchGate;
     private readonly CancellationTokenSource _lifetime = new();
     private readonly Dictionary<string, FollowedTurn> _followed = new(StringComparer.Ordinal);
     // What delegate_task was told about fetching, for the turns that follow the first one.
@@ -70,6 +72,32 @@ public sealed partial class HeadlessCollabHandler
         return devices;
     }
 
+    private FleetZone ZoneOf(string deviceId) => _settings.Current.Fleet.ZoneOf(DeviceKeys.Remote(deviceId));
+
+    /// <summary>
+    /// Asks the user before anything reaches a computer in the production zone. Checked here rather than in the UI, because
+    /// agents start delegations on their own. Returns the error for the agent, or null when the work may go ahead.
+    /// </summary>
+    private async Task<JsonObject?> RefuseProductionDispatchAsync(
+        string callerItemId, string deviceId, string deviceName, string? agentId, string? permission, string text, bool isFollowUp, CancellationToken ct)
+    {
+        if (ZoneOf(deviceId) != FleetZone.Production)
+        {
+            return null;
+        }
+
+        if (_dispatchGate is null)
+        {
+            return Error($"{deviceName} is in the user's production zone. Work for it has to be confirmed in the Octopus desktop app, which is not running here.");
+        }
+
+        var request = new DeviceDispatchRequest(
+            deviceId, deviceName, callerItemId, _projects.FindItem(callerItemId)?.DisplayTitle ?? callerItemId, agentId, permission, text, isFollowUp);
+        return await _dispatchGate.ConfirmAsync(request, ct).ConfigureAwait(false)
+            ? null
+            : Error($"{deviceName} is in the user's production zone and the user did not confirm this. Do not retry on your own; ask the user how to continue.");
+    }
+
     private async Task<JsonObject> DelegateToDeviceAsync(
         string callerItemId,
         Project project,
@@ -100,9 +128,16 @@ public sealed partial class HeadlessCollabHandler
             return Error("Delegating to another computer starts from a session in a project on this computer.");
         }
 
-        var permission = Str(args, "permission") ?? _settings.Current.Agents.Collab.DefaultRemotePermission;
+        var zone = ZoneOf(device.DeviceId);
+        var permission = Str(args, "permission")
+            ?? (zone == FleetZone.Lab ? PermissionModes.Full : _settings.Current.Agents.Collab.DefaultRemotePermission);
         permission = PermissionModes.All.FirstOrDefault(m => string.Equals(m, permission, StringComparison.OrdinalIgnoreCase));
         if (permission is null) return Error($"Unknown permission. Use one of: {string.Join(", ", PermissionModes.All)}.");
+
+        if (await RefuseProductionDispatchAsync(callerItemId, device.DeviceId, device.Name, requestedAgent, permission, prompt, isFollowUp: false, ct).ConfigureAwait(false) is { } refusal)
+        {
+            return refusal;
+        }
 
         ICollabDeviceConnection connection;
         try
@@ -233,6 +268,11 @@ public sealed partial class HeadlessCollabHandler
         if (_devices is null || !_settings.Current.Agents.Collab.AllowRemoteHosts)
         {
             return Error("Collaborating with other computers is turned off in Octopus settings.");
+        }
+
+        if (await RefuseProductionDispatchAsync(callerItemId, deviceId, _devices.HostName(deviceId), agentId: null, permission: null, message, isFollowUp: true, ct).ConfigureAwait(false) is { } refusal)
+        {
+            return refusal;
         }
 
         HashSet<string> earlier;

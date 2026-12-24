@@ -1,0 +1,36 @@
+@using AwAUI
+@using AwAUI.Graphics
+@using AwAUI.Platform
+@using K = global::Octopus.App.Localization.AppLangResourceKind
+@* Pictures of assets to pick from. *@
+<div class="@Cx("fl-gallery", ("rooms", IsRooms))" data-slot="fleet-gallery">
+    @foreach (var entry in Entries)
+    {
+        <div role="button" tabindex="0" @key="@entry.Key" class="@Cx("fl-tile", ("on", entry.Key == Selected), ("broken", entry.Asset is null))" data-asset="@entry.Key" aria-pressed="@(entry.Key == Selected ? "true" : "false")"
+                title="@(entry.Asset is null ? string.Join("\n", entry.Errors.Take(5)) : NameOf(entry))" @onclick="@(() => OnPick?.Invoke(entry.Key))">
+            @if (entry.Asset is { } asset)
+            {
+                <AwFleetLookView Asset="@asset" State="@(new FleetDrawState(ArcThemeManager.Appearance == ArcAppearance.Dark))" Width="@(IsRooms ? 100 : 54)" Height="@(IsRooms ? 64 : 44)" />
+            }
+            else
+            {
+                <div class="fl-tile-broken"><Icon Document="@ArcIcons.TriangleAlert" Size="16px" /></div>
+            }
+            <text class="fl-ellipsis">@NameOf(entry)</text>
+        </div>
+    }
+</div>
+
+@code {
+    public IReadOnlyList<FleetAssetEntry> Entries { get; set; } = [];
+
+    public bool IsRooms { get; set; }
+
+    public string? Selected { get; set; }
+
+    public Action<string>? OnPick { get; set; }
+
+    public int Revision { get; set; }
+
+    public static string NameOf(FleetAssetEntry entry) => entry.Asset?.DisplayName(AppLangResources.CurrentLanguage) ?? entry.FolderName;
+}

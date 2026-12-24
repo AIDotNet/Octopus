@@ -156,6 +156,7 @@ public sealed partial class AwWorkbenchRuntime
             return;
         }
 
+        CloseFleet();
         if (!string.Equals(project.Id, _projects.Current?.Id, StringComparison.Ordinal))
         {
             SwitchCurrentProjectAndSyncExpandedGroup(project);

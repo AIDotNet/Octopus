@@ -22,6 +22,7 @@
 @using Octopus.App.Onboarding
 @using Octopus.App.Plugins
 @using Octopus.App.Plugins.Live
+@using Octopus.App.Fleet
 @using Octopus.App.Plugins.Marketplace
 @using Octopus.App.Prompts
 @using Octopus.App.RunConfigs
@@ -127,53 +128,57 @@
                         <AwThemeGlassBackdrop CornerRadius="12" BlurSigma="0" SheenOpacity="0.82" EffectsState="@EffectsState" />
 
                         <AwWindowDragStrip Chrome="@ChromeController" Class="octopus-sidebar-lead" DataSlot="octopus-sidebar-lead">
-                            <div style="display: flex; flex-direction: row; align-items: center; flex: 1; min-width: 0; height: 100%;">
-                                @if (LeftTrafficLightInset > 0)
-                                {
-                                    <div data-slot="octopus-traffic-inset" data-window-region="client" style="@TrafficInsetStyle"></div>
-                                }
-                                else if (ShowMacCustomCaptions)
-                                {
-                                    <AwWindowCaptionHost Chrome="@ChromeController" />
-                                }
+                            @* The rail alone is narrower than the window buttons: they get the strip, and the page's own title starts after them. *@
+                            @if (!IsFleetMode)
+                            {
+                                <div style="display: flex; flex-direction: row; align-items: center; flex: 1; min-width: 0; height: 100%;">
+                                    @if (LeftTrafficLightInset > 0)
+                                    {
+                                        <div data-slot="octopus-traffic-inset" data-window-region="client" style="@TrafficInsetStyle"></div>
+                                    }
+                                    else if (ShowMacCustomCaptions)
+                                    {
+                                        <AwWindowCaptionHost Chrome="@ChromeController" />
+                                    }
 
-                                <div class="octopus-sidebar-device-btn"
-                                     data-slot="panel-device-echo"
-                                     data-action="toggle-device-switcher"
-                                     data-window-region="client"
-                                     title="@AppLangResources.Get(AppLangResourceKind.DeviceSwitchHeader)"
-                                     aria-label="@AppLangResources.Get(AppLangResourceKind.DeviceSwitchHeader)"
-                                     @onpointerdown="@(e => e.StopPropagation())"
-                                     @onclick="ToggleDeviceSwitcherFromLead">
-                                    <div class="@ActiveDeviceDotClass" style="@ActiveDeviceDotStyle"></div>
-                                    <text class="octopus-sidebar-device-name">@ActiveDeviceLabel</text>
-                                    @if (!string.IsNullOrWhiteSpace(ActiveDeviceStatusText))
-                                    {
-                                        <text class="octopus-sidebar-device-status">@ActiveDeviceStatusText</text>
-                                    }
-                                    @if (OtherDevicesWaitingCount > 0)
-                                    {
-                                        <div class="octopus-sidebar-device-badge">
-                                            <text>@(OtherDevicesWaitingCount > 9 ? "9+" : OtherDevicesWaitingCount.ToString(System.Globalization.CultureInfo.InvariantCulture))</text>
+                                    <div class="octopus-sidebar-device-btn"
+                                         data-slot="panel-device-echo"
+                                         data-action="toggle-device-switcher"
+                                         data-window-region="client"
+                                         title="@AppLangResources.Get(AppLangResourceKind.DeviceSwitchHeader)"
+                                         aria-label="@AppLangResources.Get(AppLangResourceKind.DeviceSwitchHeader)"
+                                         @onpointerdown="@(e => e.StopPropagation())"
+                                         @onclick="ToggleDeviceSwitcherFromLead">
+                                        <div class="@ActiveDeviceDotClass" style="@ActiveDeviceDotStyle"></div>
+                                        <text class="octopus-sidebar-device-name">@ActiveDeviceLabel</text>
+                                        @if (!string.IsNullOrWhiteSpace(ActiveDeviceStatusText))
+                                        {
+                                            <text class="octopus-sidebar-device-status">@ActiveDeviceStatusText</text>
+                                        }
+                                        @if (OtherDevicesWaitingCount > 0)
+                                        {
+                                            <div class="octopus-sidebar-device-badge">
+                                                <text>@(OtherDevicesWaitingCount > 9 ? "9+" : OtherDevicesWaitingCount.ToString(System.Globalization.CultureInfo.InvariantCulture))</text>
+                                            </div>
+                                        }
+                                        <div class="octopus-sidebar-device-chevron">
+                                            <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
                                         </div>
-                                    }
-                                    <div class="octopus-sidebar-device-chevron">
-                                        <Icon Document="@ArcIcons.ChevronDown" Size="11px" />
                                     </div>
                                 </div>
-                            </div>
 
-                            <div style="display: flex; flex-direction: row; align-items: center; flex-shrink: 0;"
-                                 data-window-region="client"
-                                 @onpointerdown="@(e => e.StopPropagation())">
-                                <div class="octopus-titlebar-icon-btn"
-                                     data-action="toggle-sidebar"
+                                <div style="display: flex; flex-direction: row; align-items: center; flex-shrink: 0;"
                                      data-window-region="client"
-                                     aria-label="@AppLangResources.Get(AppLangResourceKind.ToggleSidebar)"
-                                     @onclick="ToggleSidebar">
-                                    <Icon Document="@AwShellIcons.PanelLeftClose" Size="14px" />
+                                     @onpointerdown="@(e => e.StopPropagation())">
+                                    <div class="octopus-titlebar-icon-btn"
+                                         data-action="toggle-sidebar"
+                                         data-window-region="client"
+                                         aria-label="@AppLangResources.Get(AppLangResourceKind.ToggleSidebar)"
+                                         @onclick="ToggleSidebar">
+                                        <Icon Document="@AwShellIcons.PanelLeftClose" Size="14px" />
+                                    </div>
                                 </div>
-                            </div>
+                            }
                         </AwWindowDragStrip>
 
                         <div class="octopus-sidebar-body">
@@ -255,7 +260,16 @@
                  class="octopus-workspace-island octopus-chrome-island"
                  data-slot="octopus-workspace-island">
                 <div style="display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; overflow: hidden;">
-                    @if (IsPluginMarketplaceMode)
+                    @if (IsFleetMode && Runtime?.FleetState is { } fleetState)
+                    {
+                        <AwFleetWorkbenchView State="@fleetState"
+                                              Chrome="@ChromeController"
+                                              TopLeadingContent="@BuildFleetTopLeading()"
+                                              TopTrailingContent="@BuildWorkspaceTopTrailing()"
+                                              OnClose="CloseFleet"
+                                              Revision="@ComputeWorkspaceChromeKey()" />
+                    }
+                    else if (IsPluginMarketplaceMode)
                     {
                         <AwPluginMarketplaceWorkspaceView State="@EffectiveMarketplaceState"
                                                           Chrome="@ChromeController"
@@ -1587,11 +1601,12 @@
 
     private bool ShowActivityBar => EffectiveLayoutState.ShowActivityBar;
 
-    private bool ShowPrimarySidebar => EffectiveLayoutState.ShowPrimarySidebar;
+    // The workbench uses the whole window; only the rail stays, to go back to a project.
+    private bool ShowPrimarySidebar => !IsFleetMode && EffectiveLayoutState.ShowPrimarySidebar;
 
     private bool IsSidebarHidden => IsSidebarCollapsed || (!ShowActivityBar && !ShowPrimarySidebar);
 
-    private bool ShowSecondarySidebar => !IsPluginMarketplaceMode && EffectiveLayoutState.ShowSecondarySidebar;
+    private bool ShowSecondarySidebar => !IsPluginMarketplaceMode && !IsFleetMode && EffectiveLayoutState.ShowSecondarySidebar;
 
     private bool ShowStatusBar => EffectiveLayoutState.ShowStatusBar;
 
@@ -1847,6 +1862,8 @@
 
     public bool IsPluginMarketplaceMode => Runtime?.IsPluginMarketplaceMode ?? EffectiveSidebarState.IsPluginMarketplaceActive;
 
+    public bool IsFleetMode => Runtime?.IsFleetMode == true;
+
     private AwPluginMarketplaceState EffectiveMarketplaceState
     {
         get
@@ -2040,6 +2057,8 @@
 
     private void HandleSplitActiveWorkspaceRight()
     {
+        if (IsFleetMode) return;
+
         if (IsBotMode)
         {
             EffectiveBotDock?.SplitRight();
@@ -2405,6 +2424,7 @@
 
     private void HandleAttentionNavigateToItem(string projectId, string itemId)
     {
+        CloseFleet();
         if (IsPluginMarketplaceMode)
         {
             ClosePluginMarketplace();
@@ -2436,6 +2456,7 @@
 
     private void HandleAttentionNavigateToBotChat(string botId, string? chatId)
     {
+        CloseFleet();
         if (IsPluginMarketplaceMode)
         {
             ClosePluginMarketplace();
@@ -2460,6 +2481,7 @@
     private void HandleAttentionNavigateToBotGroup(string groupId, string? threadId)
     {
         _ = threadId;
+        CloseFleet();
         if (IsPluginMarketplaceMode)
         {
             ClosePluginMarketplace();
@@ -2489,6 +2511,42 @@
         }
     }
 
+    /// <summary>
+    /// The window buttons begin above the rail and end above the page. The page keeps the rest of their width free and has no
+    /// session to name in the capsule.
+    /// </summary>
+    private Node? BuildFleetTopLeading()
+    {
+        var isRailShown = !IsSidebarHidden || IsLeftSliding;
+        var items = new NodeList();
+        if (LeftTrafficLightInset > 0)
+        {
+            var width = Math.Max(0, LeftTrafficLightInset - (isRailShown ? OpenLeftWidth : 0));
+            items.Add(new AwWindowDragStrip
+            {
+                Chrome = ChromeController,
+                Style = FormattableString.Invariant($"width: {width:0.##}px; height: 100%; flex-shrink: 0;"),
+                DataSlot = "octopus-traffic-inset",
+            });
+        }
+        else if (ShowMacCustomCaptions)
+        {
+            items.Add(new AwWindowCaptionHost { Chrome = ChromeController });
+        }
+
+        if (!isRailShown)
+        {
+            items.Add(BuildExpandSidebarButton());
+        }
+
+        return items.Count == 0 ? null : new Div
+        {
+            Class = "octopus-collapsed-lead",
+            Attributes = { ["data-window-region"] = "client", ["data-slot"] = "fleet-top-leading" },
+            Children = items,
+        };
+    }
+
     private Node? BuildWorkspaceTopLeading()
     {
         if (!IsSidebarHidden || IsLeftSliding)
@@ -2511,38 +2569,9 @@
             items.Add(new AwWindowCaptionHost { Chrome = ChromeController });
         }
 
-        var expandChildren = new NodeList
-        {
-            new Icon { Document = AwShellIcons.PanelLeftOpen, Size = "14px" },
-        };
-        if (HasSidebarAttention)
-        {
-            expandChildren.Add(new Div { Class = "octopus-collapsed-pip" });
-        }
-
-        var expandBtn = new Div
-        {
-            Class = "octopus-collapsed-expand",
-            Attributes =
-            {
-                ["data-action"] = "toggle-sidebar",
-                ["data-window-region"] = "client",
-                ["aria-label"] = AppLangResources.Get(AppLangResourceKind.ToggleSidebar),
-            },
-            OnPointerDown = e => e.StopPropagation(),
-            OnPointerEnter = _ => HandleCollapsedExpandPeekEnter(),
-            OnPointerLeave = _ => HandleLeftEdgePeekLeave(),
-            OnClick = e =>
-            {
-                e.StopPropagation();
-                ExpandSidebar();
-            },
-            Children = expandChildren,
-        };
-
         var capsuleChildren = new NodeList
         {
-            expandBtn,
+            BuildExpandSidebarButton(),
             new Text(ActiveSessionTitle) { Class = "octopus-collapsed-title" },
         };
 
@@ -2573,6 +2602,38 @@
         };
     }
 
+    private Div BuildExpandSidebarButton()
+    {
+        var expandChildren = new NodeList
+        {
+            new Icon { Document = AwShellIcons.PanelLeftOpen, Size = "14px" },
+        };
+        if (HasSidebarAttention)
+        {
+            expandChildren.Add(new Div { Class = "octopus-collapsed-pip" });
+        }
+
+        return new Div
+        {
+            Class = "octopus-collapsed-expand",
+            Attributes =
+            {
+                ["data-action"] = "toggle-sidebar",
+                ["data-window-region"] = "client",
+                ["aria-label"] = AppLangResources.Get(AppLangResourceKind.ToggleSidebar),
+            },
+            OnPointerDown = e => e.StopPropagation(),
+            OnPointerEnter = _ => HandleCollapsedExpandPeekEnter(),
+            OnPointerLeave = _ => HandleLeftEdgePeekLeave(),
+            OnClick = e =>
+            {
+                e.StopPropagation();
+                ExpandSidebar();
+            },
+            Children = expandChildren,
+        };
+    }
+
     private Node BuildWorkspaceTopTrailing()
     {
         var items = new NodeList();
@@ -2600,7 +2661,7 @@
         }
 
         // RunConfigs Play button (when a local project is active)
-        if (!IsBotMode && !IsPluginMarketplaceMode && HasCurrentProject && Runtime?.CurrentProject?.RemoteHost is not { Length: > 0 })
+        if (!IsBotMode && !IsPluginMarketplaceMode && !IsFleetMode && HasCurrentProject && Runtime?.CurrentProject?.RemoteHost is not { Length: > 0 })
         {
             items.Add(new Div
             {
@@ -2626,7 +2687,7 @@
         // Right panel toggle button (visible in workspace top-right only when right panel is closed)
         if (!ShowSecondarySidebar)
         {
-            items.Add(new Div
+            if (!IsFleetMode) items.Add(new Div
             {
                 Class = "octopus-dock-action-btn",
                 Attributes =
@@ -3783,6 +3844,8 @@
         BumpRender();
     }
 
+    private void CloseFleet() => Runtime?.CloseFleet();
+
     private void OnPluginMarketplaceRequested(object? sender, EventArgs e)
     {
         if (Runtime is not null)
@@ -4148,6 +4211,7 @@
 
     private void CreateNewDefaultAgentShortcut()
     {
+        CloseFleet();
         if (IsBotMode)
         {
             CreateNewBotChatTab();
@@ -4173,6 +4237,8 @@
 
     private void CycleActiveTab(int delta)
     {
+        if (IsFleetMode) return;
+
         var changed = false;
         if (IsBotMode)
         {
@@ -4203,6 +4269,8 @@
 
     private void SelectActiveTab(int oneBasedIndex)
     {
+        if (IsFleetMode) return;
+
         var changed = false;
         if (IsBotMode)
         {
@@ -4242,6 +4310,7 @@
 
     private void TriggerNewBotShortcut()
     {
+        CloseFleet();
         if (IsPluginMarketplaceMode)
         {
             ClosePluginMarketplace();
@@ -4278,6 +4347,7 @@
 
     private void CreateNewTabShortcut()
     {
+        CloseFleet();
         if (IsBotMode)
         {
             CreateNewBotChatTab();
@@ -4290,6 +4360,13 @@
 
     private void CloseActiveTab()
     {
+        // The tabs are hidden behind the page; the page itself is what the user sees and means.
+        if (IsFleetMode)
+        {
+            CloseFleet();
+            return;
+        }
+
         if (IsBotMode)
         {
             if (EffectiveBotDock is { } botDock && botDock.ActivePane is { } botPane)
@@ -6083,6 +6160,7 @@
         hc.Add(ShowSecondarySidebar);
         hc.Add(IsBotMode);
         hc.Add(IsPluginMarketplaceMode);
+        hc.Add(IsFleetMode);
         hc.Add(HasCurrentProject);
         hc.Add(Runtime is { IsRunConfigsOpen: true });
         hc.Add(_activePluginPopoverKey, StringComparer.Ordinal);

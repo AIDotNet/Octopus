@@ -95,8 +95,10 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
         IGitService? git = null,
         IAppPaths? paths = null,
         ICollabDevices? devices = null,
-        IDeviceWorkspaces? deviceWorkspaces = null)
+        IDeviceWorkspaces? deviceWorkspaces = null,
+        IDeviceDispatchGate? dispatchGate = null)
     {
+        _dispatchGate = dispatchGate;
         _git = git;
         _paths = paths;
         _devices = devices;
@@ -144,6 +146,7 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
             "fetch_workspace" => await HandleFetchWorkspaceAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
             "remove_workspace" => await HandleRemoveWorkspaceAsync(callerItemId, arguments, cancellationToken).ConfigureAwait(false),
             "orchestrator_capabilities" => HandleCapabilities(),
+            "check_fleet_asset" => await HandleCheckFleetAssetAsync(arguments, cancellationToken).ConfigureAwait(false),
             _ => Error($"Unknown collaboration tool '{toolName}'."),
         };
         NotifyThreadParticipants();
@@ -1257,6 +1260,11 @@ public sealed partial class HeadlessCollabHandler : ICollabToolHandler, IDisposa
             "orchestrator_capabilities",
             "Inspect the collaboration capabilities supported by this Octopus host.",
             new JsonObject()));
+        array.Add((JsonNode)Tool(
+            "check_fleet_asset",
+            "Check a device look or room made with the octopus-fleet-assets skill. Returns the errors, or the path of a PNG preview.",
+            new JsonObject { ["path"] = StrProp("Absolute path of the asset.json file.") },
+            "path"));
         return array;
     }
 }

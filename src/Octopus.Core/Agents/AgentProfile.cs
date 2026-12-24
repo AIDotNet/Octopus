@@ -87,6 +87,10 @@ public sealed class AgentLaunchOptions
     [JsonIgnore]
     public string? DraftText { get; set; }
 
+    /// <summary>A built-in skill attached to <see cref="DraftText"/> as a tag. Never saved.</summary>
+    [JsonIgnore]
+    public string? DraftSkill { get; set; }
+
     /// <summary>
     /// Item id of the session the draft was taken from. The draft starts with an @mention of it, so the new session can
     /// read what that one is doing right now. Never saved.

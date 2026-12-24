@@ -1,0 +1,874 @@
+@using AwAUI
+@using AwAUI.Graphics
+@using AwAUI.Platform
+@using K = global::Octopus.App.Localization.AppLangResourceKind
+@using System.Numerics
+@* The fleet workbench: every machine on one canvas, or in one room. Everything else opens as a panel on top of it. *@
+<div class="@Cx("octo-fleet", ("dark", IsDark))"
+     data-slot="fleet-workbench"
+     data-scene="@(State?.IsRoom == true ? "room" : "canvas")"
+     @onkeydown="@OnKey">
+    <AwWindowDragStrip Chrome="@Chrome" Class="fl-topbar" DataSlot="fleet-topbar">
+        <div class="fl-topbar-lead">
+            @if (TopLeadingContent is { } leading)
+            {
+                <div style="display: inline-flex; align-items: center;" data-window-region="client" @onpointerdown="@(e => e.StopPropagation())">@leading</div>
+            }
+            <Icon Document="@FleetText.Fleet" Size="14px" />
+            <text class="fl-title">@FleetText.T(K.Fleet)</text>
+        </div>
+        <div class="fl-topbar-trail" data-window-region="client" @onpointerdown="@(e => e.StopPropagation())">
+            <div class="fl-icon-btn" role="button" data-action="fleet-close" title="@FleetText.T(K.FleetClosePage)" aria-label="@FleetText.T(K.FleetClosePage)" @onclick="@(() => OnClose?.Invoke())">
+                <Icon Document="@ArcIcons.X" Size="13px" />
+            </div>
+            @if (TopTrailingContent is { } trailing)
+            {
+                @trailing
+            }
+        </div>
+    </AwWindowDragStrip>
+
+    @if (State is { } state)
+    {
+        <div class="fl-bar" data-slot="fleet-toolbar">
+            <div class="fl-seg" role="group" aria-label="@FleetText.T(K.FleetScene)">
+                <div role="button" tabindex="0" class="@Cx("fl-seg-btn", ("on", !state.IsRoom))" data-action="fleet-scene-canvas" aria-pressed="@(state.IsRoom ? "false" : "true")" @onclick="@(() => SetScene(FleetSettings.CanvasScene))">@FleetText.T(K.FleetSceneCanvas)</div>
+                <div role="button" tabindex="0" class="@Cx("fl-seg-btn", ("on", state.IsRoom))" data-action="fleet-scene-room" aria-pressed="@(state.IsRoom ? "true" : "false")" @onclick="@(() => SetScene(FleetSettings.RoomScene))">@FleetText.T(K.FleetSceneRoom)</div>
+            </div>
+            @foreach (var need in Needs)
+            {
+                var count = state.Count(need);
+                if (count > 0)
+                {
+                    <div role="button" tabindex="0" @key="@need" class="fl-bar-btn" data-slot="fleet-need" data-state="@need" @onclick="@(() => state.OpenNeed(need))">
+                        <div class="@($"fl-tone fl-tone-{FleetText.Tone(need)}")"><AwFleetStateIcon Value="@need" Size="12" Announces="true" /></div>
+                        <text>@FleetText.State(need)</text>
+                        <text class="fl-count">@count</text>
+                    </div>
+                }
+            }
+            <div role="button" tabindex="0" class="@Cx("fl-bar-btn", ("on", state.Panel is FleetTaskListPanel))" data-action="fleet-tasks" @onclick="@(() => Toggle(new FleetTaskListPanel()))">
+                <Icon Document="@ArcIcons.List" Size="13px" />
+                <text>@FleetText.T(K.FleetTasks)</text>
+            </div>
+            <div class="fl-grow"></div>
+            <div role="button" tabindex="0" class="@Cx("fl-bar-btn", ("on", state.Panel is FleetLibraryPanel))" data-action="fleet-library" @onclick="@ToggleLibrary">
+                <Icon Document="@ArcIcons.Box" Size="13px" />
+                <text>@FleetText.T(K.FleetLibrary)</text>
+            </div>
+            <div role="button" tabindex="0" class="fl-bar-btn" data-action="fleet-tidy" title="@FleetText.T(K.FleetTidyTip)" @onclick="@Tidy">
+                <Icon Document="@ArcIcons.LayoutGrid" Size="13px" />
+                <text>@FleetText.T(K.FleetTidy)</text>
+            </div>
+            <div role="button" tabindex="0" class="@Cx("fl-bar-btn", ("on", state.IsLocked))" data-action="fleet-lock" aria-pressed="@(state.IsLocked ? "true" : "false")" title="@FleetText.T(K.FleetLockTip)" @onclick="@(() => state.SetLocked(!state.IsLocked))">
+                <Icon Document="@(state.IsLocked ? ArcIcons.Lock : ArcIcons.LockOpen)" Size="13px" />
+                <text>@FleetText.T(state.IsLocked ? K.FleetLocked : K.FleetLock)</text>
+            </div>
+        </div>
+
+        <div @ref="_view"
+             class="@Cx("fl-view", ("grabbing", _gesture is { Moved: true }))"
+             data-slot="fleet-view"
+             tabindex="0"
+             aria-label="@FleetText.T(K.Fleet)"
+             @onpointerdown="@(e => Begin(e, new Gesture(GestureKind.Pan, null, e.Position, default)))"
+             @onpointermove="@OnMove"
+             @onpointerup="@OnUp"
+             @onpointercancel="@OnCancel"
+             @onwheel="@OnWheel">
+            <AwFleetSceneSurface State="@state" Camera="@_camera" Glide="@_glide" Ambience="@_ambience" Revision="@_revision" OnSized="@OnSized" />
+            <div @ref="_world" class="fl-world" style="@($"transform: {WorldTransform};")">
+                <AwFleetMotionView State="@state" Glide="@_glide" Revision="@_revision" />
+                @if (state.IsRoom)
+                {
+                    <AwFleetAmbientView Pulse="@state.Pulse" Ambience="@_ambience" />
+                    var plates = Plates();
+                    @foreach (var device in state.Snapshot.Devices.Where(d => plates.ContainsKey(d.Key)))
+                    {
+                        <div @key="@device.Key"
+                             @ref="@BoxRef(device.Key)"
+                             class="@Cx("fl-plate", ("off", !device.IsOnline), ("selected", state.AnchorKey == device.Key), ("drop", IsDrop(device)), ("advised", IsAdvised(device)), ("refuse", IsRefused(device)))"
+                             data-slot="fleet-plate"
+                             data-device="@device.Key"
+                             role="button"
+                             tabindex="0"
+                             style="@PlateStyle(plates[device.Key])"
+                             @onkeydown="@(e => OnDeviceKey(e, device.Key))"
+                             @onpointerdown="@(e => BeginDevice(e, device.Key))">
+                            <div class="fl-plate-name">
+                                <div class="@DotClass(device)"></div>
+                                <text class="fl-ellipsis">@state.NameOf(device.Key)</text>
+                                @if (device.IsLocal)
+                                {
+                                    <text class="fl-dim">@FleetText.T(K.FleetThisComputer)</text>
+                                    <div role="button" tabindex="0" class="fl-plus" title="@FleetText.T(K.FleetNewTaskTip)" aria-label="@FleetText.T(K.FleetNewTask)" data-action="fleet-new-task" @onpointerdown="@(e => BeginWork(e, null))"><Icon Document="@ArcIcons.Plus" Size="11px" /></div>
+                                }
+                            </div>
+                            @if (state.TasksOn(device.Key) is { Count: > 0 } tasks)
+                            {
+                                <div class="fl-chips">
+                                    @foreach (var task in tasks.Take(4))
+                                    {
+                                        <div @key="@task.Id" class="fl-chip" role="button" title="@($"{task.Title} · {FleetText.State(task.State)}")" data-task-id="@task.Id"
+                                             @onpointerdown="@(e => BeginTask(e, task.Id))">
+                                            <AgentIcon AgentId="@(task.AgentId ?? "")" AgentName="@(task.AgentId ?? "")" Size="12" />
+                                            <div class="@($"fl-tone fl-tone-{FleetText.Tone(task.State)}")"><AwFleetStateIcon Value="@task.State" Size="11" /></div>
+                                        </div>
+                                    }
+                                    @if (tasks.Count > 4)
+                                    {
+                                        <text class="fl-dim">+@(tasks.Count - 4)</text>
+                                    }
+                                </div>
+                            }
+                        </div>
+                    }
+                }
+                else
+                {
+                    <div class="fl-zone-label" style="@At(state.Canvas.Lab.X + 14, state.Canvas.Lab.Y + 12, state.Canvas.Lab.Width - 28)">
+                        <text class="fl-zone-name">@FleetText.T(K.FleetZoneLab)</text>
+                        <text class="fl-dim">@FleetText.T(K.FleetZoneLabShort)</text>
+                    </div>
+                    <div class="fl-zone-label" style="@At(state.Canvas.Production.X + 48, state.Canvas.Production.Y + 12, state.Canvas.Production.Width - 62)">
+                        <text class="fl-zone-name">@FleetText.T(K.FleetZoneProduction)</text>
+                        <text class="fl-dim">@FleetText.T(K.FleetZoneProductionShort)</text>
+                    </div>
+                    @foreach (var device in state.Snapshot.Devices)
+                    {
+                        <div @key="@device.Key"
+                             @ref="@BoxRef(device.Key)"
+                             class="@Cx("fl-card", ("off", !device.IsOnline), ("selected", state.AnchorKey == device.Key), ("drop", IsDrop(device)), ("advised", IsAdvised(device)), ("refuse", IsRefused(device)), ("dragged", state.Drag?.DeviceKey == device.Key))"
+                             data-slot="fleet-card"
+                             data-device="@device.Key"
+                             style="@CardStyle(device)"
+                             @onpointerdown="@(e => BeginDevice(e, device.Key))">
+                            <div class="fl-card-head" role="button" tabindex="0" @onkeydown="@(e => OnDeviceKey(e, device.Key))">
+                                <AwFleetLookView Asset="@state.AssetOf(device.Key)" Look="@state.LookOf(device.Key)" State="@state.DrawStateOf(device.Key, IsDark)" Detail="@LookDetail" Pulse="@state.Pulse" />
+                                <div class="fl-card-names">
+                                    <div class="fl-card-name">
+                                        <text class="fl-ellipsis">@state.NameOf(device.Key)</text>
+                                        @if (device.IsLocal)
+                                        {
+                                            <text class="fl-dim">@FleetText.T(K.FleetThisComputer)</text>
+                                        }
+                                    </div>
+                                    <text class="fl-ellipsis fl-dim">@(FitHint(device) ?? FleetText.Subtitle(device))</text>
+                                </div>
+                                <div class="@DotClass(device)"></div>
+                            </div>
+                            <div class="fl-card-body">
+                                @if (state.TasksOn(device.Key) is { Count: > 0 } tasks)
+                                {
+                                    @foreach (var task in tasks.Take(FleetWorkbenchState.MaxTaskRows))
+                                    {
+                                        <AwFleetTaskRow @key="@task.Id" State="@state" Task="@task" OnGrab="@(e => BeginTask(e, task.Id))" Revision="@_revision" />
+                                    }
+                                    @if (tasks.Count > FleetWorkbenchState.MaxTaskRows)
+                                    {
+                                        <div role="button" tabindex="0" class="fl-more" @onpointerdown="@(e => e.StopPropagation())" @onclick="@(() => state.OpenDevice(device.Key))">@FleetText.F(K.FleetMoreTasks, tasks.Count - FleetWorkbenchState.MaxTaskRows)</div>
+                                    }
+                                }
+                                else if (!device.IsLocal)
+                                {
+                                    <text class="fl-more fl-dim">@FleetText.T(device.IsOnline ? K.FleetIdle : K.FleetNotConnected)</text>
+                                }
+                                @if (device.IsLocal)
+                                {
+                                    @foreach (var session in state.Snapshot.Sessions.Take(FleetWorkbenchState.MaxSessionRows))
+                                    {
+                                        <div @key="@session.Id" class="fl-session" data-slot="fleet-session" data-session-id="@session.Id" role="button" tabindex="0" title="@FleetText.T(K.FleetDragSessionTip)"
+                                             @onkeydown="@(e => OnWorkKey(e, session.Id))" @onpointerdown="@(e => BeginWork(e, session.Id))">
+                                            <AgentIcon AgentId="@(session.AgentId ?? "")" AgentName="@(session.AgentId ?? "")" Size="13" />
+                                            <text class="fl-ellipsis fl-grow">@session.Title</text>
+                                            <text class="fl-ellipsis fl-dim fl-session-project">@session.ProjectName</text>
+                                        </div>
+                                    }
+                                    <div class="fl-session" data-slot="fleet-new-task" role="button" tabindex="0" @onkeydown="@(e => OnWorkKey(e, null))" @onpointerdown="@(e => BeginWork(e, null))">
+                                        <Icon Document="@ArcIcons.Plus" Size="13px" />
+                                        <text class="fl-grow">@FleetText.T(K.FleetNewTask)</text>
+                                        <text class="fl-dim">@FleetText.T(K.FleetNewTaskHint)</text>
+                                    </div>
+                                }
+                            </div>
+                        </div>
+                    }
+                }
+            </div>
+
+            <AwFleetCurtain Scene="@(state.IsRoom ? state.RoomKey : "")" IsRoom="@state.IsRoom" Ambience="@_ambience" />
+
+            @if (state.Drag is { IsWork: true } drag)
+            {
+                <div class="fl-drag" style="@DragStyle(drag)" data-slot="fleet-drag">
+                    <text class="fl-ellipsis">@(state.Task(drag.TaskId)?.Title ?? state.Snapshot.Sessions.FirstOrDefault(s => s.Id == drag.SessionId)?.Title ?? FleetText.T(K.FleetNewTask))</text>
+                    @if (DragHint(drag) is { } hint)
+                    {
+                        <text class="fl-dim">@hint</text>
+                    }
+                </div>
+            }
+
+            @if (state.Panel is { } panel && state.Drag is null)
+            {
+                <div @ref="_panel"
+                     class="@Cx("fl-panel", ("sheet", IsNarrow))"
+                     data-slot="fleet-panel"
+                     style="@PanelStyle(panel)"
+                     @onpointerdown="@(e => e.StopPropagation())"
+                     @onpointermove="@(e => e.StopPropagation())"
+                     @onpointerup="@(e => e.StopPropagation())"
+                     @onwheel="@(e => e.StopPropagation())">
+                    @switch (panel)
+                    {
+                        case FleetDevicePanel devicePanel:
+                            <AwFleetDevicePanelView @key="@devicePanel.Key" State="@state" DeviceKey="@devicePanel.Key" Tab="@devicePanel.Tab" Revision="@_revision" />
+                            break;
+                        case FleetTaskPanel taskPanel:
+                            <AwFleetTaskPanelView @key="@taskPanel.TaskId" State="@state" TaskId="@taskPanel.TaskId" Revision="@_revision" />
+                            break;
+                        case FleetTaskListPanel:
+                            <AwFleetTaskListView State="@state" Revision="@_revision" />
+                            break;
+                        case FleetDispatchPanel dispatch:
+                            <AwFleetDispatchView @key="@($"{dispatch.SessionId}|{dispatch.ProjectId}")" State="@state" Panel="@dispatch" Revision="@_revision" />
+                            break;
+                        case FleetLibraryPanel library:
+                            <AwFleetLibraryView State="@state" Panel="@library" Revision="@_revision" />
+                            break;
+                    }
+                    <AwFleetEntrance @key="@($"entrance {state.AnchorKey}")" Target="@_panel" Rise="8" />
+                </div>
+            }
+
+            <div class="fl-hud" data-slot="fleet-zoom" @onpointerdown="@(e => e.StopPropagation())">
+                <div role="button" tabindex="0" class="fl-icon-btn" data-action="fleet-zoom-out" aria-label="@FleetText.T(K.FleetZoomOut)" @onclick="@(() => ZoomBy(1 / 1.2))"><Icon Document="@ArcIcons.Minus" Size="12px" /></div>
+                <AwFleetZoomLabel Camera="@_camera" />
+                <div role="button" tabindex="0" class="fl-icon-btn" data-action="fleet-zoom-in" aria-label="@FleetText.T(K.FleetZoomIn)" @onclick="@(() => ZoomBy(1.2))"><Icon Document="@ArcIcons.Plus" Size="12px" /></div>
+                <div role="button" tabindex="0" class="fl-bar-btn" data-action="fleet-zoom-fit" @onclick="@Fit">@FleetText.T(K.FleetZoomFit)</div>
+            </div>
+
+            @if (state.Notice is { } notice)
+            {
+                <div @ref="_notice" class="@Cx("fl-notice", ("bad", state.IsNoticeError))" role="status" data-slot="fleet-notice" @onpointerdown="@(e => e.StopPropagation())">
+                    <text class="fl-grow">@notice</text>
+                    <div role="button" tabindex="0" class="fl-icon-btn" aria-label="@FleetText.T(K.FleetClose)" @onclick="@(() => state.ShowNotice(null))"><Icon Document="@ArcIcons.X" Size="11px" /></div>
+                    <AwFleetEntrance @key="@notice" Target="@_notice" Rise="10" />
+                </div>
+            }
+        </div>
+    }
+</div>
+
+@code {
+    private const double PanelWidth = 360;
+    private const double PanelHeight = 560;
+    private const double NarrowWidth = 620;
+    private const float TapDistance = 4;
+    private const double FlightSeconds = .24;
+    private static readonly FleetTaskState[] Needs = [FleetTaskState.NeedsApproval, FleetTaskState.Failed, FleetTaskState.ToFetch, FleetTaskState.ToMerge];
+    private static readonly TimeSpan PollEvery = TimeSpan.FromSeconds(5);
+    private static readonly TimeSpan NoticeTime = TimeSpan.FromSeconds(6);
+
+    private enum GestureKind { Pan, Device, Work, Task }
+
+    // Grab leads from the pointer to the point of the thing that is moved, in the scene.
+    private sealed record Gesture(GestureKind Kind, string? Id, Point Start, Vector2 Grab, bool Moved = false);
+
+    private readonly Ref<Element> _view = new();
+    private readonly Ref<Element> _world = new();
+    private readonly Ref<Element> _panel = new();
+    private readonly Ref<Element> _notice = new();
+    private readonly Dictionary<string, Ref<Element>> _boxes = [];
+    private readonly FleetCamera _camera = new();
+    private readonly FleetTween _flight = new();
+    private readonly FleetGlide _glide = new();
+    private readonly FleetAmbience _ambience = new();
+    private readonly HashSet<string> _gliding = [];
+    private Dictionary<string, Vector2> _places = [];
+    private string? _dragged;
+    private FleetWorkbenchState? _subscribed;
+    private FleetViewport _destination;
+    private Size _size;
+    private (double X, double Y) _rest;
+    private bool _isFitted = true;
+    private bool _wasRoom;
+    private Gesture? _gesture;
+    private int _revision;
+    private CancellationTokenSource? _polling;
+    private string? _timedNotice;
+
+    public FleetWorkbenchState? State { get; set; }
+
+    public AwWindowChromeController? Chrome { get; set; }
+
+    public Node? TopLeadingContent { get; set; }
+
+    public Node? TopTrailingContent { get; set; }
+
+    public Action? OnClose { get; set; }
+
+    /// <summary>Changes when the shell's own content in the top row changes.</summary>
+    public int Revision { get; set; }
+
+    private static bool IsDark => ArcThemeManager.Appearance == ArcAppearance.Dark;
+
+    private bool IsNarrow => _size.Width is > 0 and < (float)NarrowWidth;
+
+    protected override void OnMount()
+    {
+        AwFleetStyles.EnsureRegistered();
+        _glide.Moved += OnGlide;
+        Subscribe();
+        _polling = new CancellationTokenSource();
+        _ = PollAsync(_polling.Token);
+    }
+
+    protected override void OnUnmount()
+    {
+        _polling?.Cancel();
+        _polling?.Dispose();
+        _polling = null;
+        _flight.Stop();
+        _glide.Stop();
+        _glide.Moved -= OnGlide;
+        _subscribed?.Changed -= OnChanged;
+        _subscribed = null;
+        // The pictures of the machines and rooms are only needed here.
+        FleetPainter.Clear();
+    }
+
+    private void Subscribe()
+    {
+        if (ReferenceEquals(_subscribed, State))
+        {
+            return;
+        }
+
+        _subscribed?.Changed -= OnChanged;
+        _subscribed = State;
+        _subscribed?.Changed += OnChanged;
+        _wasRoom = State?.IsRoom == true;
+        _places = State is { } state ? PlacesOf(state) : [];
+    }
+
+    private void OnChanged(object? sender, EventArgs e)
+    {
+        if (!IsMounted || State is not { } state)
+        {
+            return;
+        }
+
+        var isOtherScene = _wasRoom != state.IsRoom;
+        if (isOtherScene)
+        {
+            _wasRoom = state.IsRoom;
+            _isFitted = true;
+            _ambience.Show([]);
+        }
+
+        Glide(state, isOtherScene);
+        if (_isFitted && state.Drag is null) Fly(Fitted(), isOtherScene);
+        if (state.Notice is { } notice && notice != _timedNotice) _ = HideNoticeAsync(state, notice);
+        _timedNotice = state.Notice;
+        _revision++;
+        Invalidate();
+    }
+
+    private static async Task HideNoticeAsync(FleetWorkbenchState state, string notice)
+    {
+        await Task.Delay(NoticeTime).ConfigureAwait(false);
+        await state.Ui.InvokeAsync(() =>
+        {
+            if (state.Notice == notice) state.ShowNotice(null);
+        }).ConfigureAwait(false);
+    }
+
+    /// <summary>Runs only while the page is open.</summary>
+    private async Task PollAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            while (!cancellationToken.IsCancellationRequested)
+            {
+                if (State is { } state) await Task.WhenAll(state.CheckAssetsAsync(cancellationToken), state.Host.PollFleetAsync(cancellationToken));
+                await Task.Delay(PollEvery, cancellationToken);
+            }
+        }
+        catch (OperationCanceledException)
+        {
+        }
+    }
+
+    // ---- View ----
+
+    private void OnSized(Rect box, float scale)
+    {
+        if (_size == box.Size && _camera.Scale == scale)
+        {
+            return;
+        }
+
+        _size = box.Size;
+        _flight.Stop();
+        Look(_isFitted ? Fitted() : _camera.Viewport, scale);
+        InvalidateFromLayout();
+    }
+
+    /// <summary>Looks somewhere else. The cards only move along, so they are not built again.</summary>
+    private void Look(FleetViewport viewport, float? scale = null)
+    {
+        var detail = LookDetail;
+        _camera.Move(viewport, scale);
+        _world.Current?.SetStyleOverride("transform", WorldTransform);
+        // An open panel stays beside its machine, and a dragged session under the pointer.
+        if (State is { Panel: not null } or { Drag: not null } || detail != LookDetail) Invalidate();
+    }
+
+    /// <summary>Looks somewhere else, and shows the way there. The user can take over at any moment.</summary>
+    private void Fly(FleetViewport to, bool isJump = false)
+    {
+        var from = _camera.Viewport;
+        if (isJump || !FleetMotionPolicy.IsFull || _size.Width == 0)
+        {
+            _flight.Stop();
+            Look(to);
+            return;
+        }
+
+        // Reports arrive while the camera is on its way; it keeps going to the same place.
+        if (_flight.IsRunning ? _destination == to : from == to) return;
+        _destination = to;
+        _flight.Start(Root, FlightSeconds, way =>
+        {
+            // Even steps of size, around one fixed point.
+            var zoom = from.Zoom * Math.Pow(to.Zoom / from.Zoom, way);
+            var part = Math.Abs(to.Zoom - from.Zoom) < .001 ? way : (zoom - from.Zoom) / (to.Zoom - from.Zoom);
+            Look(way >= 1 ? to : new FleetViewport(from.X + ((to.X - from.X) * part), from.Y + ((to.Y - from.Y) * part), zoom));
+        });
+    }
+
+    private Ref<Element> BoxRef(string key) => _boxes.TryGetValue(key, out var box) ? box : _boxes[key] = new Ref<Element>();
+
+    private static Dictionary<string, Vector2> PlacesOf(FleetWorkbenchState state)
+    {
+        var places = state.IsRoom
+            ? state.Cells.ToDictionary(static c => c.Key, static c => FleetGrid.Project(c.Value.Column, c.Value.Row))
+            : state.Canvas.Cards.ToDictionary(static c => c.Key, static c => c.Value);
+        if (state.Drag is { DeviceKey: { } key } drag) places[key] = state.IsRoom ? drag.At - new Vector2(0, FleetGrid.TileY) : drag.At;
+        return places;
+    }
+
+    /// <summary>Lets machines that have a new place slide there from where they are seen now.</summary>
+    private void Glide(FleetWorkbenchState state, bool isJump)
+    {
+        var (before, places) = (_places, PlacesOf(state));
+        _places = places;
+        var dropped = state.Drag is null ? _dragged : null;
+        _dragged = state.Drag?.DeviceKey;
+        if (isJump || !FleetMotionPolicy.IsFull || state.Drag is { DeviceKey: not null })
+        {
+            _glide.Stop();
+            return;
+        }
+
+        if (places.Count == before.Count && places.All(p => before.TryGetValue(p.Key, out var old) && old == p.Value)) return;
+        // The room is one picture, so only the machine that was held can move by itself in it.
+        var away = places.Where(p => before.ContainsKey(p.Key) && (!state.IsRoom || p.Key == dropped))
+            .Select(p => (p.Key, Offset: before[p.Key] + _glide.Of(p.Key) - p.Value))
+            .Where(static p => p.Offset.LengthSquared() > .25f)
+            .ToDictionary(static p => p.Key, static p => p.Offset);
+        if (away.Count > 0) _glide.Start(Root, away);
+        else _glide.Stop();
+    }
+
+    private void OnGlide()
+    {
+        foreach (var key in _gliding.Where(k => !_glide.Has(k)).ToArray())
+        {
+            _ = _gliding.Remove(key);
+            BoxRef(key).Current?.ClearVisualOverride();
+        }
+
+        if (!_glide.IsRunning) return;
+        foreach (var key in _glide.Keys)
+        {
+            var offset = _glide.Of(key);
+            _ = _gliding.Add(key);
+            BoxRef(key).Current?.SetVisualOverride(new VisualProps { TranslateX = offset.X, TranslateY = offset.Y });
+        }
+    }
+
+    // Enlarged cards need larger pictures.
+    private int LookDetail => _camera.Viewport.Zoom > 1.1 ? 2 : 1;
+
+    private void SetScene(string scene)
+    {
+        _isFitted = true;
+        State!.SetScene(scene);
+    }
+
+    private void Tidy()
+    {
+        _isFitted = true;
+        State!.Tidy();
+    }
+
+    private void Fit()
+    {
+        _isFitted = true;
+        Fly(Fitted());
+    }
+
+    private FleetViewport Fitted()
+    {
+        if (State is not { } state || _size.Width < 40 || _size.Height < 40)
+        {
+            return _camera.Viewport;
+        }
+
+        var box = state.Canvas.Bounds;
+        if (state.IsRoom)
+        {
+            var floor = FleetPainter.Room(state.Room, state.RoomColors, IsDark).Floor;
+            box = new FleetRect(floor.Min.X, floor.Min.Y, floor.Max.X - floor.Min.X, floor.Max.Y - floor.Min.Y);
+        }
+
+        const double margin = 36;
+        // The zoom controls keep the lower edge.
+        double width = _size.Width - (margin * 2), height = _size.Height - (margin * 2) - 20;
+        var zoom = Math.Clamp(Math.Min(width / box.Width, height / box.Height), FleetViewport.MinZoom, state.IsRoom ? 1.25 : 1);
+        return new FleetViewport(
+            margin + ((width - (box.Width * zoom)) / 2) - (box.X * zoom),
+            margin + ((height - (box.Height * zoom)) / 2) - (box.Y * zoom),
+            zoom);
+    }
+
+    private void ZoomBy(double factor)
+    {
+        // Pressed again on the way, it goes on from where the first press leads.
+        var from = _flight.IsRunning && !_isFitted ? _destination : _camera.Viewport;
+        _isFitted = false;
+        Fly(from.ZoomAt(_size.Width / 2, _size.Height / 2, factor));
+    }
+
+    private void ZoomAt(double x, double y, double factor)
+    {
+        _isFitted = false;
+        _flight.Stop();
+        Look(_camera.Viewport.ZoomAt(x, y, factor));
+    }
+
+    private void OnWheel(WheelEvent e)
+    {
+        e.PreventDefault();
+        e.StopPropagation();
+        var at = Local(e.Position);
+        // A trackpad moves the page with two fingers and zooms when pinching, which arrives with Ctrl; a mouse wheel zooms.
+        if (e.IsPrecise && (e.Modifiers & (KeyModifiers.Control | KeyModifiers.Meta)) == 0)
+        {
+            _isFitted = false;
+            Pan(-e.DeltaX, -e.DeltaY);
+            return;
+        }
+
+        ZoomAt(at.X, at.Y, Math.Exp(-Math.Clamp(e.DeltaY, -120, 120) * (e.IsPrecise ? .01 : .0016)));
+    }
+
+    private void Pan(double dx, double dy)
+    {
+        _flight.Stop();
+        // Moves of less than a device pixel are collected, because the camera stops only on whole ones.
+        (dx, dy) = (dx + _rest.X, dy + _rest.Y);
+        var before = _camera.Viewport;
+        Look(before with { X = before.X + dx, Y = before.Y + dy });
+        _rest = (dx - (_camera.Viewport.X - before.X), dy - (_camera.Viewport.Y - before.Y));
+    }
+
+    private Point Local(Point client)
+    {
+        var box = _view.Current?.GetBoundingClientRect() ?? default;
+        return new Point(client.X - box.Left, client.Y - box.Top);
+    }
+
+    private Vector2 Scene(Point client)
+    {
+        var at = Local(client);
+        return _camera.Viewport.ToScene(at.X, at.Y);
+    }
+
+    // ---- Dragging ----
+
+    private void Begin(PointerEvent e, Gesture gesture)
+    {
+        if (e.Button != PointerButtons.Left || _gesture is not null)
+        {
+            return;
+        }
+
+        e.StopPropagation();
+        _flight.Stop();
+        if (gesture.Kind == GestureKind.Pan && State is { IsRoom: true } room && room.DeviceAt(Scene(e.Position)) is { } key)
+        {
+            BeginDevice(e, key);
+            return;
+        }
+
+        _gesture = gesture;
+        // One element gets the rest of the gesture, wherever it began.
+        _view.Current?.SetPointerCapture(e.PointerId);
+        _view.Current?.Focus();
+    }
+
+    private void BeginDevice(PointerEvent e, string key)
+    {
+        var state = State!;
+        var at = Scene(e.Position);
+        var anchor = state.IsRoom && state.Cells.TryGetValue(key, out var cell) ? FleetGrid.Project(cell.Column + .5, cell.Row + .5)
+            : state.Canvas.Cards.TryGetValue(key, out var card) ? card
+            : at;
+        Begin(e, new Gesture(GestureKind.Device, key, e.Position, anchor - at));
+    }
+
+    private void BeginWork(PointerEvent e, string? sessionId) => Begin(e, new Gesture(GestureKind.Work, sessionId, e.Position, default));
+
+    private void BeginTask(PointerEvent e, string taskId) => Begin(e, new Gesture(GestureKind.Task, taskId, e.Position, default));
+
+    private void OnMove(PointerEvent e)
+    {
+        if (_gesture is not { } gesture || State is not { } state)
+        {
+            return;
+        }
+
+        float dx = e.Position.X - gesture.Start.X, dy = e.Position.Y - gesture.Start.Y;
+        if (!gesture.Moved && MathF.Abs(dx) + MathF.Abs(dy) < TapDistance)
+        {
+            return;
+        }
+
+        if (gesture.Kind == GestureKind.Pan || (gesture.Kind == GestureKind.Device && state.IsLocked))
+        {
+            _gesture = gesture with { Start = e.Position, Moved = true };
+            _isFitted = false;
+            // The cursor changes once.
+            if (!gesture.Moved) Invalidate();
+            Pan(dx, dy);
+            return;
+        }
+
+        var at = Scene(e.Position) + gesture.Grab;
+        if (!gesture.Moved)
+        {
+            _gesture = gesture with { Moved = true };
+            if (gesture.Kind == GestureKind.Device) state.BeginDeviceDrag(gesture.Id!, at);
+            else if (gesture.Kind == GestureKind.Task) state.BeginTaskDrag(gesture.Id!, at);
+            else state.BeginWorkDrag(gesture.Id, at);
+        }
+
+        state.MoveDrag(at);
+    }
+
+    private void OnUp(PointerEvent e)
+    {
+        if (_gesture is not { } gesture || State is not { } state)
+        {
+            return;
+        }
+
+        End(e);
+        if (gesture.Moved)
+        {
+            if (state.Drag is not null)
+            {
+                // The view stays where it is; it would jump under the pointer otherwise.
+                _isFitted = _isFitted && gesture.Kind != GestureKind.Device;
+                state.Drop();
+            }
+        }
+        else if (gesture.Kind == GestureKind.Device) state.OpenDevice(gesture.Id!);
+        else if (gesture.Kind == GestureKind.Task) state.OpenTask(gesture.Id!);
+        else if (gesture.Kind == GestureKind.Work) state.OpenDispatch(null, gesture.Id);
+        else if (state.Panel is not null) state.ClosePanel();
+    }
+
+    private void OnCancel(PointerEvent e)
+    {
+        End(e);
+        State?.CancelDrag();
+    }
+
+    private void End(PointerEvent e)
+    {
+        _gesture = null;
+        _view.Current?.ReleasePointerCapture(e.PointerId);
+        Invalidate();
+    }
+
+    // ---- Keyboard ----
+
+    private void OnKey(KeyEvent e)
+    {
+        if (e.Key is "Enter" or " " && !e.DefaultPrevented && e.Target is { } target && target.GetAttribute("role") is "button" or "tab")
+        {
+            // Buttons of this page are plain elements; the keyboard presses them here.
+            e.PreventDefault();
+            _ = Root?.Input.Activate(target);
+            return;
+        }
+
+        if (e.Key != "Escape" || State is not { } state)
+        {
+            return;
+        }
+
+        if (state.Drag is not null)
+        {
+            _gesture = null;
+            state.CancelDrag();
+        }
+        else if (state.Panel is { } panel) state.Show(panel.Back);
+        else return;
+        e.PreventDefault();
+        e.StopPropagation();
+    }
+
+    private void OnDeviceKey(KeyEvent e, string key)
+    {
+        if (e.Key is "Enter" or " " && ReferenceEquals(e.Target, e.CurrentTarget))
+        {
+            e.PreventDefault();
+            State!.OpenDevice(key);
+        }
+    }
+
+    private void OnWorkKey(KeyEvent e, string? sessionId)
+    {
+        if (e.Key is "Enter" or " ")
+        {
+            e.PreventDefault();
+            e.StopPropagation();
+            State!.OpenDispatch(null, sessionId);
+        }
+    }
+
+    // ---- What a drag may do ----
+
+    // Null when no task is dragged, or when it already lies on that machine.
+    private (bool CanDrop, string? Problem)? TaskFitOf(string key) =>
+        State is { Drag.TaskId: { } id } state && state.Task(id) is { } task && task.HomeKey != key
+            ? (state.TaskDropProblem(id, key) is null, state.TaskDropProblem(id, key))
+            : null;
+
+    private FleetFit? FitOf(string key) => State is { Drag: { IsWork: true, TaskId: null } drag } state
+        ? state.Fits(state.AgentOf(drag.SessionId), drag.SessionId is not null).FirstOrDefault(f => f.Key == key)
+        : null;
+
+    private bool IsDrop(FleetDevice device) => State!.Drag is { IsWork: true } drag && drag.OverKey == device.Key && (FitOf(device.Key) is { CanTake: true } || TaskFitOf(device.Key) is { CanDrop: true });
+
+    private bool IsAdvised(FleetDevice device) => !IsDrop(device) && (FitOf(device.Key) is { IsRecommended: true } || TaskFitOf(device.Key) is { CanDrop: true });
+
+    private bool IsRefused(FleetDevice device) => State!.Drag is { IsWork: true } drag && ((!device.IsLocal && FitOf(device.Key) is { CanTake: false }) || (drag.OverKey == device.Key && TaskFitOf(device.Key) is { CanDrop: false }));
+
+    private string? FitHint(FleetDevice device) => TaskFitOf(device.Key) is { } fits ? fits.Problem ?? FleetText.T(K.FleetDropFetch) : device.IsLocal ? null : FitOf(device.Key) switch
+    {
+        null => null,
+        { CanTake: false } fit => FleetWorkbenchState.ReasonText(fit.Reason),
+        { IsRecommended: true } => FleetText.T(K.FleetRecommended),
+        _ => FleetText.T(K.FleetCanTake),
+    };
+
+    private string? DragHint(FleetDrag drag) => drag.OverKey is { } key && State!.Device(key) is { } device && FitHint(device) is not null
+        ? $"{State.NameOf(key)}: {FitHint(device)}"
+        : null;
+
+    // ---- Places ----
+
+    private string WorldTransform => FormattableString.Invariant($"translate({_camera.Viewport.X:0.##}px, {_camera.Viewport.Y:0.##}px) scale({_camera.Viewport.Zoom:0.####})");
+
+    private static string At(double x, double y, double width) => FormattableString.Invariant($"left: {x:0.##}px; top: {y:0.##}px; width: {width:0.##}px;");
+
+    private string CardStyle(FleetDevice device)
+    {
+        var box = State!.BoxOf(device.Key);
+        if (State.Drag is { DeviceKey: { } key } drag && key == device.Key) box = box with { X = drag.At.X - (box.Width / 2), Y = drag.At.Y };
+        return FormattableString.Invariant($"left: {box.X:0.##}px; top: {box.Y:0.##}px; width: {box.Width:0.##}px; height: {box.Height:0.##}px;");
+    }
+
+    // Every plate is centered above its machine, then moved aside where two would cover each other.
+    private Dictionary<string, FleetRect> Plates()
+    {
+        var state = State!;
+        var devices = state.Snapshot.Devices.Where(d => state.Cells.ContainsKey(d.Key)).ToArray();
+        var places = FleetPlates.Separate([.. devices.Select(PlateOf)]);
+        return devices.Zip(places).ToDictionary(static p => p.First.Key, static p => p.Second);
+    }
+
+    private FleetRect PlateOf(FleetDevice device)
+    {
+        var box = State!.BoxOf(device.Key);
+        double x = box.X + (box.Width / 2), y = box.Y;
+        if (State.Drag is { DeviceKey: { } key } drag && key == device.Key)
+        {
+            var height = (State.AssetOf(key).Height ?? 90) * State.LookOf(key).Scale;
+            (x, y) = (drag.At.X, drag.At.Y - height);
+        }
+
+        // The sizes come from the style sheet. Close is enough: they only decide which plates are in each other's way.
+        var tasks = State.TasksOn(device.Key).Count;
+        var name = 32 + TextWidth(State.NameOf(device.Key)) + (device.IsLocal ? 30 + TextWidth(FleetText.T(K.FleetThisComputer)) : 0);
+        var chips = tasks == 0 ? 0 : 12 + (Math.Min(tasks, 4) * 50) + (tasks > 4 ? 22 : 0);
+        double wide = Math.Min(220, Math.Max(name, chips)), high = tasks == 0 ? 32 : 59;
+        return new FleetRect(x - (wide / 2), y - 8 - high, wide, high);
+    }
+
+    private static double TextWidth(string text) => text.Sum(static c => c < 0x2E80 ? 7.2 : 13);
+
+    private static string PlateStyle(FleetRect plate) =>
+        FormattableString.Invariant($"left: {plate.X + (plate.Width / 2):0.##}px; top: {plate.Bottom:0.##}px; transform: translate(-50%, -100%);");
+
+    private string DragStyle(FleetDrag drag)
+    {
+        var at = _camera.Viewport.ToScreen(drag.At);
+        return FormattableString.Invariant($"left: {at.X + 14:0.##}px; top: {at.Y + 12:0.##}px;");
+    }
+
+    private string DotClass(FleetDevice device) => Cx("fl-dot", ("on", device.IsOnline), ("square", device.IsSsh)).ToString()!;
+
+    /// <summary>Beside the machine it is about, on the side with more room.</summary>
+    private string PanelStyle(FleetPanel panel)
+    {
+        if (IsNarrow)
+        {
+            return "";
+        }
+
+        var limit = Math.Min(PanelHeight, _size.Height - 24);
+        var isTall = panel is FleetDevicePanel or FleetLibraryPanel;
+        var size = FormattableString.Invariant($"width: {PanelWidth}px; {(isTall ? "height" : "max-height")}: {limit:0.##}px;");
+        if (State!.AnchorKey is not { } key || State.BoxOf(key) is not { Width: > 0 } box)
+        {
+            return size + " right: 12px; top: 12px;";
+        }
+
+        var (from, to) = (_camera.Viewport.ToScreen(new Vector2((float)box.X, (float)box.Y)), _camera.Viewport.ToScreen(new Vector2((float)box.Right, (float)box.Bottom)));
+        double right = to.X + 14, left = from.X - 14 - PanelWidth, middle = (from.X + to.X) / 2;
+        var x = right + PanelWidth <= _size.Width - 8 ? right
+            : left >= 8 ? left
+            : middle < _size.Width / 2 ? _size.Width - PanelWidth - 8
+            : 8;
+        // A panel as high as its content grows away from the nearer edge.
+        var y = !isTall && from.Y > _size.Height / 2
+            ? FormattableString.Invariant($"bottom: {Math.Clamp(_size.Height - to.Y, 12, Math.Max(12, _size.Height - 200)):0.##}px;")
+            : FormattableString.Invariant($"top: {Math.Clamp(from.Y - 30, 12, Math.Max(12, _size.Height - (isTall ? limit : 200) - 12)):0.##}px;");
+        return FormattableString.Invariant($"{size} left: {x:0.##}px; ") + y;
+    }
+
+    private void Toggle(FleetPanel panel) => State!.Show(State.Panel?.GetType() == panel.GetType() ? null : panel);
+
+    private void ToggleLibrary()
+    {
+        if (State!.Panel is FleetLibraryPanel) State.ClosePanel();
+        else State.OpenLibrary(State.IsRoom ? FleetAsset.RoomKind : FleetAsset.DeviceKind);
+    }
+}

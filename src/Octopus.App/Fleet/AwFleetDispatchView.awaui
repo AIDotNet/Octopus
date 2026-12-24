@@ -1,0 +1,123 @@
+@using AwAUI
+@using AwAUI.Graphics
+@using AwAUI.Platform
+@using K = global::Octopus.App.Localization.AppLangResourceKind
+@using Octopus.Core.Agents
+<AwFleetPanelHead State="@State" Title="@Title" Subtitle="@(Session is null ? null : FleetText.F(K.FleetDispatchFromSession, Session.Title))" Revision="@Revision" />
+<div class="fl-panel-body" data-slot="fleet-dispatch">
+    <text class="fl-heading">@FleetText.T(K.FleetFactDevice)</text>
+    <div class="fl-list">
+        @foreach (var fit in Fits)
+        {
+            <div role="button" tabindex="0" @key="@fit.Key" class="@Cx("fl-choice", ("on", fit.Key == Target), ("off", !fit.CanTake))" aria-disabled="@(fit.CanTake ? "false" : "true")" data-slot="fleet-target" data-device="@fit.Key" aria-pressed="@(fit.Key == Target ? "true" : "false")" @onclick="@(() => Pick(fit))">
+                <text class="fl-ellipsis fl-grow">@State!.NameOf(fit.Key)</text>
+                <text class="@Cx("fl-dim", ("fl-recommended", fit.IsRecommended))">@Hint(fit)</text>
+            </div>
+        }
+        @if (Fits.Count == 0)
+        {
+            <text class="fl-note">@FleetText.T(K.FleetNoMachines)</text>
+        }
+    </div>
+    @if (Device is { } device)
+    {
+        <text class="fl-heading">@FleetText.T(K.FleetDispatchWhat)</text>
+        <textarea class="fl-textarea" data-slot="fleet-dispatch-text" value="@_text" placeholder="@FleetText.T(Session is null ? K.FleetDispatchPlaceholder : K.FleetDispatchSessionPlaceholder)" aria-label="@FleetText.T(K.FleetDispatchWhat)" @oninput="@(e => { _text = e.Value ?? ""; Invalidate(); })" />
+        <div class="fl-form">
+            @if (Session is null)
+            {
+                <text class="fl-dim">@FleetText.T(K.FleetFactProject)</text>
+                <AwA.Arc.Select Value="@(Project ?? "")" ValueChanged="@(v => { _projectId = v; Invalidate(); })" Options="@Projects" Size="ControlSize.Small" />
+            }
+            <text class="fl-dim">@FleetText.T(K.FleetAgent)</text>
+            <AwA.Arc.Select Value="@(Agent ?? "")" ValueChanged="@(v => { _agentId = v; Invalidate(); })" Options="@(device.Agents.Select(a => new SelectOption(a.Id, a.Name)).ToList())" Size="ControlSize.Small" />
+            <text class="fl-dim">@FleetText.T(K.FleetPermission)</text>
+            @if (Zone == FleetZone.Lab)
+            {
+                <text>@FleetText.T(K.FleetZoneLabRule)</text>
+            }
+            else
+            {
+                <AwA.Arc.Select Value="@_permission" ValueChanged="@(v => { _permission = v; Invalidate(); })" Options="@FleetText.Permissions()" Size="ControlSize.Small" />
+            }
+        </div>
+        @if (Zone == FleetZone.Production)
+        {
+            <div class="fl-hazard" data-slot="fleet-production-warning">
+                <Icon Document="@ArcIcons.TriangleAlert" Size="13px" />
+                <text>@FleetText.F(K.FleetProductionWarning, State!.NameOf(device.Key))</text>
+            </div>
+        }
+        <div class="fl-row fl-actions">
+            <AwA.Arc.Button Variant="ButtonVariant.Primary" Size="ControlSize.Small" IsLoading="@_isSending" Disabled="@(!CanSend)" data-action="fleet-dispatch-send" OnClick="@(e => _ = SendAsync(device))">@(Zone == FleetZone.Production ? FleetText.F(K.FleetDispatchConfirmTo, State!.NameOf(device.Key)) : FleetText.T(K.FleetDispatchSend))</AwA.Arc.Button>
+        </div>
+        <text class="fl-note">@FleetText.T(Session is null ? K.FleetDispatchNote : K.FleetDispatchSessionNote)</text>
+    }
+</div>
+
+@code {
+    private string _text = "";
+    private string? _agentId;
+    private string? _projectId;
+    private string _permission = PermissionModes.Default;
+    private bool _isSending;
+
+    public FleetWorkbenchState? State { get; set; }
+
+    public FleetDispatchPanel? Panel { get; set; }
+
+    public int Revision { get; set; }
+
+    private FleetSession? Session => State!.Snapshot.Sessions.FirstOrDefault(s => s.Id == Panel!.SessionId);
+
+    private string? Project => _projectId ?? Panel!.ProjectId ?? State!.Device(DeviceKeys.Local)?.Projects.FirstOrDefault()?.Id;
+
+    private IReadOnlyList<FleetFit> Fits => State!.Fits(Session is { AgentId: { } own } && _agentId is null ? null : _agentId, Session is not null, Session?.ProjectId ?? Project);
+
+    private string? Target => Panel!.DeviceKey ?? Fits.FirstOrDefault(static f => f.IsRecommended)?.Key;
+
+    private FleetDevice? Device => State!.Device(Target);
+
+    private FleetZone Zone => Target is { } key ? State!.ZoneOf(key) : FleetZone.Standard;
+
+    /// <summary>The session's own agent when the machine has it, because that is what the user already works with.</summary>
+    private string? Agent => Device is not { } device ? null
+        : device.Agents.Any(a => a.Id == _agentId) ? _agentId
+        : device.Agents.Any(a => a.Id == Session?.AgentId) ? Session!.AgentId
+        : State!.DefaultAgentOf(device);
+
+    private List<SelectOption> Projects => [.. (State!.Device(DeviceKeys.Local)?.Projects ?? []).Select(static p => new SelectOption(p.Id, p.Name))];
+
+    private string Title => Device is { } device ? FleetText.F(K.FleetDispatchTo, State!.NameOf(device.Key)) : FleetText.T(K.FleetDispatchTitle);
+
+    private bool CanSend => !_isSending && !string.IsNullOrWhiteSpace(_text) && Agent is not null && (Session ?? (object?)Project) is not null
+        && State!.Fits(Agent, Session is not null).Any(f => f.Key == Target && f.CanTake);
+
+    private static string Hint(FleetFit fit) => !fit.CanTake ? FleetWorkbenchState.ReasonText(fit.Reason)
+        : fit.IsRecommended ? FleetText.T(K.FleetRecommended)
+        : "";
+
+    private void Pick(FleetFit fit)
+    {
+        if (fit.CanTake) State!.Show(Panel! with { DeviceKey = fit.Key });
+    }
+
+    private async Task SendAsync(FleetDevice device)
+    {
+        var state = State!;
+        var dispatch = new FleetDispatch(
+            device.Key, Session?.ProjectId ?? Project!, Agent!, Zone == FleetZone.Lab ? PermissionModes.Full : _permission, _text.Trim(), Session?.Id);
+        _isSending = true;
+        Invalidate();
+        var isSent = false;
+        await state.RunAsync(async () =>
+        {
+            var error = await state.Host.DispatchAsync(dispatch, CancellationToken.None);
+            isSent = error is null;
+            return error;
+        }, FleetText.F(K.FleetDispatched, state.NameOf(device.Key)));
+        _isSending = false;
+        if (isSent && IsMounted) state.ClosePanel();
+        else if (IsMounted) Invalidate();
+    }
+}

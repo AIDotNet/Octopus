@@ -61,6 +61,7 @@ try
         "import" => await ImportCommands.RunAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "schedule" or "schedules" => await ScheduleCommands.RunAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "agents" => await WorkspaceCommands.RunAgentsAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
+        "assets" => await FleetAssetCommands.RunAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "update" => await MaintenanceCommands.RunUpdateAsync(ctx, subArgs, cts.Token).ConfigureAwait(false),
         "doctor" => await MaintenanceCommands.RunDoctorAsync(ctx, cts.Token).ConfigureAwait(false),
         _ => UnknownCommand(ctx, command),
@@ -143,6 +144,8 @@ static void PrintHelp()
           schedule list|create|update|pause|resume|delete|runs|run
                                                           Manage project-level scheduled agent tasks
           agents list [--all]                             Detect installed coding agents
+          assets check <asset.json|folder> [--preview <file.png>]
+                                                          Check a fleet workbench look and draw it
           update [--check|--now|--preview]                Check or apply ECDSA-signed CLI updates
           doctor                                          Diagnose environment, service, and auth
           version                                         Show version and target triple

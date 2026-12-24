@@ -1,3 +1,4 @@
+using Octopus.Core.Fleet;
 using Octopus.Core.Settings;
 
 namespace Octopus.Storage;
@@ -29,6 +30,7 @@ internal static class SettingsNormalizer
         settings.Experiments ??= new();
         settings.InlineAi ??= new();
         settings.InlineAi.AutoCompleteDebounceMs = InlineAiSettings.NormalizeDebounceMs(settings.InlineAi.AutoCompleteDebounceMs);
+        settings.Fleet = FleetSettings.Normalize(settings.Fleet);
         settings.StarPrompt ??= new();
         settings.StarPrompt.ActiveDaysCount = Math.Max(0, settings.StarPrompt.ActiveDaysCount);
         settings.StarPrompt.CompletedAgentTurns = Math.Max(0, settings.StarPrompt.CompletedAgentTurns);

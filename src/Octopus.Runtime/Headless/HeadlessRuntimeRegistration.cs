@@ -300,7 +300,8 @@ public static class HeadlessRuntimeRegistration
             git: sp.GetService<IGitService>(),
             paths: sp.GetService<IAppPaths>(),
             devices: sp.GetService<ICollabDevices>(),
-            deviceWorkspaces: sp.GetService<IDeviceWorkspaces>()));
+            deviceWorkspaces: sp.GetService<IDeviceWorkspaces>(),
+            dispatchGate: sp.GetService<IDeviceDispatchGate>()));
 
         // Bots, Bot Groups (local + cross-host), Bot Scheduler, IM Channels, and Bot Schedule MCP server
         services.AddSingleton<BotHomeManager>();

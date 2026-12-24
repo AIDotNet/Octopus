@@ -41,6 +41,18 @@
                             }
                         </div>
                     }
+                    @if (Item.SentSkills is { Count: > 0 } sentSkills)
+                    {
+                        <div class="aw-composer-skills" data-slot="timeline-user-skills">
+                            @foreach (var skill in sentSkills)
+                            {
+                                <div @key="@skill" class="aw-skill-tag">
+                                    <Icon Document="@ArcIcons.Sparkles" Size="11px" />
+                                    <text>@skill</text>
+                                </div>
+                            }
+                        </div>
+                    }
                     @if (Item.HasSentQuotes)
                     {
                         <div class="aw-sent-quotes-list" data-slot="timeline-user-sent-quotes">

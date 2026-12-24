@@ -2296,6 +2296,49 @@
     color: var(--arc-foreground);
 }
 
+/* Built-in skills attached to the next message */
+.aw-composer-skills {
+    display: flex;
+    flex-direction: row;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+}
+
+.aw-skill-tag {
+    display: inline-flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 5px;
+    height: 24px;
+    padding: 0 4px 0 7px;
+    border-radius: 5px;
+    background-color: var(--arc-accent-subtle);
+    color: var(--arc-accent-strong);
+    font-family: var(--arc-font-mono);
+    font-size: 12px;
+    font-weight: 600;
+    white-space: nowrap;
+}
+
+.aw-skill-tag-remove {
+    display: inline-flex;
+    align-items: center;
+    justify-content: center;
+    width: 18px;
+    height: 18px;
+    padding: 0;
+    border: 0;
+    border-radius: 3px;
+    background-color: transparent;
+    color: inherit;
+    cursor: pointer;
+}
+
+.aw-skill-tag-remove:hover {
+    background-color: var(--arc-surface-muted);
+}
+
 /* Staged cross-message quote chips above the composer (matching Avalonia composerQuoteCard) */
 .aw-composer-quotes-tray {
     display: flex;

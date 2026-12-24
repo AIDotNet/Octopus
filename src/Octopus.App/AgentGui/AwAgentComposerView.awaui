@@ -178,6 +178,26 @@
             </div>
         }
 
+        @if (State.Skills.Count > 0)
+        {
+            <div @key="@("composer-skills")" class="aw-composer-skills" data-slot="composer-skills">
+                @foreach (var skill in State.Skills)
+                {
+                    var capturedSkill = skill;
+                    <div @key="@capturedSkill" class="aw-skill-tag" data-slot="composer-skill-tag" data-skill="@capturedSkill" title="@AwBuiltinSkills.Describe(capturedSkill)">
+                        <Icon Document="@ArcIcons.Sparkles" Size="11px" />
+                        <text>@capturedSkill</text>
+                        <div role="button" tabindex="0" class="aw-skill-tag-remove"
+                                data-slot="composer-skill-remove"
+                                aria-label="@AppLangResources.Format(AppLangResourceKind.SkillRemove, capturedSkill)"
+                                @onclick="@(_ => State.RemoveSkill(capturedSkill))">
+                            <Icon Document="@ArcIcons.X" Size="10px" />
+                        </div>
+                    </div>
+                }
+            </div>
+        }
+
         @if (State.HasAttachments)
         {
             <div @key="@("composer-attachments")" style="display: flex; flex-direction: row; flex-wrap: wrap; align-items: center; gap: 6px;" data-slot="composer-attachments">
@@ -1267,7 +1287,8 @@
         if (row.IsBuiltIn)
         {
             State.MentionPicker.Close();
-            if (string.Equals(row.Id, "builtin-sessions", StringComparison.Ordinal) && OnOpenSessionHistory is not null)
+            var opensHistory = string.Equals(row.Id, "builtin-sessions", StringComparison.Ordinal) && OnOpenSessionHistory is not null;
+            if (opensHistory || row.SkillName is not null)
             {
                 if (lastTrigger == 0)
                 {
@@ -1280,8 +1301,13 @@
                     State.InputText = before.Length > 0 && after.Length > 0 ? $"{before} {after}" : before + after;
                 }
 
+                if (row.SkillName is { } skill)
+                {
+                    State.AddSkill(skill);
+                }
+
                 Invalidate();
-                OnOpenSessionHistory.Invoke();
+                if (opensHistory) OnOpenSessionHistory?.Invoke();
                 return;
             }
 
@@ -3058,8 +3084,9 @@
             ? AwComposerState.FormatQuotedPrompt(quotes, rawText)
             : rawText;
         var activeMentions = CollectActiveMentions(rawText);
+        var skills = State.Skills;
         return new AwComposerSendPayload(
-            Text: composedText,
+            Text: AwBuiltinSkills.Attach(composedText, skills),
             Attachments: State.Attachments.ToList(),
             ModeId: State.SelectedModeId,
             CustomAgentId: State.SelectedCustomAgentId,
@@ -3070,7 +3097,8 @@
             ThinkingEnabled: State.ThinkingEnabled,
             Mentions: activeMentions.Count > 0 ? activeMentions : null,
             Quotes: quotes,
-            RawText: rawText);
+            RawText: rawText,
+            Skills: skills.Count > 0 ? skills : null);
     }
 
     private void ClearDraftAfterSubmit()
@@ -3081,6 +3109,7 @@
         State.DismissPromptSuggestion();
         State.ClearAttachments();
         State.ClearQuotes();
+        State.SetSkills(null);
         _pickedMentions.Clear();
         State.HasSessionMention = false;
         _isNavigatingHistory = false;

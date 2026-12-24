@@ -1,0 +1,112 @@
+@using AwAUI
+@using AwAUI.Graphics
+@using AwAUI.Platform
+@using K = global::Octopus.App.Localization.AppLangResourceKind
+@* One piece of work: on a card, in a machine's panel and in the task list. *@
+<div @ref="_row"
+     class="@Cx("fl-task", ("selected", State?.Panel is FleetTaskPanel { } p && p.TaskId == Task!.Id))"
+     data-slot="fleet-task"
+     data-task-id="@Task!.Id"
+     data-state="@Task.State"
+     role="button"
+     tabindex="0"
+     @onpointerdown="@OnDown"
+     @onkeydown="@OnKey"
+     @onclick="@OnClick">
+    <div class="fl-task-title">
+        <AgentIcon AgentId="@(Task.AgentId ?? "")" AgentName="@(Task.AgentId ?? "")" Size="13" />
+        <text class="fl-ellipsis fl-grow">@Task.Title</text>
+    </div>
+    <div class="fl-task-state">
+        <div class="@($"fl-tone fl-tone-{FleetText.Tone(Task.State)}")">
+            <AwFleetStateIcon Value="@Task.State" Size="11" />
+            <text>@FleetText.State(Task.State)</text>
+        </div>
+        @if (Task is { State: FleetTaskState.Running, Since: { } since })
+        {
+            <AwFleetElapsed Pulse="@State!.Pulse" Since="@since" />
+        }
+        <text class="fl-ellipsis fl-grow fl-dim">@Where</text>
+        @if (FleetText.Action(Task.State) is { } action)
+        {
+            <div role="button" tabindex="0" class="fl-small-btn" data-action="fleet-task-action" @onpointerdown="@(e => e.StopPropagation())" @onclick="@OnAction">@action</div>
+        }
+    </div>
+    @if (_isFresh ??= State!.TakeFresh(Task.Id))
+    {
+        <div @ref="_flash" class="fl-fresh" data-slot="fleet-fresh"></div>
+        <AwFleetEntrance Target="@_row" Rise="8" Seconds=".25" />
+        <AwFleetEntrance Target="@_flash" IsCurtain="true" Seconds="1.4" />
+    }
+</div>
+
+@code {
+    private readonly Ref<Element> _row = new();
+    private readonly Ref<Element> _flash = new();
+    private bool? _isFresh;
+
+    public FleetWorkbenchState? State { get; set; }
+
+    public FleetTask? Task { get; set; }
+
+    /// <summary>In lists that mix machines, the row says where the work is.</summary>
+    public bool ShowsDevice { get; set; }
+
+    /// <summary>Set on cards, where a row can be dragged. The page then also handles the click.</summary>
+    public Action<PointerEvent>? OnGrab { get; set; }
+
+    public int Revision { get; set; }
+
+    private string Where
+    {
+        get
+        {
+            var name = State!.NameOf(Task!.DeviceKey);
+            return ShowsDevice || Task.HomeKey != Task.DeviceKey ? name
+                : Task.FromKey != Task.DeviceKey && Task.FromKey != DeviceKeys.Local ? AppLangResources.Format(K.FleetTaskFrom, State.NameOf(Task.FromKey))
+                : Task.ProjectName;
+        }
+    }
+
+    private void OnDown(PointerEvent e)
+    {
+        if (OnGrab is { } grab) grab(e);
+        else e.StopPropagation();
+    }
+
+    private void OnClick()
+    {
+        if (OnGrab is null) State?.OpenTask(Task!.Id);
+    }
+
+    private void OnKey(KeyEvent e)
+    {
+        if (e.Key is "Enter" or " " && ReferenceEquals(e.Target, e.CurrentTarget))
+        {
+            e.PreventDefault();
+            State?.OpenTask(Task!.Id);
+        }
+    }
+
+    private void OnAction(PointerEvent e)
+    {
+        e.StopPropagation();
+        var (state, task) = (State!, Task!);
+        switch (task.State)
+        {
+            case FleetTaskState.ToFetch:
+                _ = state.RunAsync(() => state.Host.FetchWorkAsync(task));
+                break;
+            case FleetTaskState.Done:
+                _ = state.RunAsync(async () =>
+                {
+                    await state.Host.CleanWorkAsync(task);
+                    return null;
+                });
+                break;
+            default:
+                state.OpenTask(task.Id);
+                break;
+        }
+    }
+}

@@ -1,0 +1,75 @@
+{
+  "format": 1,
+  "kind": "device",
+  "id": "nas",
+  "name": "Storage",
+  "locales": {
+    "zh-CN": {
+      "name": "存储",
+      "colors": {
+        "body": "机身",
+        "light": "指示灯",
+        "tray": "硬盘托架"
+      }
+    }
+  },
+  "height": 49,
+  "colors": {
+    "body": {
+      "name": "Body",
+      "value": [
+        "#c7d2db",
+        "#8194a2"
+      ]
+    },
+    "light": {
+      "name": "Light",
+      "value": "#4cd676"
+    },
+    "tray": {
+      "name": "Drive trays",
+      "value": [
+        "#445460",
+        "#253442"
+      ]
+    }
+  },
+  "shapes": [
+    {"type": "box", "at": [0.124, 0.196, 0], "size": [0.75, 0.608, 4], "color": "#17232f"},
+    {"type": "box", "at": [0.065, 0.151, 4], "size": [0.87, 0.698, 45], "color": "body"},
+    {"type": "face", "side": "left", "at": [0.094, 0.85, 7], "size": [0.685, 39], "color": "#17232f"},
+    {"type": "box", "at": [0.108, 0.851, 9], "size": [0.146, 0.033, 35], "color": "tray"},
+    {"type": "face", "side": "left", "at": [0.127, 0.885, 13], "size": [0.106, 23], "color": "#17232f"},
+    {"type": "box", "at": [0.141, 0.886, 16], "size": [0.078, 0.022, 19], "color": "tray", "shade": 19},
+    {"type": "face", "side": "left", "at": [0.141, 0.909, 18], "size": [0.078, 2], "color": "tray", "shade": -24},
+    {"type": "face", "side": "left", "at": [0.149, 0.886, 39], "size": [0.064, 2.2], "color": "light", "glow": true, "blink": true},
+    {"type": "box", "at": [0.273, 0.851, 9], "size": [0.146, 0.033, 35], "color": "tray"},
+    {"type": "face", "side": "left", "at": [0.292, 0.885, 13], "size": [0.106, 23], "color": "#17232f"},
+    {"type": "box", "at": [0.306, 0.886, 16], "size": [0.078, 0.022, 19], "color": "tray", "shade": 19},
+    {"type": "face", "side": "left", "at": [0.306, 0.909, 18], "size": [0.078, 2], "color": "tray", "shade": -24},
+    {"type": "face", "side": "left", "at": [0.314, 0.886, 39], "size": [0.064, 2.2], "color": "light", "glow": true, "blink": false},
+    {"type": "box", "at": [0.438, 0.851, 9], "size": [0.146, 0.033, 35], "color": "tray"},
+    {"type": "face", "side": "left", "at": [0.457, 0.885, 13], "size": [0.106, 23], "color": "#17232f"},
+    {"type": "box", "at": [0.471, 0.886, 16], "size": [0.078, 0.022, 19], "color": "tray", "shade": 19},
+    {"type": "face", "side": "left", "at": [0.471, 0.909, 18], "size": [0.078, 2], "color": "tray", "shade": -24},
+    {"type": "face", "side": "left", "at": [0.479, 0.886, 39], "size": [0.064, 2.2], "color": "light", "glow": true, "blink": true},
+    {"type": "box", "at": [0.603, 0.851, 9], "size": [0.146, 0.033, 35], "color": "tray"},
+    {"type": "face", "side": "left", "at": [0.622, 0.885, 13], "size": [0.106, 23], "color": "#17232f"},
+    {"type": "box", "at": [0.636, 0.886, 16], "size": [0.078, 0.022, 19], "color": "tray", "shade": 19},
+    {"type": "face", "side": "left", "at": [0.636, 0.909, 18], "size": [0.078, 2], "color": "tray", "shade": -24},
+    {"type": "face", "side": "left", "at": [0.644, 0.886, 39], "size": [0.064, 2.2], "color": "light", "glow": true, "blink": false},
+    {"type": "disc", "side": "left", "at": [0.857, 0.85, 38], "r": 1.65, "color": "light", "glow": true},
+    {"type": "disc", "side": "left", "at": [0.857, 0.85, 33], "r": 1.65, "color": "light", "glow": true},
+    {"type": "disc", "side": "left", "at": [0.857, 0.85, 21], "r": 3.75, "color": ["#425361", "#293744"]},
+    {"type": "disc", "side": "left", "at": [0.857, 0.851, 21], "r": 1.8, "color": "light", "glow": true},
+    {"type": "face", "side": "left", "at": [0.823, 0.85, 10], "size": [0.067, 3], "color": "#17232f"},
+    {"type": "face", "side": "right", "at": [0.936, 0.279, 12], "size": [0.025, 20], "color": "body", "shade": -59},
+    {"type": "face", "side": "right", "at": [0.936, 0.336, 12], "size": [0.025, 20], "color": "body", "shade": -59},
+    {"type": "face", "side": "right", "at": [0.936, 0.393, 12], "size": [0.025, 20], "color": "body", "shade": -59},
+    {"type": "face", "side": "right", "at": [0.936, 0.45, 12], "size": [0.025, 20], "color": "body", "shade": -59},
+    {"type": "face", "side": "right", "at": [0.936, 0.507, 12], "size": [0.025, 20], "color": "body", "shade": -59},
+    {"type": "face", "side": "right", "at": [0.936, 0.564, 12], "size": [0.025, 20], "color": "body", "shade": -59},
+    {"type": "face", "side": "right", "at": [0.936, 0.621, 12], "size": [0.025, 20], "color": "body", "shade": -59},
+    {"type": "face", "side": "right", "at": [0.936, 0.678, 12], "size": [0.025, 20], "color": "body", "shade": -59}
+  ]
+}

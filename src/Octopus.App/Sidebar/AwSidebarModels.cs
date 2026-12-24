@@ -320,6 +320,12 @@ public sealed partial class AwSidebarState : ObservableObject
     [ObservableProperty]
     private bool _isPluginMarketplaceActive;
 
+    /// <summary>The fleet workbench fills the window.</summary>
+    [ObservableProperty]
+    private bool _isFleetActive;
+
+    private int _fleetNeedsCount;
+
     [ObservableProperty]
     private bool _isPluginMarketplacePinned;
 
@@ -400,6 +406,19 @@ public sealed partial class AwSidebarState : ObservableObject
             if (IsPluginMarketplaceActive != value)
             {
                 IsPluginMarketplaceActive = value;
+                NotifyChanged();
+            }
+        }
+    }
+
+    /// <summary>Work on any machine that waits for the user; the number on the workbench button.</summary>
+    public int FleetNeedsCount
+    {
+        get => _fleetNeedsCount;
+        set
+        {
+            if (SetProperty(ref _fleetNeedsCount, value))
+            {
                 NotifyChanged();
             }
         }
@@ -496,6 +515,9 @@ public sealed partial class AwSidebarState : ObservableObject
     public event EventHandler? SettingsRequested;
 
     public event EventHandler? PluginMarketplaceRequested;
+
+    /// <summary>The workbench button was pressed; it opens the page or closes it again.</summary>
+    public event EventHandler? FleetRequested;
 
     public event EventHandler? PluginMarketplacePinnedChanged;
 
@@ -951,6 +973,7 @@ public sealed partial class AwSidebarState : ObservableObject
         ActiveProjectId = found.Id;
         IsBotMode = false;
         IsPluginMarketplaceActive = false;
+        IsFleetActive = false;
         SetExpandedGroupCore(found.GroupId);
         NotifyChanged();
         ProjectSelected?.Invoke(this, found);
@@ -1288,6 +1311,7 @@ public sealed partial class AwSidebarState : ObservableObject
     {
         IsBotMode = true;
         IsPluginMarketplaceActive = false;
+        IsFleetActive = false;
         NotifyChanged();
     }
 
@@ -1308,10 +1332,24 @@ public sealed partial class AwSidebarState : ObservableObject
         if (IsPluginMarketplaceActive)
         {
             IsBotMode = false;
+            IsFleetActive = false;
         }
 
         NotifyChanged();
         PluginMarketplaceRequested?.Invoke(this, EventArgs.Empty);
+    }
+
+    public void RequestFleet()
+    {
+        IsFleetActive = !IsFleetActive;
+        if (IsFleetActive)
+        {
+            IsBotMode = false;
+            IsPluginMarketplaceActive = false;
+        }
+
+        NotifyChanged();
+        FleetRequested?.Invoke(this, EventArgs.Empty);
     }
 
     public void TogglePluginMarketplacePinned()

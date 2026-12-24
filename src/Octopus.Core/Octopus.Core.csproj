@@ -2,6 +2,11 @@
     <PropertyGroup>
         <IsAotCompatible>true</IsAotCompatible>
     </PropertyGroup>
+    <ItemGroup>
+        <!-- Built-in looks of the fleet workbench, in the same format people make their own in. -->
+        <EmbeddedResource Include="Fleet/Builtin/devices/*.json" LogicalName="fleet/device/%(Filename)" />
+        <EmbeddedResource Include="Fleet/Builtin/rooms/*.json" LogicalName="fleet/room/%(Filename)" />
+    </ItemGroup>
     <!-- Emit OctopusServiceUrl as a compile-time constant instead of AssemblyMetadataAttribute so NativeAOT/iOS trimming can never strip it (eliminates IL2045). -->
     <Target Name="GenerateOctopusBuildEndpoints" BeforeTargets="CoreCompile">
         <PropertyGroup>

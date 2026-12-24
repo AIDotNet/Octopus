@@ -973,6 +973,7 @@
 
         State.ClearEditingTurnState(restoreDraft: false);
         State.Composer.InputText = item.UserBodyText;
+        State.Composer.SetSkills(item.SentSkills);
         State.Composer.ClearAttachments();
         if (item.Attachments.Count > 0)
         {
@@ -1018,6 +1019,7 @@
         if (item.Payload is { } queuedPayload)
         {
             State.Composer.InputText = queuedPayload.RawText ?? queuedPayload.Text;
+            State.Composer.SetSkills(queuedPayload.Skills);
             State.Composer.ClearAttachments();
             foreach (var chip in queuedPayload.Attachments)
             {

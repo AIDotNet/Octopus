@@ -6,6 +6,7 @@ using AwAUI.Controls.Primitives;
 using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.App.Common.Icons;
+using Octopus.App.Fleet;
 using Octopus.App.Localization;
 using Octopus.App.Shell;
 
@@ -124,13 +125,14 @@ public sealed class AwProjectRailView : Component
         // 1. TOP fixed section: Bot entry chip + fine divider
         var topChildren = new NodeList
         {
+            BuildFleetSlot(state),
             BuildBotEntrySlot(state),
             new Div { Class = "octopus-rail-divider" },
         };
 
         // 2. MIDDLE scrollable project list + gliding spring active pill + "+" & Import External
         var projectEntries = new NodeList();
-        var activeProjectId = state is not null && !state.IsBotMode && !state.IsPluginMarketplaceActive
+        var activeProjectId = state is not null && !state.IsBotMode && !state.IsPluginMarketplaceActive && !state.IsFleetActive
             ? state.CurrentProject?.Id
             : null;
         var hasVisibleActiveTarget = false;
@@ -296,9 +298,51 @@ public sealed class AwProjectRailView : Component
         return rail;
     }
 
+    /// <summary>The device workbench, with the number of things on any machine that wait for the user.</summary>
+    private Node BuildFleetSlot(AwSidebarState? state)
+    {
+        var isActive = state?.IsFleetActive == true;
+        var tooltip = AppLangResources.Get(AppLangResourceKind.Fleet);
+        var chip = new Div
+        {
+            Class = isActive ? "octopus-rail-tile bot-chip active" : "octopus-rail-tile bot-chip",
+            OnClick = _ => state?.RequestFleet(),
+            Children =
+            [
+                new Svg(FleetText.Fleet)
+                {
+                    Style = "width:var(--octopus-project-chip-icon-size, 14px);height:var(--octopus-project-chip-icon-size, 14px);",
+                },
+            ],
+        };
+        chip.Attributes["data-slot"] = "rail-fleet-chip";
+        chip.Attributes["title"] = tooltip;
+        chip.Attributes["aria-label"] = tooltip;
+        if (isActive)
+        {
+            chip.Attributes["data-active"] = "true";
+        }
+
+        var children = new NodeList
+        {
+            new Div { Class = isActive ? "octopus-rail-slot-ring active" : "octopus-rail-slot-ring bot-idle" },
+            chip,
+        };
+        if (state?.FleetNeedsCount is > 0 and var needs)
+        {
+            children.Add(new Div
+            {
+                Class = "octopus-rail-count-badge",
+                Children = [new Text(needs > 9 ? "9+" : needs.ToString(CultureInfo.InvariantCulture))],
+            });
+        }
+
+        return WrapRailTooltip(new Div { Class = "octopus-rail-slot", Children = children }, tooltip, "rail-fleet-tip");
+    }
+
     private Node BuildBotEntrySlot(AwSidebarState? state)
     {
-        var botActive = state is not null && state.IsBotMode && !state.IsPluginMarketplaceActive;
+        var botActive = state is not null && state.IsBotMode && !state.IsPluginMarketplaceActive && !state.IsFleetActive;
         var effectiveBotCount = Math.Max(state?.BotCount ?? 0, state?.BotAvatars.Count ?? 0);
         var hasBots = effectiveBotCount > 0;
         var botTooltip = AppLangResources.Get(AppLangResourceKind.BotRailTooltip);

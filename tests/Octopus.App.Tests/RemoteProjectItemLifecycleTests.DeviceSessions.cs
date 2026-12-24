@@ -149,6 +149,8 @@ public sealed partial class RemoteProjectItemLifecycleTests
                 new AgentMessage { Id = "terminal-only", Name = "Terminal only" },
             ];
             _ = Harness.ConnectAndSyncProject(ct);
+            // Pairing already read the host's list, before it had these agents.
+            _ = WaitFor(Harness.ClientRuntime.RefreshAgentsAsync(Harness.HostId, rescan: true, cancellationToken: ct), DeviceTimeout, ct);
             Devices = (FakeSessionWorkspaces)Composition.AwAppHost.Get<IDeviceWorkspaces>();
             Folder = Directory.CreateTempSubdirectory("octopus-device-session-").FullName;
             Project = Harness.Projects.AddProject(Folder, "local");
@@ -209,6 +211,8 @@ public sealed partial class RemoteProjectItemLifecycleTests
         public int Removed { get; private set; }
 
         public bool IncludedUncommitted { get; private set; }
+
+        public Task<string?> SendRepositoryAsync(Project project, string hostId, CancellationToken cancellationToken) => Task.FromResult<string?>(null);
 
         public Task<DeviceWorkspaceCreation> CreateForSessionAsync(
             Project project,

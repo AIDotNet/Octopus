@@ -1,0 +1,73 @@
+@using AwAUI
+@using AwAUI.Graphics
+@using AwAUI.Platform
+@using K = global::Octopus.App.Localization.AppLangResourceKind
+@* One command for an SSH host, and what it answered. *@
+<textarea class="fl-textarea fl-command" data-slot="fleet-command" value="@Text" placeholder="@FleetText.T(K.FleetCommandPlaceholder)" aria-label="@FleetText.T(K.FleetCommand)"
+          @oninput="@(e => { _text = e.Value ?? ""; _isConfirming = false; Invalidate(); })" />
+@if (_isConfirming)
+{
+    <div class="fl-hazard" data-slot="fleet-production-warning">
+        <Icon Document="@ArcIcons.TriangleAlert" Size="13px" />
+        <text>@FleetText.F(K.FleetProductionWarning, State!.NameOf(DeviceKey))</text>
+    </div>
+}
+<div class="fl-row fl-actions">
+    @if (Run is { Result: null })
+    {
+        <AwA.Arc.Button Variant="ButtonVariant.Secondary" Size="ControlSize.Small" data-action="fleet-command-stop" OnClick="@(_ => State!.StopCommand(DeviceKey))">@FleetText.T(K.FleetCommandStop)</AwA.Arc.Button>
+        <div class="fl-tone fl-tone-run"><AwFleetStateIcon Value="@FleetTaskState.Running" Size="12" /><AwFleetElapsed Pulse="@State!.Pulse" Since="@Run.StartedAt" /></div>
+    }
+    else
+    {
+        <AwA.Arc.Button Variant="@(_isConfirming ? ButtonVariant.Danger : ButtonVariant.Primary)" Size="ControlSize.Small" Disabled="@string.IsNullOrWhiteSpace(Text)" data-action="fleet-command-run" OnClick="@(_ => Start())">@(_isConfirming ? FleetText.F(K.FleetCommandConfirm, State!.NameOf(DeviceKey)) : FleetText.T(K.FleetCommandRun))</AwA.Arc.Button>
+    }
+</div>
+@if (Run is { Result: { } result } done)
+{
+    <div class="fl-row">
+        <text class="fl-ellipsis fl-grow fl-dim fl-mono" title="@done.Command">@done.Command</text>
+        @if (result.ExitCode is { } code)
+        {
+            <text class="@Cx("fl-dim", ("fl-low", code != 0))" data-slot="fleet-command-exit">@FleetText.F(K.FleetCommandExit, code)</text>
+        }
+    </div>
+    @if (result.Error is { } error)
+    {
+        <text class="fl-warning">@error</text>
+    }
+    <text class="fl-code" data-slot="fleet-command-output">@(result.Output.Length > 0 ? result.Output : FleetText.T(K.FleetCommandNoOutput))</text>
+}
+<text class="fl-note">@FleetText.T(K.FleetCommandNote)</text>
+
+@code {
+    private string? _text;
+    private bool _isConfirming;
+
+    public FleetWorkbenchState? State { get; set; }
+
+    public string DeviceKey { get; set; } = "";
+
+    /// <summary>What stands in the box at first.</summary>
+    public string Preset { get; set; } = "";
+
+    public int Revision { get; set; }
+
+    private string Text => _text ?? Preset;
+
+    private FleetCommandRun? Run => State!.CommandOn(DeviceKey);
+
+    private void Start()
+    {
+        // On a production machine the first press only asks.
+        if (State!.ZoneOf(DeviceKey) == FleetZone.Production && !_isConfirming)
+        {
+            _isConfirming = true;
+            Invalidate();
+            return;
+        }
+
+        _isConfirming = false;
+        _ = State.RunCommandAsync(DeviceKey, Text);
+    }
+}

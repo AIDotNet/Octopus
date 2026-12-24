@@ -3506,5 +3506,207 @@
     <unit id="SessionDeviceFetchRunning"><segment><source>Fetching…</source><target state="translated">正在取回…</target></segment></unit>
     <unit id="SessionDeviceFetchDone"><segment><source>Fetched into {0}. Nothing was merged.</source><target state="translated">已取回到分支 {0}，尚未合并。</target></segment></unit>
     <unit id="SessionDeviceFetchFailed"><segment><source>Fetch failed: {0}</source><target state="translated">取回失败：{0}</target></segment></unit>
+    <unit id="Fleet"><segment><source>Device workbench</source><target state="translated">设备工作台</target></segment></unit>
+    <unit id="FleetClosePage"><segment><source>Close the device workbench</source><target state="translated">关闭设备工作台</target></segment></unit>
+    <unit id="FleetScene"><segment><source>View</source><target state="translated">场景</target></segment></unit>
+    <unit id="FleetSceneCanvas"><segment><source>Canvas</source><target state="translated">画布</target></segment></unit>
+    <unit id="FleetSceneRoom"><segment><source>Room</source><target state="translated">房间</target></segment></unit>
+    <unit id="FleetTasks"><segment><source>Tasks</source><target state="translated">任务</target></segment></unit>
+    <unit id="FleetLibrary"><segment><source>Looks</source><target state="translated">资源</target></segment></unit>
+    <unit id="FleetLibraryHint"><segment><source>Device looks and rooms</source><target state="translated">设备外观和房间</target></segment></unit>
+    <unit id="FleetLibraryDevices"><segment><source>Devices</source><target state="translated">设备外观</target></segment></unit>
+    <unit id="FleetLibraryRooms"><segment><source>Rooms</source><target state="translated">房间</target></segment></unit>
+    <unit id="FleetTidy"><segment><source>Tidy up</source><target state="translated">整理</target></segment></unit>
+    <unit id="FleetTidyTip"><segment><source>Arrange all machines automatically. Zones stay as they are.</source><target state="translated">重新自动排列所有机器，所在区域不变</target></segment></unit>
+    <unit id="FleetLock"><segment><source>Lock layout</source><target state="translated">锁定布局</target></segment></unit>
+    <unit id="FleetLocked"><segment><source>Layout locked</source><target state="translated">布局已锁定</target></segment></unit>
+    <unit id="FleetLockTip"><segment><source>When locked, machines cannot be moved by accident.</source><target state="translated">锁定后不会误拖机器</target></segment></unit>
+    <unit id="FleetZoomIn"><segment><source>Zoom in</source><target state="translated">放大</target></segment></unit>
+    <unit id="FleetZoomOut"><segment><source>Zoom out</source><target state="translated">缩小</target></segment></unit>
+    <unit id="FleetZoomFit"><segment><source>Fit</source><target state="translated">适应窗口</target></segment></unit>
+    <unit id="FleetBack"><segment><source>Back</source><target state="translated">返回</target></segment></unit>
+    <unit id="FleetOnline"><segment><source>Online</source><target state="translated">在线</target></segment></unit>
+    <unit id="FleetOffline"><segment><source>Offline</source><target state="translated">离线</target></segment></unit>
+    <unit id="FleetNotConnected"><segment><source>Not connected</source><target state="translated">未连接</target></segment></unit>
+    <unit id="FleetIdle"><segment><source>Idle</source><target state="translated">空闲</target></segment></unit>
+    <unit id="FleetThisComputer"><segment><source>This computer</source><target state="translated">本机</target></segment></unit>
+    <unit id="FleetMoreTasks"><segment><source>{0} more</source><target state="translated">还有 {0} 个</target></segment></unit>
+    <unit id="FleetNewTask"><segment><source>New task</source><target state="translated">新任务</target></segment></unit>
+    <unit id="FleetNewTaskHint"><segment><source>Drag onto a machine</source><target state="translated">拖到机器上</target></segment></unit>
+    <unit id="FleetNewTaskTip"><segment><source>Drag onto a machine, or click to choose one</source><target state="translated">拖到机器上，或点一下选择机器</target></segment></unit>
+    <unit id="FleetDragSessionTip"><segment><source>Drag onto a machine to hand over work</source><target state="translated">拖到机器上，把工作交给它</target></segment></unit>
+    <unit id="FleetRecommended"><segment><source>Recommended</source><target state="translated">推荐</target></segment></unit>
+    <unit id="FleetCanTake"><segment><source>Can take it</source><target state="translated">可以接</target></segment></unit>
+    <unit id="FleetTaskFrom"><segment><source>from {0}</source><target state="translated">来自 {0}</target></segment></unit>
+    <unit id="FleetStateNeedsApproval"><segment><source>Needs approval</source><target state="translated">等你批准</target></segment></unit>
+    <unit id="FleetStateFailed"><segment><source>Failed</source><target state="translated">失败</target></segment></unit>
+    <unit id="FleetStateToFetch"><segment><source>To fetch</source><target state="translated">待取回</target></segment></unit>
+    <unit id="FleetStateToMerge"><segment><source>To merge</source><target state="translated">待合并</target></segment></unit>
+    <unit id="FleetStateFetching"><segment><source>Fetching</source><target state="translated">取回中</target></segment></unit>
+    <unit id="FleetStateRunning"><segment><source>Running</source><target state="translated">执行中</target></segment></unit>
+    <unit id="FleetStateDone"><segment><source>Can be cleaned</source><target state="translated">可清理</target></segment></unit>
+    <unit id="FleetActionView"><segment><source>View</source><target state="translated">查看</target></segment></unit>
+    <unit id="FleetActionHandle"><segment><source>Handle</source><target state="translated">处理</target></segment></unit>
+    <unit id="FleetActionFetch"><segment><source>Fetch</source><target state="translated">取回</target></segment></unit>
+    <unit id="FleetActionReview"><segment><source>Review</source><target state="translated">看改动</target></segment></unit>
+    <unit id="FleetActionClean"><segment><source>Clean up</source><target state="translated">清理</target></segment></unit>
+    <unit id="FleetGroupNeedsYou"><segment><source>Waiting for you</source><target state="translated">等你处理</target></segment></unit>
+    <unit id="FleetGroupRunning"><segment><source>In progress</source><target state="translated">正在进行</target></segment></unit>
+    <unit id="FleetGroupDone"><segment><source>Can be cleaned</source><target state="translated">可清理</target></segment></unit>
+    <unit id="FleetNoTasks"><segment><source>No tasks right now.</source><target state="translated">现在没有任务。</target></segment></unit>
+    <unit id="FleetZoneStandard"><segment><source>No zone</source><target state="translated">不分区</target></segment></unit>
+    <unit id="FleetZoneProduction"><segment><source>Production</source><target state="translated">生产区</target></segment></unit>
+    <unit id="FleetZoneLab"><segment><source>Lab</source><target state="translated">实验区</target></segment></unit>
+    <unit id="FleetZoneProductionShort"><segment><source>Every run is confirmed</source><target state="translated">每次执行都要确认</target></segment></unit>
+    <unit id="FleetZoneLabShort"><segment><source>Runs without asking</source><target state="translated">执行时不再询问</target></segment></unit>
+    <unit id="FleetZoneStandardRule"><segment><source>uses the permission chosen for each task</source><target state="translated">按派发时选的权限执行</target></segment></unit>
+    <unit id="FleetZoneProductionRule"><segment><source>every task sent there needs your confirmation</source><target state="translated">每次派任务都要你确认</target></segment></unit>
+    <unit id="FleetZoneLabRule"><segment><source>tasks sent there run without asking</source><target state="translated">派过去的任务不再询问</target></segment></unit>
+    <unit id="FleetZoneChanged"><segment><source>{0}: {1}</source><target state="translated">{0}：{1}</target></segment></unit>
+    <unit id="FleetCellTaken"><segment><source>A machine cannot stand there.</source><target state="translated">这里放不下机器。</target></segment></unit>
+    <unit id="FleetReasonNoOctopus"><segment><source>Octopus is not running there, so it cannot run agents</source><target state="translated">没有运行 Octopus，不能运行智能体</target></segment></unit>
+    <unit id="FleetReasonAgentMissing"><segment><source>This agent is not installed there</source><target state="translated">没装这个智能体</target></segment></unit>
+    <unit id="FleetReasonQuota"><segment><source>The agent's quota is used up</source><target state="translated">智能体额度用完了</target></segment></unit>
+    <unit id="FleetReasonNotAllowed"><segment><source>Agents may not send tasks there</source><target state="translated">没有允许智能体派任务过去</target></segment></unit>
+    <unit id="FleetReasonSameMachine"><segment><source>It is already there</source><target state="translated">已经在这台机器上</target></segment></unit>
+    <unit id="FleetReasonOffline"><segment><source>Not connected</source><target state="translated">未连接</target></segment></unit>
+    <unit id="FleetGateTitle"><segment><source>Send this task to {0}?</source><target state="translated">把任务发到 {0}？</target></segment></unit>
+    <unit id="FleetGateFollowUpTitle"><segment><source>Send this follow-up to {0}?</source><target state="translated">把追加的要求发到 {0}？</target></segment></unit>
+    <unit id="FleetGateBody"><segment><source>{0} wants to run this in the production zone:
+
+{1}</source><target state="translated">{0} 要在生产区执行：
+
+{1}</target></segment></unit>
+    <unit id="FleetGateConfirm"><segment><source>Send</source><target state="translated">确认发送</target></segment></unit>
+    <unit id="FleetGateDeclined"><segment><source>The user did not allow this task on a production machine.</source><target state="translated">用户没有同意在生产机器上执行这个任务。</target></segment></unit>
+    <unit id="FleetFactDevice"><segment><source>Machine</source><target state="translated">机器</target></segment></unit>
+    <unit id="FleetFactProject"><segment><source>Project</source><target state="translated">项目</target></segment></unit>
+    <unit id="FleetFactBranch"><segment><source>Branch</source><target state="translated">分支</target></segment></unit>
+    <unit id="FleetAgent"><segment><source>Agent</source><target state="translated">智能体</target></segment></unit>
+    <unit id="FleetPermission"><segment><source>Permission</source><target state="translated">权限</target></segment></unit>
+    <unit id="FleetPermissionAsk"><segment><source>Ask when needed</source><target state="translated">需要时问我</target></segment></unit>
+    <unit id="FleetPermissionEdits"><segment><source>Edit files without asking</source><target state="translated">改文件不问</target></segment></unit>
+    <unit id="FleetPermissionFull"><segment><source>Never ask</source><target state="translated">全部不问</target></segment></unit>
+    <unit id="FleetApprovalHeading"><segment><source>Waiting for your answer</source><target state="translated">等你回答</target></segment></unit>
+    <unit id="FleetApprovalLoading"><segment><source>Loading…</source><target state="translated">正在读取…</target></segment></unit>
+    <unit id="FleetApprovalInSession"><segment><source>Open the session to answer.</source><target state="translated">请打开会话回答。</target></segment></unit>
+    <unit id="FleetAllowOnce"><segment><source>Allow once</source><target state="translated">允许一次</target></segment></unit>
+    <unit id="FleetReject"><segment><source>Reject</source><target state="translated">拒绝</target></segment></unit>
+    <unit id="FleetExplainToFetch"><segment><source>The work is finished on that machine. Fetching copies the branch here; nothing is merged.</source><target state="translated">那台机器已经做完。取回只把分支复制到本机，不会合并。</target></segment></unit>
+    <unit id="FleetExplainToMerge"><segment><source>The branch is on this computer. Review it, then merge it into the current branch.</source><target state="translated">分支已在本机。看过改动后再合并到当前分支。</target></segment></unit>
+    <unit id="FleetExplainFailed"><segment><source>Open the session to see what went wrong.</source><target state="translated">打开会话查看出错原因。</target></segment></unit>
+    <unit id="FleetExplainDone"><segment><source>Nothing is left to fetch. The worktree on that machine can be removed.</source><target state="translated">没有要取回的内容，可以删除那台机器上的工作区。</target></segment></unit>
+    <unit id="FleetFetchHere"><segment><source>Fetch to this computer</source><target state="translated">取回到本机</target></segment></unit>
+    <unit id="FleetOpenSession"><segment><source>Open session</source><target state="translated">打开会话</target></segment></unit>
+    <unit id="FleetCleanWorktree"><segment><source>Remove worktree</source><target state="translated">删除工作区</target></segment></unit>
+    <unit id="FleetMerge"><segment><source>Merge</source><target state="translated">合并</target></segment></unit>
+    <unit id="FleetMergeTitle"><segment><source>Merge This Branch?</source><target state="translated">合并这个分支？</target></segment></unit>
+    <unit id="FleetMergeBody"><segment><source>Merge "{0}" into "{1}" in {2}.</source><target state="translated">在 {2} 中把“{0}”合并到“{1}”。</target></segment></unit>
+    <unit id="FleetMergeFailed"><segment><source>Merge failed: {0}</source><target state="translated">合并失败：{0}</target></segment></unit>
+    <unit id="FleetDispatchTitle"><segment><source>Send a task</source><target state="translated">派任务</target></segment></unit>
+    <unit id="FleetDispatchTo"><segment><source>Send a task to {0}</source><target state="translated">派任务到 {0}</target></segment></unit>
+    <unit id="FleetDispatchFromSession"><segment><source>From session: {0}</source><target state="translated">来自会话：{0}</target></segment></unit>
+    <unit id="FleetNoMachines"><segment><source>Pair another device first; it then shows up here.</source><target state="translated">先配对一台设备，它会出现在这里。</target></segment></unit>
+    <unit id="FleetDispatchWhat"><segment><source>Task</source><target state="translated">任务内容</target></segment></unit>
+    <unit id="FleetDispatchPlaceholder"><segment><source>What should be done?</source><target state="translated">要做什么？</target></segment></unit>
+    <unit id="FleetDispatchSessionPlaceholder"><segment><source>What should be done there? Include what the other agent needs to know.</source><target state="translated">要在那边做什么？写清对方需要知道的信息。</target></segment></unit>
+    <unit id="FleetDispatchSend"><segment><source>Send</source><target state="translated">派过去</target></segment></unit>
+    <unit id="FleetDispatchConfirmTo"><segment><source>Confirm and send to {0}</source><target state="translated">确认，发到 {0}</target></segment></unit>
+    <unit id="FleetDispatchNote"><segment><source>It works in a new worktree of the last commit. Your files here are not changed.</source><target state="translated">从最近一次提交新建工作区来做，不会改动本机文件。</target></segment></unit>
+    <unit id="FleetDispatchSessionNote"><segment><source>The session gets the answer when the work is done.</source><target state="translated">做完后，结果会回到这个会话。</target></segment></unit>
+    <unit id="FleetDispatched"><segment><source>Sent to {0}</source><target state="translated">已派到 {0}</target></segment></unit>
+    <unit id="FleetProductionWarning"><segment><source>{0} is in the production zone. Check the task before you send it.</source><target state="translated">{0} 在生产区。发送前请核对任务内容。</target></segment></unit>
+    <unit id="FleetTabOverview"><segment><source>Overview</source><target state="translated">概览</target></segment></unit>
+    <unit id="FleetTabAgents"><segment><source>Agents</source><target state="translated">智能体</target></segment></unit>
+    <unit id="FleetTabProjects"><segment><source>Projects</source><target state="translated">项目</target></segment></unit>
+    <unit id="FleetTabLook"><segment><source>Look</source><target state="translated">外观</target></segment></unit>
+    <unit id="FleetDispatchHere"><segment><source>Send a task here</source><target state="translated">派任务到这台</target></segment></unit>
+    <unit id="FleetDispatchTask"><segment><source>Send a task</source><target state="translated">派任务</target></segment></unit>
+    <unit id="FleetReconnect"><segment><source>Reconnect</source><target state="translated">重新连接</target></segment></unit>
+    <unit id="FleetOpenTerminal"><segment><source>Open terminal</source><target state="translated">打开终端</target></segment></unit>
+    <unit id="FleetLoad"><segment><source>Load</source><target state="translated">占用</target></segment></unit>
+    <unit id="FleetMemory"><segment><source>Memory</source><target state="translated">内存</target></segment></unit>
+    <unit id="FleetRules"><segment><source>Rule for tasks</source><target state="translated">执行规则</target></segment></unit>
+    <unit id="FleetRulesNote"><segment><source>The same as dragging the machine into a zone.</source><target state="translated">和把机器拖进对应区域是一回事。</target></segment></unit>
+    <unit id="FleetAllowAgents"><segment><source>Agents may send tasks here</source><target state="translated">允许智能体派任务到这台</target></segment></unit>
+    <unit id="FleetSshTitle"><segment><source>Octopus is not running on this machine</source><target state="translated">这台机器没有运行 Octopus</target></segment></unit>
+    <unit id="FleetSshNote"><segment><source>SSH can only open terminals and files. Install Octopus there and pair it to run agents.</source><target state="translated">通过 SSH 只能打开终端和文件。在那台机器上装好 Octopus 并配对后，才能运行智能体。</target></segment></unit>
+    <unit id="FleetNoAgents"><segment><source>No agents found.</source><target state="translated">没有找到智能体。</target></segment></unit>
+    <unit id="FleetDefaultAgent"><segment><source>Default</source><target state="translated">默认</target></segment></unit>
+    <unit id="FleetMakeDefaultAgent"><segment><source>Make default</source><target state="translated">设为默认</target></segment></unit>
+    <unit id="FleetDefaultAgentNote"><segment><source>The default agent is preselected for new tasks on this machine.</source><target state="translated">派新任务到这台时，预选默认的智能体。</target></segment></unit>
+    <unit id="FleetQuotaLeft"><segment><source>{0}% quota left</source><target state="translated">额度剩 {0}%</target></segment></unit>
+    <unit id="FleetStart"><segment><source>Start</source><target state="translated">启动</target></segment></unit>
+    <unit id="FleetStartWith"><segment><source>Start {0}</source><target state="translated">用 {0} 启动</target></segment></unit>
+    <unit id="FleetNoProjects"><segment><source>No projects are open on this machine.</source><target state="translated">这台机器上没有打开的项目。</target></segment></unit>
+    <unit id="FleetProjectCounts"><segment><source>{0} worktrees · {1} sessions</source><target state="translated">{0} 个工作区 · {1} 个会话</target></segment></unit>
+    <unit id="FleetOpenProject"><segment><source>Open project</source><target state="translated">打开项目</target></segment></unit>
+    <unit id="FleetMissingProjects"><segment><source>On this computer, but not there</source><target state="translated">本机有，这台没有</target></segment></unit>
+    <unit id="FleetSendProject"><segment><source>Send</source><target state="translated">传过去</target></segment></unit>
+    <unit id="FleetSendProjectNote"><segment><source>Sends the committed history. Uncommitted changes stay here.</source><target state="translated">只传已提交的内容，未提交的改动留在本机。</target></segment></unit>
+    <unit id="FleetProjectSent"><segment><source>{0} is now on {1}</source><target state="translated">{0} 已传到 {1}</target></segment></unit>
+    <unit id="FleetLookName"><segment><source>Name</source><target state="translated">名称</target></segment></unit>
+    <unit id="FleetLookSize"><segment><source>Size</source><target state="translated">大小</target></segment></unit>
+    <unit id="FleetLookScreen"><segment><source>Screen</source><target state="translated">屏幕</target></segment></unit>
+    <unit id="FleetScreenCode"><segment><source>Code</source><target state="translated">代码</target></segment></unit>
+    <unit id="FleetScreenChart"><segment><source>Chart</source><target state="translated">图表</target></segment></unit>
+    <unit id="FleetScreenStatus"><segment><source>Task state</source><target state="translated">任务状态</target></segment></unit>
+    <unit id="FleetScreenOff"><segment><source>Off</source><target state="translated">关闭</target></segment></unit>
+    <unit id="FleetColors"><segment><source>Colors</source><target state="translated">颜色</target></segment></unit>
+    <unit id="FleetColorDefault"><segment><source>Default</source><target state="translated">默认</target></segment></unit>
+    <unit id="FleetColorOwn"><segment><source>Own color</source><target state="translated">自选颜色</target></segment></unit>
+    <unit id="FleetKeepLook"><segment><source>Save as my look</source><target state="translated">存为我的资源</target></segment></unit>
+    <unit id="FleetResetLook"><segment><source>Restore default</source><target state="translated">恢复默认</target></segment></unit>
+    <unit id="FleetBuiltIn"><segment><source>Built-in</source><target state="translated">内置</target></segment></unit>
+    <unit id="FleetBuiltInLooks"><segment><source>Built-in looks</source><target state="translated">内置外观</target></segment></unit>
+    <unit id="FleetMine"><segment><source>My looks</source><target state="translated">我的资源</target></segment></unit>
+    <unit id="FleetMineEmpty"><segment><source>None yet.</source><target state="translated">还没有。</target></segment></unit>
+    <unit id="FleetLookNote"><segment><source>Changes apply to this machine only. The name is used in the workbench only.</source><target state="translated">改动只影响这一台。名称只在工作台里显示。</target></segment></unit>
+    <unit id="FleetUseOnDevice"><segment><source>Use on this machine</source><target state="translated">用到这台</target></segment></unit>
+    <unit id="FleetLookApplied"><segment><source>{0} now looks like "{1}"</source><target state="translated">{0} 换成了“{1}”</target></segment></unit>
+    <unit id="FleetCopyToEdit"><segment><source>Copy and edit the file</source><target state="translated">复制一份来改文件</target></segment></unit>
+    <unit id="FleetCopyName"><segment><source>{0} copy</source><target state="translated">{0} 副本</target></segment></unit>
+    <unit id="FleetEditFile"><segment><source>Edit file</source><target state="translated">改文件</target></segment></unit>
+    <unit id="FleetDeleteConfirm"><segment><source>Click again to delete</source><target state="translated">再点一次删除</target></segment></unit>
+    <unit id="FleetExport"><segment><source>Export</source><target state="translated">导出</target></segment></unit>
+    <unit id="FleetAssetBroken"><segment><source>This file has errors and cannot be used.</source><target state="translated">这个文件有错误，不能使用。</target></segment></unit>
+    <unit id="FleetMoreErrors"><segment><source>{0} more errors</source><target state="translated">还有 {0} 处错误</target></segment></unit>
+    <unit id="FleetMakeWithAi"><segment><source>Make one with AI</source><target state="translated">用 AI 做一个</target></segment></unit>
+    <unit id="FleetMakeNeedsProject"><segment><source>Open a project on this computer first. The new files are saved in Octopus's own folder, not in the project.</source><target state="translated">请先在本机打开一个项目。新文件存在 Octopus 自己的目录里，不会写进项目。</target></segment></unit>
+    <unit id="FleetMakeTabTitle"><segment><source>New look</source><target state="translated">制作资源</target></segment></unit>
+    <unit id="FleetMakeRoomDraft"><segment><source>Make a new room for the device workbench. It should look like: </source><target state="translated">给设备工作台做一个新房间，样子是：</target></segment></unit>
+    <unit id="FleetMakeDeviceDraft"><segment><source>Make a new device look for the device workbench. It should look like: </source><target state="translated">给设备工作台做一个新的设备外观，样子是：</target></segment></unit>
+    <unit id="FleetMakeDeviceDraftFor"><segment><source>Make a new device look for "{0}". It should look like: </source><target state="translated">给“{0}”做一个新的设备外观，样子是：</target></segment></unit>
+    <unit id="SkillFleetAssetsDescription"><segment><source>Make device looks and rooms for the device workbench</source><target state="translated">制作设备工作台的设备外观和房间</target></segment></unit>
+    <unit id="SkillPluginDescription"><segment><source>Make an Octopus plugin</source><target state="translated">制作 Octopus 插件</target></segment></unit>
+    <unit id="SkillRemove"><segment><source>Remove {0}</source><target state="translated">移除 {0}</target></segment></unit>
+    <unit id="FleetClose"><segment><source>Close</source><target state="translated">关闭</target></segment></unit>
+    <unit id="FleetDelete"><segment><source>Delete</source><target state="translated">删除</target></segment></unit>
+    <unit id="FleetDropFetch"><segment><source>Drop to fetch the result</source><target state="translated">松手取回结果</target></segment></unit>
+    <unit id="FleetDropFetchFirst"><segment><source>Fetch it to this computer first. Results are passed on from here.</source><target state="translated">先取回到本机，再从本机派给别的设备。</target></segment></unit>
+    <unit id="FleetDropStillWorking"><segment><source>It is still working. Fetch it when it is done.</source><target state="translated">还在运行，完成后才能取回。</target></segment></unit>
+    <unit id="FleetDropNothing"><segment><source>There is nothing to fetch.</source><target state="translated">没有可以取回的内容。</target></segment></unit>
+    <unit id="FleetCommand"><segment><source>Run a command</source><target state="translated">运行命令</target></segment></unit>
+    <unit id="FleetCommandPlaceholder"><segment><source>For example: df -h</source><target state="translated">例如：df -h</target></segment></unit>
+    <unit id="FleetCommandRun"><segment><source>Run</source><target state="translated">运行</target></segment></unit>
+    <unit id="FleetCommandConfirm"><segment><source>Run on {0}</source><target state="translated">确认在 {0} 上运行</target></segment></unit>
+    <unit id="FleetCommandStop"><segment><source>Stop</source><target state="translated">停止</target></segment></unit>
+    <unit id="FleetCommandStopped"><segment><source>Stopped. What had already started on the host may go on.</source><target state="translated">已停止等待。主机上已经启动的程序可能还在继续运行。</target></segment></unit>
+    <unit id="FleetCommandTimedOut"><segment><source>Stopped after 10 minutes.</source><target state="translated">超过 10 分钟，已停止。</target></segment></unit>
+    <unit id="FleetCommandExit"><segment><source>Exit code {0}</source><target state="translated">退出码 {0}</target></segment></unit>
+    <unit id="FleetCommandNoOutput"><segment><source>No output</source><target state="translated">没有输出</target></segment></unit>
+    <unit id="FleetCommandNote"><segment><source>Runs over SSH as the user in your SSH configuration. Commands that ask for input or a password fail.</source><target state="translated">通过 SSH 以你配置的用户身份运行。需要输入内容或密码的命令会失败。</target></segment></unit>
+    <unit id="FleetSshInstall"><segment><source>Install Octopus on this host</source><target state="translated">在这台主机上安装 Octopus</target></segment></unit>
+    <unit id="FleetSshInstallNote"><segment><source>For Linux and macOS. Afterwards run "octopus login" on the host; it then appears here as a machine that can run agents.</source><target state="translated">适用于 Linux 和 macOS。装好后在主机上运行 octopus login，它就会作为可运行智能体的设备出现在这里。</target></segment></unit>
+    <unit id="FleetInstallAgent"><segment><source>Add an agent</source><target state="translated">添加智能体</target></segment></unit>
+    <unit id="FleetInstall"><segment><source>Install</source><target state="translated">安装</target></segment></unit>
+    <unit id="FleetInstallNone"><segment><source>All supported agents are installed.</source><target state="translated">支持的智能体都已安装。</target></segment></unit>
+    <unit id="FleetInstallNote"><segment><source>Progress is shown in Settings → Agents.</source><target state="translated">进度在“设置 → 智能体”里查看。</target></segment></unit>
+    <unit id="FleetInstallRemoteNote"><segment><source>Octopus cannot install on another machine by itself. Run the command there, then reconnect.</source><target state="translated">Octopus 还不能替你在另一台设备上安装。请在那台设备上运行这条命令，然后重新连接。</target></segment></unit>
+    <unit id="FleetInstallNoCommand"><segment><source>There is no install command for this agent here. See its website.</source><target state="translated">这个智能体在这里没有可用的安装命令，请到它的官网下载。</target></segment></unit>
+    <unit id="FleetInstallNotStarted"><segment><source>The installation was not started.</source><target state="translated">没有开始安装。</target></segment></unit>
+    <unit id="FleetInstallStarted"><segment><source>Installing {0}</source><target state="translated">正在安装 {0}</target></segment></unit>
+    <unit id="FleetCopyCommand"><segment><source>Copy command</source><target state="translated">复制命令</target></segment></unit>
+    <unit id="FleetCommandCopied"><segment><source>Command copied. Run it on {0}.</source><target state="translated">命令已复制，请到 {0} 上运行。</target></segment></unit>
   </file>
 </xliff>

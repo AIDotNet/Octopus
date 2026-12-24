@@ -17,6 +17,7 @@ using Octopus.App.Collab;
 using Octopus.App.Common.Abstractions;
 using Octopus.App.Dialogs;
 using Octopus.App.Explorer;
+using Octopus.App.Fleet;
 using Octopus.App.Files.Live;
 using Octopus.App.Platform;
 using Octopus.App.Plugins.Live;
@@ -118,6 +119,9 @@ internal static class AwAppRegistration
 
         services.AddSingleton(static _ => AwThemeEffectsState.Current);
         services.AddSingleton<AwDialogCoordinator>();
+        services.AddSingleton(static sp => new AwDeviceDispatchGate(
+            sp.GetRequiredService<AwDialogCoordinator>(), sp.GetRequiredService<IUiDispatcher>(), sp.GetService<TimeProvider>()));
+        services.AddSingleton<IDeviceDispatchGate>(static sp => sp.GetRequiredService<AwDeviceDispatchGate>());
         services.AddSingleton<AwSidebarState>();
         services.TryAddSingleton(static sp => new AgentJobHistory(sp.GetRequiredService<IAppPaths>()));
         services.TryAddSingleton<IAgentJobTerminal>(static sp => new AwAgentJobTerminal(

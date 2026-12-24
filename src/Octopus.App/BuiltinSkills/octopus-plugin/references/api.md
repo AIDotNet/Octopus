@@ -193,7 +193,24 @@ ctx.subscriptions.push(
 }
 ```
 
-### 3.5 Agent Sessions & Live Telemetry (`sessions`)
+### 3.5 Fleet Workbench Looks (`contributes.fleetAssets` — Pure Declarative)
+
+Device looks and rooms for the fleet workbench (the page with all of the user's machines). Every entry points to an `asset.json`; id, name and kind (`"device"` or `"room"`) are in that file. They appear in the resource library under the plugin's name and disappear when the plugin is disabled (machines then fall back to a built-in look).
+
+```json
+"contributes": {
+  "fleetAssets": [
+    { "path": "fleet/harbor/asset.json" },
+    { "path": "fleet/tugboat/asset.json" }
+  ]
+}
+```
+
+- Format reference: the built-in `octopus-fleet-assets` skill. PNG pictures of a look lie next to its `asset.json`.
+- Check a file with the `check_fleet_asset` tool or `octopus assets check <file>`; a file with mistakes is shown as broken in the library.
+- At most 100 looks are read from all plugins together. Feature detection: `env.hasCapability("fleetAssets.v1")`.
+
+### 3.6 Agent Sessions & Live Telemetry (`sessions`)
 
 - **Live Telemetry (no extra permission required)**:
   - `sessions.activeTelemetry` — snapshot `{ itemId, agentId, agentName, modelId, isStreaming, currentTps, averageTps, isTpsEstimated, cacheHitRate, sessionCacheHitRate, lastInputTokens, lastOutputTokens, lastThoughtTokens, lastCachedReadTokens, lastCachedWriteTokens, totalTokens, turnCount, contextUsed, contextSize, costAmount, costCurrency }`
@@ -216,7 +233,7 @@ ctx.subscriptions.push(
   - `await sessions.sendPrompt(itemId, prompt)`
   - `await sessions.cancel(itemId)`
 
-### 3.6 Other `agents` APIs
+### 3.7 Other `agents` APIs
 
 - `await agents.list(options?)`: lists agents and their availability. With no options (or `{ device: "local" }`), returns the local catalog with `{ id, name, installed, version, device, supportsAcp, supportsPluginTools }`. Pass `{ device: "remote:<hostId>" }` (or a bare paired host id) or `{ projectId }` (plus optional `refresh: true`) to query the installed/available agents on that remote/cloud host; querying a non-current `projectId` requires the `projects` permission. Each entry includes `supportsPluginTools` (`true` locally, `false` on remote/cloud hosts unless bridged) so plugins can check whether local plugin-hosted MCP tools can be injected before dispatching. `devices.current` and `devices.list()` also expose `supportsPluginTools` (`"plugin.tools"` in `capabilities` on local).
 - `await agents.launch(agentId, options)` (`agents.launch`): launches an agent in the current project (local or remote/cloud) and resolves to the new or mirrored item id.

@@ -2300,6 +2300,9 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
 
     public bool HasUserBodyText => !string.IsNullOrEmpty(UserBodyText);
 
+    /// <summary>Built-in skills the user attached to this message.</summary>
+    public IReadOnlyList<string> SentSkills => Kind == AwTimelineItemKind.User ? AwBuiltinSkills.Read(Text) : [];
+
     public string EffectiveSearchableText =>
         !string.IsNullOrEmpty(Text) ? VisibleUserText : MarkdownText;
 
@@ -2314,8 +2317,11 @@ public sealed partial class AwTimelineMessageItem : ObservableObject
         text = StripTagBlock(text, "<octopus-edited-context>", "</octopus-edited-context>");
         text = StripTagBlock(text, "<session_handoff>", "</session_handoff>");
         text = StripTagBlock(text, "<octopus-mentions>", "</octopus-mentions>");
-        text = text.Trim();
-        return string.IsNullOrEmpty(text) ? raw.Trim() : text;
+        var written = AwBuiltinSkills.Strip(text);
+        // A skill sent with nothing but attachments has no text of its own; do not show the reminder instead.
+        var hadSkill = written.Length != text.Length;
+        text = written.Trim();
+        return string.IsNullOrEmpty(text) && !hadSkill ? raw.Trim() : text;
     }
 
     public static string BuildCollapsedUserPreview(string visible)
@@ -2456,7 +2462,8 @@ public sealed record AwMentionRow(
     bool IsCategoryEntry = false,
     bool IsRunning = false,
     string? PluginSlashCommandId = null,
-    bool IsBuiltIn = false);
+    bool IsBuiltIn = false,
+    string? SkillName = null);
 
 public enum AwMentionDisplayRowKind
 {
@@ -2999,7 +3006,10 @@ public sealed partial class AwMentionPickerState : ObservableObject
         }
     }
 
-    private static IEnumerable<AwMentionRow> GetBuiltInSlashCommandRows()
+    /// <summary>Off where the agent runs on another computer.</summary>
+    public bool OffersSkills { get; set; } = true;
+
+    private IEnumerable<AwMentionRow> GetBuiltInSlashCommandRows()
     {
         yield return new AwMentionRow(
             Id: "builtin-sessions",
@@ -3008,6 +3018,20 @@ public sealed partial class AwMentionPickerState : ObservableObject
             Category: AwMentionCategory.Commands,
             Subtitle: AppLangResources.Get(AppLangResourceKind.AgentGuiSlashSessionsDescription),
             IsBuiltIn: true);
+        if (OffersSkills)
+        {
+            foreach (var skill in AwBuiltinSkills.All)
+            {
+                yield return new AwMentionRow(
+                    Id: "skill-" + skill,
+                    Title: "/" + skill,
+                    InsertText: "/" + skill,
+                    Category: AwMentionCategory.Commands,
+                    Subtitle: AwBuiltinSkills.Describe(skill),
+                    IsBuiltIn: true,
+                    SkillName: skill);
+            }
+        }
     }
 
     private List<AwMentionDisplayRow> BuildSlashCommandDisplayRows(string query)
@@ -3974,7 +3998,7 @@ public sealed partial class AwQueuedPromptsState : ObservableObject
     {
         ArgumentNullException.ThrowIfNull(payload);
         var raw = payload.Text ?? string.Empty;
-        var parsed = AwComposerState.SplitQuotedPrompt(raw);
+        var parsed = AwComposerState.SplitQuotedPrompt(AwBuiltinSkills.Strip(raw));
         var summarySource = !string.IsNullOrWhiteSpace(payload.RawText)
             ? payload.RawText
             : (parsed.HasBody ? parsed.Body : (parsed.HasQuotes ? parsed.Quotes[0].Text : raw));
@@ -3987,7 +4011,7 @@ public sealed partial class AwQueuedPromptsState : ObservableObject
         var item = new AwQueuedPromptItem(
             Id: "queued-" + Guid.NewGuid().ToString("N")[..8],
             PreviewText: preview,
-            FullTooltip: raw,
+            FullTooltip: AwBuiltinSkills.Strip(raw),
             QuoteCount: payload.Quotes?.Count ?? parsed.Quotes.Count,
             AttachmentCount: payload.Attachments.Count,
             Payload: payload);
@@ -5103,6 +5127,26 @@ public sealed partial class AwComposerState : ObservableObject
         return chip;
     }
 
+    /// <summary>Built-in skills attached to the next message.</summary>
+    public IReadOnlyList<string> Skills { get; private set; } = [];
+
+    /// <summary>False where the agent runs on another computer: the files of a skill are on this one.</summary>
+    public bool CanUseSkills
+    {
+        get => MentionPicker.OffersSkills;
+        set => MentionPicker.OffersSkills = value;
+    }
+
+    public void SetSkills(IEnumerable<string>? skills)
+    {
+        Skills = CanUseSkills ? [.. (skills ?? []).Where(AwBuiltinSkills.All.Contains).Distinct(StringComparer.Ordinal)] : [];
+        OnPropertyChanged(nameof(Skills));
+    }
+
+    public void AddSkill(string skill) => SetSkills([.. Skills, skill]);
+
+    public void RemoveSkill(string skill) => SetSkills(Skills.Where(s => s != skill));
+
     public bool RemoveQuote(string id)
     {
         if (string.IsNullOrWhiteSpace(id))
@@ -5556,7 +5600,9 @@ public sealed record AwComposerSendPayload(
     IReadOnlyList<AwQuoteChip>? Quotes = null,
     string? RawText = null,
     // Set when the prompt did not come from the composer, so sending it leaves the unsent draft alone.
-    bool KeepsDraft = false);
+    bool KeepsDraft = false,
+    // Already part of Text; kept apart to put the tags back when the prompt returns to the composer.
+    IReadOnlyList<string>? Skills = null);
 
 /// <summary>
 /// Root state model for <see cref="AwAgentGuiTabView"/>.
@@ -5572,6 +5618,7 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
     private string? _draftBeforeEdit;
     private List<AwAttachmentChip>? _attachmentsBeforeEdit;
     private List<AwQuoteChip>? _quotesBeforeEdit;
+    private IReadOnlyList<string>? _skillsBeforeEdit;
     private int _messageBatchDepth;
     private bool _isHostVisible = true;
 
@@ -6085,6 +6132,7 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
             _quotesBeforeEdit = Composer.Quotes.Count > 0
                 ? Composer.Quotes.ToList()
                 : null;
+            _skillsBeforeEdit = Composer.Skills;
         }
         else if (!string.Equals(EditingTurnId, messageId, StringComparison.Ordinal))
         {
@@ -6115,6 +6163,7 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
             }
         }
 
+        Composer.SetSkills(targetItem?.SentSkills);
         Composer.ClearQuotes();
         if (hasQuotes)
         {
@@ -6138,10 +6187,12 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
         var savedDraft = _draftBeforeEdit;
         var savedAttachments = _attachmentsBeforeEdit;
         var savedQuotes = _quotesBeforeEdit;
+        var savedSkills = _skillsBeforeEdit;
 
         _draftBeforeEdit = null;
         _attachmentsBeforeEdit = null;
         _quotesBeforeEdit = null;
+        _skillsBeforeEdit = null;
 
         if (!string.IsNullOrWhiteSpace(previousId))
         {
@@ -6168,6 +6219,7 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
                 }
             }
 
+            Composer.SetSkills(savedSkills);
             Composer.ClearQuotes();
             if (savedQuotes is { Count: > 0 })
             {
@@ -6182,7 +6234,7 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
     /// <summary>Records a sent user prompt into the capped history ring (max 50 entries).</summary>
     public void RecordSentPrompt(string? text)
     {
-        var trimmed = text?.Trim();
+        var trimmed = text is null ? null : AwBuiltinSkills.Strip(text).Trim();
         if (string.IsNullOrEmpty(trimmed))
         {
             ResetPromptHistoryNavigation();
@@ -6559,6 +6611,7 @@ public sealed partial class AwRemoteAgentGuiTabState : ObservableObject
     public AwRemoteAgentGuiTabState()
     {
         Session.LocalPathActionsEnabled = false;
+        Session.Composer.CanUseSkills = false;
     }
 
     public AwAgentGuiTabState Session { get; } = new();

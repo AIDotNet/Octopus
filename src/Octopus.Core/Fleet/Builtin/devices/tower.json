@@ -1,0 +1,90 @@
+{
+  "format": 1,
+  "kind": "device",
+  "id": "tower",
+  "name": "Tower",
+  "locales": {
+    "zh-CN": {
+      "name": "塔式主机",
+      "colors": {
+        "body": "机箱",
+        "light": "灯光",
+        "glass": "玻璃"
+      }
+    }
+  },
+  "height": 91,
+  "colors": {
+    "body": {
+      "name": "Case",
+      "value": [
+        "#455361",
+        "#303c49"
+      ]
+    },
+    "light": {
+      "name": "Lights",
+      "value": "#50caff"
+    },
+    "glass": {
+      "name": "Glass",
+      "value": [
+        "#6095af",
+        "#54799c"
+      ]
+    }
+  },
+  "shapes": [
+    {"type": "box", "at": [0.28, 0.146, 0], "size": [0.44, 0.72, 5], "color": "#17232f"},
+    {"type": "box", "at": [0.235, 0.098, 5], "size": [0.53, 0.804, 86], "color": "body"},
+    {"type": "face", "side": "right", "at": [0.766, 0.139, 12], "size": [0.72, 74], "color": "#17232f"},
+    {"type": "face", "side": "right", "at": [0.767, 0.16, 14], "size": [0.68, 70], "color": "glass", "shade": -47},
+    {"type": "face", "side": "right", "at": [0.768, 0.21, 18], "size": [0.52, 1.2], "color": "glass", "shade": -12},
+    {"type": "face", "side": "right", "at": [0.768, 0.21, 21], "size": [0.52, 1.2], "color": "glass", "shade": -12},
+    {"type": "face", "side": "right", "at": [0.768, 0.21, 24], "size": [0.52, 1.2], "color": "glass", "shade": -12},
+    {"type": "disc", "side": "right", "at": [0.77, 0.336, 49], "r": 11.7, "color": "#17232f"},
+    {"type": "disc", "side": "right", "at": [0.77, 0.336, 49], "r": 10.6, "color": "light", "glow": true},
+    {"type": "disc", "side": "right", "at": [0.77, 0.336, 49], "r": 8.4, "color": "#17232f"},
+    {"type": "poly", "points": [[0.771, 0.336, 51.0], [0.771, 0.3655, 56.7513], [0.771, 0.4227, 54.2062], [0.771, 0.3503, 50.7552]], "color": "light", "opacity": 0.42, "glow": true},
+    {"type": "poly", "points": [[0.771, 0.3619, 50.0], [0.771, 0.451, 51.1616], [0.771, 0.4466, 46.573], [0.771, 0.3658, 49.0472]], "color": "light", "opacity": 0.42, "glow": true},
+    {"type": "poly", "points": [[0.771, 0.3619, 48.0], [0.771, 0.4214, 43.4103], [0.771, 0.3599, 41.3668], [0.771, 0.3515, 47.292]], "color": "light", "opacity": 0.42, "glow": true},
+    {"type": "poly", "points": [[0.771, 0.336, 47.0], [0.771, 0.3065, 41.2487], [0.771, 0.2493, 43.7938], [0.771, 0.3217, 47.2448]], "color": "light", "opacity": 0.42, "glow": true},
+    {"type": "poly", "points": [[0.771, 0.3101, 48.0], [0.771, 0.221, 46.8384], [0.771, 0.2254, 51.427], [0.771, 0.3062, 48.9528]], "color": "light", "opacity": 0.42, "glow": true},
+    {"type": "poly", "points": [[0.771, 0.3101, 50.0], [0.771, 0.2506, 54.5897], [0.771, 0.3121, 56.6332], [0.771, 0.3205, 50.708]], "color": "light", "opacity": 0.42, "glow": true},
+    {"type": "disc", "side": "right", "at": [0.772, 0.336, 49], "r": 2.9, "color": ["#a4b6c3", "#708798"]},
+    {"type": "disc", "side": "right", "at": [0.77, 0.666, 62], "r": 11.7, "color": "#17232f"},
+    {"type": "disc", "side": "right", "at": [0.77, 0.666, 62], "r": 10.6, "color": "light", "glow": true},
+    {"type": "disc", "side": "right", "at": [0.77, 0.666, 62], "r": 8.4, "color": "#17232f"},
+    {"type": "poly", "points": [[0.771, 0.666, 64.0], [0.771, 0.6955, 69.7513], [0.771, 0.7527, 67.2062], [0.771, 0.6803, 63.7552]], "color": "light", "opacity": 0.42, "glow": true},
+    {"type": "poly", "points": [[0.771, 0.6919, 63.0], [0.771, 0.781, 64.1616], [0.771, 0.7766, 59.573], [0.771, 0.6958, 62.0472]], "color": "light", "opacity": 0.42, "glow": true},
+    {"type": "poly", "points": [[0.771, 0.6919, 61.0], [0.771, 0.7514, 56.4103], [0.771, 0.6899, 54.3668], [0.771, 0.6815, 60.292]], "color": "light", "opacity": 0.42, "glow": true},
+    {"type": "poly", "points": [[0.771, 0.666, 60.0], [0.771, 0.6365, 54.2487], [0.771, 0.5793, 56.7938], [0.771, 0.6517, 60.2448]], "color": "light", "opacity": 0.42, "glow": true},
+    {"type": "poly", "points": [[0.771, 0.6401, 61.0], [0.771, 0.551, 59.8384], [0.771, 0.5554, 64.427], [0.771, 0.6362, 61.9528]], "color": "light", "opacity": 0.42, "glow": true},
+    {"type": "poly", "points": [[0.771, 0.6401, 63.0], [0.771, 0.5806, 67.5897], [0.771, 0.6421, 69.6332], [0.771, 0.6505, 63.708]], "color": "light", "opacity": 0.42, "glow": true},
+    {"type": "disc", "side": "right", "at": [0.772, 0.666, 62], "r": 2.9, "color": ["#a4b6c3", "#708798"]},
+    {"type": "face", "side": "right", "at": [0.773, 0.14, 12], "size": [0.718, 74], "color": "glass", "opacity": 0.15},
+    {"type": "poly", "points": [[0.774, 0.19, 86], [0.774, 0.4, 86], [0.774, 0.8, 12], [0.774, 0.59, 12]], "color": ["#dbe4e8", "#a2b5c1"], "opacity": 0.12},
+    {"type": "disc", "side": "right", "at": [0.775, 0.165, 15], "r": 1, "color": ["#a4b6c3", "#708798"]},
+    {"type": "disc", "side": "right", "at": [0.775, 0.165, 83], "r": 1, "color": ["#a4b6c3", "#708798"]},
+    {"type": "disc", "side": "right", "at": [0.775, 0.827, 15], "r": 1, "color": ["#a4b6c3", "#708798"]},
+    {"type": "disc", "side": "right", "at": [0.775, 0.827, 83], "r": 1, "color": ["#a4b6c3", "#708798"]},
+    {"type": "face", "side": "left", "at": [0.26, 0.903, 10], "size": [0.48, 76], "color": "body", "shade": 9},
+    {"type": "face", "side": "left", "at": [0.303, 0.904, 17], "size": [0.042, 64], "color": "#17232f"},
+    {"type": "face", "side": "left", "at": [0.314, 0.905, 19], "size": [0.019, 60], "color": "light", "glow": true},
+    {"type": "disc", "side": "left", "at": [0.608, 0.904, 76], "r": 4, "color": "#17232f"},
+    {"type": "disc", "side": "left", "at": [0.608, 0.905, 76], "r": 2, "color": "light", "glow": true, "blink": true},
+    {"type": "face", "side": "left", "at": [0.523, 0.904, 65], "size": [0.063, 2.6], "color": "#17232f"},
+    {"type": "face", "side": "left", "at": [0.613, 0.904, 65], "size": [0.063, 2.6], "color": "#17232f"},
+    {"type": "face", "side": "left", "at": [0.434, 0.905, 18], "size": [0.244, 1.65], "color": "#17232f"},
+    {"type": "face", "side": "left", "at": [0.434, 0.905, 22], "size": [0.244, 1.65], "color": "#17232f"},
+    {"type": "face", "side": "left", "at": [0.434, 0.905, 26], "size": [0.244, 1.65], "color": "#17232f"},
+    {"type": "face", "side": "left", "at": [0.434, 0.905, 30], "size": [0.244, 1.65], "color": "#17232f"},
+    {"type": "face", "side": "left", "at": [0.434, 0.905, 34], "size": [0.244, 1.65], "color": "#17232f"},
+    {"type": "face", "side": "left", "at": [0.434, 0.905, 38], "size": [0.244, 1.65], "color": "#17232f"},
+    {"type": "face", "side": "top", "at": [0.33, 0.222, 91.001], "size": [0.34, 0.03], "color": "body", "shade": -38},
+    {"type": "face", "side": "top", "at": [0.33, 0.289, 91.001], "size": [0.34, 0.03], "color": "body", "shade": -38},
+    {"type": "face", "side": "top", "at": [0.33, 0.356, 91.001], "size": [0.34, 0.03], "color": "body", "shade": -38},
+    {"type": "face", "side": "top", "at": [0.33, 0.423, 91.001], "size": [0.34, 0.03], "color": "body", "shade": -38},
+    {"type": "face", "side": "top", "at": [0.33, 0.49, 91.001], "size": [0.34, 0.03], "color": "body", "shade": -38}
+  ]
+}
