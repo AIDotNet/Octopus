@@ -1,4 +1,5 @@
 using AwAUI;
+using AwAUI.Platform;
 using AwAUI.UI;
 using Octopus.Agents.Providers;
 using Octopus.App.Import;
@@ -498,6 +499,247 @@ public sealed class SettingsPagesTests
     }
 
     [Fact]
+    public void Settings_first_scroll_keeps_offset_when_content_relayouts()
+    {
+        using var session = AwTestApp.Fresh();
+        var settingsView = new AwSettingsView
+        {
+            Settings = session.Settings,
+            ThemeService = session.ThemeService,
+            InitialSection = "general",
+        };
+        using var handle = session.MountNode(settingsView, new Size(1100, 420));
+        session.PumpFrames(4);
+
+        var content = FindByClass(handle.Root.RootElement, "octo-settings-content-scroll");
+        var nav = FindBySlot(handle.Root.RootElement, "settings-nav-list");
+        Assert.NotNull(content);
+        Assert.NotNull(nav);
+        Assert.False(content!.ScrollController.ScrollAnchoring);
+        Assert.False(nav!.ScrollController.ScrollAnchoring);
+        Assert.True(
+            content.ScrollController.MaxOffset.Y > 80,
+            $"Expected the general page to overflow, got MaxOffset.Y={content.ScrollController.MaxOffset.Y:0.#}");
+
+        var rect = content.GetBoundingRect();
+        var center = new Point(rect.X + (rect.Width * 0.5f), rect.Y + (rect.Height * 0.5f));
+        var timestamp = 20.0;
+        var began = RawPointerEvent.CreateWheel(
+            center, 0f, -80f, WheelDeltaMode.Pixel, precise: true,
+            ScrollPhase.Began, ScrollPhase.None, PointerButtons.None, KeyModifiers.None,
+            TimeSpan.FromMilliseconds(timestamp));
+        handle.Window.SendPointer(in began);
+        session.PumpFrames(1);
+
+        timestamp += 16;
+        var changed = RawPointerEvent.CreateWheel(
+            center, 0f, -160f, WheelDeltaMode.Pixel, precise: true,
+            ScrollPhase.Changed, ScrollPhase.None, PointerButtons.None, KeyModifiers.None,
+            TimeSpan.FromMilliseconds(timestamp));
+        handle.Window.SendPointer(in changed);
+        session.PumpFrames(1);
+
+        timestamp += 16;
+        var ended = RawPointerEvent.CreateWheel(
+            center, 0f, 0f, WheelDeltaMode.Pixel, precise: true,
+            ScrollPhase.Ended, ScrollPhase.None, PointerButtons.None, KeyModifiers.None,
+            TimeSpan.FromMilliseconds(timestamp));
+        handle.Window.SendPointer(in ended);
+        SettleScroll(session, content.ScrollController);
+
+        var scrolled = content.ScrollController.OffsetY;
+        Assert.False(content.ScrollController.IsScrolling);
+        Assert.True(scrolled > 40, $"Expected the first scroll to stick, got OffsetY={scrolled:0.#}");
+
+        var general = FindOwner<AwGeneralPageView>(handle.Root.RootElement);
+        Assert.NotNull(general);
+        general!.SetCloseAction(TrayCloseActions.MinimizeToTray);
+        session.PumpFrames(4);
+
+        Assert.True(
+            Math.Abs(content.ScrollController.OffsetY - scrolled) <= 8,
+            $"Expected the first scroll to survive the general-page reflow, before={scrolled:0.#}, after={content.ScrollController.OffsetY:0.#}");
+
+        settingsView.OpenExternalImportDialog("orca");
+        session.PumpFrames(4);
+        settingsView.CloseImportDialogs();
+        session.PumpFrames(4);
+
+        var after = FindByClass(handle.Root.RootElement, "octo-settings-content-scroll");
+        Assert.NotNull(after);
+        Assert.False(after!.ScrollController.ScrollAnchoring);
+        Assert.True(
+            Math.Abs(after.ScrollController.OffsetY - scrolled) <= 8,
+            $"Expected offset to survive the follow-up layout, before={scrolled:0.#}, after={after.ScrollController.OffsetY:0.#}");
+
+        settingsView.SelectSection("agents");
+        session.PumpFrames(2);
+        Assert.Null(FindByClass(handle.Root.RootElement, "octo-settings-content-scroll"));
+
+        settingsView.SelectSection("general");
+        session.PumpFrames(4);
+        var returned = FindByClass(handle.Root.RootElement, "octo-settings-content-scroll");
+        Assert.NotNull(returned);
+        Assert.False(returned!.ScrollController.ScrollAnchoring);
+        Assert.True(
+            returned.ScrollController.OffsetY <= 1,
+            $"Expected leaving Agents to reopen the section at the top, got OffsetY={returned.ScrollController.OffsetY:0.#}");
+    }
+
+    [Fact]
+    public void Disabling_scroll_anchoring_keeps_the_offset_when_content_is_inserted_above()
+    {
+        var anchored = MeasureAnchorShift(disableAnchoring: false);
+        var disabled = MeasureAnchorShift(disableAnchoring: true);
+
+        Assert.True(anchored.Scrolled > 80, anchored.ToString());
+        Assert.True(disabled.Scrolled > 80, disabled.ToString());
+        Assert.False(disabled.AnchoringEnabled, disabled.ToString());
+        Assert.True(anchored.AnchoringEnabled, anchored.ToString());
+
+        // Default anchoring keeps the same row on screen, so the offset grows with the inserted block.
+        Assert.True(
+            anchored.AfterInsert > anchored.Scrolled + 120,
+            $"Expected anchoring to follow content inserted above. {anchored}");
+
+        // The settings fix turns anchoring off. The same insert must not rewind the first scroll.
+        Assert.True(
+            Math.Abs(disabled.AfterInsert - disabled.Scrolled) <= 8,
+            $"Expected a disabled anchor to leave the scrolled offset alone. {disabled}");
+        Assert.True(disabled.AfterInsert > 40, disabled.ToString());
+    }
+
+    private static AnchorShift MeasureAnchorShift(bool disableAnchoring)
+    {
+        using var session = AwTestApp.Fresh();
+        var probe = new ScrollShiftProbe { DisableAnchoring = disableAnchoring };
+        using var _ = session.MountNode(probe, new Size(420, 260));
+        session.PumpFrames(2);
+        var scroll = probe.Scroller;
+        Assert.NotNull(scroll);
+        Assert.True(scroll!.MaxOffset.Y > 200, $"Probe did not overflow: {scroll.MaxOffset.Y:0.#}");
+
+        // JumpTo suspends anchoring for the layout that applies it. Settle that frame
+        // before inserting content, so the next layout is the one that would correct.
+        scroll.JumpTo(0, 240);
+        session.PumpFrames(3);
+        var scrolled = scroll.OffsetY;
+
+        probe.InsertHeader();
+        session.PumpFrames(4);
+        return new AnchorShift(disableAnchoring, scroll.ScrollAnchoring, scrolled, scroll.OffsetY, scroll.MaxOffset.Y);
+    }
+
+    private static void SettleScroll(AwTestSession session, ScrollController scroll)
+    {
+        var deadline = DateTime.UtcNow + TimeSpan.FromSeconds(1);
+        while (scroll.IsScrolling && DateTime.UtcNow < deadline)
+        {
+            session.PumpFrames(1);
+            Thread.Sleep(20);
+        }
+    }
+
+    private readonly record struct AnchorShift(
+        bool RequestedDisable,
+        bool AnchoringEnabled,
+        double Scrolled,
+        double AfterInsert,
+        double MaxOffset)
+    {
+        public override string ToString() =>
+            $"disable={RequestedDisable} anchoring={AnchoringEnabled} scrolled={Scrolled:0.#} afterInsert={AfterInsert:0.#} max={MaxOffset:0.#}";
+    }
+
+    private static T? FindOwner<T>(Element root) where T : Component
+    {
+        for (var component = root.Owner; component is not null; component = component.ParentComponent)
+        {
+            if (component is T match)
+            {
+                return match;
+            }
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindOwner<T>(child) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
+    }
+
+    private sealed class ScrollShiftProbe : Component
+    {
+        private readonly Ref<Element> _scroller = new();
+        private bool _insertHeader;
+        private UIRoot? _root;
+
+        public bool DisableAnchoring { get; set; }
+
+        public ScrollController? Scroller => _scroller.Current?.ScrollController;
+
+        public void InsertHeader()
+        {
+            _insertHeader = true;
+            Invalidate();
+        }
+
+        protected override void OnMount()
+        {
+            _root = Root;
+            _root?.LayoutCompleted += OnLayoutCompleted;
+        }
+
+        protected override void OnUnmount()
+        {
+            _root?.LayoutCompleted -= OnLayoutCompleted;
+            _root = null;
+        }
+
+        private void OnLayoutCompleted(UIRoot _)
+        {
+            if (!DisableAnchoring || _scroller.Current is not { IsAttached: true } element)
+            {
+                return;
+            }
+
+            element.ScrollController.ScrollAnchoring = false;
+        }
+
+        protected override Node Build()
+        {
+            var scroller = new Div
+            {
+                Ref = _scroller,
+                Style = "display: flex; flex-direction: column; width: 400px; height: 240px; overflow-y: auto; overflow-x: hidden;",
+            };
+            if (_insertHeader)
+            {
+                scroller.Children.Add(new Div
+                {
+                    Key = "inserted-header",
+                    Style = "height: 280px; flex-shrink: 0;",
+                });
+            }
+
+            for (var i = 0; i < 12; i++)
+            {
+                scroller.Children.Add(new Div
+                {
+                    Key = $"row-{i}",
+                    Style = "height: 80px; flex-shrink: 0;",
+                });
+            }
+
+            return scroller;
+        }
+    }
+
+    [Fact]
     public void Wallet_page_renders_octopus_credits_overage_and_usage_tabs()
     {
         using var session = AwTestApp.Fresh();
@@ -601,6 +843,24 @@ public sealed class SettingsPagesTests
         public Task<CoWorkRechargeCheckoutResult> CreateRechargeCheckoutAsync(decimal amount, string? currency = null, CancellationToken cancellationToken = default) => Task.FromResult(new CoWorkRechargeCheckoutResult(false, null, "not_bound"));
         public Task<CoWorkRechargeOrderResult> GetRechargeOrderAsync(string orderNo, CancellationToken cancellationToken = default) => Task.FromResult(new CoWorkRechargeOrderResult(false, null, "not_bound"));
         public void RaiseChanged() => Changed?.Invoke(this, EventArgs.Empty);
+    }
+
+    private static Element? FindByClass(Element root, string className)
+    {
+        if (root.GetAttribute("class") is { } classes && classes.Split(' ').Contains(className))
+        {
+            return root;
+        }
+
+        foreach (var child in root.Children)
+        {
+            if (FindByClass(child, className) is { } found)
+            {
+                return found;
+            }
+        }
+
+        return null;
     }
 
     private static Element? FindBySlot(Element root, string slot)
