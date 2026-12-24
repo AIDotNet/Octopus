@@ -2019,8 +2019,18 @@ public sealed class AgentGuiParityTests
             mounted.Window.SendPointer(in move);
             session.PumpFrames(2);
 
-            Thread.Sleep(350);
-            session.PumpFrames(4);
+            // Tooltip delays use wall time; pump the dispatcher until the requested tip is visible.
+            var deadline = Environment.TickCount64 + 3000;
+            while (Environment.TickCount64 < deadline)
+            {
+                Thread.Sleep(16);
+                session.PumpFrames(2);
+                if (FindAllByAttr(root, "data-slot", "arc-tooltip-content").Any(el =>
+                    el.GetAttribute("data-state") == "open" && ExtractText(el) == expectedTip))
+                {
+                    break;
+                }
+            }
 
             var openTooltips = FindAllByAttr(root, "data-slot", "arc-tooltip-content")
                 .Where(el => string.Equals(el.GetAttribute("data-state"), "open", StringComparison.Ordinal))
@@ -2125,8 +2135,18 @@ public sealed class AgentGuiParityTests
             mounted.Window.SendPointer(in move);
             session.PumpFrames(2);
 
-            Thread.Sleep(350);
-            session.PumpFrames(4);
+            // Tooltip delays use wall time; pump the dispatcher until the requested tip is visible.
+            var deadline = Environment.TickCount64 + 3000;
+            while (Environment.TickCount64 < deadline)
+            {
+                Thread.Sleep(16);
+                session.PumpFrames(2);
+                if (FindAllByAttr(root, "data-slot", "arc-tooltip-content").Any(el =>
+                    el.GetAttribute("data-state") == "open" && ExtractText(el) == expectedTip))
+                {
+                    break;
+                }
+            }
 
             var openTooltips = FindAllByAttr(root, "data-slot", "arc-tooltip-content")
                 .Where(el => string.Equals(el.GetAttribute("data-state"), "open", StringComparison.Ordinal))

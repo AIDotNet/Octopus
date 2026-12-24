@@ -27,12 +27,11 @@ public sealed class OpenAndSendTests
         phone.SignIn(relay);
         phone.Pair(studio);
         var screen = phone.Screen;
-        Phone.Settle();
-
-        screen.Tap(screen.FindText("Studio")!);
+        Assert.True(Phone.Until(() => phone.Shell.Stack is { IsTransitioning: false }));
+        screen.TapWhenReady(() => screen.Root.WithClass("deviceCardHeaderBtn").FirstOrDefault(e => e.TextElements().Any(t => t.TextContent == "Studio")));
         Assert.True(Phone.Until(() => phone.Shell.Top is HostPage && screen.FindText("接口文档") is not null), "the computer's page opens");
-        Phone.Settle();
-        screen.Tap(screen.FindText("接口文档")!);
+        Assert.True(Phone.Until(() => phone.Shell.Stack is { IsTransitioning: false }));
+        screen.TapWhenReady(() => screen.Root.WithClass("cardSessionRow").FirstOrDefault(e => e.GetAttribute("data-hold") == item.Id));
         Assert.True(Phone.Until(() => phone.Shell.Top is ConversationPage && screen.Find("PromptField") is not null), "the conversation opens");
         var vm = phone.Model<ConversationViewModel>();
         Assert.True(Phone.Until(() => vm.IsLoaded), "the conversation is loaded: " + vm.ErrorText);
