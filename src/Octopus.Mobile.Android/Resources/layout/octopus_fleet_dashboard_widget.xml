@@ -16,18 +16,11 @@
         android:orientation="horizontal">
 
         <ImageView
-            android:layout_width="24dp"
-            android:layout_height="24dp"
+            android:id="@+id/dash_status_icon"
+            android:layout_width="28dp"
+            android:layout_height="28dp"
             android:contentDescription="Octopus"
-            android:src="@mipmap/octopus" />
-
-        <ImageView
-            android:id="@+id/dash_status_dot"
-            android:layout_width="8dp"
-            android:layout_height="8dp"
-            android:layout_marginStart="8dp"
-            android:contentDescription="Status"
-            android:src="@drawable/octopus_widget_dot_idle" />
+            android:src="@drawable/octopus_status_idle" />
 
         <TextView
             android:id="@+id/dash_headline"

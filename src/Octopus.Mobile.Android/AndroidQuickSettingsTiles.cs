@@ -51,7 +51,7 @@ internal static class AndroidTileHelper
 /// <summary>Quick Settings Control Center tile for 1-tap Quick Dispatch (<c>octopus://dispatch</c>).</summary>
 [Service(
     Label = "@string/tile_dispatch_label",
-    Icon = "@mipmap/octopus",
+    Icon = "@drawable/ic_tile_dispatch",
     Permission = "android.permission.BIND_QUICK_SETTINGS_TILE",
     Exported = true)]
 [IntentFilter([TileService.ActionQsTile])]
@@ -80,7 +80,7 @@ public sealed class OctopusDispatchTileService : TileService
 /// <summary>Quick Settings Control Center tile surfacing live Octopus fleet counts and jumping to Activity/Approvals.</summary>
 [Service(
     Label = "@string/tile_status_label",
-    Icon = "@mipmap/octopus",
+    Icon = "@drawable/ic_stat_octopus",
     Permission = "android.permission.BIND_QUICK_SETTINGS_TILE",
     Exported = true)]
 [IntentFilter([TileService.ActionQsTile])]
@@ -123,7 +123,7 @@ public sealed class OctopusStatusTileService : TileService
 /// </summary>
 [Service(
     Label = "@string/tile_mute_label",
-    Icon = "@mipmap/octopus",
+    Icon = "@drawable/ic_tile_mute",
     Permission = "android.permission.BIND_QUICK_SETTINGS_TILE",
     Exported = true)]
 [IntentFilter([TileService.ActionQsTile])]

@@ -11,26 +11,12 @@
               android:paddingRight="12dp"
               android:paddingBottom="10dp">
 
-    <FrameLayout
-        android:layout_width="36dp"
-        android:layout_height="36dp">
-
-        <ImageView
-            android:id="@+id/widget_icon"
-            android:layout_width="34dp"
-            android:layout_height="34dp"
-            android:layout_gravity="center"
-            android:contentDescription="Octopus"
-            android:src="@mipmap/octopus" />
-
-        <ImageView
-            android:id="@+id/widget_status_dot"
-            android:layout_width="10dp"
-            android:layout_height="10dp"
-            android:layout_gravity="bottom|end"
-            android:contentDescription="Status"
-            android:src="@drawable/octopus_widget_dot_idle" />
-    </FrameLayout>
+    <ImageView
+        android:id="@+id/widget_status_icon"
+        android:layout_width="38dp"
+        android:layout_height="38dp"
+        android:contentDescription="Octopus"
+        android:src="@drawable/octopus_status_idle" />
 
     <LinearLayout
         android:layout_width="0dp"

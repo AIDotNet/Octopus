@@ -68,6 +68,7 @@ EXT_SOURCES=(
   "$SCRIPT_DIR/OctopusWidgetSharedStore.swift"
   "$SCRIPT_DIR/OctopusHomeWidgets.swift"
   "$SCRIPT_DIR/OctopusControlCenterWidgets.swift"
+  "$SCRIPT_DIR/OctopusStatusIcon.swift"
   "$SCRIPT_DIR/OctopusLiveActivityWidget.swift"
 )
 

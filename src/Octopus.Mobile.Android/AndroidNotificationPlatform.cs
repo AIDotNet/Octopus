@@ -116,7 +116,7 @@ internal sealed class AndroidNotificationPlatform : IMobileNotificationPlatform
                 : AgentStatusChannelId;
 
             var builder = new NotificationCompat.Builder(_context, channelId);
-            builder.SetSmallIcon(Resource.Mipmap.octopus);
+            builder.SetSmallIcon(Resource.Drawable.ic_stat_octopus);
             builder.SetContentTitle(notification.Title);
             builder.SetContentText(notification.Body);
             builder.SetAutoCancel(true);

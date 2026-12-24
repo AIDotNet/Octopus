@@ -23,26 +23,16 @@ private struct OctopusWidgetTimelineProvider: TimelineProvider {
 }
 
 private func stageAccentColor(_ stage: String) -> Color {
-    switch stage {
-    case "waiting_approval":
-        return Color(red: 0.96, green: 0.62, blue: 0.04)
-    case "error":
-        return Color(red: 0.94, green: 0.27, blue: 0.27)
-    case "completed":
-        return Color(red: 0.13, green: 0.77, blue: 0.37)
-    case "running":
-        return Color(red: 0.22, green: 0.74, blue: 0.97)
-    default:
-        return Color.secondary
-    }
+    OctopusStatusIcon.color(for: stage) ?? .secondary
 }
 
+/// Symbol of the Activity tile, which sits in a grid of plain system symbols.
 private func stageSymbolName(_ stage: String) -> String {
     switch stage {
     case "waiting_approval": return "hand.raised.fill"
     case "error": return "exclamationmark.triangle.fill"
     case "completed": return "checkmark.circle.fill"
-    case "running": return "sparkles"
+    case "running": return "play.circle.fill"
     default: return "circle.grid.2x2.fill"
     }
 }
@@ -84,14 +74,11 @@ private struct OctopusStatusHomeWidgetView: View {
 
     private var smallBody: some View {
         let snap = entry.snapshot
-        let accent = stageAccentColor(snap.stage)
         let isZh = Locale.current.language.languageCode?.identifier == "zh"
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: stageSymbolName(snap.stage))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(accent)
+                OctopusStatusIcon(stage: snap.stage, size: 24)
                 Text("Octopus")
                     .font(.system(size: 12, weight: .semibold))
                     .foregroundStyle(.secondary)
@@ -146,16 +133,13 @@ private struct OctopusStatusHomeWidgetView: View {
 
     private var mediumBody: some View {
         let snap = entry.snapshot
-        let accent = stageAccentColor(snap.stage)
         let isZh = Locale.current.language.languageCode?.identifier == "zh"
         let recent = Array((snap.recentItems ?? []).prefix(2))
         let targets = Array((snap.quickTargets ?? []).prefix(2))
 
         return VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 6) {
-                Image(systemName: stageSymbolName(snap.stage))
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(accent)
+                OctopusStatusIcon(stage: snap.stage, size: 24)
                 Text(snap.headline)
                     .font(.system(size: 14, weight: .bold))
                     .lineLimit(1)
@@ -271,8 +255,7 @@ private struct OctopusStatusHomeWidgetView: View {
 
         return ZStack {
             VStack(spacing: 2) {
-                Image(systemName: stageSymbolName(snap.stage))
-                    .font(.system(size: 16, weight: .semibold))
+                OctopusStatusIcon(stage: snap.stage, size: 28)
                 Text(count > 0 ? "\(count)" : "OK")
                     .font(.system(size: 11, weight: .bold, design: .rounded))
             }
@@ -285,8 +268,7 @@ private struct OctopusStatusHomeWidgetView: View {
         let snap = entry.snapshot
         return VStack(alignment: .leading, spacing: 2) {
             HStack(spacing: 4) {
-                Image(systemName: stageSymbolName(snap.stage))
-                    .font(.system(size: 12, weight: .semibold))
+                OctopusStatusIcon(stage: snap.stage, size: 20)
                 Text("Octopus")
                     .font(.system(size: 12, weight: .bold))
             }
@@ -311,13 +293,10 @@ private struct OctopusQuickToolsHomeWidgetView: View {
     var body: some View {
         let snap = entry.snapshot
         let isZh = Locale.current.language.languageCode?.identifier == "zh"
-        let accent = stageAccentColor(snap.stage)
 
         VStack(alignment: .leading, spacing: 8) {
             HStack(spacing: 5) {
-                Circle()
-                    .fill(accent)
-                    .frame(width: 7, height: 7)
+                OctopusStatusIcon(stage: snap.stage, size: 22)
                 Text(snap.headline)
                     .font(.system(size: 12, weight: .bold))
                     .lineLimit(1)

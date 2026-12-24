@@ -5,9 +5,17 @@ import WidgetKit
 @available(iOS 16.2, *)
 private struct StageVisual {
     let color: Color
-    let systemImage: String
+    let stage: String
     let label: String
     let ctaLabel: String
+
+    func icon(size: CGFloat) -> some View {
+        OctopusStatusIcon(stage: stage, size: size)
+            // The island and our lock screen card are always dark, whatever the system appearance.
+            .environment(\.colorScheme, .dark)
+            .accessibilityElement(children: .ignore)
+            .accessibilityLabel("Octopus, \(label)")
+    }
 
     static func from(_ stage: String) -> StageVisual {
         let isChinese = Locale.current.language.languageCode?.identifier == "zh"
@@ -15,28 +23,28 @@ private struct StageVisual {
         case "waiting_approval":
             return StageVisual(
                 color: Color(red: 0.96, green: 0.62, blue: 0.04),
-                systemImage: "hand.raised.fill",
+                stage: "waiting_approval",
                 label: isChinese ? "待审批" : "Approval",
                 ctaLabel: isChinese ? "去审批" : "Review"
             )
         case "error":
             return StageVisual(
                 color: Color(red: 0.94, green: 0.27, blue: 0.27),
-                systemImage: "exclamationmark.triangle.fill",
+                stage: "error",
                 label: isChinese ? "需处理" : "Attention",
                 ctaLabel: isChinese ? "查看异常" : "Inspect"
             )
         case "completed":
             return StageVisual(
                 color: Color(red: 0.13, green: 0.77, blue: 0.37),
-                systemImage: "checkmark.circle.fill",
+                stage: "completed",
                 label: isChinese ? "已完成" : "Done",
                 ctaLabel: isChinese ? "去查收" : "View"
             )
         default:
             return StageVisual(
                 color: Color(red: 0.22, green: 0.74, blue: 0.97),
-                systemImage: "sparkles",
+                stage: "running",
                 label: isChinese ? "运行中" : "Running",
                 ctaLabel: isChinese ? "打开动态" : "Open"
             )
@@ -54,14 +62,7 @@ private struct LockScreenLiveActivityView: View {
 
         VStack(alignment: .leading, spacing: 10) {
             HStack(spacing: 10) {
-                ZStack {
-                    Circle()
-                        .fill(visual.color.opacity(0.22))
-                        .frame(width: 34, height: 34)
-                    Image(systemName: visual.systemImage)
-                        .font(.system(size: 15, weight: .semibold))
-                        .foregroundStyle(visual.color)
-                }
+                visual.icon(size: 38)
 
                 VStack(alignment: .leading, spacing: 2) {
                     Text(state.headline)
@@ -121,9 +122,7 @@ struct OctopusLiveActivityWidget: Widget {
             return DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
                     HStack(spacing: 5) {
-                        Image(systemName: visual.systemImage)
-                            .font(.system(size: 13, weight: .semibold))
-                            .foregroundStyle(visual.color)
+                        visual.icon(size: 24)
                         Text(visual.label)
                             .font(.system(size: 12, weight: .semibold))
                             .foregroundStyle(visual.color)
@@ -179,10 +178,7 @@ struct OctopusLiveActivityWidget: Widget {
                     .padding(.top, 2)
                 }
             } compactLeading: {
-                Image(systemName: visual.systemImage)
-                    .font(.system(size: 13, weight: .semibold))
-                    .foregroundStyle(visual.color)
-                    .padding(.leading, 2)
+                visual.icon(size: 23)
             } compactTrailing: {
                 Text(context.state.shortChipText.isEmpty ? visual.label : context.state.shortChipText)
                     .font(.system(size: 12, weight: .semibold))
@@ -190,9 +186,7 @@ struct OctopusLiveActivityWidget: Widget {
                     .lineLimit(1)
                     .padding(.trailing, 2)
             } minimal: {
-                Image(systemName: visual.systemImage)
-                    .font(.system(size: 12, weight: .semibold))
-                    .foregroundStyle(visual.color)
+                visual.icon(size: 22)
             }
             .widgetURL(deepLink)
             .keylineTint(visual.color)

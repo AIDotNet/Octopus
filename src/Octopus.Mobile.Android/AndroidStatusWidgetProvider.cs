@@ -35,7 +35,7 @@ internal static class AndroidWidgetRenderer
         var headline = ResolveHeadline(snapshot);
         var subtitle = ResolveSubtitle(snapshot);
 
-        views.SetImageViewResource(Resource.Id.widget_status_dot, StageDotDrawable(snapshot.Stage));
+        views.SetImageViewResource(Resource.Id.widget_status_icon, StageIconDrawable(snapshot.Stage));
         views.SetTextViewText(Resource.Id.widget_headline, headline);
         views.SetTextViewText(Resource.Id.widget_subtitle, subtitle);
         views.SetTextViewText(Resource.Id.widget_voice_button, MobileLangResources.Get(MobileLangResourceKind.WidgetVoiceButton));
@@ -57,7 +57,7 @@ internal static class AndroidWidgetRenderer
     {
         var views = new RemoteViews(context.PackageName, Resource.Layout.octopus_quick_tools_widget);
 
-        views.SetImageViewResource(Resource.Id.quick_widget_status_dot, StageDotDrawable(snapshot.Stage));
+        views.SetImageViewResource(Resource.Id.quick_widget_status_icon, StageIconDrawable(snapshot.Stage));
         views.SetTextViewText(Resource.Id.quick_widget_headline, ResolveHeadline(snapshot));
         views.SetTextViewText(Resource.Id.quick_widget_subtitle, ResolveSubtitle(snapshot));
         views.SetTextViewText(Resource.Id.quick_btn_dispatch, MobileLangResources.Get(MobileLangResourceKind.WidgetDispatchButton));
@@ -88,7 +88,7 @@ internal static class AndroidWidgetRenderer
     {
         var views = new RemoteViews(context.PackageName, Resource.Layout.octopus_fleet_dashboard_widget);
 
-        views.SetImageViewResource(Resource.Id.dash_status_dot, StageDotDrawable(snapshot.Stage));
+        views.SetImageViewResource(Resource.Id.dash_status_icon, StageIconDrawable(snapshot.Stage));
         views.SetTextViewText(Resource.Id.dash_headline, ResolveHeadline(snapshot));
 
         var hostsChip = snapshot.TotalHostCount > 0
@@ -250,6 +250,16 @@ internal static class AndroidWidgetRenderer
         }
     }
 
+    /// <summary>The mascot with a stage badge, for a card's header; list rows use the plain dot.</summary>
+    private static int StageIconDrawable(string? stage) => stage switch
+    {
+        "waiting_approval" => Resource.Drawable.octopus_status_approval,
+        "error" => Resource.Drawable.octopus_status_error,
+        "completed" => Resource.Drawable.octopus_status_completed,
+        "running" => Resource.Drawable.octopus_status_running,
+        _ => Resource.Drawable.octopus_status_idle,
+    };
+
     private static int StageDotDrawable(string? stage) => stage switch
     {
         "waiting_approval" => Resource.Drawable.octopus_widget_dot_approval,
@@ -312,7 +322,7 @@ public sealed class AndroidStatusWidgetProvider : AppWidgetProvider
 
 /// <summary>
 /// 2x2 Quick Tools desktop card (Android &amp; Xiaomi HyperOS):
-/// live status dot + 2x2 launcher grid for Dispatch, Voice Dispatch, QR Scan, and Activity/Approvals.
+/// live status icon + 2x2 launcher grid for Dispatch, Voice Dispatch, QR Scan, and Activity/Approvals.
 /// </summary>
 [BroadcastReceiver(Label = "@string/widget_quick_tools_label", Exported = true)]
 [IntentFilter(["android.appwidget.action.APPWIDGET_UPDATE"])]

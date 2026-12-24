@@ -13,4 +13,7 @@
     <color name="octopus_widget_status_approval">#F59E0B</color>
     <color name="octopus_widget_status_error">#EF4444</color>
     <color name="octopus_widget_status_completed">#22C55E</color>
+    <color name="octopus_mark_body">#FA8221</color>
+    <color name="octopus_mark_headphones">#FFEDD4</color>
+    <color name="octopus_mark_eyes">#29140A</color>
 </resources>

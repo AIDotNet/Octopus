@@ -1,0 +1,43 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Same shape as OctopusStatusIcon.swift on iOS: the mascot mark with a stage badge. -->
+<vector xmlns:android="http://schemas.android.com/apk/res/android"
+        android:width="36dp"
+        android:height="36dp"
+        android:viewportWidth="100"
+        android:viewportHeight="100">
+    <group>
+        <!-- Everything but a circle around the badge (opposite winding makes the hole). -->
+        <clip-path android:pathData="M0,0H100V100H0ZM49,77a28,28 0 1,0 56,0a28,28 0 1,0 -56,0Z" />
+        <group
+            android:scaleX="0.9"
+            android:scaleY="0.9">
+            <path
+                android:pathData="M34,60C30,82 10,90 9,72M66,60C70,82 90,90 91,72M42,62C42,80 39,92 29,92M58,62C58,80 61,92 71,92"
+                android:strokeColor="@color/octopus_mark_body"
+                android:strokeWidth="12"
+                android:strokeLineCap="round" />
+            <path
+                android:pathData="M23,40A27,27 0 0,1 77,40C77,47 73,51 73,60A12,12 0 0,1 61,72H39A12,12 0 0,1 27,60C27,51 23,47 23,40Z"
+                android:fillColor="@color/octopus_mark_body" />
+            <path
+                android:pathData="M16,40A34,34 0 0,1 84,40"
+                android:strokeColor="@color/octopus_mark_headphones"
+                android:strokeWidth="6"
+                android:strokeLineCap="round" />
+            <path
+                android:pathData="M9,40a7,7 0 0,1 14,0v10a7,7 0 0,1 -14,0ZM77,40a7,7 0 0,1 14,0v10a7,7 0 0,1 -14,0Z"
+                android:fillColor="@color/octopus_mark_headphones" />
+            <path
+                android:pathData="M35,44.5a5,7.5 0 1,0 10,0a5,7.5 0 1,0 -10,0ZM55,44.5a5,7.5 0 1,0 10,0a5,7.5 0 1,0 -10,0Z"
+                android:fillColor="@color/octopus_mark_eyes" />
+        </group>
+    </group>
+    <path
+        android:pathData="M54,77a23,23 0 1,0 46,0a23,23 0 1,0 -46,0Z"
+        android:fillColor="@color/octopus_widget_status_error" />
+    <path
+        android:pathData="M77,66.5V78.5M77,86.7V87.3"
+        android:strokeColor="#D9000000"
+        android:strokeWidth="5.4"
+        android:strokeLineCap="round" />
+</vector>
