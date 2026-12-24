@@ -113,7 +113,7 @@
                                  Size="ControlSize.Small" />
         </div>
 
-        <div class="octo-settings-nav-scroll" data-slot="settings-nav-list">
+        <div class="octo-settings-nav-scroll" data-slot="settings-nav-list" @ref="_navScrollRef">
             @if (!string.IsNullOrWhiteSpace(SearchQuery))
             {
                 var matches = AwSettingsSearchCatalog.Search(SearchQuery, _allNavItems);
@@ -216,7 +216,7 @@
         else
         {
             var isFullBleedPage = CurrentDevice.IsLocal && string.Equals(SelectedKey, "providers", StringComparison.Ordinal);
-            <div class="@(isFullBleedPage ? "octo-settings-content-scroll full-bleed" : "octo-settings-content-scroll")">
+            <div class="@(isFullBleedPage ? "octo-settings-content-scroll full-bleed" : "octo-settings-content-scroll")" @ref="_contentScrollRef">
                 <div class="@(isFullBleedPage ? "octo-settings-content-inner full-bleed" : "octo-settings-content-inner")">
                 @if (!CurrentDevice.IsLocal && CurrentSectionIsDeviceScoped)
                 {
@@ -540,6 +540,15 @@
     [State]
     private int _devicesRevision;
 
+    // AwAUI anchors overflow scrollers by default, and the markup compiler does not accept
+    // ScrollController on a div. The first scroll after opening settings shares a frame with the
+    // follow-up layout (cache stats, device list); anchoring then subtracts that shift and snaps
+    // the pane back to the top. The flag is cleared after the first layout, while the offset is
+    // still zero, so later reflows no longer rewrite it.
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _navScrollRef = new();
+    private readonly global::AwAUI.UI.Ref<global::AwAUI.UI.Element> _contentScrollRef = new();
+    private global::AwAUI.UI.UIRoot? _scrollLayoutRoot;
+
     private AwRemoteHostBridge? _subscribedBridge;
     private RemoteClientRuntime? _subscribedClient;
     private bool _mounted;
@@ -831,7 +840,57 @@
         }
 
         AppLangResources.LanguageChanged += OnLanguageChanged;
+        SubscribeScrollLayout();
         ConsumePendingProviderImport();
+    }
+
+    private void SubscribeScrollLayout()
+    {
+        var root = Root;
+        if (ReferenceEquals(_scrollLayoutRoot, root))
+        {
+            return;
+        }
+
+        UnsubscribeScrollLayout();
+        if (root is null)
+        {
+            return;
+        }
+
+        _scrollLayoutRoot = root;
+        _scrollLayoutRoot.LayoutCompleted += OnScrollLayoutCompleted;
+    }
+
+    private void UnsubscribeScrollLayout()
+    {
+        if (_scrollLayoutRoot is null)
+        {
+            return;
+        }
+
+        _scrollLayoutRoot.LayoutCompleted -= OnScrollLayoutCompleted;
+        _scrollLayoutRoot = null;
+    }
+
+    private void OnScrollLayoutCompleted(global::AwAUI.UI.UIRoot _)
+    {
+        DisableScrollAnchoring(_navScrollRef.Current);
+        DisableScrollAnchoring(_contentScrollRef.Current);
+    }
+
+    private static void DisableScrollAnchoring(global::AwAUI.UI.Element? element)
+    {
+        if (element is not { IsAttached: true })
+        {
+            return;
+        }
+
+        var scroll = element.ScrollController;
+        if (scroll.ScrollAnchoring)
+        {
+            scroll.ScrollAnchoring = false;
+        }
     }
 
     protected override void AdoptProps(global::AwAUI.UI.Component other)
@@ -890,6 +949,7 @@
     protected override void OnUnmount()
     {
         _mounted = false;
+        UnsubscribeScrollLayout();
         AppLangResources.LanguageChanged -= OnLanguageChanged;
         if (_subscribedBridge is not null)
         {
