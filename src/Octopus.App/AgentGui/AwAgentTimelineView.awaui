@@ -171,6 +171,12 @@
     private const int RequiredStableLayoutFrames = 3;
     private const int InitialBottomJumpTailWindow = 16;
 
+    private const double PromptTocTopMargin = 60.0;
+    private const int PromptJumpProbeMaxAttempts = 30;
+    private const int PromptJumpStableProbes = 3;
+    private const double PromptRestTolerance = 8.0;
+    private const double FollowBottomThreshold = 48.0;
+
     private readonly global::AwAUI.UI.ScrollController _scrollController = new();
     private global::AwAUI.UI.UIRoot? _subscribedRoot;
     private AwAgentGuiTabState? _subscribedState;
@@ -208,6 +214,11 @@
     private int _cachedVisibleTotalCount = -1;
     private int _cachedVisibleHiddenCount = -1;
     private System.Collections.IList? _cachedVisibleList;
+    private string? _pendingPromptJumpMessageId;
+    private int _promptJumpAttempt;
+    private int _promptJumpStableProbes;
+    private bool _promptJumpQueued;
+    private PromptTocViewportProbe? _promptTocViewport;
 
     public double ScrollOffsetY => _scrollController.OffsetY;
 
@@ -321,6 +332,7 @@
         _followDeferred = false;
         _pendingBottomSnap = false;
         _deferNonTailRowsUntilBottomJump = false;
+        _pendingPromptJumpMessageId = null;
         UnsubscribeStreamingMessage();
         UnsubscribeState();
     }
@@ -774,6 +786,8 @@
         _subscribedState.HostBecameVisible += HandleHostBecameVisible;
         _subscribedState.HostVisibilityChanged += HandleHostVisibilityChanged;
         _subscribedState.StreamingChunkReceived += HandleStreamingChunkReceived;
+        _subscribedState.PromptJumpRequested += HandlePromptJumpRequested;
+        _subscribedState.PromptTocViewport = _promptTocViewport ??= new PromptTocViewportProbe(this);
     }
 
     private void UnsubscribeState()
@@ -789,6 +803,12 @@
         _subscribedState.HostBecameVisible -= HandleHostBecameVisible;
         _subscribedState.HostVisibilityChanged -= HandleHostVisibilityChanged;
         _subscribedState.StreamingChunkReceived -= HandleStreamingChunkReceived;
+        _subscribedState.PromptJumpRequested -= HandlePromptJumpRequested;
+        if (ReferenceEquals(_subscribedState.PromptTocViewport, _promptTocViewport))
+        {
+            _subscribedState.PromptTocViewport = null;
+        }
+
         _subscribedState = null;
     }
 
@@ -1465,5 +1485,296 @@
         State.RequestClearSelection();
         Root?.Selection.Clear();
         Invalidate();
+    }
+
+    private void HandlePromptJumpRequested(object? sender, string messageId)
+    {
+        _pendingPromptJumpMessageId = messageId;
+        _promptJumpAttempt = 0;
+        _promptJumpStableProbes = 0;
+        _userInitiatedScroll = false;
+        StepPromptJump();
+    }
+
+    private void QueuePromptJumpStep()
+    {
+        if (_promptJumpQueued || Root is not { } root)
+        {
+            return;
+        }
+
+        _promptJumpQueued = true;
+        root.RequestAfterLayout(() =>
+        {
+            _promptJumpQueued = false;
+            StepPromptJump();
+        });
+    }
+
+    /// <summary>
+    /// Advances one prompt-jump probe. Rows are virtualized, so the target row may not be mounted yet:
+    /// each step either scrolls to a realized row, widens the visible window, or jumps to an estimated
+    /// offset, then waits for the next layout pass and probes again. Rows above the target are measured only once they come
+    /// near the viewport and push it away, so the jump ends when the target stayed in place for a few passes.
+    /// </summary>
+    private void StepPromptJump()
+    {
+        var messageId = _pendingPromptJumpMessageId;
+        if (messageId is null || !IsMounted)
+        {
+            return;
+        }
+
+        if (_userInitiatedScroll || _promptJumpAttempt >= PromptJumpProbeMaxAttempts)
+        {
+            _pendingPromptJumpMessageId = null;
+            return;
+        }
+
+        _promptJumpAttempt++;
+        var targetIndex = FindMessageIndex(messageId);
+        if (targetIndex < 0)
+        {
+            _pendingPromptJumpMessageId = null;
+            return;
+        }
+
+        var hidden = HiddenEarlierCount;
+        if (targetIndex < hidden)
+        {
+            // The timeline is windowed: grow the visible tail so the target message can be realized.
+            State.VisibleTailCount = State.Messages.Count - targetIndex + 16;
+            Invalidate();
+            QueuePromptJumpStep();
+            return;
+        }
+
+        var element = FindMessageElement(messageId);
+        if (element is not null)
+        {
+            if (!IsRestingOnMessage(messageId))
+            {
+                _promptJumpStableProbes = 0;
+                ScrollElementToTop(element);
+            }
+            else if (++_promptJumpStableProbes >= PromptJumpStableProbes)
+            {
+                _pendingPromptJumpMessageId = null;
+                if (!_pinnedToBottom && _scrollController.MaxOffset.Y - _scrollController.OffsetY <= FollowBottomThreshold)
+                {
+                    // Landing at the end is the same as scrolling there: keep following new output.
+                    JumpToBottomInstant();
+                }
+
+                return;
+            }
+
+            QueuePromptJumpStep();
+            return;
+        }
+
+        // Not realized: estimate the offset from realized rows, jump there, and probe again next layout.
+        var estimated = EstimatePromptOffsetY(targetIndex);
+        if (estimated is null)
+        {
+            _pendingPromptJumpMessageId = null;
+            return;
+        }
+
+        JumpProgrammaticTo(estimated.Value);
+        QueuePromptJumpStep();
+    }
+
+    private int FindMessageIndex(string messageId)
+    {
+        for (var i = 0; i < State.Messages.Count; i++)
+        {
+            if (string.Equals(State.Messages[i].Id, messageId, StringComparison.Ordinal))
+            {
+                return i;
+            }
+        }
+
+        return -1;
+    }
+
+    private global::AwAUI.UI.Element? FindMessageElement(string messageId)
+    {
+        var container = _scrollController.Element;
+        if (container is null)
+        {
+            return null;
+        }
+
+        var stack = new Stack<global::AwAUI.UI.Element>();
+        stack.Push(container);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current.GetAttribute("data-item-id") == messageId)
+            {
+                return current;
+            }
+
+            foreach (var child in current.ElementChildren)
+            {
+                stack.Push(child);
+            }
+        }
+
+        return null;
+    }
+
+    private double? EstimatePromptOffsetY(int targetIndex)
+    {
+        var contentHeight = _scrollController.ContentSize.Height;
+        if (contentHeight <= 0.0)
+        {
+            return null;
+        }
+
+        var targetPos = targetIndex - HiddenEarlierCount + 1;
+        var visibleCount = Math.Max(1, VisibleMessages.Count);
+        var rows = CollectRealizedMessageRows();
+        if (rows.Count == 0)
+        {
+            return contentHeight * Math.Clamp(targetPos - 1, 0, visibleCount) / visibleCount;
+        }
+
+        var avgHeight = rows.Average(static row => row.Height);
+        if (avgHeight <= 0.0)
+        {
+            return contentHeight * Math.Clamp(targetPos - 1, 0, visibleCount) / visibleCount;
+        }
+
+        var anchor = rows[0];
+        foreach (var row in rows)
+        {
+            if (Math.Abs(row.Pos - targetPos) < Math.Abs(anchor.Pos - targetPos))
+            {
+                anchor = row;
+            }
+        }
+
+        var containerY = _scrollController.Element?.GetBoundingRect().Y ?? 0.0;
+        var anchorContentY = _scrollController.OffsetY + (anchor.ViewportY - containerY);
+        var estimated = anchorContentY + (targetPos - anchor.Pos) * avgHeight;
+        return Math.Clamp(estimated, 0.0, Math.Max(0.0, _scrollController.MaxOffset.Y));
+    }
+
+    private readonly record struct RealizedMessageRow(int Pos, double ViewportY, double Height);
+
+    private List<RealizedMessageRow> CollectRealizedMessageRows()
+    {
+        var rows = new List<RealizedMessageRow>();
+        var container = _scrollController.Element;
+        if (container is null)
+        {
+            return rows;
+        }
+
+        var stack = new Stack<global::AwAUI.UI.Element>();
+        stack.Push(container);
+        while (stack.Count > 0)
+        {
+            var current = stack.Pop();
+            if (current.GetAttribute("data-item-id") is { } itemId)
+            {
+                // Message rows are never nested inside other message rows; skip their subtrees.
+                var index = FindMessageIndex(itemId);
+                if (index >= HiddenEarlierCount)
+                {
+                    var rect = current.GetBoundingRect();
+                    rows.Add(new RealizedMessageRow(index - HiddenEarlierCount + 1, rect.Y, rect.Height));
+                }
+
+                continue;
+            }
+
+            foreach (var child in current.ElementChildren)
+            {
+                stack.Push(child);
+            }
+        }
+
+        return rows;
+    }
+
+    private void ScrollElementToTop(global::AwAUI.UI.Element element)
+    {
+        var container = _scrollController.Element;
+        if (container is null)
+        {
+            return;
+        }
+
+        var containerRect = container.GetBoundingRect();
+        var elementRect = element.GetBoundingRect();
+        var targetY = _scrollController.OffsetY + elementRect.Y - containerRect.Y - PromptTocTopMargin;
+        JumpProgrammaticTo(Math.Clamp(targetY, 0.0, Math.Max(0.0, _scrollController.MaxOffset.Y)));
+    }
+
+    private void JumpProgrammaticTo(double y)
+    {
+        _scrollController.Stop();
+        _pinnedToBottom = false;
+        _pendingBottomSnap = false;
+        _hasScrolledInitialHistory = true;
+        _inProgrammaticJump = true;
+        try
+        {
+            _scrollController.JumpTo(0.0, y);
+        }
+        finally
+        {
+            _inProgrammaticJump = false;
+        }
+
+        _lastObservedOffsetY = _scrollController.OffsetY;
+        _lastObservedMaxY = _scrollController.MaxOffset.Y;
+        State.SavedScrollOffsetY = Math.Max(0.0, _scrollController.OffsetY);
+        State.SavedPinnedToBottom = false;
+        State.HasSavedScrollPosition = true;
+        if (!_isScrolledUp && _scrollController.MaxOffset.Y > FollowBottomThreshold)
+        {
+            _isScrolledUp = true;
+            Invalidate();
+        }
+    }
+
+    private sealed class PromptTocViewportProbe(AwAgentTimelineView view) : IPromptTocViewport
+    {
+        public int TopMessageIndex => view.FindTopMessageIndex();
+
+        public bool IsRestingOn(string messageId) => view.IsRestingOnMessage(messageId);
+    }
+
+    private int FindTopMessageIndex()
+    {
+        var jumpLine = (_scrollController.Element?.GetBoundingRect().Y ?? 0.0) + PromptTocTopMargin + PromptRestTolerance;
+        var top = 0;
+        foreach (var row in CollectRealizedMessageRows())
+        {
+            if (row.ViewportY <= jumpLine)
+            {
+                top = Math.Max(top, row.Pos);
+            }
+        }
+
+        return top == 0 ? -1 : top - 1 + HiddenEarlierCount;
+    }
+
+    private bool IsRestingOnMessage(string messageId)
+    {
+        if (FindMessageElement(messageId) is not { } element || _scrollController.Element is not { } container)
+        {
+            return false;
+        }
+
+        var fromJumpLine = element.GetBoundingRect().Y - container.GetBoundingRect().Y - PromptTocTopMargin;
+        var offsetY = _scrollController.OffsetY;
+        return Math.Abs(fromJumpLine) <= PromptRestTolerance
+            || (fromJumpLine > 0.0 && _scrollController.MaxOffset.Y - offsetY <= 1.0)
+            || (fromJumpLine < 0.0 && offsetY <= 1.0);
     }
 }

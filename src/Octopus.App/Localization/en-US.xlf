@@ -3710,5 +3710,13 @@
     <unit id="FleetInstallStarted"><segment><source>Installing {0}</source></segment></unit>
     <unit id="FleetCopyCommand"><segment><source>Copy command</source></segment></unit>
     <unit id="FleetCommandCopied"><segment><source>Command copied. Run it on {0}.</source></segment></unit>
+    <unit id="AgentGuiPromptTocTitle"><segment><source>Prompt TOC</source></segment></unit>
+    <unit id="AgentGuiPromptTocFilterPlaceholder"><segment><source>Filter prompts…</source></segment></unit>
+    <unit id="AgentGuiPromptTocEmpty"><segment><source>No prompts to show</source></segment></unit>
+    <unit id="AgentGuiPromptTocEntryLabel"><segment><source>Prompt {0}</source></segment></unit>
+    <unit id="AgentGuiPromptTocPrevTip"><segment><source>Previous prompt</source></segment></unit>
+    <unit id="AgentGuiPromptTocNextTip"><segment><source>Next prompt</source></segment></unit>
+    <unit id="AgentGuiPromptTocCloseTip"><segment><source>Close</source></segment></unit>
+    <unit id="AgentGuiPromptTocToggleTip"><segment><source>Prompt TOC</source></segment></unit>
   </file>
 </xliff>

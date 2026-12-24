@@ -3764,4 +3764,12 @@ public enum AppLangResourceKind
     FleetInstallStarted,
     FleetCopyCommand,
     FleetCommandCopied,
+    AgentGuiPromptTocTitle,
+    AgentGuiPromptTocFilterPlaceholder,
+    AgentGuiPromptTocEmpty,
+    AgentGuiPromptTocEntryLabel,
+    AgentGuiPromptTocPrevTip,
+    AgentGuiPromptTocNextTip,
+    AgentGuiPromptTocCloseTip,
+    AgentGuiPromptTocToggleTip,
 }

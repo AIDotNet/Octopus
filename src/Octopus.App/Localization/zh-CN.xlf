@@ -3713,5 +3713,13 @@
     <unit id="FleetInstallStarted"><segment><source>Installing {0}</source><target state="translated">正在安装 {0}</target></segment></unit>
     <unit id="FleetCopyCommand"><segment><source>Copy command</source><target state="translated">复制命令</target></segment></unit>
     <unit id="FleetCommandCopied"><segment><source>Command copied. Run it on {0}.</source><target state="translated">命令已复制，请到 {0} 上运行。</target></segment></unit>
+    <unit id="AgentGuiPromptTocTitle"><segment><source>Prompt TOC</source><target state="translated">提问目录</target></segment></unit>
+    <unit id="AgentGuiPromptTocFilterPlaceholder"><segment><source>Filter prompts…</source><target state="translated">过滤提问…</target></segment></unit>
+    <unit id="AgentGuiPromptTocEmpty"><segment><source>No prompts to show</source><target state="translated">没有匹配的提问</target></segment></unit>
+    <unit id="AgentGuiPromptTocEntryLabel"><segment><source>Prompt {0}</source><target state="translated">第 {0} 条提问</target></segment></unit>
+    <unit id="AgentGuiPromptTocPrevTip"><segment><source>Previous prompt</source><target state="translated">上一条提问</target></segment></unit>
+    <unit id="AgentGuiPromptTocNextTip"><segment><source>Next prompt</source><target state="translated">下一条提问</target></segment></unit>
+    <unit id="AgentGuiPromptTocCloseTip"><segment><source>Close</source><target state="translated">关闭</target></segment></unit>
+    <unit id="AgentGuiPromptTocToggleTip"><segment><source>Prompt TOC</source><target state="translated">提问目录</target></segment></unit>
   </file>
 </xliff>

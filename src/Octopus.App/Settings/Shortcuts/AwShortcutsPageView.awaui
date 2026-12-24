@@ -209,7 +209,13 @@
         new("SelectNextOccurrence", () => AwSettingsText.Bi("多光标：选中下一个相同词", "Multi-cursor: select next occurrence"), "Mod+D", "Mod+D", IsBuiltIn: true),
         new("SelectAllOccurrences", () => AwSettingsText.Bi("多光标：选中所有相同词", "Multi-cursor: select all occurrences"), "Mod+Shift+L", "Mod+Shift+L", IsBuiltIn: true),
         new("InlineAi", () => AwSettingsText.Bi("编辑器内 AI 编辑 / 问答", "Inline AI edit / ask"), "Mod+K", "Mod+K", IsBuiltIn: true),
+        new("PromptToc", () => AwSettingsText.Bi("提问目录（开关）", "Prompt TOC (toggle)"), PromptTocGesture("O"), PromptTocGesture("O"), IsBuiltIn: true),
+        new("PromptTocPrevious", () => AwSettingsText.Bi("上一条提问", "Previous prompt"), PromptTocGesture("Up"), PromptTocGesture("Up"), IsBuiltIn: true),
+        new("PromptTocNext", () => AwSettingsText.Bi("下一条提问", "Next prompt"), PromptTocGesture("Down"), PromptTocGesture("Down"), IsBuiltIn: true),
     ];
+
+    private static string PromptTocGesture(string key) =>
+        AgentGui.AwPromptTocShortcuts.Gesture(key, global::AwAUI.UI.Shortcuts.UseMacConventions);
 
     private ISettingsStore? EffectiveSettings => AwSettingsServices.Resolve(Settings);
 

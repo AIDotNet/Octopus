@@ -10,6 +10,17 @@
     position: relative;
 }
 
+/* Zero-size focus sink: receives focus back when the prompt TOC panel unmounts so the tab root's
+   keyboard shortcuts stay alive. Must not affect layout or hit-testing. */
+.aw-prompt-toc-focus-sink {
+    position: absolute;
+    width: 0;
+    height: 0;
+    overflow: hidden;
+    pointer-events: none;
+    outline: none;
+}
+
 /* ==================== Slim IDE Conversation Header (01 & 02 PNGs) ==================== */
 .aw-agent-header {
     display: flex;
@@ -5105,4 +5116,154 @@ div[data-slot="arc-popover-content"].aw-composer-popover-content,
     align-items: center;
     gap: 5px;
     flex-shrink: 0;
+}
+
+/* ---- Prompt TOC: floating nav buttons, blocking mask and the right-side directory panel ---- */
+
+.aw-prompt-toc-float {
+    position: absolute;
+    right: 14px;
+    top: 50%;
+    transform: translateY(-50%);
+    display: flex;
+    flex-direction: column;
+    gap: 6px;
+    z-index: 6;
+}
+
+.aw-prompt-toc-float-button {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    width: 28px;
+    height: 28px;
+    border-radius: 6px;
+    background-color: var(--arc-surface);
+    border: 1px solid var(--arc-border-subtle);
+    color: var(--arc-text-secondary);
+    cursor: pointer;
+}
+
+.aw-prompt-toc-float-button:hover {
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-foreground);
+}
+
+/* The mask stops at the panel column (340px, keep in sync with .aw-prompt-toc-panel width) so
+   the area behind the panel stays undimmed and readable through it. */
+.aw-prompt-toc-mask {
+    position: absolute;
+    top: 0;
+    left: 0;
+    right: 340px;
+    bottom: 0;
+    background-color: var(--arc-scrim);
+    z-index: 90;
+}
+
+/* Flat translucent surface, deliberately no backdrop blur: Arc's frosted-glass recipe works for
+   small dialog scrims but turns dense text under a full-height side panel into an illegible smear
+   and clashes with the app's flat surfaces. Z-index must stay above the conversation header (25)
+   and its actions (65), otherwise the header covers the panel title. */
+.aw-prompt-toc-panel {
+    position: absolute;
+    top: 0;
+    right: 0;
+    bottom: 0;
+    width: 340px;
+    display: flex;
+    flex-direction: column;
+    background-color: color-mix(in srgb, var(--arc-surface) 85%, transparent);
+    border-left: 1px solid var(--arc-border-subtle);
+    padding: 10px 12px 12px 12px;
+    z-index: 91;
+    outline: none;
+}
+
+.aw-prompt-toc-header {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    justify-content: space-between;
+    gap: 8px;
+    margin: 0 2px 8px 2px;
+}
+
+.aw-prompt-toc-title {
+    font-weight: 600;
+    font-size: 13.5px;
+    color: var(--arc-foreground);
+}
+
+.aw-prompt-toc-header-actions {
+    display: flex;
+    flex-direction: row;
+    align-items: center;
+    gap: 4px;
+}
+
+.aw-prompt-toc-filter {
+    margin: 0 2px 8px 2px;
+}
+
+.aw-prompt-toc-empty {
+    padding: 16px 0;
+    text-align: center;
+    font-size: var(--arc-type-sm, 12px);
+    color: var(--arc-text-muted);
+}
+
+.aw-prompt-toc-list {
+    flex: 1;
+    min-height: 0;
+    overflow-y: auto;
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.aw-prompt-toc-entry {
+    display: flex;
+    flex-direction: row;
+    align-items: flex-start;
+    gap: 8px;
+    padding: 6px 8px;
+    border-radius: 6px;
+    cursor: pointer;
+}
+
+.aw-prompt-toc-entry:hover {
+    background-color: color-mix(in srgb, var(--arc-surface-muted) 80%, transparent);
+}
+
+.aw-prompt-toc-entry.current {
+    background-color: var(--arc-accent-subtle);
+}
+
+.aw-prompt-toc-entry-seq {
+    flex-shrink: 0;
+    min-width: 22px;
+    padding: 1px 4px;
+    border-radius: 999px;
+    background-color: var(--arc-surface-muted);
+    color: var(--arc-text-muted);
+    font-size: var(--arc-type-xs, 11px);
+    text-align: center;
+    margin-top: 1px;
+}
+
+.aw-prompt-toc-entry.current .aw-prompt-toc-entry-seq {
+    background-color: var(--arc-background);
+}
+
+.aw-prompt-toc-entry-preview {
+    flex: 1;
+    min-width: 0;
+    /* Same token and fallback as .aw-user-body-text so TOC entries read at the conversation size. */
+    font-size: var(--arc-type-sm, 13px);
+    color: var(--arc-foreground);
+    white-space: normal;
+    word-break: break-word;
+    max-height: 32px;
+    overflow: hidden;
 }

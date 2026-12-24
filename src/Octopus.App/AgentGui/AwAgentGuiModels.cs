@@ -5624,8 +5624,9 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
 
     public AwAgentGuiTabState()
     {
-        Messages.CollectionChanged += (_, _) =>
+        Messages.CollectionChanged += (_, e) =>
         {
+            SyncPromptToc(e);
             if (_messageBatchDepth > 0)
             {
                 return;
@@ -5695,6 +5696,7 @@ public sealed partial class AwAgentGuiTabState : ObservableObject
         {
             OnPropertyChanged(nameof(IsEmpty));
             OnPropertyChanged(nameof(ShowLoadingPlaceholder));
+            RefreshOpenPromptToc();
             MessagesBatchCommitted?.Invoke(this, EventArgs.Empty);
         }
     }
