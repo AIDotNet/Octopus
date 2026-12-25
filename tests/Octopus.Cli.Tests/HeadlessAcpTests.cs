@@ -543,6 +543,49 @@ public sealed class HeadlessAcpTests
     }
 
     [Fact]
+    public async Task Snapshot_reaches_back_to_the_reply_being_written_when_many_cards_follow_it()
+    {
+        await using var fixture = await TestFixture.CreateAsync();
+        var item = await fixture.Workspace.CreateItemAsync(new CreateItemMessage
+        {
+            ProjectId = fixture.Project.Id,
+            Kind = ItemKinds.Agent,
+            AgentId = "fake-acp",
+            Surface = ItemSurfaces.Gui,
+            Prompt = "hello",
+        });
+        var signal = new SemaphoreSlim(0);
+        using var attachment = await fixture.Workspace.AttachConversationAsync(item.Id, _ => signal.Release());
+        await WaitUntilAsync(() => fixture.SessionFactory.LastSession is { CompletedPromptCount: >= 1 }, signal);
+
+        var session = fixture.SessionFactory.LastSession!;
+        var asked = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        var finish = new TaskCompletionSource(TaskCreationOptions.RunContinuationsAsynchronously);
+        session.NextPromptHandler = async (_, _, ct) =>
+        {
+            session.Emit(new AcpTextDeltaEvent("assistant", "Working on it. ", null));
+            var cards = Enumerable.Range(0, AcpLimits.SnapshotEntries + 5).Select(i => session.Callbacks.OnPermissionRequest!(new AcpPermissionRequest
+            {
+                RequestId = "perm" + i,
+                ToolCall = new AcpToolCallUpdate { ToolCallId = "tc" + i, Title = "Run " + i },
+                Options = [new AcpPermissionOption { OptionId = "allow_once", Name = "Allow once", Kind = "allow_once" }],
+            }, ct)).ToList();
+            asked.SetResult();
+            await finish.Task.WaitAsync(ct);
+            return new AcpPromptResult { StopReason = "end_turn" };
+        };
+        await fixture.Workspace.PromptAsync(new AcpPromptMessage { ItemId = item.Id, Text = "go" });
+        await asked.Task.WaitAsync(TimeSpan.FromSeconds(10), TestContext.Current.CancellationToken);
+
+        using var late = await fixture.Workspace.AttachConversationAsync(item.Id, _ => { });
+        Assert.Equal(AcpEntryKinds.Assistant, late.Snapshot.Entries[0].Kind);
+        Assert.True(late.Snapshot.Entries[0].IsStreaming);
+        Assert.Equal(AcpLimits.SnapshotEntries + 6, late.Snapshot.Entries.Count);
+        Assert.True(late.Snapshot.HasEarlier);
+        finish.SetResult();
+    }
+
+    [Fact]
     public async Task Remote_client_connects_to_cli_host_and_runs_gui_session_end_to_end()
     {
         await using var fixture = await TestFixture.CreateAsync();

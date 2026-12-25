@@ -82,6 +82,12 @@ public abstract partial class RemoteConversation : ObservableObject, IDisposable
     /// <summary>Manages queued follow-up prompts (send now, move up/down, remove, or clear).</summary>
     public virtual Task ManageQueueAsync(string action, string? promptId = null, CancellationToken cancellationToken = default) => Task.CompletedTask;
 
+    /// <summary>True when the host hands out entries older than the snapshot (<see cref="LoadEarlierAsync"/>).</summary>
+    public virtual bool SupportsHistory => false;
+
+    /// <summary>Reads the page before the oldest entry and puts it on top.</summary>
+    public virtual Task LoadEarlierAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
+
     /// <summary>Reads the conversation from the host again (a fresh snapshot).</summary>
     public virtual Task ReloadAsync(CancellationToken cancellationToken = default) => Task.CompletedTask;
 

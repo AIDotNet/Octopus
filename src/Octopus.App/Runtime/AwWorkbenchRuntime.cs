@@ -687,7 +687,7 @@ public sealed partial class AwWorkbenchRuntime : IDisposable
 
         foreach (var conversation in matches)
         {
-            await manager.CloseAsync(conversation.ItemId).ConfigureAwait(false);
+            await manager.HandOffAsync(conversation.ItemId).ConfigureAwait(false);
         }
 
         return SessionHandoffResult.Released;

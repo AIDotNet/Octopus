@@ -201,6 +201,13 @@ public sealed class HeadlessAcpManager : IAsyncDisposable
         return results;
     }
 
+    /// <summary>Closes the conversation because the desktop app continues it, and tells whoever is watching.</summary>
+    public Task HandOffAsync(string itemId)
+    {
+        Find(itemId)?.NotifyHandedOff();
+        return CloseAsync(itemId);
+    }
+
     public async Task CloseAsync(string itemId)
     {
         if (_conversations.TryRemove(itemId, out var conversation))
@@ -2894,7 +2901,10 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
     {
         var count = Math.Min(_entries.Count, AcpLimits.SnapshotEntries);
         var start = _entries.Count - count;
-        var entries = new List<AcpEntryMessage>(count);
+        // Many cards in one turn push the reply they belong to out of the window, and its updates would then reach
+        // devices that do not have it.
+        if (_activeAssistant is { } active && _entries.IndexOf(active) is var position && position >= 0) start = Math.Min(start, position);
+        var entries = new List<AcpEntryMessage>(_entries.Count - start);
         for (var i = start; i < _entries.Count; i++)
         {
             entries.Add(CloneEntry(_entries[i]));
@@ -3177,6 +3187,12 @@ public sealed partial class HeadlessAcpConversation : IAgentConversationTarget, 
             try { target(update); } catch { }
         }
     }
+
+    /// <summary>The line devices show while the desktop app has the session.</summary>
+    internal const string HandedOffDetail = "This session continued in the desktop app.";
+
+    // Only a line: the state stays, so whatever waits for the conversation to be ready does not wait forever.
+    internal void NotifyHandedOff() => Broadcast(new AcpUpdateMessage { ItemId = _item.Id, StatusDetail = HandedOffDetail });
 
     private void Unsubscribe(Action<AcpUpdateMessage> updated)
     {

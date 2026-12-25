@@ -80,6 +80,8 @@ public sealed class ConversationTimeline
     private readonly List<AcpUpdateMessage> _early = [];
     // True once the host sends explicit session-level tasks; false falls back to the latest turn's Plan for older hosts.
     private bool _hasExplicitTasks;
+    // Changes to entries above the first one shown, while a page of them is on its way (null: none is).
+    private Dictionary<string, AcpEntryMessage>? _changedWhileLoading;
 
     internal ConversationTimeline(RemoteConversation target) => _target = target;
 
@@ -169,6 +171,12 @@ public sealed class ConversationTimeline
             }
             var created = Upsert(null, message);
             var after = message.AfterId is { } afterId ? IndexOf(entries, afterId) : -1;
+            if (after < 0 && message.AfterId is not null && target.HasEarlier)
+            {
+                // An entry above the first one shown, not a new one: the page it is on brings it, in its place.
+                _changedWhileLoading?[message.Id] = message;
+                continue;
+            }
             if (after >= 0) entries.Insert(after + 1, created);
             else entries.Add(created);
         }
@@ -181,6 +189,8 @@ public sealed class ConversationTimeline
                 var idx = IndexOf(entries, delta.EntryId);
                 if (idx < 0 || entries[idx] is not ConversationAssistantEntry assistant)
                 {
+                    // Above the first entry shown: a fresh snapshot would not have it either.
+                    if (idx < 0 && target.HasEarlier) continue;
                     // Delta arrived for an entry this device does not have -> request a fresh snapshot.
                     Reset();
                     return ConversationUpdateResult.Gap;
@@ -219,6 +229,28 @@ public sealed class ConversationTimeline
             SyncFallbackTasks(target);
         }
         return ConversationUpdateResult.Applied;
+    }
+
+    /// <summary>A page of older entries is asked for: what changes in them meanwhile is newer than the page.</summary>
+    internal void ExpectEarlier() => _changedWhileLoading = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// Puts a page of older entries on top. It is dropped when <paramref name="beforeId"/> is no longer the oldest entry:
+    /// a fresh snapshot came in between.
+    /// </summary>
+    internal void PrependEarlier(string beforeId, AcpHistoryMessage page)
+    {
+        var changed = _changedWhileLoading;
+        _changedWhileLoading = null;
+        var entries = _target.Entries;
+        if (entries.Count == 0 || entries[0].Id != beforeId) return;
+        var known = entries.Select(entry => entry.Id).ToHashSet(StringComparer.Ordinal);
+        var index = 0;
+        foreach (var message in page.Entries)
+        {
+            if (known.Add(message.Id)) entries.Insert(index++, Upsert(null, changed?.GetValueOrDefault(message.Id) ?? message));
+        }
+        _target.HasEarlier = page.HasEarlier;
     }
 
     /// <summary>The connection to the host went away: until a fresh snapshot, updates are kept rather than applied.</summary>

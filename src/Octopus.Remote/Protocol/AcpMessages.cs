@@ -172,7 +172,7 @@ public sealed class AcpSnapshotMessage
     public List<AcpSwitchableAgentMessage>? SwitchableAgents { get; set; }
     /// <summary>Active pending context handoff banner text when staged for the next prompt; null/empty when none.</summary>
     public string? PendingHandoffBanner { get; set; }
-    /// <summary>The latest entries in order, oldest first (at most <see cref="AcpLimits.SnapshotEntries"/>).</summary>
+    /// <summary>The latest entries in order, oldest first: <see cref="AcpLimits.SnapshotEntries"/> of them, more when the reply still being written is older, fewer when they do not fit in a frame.</summary>
     public List<AcpEntryMessage> Entries { get; set; } = [];
     /// <summary>True when older entries were left out.</summary>
     public bool HasEarlier { get; set; }
@@ -212,6 +212,12 @@ public sealed class AcpUpdateMessage
     /// </summary>
     [JsonIgnore]
     public List<AcpEntryMessage>? LegacyFallbackUpserts { get; set; }
+    /// <summary>
+    /// In-process only: what this view shows can no longer follow the conversation. <c>HostConnection</c> then skips a
+    /// sequence number, and a device that sees a gap attaches again. Nothing new goes over the wire.
+    /// </summary>
+    [JsonIgnore]
+    public bool Resync { get; set; }
     /// <summary>Ids of entries that left the timeline.</summary>
     public List<string> Removed { get; set; } = [];
     /// <summary>Set when it changed; null when it did not.</summary>
