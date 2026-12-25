@@ -61,15 +61,16 @@ public sealed class AcpLaunchResolver(
         if (string.Equals(acp.Mode, "native", StringComparison.OrdinalIgnoreCase))
         {
             var hasCommandOverride = !string.IsNullOrWhiteSpace(settings.ProfileOf(definition.Id).Command);
-            if (!hasCommandOverride && installation is null) return false;
-            if (!hasCommandOverride
-                && !string.IsNullOrWhiteSpace(acp.MinVersion)
-                && !string.IsNullOrWhiteSpace(installation?.Version)
-                && !AgentVersions.IsAtLeast(installation.Version, acp.MinVersion))
+            var nativeEligible = installation is not null
+                && (string.IsNullOrWhiteSpace(acp.MinVersion)
+                    || string.IsNullOrWhiteSpace(installation.Version)
+                    || AgentVersions.IsAtLeast(installation.Version, acp.MinVersion));
+            if (hasCommandOverride || nativeEligible)
             {
-                return false;
+                return true;
             }
-            return true;
+            // Native CLI is missing or below MinVersion: fall back to an ACP adapter when one is declared.
+            if (acp.Adapter is null) return false;
         }
         // Adapter mode: available if a local or cached adapter exists, or a runner / registry download is allowed.
         if (acp.Adapter is not { } adapter) return false;
@@ -225,16 +226,16 @@ public sealed class AcpLaunchResolver(
         string sourceLabel;
         var initTimeout = TimeSpan.FromSeconds(60);
 
-        if (string.Equals(acp.Mode, "native", StringComparison.OrdinalIgnoreCase))
+        var isNativeMode = string.Equals(acp.Mode, "native", StringComparison.OrdinalIgnoreCase);
+        var hasNativeCommandOverride = !string.IsNullOrWhiteSpace(profile.Command);
+        var nativeEligible = installation is not null
+            && (string.IsNullOrWhiteSpace(acp.MinVersion)
+                || string.IsNullOrWhiteSpace(installation.Version)
+                || AgentVersions.IsAtLeast(installation.Version, acp.MinVersion));
+        var useNative = isNativeMode && (hasNativeCommandOverride || nativeEligible || (installation is null && acp.Adapter is null));
+
+        if (useNative)
         {
-            if (string.IsNullOrWhiteSpace(profile.Command)
-                && !string.IsNullOrWhiteSpace(acp.MinVersion)
-                && !string.IsNullOrWhiteSpace(installation?.Version)
-                && !AgentVersions.IsAtLeast(installation.Version, acp.MinVersion))
-            {
-                throw new InvalidOperationException(
-                    $"{definition.Name} {installation.Version} is below the minimum ACP version ({acp.MinVersion}). Please upgrade {definition.Name} or use Terminal mode.");
-            }
             var (cmdExe, cmdPrefix) = SplitOverrideOrDefault(profile.Command, installation?.Path ?? definition.Detect?.Executables?.FirstOrDefault() ?? definition.Id);
             executable = ResolveExecutablePath(cmdExe, searchPath);
             args.AddRange(cmdPrefix);
@@ -256,7 +257,18 @@ public sealed class AcpLaunchResolver(
         }
         else
         {
-            var adapter = acp.Adapter ?? throw new InvalidOperationException($"ACP adapter spec missing for '{definition.Id}'.");
+            if (acp.Adapter is not { } adapter)
+            {
+                if (isNativeMode
+                    && installation is { Version: { Length: > 0 } }
+                    && !string.IsNullOrWhiteSpace(installation.Version)
+                    && !string.IsNullOrWhiteSpace(acp.MinVersion))
+                {
+                    throw new InvalidOperationException(
+                        $"{definition.Name} {installation.Version} is below the minimum ACP version ({acp.MinVersion}). Please upgrade {definition.Name} or use Terminal mode.");
+                }
+                throw new InvalidOperationException($"ACP adapter spec missing for '{definition.Id}'.");
+            }
 
             // Point companion adapters at the configured command override (when set) or locally installed CLI binary
             // when declared (e.g. CLAUDE_CODE_EXECUTABLE). An explicit profile/ACP env var still wins.
@@ -372,6 +384,12 @@ public sealed class AcpLaunchResolver(
             }
             else
             {
+                if (isNativeMode && !string.IsNullOrWhiteSpace(acp.MinVersion))
+                {
+                    var currentVersion = string.IsNullOrWhiteSpace(installation?.Version) ? "unknown" : installation.Version;
+                    throw new InvalidOperationException(
+                        $"{definition.Name} {currentVersion} is below or does not meet the minimum native ACP version ({acp.MinVersion}), and no ACP adapter is available. Please upgrade {definition.Name} to {acp.MinVersion} or later, or install {adapter.Executables.FirstOrDefault() ?? adapter.NpxPackage ?? "an ACP adapter"} / enable local npm/npx runners in Settings.");
+                }
                 throw new InvalidOperationException(
                     $"No ACP adapter found for '{definition.Name}'. Install {adapter.Executables.FirstOrDefault() ?? adapter.NpxPackage ?? definition.Id} or enable local npm/npx runners in Settings.");
             }
@@ -385,9 +403,9 @@ public sealed class AcpLaunchResolver(
         // Ensure the directory of the resolved binary is on PATH (nvm/fnm/volta scripts using #!/usr/bin/env node).
         EnsureDirectoryOnPath(env, Path.GetDirectoryName(executable));
 
-        var transport = string.IsNullOrWhiteSpace(acp.Transport)
-            ? "stdio"
-            : acp.Transport.Trim().ToLowerInvariant();
+        var transport = useNative && !string.IsNullOrWhiteSpace(acp.Transport)
+            ? acp.Transport.Trim().ToLowerInvariant()
+            : "stdio";
 
         return new AcpLaunchPlan(
             executable,

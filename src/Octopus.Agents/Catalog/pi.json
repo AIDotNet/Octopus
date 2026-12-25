@@ -45,7 +45,12 @@
     "transport": "pi-rpc",
     "args": ["--mode", "rpc"],
     "dialect": "generic",
-    "minVersion": "0.99.0"
+    "minVersion": "0.99.0",
+    "adapter": {
+      "registryId": "pi-acp",
+      "executables": ["pi-acp"],
+      "npxPackage": "pi-acp"
+    }
   },
   "providerSupport": {
     "protocols": [

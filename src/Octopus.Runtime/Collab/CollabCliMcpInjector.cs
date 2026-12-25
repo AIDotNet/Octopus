@@ -565,6 +565,12 @@ public sealed class CollabCliMcpInjector(
                 const TOKEN_ENV = {{tokenEnvJson}};
                 const ITEM_ID_ENV = {{itemIdEnvJson}};
 
+                // Pi treats leading '!' as a shell command and expands $NAME / ${NAME} in MCP env values.
+                function escapeConfigValue(value) {
+                  const escapedDollars = String(value).replace(/\$/g, () => "$$");
+                  return escapedDollars.startsWith("!") ? "$" + escapedDollars : escapedDollars;
+                }
+
                 function readCollabEnv() {
                   const cached = globalThis[CACHE_KEY];
                   if (cached) return cached;
@@ -574,9 +580,9 @@ public sealed class CollabCliMcpInjector(
                   delete process.env[TOKEN_ENV];
                   if (!url || !token || !itemId) return null;
                   const env = {
-                    [URL_ENV]: url,
-                    [TOKEN_ENV]: token,
-                    [ITEM_ID_ENV]: itemId,
+                    [URL_ENV]: escapeConfigValue(url),
+                    [TOKEN_ENV]: escapeConfigValue(token),
+                    [ITEM_ID_ENV]: escapeConfigValue(itemId),
                   };
                   globalThis[CACHE_KEY] = env;
                   return env;

@@ -1,3 +1,4 @@
+using System.Text.Json;
 using System.Text.Json.Nodes;
 using Microsoft.Extensions.DependencyInjection;
 using Microsoft.Extensions.DependencyInjection.Extensions;
@@ -72,9 +73,112 @@ public sealed class PiCliMcpInjectorTests
         Assert.Contains("delete process.env[TOKEN_ENV]", scriptText, StringComparison.Ordinal);
         Assert.Contains("\"direct\"", scriptText, StringComparison.Ordinal);
         Assert.Contains("octopus-collab", scriptText, StringComparison.Ordinal);
+        Assert.Contains("function escapeConfigValue(value)", scriptText, StringComparison.Ordinal);
 
         plan.Lease!.Dispose();
         Assert.False(File.Exists(extPath));
+    }
+
+    [Fact]
+    public async Task CollabCliMcpInjector_PiExtension_EscapesConfigValuesInNode()
+    {
+        var ct = TestContext.Current.CancellationToken;
+        using var session = AwTestApp.Fresh();
+        Directory.CreateDirectory(session.Paths.DataDirectory);
+        Directory.CreateDirectory(session.Paths.CacheDirectory);
+
+        var catalog = new AgentCatalog(session.Paths);
+        var pi = catalog.Find("pi")!;
+        var fakeForwarder = Path.Combine(session.Paths.CacheDirectory, "octopus-signal");
+        await File.WriteAllTextAsync(fakeForwarder, "#!/bin/sh\n", ct);
+
+        using var server = new CollabMcpServer();
+        server.AttachHandler(new StubCollabToolHandler());
+        Assert.True(server.Start());
+        using var injector = new CollabCliMcpInjector(server, session.Paths, catalog);
+        var item = new ProjectItem
+        {
+            Id = "pi-item-escape",
+            Kind = ProjectItemKind.Agent,
+            AgentId = "pi",
+            Title = "Pi Escape",
+        };
+
+        var plan = injector.Plan(pi, item, fakeForwarder, "pi", installedVersion: "1.11.0");
+        Assert.NotNull(plan);
+        var extPath = plan!.Arguments[1];
+        try
+        {
+            var scriptText = await File.ReadAllTextAsync(extPath, ct);
+            Assert.Contains("replace(/\\$/g, () => \"$$\")", scriptText, StringComparison.Ordinal);
+
+            System.Diagnostics.Process? findNode;
+            try
+            {
+                findNode = System.Diagnostics.Process.Start(new System.Diagnostics.ProcessStartInfo("node", "--version")
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                });
+            }
+            catch (System.ComponentModel.Win32Exception)
+            {
+                // Node is optional on dev machines; script content assertions above still apply.
+                return;
+            }
+            using (findNode)
+            {
+                if (findNode is null) return;
+                await findNode.WaitForExitAsync(ct);
+                if (findNode.ExitCode != 0) return;
+            }
+
+            var runnerPath = Path.Combine(session.Paths.Root, "pi-ext-runner.mjs");
+            var runnerScript =
+                $"const m = await import({System.Text.Json.JsonSerializer.Serialize(new Uri(extPath).AbsoluteUri)});\n" +
+                "let got = null;\n" +
+                "m.default({ registerMcpServer: (name, cfg) => { got = { name, env: cfg.env }; } });\n" +
+                "process.stdout.write(JSON.stringify(got));\n";
+            await File.WriteAllTextAsync(runnerPath, runnerScript, ct);
+
+            async Task<JsonElement> RunExtensionAsync(string url, string token, string itemId)
+            {
+                var psi = new System.Diagnostics.ProcessStartInfo("node", $"\"{runnerPath}\"")
+                {
+                    RedirectStandardOutput = true,
+                    RedirectStandardError = true,
+                    UseShellExecute = false,
+                };
+                psi.Environment[CollabMcpServer.UrlEnvVariable] = url;
+                psi.Environment[CollabMcpServer.TokenEnvVariable] = token;
+                psi.Environment[CollabMcpServer.ItemIdEnvVariable] = itemId;
+
+                using var proc = System.Diagnostics.Process.Start(psi);
+                Assert.NotNull(proc);
+                var stdout = await proc.StandardOutput.ReadToEndAsync(ct);
+                var stderr = await proc.StandardError.ReadToEndAsync(ct);
+                await proc.WaitForExitAsync(ct);
+                Assert.True(proc.ExitCode == 0, stderr);
+
+                using var doc = JsonDocument.Parse(stdout);
+                return doc.RootElement.GetProperty("env").Clone();
+            }
+
+            var env1 = await RunExtensionAsync("http://127.0.0.1:1234/$VAR/${FOO}", "!echo pwned", "pa$word1");
+            Assert.Equal("http://127.0.0.1:1234/$$VAR/$${FOO}", env1.GetProperty(CollabMcpServer.UrlEnvVariable).GetString());
+            Assert.Equal("$!echo pwned", env1.GetProperty(CollabMcpServer.TokenEnvVariable).GetString());
+            Assert.Equal("pa$$word1", env1.GetProperty(CollabMcpServer.ItemIdEnvVariable).GetString());
+
+            var env2 = await RunExtensionAsync("$!x", "pa$$word1", "$!x");
+            Assert.Equal("$$!x", env2.GetProperty(CollabMcpServer.UrlEnvVariable).GetString());
+            Assert.Equal("pa$$$$word1", env2.GetProperty(CollabMcpServer.TokenEnvVariable).GetString());
+            Assert.Equal("$$!x", env2.GetProperty(CollabMcpServer.ItemIdEnvVariable).GetString());
+        }
+        finally
+        {
+            plan.Lease!.Dispose();
+        }
     }
 
     [Fact]

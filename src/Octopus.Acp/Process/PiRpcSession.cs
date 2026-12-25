@@ -4,6 +4,7 @@ using System.Globalization;
 using System.Text;
 using System.Text.Json;
 using System.Text.Json.Nodes;
+using System.Text.RegularExpressions;
 using Octopus.Acp.Dialects;
 using Octopus.Acp.Protocol;
 using Octopus.Acp.Transport;
@@ -17,9 +18,9 @@ namespace Octopus.Acp.Process;
 /// and injects all ACP MCP servers through a private temporary <c>--extension</c> script calling
 /// <c>pi.registerMcpServer()</c>, removing the dependency on <c>pi-acp</c>.
 /// </summary>
-public sealed class PiRpcSession : IAcpSession
+public sealed partial class PiRpcSession : IAcpSession
 {
-    internal const string McpServersEnvVariable = "OCTOPUS_PI_RPC_MCP_SERVERS";
+    internal const string McpServersEnvVariable = PiRpcMcpConfig.McpServersEnvVariable;
     private const string ThinkingConfigId = "thinking";
     private const int MaxStderrChars = 64 * 1024;
     private static readonly UTF8Encoding Utf8NoBom = new(encoderShouldEmitUTF8Identifier: false);
@@ -37,6 +38,7 @@ public sealed class PiRpcSession : IAcpSession
     private readonly ConcurrentDictionary<string, TaskCompletionSource<JsonElement>> _pendingRequests = new(StringComparer.Ordinal);
     private readonly Dictionary<string, (string Provider, string ModelId)> _modelLookup = new(StringComparer.Ordinal);
     private readonly TaskCompletionSource _processExited = new(TaskCreationOptions.RunContinuationsAsynchronously);
+    private readonly PiRpcToolTracker _toolTracker = new();
 
     private OwnedProcess? _process;
     private Action? _processExitedHandler;
@@ -44,10 +46,12 @@ public sealed class PiRpcSession : IAcpSession
     private Task? _readLoopTask;
     private Task? _stderrLoopTask;
     private Task? _disposeTask;
-    private string? _tempExtensionPath;
+    private PiRpcMcpConfig.PrivateExtensionArtifact? _tempExtension;
+    private string _effectiveCwd;
 
     private long _nextRequestId;
     private long _messageCounter;
+    private int _contextUsageRefreshState;
     private string? _currentMessageId;
     private string? _sessionId;
     private AcpInitializeResult? _initialized;
@@ -55,10 +59,26 @@ public sealed class PiRpcSession : IAcpSession
     private List<AcpSessionConfigOption> _configOptions = [];
     private List<AcpAvailableCommand> _availableCommands = [];
     private List<AcpMcpAttachmentStatus> _mcpAttachments = [];
-    private AcpUsage? _lastTurnUsage;
-    private TaskCompletionSource<AcpPromptResult>? _activeTurn;
+    private PiActiveTurn? _activeTurn;
     private bool _started;
     private bool _disposed;
+
+    private sealed class PiActiveTurn
+    {
+        public TaskCompletionSource<AcpPromptResult> Result { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public TaskCompletionSource Settled { get; } = new(TaskCreationOptions.RunContinuationsAsynchronously);
+        public bool CallerAbandoned { get; set; }
+        public long InputTokens { get; set; }
+        public long OutputTokens { get; set; }
+        public long TotalTokens { get; set; }
+        public long ThoughtTokens { get; set; }
+        public long CachedReadTokens { get; set; }
+        public long CachedWriteTokens { get; set; }
+        public bool HasUsage { get; set; }
+        public string? LastStopReason { get; set; }
+        public string? LastErrorMessage { get; set; }
+        public bool InAutoRetry { get; set; }
+    }
 
     public PiRpcSession(
         AcpLaunchPlan plan,
@@ -70,7 +90,10 @@ public sealed class PiRpcSession : IAcpSession
         _dialect = dialect;
         _callbacks = callbacks;
         _locator = locator;
+        _effectiveCwd = plan.WorkingDirectory;
     }
+
+    internal TimeSpan PriorTurnIdleTimeout { get; init; } = TimeSpan.FromSeconds(5);
 
     public event Action<AcpRuntimeEvent>? EventReceived;
 
@@ -91,7 +114,7 @@ public sealed class PiRpcSession : IAcpSession
         {
             lock (_stateGate)
             {
-                return _activeTurn is { Task.IsCompleted: false };
+                return _activeTurn is { Settled.Task.IsCompleted: false };
             }
         }
     }
@@ -123,13 +146,19 @@ public sealed class PiRpcSession : IAcpSession
         string? resumeSessionId = null,
         CancellationToken cancellationToken = default)
     {
+        bool alreadyStarted;
         lock (_stateGate)
         {
             ObjectDisposedException.ThrowIf(_disposed, this);
-            if (_started)
+            alreadyStarted = _started;
+        }
+        if (alreadyStarted)
+        {
+            if (!string.IsNullOrWhiteSpace(resumeSessionId))
             {
-                throw new InvalidOperationException("Pi RPC session is already started.");
+                return await SwitchSessionAsync(workingDirectory, resumeSessionId, cancellationToken).ConfigureAwait(false);
             }
+            throw new InvalidOperationException("Pi RPC session is already started.");
         }
 
         var effectiveCwd = Directory.Exists(workingDirectory) ? workingDirectory : _plan.WorkingDirectory;
@@ -141,40 +170,145 @@ public sealed class PiRpcSession : IAcpSession
             AppendDiagnostic);
 
         var (mcpPayloadJson, mcpReport) = BuildMcpPayload(resolvedMcp);
-        string? extensionPath = null;
+        PiRpcMcpConfig.PrivateExtensionArtifact? extArtifact = null;
         if (!string.IsNullOrEmpty(mcpPayloadJson))
         {
-            extensionPath = WritePrivateMcpExtension();
+            extArtifact = PiRpcMcpConfig.WritePrivateExtension();
         }
 
-        OwnedProcess? proc = null;
+        var resumeRequested = !string.IsNullOrWhiteSpace(resumeSessionId);
+        var sessionArg = resumeRequested
+            ? PiRpcSessionStore.TryFindSessionFile(_plan, resumeSessionId!, effectiveCwd) ?? resumeSessionId
+            : null;
+        string? resumeFallbackReason = null;
+
         try
         {
-            proc = StartProcess(effectiveCwd, resumeSessionId, extensionPath, mcpPayloadJson);
-            var readerCts = new CancellationTokenSource();
-            Action onExited = () =>
+            for (var attempt = 0; ; attempt++)
             {
-                _processExited.TrySetResult();
-            };
-            proc.Exited += onExited;
+                try
+                {
+                    var resumingSessionId = resumeRequested && resumeFallbackReason is null && sessionArg is not null
+                        ? resumeSessionId
+                        : null;
+                    return await StartProcessAndInitializeAsync(
+                        effectiveCwd,
+                        sessionArg,
+                        extArtifact,
+                        mcpPayloadJson,
+                        mcpReport,
+                        resumingSessionId,
+                        resumeFallbackReason,
+                        cancellationToken).ConfigureAwait(false);
+                }
+                catch (Exception ex) when (attempt == 0
+                    && sessionArg is not null
+                    && resumeSessionId is not null
+                    && ex is not OperationCanceledException
+                    && ex is not AcpTimeoutException
+                    && !cancellationToken.IsCancellationRequested)
+                {
+                    if (!await IsMissingSessionStartupFailureAsync().ConfigureAwait(false))
+                    {
+                        throw;
+                    }
+                    await TearDownFailedProcessAttemptAsync().ConfigureAwait(false);
+                    resumeFallbackReason = $"Previous Pi session '{resumeSessionId}' was not found; started a new session.";
+                    AppendDiagnostic(resumeFallbackReason);
+                    sessionArg = null;
+                }
+            }
+        }
+        catch (AcpTimeoutException)
+        {
+            PiRpcMcpConfig.CleanupPrivateExtension(extArtifact);
+            await DisposeAsync().ConfigureAwait(false);
+            throw;
+        }
+        catch (ObjectDisposedException)
+        {
+            PiRpcMcpConfig.CleanupPrivateExtension(extArtifact);
+            throw;
+        }
+        catch (Exception ex)
+        {
+            PiRpcMcpConfig.CleanupPrivateExtension(extArtifact);
+            await DisposeAsync().ConfigureAwait(false);
+            var stderr = GetStderrOnly().Trim();
+            if (!string.IsNullOrWhiteSpace(stderr) && !ex.Message.Contains(stderr, StringComparison.Ordinal))
+            {
+                var tail = string.Join("\n", stderr.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).TakeLast(6));
+                throw new AcpException($"{ex.Message}\n{tail}", ex);
+            }
+            throw;
+        }
+    }
 
+    private async Task<AcpSessionStartResult> StartProcessAndInitializeAsync(
+        string effectiveCwd,
+        string? sessionArg,
+        PiRpcMcpConfig.PrivateExtensionArtifact? extArtifact,
+        string? mcpPayloadJson,
+        List<AcpMcpAttachmentStatus> mcpReport,
+        string? resumingSessionId,
+        string? resumeFallbackReason,
+        CancellationToken cancellationToken)
+    {
+        var proc = StartProcess(effectiveCwd, sessionArg, extArtifact?.ScriptPath, mcpPayloadJson);
+        var readerCts = new CancellationTokenSource();
+        Action onExited = () =>
+        {
+            bool current;
             lock (_stateGate)
             {
-                ObjectDisposedException.ThrowIf(_disposed, this);
+                current = _started && ReferenceEquals(_process, proc) && !_disposed;
+            }
+            if (current)
+            {
+                _processExited.TrySetResult();
+            }
+        };
+        proc.Exited += onExited;
+
+        var disposedBeforeAssign = false;
+        lock (_stateGate)
+        {
+            if (_disposed)
+            {
+                disposedBeforeAssign = true;
+            }
+            else
+            {
                 _process = proc;
                 _processExitedHandler = onExited;
                 _readerCts = readerCts;
-                _tempExtensionPath = extensionPath;
+                _tempExtension = extArtifact;
+                _effectiveCwd = effectiveCwd;
                 _mcpAttachments = mcpReport;
             }
+        }
 
-            _stderrLoopTask = Task.Run(() => PumpStderrAsync(proc.StandardError));
-            _readLoopTask = Task.Run(() => PumpStdoutAsync(proc.StandardOutput, readerCts.Token));
+        if (disposedBeforeAssign)
+        {
+            try { proc.Exited -= onExited; } catch { }
+            try { proc.CloseStandardInput(); } catch { }
+            try { await proc.TerminateGroupAsync(TimeSpan.FromMilliseconds(300), CancellationToken.None).ConfigureAwait(false); } catch { }
+            try { proc.Dispose(); } catch { }
+            readerCts.Dispose();
+            PiRpcMcpConfig.CleanupPrivateExtension(extArtifact);
+            throw new ObjectDisposedException(nameof(PiRpcSession));
+        }
 
-            var initTimeout = _plan.InitializeTimeout ?? TimeSpan.FromSeconds(60);
-            using var initCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
-            initCts.CancelAfter(initTimeout);
+        _stderrLoopTask = Task.Run(() => PumpStderrAsync(proc.StandardError));
+        _readLoopTask = Task.Run(() => PumpStdoutAsync(proc.StandardOutput, readerCts.Token));
 
+        var initTimeout = _plan.InitializeTimeout ?? TimeSpan.FromSeconds(60);
+        using var initCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        initCts.CancelAfter(initTimeout);
+        var initStep = "get_state";
+
+        try
+        {
             var stateData = await SendCommandAsync("get_state", payload: null, initCts.Token).ConfigureAwait(false);
             var sessionId = TryGetString(stateData, "sessionId")
                 ?? TryGetString(stateData, "sessionFile")
@@ -182,38 +316,14 @@ public sealed class PiRpcSession : IAcpSession
             var currentThinking = TryGetString(stateData, "thinkingLevel");
             var currentModelId = ExtractModelKey(stateData, "model");
 
+            initStep = "get_available_models";
             var modelsState = await QueryModelsAsync(currentModelId, initCts.Token).ConfigureAwait(false);
+            initStep = "get_available_thinking_levels";
             var configOptions = await QueryThinkingConfigOptionsAsync(currentThinking, initCts.Token).ConfigureAwait(false);
+            initStep = "get_commands";
             var commands = await QueryCommandsAsync(initCts.Token).ConfigureAwait(false);
 
-            var initialized = new AcpInitializeResult
-            {
-                ProtocolVersion = AcpProtocolConstants.ProtocolVersion,
-                AgentInfo = new AcpImplementation
-                {
-                    Name = "pi",
-                    Title = "Pi",
-                    Version = _plan.AgentVersion ?? "",
-                },
-                AgentCapabilities = new AcpAgentCapabilities
-                {
-                    LoadSession = true,
-                    PromptCapabilities = new AcpPromptCapabilities
-                    {
-                        Image = true,
-                    },
-                    McpCapabilities = new AcpMcpCapabilities
-                    {
-                        Http = true,
-                        Sse = false,
-                    },
-                    SessionCapabilities = new AcpSessionCapabilities
-                    {
-                        SupportsResume = true,
-                    },
-                },
-            };
-
+            var initialized = CreateInitializeResult();
             lock (_stateGate)
             {
                 _sessionId = sessionId;
@@ -224,44 +334,261 @@ public sealed class PiRpcSession : IAcpSession
                 _started = true;
             }
 
-            if (modelsState is not null)
+            if (resumingSessionId is not null)
             {
-                Emit(new AcpModelsUpdatedEvent(modelsState) { SessionId = sessionId });
+                initStep = "get_messages";
+                await ReplaySessionMessagesAsync(sessionId, effectiveCwd, initCts.Token).ConfigureAwait(false);
+                await TryRefreshContextUsageAsync(initCts.Token).ConfigureAwait(false);
             }
-            if (configOptions.Count > 0)
-            {
-                Emit(new AcpConfigOptionsUpdatedEvent(configOptions) { SessionId = sessionId });
-            }
-            if (commands.Count > 0)
-            {
-                Emit(new AcpCommandsUpdatedEvent(commands) { SessionId = sessionId });
-            }
+
+            EmitStartupUpdatedEvents(modelsState, configOptions, commands, sessionId);
 
             return new AcpSessionStartResult
             {
-                Kind = string.IsNullOrWhiteSpace(resumeSessionId) ? "new" : "resume",
+                Kind = resumingSessionId is not null ? "resume" : "new",
                 SessionId = sessionId,
                 Models = modelsState,
                 ConfigOptions = configOptions,
                 AvailableCommands = commands,
+                ResumeFallbackReason = resumeFallbackReason,
                 McpAttachments = mcpReport,
             };
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested && initCts.IsCancellationRequested)
         {
-            if (proc is null && extensionPath is not null)
-            {
-                TryDeleteFile(extensionPath);
-            }
-            await DisposeAsync().ConfigureAwait(false);
-            var stderr = GetStderrOnly().Trim();
-            if (!string.IsNullOrWhiteSpace(stderr) && !ex.Message.Contains(stderr, StringComparison.Ordinal))
-            {
-                var tail = string.Join("\n", stderr.Replace("\r\n", "\n").Split('\n', StringSplitOptions.RemoveEmptyEntries).TakeLast(6));
-                throw new AcpException($"{ex.Message}\n{tail}", ex);
-            }
-            throw;
+            throw new AcpTimeoutException(initStep, initTimeout);
         }
+    }
+
+    private AcpInitializeResult CreateInitializeResult() => new()
+    {
+        ProtocolVersion = AcpProtocolConstants.ProtocolVersion,
+        AgentInfo = new AcpImplementation
+        {
+            Name = "pi",
+            Title = "Pi",
+            Version = _plan.AgentVersion ?? "",
+        },
+        AgentCapabilities = new AcpAgentCapabilities
+        {
+            LoadSession = true,
+            PromptCapabilities = new AcpPromptCapabilities
+            {
+                Image = true,
+            },
+            McpCapabilities = new AcpMcpCapabilities
+            {
+                Http = true,
+                Sse = false,
+            },
+            SessionCapabilities = new AcpSessionCapabilities
+            {
+                SupportsResume = true,
+                SupportsList = true,
+                SupportsCompaction = true,
+            },
+        },
+    };
+
+    private void EmitStartupUpdatedEvents(
+        AcpSessionModelState? modelsState,
+        List<AcpSessionConfigOption> configOptions,
+        List<AcpAvailableCommand> commands,
+        string sessionId)
+    {
+        if (modelsState is not null)
+        {
+            Emit(new AcpModelsUpdatedEvent(modelsState) { SessionId = sessionId });
+        }
+        if (configOptions.Count > 0)
+        {
+            Emit(new AcpConfigOptionsUpdatedEvent(configOptions) { SessionId = sessionId });
+        }
+        if (commands.Count > 0)
+        {
+            Emit(new AcpCommandsUpdatedEvent(commands) { SessionId = sessionId });
+        }
+    }
+
+    private async Task<bool> IsMissingSessionStartupFailureAsync()
+    {
+        bool started;
+        lock (_stateGate)
+        {
+            started = _started;
+        }
+        if (started) return false;
+
+        var stderrLoop = _stderrLoopTask;
+        if (stderrLoop is not null)
+        {
+            try { await stderrLoop.WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false); }
+            catch (TimeoutException) { }
+            catch (Exception ex) when (ex is IOException or ObjectDisposedException or OperationCanceledException) { }
+        }
+
+        var stripped = AnsiEscapeRegex().Replace(GetStderrOnly(), "");
+        return stripped.Contains("No session found", StringComparison.OrdinalIgnoreCase)
+            || stripped.Contains("Session file not found", StringComparison.OrdinalIgnoreCase);
+    }
+
+    private async Task TearDownFailedProcessAttemptAsync()
+    {
+        OwnedProcess? proc;
+        Action? exitedHandler;
+        CancellationTokenSource? readerCts;
+        Task? readLoop;
+        Task? stderrLoop;
+        PiActiveTurn? activeTurn;
+
+        lock (_stateGate)
+        {
+            proc = _process;
+            exitedHandler = _processExitedHandler;
+            readerCts = _readerCts;
+            readLoop = _readLoopTask;
+            stderrLoop = _stderrLoopTask;
+            activeTurn = _activeTurn;
+            _process = null;
+            _processExitedHandler = null;
+            _readerCts = null;
+            _readLoopTask = null;
+            _stderrLoopTask = null;
+            _activeTurn = null;
+            _started = false;
+            _initialized = null;
+            _sessionId = null;
+        }
+
+        if (activeTurn is not null)
+        {
+            activeTurn.Result.TrySetException(new AcpConnectionClosedException("Pi RPC process exited."));
+            activeTurn.Settled.TrySetResult();
+        }
+        FailAllPendingRequests(new AcpConnectionClosedException("Pi RPC process exited."));
+
+        if (proc is not null)
+        {
+            if (exitedHandler is not null)
+            {
+                try { proc.Exited -= exitedHandler; } catch { }
+            }
+            try { proc.CloseStandardInput(); } catch { }
+            try { await proc.TerminateGroupAsync(TimeSpan.FromMilliseconds(300), CancellationToken.None).ConfigureAwait(false); } catch { }
+        }
+        if (readerCts is not null)
+        {
+            try { await readerCts.CancelAsync().ConfigureAwait(false); } catch { }
+        }
+        if (readLoop is not null)
+        {
+            try { await readLoop.WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false); } catch { }
+        }
+        if (stderrLoop is not null)
+        {
+            try { await stderrLoop.WaitAsync(TimeSpan.FromMilliseconds(500)).ConfigureAwait(false); } catch { }
+        }
+        if (proc is not null)
+        {
+            try { proc.Dispose(); } catch { }
+        }
+        readerCts?.Dispose();
+        _toolTracker.Clear();
+        lock (_stderrGate)
+        {
+            _stderr.Clear();
+        }
+    }
+
+    [GeneratedRegex(@"\x1B\[[0-?]*[ -/]*[@-~]", RegexOptions.CultureInvariant)]
+    private static partial Regex AnsiEscapeRegex();
+
+    internal static (string? PayloadJson, List<AcpMcpAttachmentStatus> Report) BuildMcpPayload(IReadOnlyList<AcpMcpServerConfig> servers) =>
+        PiRpcMcpConfig.BuildPayload(servers);
+
+    internal static string GenerateMcpExtensionScript() => PiRpcMcpConfig.GenerateExtensionScript();
+
+    public Task<AcpSessionListResult> ListSessionsAsync(
+        string? workingDirectory = null,
+        string? cursor = null,
+        CancellationToken cancellationToken = default) =>
+        PiRpcSessionStore.ListSessionsAsync(_plan, workingDirectory, cursor, cancellationToken);
+
+    private async Task<AcpSessionStartResult> SwitchSessionAsync(
+        string workingDirectory,
+        string resumeSessionId,
+        CancellationToken cancellationToken)
+    {
+        EnsureStarted();
+        var effectiveCwd = Directory.Exists(workingDirectory) ? workingDirectory : _effectiveCwd;
+        var sessionPath = PiRpcSessionStore.TryFindSessionFile(_plan, resumeSessionId, effectiveCwd)
+            ?? PiRpcSessionStore.TryFindSessionFileAnyCwd(_plan, resumeSessionId);
+
+        var switched = false;
+        if (sessionPath is not null)
+        {
+            try
+            {
+                var switchPayload = new JsonObject { ["sessionPath"] = sessionPath };
+                var switchData = await SendCommandAsync("switch_session", switchPayload, cancellationToken).ConfigureAwait(false);
+                var cancelled = switchData.TryGetProperty("cancelled", out var c) && c.ValueKind == JsonValueKind.True;
+                switched = !cancelled;
+            }
+            catch (AcpException ex)
+            {
+                AppendDiagnostic($"switch_session failed: {ex.Message}");
+            }
+        }
+
+        string? resumeFallbackReason = null;
+        if (!switched)
+        {
+            await SendCommandAsync("new_session", payload: null, cancellationToken).ConfigureAwait(false);
+            resumeFallbackReason = $"Previous Pi session '{resumeSessionId}' was not found; started a new session.";
+            AppendDiagnostic(resumeFallbackReason);
+        }
+
+        _toolTracker.Clear();
+        var stateData = await SendCommandAsync("get_state", payload: null, cancellationToken).ConfigureAwait(false);
+        var sessionId = TryGetString(stateData, "sessionId")
+            ?? TryGetString(stateData, "sessionFile")
+            ?? Guid.NewGuid().ToString("N");
+        var currentThinking = TryGetString(stateData, "thinkingLevel");
+        var currentModelId = ExtractModelKey(stateData, "model");
+
+        var modelsState = await QueryModelsAsync(currentModelId, cancellationToken).ConfigureAwait(false);
+        var configOptions = await QueryThinkingConfigOptionsAsync(currentThinking, cancellationToken).ConfigureAwait(false);
+        var commands = await QueryCommandsAsync(cancellationToken).ConfigureAwait(false);
+
+        string activeSessionId;
+        lock (_stateGate)
+        {
+            _effectiveCwd = effectiveCwd;
+            _sessionId = sessionId;
+            _models = modelsState;
+            _configOptions = configOptions;
+            _availableCommands = commands;
+            activeSessionId = _sessionId;
+        }
+
+        EmitStartupUpdatedEvents(modelsState, configOptions, commands, activeSessionId);
+
+        if (switched)
+        {
+            await ReplaySessionMessagesAsync(activeSessionId, effectiveCwd, cancellationToken).ConfigureAwait(false);
+        }
+        await TryRefreshContextUsageAsync(cancellationToken).ConfigureAwait(false);
+
+        return new AcpSessionStartResult
+        {
+            Kind = switched ? "resume" : "new",
+            SessionId = activeSessionId,
+            Models = modelsState,
+            ConfigOptions = configOptions,
+            AvailableCommands = commands,
+            ResumeFallbackReason = resumeFallbackReason,
+            McpAttachments = McpAttachments.ToList(),
+        };
     }
 
     public Task<AcpPromptResult> PromptAsync(
@@ -278,52 +605,185 @@ public sealed class PiRpcSession : IAcpSession
     {
         EnsureStarted();
 
-        var turnTcs = new TaskCompletionSource<AcpPromptResult>(TaskCreationOptions.RunContinuationsAsynchronously);
+        var trimmedStart = text.TrimStart();
+        if (IsCompactCommand(trimmedStart))
+        {
+            var customInstructions = trimmedStart.Length > "/compact".Length
+                ? trimmedStart["/compact".Length..].Trim()
+                : "";
+            return await CompactAsync(customInstructions, onPromptWritten, cancellationToken).ConfigureAwait(false);
+        }
+
+        await WaitForPriorTurnIdleAsync(cancellationToken).ConfigureAwait(false);
+
+        var turn = new PiActiveTurn();
         lock (_stateGate)
         {
-            if (_activeTurn is { Task.IsCompleted: false })
+            if (_activeTurn is { Settled.Task.IsCompleted: false })
             {
-                throw new InvalidOperationException("A Pi RPC prompt turn is already in progress.");
+                throw new AcpPriorTurnNotIdleException();
             }
-            _activeTurn = turnTcs;
-            _lastTurnUsage = null;
+            _activeTurn = turn;
             _currentMessageId = $"pi-msg-{Interlocked.Increment(ref _messageCounter)}";
+        }
+
+        var payload = new JsonObject();
+        var (messageText, images) = BuildPromptPayload(text, attachments);
+        payload["message"] = messageText;
+        if (images is { Count: > 0 })
+        {
+            payload["images"] = images;
+        }
+
+        var promptWritten = false;
+        void OnWritten()
+        {
+            promptWritten = true;
+            onPromptWritten?.Invoke();
+        }
+
+        var promptTask = SendCommandAsync("prompt", payload, CancellationToken.None, OnWritten);
+        JsonElement responseData;
+        try
+        {
+            responseData = await promptTask.WaitAsync(cancellationToken).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
+        {
+            if (promptWritten)
+            {
+                HandleCallerAbandonedPrompt(turn, promptTask);
+            }
+            else
+            {
+                ClearAndSettleTurn(turn);
+            }
+            throw;
+        }
+        catch (AcpException ex) when (ex.Message.Contains("already processing", StringComparison.OrdinalIgnoreCase)
+            || ex.Message.Contains("compaction is in progress", StringComparison.OrdinalIgnoreCase))
+        {
+            ClearAndSettleTurn(turn);
+            throw new AcpPriorTurnNotIdleException();
+        }
+        catch (Exception)
+        {
+            ClearAndSettleTurn(turn);
+            turn.Result.TrySetCanceled();
+            throw;
+        }
+
+        var disposition = TryGetString(responseData, "disposition");
+        if (string.Equals(disposition, "handled", StringComparison.OrdinalIgnoreCase))
+        {
+            ClearAndSettleTurn(turn);
+            var handled = new AcpPromptResult { StopReason = "end_turn" };
+            turn.Result.TrySetResult(handled);
+            return handled;
         }
 
         try
         {
-            var payload = new JsonObject();
-            var (messageText, images) = BuildPromptPayload(text, attachments);
-            payload["message"] = messageText;
-            if (images is { Count: > 0 })
-            {
-                payload["images"] = images;
-            }
-
-            var responseData = await SendCommandAsync("prompt", payload, cancellationToken, onPromptWritten).ConfigureAwait(false);
-            var disposition = TryGetString(responseData, "disposition");
-            if (string.Equals(disposition, "handled", StringComparison.OrdinalIgnoreCase))
-            {
-                var handled = new AcpPromptResult { StopReason = "end_turn" };
-                CompleteActiveTurn(turnTcs, handled);
-                return handled;
-            }
-
             using var cancelReg = cancellationToken.Register(() =>
             {
-                _ = Task.Run(async () =>
-                {
-                    try { await CancelAsync().ConfigureAwait(false); } catch { }
-                });
+                turn.CallerAbandoned = true;
+                _ = Task.Run(async () => { try { await CancelAsync().ConfigureAwait(false); } catch { } });
             });
-
-            return await turnTcs.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
+            return await turn.Result.Task.WaitAsync(cancellationToken).ConfigureAwait(false);
         }
-        catch (Exception ex)
+        catch (OperationCanceledException) when (cancellationToken.IsCancellationRequested)
         {
-            FailActiveTurn(turnTcs, ex);
+            if (!turn.CallerAbandoned)
+            {
+                turn.CallerAbandoned = true;
+                _ = Task.Run(async () => { try { await CancelAsync().ConfigureAwait(false); } catch { } });
+            }
             throw;
         }
+    }
+
+    private void HandleCallerAbandonedPrompt(PiActiveTurn turn, Task<JsonElement> promptTask)
+    {
+        turn.CallerAbandoned = true;
+        _ = Task.Run(async () => { try { await CancelAsync().ConfigureAwait(false); } catch { } });
+        _ = Task.Run(async () =>
+        {
+            try
+            {
+                var data = await promptTask.ConfigureAwait(false);
+                if (string.Equals(TryGetString(data, "disposition"), "handled", StringComparison.OrdinalIgnoreCase))
+                {
+                    ClearAndSettleTurn(turn);
+                    turn.Result.TrySetResult(new AcpPromptResult { StopReason = "end_turn" });
+                }
+            }
+            catch
+            {
+                ClearAndSettleTurn(turn);
+                turn.Result.TrySetCanceled();
+            }
+        });
+    }
+
+    private void ClearAndSettleTurn(PiActiveTurn turn)
+    {
+        lock (_stateGate)
+        {
+            if (ReferenceEquals(_activeTurn, turn))
+            {
+                _activeTurn = null;
+            }
+        }
+        turn.Settled.TrySetResult();
+    }
+
+    private async Task WaitForPriorTurnIdleAsync(CancellationToken cancellationToken)
+    {
+        Task? priorSettled;
+        lock (_stateGate)
+        {
+            priorSettled = _activeTurn is { Settled.Task.IsCompleted: false } prior ? prior.Settled.Task : null;
+        }
+        if (priorSettled is null) return;
+
+        using var timeoutCts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        timeoutCts.CancelAfter(PriorTurnIdleTimeout);
+        try
+        {
+            await priorSettled.WaitAsync(timeoutCts.Token).ConfigureAwait(false);
+        }
+        catch (OperationCanceledException) when (!cancellationToken.IsCancellationRequested)
+        {
+            throw new AcpPriorTurnNotIdleException();
+        }
+    }
+
+    private static bool IsCompactCommand(string trimmedStart) =>
+        trimmedStart.Length >= "/compact".Length
+        && trimmedStart.StartsWith("/compact", StringComparison.OrdinalIgnoreCase)
+        && (trimmedStart.Length == "/compact".Length || char.IsWhiteSpace(trimmedStart["/compact".Length]));
+
+    private async Task<AcpPromptResult> CompactAsync(
+        string customInstructions,
+        Action? onPromptWritten,
+        CancellationToken cancellationToken)
+    {
+        await WaitForPriorTurnIdleAsync(cancellationToken).ConfigureAwait(false);
+
+        var payload = new JsonObject();
+        if (!string.IsNullOrEmpty(customInstructions))
+        {
+            payload["customInstructions"] = customInstructions;
+        }
+
+        var data = await SendCommandAsync("compact", payload, cancellationToken, onPromptWritten).ConfigureAwait(false);
+        if (TryGetString(data, "summary") is { Length: > 0 } summary)
+        {
+            Emit(new AcpTextDeltaEvent("assistant", summary, $"pi-msg-{Interlocked.Increment(ref _messageCounter)}") { SessionId = SessionId });
+        }
+
+        TriggerContextUsageRefresh();
+        return new AcpPromptResult { StopReason = "end_turn" };
     }
 
     public async Task CancelAsync()
@@ -439,8 +899,8 @@ public sealed class PiRpcSession : IAcpSession
         CancellationTokenSource? readerCts;
         Task? readLoop;
         Task? stderrLoop;
-        string? extPath;
-        TaskCompletionSource<AcpPromptResult>? activeTurn;
+        PiRpcMcpConfig.PrivateExtensionArtifact? extArtifact;
+        PiActiveTurn? activeTurn;
 
         lock (_stateGate)
         {
@@ -449,20 +909,26 @@ public sealed class PiRpcSession : IAcpSession
             readerCts = _readerCts;
             readLoop = _readLoopTask;
             stderrLoop = _stderrLoopTask;
-            extPath = _tempExtensionPath;
+            extArtifact = _tempExtension;
             activeTurn = _activeTurn;
             _process = null;
             _processExitedHandler = null;
             _readerCts = null;
             _readLoopTask = null;
             _stderrLoopTask = null;
-            _tempExtensionPath = null;
+            _tempExtension = null;
             _activeTurn = null;
             _started = false;
         }
 
+        _toolTracker.Clear();
         var closedEx = new AcpConnectionClosedException("Pi RPC session disposed.");
-        activeTurn?.TrySetException(closedEx);
+        if (activeTurn is not null)
+        {
+            if (activeTurn.CallerAbandoned) activeTurn.Result.TrySetCanceled();
+            else activeTurn.Result.TrySetException(closedEx);
+        }
+        activeTurn?.Settled.TrySetResult();
         FailAllPendingRequests(closedEx);
 
         if (proc is not null)
@@ -507,210 +973,8 @@ public sealed class PiRpcSession : IAcpSession
 
         readerCts?.Dispose();
         _writeLock.Dispose();
-        if (extPath is not null)
-        {
-            TryDeleteFile(extPath);
-        }
+        PiRpcMcpConfig.CleanupPrivateExtension(extArtifact);
         _processExited.TrySetResult();
-    }
-
-    internal static (string? PayloadJson, List<AcpMcpAttachmentStatus> Report) BuildMcpPayload(
-        IReadOnlyList<AcpMcpServerConfig> servers)
-    {
-        var report = new List<AcpMcpAttachmentStatus>(servers.Count);
-        var root = new JsonObject();
-
-        foreach (var server in servers)
-        {
-            if (server is null || !server.Enabled) continue;
-            var name = server.Name?.Trim() ?? "";
-            var requested = string.IsNullOrWhiteSpace(server.Transport) ? "stdio" : server.Transport.Trim().ToLowerInvariant();
-            if (string.IsNullOrEmpty(name))
-            {
-                report.Add(new AcpMcpAttachmentStatus("(unnamed)", requested, null, AcpMcpAttachmentState.SkippedInvalidConfig, "Missing MCP server name."));
-                continue;
-            }
-
-            if (requested is "sse")
-            {
-                report.Add(new AcpMcpAttachmentStatus(
-                    name,
-                    requested,
-                    null,
-                    AcpMcpAttachmentState.SkippedUnsupportedTransport,
-                    "Pi native MCP supports stdio and streamable HTTP, not legacy SSE."));
-                continue;
-            }
-
-            var effectiveTransport = requested;
-            if (effectiveTransport is "auto")
-            {
-                // Pi 0.99.0+ supports both Streamable HTTP and stdio natively. Prefer direct Streamable HTTP when a
-                // valid HTTP(S) endpoint is configured (avoiding an extra stdio bridge process), otherwise fall back
-                // to the stdio bridge command.
-                if (IsValidHttpUrl(server.Url))
-                {
-                    effectiveTransport = "http";
-                }
-                else if (!string.IsNullOrWhiteSpace(server.Command))
-                {
-                    effectiveTransport = "stdio";
-                }
-                else
-                {
-                    report.Add(new AcpMcpAttachmentStatus(
-                        name,
-                        requested,
-                        null,
-                        AcpMcpAttachmentState.SkippedInvalidConfig,
-                        "Missing valid HTTP URL or stdio fallback command."));
-                    continue;
-                }
-            }
-
-            if (effectiveTransport is "http" or "streamable-http")
-            {
-                if (!IsValidHttpUrl(server.Url))
-                {
-                    report.Add(new AcpMcpAttachmentStatus(name, requested, null, AcpMcpAttachmentState.SkippedInvalidConfig, "Missing HTTP MCP server URL."));
-                    continue;
-                }
-                var entry = new JsonObject
-                {
-                    ["type"] = "streamable-http",
-                    ["url"] = server.Url!.Trim(),
-                    ["exposure"] = "direct",
-                };
-                if (server.Headers.Count > 0)
-                {
-                    var headers = new JsonObject();
-                    foreach (var (k, v) in server.Headers)
-                    {
-                        headers[k] = v;
-                    }
-                    entry["headers"] = headers;
-                }
-                root[name] = entry;
-                report.Add(new AcpMcpAttachmentStatus(name, requested, "http", AcpMcpAttachmentState.Loaded));
-                continue;
-            }
-
-            if (effectiveTransport is "stdio")
-            {
-                if (string.IsNullOrWhiteSpace(server.Command))
-                {
-                    report.Add(new AcpMcpAttachmentStatus(name, requested, null, AcpMcpAttachmentState.SkippedInvalidConfig, "Missing stdio command."));
-                    continue;
-                }
-                var argsArray = new JsonArray();
-                foreach (var arg in server.Args)
-                {
-                    argsArray.Add((JsonNode?)JsonValue.Create(arg));
-                }
-                var entry = new JsonObject
-                {
-                    ["command"] = server.Command.Trim(),
-                    ["args"] = argsArray,
-                    ["exposure"] = "direct",
-                };
-                if (server.Env.Count > 0)
-                {
-                    var envObj = new JsonObject();
-                    foreach (var (k, v) in server.Env)
-                    {
-                        envObj[k] = v;
-                    }
-                    entry["env"] = envObj;
-                }
-                root[name] = entry;
-                report.Add(new AcpMcpAttachmentStatus(name, requested, "stdio", AcpMcpAttachmentState.Loaded));
-                continue;
-            }
-
-            report.Add(new AcpMcpAttachmentStatus(
-                name,
-                requested,
-                null,
-                AcpMcpAttachmentState.SkippedUnsupportedTransport,
-                $"Unsupported MCP transport '{requested}' for Pi."));
-        }
-
-        return (root.Count > 0 ? root.ToJsonString() : null, report);
-    }
-
-    private static bool IsValidHttpUrl(string? raw) =>
-        !string.IsNullOrWhiteSpace(raw)
-        && Uri.TryCreate(raw.Trim(), UriKind.Absolute, out var uri)
-        && (string.Equals(uri.Scheme, Uri.UriSchemeHttp, StringComparison.OrdinalIgnoreCase)
-            || string.Equals(uri.Scheme, Uri.UriSchemeHttps, StringComparison.OrdinalIgnoreCase));
-
-    internal static string GenerateMcpExtensionScript()
-    {
-        var envKeyJson = JsonValue.Create(McpServersEnvVariable)!.ToJsonString();
-        return $$"""
-            const CACHE_KEY = Symbol.for("octopus.piRpc.mcpServers");
-            const ENV_KEY = {{envKeyJson}};
-
-            function readMcpServers() {
-              const cached = globalThis[CACHE_KEY];
-              if (cached) return cached;
-              const raw = process.env[ENV_KEY];
-              delete process.env[ENV_KEY];
-              if (!raw) return null;
-              try {
-                const parsed = JSON.parse(raw);
-                if (!parsed || typeof parsed !== "object") return null;
-                globalThis[CACHE_KEY] = parsed;
-                return parsed;
-              } catch {
-                return null;
-              }
-            }
-
-            const servers = readMcpServers();
-
-            export default function (pi) {
-              if (!servers || typeof pi?.registerMcpServer !== "function") return;
-              for (const [name, config] of Object.entries(servers)) {
-                if (!name || !config || typeof config !== "object") continue;
-                pi.registerMcpServer(name, config);
-              }
-            }
-            """.Replace("\r\n", "\n", StringComparison.Ordinal) + "\n";
-    }
-
-    private static string WritePrivateMcpExtension()
-    {
-        var root = Path.Combine(Path.GetTempPath(), "octopus-pi-rpc");
-        if (OperatingSystem.IsWindows())
-        {
-            Directory.CreateDirectory(root);
-        }
-        else
-        {
-            const UnixFileMode dirMode = UnixFileMode.UserRead | UnixFileMode.UserWrite | UnixFileMode.UserExecute;
-            Directory.CreateDirectory(root, dirMode);
-            File.SetUnixFileMode(root, dirMode);
-        }
-
-        var path = Path.Combine(root, $"mcp-{Guid.NewGuid():N}.mjs");
-        var options = new FileStreamOptions
-        {
-            Mode = FileMode.CreateNew,
-            Access = FileAccess.Write,
-            Share = FileShare.None,
-        };
-        if (!OperatingSystem.IsWindows())
-        {
-            options.UnixCreateMode = UnixFileMode.UserRead | UnixFileMode.UserWrite;
-        }
-        var bytes = Utf8NoBom.GetBytes(GenerateMcpExtensionScript());
-        using (var fs = new FileStream(path, options))
-        {
-            fs.Write(bytes);
-            fs.Flush();
-        }
-        return path;
     }
 
     private OwnedProcess StartProcess(string effectiveCwd, string? resumeSessionId, string? extensionPath, string? mcpPayloadJson)
@@ -839,7 +1103,7 @@ public sealed class PiRpcSession : IAcpSession
         {
             var reason = new AcpConnectionClosedException("Pi RPC process closed stdout.");
             FailAllPendingRequests(reason);
-            TaskCompletionSource<AcpPromptResult>? activeTurn;
+            PiActiveTurn? activeTurn;
             bool shouldEmitClose;
             lock (_stateGate)
             {
@@ -847,7 +1111,12 @@ public sealed class PiRpcSession : IAcpSession
                 _activeTurn = null;
                 shouldEmitClose = _started && !_disposed;
             }
-            activeTurn?.TrySetException(reason);
+            if (activeTurn is not null)
+            {
+                if (activeTurn.CallerAbandoned) activeTurn.Result.TrySetCanceled();
+                else activeTurn.Result.TrySetException(reason);
+            }
+            activeTurn?.Settled.TrySetResult();
             if (shouldEmitClose)
             {
                 Emit(new AcpClosedEvent(reason) { SessionId = SessionId });
@@ -888,6 +1157,15 @@ public sealed class PiRpcSession : IAcpSession
                     break;
                 case "message_update":
                     HandleMessageUpdate(root);
+                    break;
+                case "message_end":
+                    HandleMessageEnd(root);
+                    break;
+                case "auto_retry_start":
+                    HandleAutoRetryStart(root);
+                    break;
+                case "auto_retry_end":
+                    HandleAutoRetryEnd(root);
                     break;
                 case "tool_execution_start":
                     HandleToolExecutionStart(root);
@@ -971,18 +1249,6 @@ public sealed class PiRpcSession : IAcpSession
 
     private void HandleMessageUpdate(JsonElement root)
     {
-        if (root.TryGetProperty("usage", out var usageElem) && usageElem.ValueKind == JsonValueKind.Object)
-        {
-            var usage = ParseUsage(usageElem);
-            if (usage is not null)
-            {
-                lock (_stateGate)
-                {
-                    _lastTurnUsage = usage;
-                }
-            }
-        }
-
         if (!root.TryGetProperty("assistantMessageEvent", out var evt) || evt.ValueKind != JsonValueKind.Object)
         {
             return;
@@ -1007,18 +1273,192 @@ public sealed class PiRpcSession : IAcpSession
                 }
                 break;
             case "error":
+            {
                 var reason = TryGetString(evt, "reason") ?? "error";
-                var errText = TryGetString(evt, "error") ?? reason;
-                var errorNotice = new AcpSessionNotice
+                var errText = ExtractErrorText(evt, "error") ?? reason;
+                PiActiveTurn? activeTurn;
+                lock (_stateGate)
                 {
-                    Severity = "error",
-                    Title = "Pi stream error",
-                    Description = errText,
-                    Code = reason,
-                };
-                Emit(new AcpSessionNoticeEvent(errorNotice) { SessionId = sessionId });
+                    activeTurn = _activeTurn;
+                    if (activeTurn is not null)
+                    {
+                        activeTurn.LastStopReason = reason;
+                        activeTurn.LastErrorMessage = errText;
+                    }
+                }
+                if (activeTurn is null)
+                {
+                    Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+                    {
+                        Severity = "error",
+                        Title = "Pi stream error",
+                        Description = errText,
+                        Code = reason,
+                        WillRetry = false,
+                    })
+                    { SessionId = sessionId });
+                }
                 break;
+            }
         }
+    }
+
+    private void HandleMessageEnd(JsonElement root)
+    {
+        if (!root.TryGetProperty("message", out var message) || message.ValueKind != JsonValueKind.Object)
+        {
+            return;
+        }
+        if (!string.Equals(TryGetString(message, "role"), "assistant", StringComparison.OrdinalIgnoreCase))
+        {
+            return;
+        }
+
+        var stopReason = TryGetString(message, "stopReason");
+        var errorMessage = TryGetString(message, "errorMessage");
+        var isError = string.Equals(stopReason, "error", StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrWhiteSpace(errorMessage);
+
+        PiActiveTurn? activeTurn;
+        lock (_stateGate)
+        {
+            activeTurn = _activeTurn;
+            if (activeTurn is not null)
+            {
+                if (message.TryGetProperty("usage", out var usageElem) && usageElem.ValueKind == JsonValueKind.Object)
+                {
+                    var input = TryGetInt64(usageElem, "input") ?? 0;
+                    var output = TryGetInt64(usageElem, "output") ?? 0;
+                    var cacheRead = TryGetInt64(usageElem, "cacheRead") ?? 0;
+                    var cacheWrite = TryGetInt64(usageElem, "cacheWrite") ?? 0;
+                    var reasoning = TryGetInt64(usageElem, "reasoning") ?? 0;
+                    var total = TryGetInt64(usageElem, "totalTokens") ?? 0;
+                    var stepTotal = total > 0 ? total : input + output + cacheRead + cacheWrite;
+
+                    activeTurn.InputTokens += input;
+                    activeTurn.OutputTokens += output;
+                    activeTurn.CachedReadTokens += cacheRead;
+                    activeTurn.CachedWriteTokens += cacheWrite;
+                    activeTurn.ThoughtTokens += reasoning;
+                    activeTurn.TotalTokens += stepTotal;
+                    activeTurn.HasUsage = true;
+                }
+
+                if (isError)
+                {
+                    activeTurn.LastStopReason = stopReason ?? "error";
+                    activeTurn.LastErrorMessage = errorMessage ?? "Pi model request failed.";
+                }
+                else if (stopReason is "stop" or "length" or "toolUse")
+                {
+                    activeTurn.LastStopReason = stopReason;
+                    activeTurn.LastErrorMessage = null;
+                }
+            }
+        }
+
+        if (activeTurn is null && isError)
+        {
+            var errMsg = errorMessage ?? "Pi model request failed.";
+            Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+            {
+                Severity = "error",
+                Title = "Pi model request failed",
+                Description = errMsg,
+                Code = stopReason ?? "error",
+                WillRetry = false,
+            })
+            { SessionId = SessionId });
+        }
+
+        TriggerContextUsageRefresh();
+    }
+
+    private void HandleAutoRetryStart(JsonElement root)
+    {
+        var attempt = TryGetInt64(root, "attempt");
+        var maxAttempts = TryGetInt64(root, "maxAttempts");
+        var delayMs = TryGetInt64(root, "delayMs");
+        var errorMessage = TryGetString(root, "errorMessage");
+
+        lock (_stateGate)
+        {
+            if (_activeTurn is { } turn)
+            {
+                turn.InAutoRetry = true;
+            }
+        }
+
+        var title = attempt is > 0 && maxAttempts is > 0
+            ? $"Pi model request failed; retrying ({attempt}/{maxAttempts})"
+            : "Pi model request failed; retrying";
+        if (delayMs is > 0)
+        {
+            title += $" in {delayMs} ms";
+        }
+
+        Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+        {
+            Severity = "warning",
+            Title = title,
+            Description = errorMessage,
+            Code = "auto_retry",
+            WillRetry = true,
+        })
+        { SessionId = SessionId });
+    }
+
+    private void HandleAutoRetryEnd(JsonElement root)
+    {
+        var success = root.TryGetProperty("success", out var s) && s.ValueKind == JsonValueKind.True;
+        var finalError = TryGetString(root, "finalError");
+
+        bool unownedFailed;
+        lock (_stateGate)
+        {
+            if (_activeTurn is { } turn)
+            {
+                turn.InAutoRetry = false;
+                if (success)
+                {
+                    turn.LastErrorMessage = null;
+                }
+                else if (!string.IsNullOrWhiteSpace(finalError))
+                {
+                    turn.LastErrorMessage = finalError;
+                    turn.LastStopReason = "error";
+                }
+                unownedFailed = false;
+            }
+            else
+            {
+                unownedFailed = !success;
+            }
+        }
+
+        if (unownedFailed)
+        {
+            Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+            {
+                Severity = "error",
+                Title = "Pi model retry failed",
+                Description = finalError ?? "Pi model request failed after retries.",
+                Code = "auto_retry_failed",
+                WillRetry = false,
+            })
+            { SessionId = SessionId });
+        }
+    }
+
+    private static string? ExtractErrorText(JsonElement parent, string propertyName)
+    {
+        if (!parent.TryGetProperty(propertyName, out var prop)) return null;
+        if (prop.ValueKind == JsonValueKind.String) return prop.GetString();
+        if (prop.ValueKind == JsonValueKind.Object)
+        {
+            return TryGetString(prop, "errorMessage") ?? TryGetString(prop, "message");
+        }
+        return null;
     }
 
     private void HandleToolExecutionStart(JsonElement root)
@@ -1038,6 +1478,7 @@ public sealed class PiRpcSession : IAcpSession
             Command = args is { ValueKind: JsonValueKind.Object } obj ? TryGetString(obj, "command") : null,
             RawInput = args,
         };
+        _toolTracker.OnToolStart(update, toolCallId, toolName, args, _effectiveCwd);
         Emit(new AcpToolCallEvent(update) { IsToolCallUpdate = false, SessionId = SessionId });
     }
 
@@ -1092,26 +1533,80 @@ public sealed class PiRpcSession : IAcpSession
                 else update.Stdout = outputText;
             }
         }
+        _toolTracker.OnToolEnd(update, toolCallId, toolName, isError, rawOutput, _effectiveCwd);
         Emit(new AcpToolCallEvent(update) { IsToolCallUpdate = true, SessionId = SessionId });
     }
 
     private void HandleAgentSettled(JsonElement root)
     {
         var aborted = root.TryGetProperty("aborted", out var a) && a.ValueKind == JsonValueKind.True;
-        TaskCompletionSource<AcpPromptResult>? activeTurn;
-        AcpUsage? usage;
+        PiActiveTurn? turn;
         lock (_stateGate)
         {
-            activeTurn = _activeTurn;
+            turn = _activeTurn;
             _activeTurn = null;
-            usage = _lastTurnUsage;
-            _lastTurnUsage = null;
         }
-        activeTurn?.TrySetResult(new AcpPromptResult
+        if (turn is null) return;
+
+        AcpUsage? usage = null;
+        if (turn.HasUsage)
         {
-            StopReason = aborted ? "cancelled" : "end_turn",
-            Usage = usage,
-        });
+            usage = new AcpUsage
+            {
+                InputTokens = turn.InputTokens,
+                OutputTokens = turn.OutputTokens,
+                TotalTokens = turn.TotalTokens,
+                ThoughtTokens = turn.ThoughtTokens > 0 ? turn.ThoughtTokens : null,
+                CachedReadTokens = turn.CachedReadTokens > 0 ? turn.CachedReadTokens : null,
+                CachedWriteTokens = turn.CachedWriteTokens > 0 ? turn.CachedWriteTokens : null,
+            };
+        }
+
+        if (aborted || string.Equals(turn.LastStopReason, "aborted", StringComparison.OrdinalIgnoreCase))
+        {
+            if (turn.CallerAbandoned)
+            {
+                turn.Result.TrySetCanceled();
+            }
+            else
+            {
+                turn.Result.TrySetResult(new AcpPromptResult { StopReason = "cancelled", Usage = usage });
+            }
+        }
+        else if (string.Equals(turn.LastStopReason, "error", StringComparison.OrdinalIgnoreCase)
+            || !string.IsNullOrWhiteSpace(turn.LastErrorMessage))
+        {
+            var errMsg = turn.LastErrorMessage ?? "Pi model turn failed.";
+            AppendDiagnostic($"Pi turn error: {errMsg}");
+            Emit(new AcpDiagnosticEvent(errMsg) { SessionId = SessionId });
+            if (turn.CallerAbandoned)
+            {
+                Emit(new AcpSessionNoticeEvent(new AcpSessionNotice
+                {
+                    Severity = "error",
+                    Title = "Pi model request failed",
+                    Description = errMsg,
+                    Code = "model_error",
+                    WillRetry = false,
+                })
+                { SessionId = SessionId });
+                turn.Result.TrySetCanceled();
+            }
+            else
+            {
+                turn.Result.TrySetException(new AcpException(errMsg));
+            }
+        }
+        else
+        {
+            turn.Result.TrySetResult(new AcpPromptResult
+            {
+                StopReason = string.Equals(turn.LastStopReason, "length", StringComparison.OrdinalIgnoreCase) ? "max_tokens" : "end_turn",
+                Usage = usage,
+            });
+        }
+
+        turn.Settled.TrySetResult();
     }
 
     private void HandleCompactionEnd(JsonElement root)
@@ -1127,6 +1622,76 @@ public sealed class PiRpcSession : IAcpSession
             PostTokens = hasResult ? TryGetInt64(res, "estimatedTokensAfter") : null,
         };
         Emit(new AcpCompactionEvent(update) { SessionId = SessionId });
+        TriggerContextUsageRefresh();
+    }
+
+    private void TriggerContextUsageRefresh()
+    {
+        if (Interlocked.CompareExchange(ref _contextUsageRefreshState, 1, 0) != 0)
+        {
+            Interlocked.CompareExchange(ref _contextUsageRefreshState, 2, 1);
+            return;
+        }
+
+        _ = Task.Run(async () =>
+        {
+            while (true)
+            {
+                await TryRefreshContextUsageAsync(CancellationToken.None).ConfigureAwait(false);
+                if (Interlocked.CompareExchange(ref _contextUsageRefreshState, 0, 1) == 1)
+                {
+                    return;
+                }
+                Interlocked.Exchange(ref _contextUsageRefreshState, 1);
+            }
+        });
+    }
+
+    private async Task<bool> TryRefreshContextUsageAsync(CancellationToken cancellationToken)
+    {
+        try
+        {
+            using var cts = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+            cts.CancelAfter(TimeSpan.FromSeconds(5));
+            var data = await SendCommandAsync("get_session_stats", payload: null, cts.Token).ConfigureAwait(false);
+            if (!data.TryGetProperty("contextUsage", out var contextUsage) || contextUsage.ValueKind != JsonValueKind.Object)
+            {
+                return true;
+            }
+
+            long? tokens = contextUsage.TryGetProperty("tokens", out var tokensProp)
+                && tokensProp.ValueKind == JsonValueKind.Number
+                && tokensProp.TryGetInt64(out var t)
+                    ? t
+                    : null;
+            var contextWindow = TryGetInt64(contextUsage, "contextWindow") ?? 0;
+            double? costAmount = null;
+            if ((data.TryGetProperty("cost", out var topCostProp)
+                || contextUsage.TryGetProperty("cost", out topCostProp))
+                && topCostProp.ValueKind == JsonValueKind.Number
+                && topCostProp.TryGetDouble(out var cost)
+                && cost > 0)
+            {
+                costAmount = cost;
+            }
+
+            if (tokens is { } used && contextWindow > 0)
+            {
+                Emit(new AcpUsageEvent(new AcpContextUsage
+                {
+                    Used = used,
+                    Size = contextWindow,
+                    CostAmount = costAmount,
+                    CostCurrency = costAmount is not null ? "USD" : null,
+                })
+                { SessionId = SessionId });
+            }
+            return true;
+        }
+        catch (Exception ex) when (ex is AcpException or OperationCanceledException or IOException or ObjectDisposedException)
+        {
+            return false;
+        }
     }
 
     private void HandleExtensionError(JsonElement root)
@@ -1295,35 +1860,249 @@ public sealed class PiRpcSession : IAcpSession
 
     private async Task<List<AcpAvailableCommand>> QueryCommandsAsync(CancellationToken cancellationToken)
     {
+        var commands = new List<AcpAvailableCommand>();
         try
         {
             var data = await SendCommandAsync("get_commands", payload: null, cancellationToken).ConfigureAwait(false);
-            if (!data.TryGetProperty("commands", out var cmdsProp) || cmdsProp.ValueKind != JsonValueKind.Array)
+            if (data.TryGetProperty("commands", out var cmdsProp) && cmdsProp.ValueKind == JsonValueKind.Array)
             {
-                return [];
-            }
-
-            var commands = new List<AcpAvailableCommand>();
-            foreach (var item in cmdsProp.EnumerateArray())
-            {
-                if (item.ValueKind != JsonValueKind.Object) continue;
-                var name = TryGetString(item, "name");
-                if (string.IsNullOrWhiteSpace(name)) continue;
-                var source = TryGetString(item, "source");
-                commands.Add(new AcpAvailableCommand
+                foreach (var item in cmdsProp.EnumerateArray())
                 {
-                    Name = name,
-                    Description = TryGetString(item, "description") ?? "",
-                    IsSkill = string.Equals(source, "skill", StringComparison.OrdinalIgnoreCase),
-                });
+                    if (item.ValueKind != JsonValueKind.Object) continue;
+                    var name = TryGetString(item, "name");
+                    if (string.IsNullOrWhiteSpace(name)) continue;
+                    var source = TryGetString(item, "source");
+                    commands.Add(new AcpAvailableCommand
+                    {
+                        Name = name,
+                        Description = TryGetString(item, "description") ?? "",
+                        InputHint = TryGetString(item, "inputHint"),
+                        IsSkill = string.Equals(source, "skill", StringComparison.OrdinalIgnoreCase),
+                    });
+                }
             }
-            return commands;
         }
         catch (AcpException ex)
         {
             AppendDiagnostic($"get_commands failed: {ex.Message}");
-            return [];
         }
+
+        if (!commands.Any(static c => string.Equals(c.Name, "compact", StringComparison.OrdinalIgnoreCase)))
+        {
+            commands.Add(new AcpAvailableCommand
+            {
+                Name = "compact",
+                Description = "Compact conversation context to free up token budget",
+                InputHint = "optional custom instructions",
+            });
+        }
+        return commands;
+    }
+
+    private async Task ReplaySessionMessagesAsync(string sessionId, string effectiveCwd, CancellationToken cancellationToken)
+    {
+        JsonElement data;
+        try
+        {
+            data = await SendCommandAsync("get_messages", payload: null, cancellationToken).ConfigureAwait(false);
+        }
+        catch (AcpException ex)
+        {
+            AppendDiagnostic($"get_messages failed: {ex.Message}");
+            return;
+        }
+
+        if (!data.TryGetProperty("messages", out var messagesProp) || messagesProp.ValueKind != JsonValueKind.Array)
+        {
+            return;
+        }
+
+        Emit(new AcpReplayResetEvent { SessionId = sessionId, IsReplay = true });
+        var replayedToolCalls = new Dictionary<string, (string Name, JsonElement? Args)>(StringComparer.Ordinal);
+        var index = 0;
+        foreach (var msg in messagesProp.EnumerateArray())
+        {
+            cancellationToken.ThrowIfCancellationRequested();
+            index++;
+            if (msg.ValueKind != JsonValueKind.Object) continue;
+            var role = TryGetString(msg, "role");
+            var msgId = TryGetString(msg, "id") ?? $"pi-replay-{index}";
+
+            switch (role)
+            {
+                case "user":
+                    EmitReplayUserContent(msg, msgId, sessionId);
+                    break;
+                case "assistant":
+                    if (msg.TryGetProperty("content", out var content) && content.ValueKind == JsonValueKind.Array)
+                    {
+                        EmitReplayAssistantBlocks(content, msgId, sessionId, replayedToolCalls);
+                    }
+                    break;
+                case "toolResult":
+                    EmitReplayToolResult(msg, effectiveCwd, sessionId, replayedToolCalls);
+                    break;
+                case "compactionSummary":
+                    if (TryGetString(msg, "summary") is { Length: > 0 } summary)
+                    {
+                        Emit(new AcpCompactionEvent(new AcpCompactionUpdate
+                        {
+                            CompactionId = "pi-compaction",
+                            Status = "completed",
+                            Summary = summary,
+                            PreTokens = TryGetInt64(msg, "tokensBefore"),
+                        })
+                        {
+                            IsReplay = true,
+                            SessionId = sessionId,
+                        });
+                    }
+                    break;
+            }
+        }
+    }
+
+    private void EmitReplayUserContent(JsonElement msg, string msgId, string sessionId)
+    {
+        if (!msg.TryGetProperty("content", out var content)) return;
+        if (content.ValueKind == JsonValueKind.String)
+        {
+            if (content.GetString() is { } text)
+            {
+                Emit(new AcpUserMessageEvent(text, msgId) { IsReplay = true, SessionId = sessionId });
+            }
+            return;
+        }
+        if (content.ValueKind != JsonValueKind.Array) return;
+
+        foreach (var block in content.EnumerateArray())
+        {
+            if (block.ValueKind != JsonValueKind.Object) continue;
+            switch (TryGetString(block, "type"))
+            {
+                case "text":
+                    if (TryGetString(block, "text") is { Length: > 0 } text)
+                    {
+                        Emit(new AcpUserMessageEvent(text, msgId) { IsReplay = true, SessionId = sessionId });
+                    }
+                    break;
+                case "image":
+                {
+                    var data = TryGetString(block, "data") ?? TryGetString(block, "base64");
+                    if (data is { Length: > 0 })
+                    {
+                        Emit(new AcpUserImageEvent(new AcpImageContent
+                        {
+                            Base64Data = data,
+                            MimeType = TryGetString(block, "mimeType") ?? "image/png",
+                        }, msgId)
+                        {
+                            IsReplay = true,
+                            SessionId = sessionId,
+                        });
+                    }
+                    break;
+                }
+            }
+        }
+    }
+
+    private void EmitReplayAssistantBlocks(
+        JsonElement content,
+        string msgId,
+        string sessionId,
+        Dictionary<string, (string Name, JsonElement? Args)> replayedToolCalls)
+    {
+        foreach (var block in content.EnumerateArray())
+        {
+            if (block.ValueKind != JsonValueKind.Object) continue;
+            switch (TryGetString(block, "type"))
+            {
+                case "thinking":
+                    if ((TryGetString(block, "thinking") ?? TryGetString(block, "text")) is { Length: > 0 } thinking)
+                    {
+                        Emit(new AcpTextDeltaEvent("reasoning", thinking, msgId) { IsReplay = true, SessionId = sessionId });
+                    }
+                    break;
+                case "text":
+                    if (TryGetString(block, "text") is { Length: > 0 } text)
+                    {
+                        Emit(new AcpTextDeltaEvent("assistant", text, msgId) { IsReplay = true, SessionId = sessionId });
+                    }
+                    break;
+                case "toolCall":
+                {
+                    var toolCallId = TryGetString(block, "id") ?? TryGetString(block, "toolCallId");
+                    if (string.IsNullOrEmpty(toolCallId)) break;
+                    var name = TryGetString(block, "name") ?? "tool";
+                    JsonElement? args = block.TryGetProperty("arguments", out var argProp) && argProp.ValueKind != JsonValueKind.Null
+                        ? argProp.Clone()
+                        : block.TryGetProperty("args", out var aProp) && aProp.ValueKind != JsonValueKind.Null
+                            ? aProp.Clone()
+                            : null;
+                    replayedToolCalls[toolCallId] = (name, args);
+
+                    Emit(new AcpToolCallEvent(new AcpToolCallUpdate
+                    {
+                        ToolCallId = toolCallId,
+                        Name = name,
+                        Status = "in_progress",
+                        Kind = MapToolKind(name),
+                        Title = BuildToolTitle(name, args),
+                        Command = args is { ValueKind: JsonValueKind.Object } obj ? TryGetString(obj, "command") : null,
+                        RawInput = args,
+                    })
+                    {
+                        IsToolCallUpdate = false,
+                        IsReplay = true,
+                        SessionId = sessionId,
+                    });
+                    break;
+                }
+            }
+        }
+    }
+
+    private void EmitReplayToolResult(
+        JsonElement msg,
+        string effectiveCwd,
+        string sessionId,
+        Dictionary<string, (string Name, JsonElement? Args)> replayedToolCalls)
+    {
+        var toolCallId = TryGetString(msg, "toolCallId") ?? TryGetString(msg, "id");
+        if (string.IsNullOrEmpty(toolCallId)) return;
+
+        replayedToolCalls.TryGetValue(toolCallId, out var saved);
+        var toolName = TryGetString(msg, "toolName") ?? (string.IsNullOrEmpty(saved.Name) ? "tool" : saved.Name);
+        var isError = msg.TryGetProperty("isError", out var errProp) && errProp.ValueKind == JsonValueKind.True;
+
+        var update = new AcpToolCallUpdate
+        {
+            ToolCallId = toolCallId,
+            Name = toolName,
+            Title = BuildToolTitle(toolName, saved.Args),
+            Kind = MapToolKind(toolName),
+            Status = isError ? "failed" : "completed",
+            RawOutput = msg.Clone(),
+        };
+        var text = ExtractToolResultText(msg);
+        if (!string.IsNullOrEmpty(text))
+        {
+            update.TextOutputs.Add(text);
+            if (string.Equals(toolName, "bash", StringComparison.OrdinalIgnoreCase))
+            {
+                if (isError) update.Stderr = text;
+                else update.Stdout = text;
+            }
+        }
+
+        PiRpcToolTracker.PopulateReplayToolCall(update, toolName, saved.Args, msg, isError, effectiveCwd);
+        Emit(new AcpToolCallEvent(update)
+        {
+            IsToolCallUpdate = true,
+            IsReplay = true,
+            SessionId = sessionId,
+        });
     }
 
     private void UpdateThinkingLevelState(string level)
@@ -1495,30 +2274,6 @@ public sealed class PiRpcSession : IAcpSession
         }
     }
 
-    private void CompleteActiveTurn(TaskCompletionSource<AcpPromptResult> expected, AcpPromptResult result)
-    {
-        lock (_stateGate)
-        {
-            if (ReferenceEquals(_activeTurn, expected))
-            {
-                _activeTurn = null;
-            }
-        }
-        expected.TrySetResult(result);
-    }
-
-    private void FailActiveTurn(TaskCompletionSource<AcpPromptResult> expected, Exception ex)
-    {
-        lock (_stateGate)
-        {
-            if (ReferenceEquals(_activeTurn, expected))
-            {
-                _activeTurn = null;
-            }
-        }
-        expected.TrySetException(ex);
-    }
-
     private void FailAllPendingRequests(Exception ex)
     {
         foreach (var kv in _pendingRequests)
@@ -1545,22 +2300,6 @@ public sealed class PiRpcSession : IAcpSession
         var provider = TryGetString(modelElem, "provider");
         if (string.IsNullOrWhiteSpace(id)) return null;
         return string.IsNullOrWhiteSpace(provider) ? id : $"{provider}/{id}";
-    }
-
-    private static AcpUsage? ParseUsage(JsonElement usage)
-    {
-        var input = TryGetInt64(usage, "input") ?? 0;
-        var output = TryGetInt64(usage, "output") ?? 0;
-        var total = TryGetInt64(usage, "totalTokens") ?? (input + output);
-        if (input == 0 && output == 0 && total == 0) return null;
-        return new AcpUsage
-        {
-            InputTokens = input,
-            OutputTokens = output,
-            TotalTokens = total,
-            CachedReadTokens = TryGetInt64(usage, "cacheRead"),
-            CachedWriteTokens = TryGetInt64(usage, "cacheWrite"),
-        };
     }
 
     private static string? ExtractToolResultText(JsonElement result)
@@ -1618,17 +2357,4 @@ public sealed class PiRpcSession : IAcpSession
             ? val
             : null;
 
-    private static void TryDeleteFile(string path)
-    {
-        try
-        {
-            if (File.Exists(path))
-            {
-                File.Delete(path);
-            }
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-        }
-    }
 }
